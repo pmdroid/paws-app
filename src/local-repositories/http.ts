@@ -40,16 +40,18 @@ export async function handleLocalRepositoriesRequest(
       ? send(routes.list, 200, { folders: listed })
       : send(routes.list, 403, { error: "Only the owner of a local Paws can list its folders." });
   }
+  const inspecting = request.method === "PUT" ? routes.apply : routes.inspect;
   const contract =
     id === "inspect"
-      ? routes.inspect
+      ? inspecting
       : id === undefined
         ? routes.register
         : id === BROWSE
           ? routes.browse
           : routes.remove;
   if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
-  const allowed = id === undefined || id === "inspect" || id === BROWSE ? "POST" : "DELETE";
+  const allowed =
+    id === "inspect" ? inspecting.method : id === undefined || id === BROWSE ? "POST" : "DELETE";
   if (request.method !== allowed)
     return new Response(null, { status: 405, headers: { allow: allowed } });
   if (session !== undefined && !validWorkspaceCsrf(request, session))
@@ -60,18 +62,21 @@ export async function handleLocalRepositoriesRequest(
   const actor = { workspaceId, userId };
   if (id === "inspect") {
     if (!folders.inspect)
-      return send(routes.inspect, 403, { error: "Folder inspection is not available." });
-    const input = await readBody(routes.inspect, request, MAX_BODY).catch(() => null);
-    if (!input) return send(routes.inspect, 400, { error: "Choose a local Git folder." });
+      return send(inspecting, 403, { error: "Folder inspection is not available." });
+    const input =
+      request.method === "PUT"
+        ? await readBody(routes.apply, request, MAX_BODY).catch(() => null)
+        : await readBody(routes.inspect, request, MAX_BODY).catch(() => null);
+    if (!input) return send(inspecting, 400, { error: "Choose a local Git folder." });
     try {
       const result = await folders.inspect(input, request.signal);
       return result.ok
-        ? send(routes.inspect, 200, result)
-        : send(routes.inspect, 400, { error: result.message });
+        ? send(inspecting, 200, result)
+        : send(inspecting, 400, { error: result.message });
     } catch (error) {
       if (error instanceof ContractResponseError) throw error;
       journalCaught(error, "local-repositories.inspect", null);
-      return send(routes.inspect, 500, { error: "Paws couldn't inspect this folder. Try again." });
+      return send(inspecting, 500, { error: "Paws couldn't inspect this folder. Try again." });
     }
   }
   if (id === BROWSE) {

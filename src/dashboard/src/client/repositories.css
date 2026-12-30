@@ -356,3 +356,9 @@
 .project-runner .guide-note {
   margin: 0;
 }
+
+.project-proposal a[download] {
+  display: inline-block;
+  margin-inline-end: 16px;
+  margin-block: 4px;
+}

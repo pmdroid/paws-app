@@ -202,6 +202,8 @@ import {
   createWorkRelationsRoute,
   handleWorkRequest,
   isWorkSchedulesPath,
+  type ProjectDiscovery,
+  PROJECT_ROUTES_PATH,
   WORK_API_PATH,
   WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
@@ -223,7 +225,7 @@ import {
 } from "../vm-hosts";
 
 /* Why: Starting work on a tracker's issue, for each workspace. */
-type IssueStarts = {
+type IssueStarts = { discoverProjects?: ProjectDiscovery } & {
   [Name in keyof IssueStartsOption]: (
     workspaceId: string,
     ...input: Parameters<IssueStartsOption[Name]>
@@ -1062,6 +1064,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }
       }
       if (
+        path === PROJECT_ROUTES_PATH ||
         path === WORK_API_PATH ||
         path === WORK_PROPOSALS_PATH ||
         path === WORK_TEMPLATES_PATH ||
@@ -1069,6 +1072,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         isWorkSchedulesPath(path)
       )
         return (await handleWorkRequest(request, {
+          discoverProjects: secrets.issueStarts?.discoverProjects,
           store,
           principal: access.principal,
           session: access.session,

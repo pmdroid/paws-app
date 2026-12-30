@@ -3,6 +3,19 @@ import { useState } from "react";
 import { Button } from "./ui/button";
 import { trackerRegistration } from "../../../onboarding/registration";
 
+function useCopyFeedback(url: string) {
+  const [feedback, set] = useState({ url, text: "" });
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      set({ url, text: "Copied." });
+    } catch {
+      set({ url, text: value });
+    }
+  };
+  return { note: feedback.url === url ? feedback.text : "", copy };
+}
+
 function Links({
   registration,
   label,
@@ -10,15 +23,7 @@ function Links({
   registration: { url: string; instructions: string };
   label: string;
 }) {
-  const [note, set] = useState("");
-  const copy = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      set("Copied.");
-    } catch {
-      set(value);
-    }
-  };
+  const { note, copy } = useCopyFeedback(registration.url);
   return (
     <div className="guide-links">
       <a href={registration.url} target="_blank" rel="noopener noreferrer">
@@ -84,4 +89,40 @@ export function TrackerLinks({
       <p className="ds-hint whitespace-pre-line">{registration.grants}</p>
     </>
   ) : null;
+}
+
+export function SetupLinks({
+  registration,
+  label,
+  manage,
+  hint,
+}: {
+  registration: { url: string; instructions: string };
+  label: string;
+  manage: string;
+  hint: string;
+}) {
+  const { note, copy } = useCopyFeedback(registration.url);
+  return (
+    <>
+      <div className="setup-registration">
+        <a href={registration.url} target="_blank" rel="noopener noreferrer">
+          {label}
+        </a>
+        <button type="button" onClick={() => void copy(registration.url)}>
+          Copy registration link
+        </button>
+        <button type="button" onClick={() => void copy(registration.instructions)}>
+          Copy agent instructions
+        </button>
+      </div>
+      {note && <p role="status">{note}</p>}
+      <p>
+        {hint}{" "}
+        <a href={manage} target="_blank" rel="noopener noreferrer">
+          Manage existing apps
+        </a>
+      </p>
+    </>
+  );
 }

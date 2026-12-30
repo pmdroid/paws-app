@@ -45,6 +45,8 @@ test("a new local owner can pause, resume and finish with zero projects", async 
       (await save({ expectedRevision: 2, resumeAt: "review", status: "complete" })).status,
     ).toBe(200);
     const finished = await read();
+    expect((await local.request("/dashboard/projects")).status).toBe(200);
+    expect((await local.request("/dashboard/projects/obsolete")).status).toBe(404);
     expect(finished.setup.repositories).toBe(0);
     expect(finished.onboarding.status).toBe("complete");
   } finally {

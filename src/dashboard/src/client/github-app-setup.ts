@@ -23,19 +23,7 @@ export async function initializeGitHubAppSetup(
     `<div>${settingsSection("GitHub")}${connection('<p class="ds-hint" role="status">Checking GitHub App…</p>')}</div>`,
   );
   async function load() {
-    const response = await fetch("/api/workspaces/github-app", { cache: "no-store" });
-    if (!response.ok) throw new Error("GitHub setup could not be checked. Try again.");
-    const data = (await response.json()) as {
-      configured: boolean;
-      canManage: boolean;
-      webhookUrl: string | null;
-      permissions: Record<string, string>;
-      events: string[];
-      appId?: string;
-      clientId?: string;
-      needsPrivateKey?: boolean;
-      needsWebhookSecret?: boolean;
-    };
+    const data = await readAppSetup();
     const editing = data.configured;
     const hasWebhookSecret = editing && !data.needsWebhookSecret;
     if (editing) {
@@ -146,7 +134,7 @@ export async function initializeGitHubAppSetup(
       );
     const form = section.querySelector("form");
     if (!form) return;
-    const file = form.elements.namedItem("privateKeyPem") as HTMLInputElement;
+
     const error = form.querySelector<HTMLElement>("[data-error]")!;
     const say = (text: string) => {
       renderMarkup(error, text ? settingsStatus("bad", text) : "");
@@ -169,36 +157,7 @@ export async function initializeGitHubAppSetup(
         button.textContent = "Checking GitHub App…";
         say("");
         try {
-          const values = new FormData(form);
-          const key = file.files?.[0];
-          values.delete("privateKeyPem");
-          if (key) {
-            if (!/\.pem$/i.test(key.name) || !key.size || key.size > 8192)
-              throw new Error("Choose a non-empty .pem file no larger than 8 KB.");
-            const pem = await key.text();
-            if (file.files?.[0] !== key) throw new Error("The key changed. Submit again.");
-            values.set("privateKeyPem", pem);
-          } else if (!hasKey) throw new Error("Choose a private key file.");
-          const body = Object.fromEntries(
-            ["appId", "clientId", "clientSecret", "privateKeyPem", "webhookSecret"]
-              .filter((name) => values.get(name))
-              .map((name) => [name, values.get(name)]),
-          );
-          const saved = await fetch("/api/workspaces/github-app", {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-paws-csrf": csrfToken },
-            body: JSON.stringify(body),
-          });
-          if (!saved.ok) {
-            const failure = await saved.json();
-            throw new Error(failure.error ?? "GitHub App could not be saved.");
-          }
-          form.reset();
-          const result = (await saved.json()) as { configured?: boolean; redirect?: string };
-          if (localOwner) {
-            if (!result.configured) throw new Error("GitHub App could not be saved.");
-            window.location.reload();
-          } else window.location.assign(githubUrl(result.redirect ?? ""));
+          await saveAppSetup(form, csrfToken, hasKey, localOwner);
         } catch (caught) {
           say((caught as Error).message);
         } finally {
@@ -220,4 +179,58 @@ export async function initializeGitHubAppSetup(
       void initializeGitHubAppSetup(root, csrfToken, proceed, localOwner);
     });
   }
+}
+
+export async function readAppSetup() {
+  const response = await fetch("/api/workspaces/github-app", { cache: "no-store" });
+  if (!response.ok) throw new Error("GitHub setup could not be checked. Try again.");
+  return (await response.json()) as {
+    configured: boolean;
+    canManage: boolean;
+    webhookUrl: string | null;
+    permissions: Record<string, string>;
+    events: string[];
+    appId?: string;
+    clientId?: string;
+    needsPrivateKey?: boolean;
+    needsWebhookSecret?: boolean;
+  };
+}
+export async function saveAppSetup(
+  form: HTMLFormElement,
+  csrfToken: string,
+  hasKey: boolean,
+  localOwner: boolean,
+) {
+  const file = form.elements.namedItem("privateKeyPem") as HTMLInputElement;
+  const values = new FormData(form);
+  const key = file.files?.[0];
+  values.delete("privateKeyPem");
+  if (key) {
+    if (!/\.pem$/i.test(key.name) || !key.size || key.size > 8192)
+      throw new Error("Choose a non-empty .pem file no larger than 8 KB.");
+    const pem = await key.text();
+    if (file.files?.[0] !== key) throw new Error("The key changed. Submit again.");
+    values.set("privateKeyPem", pem);
+  } else if (!hasKey) throw new Error("Choose a private key file.");
+  const body = Object.fromEntries(
+    ["appId", "clientId", "clientSecret", "privateKeyPem", "webhookSecret"]
+      .filter((name) => values.get(name))
+      .map((name) => [name, values.get(name)]),
+  );
+  const saved = await fetch("/api/workspaces/github-app", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-paws-csrf": csrfToken },
+    body: JSON.stringify(body),
+  });
+  if (!saved.ok) {
+    const failure = await saved.json();
+    throw new Error(failure.error ?? "GitHub App could not be saved.");
+  }
+  form.reset();
+  const result = (await saved.json()) as { configured?: boolean; redirect?: string };
+  if (localOwner) {
+    if (!result.configured) throw new Error("GitHub App could not be saved.");
+    window.location.reload();
+  } else window.location.assign(githubUrl(result.redirect ?? ""));
 }

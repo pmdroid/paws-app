@@ -182,11 +182,10 @@ export function createGitHubIssueRoutes(
   resolve: Resolve,
   github: GitHubIssueCalls,
   tracker: RepositoryTracker,
-  verifyHostDelivery?: (workspaceId: string) => Promise<boolean>,
+  verifyHostDelivery: (workspaceId: string) => Promise<boolean>,
 ) {
   const waiting = "Confirm a signed delivery to the active GitHub webhook before taking issues.";
   const verified = async (workspaceId: string) => {
-    if (!verifyHostDelivery) return true;
     try {
       return await verifyHostDelivery(workspaceId);
     } catch (error) {

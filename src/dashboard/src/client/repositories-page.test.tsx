@@ -227,3 +227,47 @@ test("runner preparation loads on an admin’s explicit request without enrollin
   await waitFor(() => calls.includes("/api/settings/vm-providers"), { what: "provider list" });
   expect(calls).not.toContain("/api/runners/enrollments");
 });
+
+test("tracker projects are fetched after choosing a target, and saved with their own identity", async () => {
+  projects(true, [{ id: "local:123", name: "atlas", branch: "main" }]);
+  await shows("Issue routing");
+  expect(calls).not.toContain("/api/work/project-routes");
+  let save: unknown;
+  globalThis.fetch = (async (path: string, input: RequestInit) => {
+    calls.push(path);
+    if (input.method === "PUT") {
+      save = JSON.parse(String(input.body));
+      return Response.json({ revision: 4 });
+    }
+    return Response.json({
+      source: "source",
+      label: "Tracker",
+      installId: "install",
+      connectedAt: 12,
+      revision: 3,
+      next: null,
+      projects: [{ id: "project", name: "Platform", repository: null }],
+    });
+  }) as unknown as typeof fetch;
+  root.querySelector<HTMLButtonElement>(".project-list button")!.click();
+  await shows("Platform");
+  const select = root.querySelector("select")!;
+  select.value = "project";
+  select.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await shows("Link project");
+  [...root.querySelectorAll("button")]
+    .find((button) => button.textContent === "Link project")!
+    .click();
+  await shows("Project linked.");
+  expect(save).toEqual({
+    source: "source",
+    installId: "install",
+    connectedAt: 12,
+    expectedRevision: 3,
+    projectId: "project",
+    repository: "local:123",
+    enabled: true,
+    cursor: null,
+  });
+  expect(calls).not.toContain("/api/work/proposals");
+});

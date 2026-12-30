@@ -4,11 +4,14 @@ import { createServer } from "node:net";
 import { loadEnv, GITHUB_APP_RECORD, type EnvSource } from "../config";
 import {
   readSetting,
+  githubConnectionSteps,
+  listWorkspaceIds,
   readSecretSteps,
   replaceSetting,
   updateSetting,
   ensureIssueSourceInstallSteps,
   issueSourceInstallSteps,
+  issueSourceInstallsSteps,
   type Db,
 } from "../db";
 import { isLocalNetworkIp, isPrivateAddress } from "../network";
@@ -17,6 +20,7 @@ import { journalCaught } from "../journal";
 import { SETUP_PROVIDERS } from "../plugins";
 import { bindingName } from "../settings";
 import { networkContracts, savedNetwork } from "./network-setup-contract";
+import type { WebhookReceivers } from "./webhook-server";
 import { inspectNetwork } from "./network-inspect";
 import { inspectRunnerHost } from "./runner-preflight";
 
@@ -148,35 +152,43 @@ export async function createNetworkSetup(options: {
     );
     if (install) paths.push("/webhooks/issues/" + install.instance);
   }
-  const evidenceKey = (path: string) =>
-    KEY + ".delivery." + JSON.stringify([started.workspaceId, path]);
-  const stamp = async (path: string, receivedAt = Date.now()) =>
+  // Security: An explicitly disabled listener never falls back to an older public dashboard address.
+  const external =
+    (!webhookManaged && started.deliveryRevision > 0) ||
+    ["0", "false"].includes(deployment.PAWS_WEBHOOKS?.trim() ?? "")
+      ? null
+      : deployment.PAWS_WEBHOOK_URL?.trim() ||
+        (deployment.PAWS_PUBLIC_DASHBOARD === "1" ? base.publicUrl : null) ||
+        null;
+  let externalEnabled = !!external;
+  const dedicated = !!deployment.PAWS_WEBHOOK_PORT?.trim();
+  const evidenceKey = (workspaceId: string, path: string) =>
+    KEY + ".delivery." + JSON.stringify([workspaceId, path]);
+  const stamp = async (workspaceId: string, path: string, receivedAt = Date.now()) =>
     store.run(function* (q) {
       const app = path === HOST;
       const name = app
         ? GITHUB_APP_RECORD
-        : bindingName(
-            started.workspaceId,
-            tracker.id,
-            "webhookSecret",
-            tracker.name + "-webhook-secret",
-          );
+        : bindingName(workspaceId, tracker.id, "webhookSecret", tracker.name + "-webhook-secret");
       const credential = yield* readSecretSteps(q, name);
       if (!credential?.value || credential.updatedAt > receivedAt) return null;
       const version = credential.version;
-      const install = app
-        ? null
-        : yield* issueSourceInstallSteps(q, started.workspaceId, tracker.name);
+      const install = app ? null : yield* issueSourceInstallSteps(q, workspaceId, tracker.name);
       if (
         !app &&
         (!install ||
           install.state !== "connected" ||
+          path !== "/webhooks/issues/" + install.instance ||
           !install.connectedAt ||
           install.connectedAt > receivedAt)
       )
         return null;
+      const connection = app ? yield* githubConnectionSteps(q, workspaceId) : null;
       return JSON.stringify([
-        active?.origin,
+        active?.origin ?? external,
+        active ? PORT : (deployment.PAWS_WEBHOOK_PORT ?? null),
+        connection?.installation_id,
+        connection?.generation,
         started.deliveryRevision,
         path,
         version,
@@ -184,37 +196,116 @@ export async function createNetworkSetup(options: {
       ]);
     });
   const evidence = z.object({ stamp: z.string(), at: z.number(), last: z.string() });
-  async function verified(path: string) {
-    const value = await readSetting(store, evidenceKey(path));
+  async function verified(workspaceId: string, path: string) {
+    const value = await readSetting(store, evidenceKey(workspaceId, path));
     if (!value) return null;
     const record = evidence.parse(JSON.parse(value));
-    return record.stamp === (await stamp(path)) ? record.at : null;
+    return record.stamp === (await stamp(workspaceId, path)) ? record.at : null;
+  }
+
+  async function recordDelivery(
+    workspaceId: string,
+    path: string,
+    receivedAt: number,
+    deliveryId: string,
+  ) {
+    const current = await stamp(workspaceId, path, receivedAt);
+    if (!current) return;
+    const last = createHash("sha256").update(deliveryId).digest("hex");
+    await updateSetting(store, evidenceKey(workspaceId, path), (before) => {
+      if (before) {
+        const record = evidence.parse(JSON.parse(before));
+        if (record.last === last || record.at > receivedAt) return before;
+      }
+      return JSON.stringify({ stamp: current, at: receivedAt, last });
+    });
+  }
+
+  /* Security: A dashboard delivery cannot vouch for a separately configured tunnel, even when the app key is shared. */
+  function watch(
+    receivers: WebhookReceivers,
+    listener: "dashboard" | "dedicated",
+  ): WebhookReceivers {
+    const { codeHost, issueIntake } = receivers;
+    if (!external || dedicated !== (listener === "dedicated")) return receivers;
+    const watched: WebhookReceivers = !issueIntake
+      ? receivers
+      : {
+          ...receivers,
+          issueIntake: {
+            async handleWebhook(instance, request) {
+              const receivedAt = Date.now();
+              const result = await issueIntake.handleWebhook(instance, request);
+              const deliveryId = request.headers.get(tracker.name + "-delivery");
+              if (
+                result.ok &&
+                externalEnabled &&
+                deliveryId &&
+                (instance === tracker.name || instance.startsWith(tracker.name + "-"))
+              ) {
+                try {
+                  const connected = await store.run((q) =>
+                    issueSourceInstallsSteps(q, null, tracker.name),
+                  );
+                  const install = connected.find((row) => row.instance === instance);
+                  if (install)
+                    await recordDelivery(
+                      install.workspaceId,
+                      "/webhooks/issues/" + instance,
+                      receivedAt,
+                      deliveryId,
+                    );
+                } catch (error) {
+                  journalCaught(error, "networkSetup.trackerReceipt", null);
+                }
+              }
+              return result;
+            },
+          },
+        };
+    if (!codeHost?.inbox) return watched;
+    return {
+      ...watched,
+      codeHost: {
+        ...codeHost,
+        inbox: {
+          ...codeHost.inbox,
+          async confirmed(connection, deliveryId, receivedAt) {
+            if (!externalEnabled) return;
+            if (connection) {
+              const target = (await codeHost.context.connections.list()).find(
+                (row) => row.id === connection,
+              );
+              if (target) await recordDelivery(target.workspaceId, HOST, receivedAt, deliveryId);
+              return;
+            }
+            // Security: An installation-less ping is only attributable on a single-workspace installation.
+            if (shared) return;
+            const workspaces = await listWorkspaceIds(store);
+            if (workspaces.length === 1)
+              await recordDelivery(workspaces[0]!, HOST, receivedAt, deliveryId);
+          },
+        },
+      },
+    };
   }
 
   let online = active !== null;
-  const policy = managedListener
-    ? {
-        tracker: !!active?.tracker,
-        permits: (path: string) => online && paths.includes(path),
-        async received(path: string, receivedAt: number, deliveryId: string | null) {
-          if (!online || !paths.includes(path) || !deliveryId) return;
-          const current = await stamp(path, receivedAt);
-          if (!current) return;
-          const last = createHash("sha256").update(deliveryId).digest("hex");
-          await updateSetting(store, evidenceKey(path), (before) => {
-            if (before) {
-              const record = evidence.parse(JSON.parse(before));
-              if (record.last === last || record.at > receivedAt) return before;
-            }
-            return JSON.stringify({ stamp: current, at: receivedAt, last });
-          });
-        },
-        failed() {
-          online = false;
-          problem = "The webhook listener could not start. Free port 8790 and restart Paws.";
-        },
-      }
-    : undefined;
+  const policy =
+    !webhookManaged && started.deliveryRevision > 0
+      ? {
+          tracker: !!active?.tracker,
+          permits: (path: string) => online && paths.includes(path),
+          async received(path: string, receivedAt: number, deliveryId: string | null) {
+            if (!online || !paths.includes(path) || !deliveryId) return;
+            await recordDelivery(started.workspaceId, path, receivedAt, deliveryId);
+          },
+          failed() {
+            online = false;
+            problem = "The webhook listener could not start. Free port 8790 and restart Paws.";
+          },
+        }
+      : undefined;
   const handler = async (
     request: Request,
     workspaceId: string,
@@ -287,12 +378,20 @@ export async function createNetworkSetup(options: {
       if (!(await replaceSetting(store, KEY, original, JSON.stringify(next))))
         return send(save, 409, { error: "Network settings changed. Reload and try again." });
       state = next;
-      // A removal takes effect immediately. A new address is enabled only after restarting.
-      if (change.kind === "delivery") online = false;
+      // Security: A removal takes effect immediately. A new address is enabled only after restarting.
+      if (change.kind === "delivery") {
+        online = false;
+        externalEnabled = false;
+      }
     } else if (request.method !== "GET") return send(read, 405, { error: "Method not allowed." });
-    const routes = online
-      ? await Promise.all(paths.map(async (path) => ({ path, verifiedAt: await verified(path) })))
-      : [];
+    const currentRoutes = online ? paths : externalEnabled ? [HOST] : [];
+    if (externalEnabled) {
+      const install = await store.run((q) => issueSourceInstallSteps(q, workspaceId, tracker.name));
+      if (install) currentRoutes.push("/webhooks/issues/" + install.instance);
+    }
+    const routes = await Promise.all(
+      currentRoutes.map(async (path) => ({ path, verifiedAt: await verified(workspaceId, path) })),
+    );
     return send(write ? save : read, 200, {
       revision: state.revision,
       runner: state.runner,
@@ -302,11 +401,7 @@ export async function createNetworkSetup(options: {
       advanced: !!deployment.PAWS_TLS_CERT_PATH && !!deployment.PAWS_TLS_KEY_PATH,
       trust: deployment.PAWS_RUNNER_CA_PATH ? "Installed CA" : "System roots",
       activeRunner: source.PAWS_RUNNER_ENROLLMENT_URL ?? dynamicRunner,
-      activeWebhook: webhookManaged
-        ? (source.PAWS_WEBHOOK_URL ?? null)
-        : online
-          ? (active?.origin ?? null)
-          : null,
+      activeWebhook: externalEnabled ? external : online ? (active?.origin ?? null) : null,
       webhookPort: source.PAWS_WEBHOOK_PORT ? Number(source.PAWS_WEBHOOK_PORT) : null,
       runnerManaged,
       webhookManaged,
@@ -323,13 +418,10 @@ export async function createNetworkSetup(options: {
   return {
     source,
     policy,
-    verifyHostDelivery:
-      webhookManaged || started.deliveryRevision === 0
-        ? undefined
-        : async (workspaceId: string) =>
-            started.workspaceId === workspaceId &&
-            !!policy?.permits(HOST) &&
-            (await verified(HOST)) !== null,
+    watch,
+    verifyHostDelivery: async (workspaceId: string) =>
+      (externalEnabled || (started.workspaceId === workspaceId && !!policy?.permits(HOST))) &&
+      (await verified(workspaceId, HOST)) !== null,
     handler: async (...args: Parameters<typeof handler>) => {
       try {
         return await handler(...args);

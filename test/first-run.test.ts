@@ -51,7 +51,10 @@ test("first run is private, single use, revision guarded and idempotent across h
     await connect();
     expect(pendingLink(source.PAWS_HOME)).toBeNull();
     expect((await send("exchange", { capability })).status).toBe(403);
-    const input = { settings: { access: "local", preset: "tracker" }, expectedRevision: 1 };
+    const input = {
+      settings: { access: "local", preset: "tracker" },
+      expectedRevision: 1,
+    } as const;
     expect((await send("validate", input, { "x-paws-csrf": "invalid" })).status).toBe(403);
     expect((await send("validate", input, { origin: "https://example.org" })).status).toBe(403);
     expect((await send("validate", input, { "x-forwarded-for": "127.0.0.1" })).status).toBe(403);

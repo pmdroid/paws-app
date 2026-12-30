@@ -1,3 +1,4 @@
+import { RunnerSetup } from "./onboarding-runner";
 import { useEffect, useState } from "react";
 import { journalCaught } from "../journal";
 import { usualChoice } from "./agent-provider";
@@ -58,10 +59,14 @@ function plugins({ packages, settings }: Catalog) {
 export function PluginChoices({
   kind,
   only,
+  editor,
+  introduction,
   configure,
 }: {
   kind: string;
   only?: string;
+  introduction?: string;
+  editor?: React.ReactNode;
   configure: (id: string, label: string) => void;
 }) {
   const [catalog, set] = useState<Catalog>();
@@ -144,12 +149,15 @@ export function PluginChoices({
   const rows = catalog
     ? plugins(catalog).filter(({ id }) => (only ? id === only : id.startsWith(kind + ":")))
     : [];
+  if (editor && only && rows.some(({ editable, state }) => editable && state === "Installed"))
+    return editor;
   const offers = rows.flatMap(({ offer }) =>
     offer?.source && (!offer.providers?.length || providerFor(offer)) ? [offer] : [],
   );
   const enabled = catalog?.packages.canInstall && !catalog.packages.pluginsOff;
   return (
     <>
+      {introduction && <p className="guide-intro">{introduction}</p>}
       {agents && (
         <div className="guide-subhead">
           <h3>Coding agents</h3>
@@ -165,26 +173,7 @@ export function PluginChoices({
           )}
         </div>
       )}
-      {machines && (
-        <>
-          <label className="guide-runner">
-            Runner provider
-            <select value={runner} onChange={(e) => selectRunner(e.currentTarget.value)}>
-              <option value="">Set up later</option>
-              {rows.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!runner && (
-            <p className="guide-note">
-              You can add a runner from Projects when you’re ready to run a task.
-            </p>
-          )}
-        </>
-      )}
+      {machines && <RunnerSetup options={rows} onProvider={selectRunner} />}
       {catalog?.packages.pluginsOff && <p>Plugins are disabled by the server.</p>}
       {error && (
         <p role="alert">
@@ -195,7 +184,7 @@ export function PluginChoices({
         </p>
       )}
       {busy && <p role="status">Checking plugins…</p>}
-      {catalog && !rows.length && (
+      {catalog && !machines && !rows.length && (
         <p>No matching plugins available. You can add a package later in Workspace settings.</p>
       )}
       {rows

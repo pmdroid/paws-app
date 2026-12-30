@@ -219,7 +219,7 @@ UNIT
     systemctl start paws.service
     recovery="sudo -u paws env PAWS_HOME=/var/lib/paws paws setup-link"
   fi
-  printf '%s\n' "For remote setup run ssh -L 8788:127.0.0.1:8788 -L 8787:127.0.0.1:8787 <server>"
+  printf '%s\n' "For remote setup, follow the SSH forwarding steps in docs/workspace-access.md."
   printf '%s\n' "To recover the link, run $recovery"
   if [ -t 1 ]; then
     tries=0

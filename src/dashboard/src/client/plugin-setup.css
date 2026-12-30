@@ -1,0 +1,164 @@
+.setup-plugin {
+  font: 14px/1.5 var(--font-sans);
+  color: var(--g9);
+}
+.setup-plugin p,
+.setup-plugin small {
+  font: 13px/1.5 var(--font-sans);
+  color: var(--guide-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.setup-plugin p {
+  margin: 0 0 16px;
+}
+.setup-plugin small {
+  display: block;
+  margin-top: 5px;
+}
+.setup-plugin p.setup-plugin-subtitle {
+  margin: 5px 0 17px;
+}
+.setup-plugin-private {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--accent-fg);
+  background: var(--tint);
+  padding: 10px 12px;
+  font-size: 13px;
+  border-radius: 7px;
+  margin: 0 0 16px;
+}
+.setup-plugin-private svg {
+  flex: none;
+}
+.setup-plugin fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.setup-plugin label {
+  display: block;
+  font-size: 14px;
+  font-weight: 560;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+.setup-plugin
+  label
+  :where(input:not([type="checkbox"], [type="file"]), select, textarea, .setup-key-file) {
+  display: block;
+  width: 100%;
+  max-width: none;
+  padding: 8px 11px;
+  font: 14px/21px var(--font-mono);
+  color: var(--g9);
+  background: var(--g0);
+  border: 1px solid var(--g4);
+  border-radius: 6px;
+  margin-top: 6px;
+}
+.setup-plugin label select {
+  appearance: auto;
+  height: 39px;
+  font: 14px/21px var(--font-sans);
+}
+.setup-plugin input::placeholder {
+  color: var(--g6);
+}
+.setup-plugin .setup-key-file {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-style: dashed;
+  position: relative;
+  background: var(--g1);
+  color: var(--guide-muted);
+  font: 500 14px/21px var(--font-sans);
+}
+.setup-key-file span {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.setup-key-file b {
+  font-weight: 600;
+  color: var(--accent-fg);
+}
+.setup-key-file input[type="file"] {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+.setup-key-file:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.setup-plugin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+.setup-plugin .setup-plugin-toggle {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+}
+.setup-plugin-toggle input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: none;
+}
+.setup-plugin :is(a, button:not([class]), summary) {
+  font-weight: 540;
+  color: var(--accent-fg);
+  cursor: pointer;
+}
+.setup-plugin .setup-registration {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+.setup-registration:has(button) a {
+  padding: 8px 12px;
+  line-height: 20px;
+  background: var(--tint);
+  border-radius: 7px;
+  border: 1px solid var(--g4);
+}
+.setup-plugin details {
+  border-top: 1px solid var(--g4);
+  padding: 12px 0;
+}
+.setup-plugin details[open] summary {
+  margin-bottom: 10px;
+}
+.setup-plugin [role="alert"] {
+  color: var(--bad-text);
+}
+.setup-plugin [role="status"] {
+  white-space: pre-wrap;
+}
+@media (max-width: 760px) {
+  .setup-plugin-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-registration {
+    gap: 8px 12px;
+    font-size: 13px;
+  }
+  .setup-plugin-private {
+    align-items: flex-start;
+  }
+}

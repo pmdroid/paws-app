@@ -10,7 +10,8 @@ import { runningCodeHost } from "./running-code-host";
 import { routeHref, pluginHref } from "./route";
 import { Button } from "./ui/button";
 import { RunnerSetup } from "./onboarding-runner";
-import { LocalProject } from "./project-folder";
+import { ProjectRoutes } from "./project-routes";
+import { HostedPolicy, LocalProject } from "./project-folder";
 import { ProjectIntake } from "./project-intake";
 
 type Work = {
@@ -174,12 +175,24 @@ export function ProjectsPage({ admin }: { admin: boolean }) {
           ) : (
             <div className="project-list">
               {folders.map((folder) => (
-                <Row
-                  key={folder.id}
-                  icon={<FolderGit2 size={18} />}
-                  title={folder.name}
-                  detail={folder.branch + " · Local folder"}
-                />
+                <div key={folder.id}>
+                  <Row
+                    icon={<FolderGit2 size={18} />}
+                    title={folder.name}
+                    detail={folder.branch + " · Local folder"}
+                  >
+                    {edit && (
+                      <Button
+                        variant="ghost"
+                        aria-expanded={focus === folder.id}
+                        onClick={() => select(focus === folder.id ? "" : folder.id)}
+                      >
+                        Issue routing
+                      </Button>
+                    )}
+                  </Row>
+                  {edit && focus === folder.id && <ProjectRoutes repository={folder.id} />}
+                </div>
               ))}
               {repositories.map((repository) => (
                 <div key={repository}>
@@ -195,11 +208,17 @@ export function ProjectsPage({ admin }: { admin: boolean }) {
                         aria-expanded={focus === repository}
                         onClick={() => select(focus === repository ? "" : repository)}
                       >
-                        Issue intake
+                        Configure
                       </Button>
                     )}
                   </Row>
-                  {edit && focus === repository && <ProjectIntake repository={repository} />}
+                  {edit && focus === repository && (
+                    <>
+                      <HostedPolicy repository={repository} agents={state.agents?.agents ?? []} />
+                      <ProjectRoutes repository={repository} />
+                      <ProjectIntake repository={repository} />
+                    </>
+                  )}
                 </div>
               ))}
             </div>

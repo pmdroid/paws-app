@@ -1,3 +1,4 @@
+import { SetupEditor, guidedPlugin } from "./plugin-setup";
 import { TrackerLinks } from "./registration-links";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { useEffect, useId, useRef, useState } from "react";
@@ -35,7 +36,7 @@ import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 import { Button } from "./ui/button";
 
-type Entry = PluginSummary &
+export type Entry = PluginSummary &
   FormPart & {
     version: string;
     schemaVersion?: number;
@@ -472,11 +473,13 @@ export function PluginPage({
   head,
   status,
   open,
+  onSubmitReady,
 }: {
   engine: string;
   id: string;
   head?: HTMLElement;
   status?: HTMLElement;
+  onSubmitReady?: (ready: boolean) => void;
   open: (path: string) => void;
 }) {
   const [data, setData] = useState<Listing>();
@@ -488,7 +491,7 @@ export function PluginPage({
   const [checked, setChecked] = useState<Health>();
   const pending = useRef(changes);
   pending.current = changes;
-  const health = usePluginHealth(engine, data);
+  const health = usePluginHealth(engine, head ? data : undefined);
   const [kind, name = id] = id.split(":");
   const plugin = data?.entries.find((entry) => entry.id === id);
   const request = (method: string, body?: unknown) => pluginSettingsRequest(engine, method, body);
@@ -586,6 +589,16 @@ export function PluginPage({
       await load("form");
       setNote(secret ? "Credential saved." : "Credential removed.");
     });
+  if (!head && data && plugin && guidedPlugin(plugin)) {
+    return (
+      <SetupEditor
+        engine={engine}
+        plugin={plugin}
+        onSubmitReady={onSubmitReady}
+        load={() => load()}
+      />
+    );
+  }
   return (
     <div data-design-primitive="">
       {head && createPortal(<PluginHead plugin={plugin} name={name} />, head)}

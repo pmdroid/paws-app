@@ -1,5 +1,5 @@
 import type { Db } from "../db";
-import { authorizeHostedGitHubUser, githubAppAuthorization } from "../auth";
+import { authorizeHostedGitHubUser, githubAppAuthorization, createCodeHostContext } from "../auth";
 import type { CodeHostPlugin, GitHubSetupCalls, HostConnection } from "../plugins";
 import type { WorkspaceMode } from "../workspace";
 import { createHostedGitHubConnect } from "./github-connect";
@@ -55,6 +55,8 @@ export function createGitHubSetupPages(options: {
       const setup = createRepositorySetup({
         ...shared,
         host: { label, repositorySetup },
+        policyHost: (connection) =>
+          host.host(createCodeHostContext({ db: options.store, home: options.home }), connection),
         signIn: gitHubUserSignIn(),
         installations,
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),

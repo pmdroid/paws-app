@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { journalCaught } from "../journal";
 import { OwnValuesForm, type RepositoryPart } from "./plugin-own-values";
 import { pluginSettingsRequest } from "./plugin-requests";
-import { pluginHref, routeHref } from "./route";
+import { pluginHref } from "./route";
 
 type Entry = { id: string; label: string; repository?: RepositoryPart };
 
@@ -27,13 +27,7 @@ export function ProjectIntake({ repository }: { repository: string }) {
   }, [repository]);
   if (failed) return <p role="alert">Couldn’t read issue intake settings. Reopen to retry.</p>;
   if (!entries) return <p role="status">Reading project settings…</p>;
-  if (!entries.length)
-    return (
-      <p>
-        Use the dashboard for work or configure a tracker in{" "}
-        <a href={routeHref({ view: "workspace", page: "plugins" })}>Plugin settings</a>.
-      </p>
-    );
+  if (!entries.length) return null;
   return (
     <>
       {entries.map(({ id, label, repository: part }) => {

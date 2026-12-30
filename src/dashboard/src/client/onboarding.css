@@ -40,17 +40,25 @@
   overflow: hidden;
   isolation: isolate;
 }
-.guide-rail:after {
+.guide-rail:after,
+.guide-scene {
   content: "";
   position: absolute;
   bottom: 0;
   left: 0;
   width: 100%;
   aspect-ratio: 120/115;
-  background: url("./onboarding.svg") center/cover;
+
   z-index: -1;
 }
-.dark .guide-rail:after {
+.guide-rail:has(.guide-scene):after {
+  content: none;
+}
+.guide-rail:after {
+  background: url("./onboarding.svg") center/cover;
+}
+.dark .guide-rail:after,
+.dark .guide-scene {
   filter: brightness(0.76) saturate(0.85);
 }
 .guide-brand,
@@ -155,6 +163,7 @@
   min-height: 0;
 }
 .guide-top {
+  gap: 9px;
   padding: 25px 21px 6px 34px;
   color: var(--guide-muted);
   font-size: 13px;
@@ -304,6 +313,7 @@
   margin: 0 0 13px;
 }
 .guide-card b {
+  border-radius: 10px;
   width: 42px;
   height: 42px;
   font-size: 21px;
@@ -348,7 +358,8 @@
   margin-bottom: 8px;
 }
 @media (max-height: 700px) {
-  .guide-rail:after {
+  .guide-rail:after,
+  .guide-scene {
     opacity: 0.5;
     transform: translateY(40%);
   }
@@ -409,7 +420,8 @@
   }
   .guide-step i svg,
   .guide-step:before,
-  .guide-rail:after {
+  .guide-rail:after,
+  .guide-scene {
     display: none;
   }
   .guide-step:not(:disabled) i {
@@ -584,10 +596,14 @@
 }
 .guide-success {
   display: inline-flex;
-  color: var(--ok-text);
-  gap: 6px;
+  color: #227749;
+  font-weight: 530;
+  gap: 5px;
   align-items: center;
   font-size: 13px;
+}
+.dark .guide-success {
+  color: #68d79d;
 }
 .guide-row strong,
 .guide-card strong {
@@ -647,4 +663,45 @@
   .guide-rail:has(.guide-step:nth-child(7)) .guide-step {
     min-height: 40px;
   }
+}
+.paws-guide footer .guide-save {
+  color: var(--accent-fg);
+  margin-left: auto;
+}
+.guide-save + .guide-primary {
+  margin-left: 0;
+}
+@media (max-width: 520px) {
+  .paws-guide footer:has(.guide-save) {
+    gap: 4px;
+  }
+  .paws-guide footer:has(.guide-save) button {
+    padding-inline: 7px;
+  }
+}
+.guide-checklist .guide-row {
+  padding: 13px 0;
+}
+.guide-status {
+  color: var(--guide-muted);
+}
+.guide-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px 14px;
+  margin: 15px 0 0;
+  border-radius: 7px;
+  background: var(--g2);
+  color: var(--guide-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.guide-notice svg {
+  flex: none;
+  margin-top: 2px;
+}
+.guide-notice.warning {
+  color: var(--warn-text);
+  background: var(--warn-bg);
 }

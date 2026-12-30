@@ -82,7 +82,7 @@ export function saveProfile(source: EnvSource, selection: Profile) {
   try {
     writeFileSync(file, JSON.stringify(profile.parse(selection)));
     fsyncSync(file);
-    // link is exclusive. An existing decision survives even if another process also approved setup.
+    // Invariant: An exclusive link preserves the first approval across competing setup processes.
     linkSync(staging, join(home, NAME));
   } finally {
     closeSync(file);

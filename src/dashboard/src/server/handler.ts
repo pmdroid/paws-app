@@ -640,7 +640,7 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
   const url = new URL(request.url);
   const relative = url.pathname === DASHBOARD_PATH ? "index.html" : relativePagePath(url.pathname);
-  if (!relative || removedPage(relative)) return text("Not found", 404);
+  if (!relative || /^projects\/.+/.test(relative)) return text("Not found", 404);
   if (/^runs\/[A-Za-z0-9_-]{1,128}\/transcript\/?$/.test(relative))
     return pageHtml(staticDir, "transcript.html", csrfToken);
   if (relative === "index.html" || !isPublicFile(relative)) return indexHtml(staticDir, csrfToken);
@@ -682,13 +682,6 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   return new Response(request.method === "HEAD" ? null : body, {
     headers: { ...headers, "Content-Length": String(body.size) },
   });
-}
-
-const REMOVED_PAGES = ["projects"];
-
-function removedPage(relative: string): boolean {
-  const head = relative.split("/")[0];
-  return head !== undefined && REMOVED_PAGES.includes(head);
 }
 
 function relativePagePath(pathname: string): string | null {

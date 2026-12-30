@@ -194,7 +194,14 @@ function PrepareHost({ local, refresh }: { local: Local; refresh: () => void }) 
 }
 
 type Capacity = { hosts: VmHost[]; allowance?: { inUse: number; limit: number } };
-export function RunnerSetup() {
+export function RunnerSetup({
+  options = [],
+  onProvider,
+}: {
+  options?: { id: string; label: string }[];
+  onProvider?: (id: string) => void;
+} = {}) {
+  const providers = new Map(options.map(({ id, label }) => [id.slice(id.indexOf(":") + 1), label]));
   const [choice, choose] = useState("later");
   const [attempt, retry] = useState(0);
   const [local, setLocal] = useState<Local>();
@@ -238,7 +245,8 @@ export function RunnerSetup() {
       active = false;
     };
   }, [choice, attempt]);
-  const selected = catalog?.plugins.find((item) => choice === "provider:" + item.id);
+  for (const item of catalog?.plugins ?? []) providers.set(item.id, item.label);
+  const selected = catalog?.plugins?.find((item) => choice === "provider:" + item.id);
   const network = catalog?.network;
   const slots = capacity?.hosts
     .filter((h) => h.online && h.status === "active")
@@ -269,13 +277,17 @@ export function RunnerSetup() {
         <NativeSelect
           value={choice}
           disabled={saving}
-          onChange={(event) => choose(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value;
+            choose(value);
+            onProvider?.(value.startsWith("provider:") ? "vm-provider:" + value.slice(9) : "");
+          }}
         >
           <option value="later">Set up later</option>
           <option value="host">This Linux machine</option>
-          {catalog?.plugins.map((item) => (
-            <option key={item.id} value={"provider:" + item.id}>
-              {item.label}
+          {Array.from(providers, ([id, label]) => (
+            <option key={id} value={"provider:" + id}>
+              {label}
             </option>
           ))}
         </NativeSelect>

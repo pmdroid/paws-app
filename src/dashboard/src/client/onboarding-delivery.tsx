@@ -341,7 +341,7 @@ export function Delivery({
   if (!state) return feedback;
   if (state.webhookManaged)
     return (
-      <>
+      <div className="delivery-pane">
         <div className="guide-row">
           <Lock size={18} />
           <div>
@@ -349,8 +349,17 @@ export function Delivery({
             <small>{state.activeWebhook ?? "No dedicated public origin"}</small>
           </div>
         </div>
+        {state.activeWebhook &&
+          state.routes.map((route) => (
+            <Route key={route.path} url={state.activeWebhook + route.path} at={route.verifiedAt} />
+          ))}
+        {!!state.routes.length && (
+          <Button size="compact" variant="outline" onClick={() => void request()} disabled={busy}>
+            Check deliveries
+          </Button>
+        )}
         {feedback}
-      </>
+      </div>
     );
   const { networkLabel, delivery, probe } = state;
   const funnel = method === "funnel";

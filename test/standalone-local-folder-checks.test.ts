@@ -694,3 +694,44 @@ test("a policy proposal preserves committed roles and only adds a missing checks
   expect(result.patch).toContain("+++ b/.agents/closeout.yaml");
   expect(await gitFeed(path, result.patch, "apply", "--check", "-")).toBe("");
 });
+
+test("explicit approval adds one setup branch and preserves the checkout and dirty files", async () => {
+  const { path, head } = await ownersFolder(fresh());
+  const service = folders();
+  const proposal = {
+    head,
+    implementer: { agent: "writer", model: null },
+    reviewer: { agent: "reader", model: null },
+    command: ["bun", "test"],
+  };
+  const input = { path, branch: null, proposal };
+  const preview = await service.inspect(input);
+  if (!preview.ok || !preview.approval) throw new Error("missing approval key");
+  await Bun.write(path + "/dirty", "keep");
+  const before = await gitIn(path, "status", "--porcelain");
+  expect(await service.inspect({ ...input, approval: "a".repeat(64) })).toMatchObject({
+    ok: false,
+  });
+  const request = { ...input, approval: preview.approval };
+  const expected = "paws-setup-" + preview.approval.slice(0, 16);
+  for (let retry = 0; retry < 2; retry++) {
+    expect(await service.inspect(request)).toMatchObject({ ok: true, setupBranch: expected });
+  }
+  expect(await gitIn(path, "show", expected + ":.agents/paws.yaml")).toContain("writer");
+  expect(await gitIn(path, "show", expected + ":.agents/closeout.yaml")).toContain("bun");
+  expect((await gitIn(path, "rev-parse", "HEAD")).trim()).toBe(head);
+  expect(await gitIn(path, "status", "--porcelain")).toBe(before);
+});
+
+test("an invalid committed policy is never replaced or approved", async () => {
+  const { path, head } = await ownersFolder(fresh(), { ".agents/paws.yaml": "agents: [" });
+  const preview = await folders().inspect({
+    path,
+    branch: null,
+    proposal: { head, command: ["bun", "test"] },
+  });
+  if (!preview.ok) throw new Error(preview.message);
+  expect(preview.config).toBe("invalid");
+  expect(preview.patch).not.toContain("paws.yaml");
+  expect(preview.approval).toBeUndefined();
+});

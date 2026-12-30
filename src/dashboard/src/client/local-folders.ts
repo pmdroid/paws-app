@@ -102,6 +102,9 @@ export type ProjectPreview = {
   }[];
   checkIds: string[];
   patch?: string;
+  approval?: string;
+  setupBranch?: string;
+  proposalUrl?: string;
   head: string;
   branch: string;
   config: string;
@@ -112,10 +115,11 @@ export async function inspectLocalFolder(
   path: string,
   branch: string,
   proposal?: Proposal,
+  approval?: string,
 ): Promise<{ ok: true; preview: ProjectPreview } | Refused> {
   const answer = await send(LOCAL_FOLDERS_API_PATH + "/inspect", {
-    method: "POST",
-    body: JSON.stringify({ path, branch: branch.trim() || null, proposal }),
+    method: approval ? "PUT" : "POST",
+    body: JSON.stringify({ path, branch: branch.trim() || null, proposal, approval }),
   });
   if (!answer.ok) return answer;
   return { ok: true, preview: answer.body as ProjectPreview };
@@ -132,3 +136,16 @@ export const addLocalFolder = (
 
 export const removeLocalFolder = (id: string): Promise<Answer> =>
   change(`${LOCAL_FOLDERS_API_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+export async function inspectHostedProject(
+  repository: string,
+  proposal?: Proposal,
+  approval?: string,
+): Promise<{ ok: true; preview: ProjectPreview } | Refused> {
+  const answer = await send("/api/workspaces/repository-setup", {
+    method: "PATCH",
+    body: JSON.stringify({ repository: repository.toLowerCase(), proposal, approval }),
+  });
+  if (!answer.ok) return answer;
+  return { ok: true, preview: answer.body as ProjectPreview };
+}

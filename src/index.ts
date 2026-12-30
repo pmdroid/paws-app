@@ -2359,7 +2359,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
       port: env.port,
       linearWebhookReady: async () => (await linearSource?.webhookReady?.()) ?? false,
-      ...webhookReceivers,
+      ...networkSetup.watch(webhookReceivers, "dashboard"),
       db: store,
       store,
       jobLoop: roleRunsJobs(runtime.role) ? () => jobLoop?.liveness() ?? null : undefined,
@@ -2582,7 +2582,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     try {
       webhookServer = startWebhookServer(
         webhookAddress.port,
-        webhookReceivers,
+        networkSetup.watch(webhookReceivers, "dedicated"),
         networkSetup.policy,
       );
     } catch (error) {

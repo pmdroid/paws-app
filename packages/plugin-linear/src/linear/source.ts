@@ -892,6 +892,11 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         return delegated || (open && (await state.get(startedFromPawsKey(externalId))) !== null);
       },
       canReadTeam: (teamId, request) => access.team(teamId, request),
+      async projects(cursor, request) {
+        const app = installationOf(await state.get(INSTALLATION));
+        if (!app || !access.projects) throw new Error("Connect this tracker again.");
+        return access.projects({ ...app, cursor, team: settings.team }, request);
+      },
       files: {
         origin: "https://uploads.linear.app",
         download: createLinearFileTransfer({

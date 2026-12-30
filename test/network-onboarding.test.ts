@@ -4,7 +4,12 @@ import { expect, test } from "bun:test";
 import { GITHUB_APP_RECORD } from "../src/config";
 import { createNetworkSetup, startWebhookServer } from "../src/server";
 import { inspectNetwork } from "../src/server/network-inspect";
-import { openLocalWorkspace, writeSecretSteps } from "../src/db";
+import {
+  advanceGithubConnectionSteps,
+  ensureGithubConnectionSteps,
+  openLocalWorkspace,
+  writeSecretSteps,
+} from "../src/db";
 import { tempStore } from "./pglite";
 import { startPaws } from "../src/index";
 import { migratedHome } from "./helpers";
@@ -245,6 +250,96 @@ test("a Funnel plan never edits host routes and fails closed on host or route ch
     expect(new Set(calls)).toEqual(
       new Set(["tailscale status --json", "tailscale funnel status --json"]),
     );
+  } finally {
+    await close();
+  }
+}, 30000);
+
+test("signed host proof is restricted to the effective listener, installation, workspace and origin", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await openLocalWorkspace(db, { workspaceId: "one", userId: "owner", now: 1 });
+    await db.run((q) => writeSecretSteps(q, GITHUB_APP_RECORD, "fixture", null));
+    const boot = (address?: string, port?: string, shared = false) =>
+      createNetworkSetup({
+        store: db,
+        shared,
+        deployment: {
+          ...(address ? { PAWS_WEBHOOK_URL: address } : {}),
+          ...(port ? { PAWS_WEBHOOK_PORT: port } : {}),
+        },
+        validate: () => undefined,
+      });
+    const path = "/webhooks/github";
+    const host = gitHubHost("synthetic-key", { accept: async () => undefined });
+    const receivers = { codeHost: host, webhooks: () => true };
+    const origin = "https://hooks.example.test";
+    const managed = await boot(origin, "8790");
+    const body = JSON.stringify({ installation: { id: 17 } });
+    let id = 0;
+    async function post(setup: typeof managed, listener: "dashboard" | "dedicated") {
+      const server = startWebhookServer(0, setup.watch(receivers, listener));
+      try {
+        const response = await fetch("http://127.0.0.1:" + server.port + path, {
+          method: "POST",
+          body,
+          headers: {
+            "x-hub-signature-256":
+              "sha256=" + createHmac("sha256", "synthetic-key").update(body).digest("hex"),
+            "x-github-delivery": "example-" + ++id,
+            "x-github-event": "ping",
+          },
+        });
+        expect(response.status).toBe(200);
+      } finally {
+        await server.stop();
+      }
+    }
+    await post(managed, "dashboard");
+    expect(await managed.verifyHostDelivery("one")).toBe(false);
+    const shared = await boot(origin, "8790", true);
+    await post(shared, "dedicated");
+    expect(await shared.verifyHostDelivery("one")).toBe(false);
+    const binding = {
+      id: "conn-a",
+      workspaceId: "one",
+      account: null,
+      repositories: [],
+      generation: 1,
+      details: { installationId: "17" },
+    };
+    const connected = {
+      ...host,
+      context: {
+        ...host.context,
+        connections: { ...host.context.connections, list: async () => [binding] },
+      },
+    };
+    receivers.codeHost = connected;
+    await post(shared, "dedicated");
+    expect(await shared.verifyHostDelivery("one")).toBe(true);
+    expect(await shared.verifyHostDelivery("two")).toBe(false);
+    expect(await (await boot("https://other.example.test", "8790")).verifyHostDelivery("one")).toBe(
+      false,
+    );
+    expect(await (await boot()).verifyHostDelivery("one")).toBe(false);
+    const dashboard = await boot(origin);
+    expect(await dashboard.verifyHostDelivery("one")).toBe(false);
+    await post(dashboard, "dashboard");
+    expect(await dashboard.verifyHostDelivery("one")).toBe(true);
+    expect(await managed.verifyHostDelivery("one")).toBe(false);
+    await db.transaction(function* (q) {
+      yield* ensureGithubConnectionSteps(q, "one");
+      yield* advanceGithubConnectionSteps(q, {
+        workspaceId: "one",
+        expectedGeneration: 0,
+        secretId: "fixture",
+        actorId: null,
+        installationId: "18",
+        repositories: [],
+      });
+    });
+    expect(await dashboard.verifyHostDelivery("one")).toBe(false);
   } finally {
     await close();
   }

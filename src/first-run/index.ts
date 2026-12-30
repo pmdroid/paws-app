@@ -215,8 +215,8 @@ export function startFirstRun(
   function stop() {
     clearTimeout(timeout);
     if (capability) rmSync(join(home, LINK), { force: true });
-    void probe?.stop(true);
-    void server.stop(true);
+    void probe?.stop(true).catch(() => console.error("Could not stop the setup probe."));
+    void server.stop(true).catch(() => console.error("Could not stop the setup server."));
   }
   try {
     rmSync(join(home, LINK), { force: true });

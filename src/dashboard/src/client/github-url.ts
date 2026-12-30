@@ -66,7 +66,7 @@ export function appRegistration(origin: string, app: App, local: boolean, organi
       : "Leave webhooks inactive until a separate public address is ready.",
     "Leave Workflows off. Let the owner enter secrets and upload the PEM directly in Paws. Do not select repositories yet.",
   ].join("\n");
-  return { url: url.href, instructions, callbacks };
+  return { url: url.href, instructions, callbacks, manage: new URL("./", url).href };
 }
 export const issueVmManual =
   "https://github.com/pmdroid/paws-app/blob/main/deploy/issue-vm/README.md";

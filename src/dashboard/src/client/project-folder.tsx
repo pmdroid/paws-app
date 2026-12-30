@@ -1,11 +1,13 @@
 import { useRef, useState } from "react";
 import type { InstalledAgent } from "../agents";
-import { routeHref } from "./route";
+import { PluginChoices } from "./onboarding-plugins";
+import { routeHref, pluginHref } from "./route";
 import { type FolderList, renderFolderPicker } from "./folder-picker";
 import {
   addLocalFolder,
   listFolders,
   inspectLocalFolder,
+  inspectHostedProject,
   type ProjectPreview,
   type Proposal,
 } from "./local-folders";
@@ -39,11 +41,11 @@ export function LocalProject({ cancel, agents }: { cancel: () => void; agents: I
       if (result.ok) show(result.list);
       else fail(result.error);
     });
-  const propose = (proposal: Proposal) => {
+  const propose = (proposal: Proposal, approval?: string) => {
     if (!preview) return;
     void run(async () => {
       set({ ...preview, patch: undefined });
-      const result = await inspectLocalFolder(path, preview.branch, proposal);
+      const result = await inspectLocalFolder(path, preview.branch, proposal, approval);
       if (result.ok) set(result.preview);
       else fail(result.error);
     });
@@ -131,41 +133,7 @@ export function LocalProject({ cancel, agents }: { cancel: () => void; agents: I
         </details>
         {preview && (
           <>
-            <div className="project-row">
-              <strong>{preview.branch}</strong>
-              <code>{preview.head.slice(0, 10)}</code>
-            </div>
-            <div className="project-row">
-              <code>.agents/paws.yaml</code>
-              <span>{preview.config}</span>
-            </div>
-            <div className="project-row">
-              <code>.agents/closeout.yaml</code>
-              <span>{preview.checks}</span>
-            </div>
-            {preview.roles.map(({ role, agent, model, provider }) => (
-              <p key={role}>
-                {role === "implementer" ? "Implementer" : "Reviewer"} ·{" "}
-                {[agent, provider, model ?? "Default model"].filter(Boolean).join(" · ")}
-              </p>
-            ))}
-            {preview.checkIds.length > 0 && <p>Checks · {preview.checkIds.join(", ")}</p>}
-            {preview.agents.some(
-              (agent) => !agents.some((installed) => installed.id === agent),
-            ) && (
-              <p>
-                One or more agents are unavailable.{" "}
-                <a href={routeHref({ view: "workspace", page: "plugins" })}>Manage plugins</a>
-              </p>
-            )}
-            {(preview.config === "missing" || preview.checks === "missing") && (
-              <PolicyEditor
-                key={preview.head}
-                preview={preview}
-                agents={agents}
-                propose={propose}
-              />
-            )}
+            <PolicySummary preview={preview} agents={agents} propose={propose} hosted={false} />
             {(preview.config !== "valid" || preview.checks !== "valid") && (
               <p role="status">
                 Commit the missing or corrected policy before starting work.{" "}
@@ -191,15 +159,126 @@ export function LocalProject({ cancel, agents }: { cancel: () => void; agents: I
   );
 }
 
-function PolicyEditor({
-  preview,
-  agents,
-  propose,
-}: {
+type EditorProps = {
   preview: ProjectPreview;
   agents: InstalledAgent[];
-  propose: (proposal: Proposal) => void;
+  hosted: boolean;
+  propose: (proposal: Proposal, approval?: string) => void;
+};
+function PolicySummary({ preview, agents, propose, hosted }: EditorProps) {
+  return (
+    <>
+      <div className="project-row">
+        <strong>{preview.branch}</strong>
+        <code>{preview.head.slice(0, 10)}</code>
+      </div>
+      <div className="project-row">
+        <code>.agents/paws.yaml</code>
+        <span>{preview.config}</span>
+      </div>
+      <div className="project-row">
+        <code>.agents/closeout.yaml</code>
+        <span>{preview.checks}</span>
+      </div>
+      {preview.roles.map(({ role, agent, model, provider }) => (
+        <p key={role}>
+          {role === "implementer" ? "Implementer" : "Reviewer"} ·{" "}
+          {[agent, provider, model ?? "Default model"].filter(Boolean).join(" · ")}
+        </p>
+      ))}
+      {preview.checkIds.length > 0 && <p>Checks · {preview.checkIds.join(", ")}</p>}
+      {preview.agents
+        .filter((agent) => !agents.some((installed) => installed.id === agent))
+        .map((agent) => (
+          <details key={agent}>
+            <summary>Missing agent · {agent}</summary>
+            <PluginChoices
+              kind="agent-provider"
+              only={"agent-provider:" + agent}
+              configure={(id) => window.location.assign(pluginHref(id))}
+            />
+          </details>
+        ))}
+      {preview.roles.map(({ role, agent, model }) => {
+        const installed = agents.find((entry) => entry.id === agent);
+        if (!installed) return null;
+        if (role === "reviewer" && !installed.supports.review)
+          return (
+            <p key={role} role="alert">
+              {installed.label} does not support review.
+            </p>
+          );
+        if (
+          model &&
+          installed.models?.length &&
+          !installed.models.some((item) => item.id === model)
+        )
+          return (
+            <p key={role} role="alert">
+              {installed.label} does not list model {model}.
+            </p>
+          );
+        return null;
+      })}
+      {(preview.config === "missing" || preview.checks === "missing") && (
+        <PolicyEditor
+          key={preview.head}
+          preview={preview}
+          agents={agents}
+          propose={propose}
+          hosted={hosted}
+        />
+      )}
+    </>
+  );
+}
+export function HostedPolicy({
+  repository,
+  agents,
+}: {
+  repository: string;
+  agents: InstalledAgent[];
 }) {
+  const [preview, show] = useState<ProjectPreview>();
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  const pending = useRef(false);
+  async function inspect(proposal?: Proposal, approval?: string) {
+    if (pending.current) return;
+    pending.current = true;
+    wait(true);
+    fail("");
+    try {
+      const result = await inspectHostedProject(repository, proposal, approval);
+      if (result.ok) show(result.preview);
+      else {
+        show(undefined);
+        fail(result.error);
+      }
+    } finally {
+      wait(false);
+      pending.current = false;
+    }
+  }
+  return (
+    <div className="grid gap-2">
+      <Button variant="outline" type="button" disabled={busy} onClick={() => void inspect()}>
+        {busy ? "Checking…" : preview ? "Recheck policy" : "Inspect project policy"}
+      </Button>
+      {error && <p role="alert">{error}</p>}
+      {preview && (
+        <PolicySummary
+          hosted={true}
+          agents={agents}
+          preview={preview}
+          propose={(proposal, approval) => void inspect(proposal, approval)}
+        />
+      )}
+    </div>
+  );
+}
+
+function PolicyEditor({ preview, agents, propose, hosted }: EditorProps) {
   const [writer, write] = useState(0);
   const [reviewer, review] = useState(0);
   const [command, enter] = useState("");
@@ -223,13 +302,16 @@ function PolicyEditor({
   const config = preview.config === "missing";
   const checks = preview.checks === "missing";
   const ready = (!config || (primary && secondary)) && (!checks || command.trim());
-  const submit = () => {
+  const submit = (approval?: string) => {
     change(false);
-    propose({
-      head: preview.head,
-      ...(config ? { implementer: primary?.profile, reviewer: secondary?.profile } : {}),
-      ...(checks ? { command: command.trim().split(/\s+/) } : {}),
-    });
+    propose(
+      {
+        head: preview.head,
+        ...(config ? { implementer: primary?.profile, reviewer: secondary?.profile } : {}),
+        ...(checks ? { command: command.trim().split(/\s+/) } : {}),
+      },
+      approval,
+    );
   };
   return (
     <details className="project-proposal" onChange={() => change(true)}>
@@ -293,15 +375,15 @@ function PolicyEditor({
           </p>
         </>
       )}
-      <Button variant="outline" type="button" disabled={!ready} onClick={submit}>
+      <Button variant="outline" type="button" disabled={!ready} onClick={() => submit()}>
         Review patch
       </Button>
       {!edited && preview.patch && (
         <>
           <pre>{preview.patch}</pre>
           <p>
-            Review and apply on a separate branch from {preview.head.slice(0, 10)}. Merge the
-            changes into {preview.branch} and recheck.
+            Review the files before creating a separate branch from {preview.head.slice(0, 10)}.
+            Merge into {preview.branch} when ready, then recheck.
           </p>
           <a
             download={"paws-" + preview.head.slice(0, 10) + ".patch"}
@@ -309,6 +391,21 @@ function PolicyEditor({
           >
             Download patch
           </a>
+          {preview.proposalUrl ? (
+            <a href={preview.proposalUrl} rel="noreferrer" target="_blank">
+              Review setup pull request
+            </a>
+          ) : preview.setupBranch ? (
+            <p role="status">
+              Created <code>{preview.setupBranch}</code>. Your checkout is unchanged.
+            </p>
+          ) : (
+            preview.approval && (
+              <Button type="button" onClick={() => submit(preview.approval)}>
+                {hosted ? "Approve and open setup pull request" : "Approve and create setup branch"}
+              </Button>
+            )
+          )}
         </>
       )}
     </details>

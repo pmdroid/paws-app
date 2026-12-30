@@ -1,5 +1,3 @@
-import { checkoutPolicyFiles, createGitReader, loadMemoryPolicy } from "../closeout-spec";
-import { readMirrorRepositoryConfig } from "../repository-config";
 import { basename, resolve } from "node:path";
 import { isLocalRepository, ulid, type LocalRepositoryId, type RepositoryId } from "../core";
 import {
@@ -12,7 +10,9 @@ import {
 } from "../db";
 import { createCopyCommits, createLocalAccess } from "./access";
 import { createLocalAcceptance } from "./acceptance";
-import { previewPolicyPatch, type PolicyProposal } from "./policy-patch";
+import { createBranchWriter } from "./accept";
+import { inspectProjectPolicy, createPolicyCommit } from "./setup-policy";
+import { type PolicyProposal } from "./policy-patch";
 import { createFolderBrowser } from "./browse";
 import { createFolderCopies } from "./copies";
 import { createReturnedChanges } from "./returned";
@@ -109,7 +109,7 @@ export function createLocalRepositories(options: {
     register,
     /* Security: Inspection reads only committed files in a temporary copy subject to registration checks. */
     async inspect(
-      input: { path: string; branch: string | null; proposal?: PolicyProposal },
+      input: { path: string; branch: string | null; proposal?: PolicyProposal; approval?: string },
       signal?: AbortSignal,
     ) {
       if (
@@ -125,39 +125,44 @@ export function createLocalRepositories(options: {
           signal,
         );
         if (!check.usable) return invalid(check.message);
-        if (input.proposal && input.proposal.head !== check.head)
-          return invalid("The branch changed. Inspect it again before generating a patch.");
         const folder = copies.path(id);
-        const [config, checks] = await Promise.all([
-          readMirrorRepositoryConfig(folder, createGitReader(), check.head),
-          checkoutPolicyFiles(folder, check.head),
-        ]);
-        const diff = input.proposal
-          ? previewPolicyPatch(input.proposal, {
-              config: config.missing === true,
-              checks: checks.ok && checks.absent,
-            })
-          : undefined;
-        if (diff?.error) return invalid(diff.error);
-        const policy = checks.ok && !checks.absent ? loadMemoryPolicy(checks.files) : null;
-        const roles = (["implementer", "reviewer"] as const).flatMap((role) => {
-          const value = config.agents?.[role];
-          return value
-            ? [{ role, agent: value.agent, model: value.model, provider: value.provider ?? null }]
-            : [];
-        });
-        const agents = [...new Set(roles.map(({ agent }) => agent))];
-        return {
-          ok: true as const,
-          branch: check.branch,
-          head: check.head,
-          config: config.missing ? "missing" : config.error ? "invalid" : "valid",
-          checks: !checks.ok ? "invalid" : checks.absent ? "missing" : "valid",
-          agents,
-          roles,
-          checkIds: policy?.ok && !policy.absent ? policy.policy.items.map((item) => item.id) : [],
-          ...(diff?.patch ? { patch: diff.patch } : {}),
-        };
+        const inspected = await inspectProjectPolicy(
+          folder,
+          check.head,
+          check.branch,
+          resolve(input.path),
+          input.proposal,
+        );
+        if (!inspected.preview) return invalid(inspected.error);
+        const result = inspected.preview;
+        if (!input.approval) return result;
+        if (!result.patch || input.approval !== result.approval)
+          return invalid("Review the current patch before creating a setup branch.");
+        const change = await createPolicyCommit(
+          folder,
+          check.head,
+          result.patch,
+          input.approval,
+          signal,
+        );
+        const written = await createBranchWriter(copies).write(
+          { id, path: resolve(input.path), branch: check.branch },
+          change,
+          {
+            tried: () => {},
+            mayWrite: async () => {
+              signal?.throwIfAborted();
+              return (await store.run(storedWorkspaceModeSteps)) === "local"
+                ? null
+                : { outcome: "refused", reason: "not_writable" };
+            },
+          },
+        );
+        if (written.outcome !== "accepted")
+          return invalid(
+            "Could not create the setup branch. Recheck the folder or download the patch.",
+          );
+        return { ...result, setupBranch: written.branch };
       } finally {
         await copies.discard(id);
       }

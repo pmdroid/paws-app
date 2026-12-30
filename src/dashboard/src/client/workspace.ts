@@ -1,4 +1,4 @@
-import { renderInvitation, initializeGuide, type GuideProgress } from "./onboarding";
+import { clearGuide, renderInvitation, initializeGuide, type GuideProgress } from "./onboarding";
 import { initializeAccountSettings } from "./account-settings";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
@@ -91,6 +91,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     }
     return false;
   }
+  if (!response.ok) clearGuide();
   if (response.status === 401 || response.status === 403) {
     clearAllTextDrafts();
     const state = (await response.json().catch((caughtError4) => {
