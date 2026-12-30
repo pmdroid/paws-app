@@ -52,3 +52,20 @@ export function trackerRegistration(base: string, callback: string, webhook: str
     ].join("\n"),
   };
 }
+
+/* Why: A fresh app follows the delivery choice made in setup. Never enable delivery again for a workspace that selected polling. */
+export function trackerSetupRegistration(
+  base: string,
+  callback: string,
+  webhook: string | null,
+  saved: Record<string, unknown>,
+) {
+  const receive = saved.webhooks === true || (saved.webhooks === undefined && !saved.clientId);
+  const registration = trackerRegistration(base, callback, receive ? webhook : null);
+  return (
+    registration && {
+      ...registration,
+      includesWebhook: new URL(registration.url).searchParams.has("webhook.url"),
+    }
+  );
+}

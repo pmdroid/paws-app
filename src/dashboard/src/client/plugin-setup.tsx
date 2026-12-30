@@ -1,7 +1,7 @@
 import { FileText, Lock } from "lucide-react";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
-import { trackerRegistration } from "../../../onboarding/registration";
+import { trackerSetupRegistration } from "../../../onboarding/registration";
 import type { Entry } from "./plugin-settings";
 import { Field, shownFields, type Values } from "./plugin-fields";
 import { PluginActionBar, stateLabels } from "./plugin-actions";
@@ -258,7 +258,7 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
   const [notice, note] = useState("");
   const [stale, requireReload] = useState(false);
   const [completed, finish] = useState(false);
-  const values = changes ?? plugin.workspace;
+  const draft = changes ?? plugin.workspace;
   const fields = shownFields(plugin);
   const slots = [...plugin.bindings, ...(plugin.secrets ?? [])];
   const connected = plugin.status?.connected;
@@ -278,12 +278,14 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
   const webhook = plugin.copy?.find((entry) => entry.id === "webhook-url")?.value ?? null;
   const callback = plugin.copy?.find((entry) => entry.id === "callback-url")?.value;
   const link = plugin.links?.[0]?.url;
-  const receive = values.webhooks ?? plugin.defaults.webhooks;
   const registration =
     trackerPage && link && callback
-      ? trackerRegistration(link, callback, receive ? webhook : null)
+      ? trackerSetupRegistration(link, callback, webhook, draft)
       : null;
-  const postedWebhook = registration && new URL(registration.url).searchParams.has("webhook.url");
+  const postedWebhook = registration?.includesWebhook;
+  const values =
+    postedWebhook && draft.webhooks === undefined ? { ...draft, webhooks: true } : draft;
+  const receive = values.webhooks ?? plugin.defaults.webhooks;
   const modify = (key: string, value: unknown) => {
     const next = { ...values };
     if (value === undefined || value === "") delete next[key];
@@ -485,6 +487,9 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
                 {field("appUserId")}
               </div>
               {field("webhooks")}
+              {receive === true && !postedWebhook && (
+                <p role="alert">Set up a public receiver in Webhooks or switch to polling.</p>
+              )}
               {secret("webhookSecret")}
               {registration && (
                 <details>

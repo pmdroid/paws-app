@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { trackerRegistration } from "./registration";
+import { trackerRegistration, trackerSetupRegistration } from "./registration";
 
 const origin = "https://paws.example.com";
 const hook = "https://hooks.example.com";
@@ -28,4 +28,20 @@ test("the tracker registers only resolved URLs and shows the two authorization g
       web,
     ),
   ).toBeNull();
+});
+
+test("new app follows a dedicated receiver without overriding an existing polling choice", () => {
+  const register = (saved: Record<string, unknown>, address: string | null = hook) =>
+    trackerSetupRegistration(
+      "https://tracker.example/register",
+      origin + "/callback",
+      address,
+      saved,
+    );
+  expect(register({})?.includesWebhook).toBe(true);
+  expect(register({}, null)?.includesWebhook).toBe(false);
+  expect(register({}, origin + "/webhook")?.includesWebhook).toBe(false);
+  expect(register({ webhooks: false })?.includesWebhook).toBe(false);
+  expect(register({ clientId: "existing" })?.includesWebhook).toBe(false);
+  expect(register({ clientId: "existing", webhooks: true })?.includesWebhook).toBe(true);
 });

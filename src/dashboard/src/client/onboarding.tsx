@@ -179,6 +179,7 @@ export type GuideProgress = {
 type Viewer = {
   name: string;
   user: string;
+  handle?: string | null;
   credit?: string | null;
   role: "admin" | "member";
   workspaceId: string;
@@ -293,11 +294,8 @@ function Workspace({ viewer }: { viewer: Viewer }) {
   );
 }
 
-function login(viewer: Viewer) {
-  return viewer.credit?.match(/^\d+\+([a-z0-9-]+)@users\.noreply\.github\.com$/i)?.[1];
-}
 function Account({ viewer }: { viewer: Viewer }) {
-  const handle = login(viewer);
+  const handle = viewer.handle;
   return (
     <div className="guide-row">
       <Host size={19} />
@@ -732,7 +730,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
                 <Review
                   member={member}
                   name={viewer.name}
-                  identity={login(viewer) ? "@" + login(viewer) : viewer.user}
+                  identity={viewer.handle ? "@" + viewer.handle : viewer.user}
                   team={!viewer.local}
                   workflow={mode.label + (preset === "local" ? " · dashboard intake" : "")}
                   provider={preset !== "local"}

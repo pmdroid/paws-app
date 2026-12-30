@@ -8,6 +8,7 @@ type Allowance = { inUse: number; limit: number; grantEndsAt: number | null };
 type Facts = { workspacePays?: boolean; issueVms?: boolean };
 type Source = { label: string; linked: boolean; source: string };
 type Network = {
+  networkLabel: string;
   delivery: { method: string } | null;
   restart: boolean;
   routes: { verifiedAt: number | null }[];
@@ -102,7 +103,7 @@ export function Review({ member, name, identity, workflow, provider, team }: Pro
     (network?.restart
       ? "Restart required"
       : network?.delivery?.method === "funnel"
-        ? "Tailscale Funnel"
+        ? network.networkLabel + " Funnel"
         : network?.activeWebhook
           ? "HTTPS webhooks"
           : "Public delivery off");

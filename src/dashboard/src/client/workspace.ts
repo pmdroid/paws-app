@@ -157,6 +157,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     name: named,
     local,
     user: session.user?.name || "Your account",
+    handle:
+      session.user?.email?.match(/^\d+\+([a-z0-9-]+)@users\.noreply\.github\.com$/i)?.[1] ?? null,
     credit: session.commitCredit,
     csrf: session.csrfToken,
   });
