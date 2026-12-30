@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { useSyncExternalStore } from "react";
-import { Check, Moon, SlidersHorizontal, Sun } from "lucide-react";
+import { Check, Moon, Sun } from "lucide-react";
 import { Button } from "./ui/button";
 
 export type Appearance = "system" | "light" | "dark";
@@ -135,22 +135,6 @@ export function AppearanceChoices() {
             </button>
           );
         })}
-      </div>
-      <div className="adm-row">
-        <SlidersHorizontal />
-        <div className="adm-copy">
-          <b>Show issue details</b>
-          <small>Show the sidebar next to the agent transcript on this screen size.</small>
-        </div>
-        <button
-          type="button"
-          className="adm-switch"
-          role="switch"
-          aria-label="Show issue details"
-          id="issue-details-preference"
-        >
-          <i />
-        </button>
       </div>
     </>
   );

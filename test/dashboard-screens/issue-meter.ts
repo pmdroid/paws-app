@@ -194,8 +194,9 @@ const detailed = async (page: Page) => {
   await showIssueView(page, "detailed");
   // Why: The previous Detailed view opens the meter automatically.
   if (!(await page.locator(".issue-meter[open]").isVisible())) {
-    await page.locator(".issue-actions-menu > summary").click();
-    await page.getByRole("button", { name: "Time and cost", exact: true }).click();
+    if (await page.locator(".work-details-open").isVisible())
+      await page.locator(".work-details-open").click();
+    await page.locator(".issue-meter > summary").click();
   }
   await page.locator(".issue-meter[open]").waitFor();
 };
@@ -212,7 +213,7 @@ export default [
     ready: METER,
     act: async (page: Page) => {
       await showIssueView(page, "simple");
-      const toggle = page.locator('#issue-rail-toggle[aria-expanded="false"]');
+      const toggle = page.locator(".work-details-open");
       if (await toggle.isVisible()) await toggle.click();
       const usage = page.locator(".issue-rail-usage > summary");
       if (await usage.isVisible()) await usage.click();
