@@ -1,5 +1,4 @@
-import { hootContracts } from "./hoot";
-import type { HootConfig } from "./hoot-settings";
+import type { AppConfiguration } from "./app-configuration";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   pruneHootStatesSteps,
@@ -18,10 +17,9 @@ import {
   validWorkspaceCsrf,
 } from "../workspace";
 
-export const LINK_START = "/api/integrations/hoot/v1/links/start";
-export const LINK_EXCHANGE = "/api/integrations/hoot/v1/links/exchange";
-export const LINK_REVOKE = hootContracts.revoke.path;
-export const LINK_APPROVE = "/api/integrations/hoot/v1/links/authorize";
+export const LINK_START = "/links/start";
+export const LINK_EXCHANGE = "/links/exchange";
+export const LINK_REVOKE = "/links/revoke";
 export const USER_GRANT = "x-paws-user-grant";
 
 const TEN_MINUTES = 10 * 60_000;
@@ -34,12 +32,12 @@ const workRequestKey = (value: string) => hash(`paws_work:${value}`);
 const s256 = (value: string) => createHash("sha256").update(value).digest("base64url");
 const noStore = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
 
-export type HootActor = { workspaceId: string; userId: string };
+export type AppActor = { workspaceId: string; userId: string };
 
 type Pending = { installation: string; state: string; challenge: string; expiresAt: number };
 type Grant = {
   installation: string;
-  actor: HootActor;
+  actor: AppActor;
   expiresAt: number;
   lineage: string;
   secret: string | null;
@@ -67,11 +65,7 @@ function renderPage(name: string, body: string, status = 200, callbackOrigin = "
   );
 }
 
-function pawsMember(
-  store: Db,
-  workspaceId: string,
-  principal: HootActor,
-): Promise<HootActor | null> {
+function pawsMember(store: Db, workspaceId: string, principal: AppActor): Promise<AppActor | null> {
   if (principal.workspaceId !== workspaceId) return Promise.resolve(null);
   return store.run(function* (q) {
     const member = yield* workspaceMemberSteps(q, principal.workspaceId, principal.userId);
@@ -80,17 +74,15 @@ function pawsMember(
   });
 }
 
-export function createHootLinks(options: { config: HootConfig; store: Db }) {
+export function createAppLinks(options: { config: AppConfiguration; store: Db }) {
   const { config, store } = options;
-  const name = config.appId ?? "Hoot";
+  const name = config.label;
   const page = (body: string, status = 200, callbackOrigin = "") =>
     renderPage(name, body, status, callbackOrigin);
-  const approval = config.appId
-    ? `/api/integrations/${config.appId}/v1/links/authorize`
-    : LINK_APPROVE;
+  const approval = `/api/integrations/${config.id}/v1/links/authorize`;
   const installation = config.digest.toString("hex");
-  const rate = createRateLimiter({ name: "hoot.link.start", limit: 30, windowMs: 60_000 });
-  const member = (principal: HootActor) => pawsMember(store, config.workspaceId, principal);
+  const rate = createRateLimiter({ name: "app.link.start", limit: 30, windowMs: 60_000 });
+  const member = (principal: AppActor) => pawsMember(store, config.workspaceId, principal);
   const valid = (v: Pending | Grant | null, now: number) =>
     v?.installation === installation && v.expiresAt > now;
 
@@ -106,7 +98,7 @@ export function createHootLinks(options: { config: HootConfig; store: Db }) {
   function* putCodeSteps(
     q: Q,
     input: {
-      actor: HootActor;
+      actor: AppActor;
       challenge: string;
       expiresAt: number;
     },
@@ -289,6 +281,9 @@ export function createHootLinks(options: { config: HootConfig; store: Db }) {
       !!row && row.secret === null && valid(row, Date.now()) && row.lineage === grant.lineage;
     return {
       actor,
+      *lockGrant(q: Q) {
+        return isOwned(yield* readHootStateSteps<Grant>(q, "grant", key, { forUpdate: true }));
+      },
       isCurrent: () =>
         store.run(function* (q) {
           const latest = yield* readHootStateSteps<Grant>(q, "grant", key);
@@ -301,5 +296,5 @@ export function createHootLinks(options: { config: HootConfig; store: Db }) {
   return { browser: browserRoute, service, current };
 }
 
-const sameMember = (a: HootActor, b: HootActor) =>
+const sameMember = (a: AppActor, b: AppActor) =>
   a.workspaceId === b.workspaceId && a.userId === b.userId;

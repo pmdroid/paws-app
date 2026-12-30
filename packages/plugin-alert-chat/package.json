@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-alert-chat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Chat alerts for Paws workspace budgets",
+  "type": "module",
+  "paws": {
+    "label": "Budget alerts for chat",
+    "entry": "src/index.ts"
+  }
+}

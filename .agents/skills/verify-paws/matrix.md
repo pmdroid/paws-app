@@ -2,7 +2,7 @@
 
 Choose a row by ID. Run each alternative with its own fixture. Track the work item ID across attempts and compare durable events with the session after reload. Check the actual branch, downloaded bytes or provider receipt for the delivery step.
 
-[Intake](#intake) · [Delivery](#delivery) · [Controls](#controls) · [Questions and limits](#questions-and-limits) · [Verification and review](#verification-and-review) · [Merging](#merging) · [Splitting work](#splitting-work) · [Recovery and VMs](#recovery-and-vms) · [Dashboard and costs](#dashboard-and-costs) · [Accounts and models](#accounts-and-models) · [Installation and local delivery](#installation-and-local-delivery) · [Resilience and evidence](#resilience-and-evidence)
+[Intake](#intake) · [Delivery](#delivery) · [Controls](#controls) · [Questions and limits](#questions-and-limits) · [Verification and review](#verification-and-review) · [Merging](#merging) · [Splitting work](#splitting-work) · [Recovery and VMs](#recovery-and-vms) · [Dashboard and costs](#dashboard-and-costs) · [Accounts and models](#accounts-and-models) · [Installation and local delivery](#installation-and-local-delivery) · [Resilience and evidence](#resilience-and-evidence) · [Liveness](#liveness)
 
 **Reading the checks.** Links ending in `.test` are focused tests. Other links run scripted proofs in disposable workspaces. The exercise and expected result describe what to verify. Links are starting points. A separate control checks one part of a scenario. A passing check establishes only the assertions in that file. Record observed results and the tested revision with the run evidence.
 
@@ -139,6 +139,12 @@ Use the routing criteria below for acceptance. The linked checks exercise accoun
 | F66 | Drive New work, diff inspection and branch acceptance in Chromium. Reload the accepted item.                                | Retain the diff and acceptance screenshots. Match the displayed branch to the Git ref, verify a fresh checkout and record the item ID and head.                            | [standalone-accepted-change](../../../test/proofs/standalone-accepted-change.ts), [standalone-review-request.test](../../../test/standalone-review-request.test.ts)                                                                                                                                                                                                                                                                                                                                                                                             |
 | F67 | Run a local preview and a simulated VM on an existing WireGuard subnet. Switch to Tailscale and back.                       | Fetch the loopback preview, verify VM reach and enrollment without a join, check the private preview address and cleanup, and verify credential migration across restarts. | [direct-local](../../../test/proofs/direct-local.ts), [direct-wireguard](../../../test/proofs/direct-wireguard.ts), [network-installation.test](../../../test/network-installation.test.ts), [live-preview.test](../../../test/live-preview.test.ts)                                                                                                                                                                                                                                                                                                            |
 
+## Liveness
+
+| ID  | Exercise                                                                                                                                      | Expected result                                                                                                                                                                                 | Checks                                                                |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| F68 | Reject the second of three startup recoveries. Retry takeover, restore writes and simulate an hour of failed question and command deliveries. | The other items resume. The rejected item retains its owner and gets one note per version. Takeover recovers it once. Database outages still stop startup. Each delayed delivery succeeds once. | [recovery-isolation.test](../../../src/db/recovery-isolation.test.ts) |
+
 ## Dashboard labels
 
 Compare the work item with the dashboard response. Seed the legacy planning state directly. Check which controls are enabled after reloading the item.
@@ -204,8 +210,8 @@ For F45, take the first matching row. Sample 1,799,999 ms, 1,800,000 ms and 1,80
 | Remaining merge queue item or merge queue checkpoint                         | reverify    | Check the candidate again.                                           |
 | Runner holds verifying work                                                  | reverify    | Check the candidate again.                                           |
 | Runner holds other resumable work                                            | resume      | Reattach in a fresh session using the supplied checkpoint.           |
+| Verifying with a verifying checkpoint and a nonempty work-in-progress commit | reverify    | Recheck the candidate without spending a turn resume.                |
 | Prior recovery less than 30 minutes ago, missing elapsed time counts as zero | ask_restart | Wait for the owner.                                                  |
-| Verifying with a verifying checkpoint and a nonempty work-in-progress commit | reverify    | Mark verification as resumed.                                        |
 | Other resumable work                                                         | resume      | Start a fresh session using the supplied checkpoint, including null. |
 
 ## Fixture choices

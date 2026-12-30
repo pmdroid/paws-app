@@ -161,6 +161,7 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
     full: withQuestions([
       {
         id: "Q-51",
+        undeliveredTo: "Acme Tracker",
         title: "Should “Note” match “note”?",
         body: "These rules determine which passages match.",
         options: ["Match case exactly", "Ignore case"],

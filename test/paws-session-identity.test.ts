@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import {
   getWorkItemSteps,
-  linearSessionForQuestionSteps,
+  listOutbox,
   PG_MIGRATIONS_FOLDER,
   pgSchema,
   postgresDb,
@@ -78,13 +78,10 @@ test("work with no outside issue gets its own Paws session, and its question is 
   const found = await db.run((q) => findOpenQuestionSteps(q, item.sessionId));
   expect(found?.id).toBe(asked.question.id);
   expect(found?.itemId).toBe("native");
-  expect(
-    await sqlRows(db, "SELECT op FROM outbox WHERE target = 'linear' AND op = 'elicitation'"),
-  ).toEqual([]);
-  expect(await db.run((q) => linearSessionForQuestionSteps(q, found!))).toBeNull();
+  expect(await listOutbox(db)).toEqual([]);
 });
 
-test("work bound to a Linear agent session asks there, and the Linear session finds its question", async () => {
+test("the issue session finds its own question", async () => {
   const db = await openStore();
   await seed(db, (q) =>
     q.orm.insert(q.t.workItem).values({
@@ -124,15 +121,6 @@ test("work bound to a Linear agent session asks there, and the Linear session fi
   expect((await db.run((q) => findOpenQuestionSteps(q, "linear-session-1")))?.id).toBe(
     asked.question.id,
   );
-  expect(await db.run((q) => linearSessionForQuestionSteps(q, asked.question))).toBe(
-    "linear-session-1",
-  );
-  expect(
-    await sqlRows<{ ordering_key: string }>(
-      db,
-      "SELECT ordering_key FROM outbox WHERE target = 'linear' AND op = 'elicitation'",
-    ),
-  ).toEqual([{ ordering_key: "linear-session-1" }]);
 });
 
 test("a brief for work with no outside issue names Paws as its source", () => {

@@ -4,14 +4,14 @@ import type { PluginDefinition } from "./api";
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "secrets-provider": ["1password"],
   "inference-provider": ["anthropic", "google-ai-plan", "openai", "opencode-console", "openrouter"],
-  "agent-tool": ["mcp"],
+  "agent-tool": ["mcp", "rule-suggestions"],
   "event-source": ["ci-main", "sentry"],
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
   "connected-app": ["hoot"],
-  exporter: ["opentelemetry", "parquet"],
+  exporter: ["alert-chat", "alert-email", "opentelemetry", "parquet"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
-  stage: ["checks", "implement", "review"],
+  stage: ["checks", "implement", "review", "rulecheck"],
   "vm-provider": ["boat", "exe-dev", "hetzner", "host"],
   network: ["auto", "direct", "tailscale"],
 };
@@ -30,6 +30,34 @@ export type MovedPlugin = Readonly<{
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "exporter",
+    id: "alert-chat",
+    label: "Budget alerts for chat",
+    package: "@pmdroid/paws-plugin-alert-chat",
+    release: null,
+  },
+  {
+    kind: "exporter",
+    id: "alert-email",
+    label: "Budget alerts by email",
+    package: "@pmdroid/paws-plugin-alert-email",
+    release: null,
+  },
+  {
+    kind: "agent-tool",
+    id: "rule-suggestions",
+    label: "Rule suggestions",
+    package: "@pmdroid/paws-plugin-rule-suggestions",
+    release: null,
+  },
+  {
+    kind: "stage",
+    id: "rulecheck",
+    label: "Rulecheck",
+    package: "@pmdroid/paws-plugin-rulecheck",
+    release: null,
+  },
   {
     kind: "network",
     id: "tailscale",

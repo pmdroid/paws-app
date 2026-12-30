@@ -17,6 +17,7 @@ import {
   settingEntries,
   type AgentToolDefinition,
   type ExtensionContext,
+  type ReviewCompletedEvent,
   type SecretsProvider,
   type AgentToolPlugin,
   type EventSource,
@@ -262,6 +263,7 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
       }
       const { p, config, server } = entry;
       const roles = Array.isArray(config.roles) ? config.roles : ["implementer"];
+      if (p.ruleSuggestions) continue;
       if (!roles.includes(scope.role)) {
         skip("wrong_role");
         continue;
@@ -288,7 +290,7 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
       const tools = await bounded(ctx.signal, () =>
         p.tools(ctx, { role: scope.role, repository: scope.repository }),
       ).catch(() => []);
-      if (!tools.length) skip("no_available_tools");
+      if (!tools.length && !p.events?.length) skip("no_available_tools");
       for (const tool of tools) {
         if (tool.access !== "read") {
           skip("write");
@@ -416,7 +418,29 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
       reviewer: await inspect("reviewer"),
     };
   }
-  return { checks: healthChecks, forRun, inspectRepository, ...events };
+  const rules = byId.get("agent-tool:rule-suggestions");
+  const suggestions =
+    rules && "tools" in rules && rules.events?.includes("review.completed") && rules.ruleSuggestions
+      ? rules
+      : null;
+  async function reviewJob(
+    workspaceId: string,
+    file: RepositoryConfig,
+    event: ReviewCompletedEvent,
+  ) {
+    if (!suggestions || file.error || !file.mainCommit || !event.findings.length) return;
+    const values = await settings(workspaceId, suggestions);
+    const id = pluginIdOf(suggestions.definition);
+    if (!values?.enabled || !(file.tools?.includes(id) ?? values.default_for_repositories === true))
+      return;
+    return {
+      queue: "probes.review",
+      jobKey: "probes.review:" + workspaceId + ":" + event.id,
+      payload: { workspaceId, event },
+      maxAttempts: 8,
+    };
+  }
+  return { checks: healthChecks, forRun, inspectRepository, suggestions, reviewJob, ...events };
 }
 
 type Running = ReturnType<typeof extensionsOf>;
@@ -427,6 +451,10 @@ export function createExtensions(store: Db, dir: string, plugins: readonly Exten
     get checks() {
       return current.checks;
     },
+    get suggestions() {
+      return current.suggestions;
+    },
+    reviewJob: (...args: Parameters<Running["reviewJob"]>) => current.reviewJob(...args),
     forRun: (...input: Parameters<Running["forRun"]>) => current.forRun(...input),
     inspectRepository: (...input: Parameters<Running["inspectRepository"]>) =>
       current.inspectRepository(...input),
