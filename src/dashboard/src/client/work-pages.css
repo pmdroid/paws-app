@@ -782,7 +782,8 @@ button.wp-finding[aria-pressed="true"] {
   .wp-finding code {
     display: none;
   }
-  .wp-view button {
+  .wp-view button,
+  .wp-view .extra-buttons button {
     min-height: 44px;
   }
   .wp-view .wp-filter {

@@ -2079,13 +2079,18 @@ async function verifyDashboard() {
     );
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
     if (width <= 390) await admin.getByRole("button", { name: "Open navigation" }).click();
-    const submenu = (width <= 390 ? admin.getByRole("dialog") : admin)
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("list", { name: "Workspace pages" })
-      .getByRole("link");
-    await expect(submenu).toHaveCount(18);
+    const submenu =
+      width <= 390
+        ? admin
+            .getByRole("dialog")
+            .getByRole("navigation", { name: "Main navigation" })
+            .getByRole("list", { name: "Workspace pages" })
+            .getByRole("link")
+        : admin.getByRole("navigation", { name: "Workspace settings" }).getByRole("link");
+    // Desktop groups related pages under one link. The mobile menu lists each destination.
+    await expect(submenu).toHaveCount(width <= 390 ? 17 : 12);
     await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText(
-      "Background helpers",
+      width <= 390 ? "Background helpers" : "Instructions & tools",
     );
     await admin.screenshot({
       path: join(out, `workspace-submenu-${width}.png`),
@@ -2215,7 +2220,9 @@ async function verifyDashboard() {
     );
     await expect(notes).toHaveValue(/Tailscale serves the live preview\.$/);
     if (width <= 390)
-      for (const control of await member.locator("#notebooks-page button, textarea").all())
+      for (const control of await member
+        .locator("#notebooks-page :is(button, textarea):visible")
+        .all())
         expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -2345,10 +2352,8 @@ async function verifyDashboard() {
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
       await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
-      for (const closed of await reader
-        .locator("#agent-account-settings details:not([open]) > summary")
-        .all())
-        await closed.click();
+      for (const fold of await reader.locator('details[id^="personal-agent-"]').all())
+        if ((await fold.getAttribute("open")) === null) await fold.locator("summary").click();
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       if (canManage) {
@@ -2461,6 +2466,11 @@ async function verifyDashboard() {
     );
     await follow(page, "/evidence/{evidence}", "/dashboard/evidence/{evidence}", "PAS-1");
     await follow(page, "/dashboard/issues/PAS-2", "/dashboard/issues/PAS-2", "Issue not found");
+    const backToIssues = page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "Issues", exact: true });
+    await expect(backToIssues).toBeVisible();
+    await expect(backToIssues).toHaveAttribute("href", "/dashboard/issues");
 
     current = `issue-search@${width}`;
     await page.goto(`${f.origin}/dashboard/issues?view=list&q=PAS-7`);
@@ -2539,6 +2549,10 @@ async function verifyDashboard() {
 
   const page = await open(1440);
   current = "retry-closeout@1440";
+  // A member can retry Closeout on their own work without a linked issue.
+  await seed(f.db, (q) =>
+    q.orm.update(q.t.workItem).set({ ownerUserId: "member" }).where(eq(q.t.workItem.id, "PAS-1")),
+  );
   await f.db.run((q) =>
     q.exec(
       q.orm
