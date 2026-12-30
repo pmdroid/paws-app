@@ -93,8 +93,6 @@ export const workspaceMember = pgTable(
     manualRole: text("manual_role"),
     revokedAt: bigint("revoked_at", { mode: "number" }),
     revokedBy: text("revoked_by").references(() => workspaceUser.id),
-    pullRequestReady: text("pull_request_ready"),
-    pullRequestQuietMinutes: integer("pull_request_quiet_minutes"),
     linearSessionDetail: text("linear_session_detail"),
   },
   (table) => [
@@ -102,11 +100,6 @@ export const workspaceMember = pgTable(
       columns: [table.workspaceId, table.userId],
       name: "workspace_member_workspace_id_user_id_pk",
     }),
-    check(
-      "workspace_member_ready_mode",
-      sql`pull_request_ready IN ('green_and_quiet','checks_passed','never')`,
-    ),
-    check("workspace_member_quiet_minutes", sql`pull_request_quiet_minutes BETWEEN 1 AND 120`),
     check("workspace_member_check_1", sql`role IN ('owner','admin','member','observer')`),
     check("workspace_member_check_2", sql`source IN ('linear','manual','invite','local')`),
     check("workspace_member_check_3", sql`active IN (0,1)`),

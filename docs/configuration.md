@@ -106,9 +106,23 @@ A setting without a control on its page is described by what it does and marked 
 
 ### Pull requests
 
-In **Settings → Your account → Pull requests**, choose when Paws marks your drafts ready for review. The default waits for Closeout to accept the work, CI to pass and 10 minutes without a new push or comment. You can set the quiet period to 1–120 minutes, request review as soon as Paws checks pass, or leave the draft for someone to mark ready manually.
+Set the ready-for-review policy for a repository in `.agents/paws.yaml` on main. This example waits for Closeout to accept the work, CI to pass and 15 minutes without a new comment or push.
 
-Admins set the workspace default here. Your choice applies to work you started, including drafts still waiting. Select the workspace default to clear your override. Work without a starter uses the workspace default.
+```yaml
+version: 1
+merge:
+  ready_for_review:
+    mode: green_and_quiet
+    quiet_minutes: 15
+```
+
+| Mode              | When the draft becomes ready                                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `green_and_quiet` | After CI passes and the quiet period ends. Set `quiet_minutes` from 1 to 120 or omit it to use the workspace duration. |
+| `checks_passed`   | As soon as Closeout accepts the work.                                                                                  |
+| `never`           | Someone marks the pull request ready on the code host.                                                                 |
+
+Only `green_and_quiet` accepts `quiet_minutes`. Omit `merge.ready_for_review` to use the default an admin sets under **Workspace → Merging → Draft pull requests**. It starts at `green_and_quiet` with 10 minutes. The policy applies to all contributors and scheduled work. Changes apply to drafts still waiting for review. Required checks and reviews still gate the merge.
 
 To run a command in pull request CI, set `run_in: ci` and `ci` on that command in [the Closeout policy](closeout-policy.md).
 

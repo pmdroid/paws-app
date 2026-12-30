@@ -40,6 +40,7 @@ type RepositoryLimits = {
 };
 
 export type RepositoryMerge = {
+  readyForReview?: NonNullable<z.infer<typeof repositoryMergeSchema>["ready_for_review"]>;
   packages?: string[];
   parallelFiles?: string[];
   highRiskPaths?: string[];
@@ -269,6 +270,7 @@ export function parseRepositoryConfig(
 
 function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): RepositoryMerge {
   const keys = {
+    readyForReview: data.ready_for_review,
     packages: data.packages,
     parallelFiles: data.parallel_files,
     highRiskPaths: data.high_risk_paths,

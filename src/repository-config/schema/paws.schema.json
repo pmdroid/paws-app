@@ -154,6 +154,17 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "ready_for_review": {
+          "type": "object",
+          "required": ["mode"],
+          "additionalProperties": false,
+          "properties": {
+            "mode": { "enum": ["green_and_quiet", "checks_passed", "never"] },
+            "quiet_minutes": { "type": "integer", "minimum": 1, "maximum": 120 }
+          },
+          "if": { "properties": { "mode": { "const": "green_and_quiet" } } },
+          "else": { "properties": { "quiet_minutes": false } }
+        },
         "packages": {
           "$ref": "#/$defs/strings"
         },

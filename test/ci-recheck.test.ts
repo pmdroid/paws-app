@@ -68,6 +68,9 @@ test.each([false, true])(
     await commitPolicy(
       layout.bare,
       early ? POLICY.replace("    ci:", "    run_in: ci\n    ci:") : POLICY,
+      early
+        ? { ".agents/paws.yaml": "version: 1\nmerge:\n  ready_for_review: {mode: checks_passed}\n" }
+        : {},
     );
     let draft = false;
     let ready = 0;
@@ -217,7 +220,9 @@ test.each([false, true])(
     try {
       await orchestrator.startIssue();
       await db.run((q) =>
-        q.exec(q.orm.update(q.t.workspace).set({ pullRequestReady: "checks_passed" })),
+        q.exec(
+          q.orm.update(q.t.workspace).set({ pullRequestReady: early ? "never" : "checks_passed" }),
+        ),
       );
       const deadline = Date.now() + 120000;
       while (

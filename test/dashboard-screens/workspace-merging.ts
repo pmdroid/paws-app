@@ -49,6 +49,7 @@ const api = {
   ...statusApi(),
   "/api/auth/session": gitHubSession,
   "/api/settings/merging": settings,
+  "/api/settings/pull-request-ready": { mode: "green_and_quiet", minutes: 10 },
   "/api/merge-queue": {
     ...queue,
     entries: lanes.map(([itemId], index) => ({ ...entry, itemId, position: index + 1 })),

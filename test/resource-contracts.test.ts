@@ -59,8 +59,8 @@ const plugin = {
 };
 const providers = { plugins: [plugin], network };
 const samples = {
-  pullReady: { defaults: { mode: "green_and_quiet", minutes: 10 }, personal: null },
-  savePullReady: { defaults: { mode: "green_and_quiet", minutes: 10 }, personal: null },
+  pullReady: { mode: "green_and_quiet", minutes: 10 },
+  savePullReady: { mode: "green_and_quiet", minutes: 10 },
   storage,
   saveStorage: storage,
   check: { ok: false, error: "Cannot connect" },

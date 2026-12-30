@@ -1,4 +1,3 @@
-import { initializePullRequests } from "./pull-request-settings";
 import { initializeAccountSettings } from "./account-settings";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
@@ -180,7 +179,6 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     initializeAccountSettings(account, { ...session, workspace: named }, () =>
       signOut(session.csrfToken),
     );
-  initializePullRequests(account, session);
   showWorkspaceSettingsPage(page());
   return true;
 }

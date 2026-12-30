@@ -1,7 +1,8 @@
+import { parseRepositoryConfig, resolveRepositoryMergeSettings } from "../repository-config";
 import { test, expect } from "bun:test";
 import { DraftCiTimeout } from "../closeout-spec";
 import { draftResult, waitForDraft } from "./draft-ci";
-import { lastReviewActivity, readyAfter } from "./pull-request-ready";
+import { readyPolicy, lastReviewActivity, readyAfter } from "./pull-request-ready";
 import { createCiHost, hostCheck } from "../../test/ci-host";
 
 const mapping = { id: "test", ci: "Unit *" };
@@ -107,4 +108,34 @@ test("repositories without drafts open a normal PR and the quiet period tracks p
   expect(await activity(10)).toBe(10);
   config.reviewApps = [];
   expect(await activity(0)).toBe(1);
+});
+
+test("the trusted repository ready policy overrides the workspace default", () => {
+  const defaults = { mode: "never" as const, minutes: 22 };
+  const resolve = (value: string) => {
+    const file = parseRepositoryConfig("version: 1\nmerge: " + value);
+    expect(file.error).toBeUndefined();
+    return readyPolicy(defaults, resolveRepositoryMergeSettings(file).readyForReview);
+  };
+  expect(resolve("{}")).toEqual(defaults);
+  expect(resolve("{ready_for_review: {mode: checks_passed}}").mode).toBe("checks_passed");
+  expect(resolve("{ready_for_review: {mode: green_and_quiet}}")).toEqual({
+    mode: "green_and_quiet",
+    minutes: 22,
+  });
+  expect(resolve("{ready_for_review: {mode: green_and_quiet, quiet_minutes: 7}}")).toEqual({
+    mode: "green_and_quiet",
+    minutes: 7,
+  });
+  for (const value of [
+    "mode: typo",
+    "mode: never, quiet_minutes: 3",
+    "mode: green_and_quiet, quiet_minutes: 0",
+    "mode: green_and_quiet, quiet_minutes: 121",
+    "mode: green_and_quiet, quiet_minutes: 1.5",
+  ]) {
+    expect(
+      parseRepositoryConfig("version: 1\nmerge:\n  ready_for_review: {" + value + "}").error,
+    ).toContain("ready_for_review");
+  }
 });

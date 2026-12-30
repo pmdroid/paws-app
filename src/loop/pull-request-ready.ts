@@ -5,6 +5,23 @@ import type { FailedCiCheck } from "../merge";
 import { judgeChangeCi, readChangeCi } from "./change-ci";
 import { isPawsComment } from "./review-replies";
 
+type MergeSettings = ReturnType<
+  typeof import("../repository-config").resolveRepositoryMergeSettings
+>;
+export function readyPolicy(
+  defaults: ReadyChoice,
+  policy: MergeSettings["readyForReview"],
+): ReadyChoice {
+  if (!policy) return defaults;
+  return {
+    mode: policy.mode,
+    minutes:
+      policy.mode === "green_and_quiet"
+        ? (policy.quiet_minutes ?? defaults.minutes)
+        : defaults.minutes,
+  };
+}
+
 export function readyAfter(preference: ReadyChoice, green: boolean, last: number) {
   if (preference.mode === "checks_passed") return 0;
   if (preference.mode === "never" || !green) return Infinity;
@@ -17,11 +34,11 @@ export async function waitForReady(
   published: MergePublication,
   now: number,
   app: string | null,
-  settings: () => Promise<{ ignoreCommentBots: readonly string[]; reviewApps: readonly string[] }>,
+  settings: () => Promise<MergeSettings>,
   fix: (checks: FailedCiCheck[]) => Promise<boolean>,
 ): Promise<MergeStep | null> {
   const { host, change, head, signal } = published;
-  const { pull, preference } = await store.run((q) => pullPreferenceSteps(q, itemId));
+  const { pull, defaults } = await store.run((q) => pullPreferenceSteps(q, itemId));
   if (!pull || pull.pullNumber !== change.number) return null;
   const call = { signal };
   const current = readyValue(await host.changes.read(change, call));
@@ -41,6 +58,8 @@ export async function waitForReady(
     return null;
   }
   if (pull.readyMarkedAt !== null || pull.draft === 0) return manual;
+  const config = await settings();
+  const preference = readyPolicy(defaults, config.readyForReview);
   if (preference.mode === "never")
     return unsupported
       ? wait("This repository has no drafts. Merge the pull request manually.")
@@ -62,7 +81,6 @@ export async function waitForReady(
       };
     }
     if (ci.state !== "green") return wait("Waiting for green CI before requesting review.");
-    const config = await settings();
     const last = await lastReviewActivity(
       host,
       change,

@@ -43,6 +43,7 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
 export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefined) {
   const merge = file?.error === undefined ? file?.merge : undefined;
   return {
+    ...(merge?.readyForReview ? { readyForReview: merge.readyForReview } : {}),
     packages: merge?.packages ?? [],
     parallelFiles: merge?.parallelFiles ?? [],
     highRiskPaths: merge?.highRiskPaths ?? [],

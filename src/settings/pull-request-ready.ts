@@ -15,12 +15,15 @@ export async function handlePullReady(
   const denied = () => send(op, 403, { error: "Access denied." });
   if (!localRequest(request, origin)) return denied();
   if (request.method === "GET")
-    return send(op, 200, await store.run((q) => readySettingsSteps(q, principal)));
+    return send(op, 200, await store.run((q) => readySettingsSteps(q, principal.workspaceId)));
   if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed." });
+  if (!isWorkspaceAdmin(principal.role)) return denied();
   if (!sameToken(request.headers.get("x-paws-csrf"), csrf)) return denied();
   const data = await readBody(routes.savePullReady, request, 4096).catch(() => null);
-  if (!data || (data.workspace && !data.choice))
-    return send(op, 400, { error: "Choose a setting and enter 1 to 120 minutes." });
-  if (data.workspace && !isWorkspaceAdmin(principal.role)) return denied();
-  return send(op, 200, await store.transaction((q) => readySettingsSteps(q, principal, data)));
+  if (!data) return send(op, 400, { error: "Choose a setting and enter 1 to 120 minutes." });
+  return send(
+    op,
+    200,
+    await store.transaction((q) => readySettingsSteps(q, principal.workspaceId, data)),
+  );
 }
