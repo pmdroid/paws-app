@@ -9,6 +9,7 @@ import { workspaceWithRunners } from "../../test/runner-slot-fixture";
 import { FakeClock, JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
+  appendCloseoutOutput,
   beginImplementRun,
   claimNextJob,
   enqueueJob,
@@ -114,7 +115,16 @@ test("a held review with continuous output stops once across restart and an expl
     opened = await open();
     const db = opened.store;
     clock.advance(30 * minute - 1);
-    await step(db, id, clock.now(), { detail: "still talking" });
+    await appendCloseoutOutput(
+      db,
+      id,
+      { taskId: id, head: "head", base: "base", policyPath: null, policyDigest: "digest" },
+      "independent-review",
+      "stdout",
+      "still talking",
+      false,
+      clock.now(),
+    );
     await check();
     expect(cancelled).toEqual([]);
     clock.advance(1);
@@ -161,7 +171,7 @@ test("completed steps extend the limit, silent retries do not, and a two-hour co
   const { db, close } = await tempStore();
   try {
     const clock = new FakeClock(Date.now() + 1000);
-    const ids = ["steady", "silent", "long", "new-result"];
+    const ids = ["steady", "silent", "long", "new-result", "check-result"];
     for (const id of ids) {
       await verify(db, id, clock.now());
       await step(
@@ -175,7 +185,14 @@ test("completed steps extend the limit, silent retries do not, and a two-hour co
     const check = () =>
       recoverStalledCloseout(db, {
         now: clock.now(),
-        checksActivity: () => ({ running: true, since: clock.now() }),
+        checksActivity: (id) =>
+          id === "long"
+            ? undefined
+            : {
+                running: true,
+                since: clock.now(),
+                resultAt: id === "check-result" ? clock.now() - minute : undefined,
+              },
         cancel: async (id) => {
           cancelled.push(id);
         },
@@ -255,6 +272,23 @@ test("the repository limit reaches model and failed runner waits but protects bu
     await recoverStalledCloseout(db, { now: clock.now(), ...options });
     expect(cancelled.sort()).toEqual(["model", "runner"]);
     for (const id of cancelled) expect((await findOpenQuestion(db, id))?.body).toContain(id);
+    await db.transaction((q) =>
+      answerSteps(
+        q,
+        {
+          sessionId: "model",
+          deliveryId: "back",
+          body: "Send back to the agent",
+          answeredBy: "person",
+          now: clock.now(),
+        },
+        questionEffects(db, { now: clock.now() }),
+      ),
+    );
+    expect((await getWorkItem(db, "model"))?.state).toBe("queued");
+    expect(
+      (await listJobs(db)).filter((j) => j.queue === JOB_KIND.resume && j.status === "pending"),
+    ).toHaveLength(1);
   } finally {
     await close();
   }
