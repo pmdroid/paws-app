@@ -1,4 +1,5 @@
 export default [
+  "core",
   "dashboard",
   "db",
   "extensions",
@@ -8,5 +9,6 @@ export default [
   "plugin-settings",
   "plugins",
   "runner-protocol",
+  "webhook-body",
   "workspace",
 ];
