@@ -9,7 +9,9 @@ import {
   type FakeCheckContext,
   type FakeWorkflows,
 } from "../../packages/plugin-github/src/github";
-import type { CiCheckState } from "../../src/merge/readiness";
+import { FakeClock } from "../../src/core";
+import { readinessOf, type CiCheckState } from "../../src/merge/readiness";
+import { changeState, hostCheck, known } from "./change-state";
 import {
   head,
   openThread,
@@ -395,6 +397,26 @@ function noCi(pushedAt: string | null, baseChecks: FakeCheckContext[] = []) {
   const response = withChecks([], baseChecks);
   return { ...response, publishedAt: pushedAt === null ? null : Date.parse(pushedAt) };
 }
+
+test("only a published head without CI on either branch schedules a five-minute recheck", () => {
+  const clock = new FakeClock(1000);
+  const publishedAt = clock.now();
+  const readChecks = (baseHasCi = false) =>
+    readinessOf({
+      state: changeState({
+        checks: known([]),
+        baseChecks: known(baseHasCi ? [hostCheck("linux", "passed")] : []),
+      }),
+      publishedAt,
+      now: clock.now(),
+    });
+  clock.advance(5 * 60_000 - 1);
+  expect(readChecks()).toMatchObject({ outcome: "pending", recheckAt: publishedAt + 5 * 60_000 });
+  expect(readChecks(true).recheckAt).toBeUndefined();
+  clock.advance(1);
+  expect(readChecks().outcome).toBe("ready");
+  expect(readChecks(true).outcome).toBe("pending");
+});
 
 test("no checks and none required is ready after five minutes without CI on main", async () => {
   const result = await readOnce(() => noCi(new Date(Date.now() - 6 * 60_000).toISOString()));

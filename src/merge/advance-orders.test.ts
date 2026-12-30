@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import {
   resetOtherLaneCiFailuresSteps,
+  JobLoop,
+  sessionActivitySteps,
   applyWorkItemEvent,
   claimNextJob,
   enqueueJob,
@@ -33,6 +35,7 @@ import {
 import { findOpenQuestion } from "../questions";
 import {
   createFakeMergeQueue,
+  fakeWorkflowCheck,
   CLOSEOUT_DIGEST,
   CLOSEOUT_RECHECK_DIGEST,
   LOG_TAIL,
@@ -42,6 +45,7 @@ import {
   pendingCi,
   type MergeHarnessPg,
 } from "../../test/merge/advance-harness";
+import { parkMerge } from "./wait";
 import { REBASE_CONFLICT_INSTRUCTION } from "./orders";
 import { tempStore } from "../../test/pglite";
 
@@ -1060,17 +1064,86 @@ describe("advanceMerge with local proof of failed CI", () => {
 });
 
 describe("advanceMerge when main has a GitHub merge queue", () => {
-  async function githubQueue() {
+  const minute = 60_000;
+  async function githubQueue(storedCandidates = false) {
     let head = async (): Promise<string> => "";
     const queue = createFakeMergeQueue({
       ahead: 1,
       headOf: () => head(),
     });
-    const h = await start({ settings: { order: "queue" }, queue });
+    const h = await start({ settings: { order: "queue" }, queue, storedCandidates });
     await h.addItem("ENG-1");
     head = () => h.remoteHead("ENG-1");
     return { h, queue };
   }
+
+  test.each([
+    ["required check missing", "ci"],
+    ["no check reported", "any CI check"],
+    ["running check", null],
+  ] as const)(
+    "before queue entry, send one reminder only for absent CI (%s)",
+    async (_case, missing) => {
+      const { h, queue } = await githubQueue(true);
+      if (missing !== "any CI check") h.state.required = ["ci"];
+      h.state.ci = () => (missing === null ? pendingCi() : []);
+      h.state.baseCi = pendingCi;
+      const itemId = "ENG-1";
+      const loop = new JobLoop(h.db, h.clock);
+      await enqueueJob(h.db, { queue: JOB_KIND.merge, payload: { itemId }, now: h.clock.now() });
+      const parked: string[] = [];
+      loop.register(JOB_KIND.merge, async (job) => {
+        const step = await h.pass(itemId);
+        if (step.kind !== "wait") throw new Error(step.kind);
+        parked.push(await parkMerge(h.db, job, h.clock.now(), step));
+      });
+      const notes = async () =>
+        (await h.db.run((q) => sessionActivitySteps(q, { itemId, sessionIds: [] }))).filter(
+          (note) => note.body.includes("workflow or app"),
+        );
+      await loop.tick();
+      h.clock.advance(30 * minute - 1);
+      await loop.tick();
+      expect(await notes()).toHaveLength(0);
+      h.clock.advance(1);
+      await loop.tick();
+      const messages = missing ? [expect.stringContaining(`result for ${missing}.`)] : [];
+      expect((await notes()).map((note) => note.body)).toEqual(messages);
+      h.clock.advance(15 * minute);
+      await loop.tick();
+      expect(parked).toEqual(Array(missing ? 4 : 3).fill("parked"));
+      expect((await notes()).map((note) => note.body)).toEqual(messages);
+      expect(queue.enqueued).toEqual([]);
+    },
+  );
+
+  test("before queue entry a missing pull request run asks ten minutes after a new head", async () => {
+    const { h, queue } = await githubQueue(true);
+    const path = ".github/workflows/ci.yml";
+    const name = "lint, format, types, test, dashboard build";
+    h.state.required = [name];
+    h.state.workflows = { files: { [path]: "on:\n  push:\n  pull_request:\n" }, runs: [] };
+    h.state.ci = () => [fakeWorkflowCheck(name, "push", "SUCCESS")];
+    const due = h.clock.now() + 10 * minute;
+    h.clock.advance(10 * minute - 1);
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", recheckAt: due });
+    h.clock.advance(1);
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", ask: true });
+    expect(queue.enqueued).toEqual([]);
+  });
+
+  test("a repository without CI enters the host queue at five minutes", async () => {
+    const { h, queue } = await githubQueue(true);
+    h.state.ci = () => [];
+    h.state.baseCi = () => [];
+    const due = h.clock.now() + 5 * minute;
+    h.clock.advance(5 * minute - 1);
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", recheckAt: due });
+    expect(queue.enqueued).toEqual([]);
+    h.clock.advance(1);
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", githubQueue: { queued: true } });
+    expect(queue.enqueued).toHaveLength(1);
+  });
 
   test("Review-only work is never handed to GitHub's merge queue", async () => {
     const { h, queue } = await githubQueue();
