@@ -21,9 +21,7 @@ function ownAccess(purpose: TokenPurpose): TokenAccess | undefined {
   return undefined;
 }
 
-export function createAppTokenProvider(
-  options: AppTokenProviderOptions,
-): GitHubTokenProvider & {
+export function createAppTokenProvider(options: AppTokenProviderOptions): GitHubTokenProvider & {
   signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<TokenSignIn>;
 } {
   const app = createGitHubApp({
