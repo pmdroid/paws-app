@@ -973,7 +973,9 @@ async function admit(
         readiness === "no-agent-account" ||
         (slots !== null &&
           readiness === false &&
-          (capped || (!verdict?.runnerHold && !(yield* canUseVm(item.id)))))
+          !capped &&
+          !verdict?.runnerHold &&
+          !(yield* canUseVm(item.id)))
       )
         setup.add(item.id);
     }
