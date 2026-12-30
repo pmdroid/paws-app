@@ -164,6 +164,7 @@ import {
   type RunnerHostRefusal,
 } from "../db";
 import { finishOpenedSessions } from "./session-done";
+import { reconcileStoppedBlockers } from "./stopped-blockers";
 import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
@@ -9446,6 +9447,7 @@ export class Orchestrator {
     if (this.options.executes === false) return;
     await this.releaseStaleOperations();
     await this.forgetEndedItems();
+    await reconcileStoppedBlockers(this.store, this.now());
     await this.deliverPendingSessionMessages();
     await this.dispatch();
   }
@@ -9771,8 +9773,8 @@ export class Orchestrator {
           }
         : {}),
       onWaiting: (itemIds) => noteQueued(this.waitNoteState(), itemIds),
-      onWaits: async (waits) => {
-        await this.noteWaits(waits, modelVerdicts);
+      onWaits: async (waits, blocked) => {
+        await this.noteWaits(waits, modelVerdicts, blocked);
         await this.finishOpenedSessions();
       },
       ...(itemRunners
@@ -10023,8 +10025,9 @@ export class Orchestrator {
   private async noteWaits(
     waits: readonly ItemWait[],
     modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+    blocked: readonly string[] = [],
   ): Promise<void> {
-    await noteWaits(this.waitNoteState(), waits, modelVerdicts);
+    await noteWaits(this.waitNoteState(), waits, modelVerdicts, blocked, this.options.publicUrl);
   }
 
   private waitNoteState(): WaitNoteState {

@@ -243,11 +243,15 @@ export function* cancelItemQuestionsSteps(
   q: Q,
   itemId: string,
   now = Date.now(),
-  scope: "all" | "criteria" = "all",
+  scope: "all" | "criteria" | { questionId: string } = "all",
 ): Steps<void> {
   const questions = [];
   for (const row of yield* activeItemQuestionsSteps(q, itemId)) {
     const question = { ...row, kind: row.kind as QuestionKind };
+    if (typeof scope === "object") {
+      if (question.id === scope.questionId) questions.push(question);
+      continue;
+    }
     if (scope === "all" || CRITERIA_QUESTIONS[question.kind]) {
       questions.push(question);
       continue;

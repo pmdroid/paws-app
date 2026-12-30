@@ -8,12 +8,14 @@ import {
   insertQueuedItem,
   listJobs,
   saveItemDependenciesSteps,
+  releaseClosedIssueBlockerSteps,
   itemQuestionRowsSteps,
   type DependencyNode,
 } from "../src/db";
 import { blockingIssuesSteps } from "../src/intake";
 import { Orchestrator } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
+import { refreshWorkBlockers } from "../src/work-start";
 import { workspaceAdmission } from "./fake-workspace";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { tempHome } from "./helpers";
@@ -120,7 +122,18 @@ for (const stopped of ["failed", "cancelled", "completed"]) {
 }
 
 test("permission stays on the named edge across a source refresh and ends when removed", async () => {
-  const { add, save, tick, answer, blockers, state } = await fixture();
+  const { db, add, save, tick, answer, blockers, open } = await fixture();
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({
+        issueProvider: "fake",
+        issueInstance: "fake",
+        issueExternalId: "work-1",
+        issueKey: "work",
+      })
+      .where(eq(q.t.workItem.id, "work")),
+  );
   await add("failed", "failed", "source-1");
   await add("running", "running");
   const tracker = { kind: "fake", ref: "source-1" };
@@ -131,12 +144,21 @@ test("permission stays on the named edge across a source refresh and ends when r
   edges.push(edge("later"));
   await save("work", edges);
   await answer("Start anyway");
-  await save("work", edges);
+  await tick();
+  expect((await open())?.body).toContain("[later]");
+  expect((await open())?.body).not.toContain("[failed]");
+  const refresh = async (blocked: boolean) =>
+    refreshWorkBlockers(db, {
+      instance: "fake",
+      issue: { provider: "fake", externalId: "work-1" },
+      blockedBy: blocked ? [{ externalId: "source-1", hold: null }] : [],
+      blockersReadAt: 6000,
+    });
+  await refresh(true);
   expect(await blockers()).toEqual(["later", "running"]);
-  await save("work", [edge("running")]);
-  await save("work", [tracker, edge("running")]);
+  await refresh(false);
+  await refresh(true);
   expect(await blockers()).toContain("failed");
-  expect(await state()).toBe("queued");
 });
 
 test("retrying the blocker closes its question and keeps the dependency until the merge", async () => {
@@ -184,4 +206,48 @@ test("a blocker that stops after an unchanged wait asks, and removing the relati
   await tick();
   expect(await open()).toBeNull();
   expect(await state()).toBe("queued");
+});
+
+test("a newer item for the same source cannot be released by the previous decision", async () => {
+  const { add, save, tick, answer, blockers, open } = await fixture();
+  await add("old", "cancelled", "first");
+  await save("work", [{ kind: "fake", ref: "first" }]);
+  await tick();
+  expect((await open())?.body).toContain("[old]");
+  await add("new", "failed", "first");
+  await answer("Start anyway");
+  await tick();
+  expect(await blockers()).toEqual(["new"]);
+  expect((await open())?.body).toContain("[new]");
+});
+
+test("a free text reply cannot release blockers and a new attempt makes the question obsolete", async () => {
+  const { add, save, tick, answer, blockers, open, state } = await fixture();
+  await add("old", "cancelled", "first");
+  await save("work", [{ kind: "fake", ref: "first" }]);
+  await tick();
+  await answer("Explain");
+  expect(await blockers()).toEqual(["old"]);
+  expect(await open()).not.toBeNull();
+  await add("retry", "running", "first");
+  await tick();
+  expect(await open()).toBeNull();
+  expect(await state()).toBe("queued");
+  expect(await blockers()).toEqual(["retry"]);
+});
+
+test("a cancelled replacement is named instead of an older completed attempt and closing the tracker issue releases the work", async () => {
+  const { db, add, save, tick, open, blockers, state, starts } = await fixture();
+  await add("first", "completed", "shared");
+  await add("replacement", "cancelled", "shared");
+  const node = { kind: "fake", ref: "shared" };
+  await save("work", [node]);
+  await tick();
+  expect((await open())?.body).toContain("[replacement]");
+  await db.transaction((q) => releaseClosedIssueBlockerSteps(q, node, null));
+  await tick();
+  expect(await open()).toBeNull();
+  expect(await state()).toBe("queued");
+  expect(await blockers()).toEqual([]);
+  expect(await starts()).toHaveLength(1);
 });

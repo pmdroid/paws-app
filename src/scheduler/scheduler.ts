@@ -120,7 +120,7 @@ export type SchedulerOptions = {
   onWaiting?: (itemIds: readonly string[]) => unknown;
   ownerHasRunner?: (q: Q, itemId: string) => Steps<boolean | "no-agent-account" | null>;
   onRunnerSetup?: (itemIds: readonly string[]) => void | Promise<void>;
-  onWaits?: (waits: readonly ItemWait[]) => unknown;
+  onWaits?: (waits: readonly ItemWait[], blocked: readonly string[]) => unknown;
   itemRunners?: (q: Q, itemId: string) => Steps<ItemRunnerVerdictsOutcome | null>;
   waitingFor?: (
     verdicts: ItemRunnerVerdictsOutcome | null,
@@ -1309,6 +1309,7 @@ async function admit(
       policyHolds,
       admitted,
       waits,
+      blocked: holds.filter((h) => h.reason === "blocked").map((h) => h.itemId),
       waiting: waiting.map(({ item }) => item.id).filter((id) => !runnerReminders.has(id)),
       setup: [...setup],
       changes,
@@ -1353,7 +1354,7 @@ async function admit(
   loggedPolicyHolds.set(store, result.policyHolds);
   await options.onWaiting?.(result.waiting);
   await options.onRunnerSetup?.(result.setup);
-  await options.onWaits?.(result.waits);
+  await options.onWaits?.(result.waits, result.blocked);
   options.onRunnerHostRefusals?.(result.hostRefusals, now);
   return result.admitted;
 }

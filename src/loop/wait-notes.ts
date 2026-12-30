@@ -17,6 +17,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { overlapLine, type ItemWait } from "../scheduler";
+import { askStoppedBlockersSteps } from "./stopped-blockers";
 import { queuedNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
 import { postSteps } from "./progress-posts";
@@ -40,7 +41,16 @@ export async function noteWaits(
   state: WaitNoteState,
   waits: readonly ItemWait[],
   modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+  blocked: readonly string[] = [],
+  origin?: string | null,
 ): Promise<void> {
+  for (const id of blocked)
+    await state.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, id, true);
+      if (item?.state === "queued" && !item.cancelRequested)
+        yield* askStoppedBlockersSteps(q, item, state.now(), origin);
+    });
+
   const current = new Set(waits.map((wait) => wait.itemId));
   const faces = state.waitFaces();
   for (const itemId of faces.keys()) if (!current.has(itemId)) faces.delete(itemId);
