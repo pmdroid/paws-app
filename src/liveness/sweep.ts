@@ -1,4 +1,11 @@
-import { CLOSEOUT_WAITS, JOB_KIND, WAIT_QUESTION, WAIT_REASONS, type WorkItemState } from "../core";
+import {
+  MERGE_WAITS,
+  CLOSEOUT_WAITS,
+  JOB_KIND,
+  WAIT_QUESTION,
+  WAIT_REASONS,
+  type WorkItemState,
+} from "../core";
 import {
   type Db,
   type Q,
@@ -38,7 +45,8 @@ import { itemDriversSteps } from "./drivers";
 import type { ItemDriver } from "./http-contracts";
 
 function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: number) {
-  if (item.state === "merge_queue") return yield* askMergeDeadlineSteps(q, item, wait, now);
+  if (item.state === "merge_queue" && Object.hasOwn(MERGE_WAITS, wait.reason))
+    return yield* askMergeDeadlineSteps(q, item, wait, now);
   const rule = WAIT_REASONS[wait.reason];
   const shared = rule.shared ? yield* sharedWaitQuestionSteps(q, wait) : null;
   if (shared) {
