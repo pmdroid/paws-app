@@ -108,7 +108,7 @@ function useReview(member: boolean, provider: boolean, joining = false) {
   }, [attempt, member, provider, joining]);
   return { data, retry };
 }
-export function MemberAccess({ identity }: { identity: string }) {
+export function MemberAccess({ account, identity }: { account: string; identity: string }) {
   const {
     data: { repositories, setup, allowance },
   } = useReview(true, false, true);
@@ -117,7 +117,7 @@ export function MemberAccess({ identity }: { identity: string }) {
     <div className="ob-current" data-design-primitive="">
       <div className="ws-layout no-side">
         <div className="settings-body">
-          <SettingsRow label="Your account">{identity}</SettingsRow>
+          <SettingsRow label={account}>{identity}</SettingsRow>
           <SettingsRow
             label="Workspace role"
             help="Your admin manages integrations, projects and machine capacity."
@@ -155,7 +155,7 @@ export function MemberAccess({ identity }: { identity: string }) {
                 "No VM slots assigned"
               )
             ) : (
-              <span className="guide-success">
+              <span className="flag ok">
                 <CircleCheck size={14} />
                 {slots} VM {slots === 1 ? "slot" : "slots"} available
               </span>

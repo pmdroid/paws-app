@@ -797,7 +797,7 @@ export function IssueBrowser(props: Props) {
   );
   return (
     <div className="issue-browser" aria-busy={busy}>
-      <h1>Issues</h1>
+      <h1 className="sr-only">Issues</h1>
       <div className="ov-top">
         <div className="line ov-tabs">
           {tabs.map((t) => (

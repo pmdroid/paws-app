@@ -94,10 +94,13 @@ const policy = { probes: 0, preparation: [], profiles: [], groups: [] };
 
 test("the pipeline locates each command and summarizes mixed execution", async () => {
   open("acme/web", {
-    policy,
+    policy: { ...policy, probes: 3 },
     checks: [{ ...VIEW.checks[0]!, runInCi: true }, VIEW.checks[1]!],
   });
   await shows("Runner and CI");
+  expect(root.querySelector(".pipe-control [aria-live]")?.textContent).toBe(
+    "2 Closeout checks · 0 setup · 3 probes",
+  );
   const ci = root.querySelector('[data-check="test"]')!;
   expect(ci.querySelector("summary")?.textContent).toContain("CI");
   expect(ci.textContent).toContain("ExecutionPull request CI");

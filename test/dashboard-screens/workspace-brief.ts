@@ -51,8 +51,14 @@ const scrollToEnd = (page: Page, selector: string) =>
 const bottom = (page: Page) => scrollToEnd(page, "#hook-settings");
 
 export default [
-  { name: "workspace-brief", path, api, ready: "#hook-add" },
-  { name: "workspace-brief-lists", path, api, ready: "#hook-add", act: bottom },
+  { name: "workspace-brief", path, api, ready: "#brief-template" },
+  {
+    name: "workspace-brief-lists",
+    path: path + "?tab=hooks",
+    api,
+    ready: "#hook-add",
+    act: bottom,
+  },
   {
     name: "workspace-brief-preview",
     path,
@@ -80,7 +86,7 @@ export default [
   },
   {
     name: "workspace-brief-add-hook",
-    path,
+    path: path + "?tab=hooks",
     api,
     ready: "#hook-add",
     act: async (page) => {
@@ -90,7 +96,7 @@ export default [
   },
   {
     name: "workspace-brief-agent-missing",
-    path,
+    path: path + "?tab=hooks",
     widths: [1440, 390],
     api: { ...api, "/api/agents": { admin: true, agents: bundledAgents.slice(0, 1) } },
     ready: "#hook-add",
@@ -101,7 +107,7 @@ export default [
   },
   {
     name: "workspace-brief-no-agent",
-    path,
+    path: path + "?tab=hooks",
     widths: [1440, 390],
     api: { ...api, "/api/agents": { admin: true, agents: [] } },
     ready: "#hook-settings",

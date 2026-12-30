@@ -11,13 +11,17 @@ const issue = {
   tracker: "Example Tracker",
 };
 
-const showTest = async (page: Page) => await page.locator("#test-vm").scrollIntoViewIfNeeded();
+const ready = '[data-vm-tab="test-vm"]';
+const showTest = async (page: Page) => {
+  await page.locator(ready).click();
+  await page.locator("#test-vm").scrollIntoViewIfNeeded();
+};
 
 async function check(page: Page, status: number, json: unknown): Promise<void> {
+  await showTest(page);
   await page.route(`**${DEBUG}`, (route) => route.fulfill({ status, json }));
   await page.locator("#issue-vm-test-identifier").fill("TEST-123");
   await page.locator('[data-vm-debug] button[type="submit"]').click();
-  await showTest(page);
 }
 
 export default [
@@ -25,15 +29,18 @@ export default [
     name: "workspace-vm-test",
     path,
     api,
-    ready: "#issue-vm-test-identifier",
+    ready,
     widths: [1440, 390],
-    act: showTest,
+    act: async (page) => {
+      await showTest(page);
+      await page.locator("#issue-vm-test-identifier").waitFor();
+    },
   },
   {
     name: "workspace-vm-test-result",
     path,
     api,
-    ready: "#issue-vm-test-identifier",
+    ready,
     act: async (page) =>
       await check(page, 200, {
         ...issue,
@@ -52,14 +59,14 @@ export default [
     name: "workspace-vm-test-not-delegated",
     path,
     api,
-    ready: "#issue-vm-test-identifier",
+    ready,
     act: async (page) => await check(page, 200, { ...issue, delegated: false }),
   },
   {
     name: "workspace-vm-test-error",
     path,
     api,
-    ready: "#issue-vm-test-identifier",
+    ready,
     act: async (page) =>
       await check(page, 404, {
         error: "Issue not found in the configured Example Tracker test project.",
@@ -68,7 +75,7 @@ export default [
   {
     name: "workspace-vm-test-off",
     path,
-    ready: '#test-vm .ds-status:has-text("No connected tracker")',
+    ready,
     api: {
       ...api,
       [DEBUG]: {
@@ -77,6 +84,9 @@ export default [
           "No connected tracker has test issues for the configured account. Connect one in Settings.",
       },
     },
-    act: showTest,
+    act: async (page) => {
+      await showTest(page);
+      await page.locator('#test-vm .ds-status:has-text("No connected tracker")').waitFor();
+    },
   },
 ] satisfies Screen[];

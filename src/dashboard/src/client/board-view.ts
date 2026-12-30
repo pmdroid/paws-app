@@ -13,6 +13,16 @@ export function showsBoard(route: Route, search: string) {
   );
 }
 
+// Why: Direct backlog links open the saved proposals with Start and Edit. Explicit list views keep their inspector, sorting and repository filters.
+export function showsBacklog(search: string) {
+  const params = new URLSearchParams(search);
+  return (
+    params.get("state") === "backlog" &&
+    params.get("view") !== "list" &&
+    !["preview", "repo", "status", "group", "sort", "archive"].some((key) => params.has(key))
+  );
+}
+
 export function boardSetting(key: string) {
   try {
     return localStorage.getItem(key + "." + workspaceReader());

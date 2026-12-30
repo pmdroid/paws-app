@@ -54,8 +54,8 @@ function markup(view: View, editing: string | null, confirming: boolean) {
   const action = workspace
     ? `<button type="button" class="btn compact" data-action="member">Let members pay</button>`
     : `<button type="button" class="btn compact" data-action="workspace" ${missing ? "disabled" : ""}>Let the workspace pay</button>`;
-  return `<fieldset class="settings-agents">
-  ${settingsSection("Who pays")}
+  return `<fieldset class="settings-agents" data-workspace-status="${workspace ? "Workspace pays" : "Members pay"}" data-workspace-tone="mute" data-workspace-detail="${view.machines ? "VMs ready" : "VMs not set up"}">
+  ${settingsSection("Payment responsibility")}
   ${
     confirming
       ? confirmation()
@@ -70,17 +70,45 @@ function markup(view: View, editing: string | null, confirming: boolean) {
         )
   }
   ${settingsRow(
-    { label: "Machines", hint: "Work the workspace pays for runs only in issue VMs." },
+    { label: "Machines", help: "Work the workspace pays for runs only in issue VMs." },
     view.machines
       ? settingsStatus("ok", "Ready")
       : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Set up VMs</a>`,
   )}
-  ${settingsSection("Providers")}
+  ${settingsSection("Workspace keys")}
   ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}${accountPlugins(view.agents, view.keys)}
   </fieldset>`;
 }
 
-export function mountWorkPayer(root: HTMLElement, engine: string) {
+/* Invariant: The provider page can edit only its own workspace key. Only Accounts & payment can change who pays. */
+function providerMarkup(view: View, provider: string, editing: string | null) {
+  const shared = view.payer === "workspace";
+  const key = view.keys.find((entry) => entry.name === provider);
+  const plans =
+    view.agents
+      ?.flatMap((agent) =>
+        agent.signIns
+          .filter((method) => method.provider === provider)
+          .map(({ label, description }) =>
+            settingsRow({ label, help: description }, esc(agent.label)),
+          ),
+      )
+      .join("") ?? '<p role="alert">Could not load sign-in methods.</p>';
+  const billing = key?.key
+    ? settingsRow(
+        { label: key.key.label, help: key.key.description },
+        shared ? "Workspace" : "Personal",
+      )
+    : "";
+  const editor = !shared
+    ? ""
+    : key?.key
+      ? providerKeyRow(key, editing === provider)
+      : '<p class="ds-hint">Workspace payment requires a provider that accepts API keys.</p>';
+  return `<fieldset class="settings-agents">${plans + billing + editor || "<p>No sign-in methods available.</p>"}</fieldset>`;
+}
+
+export function mountWorkPayer(root: HTMLElement, engine: string, provider?: string) {
   const reader = workspaceReader();
   if (!settingsAreEditable()) return;
   if (root.dataset.reader === reader && root.dataset.engine === engine) return;
@@ -108,7 +136,9 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     renderMarkup(
       root,
       (view
-        ? markup(view, editing, confirming)
+        ? provider
+          ? providerMarkup(view, provider, editing)
+          : markup(view, editing, confirming)
         : '<button type="button" class="btn" data-action="retry">Retry loading who pays</button>') +
         `<p role="${failed ? "alert" : "status"}">${esc(message)}</p>`,
       { preserveEdits: false },
@@ -138,10 +168,11 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       loadAgents(engine),
     ]);
     known = listed?.agents ?? known;
-    view = ok ? { ...(data as View), agents: known } : undefined;
-    if (current() && view)
+    view =
+      ok && Array.isArray((data as View).keys) ? { ...(data as View), agents: known } : undefined;
+    if (current() && view && !provider)
       setPersonalAgents(view.payer === "member", known?.length ? true : undefined);
-    paint(ok ? message : (data.error ?? "Could not load who pays."), failed || !ok, editing);
+    paint(view ? message : (data.error ?? "Could not load who pays."), failed || !view, editing);
   }
   async function run(work: () => Promise<void>) {
     if (busy || !current()) return;
@@ -177,6 +208,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     const keyAction = button?.dataset.keyAction;
     const name = button?.dataset.provider;
     if (action === "retry") void run(() => load());
+    if (provider && (name !== provider || view?.payer !== "workspace" || action)) return;
     if (keyAction === "check" && name)
       void change(
         () => call(keyPath(name) + "/check", "POST"),
@@ -218,6 +250,7 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     event.preventDefault();
     const form = event.target as HTMLFormElement;
     const name = form.dataset.providerKey!;
+    if (provider && (name !== provider || view?.payer !== "workspace")) return;
     const input = form.querySelector<HTMLInputElement>("input")!;
     const key = input.value.trim();
     input.value = "";

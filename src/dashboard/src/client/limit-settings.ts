@@ -42,7 +42,7 @@ export type LimitView = {
 
 const PARTS: Part[] = ["queue", "time"];
 const NAMES: Record<Part, { title: string; resource: string; sentence: string }> = {
-  queue: { title: "Queue", resource: "queue settings", sentence: "Queue settings" },
+  queue: { title: "Scheduling", resource: "queue settings", sentence: "Queue settings" },
   time: { title: "Time limits", resource: "time limits", sentence: "Time limits" },
 };
 

@@ -185,6 +185,7 @@ async function loadWorkspaceAccess(
         admin: session.role === "admin",
         csrfToken: session.csrfToken,
         host: session.codeHost,
+        step: (step) => summary?.({ tone: "accent", label: "Step " + step + " of 3" }),
         signOut: () => signOut(session.csrfToken),
       });
     return false;

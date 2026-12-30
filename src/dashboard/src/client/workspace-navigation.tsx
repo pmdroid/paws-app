@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   Activity,
@@ -34,6 +34,7 @@ import {
   settingsPagesVersion,
   subscribeSettingsPages,
   WORKSPACE_PAGES,
+  workspacePages,
   type WorkspacePage,
 } from "./settings-pages";
 import { usePluginMatches } from "./plugin-search";
@@ -220,16 +221,22 @@ export function WorkspaceNavigation({ page }: { page: Section }) {
 
 export function WorkspaceTrail({
   page,
+  plugin,
   folded,
   toggle,
 }: {
   page: Section;
+  plugin?: string | undefined;
   folded: boolean;
   toggle: () => void;
 }) {
   const navigate = useNavigate();
   const section = activeSection(page);
-  const tabs = WORKSPACE_PAGES.filter(
+  const params = new URLSearchParams(useLocation().search);
+  const hooks =
+    page === "brief" &&
+    (params.get("tab") === "hooks" || params.get("q")?.toLowerCase().includes("hook"));
+  const tabs = workspacePages().filter(
     (p) =>
       workspaceSection(p.id) === section &&
       openableSettingsPages().some((allowed) => allowed.id === p.id),
@@ -247,7 +254,15 @@ export function WorkspaceTrail({
         </button>
         <Link to={path("overview")}>Workspace</Link>
         <ChevronRight />
-        <span>{nameOf(section)}</span>
+        {plugin ? (
+          <>
+            <Link to={path(section)}>{nameOf(section)}</Link>
+            <ChevronRight />
+            <span aria-current="page">{plugin}</span>
+          </>
+        ) : (
+          <span>{nameOf(section)}</span>
+        )}
         <select
           aria-label="Choose workspace section"
           value={section}
@@ -267,15 +282,34 @@ export function WorkspaceTrail({
       </div>
       {tabs.length > 1 && (
         <nav aria-label={nameOf(section)} className="inner-tabs workspace-tabs">
-          {tabs.map((tab) => (
-            <Link
-              key={tab.id}
-              to={path(tab.id)}
-              aria-current={tab.id === page ? "page" : undefined}
-            >
-              {tab.name}
-            </Link>
-          ))}
+          {tabs.map((tab) =>
+            tab.id === "brief" ? (
+              <Fragment key={tab.id}>
+                <Link
+                  to={path("brief")}
+                  aria-current={page === "brief" && !hooks ? "page" : undefined}
+                  aria-controls={page === "brief" ? "brief-settings" : undefined}
+                >
+                  Agent brief
+                </Link>
+                <Link
+                  to={path("brief") + "?tab=hooks"}
+                  aria-current={hooks ? "page" : undefined}
+                  aria-controls={page === "brief" ? "hook-settings" : undefined}
+                >
+                  Hooks
+                </Link>
+              </Fragment>
+            ) : (
+              <Link
+                key={tab.id}
+                to={path(tab.id)}
+                aria-current={tab.id === page ? "page" : undefined}
+              >
+                {tab.name}
+              </Link>
+            ),
+          )}
         </nav>
       )}
     </>

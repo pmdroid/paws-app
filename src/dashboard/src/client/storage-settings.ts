@@ -105,11 +105,18 @@ export function createStorageSettings() {
     settingsRow({ label: "Bucket", controlId: "storage-bucket" }, input("bucket")) +
     settingsRow(
       {
-        label: "Endpoint and region",
+        label: "Endpoint",
         controlId: "storage-endpoint",
         help: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or a private network you listed.",
       },
-      `${input("endpoint", ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"')}${input("region", ' aria-label="Region" placeholder="us-east-1"')}`,
+      input(
+        "endpoint",
+        ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"',
+      ),
+    ) +
+    settingsRow(
+      { label: "Region", controlId: "storage-region" },
+      input("region", ' placeholder="us-east-1"'),
     ) +
     credentials();
 
@@ -121,7 +128,8 @@ export function createStorageSettings() {
       ["s3", "S3-compatible bucket"],
     ] as const;
     const days = data?.closeoutLogRetentionDays;
-    return `<form id="storage-settings-form"><fieldset${busy ? " disabled" : ""}><div>
+    const storage = data?.kind === "s3" ? "S3 storage" : "Local disk";
+    return `<form id="storage-settings-form" data-workspace-status="${storage}" data-workspace-detail="${restart ? "Restart required" : data?.kind === "s3" ? esc(data.bucket ?? "") : ""}" data-workspace-tone="${restart ? "warn" : "mute"}"><fieldset${busy ? " disabled" : ""}><div>
       ${settingsSection("Destination")}
       ${settingsRow(
         {
