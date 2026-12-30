@@ -69,7 +69,6 @@
   "src/db/question-handoffs.ts": 1,
   "src/db/question-rows.ts": 1,
   "src/db/rebase-returns.ts": 1,
-  "src/db/recovery.ts": 1,
   "src/db/repository-catalog.ts": 6,
   "src/db/restart.ts": 1,
   "src/db/runner-backend-reads.ts": 2,

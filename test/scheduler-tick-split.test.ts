@@ -1,3 +1,7 @@
+import { workspaceWithRunners } from "./runner-slot-fixture";
+import { registerRecoveryJobs, registerScheduler } from "../src/scheduler";
+import { deadlineClock } from "./deadline-clock";
+import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -17,7 +21,11 @@ import {
   requeueUnplacedRunsSteps,
   setCurrentRun,
   setJournalSink,
+  syncSteps,
+  JobLoop,
   type Db,
+  type Q,
+  type Steps,
 } from "../src/db";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -108,18 +116,155 @@ test("a start that fails after its reservation leaves the slot for the next item
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    for (const id of ["bad", "good"]) await insertQueuedItem(db, { id, now: 1 });
+    const { pair, queue, pass } = await workspaceWithRunners(db);
+    await pair("only", 1, null);
+    for (const id of ["bad", "good"]) await queue(id);
     await failWrites(db, "AFTER INSERT ON scheduler_admission", "WHEN (NEW.item_id = 'bad')");
     try {
-      expect(await workspaceDispatchPg(db, { now })).toEqual(["good"]);
+      expect(await pass()).toEqual(["good"]);
     } finally {
       await allowWrites(db);
     }
     expect(
       lines.filter((line) => line.includes("bad") && line.includes("injected write failure")),
     ).toHaveLength(1);
-    expect((await listJobs(db)).map((job) => job.payload)).toEqual([{ itemId: "good" }]);
-    expect(await workspaceDispatchPg(db, { now })).toEqual(["bad"]);
+    expect((await listJobs(db)).map((job) => job.payload)).toMatchObject([{ itemId: "good" }]);
+    await pair("spare", 1, null);
+    expect(await pass()).toEqual(["bad"]);
+  } finally {
+    restore();
+    await close();
+  }
+});
+
+test.each(["runner.leases", "work.recovery"])(
+  "%s wakes admission as soon as it commits and recurs every thirty seconds",
+  async (queue) => {
+    const { db, close } = await tempStore();
+    const timer = deadlineClock(600_000);
+    timer.advance(now - timer.clock.now());
+    const jobs = new JobLoop(db, timer.clock);
+    try {
+      const recovered = await candidate(
+        db,
+        queue === "runner.leases" ? "lease" : "stranded",
+        "old",
+      );
+      await insertQueuedItem(db, { id: "new", now: 2 });
+      const starts: Promise<string[]>[] = [];
+      await registerRecoveryJobs(jobs, () => {
+        starts.push(workspaceDispatchPg(db, { now }));
+      });
+      expect((await jobs.tick([queue]))?.queue).toBe(queue);
+      expect(await recovered()).toBe(true);
+      expect(starts).toHaveLength(1);
+      expect(await starts[0]).toContain("new");
+      timer.advance(29_999);
+      expect(await jobs.tick([queue])).toBeNull();
+      timer.advance(1);
+      expect((await jobs.tick([queue]))?.queue).toBe(queue);
+      expect(starts).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  },
+);
+
+test.each([
+  ["runner.leases", true],
+  ["work.recovery", true],
+  ["runner.leases", false],
+  ["work.recovery", false],
+] as const)("%s does not block admission or the other job (hung=%s)", async (queue, hung) => {
+  const { db, close } = await tempStore();
+  const timer = deadlineClock(600_000);
+  timer.advance(now - timer.clock.now());
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const leases = queue === "runner.leases";
+  const match = leases ? "runner_work w JOIN run r" : "i.state IN ('running','verifying'";
+  const wrapper: Db = {
+    ...db,
+    run: <T>(body: (q: Q) => Steps<T>) =>
+      db.run((q) =>
+        body({
+          ...q,
+          *all<R>(query: PromiseLike<R[]>): Steps<R[]> {
+            const rows = yield* q.all(query);
+            if ((query as { toSQL?: () => { sql: string } }).toSQL?.().sql.includes(match)) {
+              started.resolve();
+              yield* q.exec(gate.promise);
+              released.resolve();
+            }
+            return rows;
+          },
+        }),
+      ),
+  };
+  const jobs = new JobLoop(wrapper, timer.clock, { concurrency: 2 });
+  try {
+    const recovered = await candidate(db, leases ? "lease" : "orphan", "stalled");
+    const healthy = await candidate(db, leases ? "orphan" : "lease", "healthy");
+    await insertQueuedItem(db, { id: "queued", now: 2 });
+    const admitted: string[] = [];
+    await registerRecoveryJobs(jobs, () => {});
+    await registerScheduler(
+      jobs,
+      async (signal) => {
+        admitted.push(...(await workspaceDispatchPg(wrapper, { signal, now })));
+      },
+      now,
+    );
+    const tick = jobs.tick([queue]);
+    await started.promise;
+    await jobs.tick([leases ? "work.recovery" : "runner.leases"]);
+    expect(await healthy()).toBe(true);
+    await jobs.tick(["scheduler.tick"]);
+    expect(admitted).toEqual(leases ? ["healthy", "queued"] : ["queued"]);
+    timer.advance(599_999);
+    expect(await recovered()).toBe(false);
+    if (hung) timer.advance(1);
+    else gate.resolve();
+    await tick;
+    gate.resolve();
+    await released.promise;
+    expect(await recovered()).toBe(!hung);
+    const job = (await listJobs(db)).find((row) => row.queue === queue)!;
+    if (hung) {
+      expect(job.lastError).toContain("600000 ms");
+      timer.advance(job.runAt - timer.clock.now());
+      await jobs.tick([queue]);
+      await waitFor(() => recovered());
+    } else expect(job.fireCount).toBe(1);
+  } finally {
+    gate.resolve();
+    await close();
+  }
+});
+
+test("a failed preflight takes no slot and does not prevent waiting notifications", async () => {
+  const { db, close } = await tempStore();
+  const lines: string[] = [];
+  const restore = setJournalSink((line) => lines.push(line));
+  try {
+    for (const id of ["bad", "good", "waiting"]) await insertQueuedItem(db, { id, now: 1 });
+    const notified: string[] = [];
+    const result = await workspaceDispatchPg(db, {
+      now,
+      ownerCap: 1,
+      ownerHasRunner: (_: Q, id: string) =>
+        syncSteps(() => {
+          if (id === "bad") throw new Error("broken preflight");
+          return true;
+        }),
+      onWaiting: (ids: readonly string[]) => notified.push(...ids),
+    });
+    expect(result).toEqual(["good"]);
+    expect(notified).toEqual(["waiting"]);
+    expect(
+      lines.filter((line) => line.includes("bad") && line.includes("broken preflight")),
+    ).toHaveLength(1);
   } finally {
     restore();
     await close();

@@ -373,7 +373,7 @@ export class World {
   async sweep(): Promise<void> {
     this.trace.push(`sweep@${this.now - T0}`);
     await reapFencedJobs(this.db, this.now);
-    await this.db.transaction((q) => closeExpiredRunnerLeasesSteps(q, this.now));
+    await this.db.run((q) => closeExpiredRunnerLeasesSteps(q, this.now));
     await this.db.run((q) => requeueOrphanedWorkSteps(q, this.now));
   }
 

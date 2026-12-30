@@ -1,3 +1,4 @@
+import { registerRecoveryJobs } from "../../src/scheduler";
 import { eq } from "drizzle-orm";
 import { FakeClock } from "../../src/core";
 import * as data from "../../src/db";
@@ -13,6 +14,7 @@ export default {
   agent: widgetAgent,
   async run(proof) {
     await proof.start();
+    clock.advance(Date.now() - clock.now());
     await proof.dispatch();
     const db = proof.store;
     const [item] = await data.listWorkItems(db);
@@ -27,11 +29,14 @@ export default {
     });
 
     clock.advance(121_000);
+    const jobs = new data.JobLoop(db, clock);
+    await registerRecoveryJobs(jobs, () => {});
+    await jobs.tick(["work.recovery"]);
     await proof.dispatch();
     const [next] = await db.run(data.listSchedulerAdmissionsSteps);
     const status = (await data.getRun(db, run.id))?.status;
     proof.expect(
-      "one dispatch releases the run and admits a new start",
+      "recovery releases the stranded run and the next admission starts fresh",
       status === "lost" && next?.status === "pending" && next.jobId !== admission.jobId,
       { status, oldJob: admission.jobId, next },
     );
