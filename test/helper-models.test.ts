@@ -705,6 +705,7 @@ test("hybrid session search backfills once, preserves exact lookups and degrades
     expect(await find("local_only", { path: "src/t.ts" })).toContain(fileList);
     expect(await find("request stalled")).toEqual([bodies[0]]);
     expect(await find("timeout")).toEqual([bodies[1], bodies[0]]);
+    expect(await find("why timeout")).toEqual([bodies[0], bodies[1]]);
     expect(await find("retry_ms")).toEqual([bodies[1], bodies[0]]);
     expect(await find("deadline")).toEqual([bodies[0]]);
     const count = sent.length;

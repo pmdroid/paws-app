@@ -4,6 +4,9 @@ import { JOB_KIND } from "../core";
 import { RUNNER_LEASE_GRACE_MS } from "../runner-protocol";
 import {
   applyWorkItemEvent,
+  applyRunnerCloseoutStepSteps,
+  ensureCloseoutProgress,
+  getCloseoutProgress,
   beginImplementRun,
   closeExpiredRunnerLeases,
   deferWorkItem,
@@ -40,6 +43,47 @@ const pending = async (db: Awaited<ReturnType<typeof verifying>>["db"]) =>
   (await listJobs(db)).filter((job) => job.status === "pending");
 
 describe("interrupted verification", () => {
+  test("startup preserves the check while its runner still owns it", async () => {
+    const { db, item, run } = await verifying();
+    await withoutForeignKeys(db);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId: run.id,
+        runnerId: "runner",
+        workspaceId: "workspace",
+        generation: 1,
+        runnerFence: 0,
+        commandId: "command",
+        leaseUntil: NOW + 60_000,
+      }),
+    );
+    await ensureCloseoutProgress(
+      db,
+      item.id,
+      { taskId: "task", base: "base", head: "head", policyDigest: "p", policyPath: null },
+      NOW,
+      true,
+    );
+    await db.transaction((q) =>
+      applyRunnerCloseoutStepSteps(
+        q,
+        item.id,
+        "head",
+        {
+          type: "started",
+          id: "test",
+          kind: "command",
+          command: "bun test",
+          head: "head",
+          attempt: 1,
+        },
+        NOW,
+      ),
+    );
+    await recoverOnStartup(db, NOW + 1);
+    expect((await getCloseoutProgress(db, item.id, "head"))?.steps[0]?.state).toBe("running");
+  });
+
   test("a clean shutdown keeps the candidate in verifying and the next start re-verifies it", async () => {
     const { db, item, run } = await verifying();
     await prepareShutdown(db, NOW + 1);

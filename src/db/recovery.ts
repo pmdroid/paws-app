@@ -17,6 +17,7 @@ import {
   type StartupDecision,
   type WorkItemState,
 } from "../core";
+import { stopRunningCloseoutSteps } from "./closeout-progress";
 import { applyDecisionSteps } from "./decisions";
 import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { recordSessionActivitySteps } from "./session-activity";
@@ -223,6 +224,9 @@ function* decideRecoverySteps(
   wake: { armed: boolean },
 ): Steps<StartupDecision | null> {
   const { now } = pass;
+  const holds = yield* runnerHoldsWorkSteps(q, item, now);
+  if (item.state === "verifying" && !holds)
+    yield* stopRunningCloseoutSteps(q, item.id, now, "Paws recovered an interrupted Closeout.");
   const restart = yield* ensureRestartQuestionSteps(q, item, now);
   if (restart.armed) wake.armed = true;
   if (restart.held) return { type: "ask_restart" };
@@ -231,7 +235,6 @@ function* decideRecoverySteps(
   if (yield* hasPendingTransientRetrySteps(q, item)) return null;
   if (item.state === "recovering" && (yield* hasPendingResumeSteps(q, item, "orphaned")))
     return null;
-  const holds = yield* runnerHoldsWorkSteps(q, item, now);
   const decision = decideStartup({
     itemState: item.state,
     recoveryAttempts: item.recoveryAttempts,

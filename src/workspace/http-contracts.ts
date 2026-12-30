@@ -78,9 +78,6 @@ const auth = {
 const write = { 200: ok, 400: errorBody, ...auth };
 const invitations = { ...auth, 404: errorBody, 409: errorBody };
 const path = "/api/workspaces";
-const invites = path + "/invites";
-const repositories = path + "/repositories";
-const decisions = path + "/decisions";
 const progress = z.strictObject({
   status: z.enum(["active", "paused", "complete"]),
   resumeAt: z.enum([
@@ -95,6 +92,10 @@ const progress = z.strictObject({
   ]),
   preset: z.enum(["local", "host", "tracker"]),
 });
+const membersPath = "/api/workspaces/members";
+const invites = "/api/workspaces/invites";
+const repositories = "/api/workspaces/repositories";
+const decisions = "/api/workspaces/decisions";
 export const workspaceContracts = {
   onboarding: route({
     method: "PUT",
@@ -116,7 +117,7 @@ export const workspaceContracts = {
   }),
   select: route({
     method: "POST",
-    path: path + "/select",
+    path: "/api/workspaces/select",
     summary: "Select a workspace",
     request: z.strictObject({ workspaceId: text }),
     responses: { 200: ok, ...auth },
@@ -129,13 +130,13 @@ export const workspaceContracts = {
   }),
   members: route({
     method: "GET",
-    path: path + "/members",
+    path: membersPath,
     summary: "List workspace members",
     responses: { 200: z.object({ members: z.array(member) }), ...auth },
   }),
   changeMember: route({
     method: "PUT",
-    path: path + "/members",
+    path: membersPath,
     summary: "Change a workspace member’s role or access",
     request: z.union(
       [
@@ -148,7 +149,7 @@ export const workspaceContracts = {
   }),
   audit: route({
     method: "GET",
-    path: path + "/audit",
+    path: "/api/workspaces/audit",
     summary: "Read workspace audit history",
     responses: {
       200: z.object({ entries: z.array(entry), nextBefore: number.nullable() }),

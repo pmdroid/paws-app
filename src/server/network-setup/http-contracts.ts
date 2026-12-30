@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { errorBody, route } from "../http-contract";
+import { errorBody, route, type RouteContract } from "../../http-contract";
 
 const revision = z.int().nonnegative();
 const runner = z.strictObject({ address: z.string().max(64), url: z.string().max(512) }).nullable();
@@ -88,3 +88,4 @@ export const networkContracts = {
     responses,
   }),
 };
+export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(networkContracts);

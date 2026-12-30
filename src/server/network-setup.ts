@@ -19,7 +19,7 @@ import { readBody, send } from "../http-contract";
 import { journalCaught } from "../journal";
 import { SETUP_PROVIDERS } from "../plugins";
 import { bindingName } from "../settings";
-import { networkContracts, savedNetwork } from "./network-setup-contract";
+import { networkContracts, savedNetwork } from "./network-setup/http-contracts";
 import type { WebhookReceivers } from "./webhook-server";
 import { inspectNetwork } from "./network-inspect";
 import { inspectRunnerHost } from "./runner-preflight";
