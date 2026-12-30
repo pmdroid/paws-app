@@ -249,11 +249,19 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
       `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
-    // Why: A Closeout file names a check by its ID alone, so an extension can't take the name of a plugin of ours.
-    for (const name of ["rulecheck", "linear", "claude", "review"]) {
+    // Why: A Closeout file says only "accessibility", so another plugin must not take that name under any kind.
+    const stage = ["stage", "", 'phase: "verify", run() {}'];
+    const extension = ["extension", ", configSchema: true", "check: { run() {} }"];
+    for (const [name, [kind, options, parts]] of [
+      ["accessibility", stage],
+      ["rulecheck", extension],
+      ["linear", extension],
+      ["claude", extension],
+      ["review", extension],
+    ] as const) {
       writeFileSync(
         join(reserved, "src/index.ts"),
-        `export default () => ({ definition: { kind: "extension", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }, check: { run() {} } });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${options} }, ${parts} });`,
       );
       expect((await paws("build", reserved)).text).toContain(
         `The ID "${name}" belongs to one of Paws' own plugins.`,

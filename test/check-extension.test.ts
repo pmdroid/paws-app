@@ -15,6 +15,7 @@ import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { evidencePath, runCloseoutGate } from "../src/closeout";
 import {
   beginImplementRun,
+  deletePluginPackageSteps,
   insertQueuedItem,
   pluginPackagesSteps,
   saveEvidence,
@@ -369,5 +370,116 @@ test("an author outside this repository writes a check with the package alone, a
         ],
       },
     },
+  });
+}, 60_000);
+
+const serious = (element: string) => ({
+  ...{ rule: "button-name", impact: "serious", element: `["#${element}"]` },
+  help: "Buttons must have discernible text",
+});
+
+test("the packed Accessibility check runs in a Closeout, and says why it can't when it is missing, off or broken", async () => {
+  const pages = Array.from({ length: 20 }, (_, index) => `/page-${index}`);
+  const work = await closeout("accessibility", { pages });
+  const { db, check } = work;
+  const old = () => [200, [serious("old")]] as [number, unknown];
+  const missing = await check(await start(db), old);
+  expect(missing.outcome).toBe("blocked");
+  expect(missing.look?.message).toBe(
+    "look needs the accessibility plugin, which isn't installed. An admin can install it under Workspace › Plugins.",
+  );
+
+  const file = await packed(db, join(root, "packages/plugin-accessibility"));
+  expect(await plugins(db, "install", file)).toMatchObject({ code: 0 });
+  let paws = await start(db);
+  const found = await check(paws, (on, path, width, scheme) =>
+    on === "head" && path === "/page-7" && width === 390 && scheme === "dark"
+      ? [200, [serious("old"), serious("new")]]
+      : old(),
+  );
+  expect(found.outcome).toBe("exhausted");
+  expect(found.look).toMatchObject({
+    state: "failed",
+    stage: {
+      displayName: "Accessibility",
+      findings: [{ severity: "P1", location: "/page-7" }],
+      evidence: [{ id: "file-1" }, { id: "file-2" }],
+    },
+  });
+  expect(work.visits.flatMap(({ paths }) => paths)).toHaveLength(160);
+  expect(
+    new Set(
+      work.visits.map((v) => `${v.on} ${v.viewport.width}x${v.viewport.height} ${v.colorScheme}`),
+    ),
+  ).toEqual(
+    new Set(
+      ["base", "head"].flatMap((on) =>
+        ["1440x900", "390x844"].flatMap((size) => [`${on} ${size} light`, `${on} ${size} dark`]),
+      ),
+    ),
+  );
+  expect(work.saved.map(({ displayName }) => displayName)).toEqual([
+    "accessibility-1.png",
+    "accessibility-report.json",
+  ]);
+
+  work.next();
+  await work.turn(false);
+  paws = await start(db);
+  const off = await check(paws, old);
+  expect(off.outcome).toBe("blocked");
+  expect(off.look?.message).toBe(
+    "look needs the accessibility plugin, which is turned off for this workspace.",
+  );
+  await work.turn(true);
+  // Why: An admin may turn the check off while it runs. What it found then doesn't count.
+  let turned = false;
+  const during = await check(paws, async () => {
+    if (!turned) await work.turn(!(turned = true));
+    return old();
+  });
+  expect(turned).toBe(true);
+  expect(during).toMatchObject({ outcome: "blocked", look: { message: off.look?.message } });
+  await work.turn(true);
+  expect((await check(paws, old)).outcome).toBe("accepted");
+
+  // Why: The build that is approved now can't start, and the one that passed before must not stand in for it.
+  work.next();
+  await db.run(function* (q) {
+    const p = q.t.pluginPackage;
+    const [row] = yield* q.all(q.orm.select().from(p));
+    yield* q.exec(
+      q.orm.insert(p).values({
+        ...row!,
+        version: "9.0.0",
+        sha256: "f".repeat(64),
+        code: Buffer.from("broken"),
+        installedAt: row!.installedAt + 1,
+      }),
+    );
+  });
+  await paws.sync();
+  for (const running of [paws, await start(db)]) {
+    const broken = await check(running, old);
+    expect(broken.outcome).toBe("blocked");
+    expect(broken.look?.message).toStartWith(
+      "look needs the accessibility plugin, which didn't start:",
+    );
+    expect(running.stages).toEqual([]);
+  }
+  await db.run((q) => deletePluginPackageSteps(q, "@pmdroid/paws-plugin-accessibility"));
+  await plugins(db, "install", file);
+  await paws.sync();
+  expect((await check(paws, old)).outcome).toBe("accepted");
+
+  work.next();
+  const cut = await check(paws, () => {
+    work.signal.abort(new Error("Stopped"));
+    return old();
+  });
+  expect(cut.outcome).toBe("blocked");
+  expect(cut.look).toMatchObject({
+    state: "unsupported",
+    message: "look needs the accessibility plugin, which can't run because this work was stopped.",
   });
 }, 60_000);

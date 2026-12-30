@@ -157,6 +157,22 @@ Paws never updates a plugin by itself. Open **Update or remove** under **Workspa
 
 An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
+### Move Accessibility to its new kind
+
+Accessibility 0.2.0 is an [extension](#write-a-check), a new kind of plugin. **Update** refuses it, because the move also changes the ID that the saved settings and switches use. Paws makes the move once, from the command line, while it is stopped. You need this only if an older Accessibility is installed.
+
+1. Back up the database. With the database that Paws keeps itself, stop Paws and copy `~/.paws/pglite`. With your own Postgres, use `pg_dump`.
+2. Stop Paws. With your own Postgres, stop every Paws process that uses the database.
+3. Install the new Paws version, but don't start it.
+4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. Run it as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
+5. Start Paws and open **Workspace › Plugins**. Accessibility 0.2.0 is in the list and shows no problem.
+
+The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using `accessibility`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
+
+The move happens completely or not at all. If the command says that the old version stays installed, nothing in the plugin's data was changed. The command also prepares the database for the new Paws version, even when it refuses the move, so an older Paws can't start with it afterwards. If you run it again after it worked, it changes nothing. The command refuses while a Paws process still uses the database. After a crash, wait a minute and run it again.
+
+Paws can't install the old version over the new one. To go back, stop Paws, restore the backup and start the Paws version from before. What Paws saved since the backup is lost.
+
 ## Install a plugin from a file
 
 Use a file to try a plugin that you are building, without publishing it.
