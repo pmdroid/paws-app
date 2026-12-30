@@ -216,7 +216,7 @@ test("a missing verdict through admit stores a placement observation", async () 
 });
 
 test("the queue position counts the items ahead", async () => {
-  const { db, queue, phase } = await world();
+  const { db, queue, phase, linear } = await world();
   await queue("third");
   await seed(db, (q) =>
     q.orm
@@ -224,6 +224,14 @@ test("the queue position counts the items ahead", async () => {
       .values({ itemId: "third", position: 3, busySlots: 1, totalSlots: 1, updatedAt: NOW }),
   );
   expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
+  for (const reason of [
+    "Waiting for its issue VM to start.",
+    "Its issue VM goldbox can't take it: agent not signed in",
+  ]) {
+    await saveItemHolds(db, [{ itemId: "third", reason: "slot", blockers: [reason] }], NOW);
+    expect((await phase("third"))?.text).toBe(reason);
+    expect((await phase("third", linear))?.text).toBe("Waiting for a runner");
+  }
 });
 
 test("reads skip other workspaces and use the same queries for 1 or 20 items", async () => {
