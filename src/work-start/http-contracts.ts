@@ -17,7 +17,12 @@ const form = z.object({
     })
     .optional(),
 });
-const started = z.object({ itemId: text, key: text, created: z.boolean() });
+const started = z.object({
+  itemId: text,
+  key: text,
+  created: z.boolean(),
+  admission: z.enum(["queued", "accepted"]).optional(),
+});
 const proposal = z.object({
   itemId: text,
   key: text,
@@ -165,7 +170,44 @@ const templateInput = z
 const archive = z.object({ itemId: text, version: z.number(), archived: z.boolean() });
 const access = { 401: errorBody, 403: errorBody };
 const templateErrors = { 400: errorBody, ...access, 404: errorBody };
+const projectScope = z.object({
+  source: text.min(1).max(128),
+  installId: text.max(200),
+  connectedAt: z.number(),
+});
+const routeErrors = { ...failures, 503: errorBody };
 export const workContracts = {
+  projects: route({
+    method: "GET",
+    path: "/api/work/project-routes",
+    summary: "List accessible tracker projects and their code targets",
+    responses: {
+      200: projectScope
+        .extend({
+          label: text,
+          next: nullable,
+          revision: z.number(),
+          projects: z.array(z.object({ id: text, name: text, repository: nullable })),
+        })
+        .nullable(),
+      ...routeErrors,
+    },
+  }),
+  bindProject: route({
+    method: "PUT",
+    path: "/api/work/project-routes",
+    summary: "Route a tracker project to an approved code target",
+    request: projectScope
+      .extend({
+        projectId: text.min(1).max(256),
+        repository: text.min(1).max(256),
+        expectedRevision: z.number().int().nonnegative(),
+        cursor: text.max(2048).nullable(),
+        enabled: z.boolean(),
+      })
+      .strict(),
+    responses: { 200: z.object({ revision: z.number() }), ...routeErrors },
+  }),
   form: route({
     method: "GET",
     path: "/api/work",

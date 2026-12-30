@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeStep } from "../../../src/acp/testing/script";
+import { runnerSleepLeftovers } from "../../../src/runner-cli";
 import { issueVmReconciler } from "../../../src/runner-cli/daemon";
 import {
   createFakeIssueVmDiskHelper,
@@ -27,8 +28,13 @@ import {
   runnerCheckpointRequestId,
 } from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
-import type { RunnerCommand } from "../../../src/runner-protocol";
-import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
+import { writeAgentStatus, writeInstalledAgent } from "../../agent-package";
+import { readAgentList, type RunnerCommand } from "../../../src/runner-protocol";
+import {
+  openRunnerAgents,
+  openRunnerRuntime,
+  type RunnerAgents,
+} from "../../../src/runner-runtime";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
 import { CURRENT_RUNNER_RELEASE } from "../../pglite-fixtures";
 
@@ -97,6 +103,7 @@ export async function startVm(input: {
   // Invariant: An issue VM keeps sign-ins in memory only, and the runner checks that.
   const memory = mkdtempSync("/dev/shm/paws-standalone-");
   const home = privateFolder(join(memory, "agent"));
+  const agentRoot = privateFolder(join(memory, "runtime"));
   const sample = createRunnerHostSampler({ workRoot: root });
   const daemon = openRunnerDaemon({
     root: privateFolder(join(root, "runner")),
@@ -105,6 +112,7 @@ export async function startVm(input: {
     // Why: On an issue VM OpenCode's sign-in needs an agent user of its own, and a proof has one user.
     agentCredentials: runnerAgentCredentials(home, !input.openCode),
     memorySignIns: () => true,
+    signInsLeft: () => runnerSleepLeftovers(home, true, agentRoot),
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
   assert(paired.phase === "paired");
@@ -205,6 +213,7 @@ export async function startVm(input: {
     root: privateFolder(join(root, "runtime")),
     agents: input.agents?.(privateFolder(join(root, "agents"))),
     repositoryRoot: privateFolder(join(root, "repositories")),
+    agentRoot,
     home,
   });
   const health = await openRunnerHealthRuntime({
@@ -221,6 +230,26 @@ export async function startVm(input: {
     await Promise.all([runtime.stop(), health.stop()]);
     daemon.close();
     rmSync(memory, { recursive: true, force: true });
+  };
+}
+
+function simulatedInstaller(root: string): RunnerAgents {
+  const base = join(root, "opt");
+  const status = join(root, "status.json");
+  const agents = openRunnerAgents({ base, status, requests: join(root, "requests.json") });
+  let installed: string | undefined;
+  return {
+    ...agents,
+    apply(list) {
+      agents.apply(list);
+      if (!list || list === installed) return;
+      const receipts = readAgentList(list).map((target) => [
+        target.agent,
+        writeInstalledAgent(base, target, "exit 1", target.review ? "exit 1" : undefined),
+      ]);
+      writeAgentStatus(status, Object.fromEntries(receipts));
+      installed = list;
+    },
   };
 }
 
@@ -272,7 +301,7 @@ export async function startVmHost(input: {
         models: input.models,
         openCode: input.openCode,
         programs: input.programs,
-        agents: input.agents,
+        agents: input.agents ?? simulatedInstaller,
         ran: (command) => void ran.push({ vm: id, command }),
         failed,
       });
@@ -308,8 +337,12 @@ export async function startVmHost(input: {
     ran,
     failures,
     idle: () => vms.size === 0,
-    async whileIdle(restart: () => Promise<void>) {
+    async whileIdle(restart: () => Promise<void>, lostVm?: string) {
       await stopTicks();
+      if (lostVm) {
+        const unit = [...fake.active].find((name) => idOf(name) === lostVm);
+        if (unit) await units.stop(unit);
+      }
       assert.equal(vms.size, 0);
       await restart();
       stopTicks = every(tick, failed);

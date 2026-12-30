@@ -694,6 +694,8 @@ describe("what a mirror sends back", () => {
     await intake.pollOnce("fake");
     await mirror.apply();
     expect(followUps).toEqual([{ itemId: item.id, body: "Any news?" }]);
+    await mirror.deliver();
+    expect(replies(item.sessionId)).toEqual([]);
   });
 
   test("a tampered delivery is refused and nothing is stored", async () => {
@@ -718,7 +720,121 @@ describe("what a mirror sends back", () => {
     expect(followUps).toEqual([]);
   });
 
-  test("an act is refused for a stranger, a non-member, another source's session and idle work", async () => {
+  const replies = (sessionId: string) =>
+    shown(sessionId).filter((event) => event.eventId.startsWith("act:"));
+
+  test.each(["answer_completed", "cancel"] as const)(
+    "a message after %s gets the reason, and an impossible stop gets its own reply",
+    async (event) => {
+      const { mirror, followUps } = await paws();
+      await mirror.sync();
+      const item = await sourcedItem("done");
+      await applyWorkItemEvent(db, item.id, event);
+      const actor = { sessionId: item.sessionId, actorId: "outside-pat" };
+      const message = provider.recordSessionEvent({
+        ...actor,
+        kind: "message",
+        body: "One more change",
+      });
+      const stop = provider.recordSessionEvent({ ...actor, kind: "stop" });
+      await mirror.receive("fake", [message, stop]);
+      await mirror.apply();
+      await mirror.deliver();
+      expect(followUps).toEqual([]);
+      expect(replies(item.sessionId)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            kind: "response",
+            interim: true,
+            eventId: `act:fake:${message.eventId}`,
+            body: expect.stringContaining(event === "cancel" ? "stopped" : "finished"),
+          }),
+          expect.objectContaining({
+            kind: "response",
+            interim: true,
+            eventId: `act:fake:${stop.eventId}`,
+            body: expect.stringContaining("stop"),
+          }),
+        ]),
+      );
+      expect(replies(item.sessionId)).toHaveLength(2);
+    },
+  );
+
+  test("three messages by a nonmember get one reply without exposing the work", async () => {
+    const { mirror, followUps } = await paws();
+    await mirror.sync();
+    const item = await sourcedItem("members");
+    const messages = ["Hi", "Stop", "x".repeat(10_001)].map((body) =>
+      provider.recordSessionEvent({
+        sessionId: item.sessionId,
+        actorId: "outside-guest",
+        kind: "message",
+        body,
+      }),
+    );
+    await mirror.receive("fake", messages);
+    await mirror.apply();
+    await mirror.deliver();
+    expect(replies(item.sessionId)).toMatchObject([
+      {
+        eventId: `act:not-member:${item.id}:outside-guest`,
+        kind: "response",
+        interim: true,
+        body: expect.stringContaining("Only workspace members"),
+      },
+    ]);
+    expect(followUps).toEqual([]);
+  });
+
+  test("a second answer gets one reply and leaves the first answer intact", async () => {
+    const { mirror } = await paws();
+    await mirror.sync();
+    const item = await sourcedItem("closed");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const asker = { itemId: item.id, sessionId: item.sessionId, runId: null };
+    const { question } = await askPg(db, asker, "agent", "Which?", { now: clock });
+    for (const body of ["red", "blue"]) {
+      const event = provider.recordSessionEvent({
+        sessionId: item.sessionId,
+        actorId: "outside-pat",
+        kind: "answer",
+        questionId: question.id,
+        body,
+      });
+      await mirror.receive("fake", [event]);
+      await mirror.apply();
+    }
+    await mirror.deliver();
+    expect((await getQuestion(db, question.id))?.answer).toBe("red");
+    expect(replies(item.sessionId)).toMatchObject([
+      { interim: true, body: expect.stringContaining("already answered") },
+    ]);
+  });
+
+  test("oversized messages get a limit and an open decision directs the person to Paws", async () => {
+    const { mirror, followUps } = await paws();
+    await mirror.sync();
+    const item = await sourcedItem("decision");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const asker = { itemId: item.id, sessionId: item.sessionId, runId: null };
+    await askPg(db, asker, "link", "Approve?", { now: clock });
+    const actor = { sessionId: item.sessionId, actorId: "outside-pat" };
+    const events = [
+      provider.recordSessionEvent({ ...actor, kind: "message", body: "x".repeat(10_001) }),
+      provider.recordSessionEvent({ ...actor, kind: "message", body: "Keep the green badge." }),
+    ];
+    await mirror.receive("fake", events);
+    await mirror.apply();
+    await mirror.deliver();
+    expect(replies(item.sessionId)).toMatchObject([
+      { interim: true, body: expect.stringContaining("10,000") },
+      { interim: true, body: expect.stringContaining("in Paws") },
+    ]);
+    expect(followUps).toEqual([]);
+  });
+
+  test("an act is refused for a stranger, a non-member, another source's session and oversized text", async () => {
     const { mirror, intake, followUps } = await paws();
     await mirror.sync();
     const item = await sourcedItem("sourced-10");
@@ -748,9 +864,9 @@ describe("what a mirror sends back", () => {
     await mirror.apply();
     for (const event of [stranger, guest, foreign, unknown, long])
       expect((await inbound(event.eventId))?.outcome).toBe("refused");
-    expect((await inbound(stranger.eventId))?.lastError).toContain("doesn't know the actor");
-    expect((await inbound(guest.eventId))?.lastError).toContain("invited workspace member");
-    expect((await inbound(foreign.eventId))?.lastError).toContain("isn't one of this source's");
+    expect((await inbound(stranger.eventId))?.lastError).toBe("not_member");
+    expect((await inbound(guest.eventId))?.lastError).toBe("not_member");
+    expect((await inbound(foreign.eventId))?.lastError).toBe("wrong_session");
     expect((await getWorkItem(db, item.id))!.state).toBe("running");
     expect((await getWorkItem(db, other.id))!.state).toBe("running");
 
@@ -775,8 +891,8 @@ describe("what a mirror sends back", () => {
       provider.deliver([], { sessionEvents: [idle, crossed] }).request,
     );
     await mirror.apply();
-    expect((await inbound(idle.eventId))?.lastError).toContain("isn't running");
-    expect((await inbound(crossed.eventId))?.lastError).toContain("isn't part of this session");
+    expect((await inbound(idle.eventId))?.outcome).toBe("applied");
+    expect((await inbound(crossed.eventId))?.lastError).toBe("question_missing");
     expect((await getQuestion(db, question.id))?.status).not.toBe("answered");
     expect(followUps).toEqual([]);
   });
@@ -876,6 +992,11 @@ describe("what a mirror sends back", () => {
       attempts: MAX_MIRROR_ACT_ATTEMPTS,
     });
     expect(calls).toBe(MAX_MIRROR_ACT_ATTEMPTS);
+    await mirror.deliver();
+    expect(replies(item.sessionId)).toMatchObject([
+      { kind: "response", interim: true, body: expect.stringContaining("send it again") },
+    ]);
+    expect(JSON.stringify(replies(item.sessionId))).not.toContain("isn't ready");
   });
 });
 

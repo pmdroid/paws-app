@@ -3,6 +3,7 @@ import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
 import {
   JOB_KIND,
+  untilAborted,
   holdsExecution,
   isLocalRepository,
   isTerminalWorkItemState,
@@ -13,6 +14,7 @@ import {
   repositoryIdOf,
 } from "../core";
 import {
+  CONTROL_JOB_MS,
   closeExpiredRunnerLeasesSteps,
   emitJobReady,
   enqueueJobOnce,
@@ -91,6 +93,7 @@ import {
   type ItemWait,
 } from "./waits";
 
+export const SCHEDULER_TICK_MS = 30_000;
 const TICK = JOB_KIND.schedulerTick;
 const RUNNER_SEEN_MS = 60_000;
 const CLOSEOUT_SLOT_WAIT_MS = 30 * 60_000;
@@ -114,6 +117,7 @@ export type SchedulerOptions = {
     itemId: string,
     options?: { create?: boolean },
   ) => Steps<IssueVmPlacement | null>;
+  signal?: AbortSignal;
   admission?: ItemAdmission;
   defaultRepository?: RepositoryBinding | null;
   admissionRepository?: (itemId: string, version: number) => RepositoryBinding | undefined;
@@ -544,20 +548,27 @@ export function clearPlacementRace(db: Db, itemId: string) {
 }
 
 export function dispatch(db: Db, options: SchedulerOptions = {}): Promise<string[]> {
+  if (options.signal?.aborted) return Promise.reject(options.signal.reason);
   let queue = passes.get(db);
   if (!queue) {
     queue = { tail: Promise.resolve(), next: null };
     passes.set(db, queue);
   }
   if (queue.next) {
-    queue.next.options = options;
+    const prior = queue.next.options.signal;
+    queue.next.options = prior
+      ? { ...options, signal: options.signal ? AbortSignal.any([prior, options.signal]) : prior }
+      : options;
     return queue.next.result;
   }
   const pending = queue;
   const next = { options, result: Promise.resolve<string[]>([]) };
   next.result = pending.tail.then(() => {
     pending.next = null;
-    return admit(db, next.options.admission ?? createAdmission({ db }), next.options);
+    const signal = next.options.signal ?? AbortSignal.timeout(CONTROL_JOB_MS);
+    return untilAborted(signal, () =>
+      admit(db, next.options.admission ?? createAdmission({ db }), { ...next.options, signal }),
+    );
   });
   pending.next = next;
   pending.tail = next.result.catch(() => undefined);
@@ -1350,6 +1361,7 @@ async function admit(
       if (wait.kind === "runner") wait.reminderKey = runnerReminders.get(wait.itemId);
     yield* keepQueuedWaitsSteps(q, waits, now);
     yield* postConflictHoldsSteps(q, waits, now);
+    options.signal?.throwIfAborted();
     return {
       armed,
       policyHolds,
@@ -1397,18 +1409,27 @@ async function admit(
   for (const [id, line] of result.policyHolds)
     if (previous?.get(id) !== line) (options.log ?? journal)(line);
   loggedPolicyHolds.set(store, result.policyHolds);
+  options.signal?.throwIfAborted();
   await options.onWaiting?.(result.waiting);
+  options.signal?.throwIfAborted();
   await options.onRunnerSetup?.(result.setup);
+  options.signal?.throwIfAborted();
   await options.onWaits?.(result.waits);
+  options.signal?.throwIfAborted();
   options.onRunnerHostRefusals?.(result.hostRefusals, now);
   return result.admitted;
 }
 
 export async function registerScheduler(
   jobs: JobLoop,
-  tick: () => void | Promise<void>,
+  tick: (signal: AbortSignal) => void | Promise<void>,
   now = Date.now(),
 ): Promise<void> {
-  jobs.register(TICK, tick);
-  await enqueueJobOnce(jobs.store, { queue: TICK, jobKey: TICK, recurringEveryMs: 30_000, now });
+  jobs.register(TICK, (_, context) => tick(context.signal));
+  await enqueueJobOnce(jobs.store, {
+    queue: TICK,
+    jobKey: TICK,
+    recurringEveryMs: SCHEDULER_TICK_MS,
+    now,
+  });
 }

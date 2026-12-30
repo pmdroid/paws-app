@@ -127,7 +127,7 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
-const projectsPage = lazyPage(async () => (await import("./projects-page")).ProjectsPage);
+const projectsPage = lazyPage(async () => import("./projects-page"));
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -479,8 +479,10 @@ function followSettingsRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
   const { search } = router.state.location;
+  const route = currentRoute();
   const target =
-    (currentRoute().view === "projects" && (!settingsAreEditable() || !hasProjects())) ||
+    (route.view === "projects" &&
+      (!settingsAreEditable() || (route.id !== null && !hasProjects()))) ||
     (currentRoute().view === "runners" && !settingsAreEditable())
       ? "/"
       : settingsRedirect(path);
@@ -865,7 +867,8 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
-  const ProjectsPage = projectsPage.value;
+  const ProjectsPage = projectsPage.value?.ProjectsPage;
+  const ProjectControls = projectsPage.value?.ProjectControls;
   const view = board
     ? {
         top: "",
@@ -978,17 +981,27 @@ function paint(): void {
                 admin: settingsAreEditable(),
               }),
             }
-          : route.view === "projects" && ProjectsPage && settingsAreEditable() && hasProjects()
+          : route.view === "projects" && ProjectsPage
             ? {
                 top: "",
                 banner: "",
                 title: "Paws status · Projects",
-                content: createElement(ProjectsPage, {
-                  key: workspaceReader(),
-                  id: route.id,
-                  summary: shell.setSummary,
-                  select: (id: string) => void router.navigate(routePath({ view: "projects", id })),
-                }),
+                content:
+                  ProjectControls &&
+                  settingsAreEditable() &&
+                  hasProjects() &&
+                  new URLSearchParams(router.state.location.search).get("view") !== "setup"
+                    ? createElement(ProjectControls, {
+                        key: workspaceReader(),
+                        id: route.id,
+                        summary: shell.setSummary,
+                        select: (id: string) =>
+                          void router.navigate(routePath({ view: "projects", id })),
+                      })
+                    : createElement(ProjectsPage, {
+                        key: workspaceReader(),
+                        admin: settingsAreEditable(),
+                      }),
               }
             : route.view === "repositories" && RepositoriesPage
               ? {

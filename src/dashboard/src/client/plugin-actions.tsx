@@ -62,7 +62,7 @@ export function PluginFacts({ status }: { status: PluginStatus | undefined }) {
 }
 
 /* Security: The server checks the address against the plugin's sites. This stops a `javascript:` address even if that check has a mistake. */
-function isWebPage(address: string): boolean {
+export function isWebPage(address: string): boolean {
   return URL.canParse(address) && new URL(address).protocol === "https:";
 }
 

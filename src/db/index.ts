@@ -278,6 +278,8 @@ export {
 } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
+
+export { onboardingSteps, saveOnboardingSteps } from "./onboarding";
 export { workScopeSteps, workForCommitSteps } from "./work-commit";
 export * from "./acceptance-decisions";
 export * from "./session-index";
