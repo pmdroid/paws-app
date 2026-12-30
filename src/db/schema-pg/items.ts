@@ -14,7 +14,7 @@ import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
 import { workspace, workspaceUser } from "./workspace";
-import type { AcceptanceSnapshot } from "../../core";
+import type { AcceptanceSnapshot, DeadlineAction, WaitReason, WorkItemState } from "../../core";
 import { DELIVERIES, ulid } from "../../core";
 
 export const run = pgTable(
@@ -527,6 +527,32 @@ export const itemPullRequest = pgTable(
     openFindingsLine: text("open_findings_line"),
   },
   () => [check("item_pull_request_check_1", sql`pull_number > 0`)],
+);
+
+export const waitRecord = pgTable(
+  "wait_record",
+  {
+    itemId: text("item_id")
+      .notNull()
+      .references(() => workItem.id),
+    reason: text().$type<WaitReason>().notNull(),
+    itemState: text("item_state").$type<WorkItemState>().notNull(),
+    line: text().notNull(),
+    detail: jsonb().$type<Record<string, unknown>>().notNull(),
+    since: bigint({ mode: "number" }).notNull(),
+    lookAt: bigint("look_at", { mode: "number" }),
+    deadlineAt: bigint("deadline_at", { mode: "number" }),
+    atDeadline: text("at_deadline").$type<DeadlineAction>(),
+    questionId: text("question_id").references(() => question.id),
+  },
+  (table) => [
+    primaryKey({ columns: [table.itemId, table.reason] }),
+    index("wait_record_question").on(table.questionId),
+    check(
+      "wait_record_deadline",
+      sql`(deadline_at IS NULL) = (at_deadline IS NULL) AND at_deadline IN ('ask','retry','fail')`,
+    ),
+  ],
 );
 
 export const itemWait = pgTable(
