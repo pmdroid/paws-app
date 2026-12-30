@@ -324,7 +324,7 @@ test.each([true, false])(
     const controller = new AbortController();
     const client = createFetchGitHubClient(
       async (_, init) =>
-        new Promise<Response>((_, reject) => {
+        new Promise<Response>((_resolve, reject) => {
           init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
         }),
     );

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { trackHostOperation } from "../host-operation";
 import { journalCaught, journalItemId } from "../journal";
-import { DEFAULT_LEASE_MS, isMergeWork, JOB_KIND, sleep, type Clock } from "../core";
+import { DEFAULT_LEASE_MS, isMergeWork, JOB_KIND, sleep, untilAborted, type Clock } from "../core";
 import { and, eq, isNotNull, notInArray, sql } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { idleBackstopMs, listenForNotify } from "./notify";
@@ -74,6 +74,8 @@ export async function whileJobSlotReleased<T>(work: () => Promise<T>): Promise<T
     await reacquire();
   }
 }
+
+export const CONTROL_JOB_MS = 10 * 60_000;
 
 const EXECUTION_QUEUES: readonly string[] = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify];
 
@@ -171,8 +173,8 @@ export class JobLoop {
     };
   }
 
-  register(queue: string, handler: JobHandler, maxMs?: number): void {
-    this.handlers.set(queue, { handler, maxMs });
+  register(queue: string, handler: JobHandler, maxMs = CONTROL_JOB_MS): void {
+    this.handlers.set(queue, { handler, maxMs: isControlQueue(queue) ? maxMs : undefined });
   }
 
   async tick(
@@ -360,7 +362,9 @@ export class JobLoop {
       if (cancelled) journal(`job ${job.id} ${job.queue} cancelled: ${reason}`);
       return started(Promise.resolve());
     }
-    return started(jobSlots.run(slot, () => this.execute(job, registration.handler)));
+    return started(
+      jobSlots.run(slot, () => this.execute(job, registration.handler, registration.maxMs)),
+    );
   }
 
   private slot(lane: "any" | "control") {
@@ -373,8 +377,10 @@ export class JobLoop {
         this.freeSlot();
         return () =>
           new Promise<void>((resolve) => {
+            if (state.ended) return resolve();
             this.slotWaiters.push(() => {
-              state.held = true;
+              if (state.ended) this.anyInFlight -= 1;
+              else state.held = true;
               resolve();
             });
             this.grantSlots();
@@ -420,7 +426,7 @@ export class JobLoop {
     }
   }
 
-  private async execute(job: Job, handler: JobHandler): Promise<void> {
+  private async execute(job: Job, handler: JobHandler, maxMs?: number): Promise<void> {
     await this.settleAwake(job, "claimed");
     const controller = new AbortController();
     function* currentSteps(q: Q) {
@@ -435,7 +441,7 @@ export class JobLoop {
       isCurrent: stillCurrent,
       isCurrentSteps: currentSteps,
       extendLease: async (duration = leaseMs) => {
-        if (!(await stillCurrent())) return false;
+        if (controller.signal.aborted || !(await stillCurrent())) return false;
         if (await extendJobLease(this.store, job, this.clock.now(), duration)) return true;
         controller.abort(new Error("Job claim renewal failed"));
         return false;
@@ -458,17 +464,25 @@ export class JobLoop {
     const lease = { job, signal: controller.signal, renew: () => context.extendLease() };
     this.renewals.set(job.id, lease);
     const startedAt = this.clock.now();
+    const deadline = maxMs === undefined ? undefined : AbortSignal.timeout(maxMs);
+    let timedOut = false;
     let failure: { error: unknown } | null = null;
     try {
       await trackHostOperation(
         `job:${job.queue}`,
-        () => handler(job, context),
+        () =>
+          deadline ? untilAborted(deadline, () => handler(job, context)) : handler(job, context),
         undefined,
         journalItemId(job.payload) ?? undefined,
       );
     } catch (error) {
-      journalCaught(error, "loop.tick.handler", journalItemId(job.payload));
-      failure = { error };
+      timedOut = deadline?.aborted === true;
+      if (timedOut) controller.abort(deadline?.reason);
+      const reason = timedOut
+        ? new Error(`job ${job.id} ${job.queue} timed out after ${this.clock.now() - startedAt} ms`)
+        : error;
+      journalCaught(reason, "loop.tick.handler", journalItemId(job.payload));
+      failure = { error: reason };
     }
     let awakeSettled = false;
     let settling: Promise<void> | null = null;
@@ -487,7 +501,10 @@ export class JobLoop {
     };
     const attempt = async () => {
       try {
-        if (!(await stillCurrent())) return finish("cancelled");
+        const current = timedOut
+          ? await this.store.run((q) => isJobCurrentSteps(q, job))
+          : await stillCurrent();
+        if (!current) return finish("cancelled");
         if (!awakeSettled) {
           await this.settleAwake(job, "ending");
           awakeSettled = true;

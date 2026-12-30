@@ -294,6 +294,7 @@ export async function updateBranchOnGitHub(
   const ask = async (query: string, variables: Record<string, unknown>) => {
     signal.throwIfAborted();
     const response = await input.client.request({
+      timeoutMs: 120_000,
       method: "POST",
       path: "/graphql",
       token,

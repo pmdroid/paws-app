@@ -1,14 +1,15 @@
+import { eq } from "drizzle-orm";
 import { createFakeGitReader } from "../src/closeout-spec";
 import { readMirrorRepositoryConfig } from "../src/repository-config";
 import { expect, test } from "bun:test";
-import { JobLoop, OutboxDispatcher, listJobs, syncSteps } from "../src/db";
+import { JobLoop, insertQueuedItem, OutboxDispatcher, listJobs, syncSteps } from "../src/db";
 import { Orchestrator } from "../src/loop";
 import { deadlineClock } from "./deadline-clock";
 import { workspaceAdmission } from "./fake-workspace";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
-import { withInstalledAgents } from "./pglite-fixtures";
+import { seed, withInstalledAgents } from "./pglite-fixtures";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 import { waitFor } from "./wait-for";
 
@@ -47,13 +48,19 @@ test("four hung repository reads free their slots and a fifth item starts", asyn
     await waitFor(() => signals.length === 4);
     advance(59_999);
     expect(signals.some((signal) => signal?.aborted)).toBe(false);
+    await seed(db, (q) =>
+      q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }).where(eq(q.t.runner.id, runnerId)),
+    );
     advance(1);
     expect(signals.every((signal) => signal?.aborted)).toBe(true);
     const start = await waitFor(async () =>
       (await listJobs(db)).find((job) => job.queue === "item.start"),
     );
     expect(start?.payload).toMatchObject({ itemId: "e" });
-    advance(60_000);
+    advance(29_999);
+    await loop.reconcileExecution();
+    expect(signals).toHaveLength(5);
+    advance(1);
     await loop.reconcileExecution();
     await waitFor(() => signals.length > 5);
   } finally {
@@ -87,5 +94,40 @@ test("a shared repository read can be retried after timeout and finish just befo
     expect(calls).toBe(2);
   } finally {
     gate.resolve();
+  }
+});
+
+test("requestExecution releases its queued follow-up when the first pass stalls", async () => {
+  const { db, close } = await tempStore();
+  const { clock, advance } = deadlineClock(600_000);
+  const gate = Promise.withResolvers<void>();
+  let passes = 0;
+  const loop = new Orchestrator({
+    store: withInstalledAgents(db),
+    admission: workspaceAdmission(db),
+    jobs: new JobLoop(db, clock),
+    outbox: new OutboxDispatcher(db, clock),
+    readRepositoryConfig: fixtureRepositoryConfig,
+    clock,
+    pawsRoot: tempHome(),
+    scheduling: async () => {
+      if (++passes === 1) await gate.promise;
+      return {};
+    },
+  });
+  try {
+    loop.requestExecution();
+    await waitFor(() => passes === 1);
+    loop.requestExecution();
+    await insertQueuedItem(db, { id: "next", now: 1 });
+    advance(599_999);
+    expect(passes).toBe(1);
+    advance(1);
+    await waitFor(async () => (await listJobs(db)).some((job) => job.queue === "item.start"));
+    expect(passes).toBe(2);
+  } finally {
+    gate.resolve();
+    await loop.shutdown();
+    await close();
   }
 });

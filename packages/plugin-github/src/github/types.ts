@@ -50,6 +50,7 @@ export interface GitHubClient {
     token: string;
     body?: unknown;
     signal?: AbortSignal;
+    timeoutMs?: number;
     accept?: "text" | "diff" | "zip";
     uploads?: boolean;
   }): Promise<GitHubResponse>;

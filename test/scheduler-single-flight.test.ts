@@ -1,8 +1,8 @@
 import { deadlineClock } from "./deadline-clock";
 import { workspaceAdmission } from "./fake-workspace";
 import { expect, test } from "bun:test";
-import { insertQueuedItem } from "../src/db";
-import { createAdmission, dispatch, type ItemAdmission } from "../src/scheduler";
+import { JobLoop, insertQueuedItem } from "../src/db";
+import { createAdmission, dispatch, registerScheduler, type ItemAdmission } from "../src/scheduler";
 import { tempStore } from "./pglite";
 
 function countingAdmission(db: Parameters<typeof createAdmission>[0]["db"]) {
@@ -137,6 +137,41 @@ test("a slow healthy scheduler callback finishes before the deadline", async () 
     });
     expect(completed).toBe(true);
   } finally {
+    await close();
+  }
+});
+
+test("the scheduler job cancels a stalled pass before the following admission", async () => {
+  const { db, close } = await tempStore();
+  const timer = deadlineClock(600_000);
+  const jobs = new JobLoop(db, timer.clock);
+  const entered = Promise.withResolvers<AbortSignal>();
+  const blocked = Promise.withResolvers<void>();
+  try {
+    await registerScheduler(
+      jobs,
+      async (signal) => {
+        await dispatch(db, {
+          signal,
+          onWaiting: () => {
+            entered.resolve(signal);
+            return blocked.promise;
+          },
+        });
+      },
+      timer.clock.now(),
+    );
+    const tick = jobs.tick();
+    const signal = await entered.promise;
+    await insertQueuedItem(db, { id: "next", now: 1 });
+    const next = dispatch(db, { admission: workspaceAdmission(db) });
+    expect(timer.pending()).toBe(1);
+    timer.advance(600_000);
+    await tick;
+    expect(signal.aborted).toBe(true);
+    expect(await next).toEqual(["next"]);
+  } finally {
+    blocked.resolve();
     await close();
   }
 });

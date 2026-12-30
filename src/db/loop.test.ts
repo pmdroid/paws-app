@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm";
 import { FakeClock, systemClock } from "../core";
 import { activeHostOperations, sampleHostOperations } from "../host-operation";
 import {
+  whileJobSlotReleased,
   enqueueJob,
   insertQueuedItem,
   bindWorkItemRepository,
@@ -676,55 +677,75 @@ test("production run attributes a blocked claim to loop.tick", async () => {
   }
 });
 
-test("a hung control handler loses its claim, leaves one journal line and retries", async () => {
-  const { db, close } = await tempStore();
-  const { clock, advance, pending } = deadlineClock(600_000);
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  const blocked = Promise.withResolvers<void>();
-  try {
-    const loop = new JobLoop(db, clock, { concurrency: 1 });
-    const id = await enqueueJob(db, { queue: "control.hang", now: clock.now() });
-    const ready = Promise.withResolvers<import("./loop").JobContext>();
-    let attempts = 0;
-    loop.register("control.hang", async (_, ctx) => {
-      if (++attempts > 1) return;
-      ready.resolve(ctx);
-      await blocked.promise;
-    });
-    const ticking = loop.tick();
-    const ctx = await ready.promise;
-    if (!pending()) blocked.resolve();
-    expect(pending()).toBe(1);
-    advance(599_999);
-    expect(await ctx.isCurrent()).toBe(true);
-    advance(1);
-    await ticking;
-    expect(ctx.signal.aborted).toBe(true);
-    expect(await ctx.extendLease()).toBe(false);
-    expect(loop.liveness().inFlight).toBe(0);
-    const retry = await getJob(db, id);
-    expect(retry?.status).toBe("pending");
-    expect(
-      lines.filter(
-        (line) =>
-          line.includes("control.hang") && line.includes(String(id)) && line.includes("600000"),
-      ),
-    ).toHaveLength(1);
-    advance(retry!.runAt - clock.now());
-    await loop.tick();
-    expect(attempts).toBe(2);
-    blocked.resolve();
-    expect(await getJob(db, id)).toMatchObject({ status: "done", attempts: 2 });
-  } finally {
-    blocked.resolve();
-    restore();
-    await close();
-  }
-});
+test.each([
+  ["control.hang", undefined],
+  ["issue-vm.boat-snapshot", 90 * 60_000],
+  ["worktree.sweep", 60 * 60_000],
+] as const)(
+  "a hung %s handler loses its claim, leaves one journal line and retries",
+  async (queue, maxMs) => {
+    const limit = maxMs ?? 600_000;
+    const { db, close } = await tempStore();
+    const { clock, advance, pending } = deadlineClock(limit);
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    const blocked = Promise.withResolvers<void>();
+    try {
+      const loop = new JobLoop(db, clock, { concurrency: 1 });
+      const id = await enqueueJob(db, { queue, now: clock.now() });
+      const ready = Promise.withResolvers<import("./loop").JobContext>();
+      const late = Promise.withResolvers<boolean>();
+      let attempts = 0;
+      loop.register(
+        queue,
+        async (_, ctx) => {
+          if (++attempts > 1) return;
+          await whileJobSlotReleased(() => {
+            ready.resolve(ctx);
+            return blocked.promise;
+          });
+          late.resolve(await ctx.isCurrent());
+        },
+        maxMs,
+      );
+      const ticking = loop.tick();
+      const ctx = await ready.promise;
+      expect(pending()).toBe(1);
+      advance(limit - 1);
+      expect(await ctx.isCurrent()).toBe(true);
+      advance(1);
+      await ticking;
+      expect(ctx.signal.aborted).toBe(true);
+      expect(await ctx.extendLease()).toBe(false);
+      expect(loop.liveness().inFlight).toBe(0);
+      const retry = await getJob(db, id);
+      expect(retry?.status).toBe("pending");
+      expect(
+        lines.filter(
+          (line) =>
+            line.includes(queue) && line.includes(String(id)) && line.includes(String(limit)),
+        ),
+      ).toHaveLength(1);
+      advance(retry!.runAt - clock.now());
+      await loop.tick();
+      expect(attempts).toBe(2);
+      blocked.resolve();
+      expect(await late.promise).toBe(false);
+      expect(loop.liveness().inFlight).toBe(0);
+      expect(await getJob(db, id)).toMatchObject({ status: "done", attempts: 2 });
+    } finally {
+      blocked.resolve();
+      restore();
+      await close();
+    }
+  },
+);
 
 test.each([
   ["item.start", undefined],
+  ["run.resume", undefined],
+  ["run.reverify", undefined],
+  ["github.merge", undefined],
   ["issue-vm.boat-snapshot", 90 * 60_000],
   ["worktree.sweep", 60 * 60_000],
 ] as const)("slow healthy %s work may outlast the control deadline", async (queue, maxMs) => {
