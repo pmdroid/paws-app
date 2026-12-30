@@ -13,6 +13,7 @@ export const SLOT_WAITS = ["issue_vm", "usage_limit", "capacity", "model", "runn
 export const QUEUE_WAITS = [
   ...HOLD_REASONS,
   ...SLOT_WAITS,
+  "admission_failed",
   "policy_outage",
   "code_host_missing",
   "sign_in",
@@ -56,6 +57,7 @@ export const WAIT_REASONS = {
   runner_setup: queued("Waiting for runner setup"),
   sign_in: queued("Waiting for an agent sign in"),
   code_host_missing: queued("Waiting for the GitHub plugin"),
+  admission_failed: queued("Paws could not check whether this work can start. It will try again"),
   policy_outage: queued("Waiting for repository policy", true),
 };
 

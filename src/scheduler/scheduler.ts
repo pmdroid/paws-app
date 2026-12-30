@@ -1398,6 +1398,16 @@ async function admit(
         const found = yield* verdictsFor(item.id);
         if (found) verdicts.push(found);
       }
+    if (failed.size) {
+      const accounted = new Set([...held, ...holds, ...additional].map((entry) => entry.itemId));
+      for (const itemId of failed)
+        if (queued.has(itemId) && !accounted.has(itemId))
+          additional.push({
+            itemId,
+            reason: "admission_failed",
+            line: WAIT_REASONS.admission_failed.line,
+          });
+    }
     yield* saveQueuePositionsSteps(
       q,
       line,
