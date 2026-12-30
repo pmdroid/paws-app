@@ -1,3 +1,5 @@
+import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
@@ -20,6 +22,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -31,14 +35,21 @@ const base = {
   enabled: true,
   status: "ready",
   model: "small-1",
+  embeddingModel: null,
   provider: "south",
   label: "South",
   limit: 3000,
   used: 12,
   providers: [
-    { name: "north", label: "North", models: ["large-2", "small-2"], state: "ready" },
-    { name: "south", label: "South", models: [], state: "ready" },
-    { name: "east", label: "East", models: [], state: "no-key" },
+    {
+      embeddings: false,
+      name: "north",
+      label: "North",
+      models: ["large-2", "small-2"],
+      state: "ready",
+    },
+    { embeddings: true, name: "south", label: "South", models: [], state: "ready" },
+    { embeddings: false, name: "east", label: "East", models: [], state: "no-key" },
   ],
 };
 
@@ -67,11 +78,9 @@ const models = (root: HTMLElement) =>
 test("the page lists every provider, offers those with a key, and has no field for a key", async () => {
   const { root, puts, field, pick, save } = await mounted({ ...base });
   expect(root.querySelector("input[type=password]")).toBeNull();
-  expect([...root.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-    "North",
-    "South",
-    "East (needs a workspace key)",
-  ]);
+  expect(
+    [...root.querySelectorAll("#helper-provider option")].map((option) => option.textContent),
+  ).toEqual(["North", "South", "East (needs a workspace key)"]);
   const east = root.querySelector<HTMLOptionElement>('option[value="east"]')!;
   expect(east.disabled).toBe(true);
   expect(root.textContent).toContain("East needs an API key of the workspace first.");
@@ -85,7 +94,14 @@ test("the page lists every provider, offers those with a key, and has no field f
   save();
   await waitFor(() => root.textContent?.includes("Helper settings saved."));
   expect(puts).toEqual([
-    { revision: 1, provider: "north", model: "small-2", limit: 3000, enabled: true },
+    {
+      revision: 1,
+      embeddingModel: null,
+      provider: "north",
+      model: "small-2",
+      limit: 3000,
+      enabled: true,
+    },
   ]);
   expect(models(root)).toEqual([]);
 });
@@ -142,4 +158,24 @@ test("the page names the missing key and links to where it is fixed", async () =
   });
   expect(off.root.textContent).toContain("<b>South</b> is off in this workspace.");
   expect(target(off.root)).toEndWith("/workspace/plugins");
+});
+
+test("embedding consent belongs to one provider and requires an explicit choice", async () => {
+  const { root, field, save, pick, puts } = await mounted(base);
+  expect(field("embedding").value).toBe("");
+  expect(root.textContent).toContain("past and future sessions");
+  field("embedding").value = "openai/text-embedding-3-small";
+  save();
+  await waitFor(() => root.textContent?.includes("Helper settings saved."));
+  expect(puts[0]).toMatchObject({
+    embeddingModel: "openai/text-embedding-3-small",
+    provider: "south",
+  });
+  field("embedding").value = "text-embedding-3-small";
+  pick("north");
+  expect(field("embedding").value).toBe("");
+  expect(field("embedding").disabled).toBe(true);
+  pick("south");
+  expect(field("embedding").disabled).toBe(false);
+  expect(field("embedding").value).toBe("");
 });

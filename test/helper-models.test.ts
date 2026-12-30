@@ -1,3 +1,7 @@
+import { eq } from "drizzle-orm";
+import { embedSessions, sessionHostTools } from "../src/session-search";
+import { SESSION_RULES_VERSION } from "../src/runner-transcripts";
+import { insertWorkItemSteps, insertWorkStartSteps } from "./pglite-fixtures";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
@@ -7,12 +11,18 @@ import { createProvider as openrouter } from "../packages/plugin-openrouter/src/
 import { createAccountManagement, recheckWorkspaceKeys } from "../src/account-management";
 import {
   readSecretSteps,
+  setSessionHiddenSteps,
   recordWorkspaceKeyFailureSteps,
   setWorkspacePluginSwitchSteps,
   workspaceProviderKeySteps,
 } from "../src/db";
 import { postgresDb } from "../src/db/db";
-import { callHelper, manageHelpers } from "../src/helper-models";
+import {
+  callHelper,
+  manageHelpers,
+  embedSessionText,
+  sessionEmbeddingProfileSteps,
+} from "../src/helper-models";
 import { setJournalSink } from "../src/journal";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { TEST_AGENTS } from "./agent-facts";
@@ -151,7 +161,11 @@ async function setup() {
   };
 }
 
-type Sent = { url: string; headers: Headers; body: { model: string } };
+type Sent = {
+  url: string;
+  headers: Headers;
+  body: { model: string; input?: string[]; encoding_format?: string };
+};
 /* Why: Stands in for every provider. Only `accepts` says which header it reads the key from. */
 function vendor(answer: (sent: Sent) => Response | Promise<Response>) {
   const sent: Sent[] = [];
@@ -265,7 +279,7 @@ test("only admins choose among providers with a key, and the choice spends token
       expect((await f.request(method, { revision: 0 })).code).toBe(405);
     await f.store.run((q) => q.exec(inferenceModels("west", { model: "small" })(q)));
     expect((await f.helpers()).providers).toContainEqual({
-      ...{ name: "west", label: "West", models: ["small"], state: "ready" },
+      ...{ embeddings: true, name: "west", label: "West", models: ["small"], state: "ready" },
     });
     expect(await f.change({ provider: "west", model: "unlisted" })).toMatchObject({
       code: 400,
@@ -518,6 +532,228 @@ test("four admitted calls share capacity across workers", async () => {
     expect(await call()).toEqual({ answer: "ok" });
   } finally {
     gate.resolve();
+    await f.close();
+  }
+});
+
+const embeddingModel = "openai/text-embedding-3-small";
+function vector(axis: number) {
+  const result = Array<number>(1536).fill(0);
+  result[axis] = 2;
+  return result;
+}
+
+test("session embeddings use the helper route, explicit consent, shared limits and validated batch order", async () => {
+  const f = await setup();
+  try {
+    const { workspaceId } = f.admin;
+    const profile = () => f.store.run((q) => sessionEmbeddingProfileSteps(q, workspaceId));
+    await f.saveKey("openrouter");
+    await f.change({ provider: "openrouter", model: "test" });
+    expect(await profile()).toBeNull();
+    expect((await f.change({ embeddingModel: key })).code).toBe(400);
+    expect((await f.change({ embeddingModel, limit: 12 })).code).toBe(200);
+    const selected = (await profile())!;
+    const input = { workspaceId, profile: selected, texts: ["one", "two"] };
+    const answer = (data: unknown[]) => Response.json({ usage: { prompt_tokens: 4 }, data });
+    const row = { index: 0, embedding: vector(0) };
+    const responses = [
+      answer([{ index: 1, embedding: vector(1) }, row]),
+      answer([row, row]),
+      answer([row, { index: 1, embedding: [1] }]),
+    ];
+    const { fetch, sent } = vendor(() => responses.shift()!);
+    const run = () => embedSessionText({ ...f.host, fetch }, input);
+    const result = await run();
+    expect(result?.[0]?.[0]).toBe(1);
+    expect(result?.[1]?.[1]).toBe(1);
+    expect(sent[0]?.url).toBe("https://openrouter.ai/api/v1/embeddings");
+    expect(keyOf(sent[0]!).bearer).toBe("Bearer " + key);
+    expect(sent[0]?.body).toEqual({
+      input: input.texts,
+      model: embeddingModel,
+      encoding_format: "float",
+    });
+    expect(await run()).toBeNull();
+    expect(await run()).toBeNull();
+    expect(await f.helpers()).toMatchObject({ used: 12, status: "limit" });
+    expect(await run()).toBeNull();
+    expect(await callHelper(f.host, f.input)).toEqual({ reason: "limit" });
+    await f.saveKey("west");
+    expect(await f.change({ provider: "west", model: "other", limit: 100 })).toMatchObject({
+      embeddingModel: null,
+    });
+    expect(await run()).toBeNull();
+    expect(sent).toHaveLength(3);
+    await f.saveKey("anthropic");
+    expect((await f.change({ provider: "anthropic", model: "test", embeddingModel })).code).toBe(
+      400,
+    );
+    await f.change({ provider: "openrouter", model: "test", embeddingModel });
+    const denied = vendor(() => refusal());
+    expect(await embedSessionText({ ...f.host, fetch: denied.fetch }, input)).toBeNull();
+    expect((await f.helpers()).status).toBe("refused");
+  } finally {
+    await f.close();
+  }
+});
+
+test("hybrid session search backfills once, preserves exact lookups and degrades to local search", async () => {
+  const f = await setup();
+  try {
+    const { workspaceId, userId } = f.admin;
+    const repository = "acme/app";
+    const scope = { workspaceId, repository };
+    const bodies = ["The worker exhausted its deadline", "timeout retry_ms", "unrelated " + key];
+    bodies.push(...Array.from({ length: 11 }, (_, i) => "roundtrip " + i));
+    const fileList = "src/local_only.ts\nsrc/other.ts";
+    bodies.push(fileList);
+    await f.store.transaction(function* (q) {
+      for (const itemId of ["current", "history", "private", "obsolete"]) {
+        yield* insertWorkItemSteps(q, itemId);
+        yield* insertWorkStartSteps(q, itemId, f.admin);
+        if (itemId !== "private")
+          yield* q.exec(
+            q.orm
+              .update(q.t.workItem)
+              .set({ linearIssueId: null, linearIdentifier: null })
+              .where(eq(q.t.workItem.id, itemId)),
+          );
+        yield* q.exec(
+          q.orm.insert(q.t.workItemRepository).values({
+            itemId,
+            owner: "acme",
+            repo: "app",
+            remoteUrl: "https://github.com/acme/app.git",
+          }),
+        );
+        if (itemId === "current") continue;
+        yield* q.exec(
+          q.orm.insert(q.t.sessionIndex).values({
+            ...scope,
+            itemId,
+            state: "done",
+            at: 1,
+            revision: 1,
+            rulesVersion: SESSION_RULES_VERSION - (itemId === "obsolete" ? 1 : 0),
+          }),
+        );
+        yield* q.exec(
+          q.orm.insert(q.t.sessionPassage).values(
+            (itemId === "history" ? bodies : ["other " + itemId]).map((body, seq) => ({
+              ...scope,
+              itemId,
+              body,
+              id: itemId + seq,
+              seq,
+              at: seq === 0 ? 100 : seq,
+              paths: ["src/t.ts"],
+              kind: body === fileList ? ("change" as const) : ("person" as const),
+            })),
+          ),
+        );
+      }
+    });
+    let fail = false;
+    const { fetch, sent } = vendor(({ body }) => {
+      if (fail) return refusal(503);
+      const input = body.input!;
+      return Response.json({
+        usage: { total_tokens: 7 },
+        data: input.map((text, index) => ({
+          index,
+          embedding: vector(
+            text.startsWith("roundtrip")
+              ? 2
+              : text === "timeout retry_ms" || text.startsWith("unrelated")
+                ? 1
+                : 0,
+          ),
+        })),
+      });
+    });
+    const host = { ...f.host, fetch };
+    const job = {
+      ...host,
+      readConfig: async () => ({}),
+      download: async () => Buffer.alloc(0),
+      log: (line: string) => {
+        throw new Error(line);
+      },
+    };
+    const tools = sessionHostTools({
+      ...host,
+      repository,
+      item: { id: "current", sessionKey: null },
+      starter: async () => f.admin,
+      clientId: async () => "client",
+    });
+    const find = async (words: string, filters: object = {}) => {
+      const result = await tools.call("session_search", { words, ...filters });
+      expect("isError" in result).toBe(false);
+      return JSON.parse(result.text).passages.map((r: { text: string }) => r.text);
+    };
+    await f.saveKey("openrouter");
+    await f.change({ provider: "openrouter", model: "test" });
+    await embedSessions(job);
+    expect(await find("request stalled")).toEqual([]);
+    expect(sent).toHaveLength(0);
+    await f.change({ embeddingModel });
+    await embedSessions({ ...job, readConfig: async () => ({ error: "unavailable" }) });
+    expect(sent).toHaveLength(0);
+    await embedSessions(job);
+    await embedSessions(job);
+    expect(sent).toHaveLength(1);
+    expect(JSON.stringify(sent[0]?.body)).not.toContain(key);
+    expect(JSON.stringify(sent[0]?.body)).not.toContain("obsolete");
+    expect(sent[0]?.body.input).not.toContain(fileList);
+    expect(await find("local_only", { path: "src/t.ts" })).toContain(fileList);
+    expect(await find("request stalled")).toEqual([bodies[0]]);
+    expect(await find("timeout")).toEqual([bodies[1], bodies[0]]);
+    expect(await find("retry_ms")).toEqual([bodies[1], bodies[0]]);
+    expect(await find("deadline")).toEqual([bodies[0]]);
+    const count = sent.length;
+    expect(await find("request stalled", { path: "elsewhere" })).toEqual([]);
+    expect(await find("request stalled", { commit: "abcdef0" })).toEqual([]);
+    expect(await find(key)).toEqual(["unrelated [redacted]"]);
+    await tools.call("session_read", { session: "history" });
+    await tools.call("session_search", { path: "src/t.ts" });
+    expect(sent).toHaveLength(count);
+    const paged = { words: "roundtrip" };
+    const first = JSON.parse((await tools.call("session_search", paged)).text);
+    expect(first.passages).toHaveLength(10);
+    expect(first.next).toBeString();
+    expect(await find(paged.words, { next: first.next })).toEqual(["roundtrip 0"]);
+    fail = true;
+    expect("isError" in (await tools.call("session_search", { ...paged, next: first.next }))).toBe(
+      true,
+    );
+    const local = JSON.parse((await tools.call("session_search", paged)).text);
+    expect(await find("timeout")).toEqual([bodies[1]]);
+    fail = false;
+    const requests = sent.length;
+    expect(await find(paged.words, { next: local.next })).toEqual(["roundtrip 0"]);
+    expect(sent).toHaveLength(requests);
+    await f.change({ embeddingModel: null });
+    const all = () => f.store.run((q) => q.all(q.orm.select().from(q.t.sessionPassage)));
+    expect((await all()).every((row) => row.embedding === null)).toBe(true);
+    expect(await find("request stalled")).toEqual([]);
+    await f.change({ embeddingModel });
+    const racing = vendor(async (call) => {
+      await embedSessions(job);
+      await f.store.transaction((q) =>
+        setSessionHiddenSteps(q, { ...scope, itemId: "history" }, true, userId, 2),
+      );
+      const input = call.body.input!;
+      return Response.json({ data: input.map((_, index) => ({ index, embedding: vector(0) })) });
+    });
+    const before = sent.length;
+    await embedSessions({ ...job, fetch: racing.fetch });
+    expect(racing.sent).toHaveLength(1);
+    expect(sent).toHaveLength(before);
+    expect((await all()).some((row) => row.itemId === "history")).toBe(false);
+    expect(await find("request stalled")).toEqual([]);
+  } finally {
     await f.close();
   }
 });

@@ -1,4 +1,4 @@
-import { openSecret } from "../credentials";
+import { API_KEY_FILE, openSecret } from "../credentials";
 import { type Db, secretRowsSteps } from "../db";
 import { redactSecretShapes } from "../project-context";
 
@@ -45,6 +45,14 @@ export async function sessionSecrets(store: Db, secretsDir: string, env = proces
       parsed = JSON.parse(value);
     } catch {
       continue;
+    }
+    // Security: Saved provider keys live inside base64-encoded account files.
+    if (Array.isArray(parsed)) {
+      for (const file of parsed) {
+        if (file?.path !== API_KEY_FILE || typeof file.data !== "string") continue;
+        const decoded = JSON.parse(Buffer.from(file.data, "base64").toString("utf8"));
+        if (typeof decoded.key === "string") secrets.add(decoded.key);
+      }
     }
     const pending = [parsed];
     while (pending.length > 0) {
