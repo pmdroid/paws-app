@@ -128,7 +128,7 @@ To run a command in pull request CI, set `run_in: ci` and `ci` on that command i
 
 ### Plugins
 
-A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.
+A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can choose plugins under `plugins` and set a plugin's settings under `plugin_settings`. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.
 
 ### Merging
 

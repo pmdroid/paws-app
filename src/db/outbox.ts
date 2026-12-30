@@ -75,6 +75,16 @@ export class OutboxWait extends Error {
   }
 }
 
+/* Invariant: This counts as a try. The next one waits as long as the receiver's own plan says. */
+export class OutboxRetry extends Error {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number,
+  ) {
+    super(message);
+  }
+}
+
 function jsonText(payload: string, key: string): string {
   return `(${payload}->>'${key}')`;
 }
@@ -631,11 +641,13 @@ export function* retryOutboxSteps(
     (row.payload as { webhookAcknowledgement?: boolean } | null)?.webhookAcknowledgement === true;
   let delay = rateLimited
     ? retryAfter
-    : retryBackoffMs(
-        row.attempts,
-        options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
-        options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
-      );
+    : error instanceof OutboxRetry
+      ? error.retryAfterMs
+      : retryBackoffMs(
+          row.attempts,
+          options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
+          options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
+        );
   if (acknowledgement && !rateLimited)
     delay = LINEAR_INTAKE_RETRY_MS[Math.min(row.attempts, LINEAR_INTAKE_RETRY_MS.length) - 1]!;
   const keepPending = rateLimited || acknowledgement;

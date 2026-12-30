@@ -445,7 +445,7 @@ A rule's optional `checks` names a [profile](#choose-checks-for-each-kind-of-wor
 The OpenCode plugin's `googleAiPlan` setting keeps the repository's work off OpenCode accounts signed in with a Google AI plan. Google logs prompts, code and responses on these accounts. With `false`, Paws never places the repository's items on such an account, even when it is the only free one. Without it, the workspace's plugin setting decides, and these accounts are allowed by default.
 
 ```yaml
-plugins:
+plugin_settings:
   agent-provider:opencode:
     googleAiPlan: false
 ```

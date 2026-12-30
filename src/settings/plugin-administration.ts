@@ -15,6 +15,7 @@ import {
   listPluginAuditSteps,
   releaseNetworkIssueVmHoldsSteps,
   deleteVmProviderCheckSteps,
+  extensionFailureSteps,
   PluginSwitch,
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
@@ -418,6 +419,12 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           return { revision: 0, values: {} };
         }
       };
+      const lastFailure = async (id: string) => {
+        const name = list.packageOf(id);
+        if (!name) return;
+        const owner = { workspaceId, package: name };
+        return (await store.run((q) => extensionFailureSteps(q, owner))) ?? undefined;
+      };
       const entries = await Promise.all(
         [...definitions]
           .filter(([id]) => !list.gone(id))
@@ -474,6 +481,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
                     defaultProvider: await store.run((q) => agentProviderChoicesSteps(q, d.name)),
                   }
                 : {}),
+              ...(d.kind === "extension" ? { lastFailure: await lastFailure(id) } : {}),
               ...(await readPluginParts(parts, id)),
             };
           }),

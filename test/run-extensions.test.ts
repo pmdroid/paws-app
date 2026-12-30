@@ -40,7 +40,7 @@ secrets:
     TEST_DB: {ref: op://ci/db/url, for: [checks, preview]}
     OTHER: op://ci/db/key
     AGENT_EXAMPLE: {ref: op://ci/db/example, for: [agent]}
-tools: [agent-tool:mcp/sentry, agent-tool:unknown]
+plugins: [mcp/sentry, unknown]
 `;
 test("trusted main supplies previews, browser checks and per-target names", async () => {
   const reader = createFakeGitReader({ ".agents/paws.yaml": yaml });
@@ -54,9 +54,9 @@ test("trusted main supplies previews, browser checks and per-target names", asyn
     { name: "AGENT_EXAMPLE", ref: "op://ci/db/example", targets: ["agent"] },
   ]);
   expect(secretsForRun(config, "checks").map((r) => r.name)).toEqual(["TEST_DB", "OTHER"]);
-  expect(config.tools).toHaveLength(2);
+  expect(config.plugins).toHaveLength(2);
   const candidate = parseRepositoryConfig(yaml, "probes");
-  expect(candidate.tools).toBeUndefined();
+  expect(candidate.plugins).toBeUndefined();
   expect(candidate.secrets).toBeUndefined();
   expect(livePreviewFor(candidate)).toBeUndefined();
   expect(parseRepositoryConfig(yaml.replace("NODE_ENV", "APP_TOKEN")).error).toBeDefined();
@@ -282,6 +282,15 @@ test("CI ignores unrelated heads and cancelled checks and groups repeated failur
   );
   expect(first?.fingerprint).toBeDefined();
   expect(second?.fingerprint).toBe(first?.fingerprint);
+});
+test("a paws.yaml lists its plugins by their plain names, and the old forms name the new ones", () => {
+  const read = (text: string) => parseRepositoryConfig("version: 1\n" + text);
+  expect(read("plugins: [findings, mcp/sentry]")).toMatchObject({
+    plugins: ["findings", "mcp/sentry"],
+  });
+  expect(read("tools: [agent-tool:mcp/sentry]").error).toContain("rename tools to plugins");
+  expect(read("plugins:\n  agent-tool:mcp: {}").error).toContain("go under plugin_settings");
+  expect(read("plugins: [agent-tool:mcp]").error).toBeDefined();
 });
 test("the MCP catalog refuses write and destructive annotations even when confirmed", () => {
   expect(allowed({ readOnlyHint: false }, true)).toBe(false);

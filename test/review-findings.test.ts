@@ -131,6 +131,52 @@ const BLOCKING: Raw = {
   explanation: "race: two writers commit the same row.",
 };
 
+test("a review's event names what was left out and stays one event when Paws accepts it again", async () => {
+  const { db, close } = await tempStore();
+  const home = tempHome();
+  try {
+    const head = "a".repeat(40);
+    const many = (length: number, explanation: string): Raw[] =>
+      Array.from({ length }, (_, i) => ({ ...MINOR, location: `src/${i}.ts:1`, explanation }));
+    const source = { head, now: 100, pawsRoot: home, repository: "acme/platform" };
+    const eventOf = async (itemId: string, ...reviews: Raw[][]) => {
+      await item(db, itemId);
+      for (const [i, findings] of reviews.entries())
+        await accept(db, home, {
+          ...{ itemId, head, at: 100, findings, preExisting: [0], review: `review-${i}` },
+        });
+      return (await acceptedReviewEvent(db, { ...source, itemId }))!;
+    };
+    const clean = await eventOf("clean", []);
+    expect(clean.data).toEqual({
+      ...{ itemId: "clean", repository: "acme/platform", head, findings: [] },
+    });
+
+    const long = await eventOf("long", many(150, "Slow."), [STALE, ...many(50, "Slow.")]);
+    expect(long.data.truncated).toBe(true);
+    expect(long.data.findings).toHaveLength(200);
+    expect(long.data.findings[0]).toMatchObject({ severity: "P1", reason: "pre-existing" });
+
+    const big = await eventOf("big", many(200, "é".repeat(2000)));
+    expect(big.data.truncated).toBe(true);
+    expect(big.data.findings.length).toBeGreaterThan(100);
+    expect(Buffer.byteLength(JSON.stringify(big.data.findings))).toBeLessThanOrEqual(256 * 1024);
+
+    await db.transaction((q) =>
+      q.exec(q.orm.update(q.t.workItem).set({ version: 9 }).where(eq(q.t.workItem.id, "clean"))),
+    );
+    expect((await acceptedReviewEvent(db, { ...source, itemId: "clean", now: 900 }))?.id).toBe(
+      clean.id,
+    );
+    expect(new Set([clean.id, long.id, big.id]).size).toBe(3);
+
+    const lost = await acceptedReviewEvent(db, { ...source, itemId: "clean", pawsRoot: "/gone" });
+    expect(lost?.data).toMatchObject({ findings: [], truncated: true });
+  } finally {
+    await close();
+  }
+});
+
 test("an accepted head stores its two non-blocking findings and not the waived blocking one", async () => {
   const { db, close } = await tempStore();
   const home = tempHome();
@@ -146,13 +192,12 @@ test("an accepted head stores its two non-blocking findings and not the waived b
     const source = {
       itemId: "item-a",
       head: "a".repeat(40),
-      version: 3,
       now: 100,
       pawsRoot: home,
       repository: "acme/platform",
     };
     const event = await acceptedReviewEvent(db, source);
-    expect(event?.findings.map((f) => f.why)).toEqual(["pre-existing", "below failOn"]);
+    expect(event?.data.findings.map((f) => f.reason)).toEqual(["pre-existing", "below failOn"]);
     expect((await acceptedReviewEvent(db, { ...source, now: 150 }))?.id).toBe(event?.id);
     expect(await acceptedReviewEvent(db, { ...source, head: "c".repeat(40) })).toBeNull();
     const result = await recordAcceptedFindings(db, {

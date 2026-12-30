@@ -1,5 +1,5 @@
 import { openSecret } from "../credentials";
-import { readSecretSteps, workspacePluginSwitchesSteps, type Db } from "../db";
+import { readSecretSteps, workspacePluginSwitchesSteps, type Db, type Q } from "../db";
 import type { InstalledExtension } from "../plugin-packages";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
@@ -8,6 +8,7 @@ import {
   type JsonValue,
   type NewIssue,
   type Paws,
+  type PluginDefinition,
   type WorkParts,
 } from "../plugins";
 import { bindingName } from "../settings";
@@ -33,6 +34,14 @@ export const ownerOf = (
   { package: name, extension }: InstalledExtension,
 ): Owner => ({ workspaceId, package: name, plugin: extension.definition.name });
 
+/* Invariant: Null when an admin turned the plugin off in this workspace. */
+export function* extensionSettingsSteps(q: Q, workspaceId: string, definition: PluginDefinition) {
+  const { off } = yield* workspacePluginSwitchesSteps(q, workspaceId);
+  if (off.includes(pluginIdOf(definition))) return null;
+  const { values, revision } = yield* readPluginSettingsSteps(q, { workspaceId, definition });
+  return { values: { ...definition.settings?.defaults, ...values }, revision };
+}
+
 /* Invariant: The one place that gives an extension its parts, so each part has the same limits for events, tools and pages. */
 export function createOwnExtensions(
   store: Db,
@@ -44,17 +53,12 @@ export function createOwnExtensions(
     workspaceId: string,
     { extension: { definition } }: InstalledExtension,
   ): Promise<Ready | NotReady> {
-    const id = pluginIdOf(definition);
-    const state = await store.run(function* (q) {
-      const { off } = yield* workspacePluginSwitchesSteps(q, workspaceId);
-      if (off.includes(id)) return null;
-      return yield* readPluginSettingsSteps(q, { workspaceId, definition });
-    });
+    const state = await store.run((q) => extensionSettingsSteps(q, workspaceId, definition));
     if (!state) return "off";
-    const values = { ...definition.settings?.defaults, ...state.values };
-    const fits = createPluginRegistry([{ definition }]).validateConfig(id, values);
+    const registry = createPluginRegistry([{ definition }]);
+    const fits = registry.validateConfig(pluginIdOf(definition), state.values);
     // Why: An extension without required settings runs right after the install.
-    return !definition.settings || fits ? { values, revision: state.revision } : "settings_missing";
+    return !definition.settings || fits ? state : "settings_missing";
   }
 
   /* Security: `secrets` collects each secret that the plugin read, so its answer can be cleaned of them. */

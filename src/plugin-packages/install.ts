@@ -5,6 +5,8 @@ import {
   defaultProviderKey,
   deletePluginPackageSteps,
   deletePluginVersionSteps,
+  endExtensionEventsSteps,
+  forgetExtensionFailuresSteps,
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
@@ -630,6 +632,10 @@ export function createPluginPackages(options: {
                     ? "Open work still needs this check. Finish or cancel that work first."
                     : "This plugin still has accounts. Remove them first.",
             );
+          if (kind === "extension") {
+            yield* endExtensionEventsSteps(q, { plugin: pluginId }, "The plugin was removed.");
+            yield* forgetExtensionFailuresSteps(q, name);
+          }
         }
         yield* deletePluginPackageSteps(q, name);
         yield* auditWorkspaceAccessSteps(q, {

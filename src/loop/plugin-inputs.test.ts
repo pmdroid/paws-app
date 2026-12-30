@@ -135,7 +135,7 @@ test("admin revision races, trusted main admission and live credential checks", 
     const file = await readMirrorRepositoryConfig(
       "sample",
       createFakeGitReader({
-        ".agents/paws.yaml": "version: 1\nplugins:\n  stage:widgets:\n    count: 4\n",
+        ".agents/paws.yaml": "version: 1\nplugin_settings:\n  stage:widgets:\n    count: 4\n",
       }),
     );
     await expect(host.update("member", id, 0, {})).rejects.toThrow("unavailable");
@@ -167,7 +167,7 @@ test("admin revision races, trusted main admission and live credential checks", 
     const bad = await readMirrorRepositoryConfig(
       "sample",
       createFakeGitReader({
-        ".agents/paws.yaml": "version: 1\nplugins:\n  stage:widgets:\n    login: marker\n",
+        ".agents/paws.yaml": "version: 1\nplugin_settings:\n  stage:widgets:\n    login: marker\n",
       }),
     );
     expect(JSON.stringify(bad)).not.toContain("marker");
@@ -270,7 +270,7 @@ test("an unrelated agent cannot hold admission or invalidate a saved run", async
     readMirrorRepositoryConfig(
       "sample",
       createFakeGitReader({
-        ".agents/paws.yaml": `version: 1\nplugins:\n  ${agentId}:\n    ${key}: updated\n`,
+        ".agents/paws.yaml": `version: 1\nplugin_settings:\n  ${agentId}:\n    ${key}: updated\n`,
       }),
     );
   try {
@@ -410,7 +410,7 @@ test("every run stores the settings of an installed inference provider, because 
       createFakeGitReader({ ".agents/paws.yaml": `version: 1\n${yaml}\n` }),
     );
   const file = (value: unknown) =>
-    read(`plugins: { "${plugin}": { googleAiPlan: ${String(value)} } }`);
+    read(`plugin_settings: { "${plugin}": { googleAiPlan: ${String(value)} } }`);
   const plain = await read("description: x");
   try {
     const host = settings(true);

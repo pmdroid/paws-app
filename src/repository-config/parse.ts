@@ -75,7 +75,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
   };
 
 type ConfigDocument = RunConfiguration & {
-  plugins?: Record<string, unknown>;
+  plugin_settings?: Record<string, unknown>;
   version: 1;
   description?: string;
   session_search?: boolean;
@@ -206,6 +206,14 @@ export function parseRepositoryConfig(
       return { vm: { packages: [] } };
     value = { version: "version" in value ? value.version : undefined, probes: value.probes };
   }
+  if (value && typeof value === "object" && "tools" in value)
+    return invalidRepositoryConfig(
+      "rename tools to plugins, and list each plugin by its plain name, such as mcp/sentry.",
+    );
+  if (value && typeof value === "object" && "plugins" in value && !Array.isArray(value.plugins))
+    return invalidRepositoryConfig(
+      "plugins has to be a list of plugin names. Settings of a plugin go under plugin_settings.",
+    );
   if (
     value &&
     typeof value === "object" &&
@@ -222,7 +230,7 @@ export function parseRepositoryConfig(
     );
   if (value.preview?.secrets?.some((name) => !Object.hasOwn(value.secrets?.values ?? {}, name)))
     return invalidRepositoryConfig("preview.secrets names an undeclared secret.");
-  if (value.plugins) receivePlugins?.(value.plugins);
+  if (value.plugin_settings) receivePlugins?.(value.plugin_settings);
   const { max, pinned, packages = [] } = value.vm ?? {};
   for (const key of ["cpus", "memory_gb"] as const) {
     if ((pinned?.[key] ?? 0) > (max?.[key] ?? Infinity))
@@ -257,7 +265,7 @@ export function parseRepositoryConfig(
       : value.browser_check
         ? { browser_check: value.browser_check }
         : {}),
-    ...(value.tools ? { tools: value.tools } : {}),
+    ...(value.plugins ? { plugins: value.plugins } : {}),
     ...(value.secrets ? { secrets: value.secrets } : {}),
     ...(value.events ? { events: value.events } : {}),
     ...(value.limits === undefined ? {} : { limits: value.limits }),

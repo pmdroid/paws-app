@@ -39,6 +39,12 @@ const healths = {
   failing: ["needs_human", "Not working"],
 } as const;
 
+const events: Readonly<Record<string, string>> = {
+  "branch.checked": "Checks on the default branch",
+  "review.completed": "An accepted review",
+};
+export const eventLabel = (event: string) => events[event] ?? event;
+
 /* Why: One plugin is off for every workspace, for this one, or not at all. Only the last one does any work here. */
 export function pluginState(plugin: PluginSummary, switches: WorkspaceSwitches | undefined) {
   const state = plugin.state ?? "running";

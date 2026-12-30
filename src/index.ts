@@ -241,7 +241,7 @@ import {
   type PluginInstallation,
 } from "./plugins";
 import { createNetworkAddress, networkLabel } from "./network";
-import { startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
+import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
@@ -1883,7 +1883,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   }
                 : {}),
               checks: async (id, event) => {
-                if (!installedPlugins.extensions?.some((p) => "codeHostEvent" in p)) return;
                 const connection = (await hostContext.connections.list()).find((c) => c.id === id);
                 if (
                   connection &&
@@ -2195,11 +2194,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return value;
         };
         const ownChecks = await doctorPluginRows(workspaceId, fresh, plugins, off, checkedAt);
-        const codeHostEvents = (installedPlugins.extensions ?? []).flatMap((plugin) =>
-          plugin.definition.kind === "event-source" && "codeHostEvent" in plugin
-            ? [`event-source:${plugin.definition.name}`]
-            : [],
-        );
+        const codeHostEvents = [
+          ...(installedPlugins.extensions ?? []).filter((plugin) => "codeHostEvent" in plugin),
+          ...(installedPlugins.ownExtensions ?? [])
+            .map(({ extension }) => extension)
+            .filter(({ on }) => on?.["branch.checked"]),
+        ].map(({ definition }) => pluginIdOf(definition));
         const grouped = (rows: readonly DoctorCheck[]) =>
           groupPluginChecks({ rows: [...rows, ...ownChecks], plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
@@ -2602,6 +2602,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
         }),
       );
+      created.outbox.setTargetHandler("extension", extensions.deliverEvent);
       created.outbox.setTargetHandler(
         "alert",
         alertDeliverer({

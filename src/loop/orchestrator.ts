@@ -4531,14 +4531,13 @@ export class Orchestrator {
           acceptedHead !== verdict.result.decision.head
         )
           throw new Error("The candidate changed after verification");
-        const reviewJob = this.options.extensions?.suggestions
-          ? await this.acceptedReviewJob(item, acceptedHead).catch((error: unknown) => {
-              journalCaught(error, "orchestrator.acceptedReviewJob", item.id);
-              return undefined;
-            })
-          : undefined;
+        const review = await this.acceptedReview(item, acceptedHead).catch((error: unknown) => {
+          journalCaught(error, "orchestrator.acceptedReview", item.id);
+          return undefined;
+        });
         const mergeJob = await acceptCloseout(this.store, {
-          reviewJob,
+          reviewJob: review?.job,
+          reviewEvents: review?.saveSteps,
           itemId: item.id,
           expected: verdict.owner,
           base,
@@ -4774,7 +4773,7 @@ export class Orchestrator {
     return true;
   }
 
-  private async acceptedReviewJob(item: WorkItemRecord, head: string) {
+  private async acceptedReview(item: WorkItemRecord, head: string) {
     const extensions = this.options.extensions;
     if (!extensions) return;
     const binding = await this.repositoryForItem(item);
@@ -4785,18 +4784,17 @@ export class Orchestrator {
         (yield* delegationWorkspaceIdSteps(q, item.delegationId))
       );
     });
-    if (!workspaceId) return;
+    if (!workspaceId || !(await extensions.wantsReviews(workspaceId))) return;
     const event = await acceptedReviewEvent(this.store, {
       itemId: item.id,
       head,
-      version: item.version,
       now: this.now(),
       repository: repositoryIdOf(binding),
       pawsRoot: this.options.pawsRoot,
     });
     if (!event) return;
     const file = await this.readRepositoryFile(item.id, binding);
-    return extensions.reviewJob(workspaceId, file, event);
+    return extensions.reviewed(workspaceId, file, event);
   }
 
   private async recordFindings(

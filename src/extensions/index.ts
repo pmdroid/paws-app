@@ -7,6 +7,7 @@ import {
   workspacePluginSwitchesSteps,
   readSecretSteps,
   type Db,
+  type Q,
 } from "../db";
 import { journal } from "../journal";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
@@ -20,6 +21,8 @@ import {
   type ReviewCompletedEvent,
   type SecretsProvider,
   type AgentToolPlugin,
+  type CodeHost,
+  type CodeHostEvent,
   type EventSource,
   type JsonValue,
   type SettingsEntry,
@@ -28,10 +31,13 @@ import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema, redactAgentText } from "../runner-protocol";
 import { bindingName, type PluginAdministration } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
-import { createEvents } from "./events";
+import { bounded } from "./bounded";
+import { branchFacts, createEvents, type BranchFacts } from "./events";
 import { createOwnExtensions, type CreateIssue } from "./own";
+import { branchEvent, choosesPlugin, createOwnEvents, type OwnEvent } from "./own-events";
 
 export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
+export type { OwnEvent } from "./own-events";
 
 type Extension = AgentToolPlugin | SecretsProvider | EventSource;
 /* Why: One entry of the list that has a secret per entry, such as one MCP server. */
@@ -51,22 +57,10 @@ type HostInput = Scope & {
 };
 const digest = (settings: unknown) =>
   createHash("sha256").update(JSON.stringify(settings)).digest("hex");
-async function bounded<T>(signal: AbortSignal, work: () => Promise<T>) {
-  signal.throwIfAborted();
-  let abort: () => void;
-  const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(new Error("Plugin call interrupted."));
-    signal.addEventListener("abort", abort, { once: true });
-  });
-  try {
-    return await Promise.race([work(), cancelled]);
-  } finally {
-    signal.removeEventListener("abort", abort!);
-  }
-}
 const failure = { text: "That tool is not available.", isError: true };
 function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
   const registry = createPluginRegistry(plugins);
+  const known = new Set(plugins.map((p) => p.definition.name));
   const byId = new Map(plugins.map((p) => [String(pluginIdOf(p.definition)), p]));
   const readerOf = (value: string) =>
     [...byId].find(
@@ -236,18 +230,19 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
       string,
       { p: AgentToolPlugin; config: Record<string, JsonValue>; server?: Server }
     >();
-    for (const [id, p] of byId) {
+    for (const p of byId.values()) {
       if (!("tools" in p)) continue;
       const values = await settings(workspaceId, p);
       if (!values) continue;
       const servers = settingEntries(p.definition.settings, values);
-      if (!servers) enabled.set(id, { p, config: values });
+      const { name } = p.definition;
+      if (!servers) enabled.set(name, { p, config: values });
       for (const server of servers ?? [])
         if (server.enabled !== false)
-          enabled.set(id + "/" + server.id, { p, config: server, server });
+          enabled.set(name + "/" + server.id, { p, config: server, server });
     }
     const selected =
-      file.tools ??
+      file.plugins ??
       [...enabled]
         .filter(([, entry]) => entry.config.default_for_repositories === true)
         .map(([id]) => id);
@@ -262,7 +257,7 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
           journal(`agent_tool skipped=${selectedId} item=${scope.itemId} reason=${reason}`);
       };
       if (!entry) {
-        skip(byId.has(selectedId.split("/")[0]!) ? "not_enabled" : "not_installed");
+        skip(known.has(selectedId.split("/")[0]!) ? "not_enabled" : "not_installed");
         continue;
       }
       const { p, config, server } = entry;
@@ -432,11 +427,9 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
     file: RepositoryConfig,
     event: ReviewCompletedEvent,
   ) {
-    if (!suggestions || file.error || !file.mainCommit || !event.findings.length) return;
+    if (!suggestions || !event.findings.length) return;
     const values = await settings(workspaceId, suggestions);
-    const id = pluginIdOf(suggestions.definition);
-    if (!values?.enabled || !(file.tools?.includes(id) ?? values.default_for_repositories === true))
-      return;
+    if (!values?.enabled || !choosesPlugin(file, suggestions.definition.name, values)) return;
     return {
       queue: "probes.review",
       jobKey: "probes.review:" + workspaceId + ":" + event.id,
@@ -457,6 +450,7 @@ export function createExtensions(
   createIssue?: CreateIssue,
 ) {
   const own = createOwnExtensions(store, dir, installed, createIssue);
+  const events = createOwnEvents(store, own);
   let current = extensionsOf(store, dir, plugins);
   return {
     own,
@@ -473,8 +467,45 @@ export function createExtensions(
     details: (...input: Parameters<Running["details"]>) => current.details(...input),
     webhook: (...input: Parameters<Running["webhook"]>) => current.webhook(...input),
     poll: () => current.poll(),
-    codeHostEvent: (...input: Parameters<Running["codeHostEvent"]>) =>
-      current.codeHostEvent(...input),
+    deliverEvent: events.deliver,
+    async codeHostEvent(
+      workspaceId: string,
+      event: CodeHostEvent,
+      host: CodeHost,
+      read: (repository: string) => Promise<RepositoryConfig>,
+    ) {
+      if (event.kind !== "checks") return;
+      let facts: Promise<BranchFacts> | undefined;
+      const readFacts = () => (facts ??= branchFacts(event, host, read));
+      // Why: The saved events come first, so an event source that fails can't lose them.
+      if (await events.wanted(workspaceId, "branch.checked")) {
+        const found = await readFacts();
+        if (!found) return;
+        const sent = branchEvent(event.repository, found);
+        await store.transaction((q) => events.sendSteps(q, workspaceId, found.file, sent));
+      }
+      await current.codeHostEvent(workspaceId, event, readFacts);
+    },
+    wantsReviews: async (workspaceId: string) =>
+      current.suggestions !== null || (await events.wanted(workspaceId, "review.completed")),
+    /* Invariant: `saveSteps` runs in the transaction that accepts the review. */
+    async reviewed(
+      workspaceId: string,
+      file: RepositoryConfig,
+      event: OwnEvent<"review.completed">,
+    ) {
+      const { itemId, repository, head, findings, truncated } = event.data;
+      const job = await current.reviewJob(workspaceId, file, {
+        ...{ name: event.name, id: event.id, repository, itemId, head },
+        occurredAtMs: event.at,
+        truncated: truncated === true || findings.length > 100,
+        findings: findings.slice(0, 100).map(({ reason, ...rest }) => ({ ...rest, why: reason })),
+      });
+      return {
+        job,
+        saveSteps: (q: Q) => events.sendSteps(q, workspaceId, file, event),
+      };
+    },
     refresh() {
       current = extensionsOf(store, dir, plugins);
     },

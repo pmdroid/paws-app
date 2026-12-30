@@ -1,3 +1,4 @@
+import { pluginPackagesSteps, type Q } from "../db";
 import { journalCaught } from "../journal";
 import {
   createPluginRegistry,
@@ -39,6 +40,16 @@ function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDef
     journalCaught(error, "pluginPackages.shown", null);
     return definition;
   }
+}
+
+/* Invariant: The newest build of each installed extension, also while it is stopped or being updated. */
+export function* storedExtensionsSteps(q: Q) {
+  const rows = (yield* pluginPackagesSteps(q)).filter(({ kind }) => kind === "extension");
+  return [...new Map(rows.map((row) => [row.package, row])).values()].map((row) => {
+    const manifest = row.manifest as PluginManifest;
+    const definition = definitionOf(manifest, false);
+    return { package: row.package, build: row.sha256, definition, events: manifest.events ?? [] };
+  });
 }
 
 /* Invariant: Every installed package once, in its newest version. `removed` are the plugins that run until the next restart although their package is gone. */

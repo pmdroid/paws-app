@@ -16,7 +16,8 @@ export type RepositorySecrets = {
 export type RunConfiguration = {
   preview?: RepositoryPreview;
   secrets?: RepositorySecrets;
-  tools?: string[];
+  // Why: The plugins that this repository chose, each by its plain name, such as `findings` or `mcp/sentry`.
+  plugins?: string[];
   // Why: Each part has the name that an event plugin declares as its `repositoryEvent`.
   events?: Record<string, { start?: "propose" | "start"; checks?: string[] } | undefined>;
 };

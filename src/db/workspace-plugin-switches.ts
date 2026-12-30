@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Q } from "./db";
+import { endExtensionEventsSteps } from "./extension-events";
 import { issueSourceInstallSteps } from "./issue-sources";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
@@ -68,6 +69,12 @@ export function* setWorkspacePluginSwitchSteps(
       kind === "issue-provider" && (yield* issueSourceInstallSteps(q, workspaceId, name, true));
     if (install && install.state !== "disconnected")
       return { status: 409, error: "Disconnect " + name + " before turning it off." };
+    if (kind === "extension")
+      yield* endExtensionEventsSteps(
+        q,
+        { plugin: name, workspaceId },
+        "The plugin was turned off.",
+      );
   }
   const off = new Set(current.off);
   if (input.enabled) off.delete(input.id);

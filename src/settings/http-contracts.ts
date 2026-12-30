@@ -323,6 +323,9 @@ const entry = identity.extend({
   ownSettings: flag,
   canEdit: flag,
   problem: text.optional(),
+  lastFailure: z
+    .object({ event: text, at: number, attempt: number, reason: text, again: flag })
+    .optional(),
   secrets: slot.array().optional(),
   revision: number,
   workspace: values,

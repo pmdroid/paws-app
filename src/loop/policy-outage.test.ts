@@ -508,7 +508,7 @@ test("an invalid repository config holds a new start while an existing run stays
 });
 
 test.each([
-  ["plugins:\n  stage:unknown:\n    token: marker", "stage:unknown isn't installed"],
+  ["plugin_settings:\n  stage:unknown:\n    token: marker", "stage:unknown isn't installed"],
   [
     "pipeline: [{use: unknown, with: {key: marker}}]",
     "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",

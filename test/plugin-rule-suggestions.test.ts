@@ -145,12 +145,27 @@ async function setup() {
 
 test("review subscriptions honor repository selection and persist distinct examples through restart and replay", async () => {
   const { db, open, enable, extensions } = await setup();
-  const file = { vm: { packages: [] }, mainCommit: "abcd", tools: ["agent-tool:rule-suggestions"] };
+  const file = { vm: { packages: [] }, mainCommit: "abcd", plugins: ["rule-suggestions"] };
   expect(await extensions.reviewJob("w", file, event)).toBeUndefined();
   await enable();
-  expect(await extensions.reviewJob("w", { ...file, tools: [] }, event)).toBeUndefined();
+  expect(await extensions.reviewJob("w", { ...file, plugins: [] }, event)).toBeUndefined();
   const job = await extensions.reviewJob("w", file, event);
   expect(job?.queue).toBe("probes.review");
+  const [{ why, ...finding }] = event.findings as [ReviewCompletedEvent["findings"][number]];
+  const accepted = (length: number) =>
+    extensions.reviewed("w", file, {
+      ...{ name: event.name, id: event.id, at: event.occurredAtMs },
+      data: {
+        ...{ itemId: event.itemId, repository: event.repository, head: event.head },
+        findings: Array.from({ length }, () => ({ ...finding, reason: why })),
+      },
+    });
+  expect((await accepted(1)).job).toEqual({
+    ...job!,
+    payload: { workspaceId: "w", event: { ...event, truncated: false } },
+  });
+  expect((await accepted(200)).job?.payload.event).toMatchObject({ truncated: true });
+  expect((await accepted(200)).job?.payload.event.findings).toHaveLength(100);
   const service = open();
   await service.review(job!.payload);
   await open().review(job!.payload);
