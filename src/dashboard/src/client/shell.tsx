@@ -484,7 +484,12 @@ export function Breadcrumb({
       /
     </span>
   );
-  const title = route.view === "workspace" ? "Workspace" : pageTitle(route.view);
+  const title =
+    settingsPage === "onboarding"
+      ? "Onboarding"
+      : route.view === "workspace"
+        ? "Workspace"
+        : pageTitle(route.view);
   if (authenticated && route.view !== "question")
     return (
       <nav
@@ -610,13 +615,20 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const settingsPage = shownSettingsPage(route);
+    const onboarding = route.view === "onboarding" || settingsPage === "onboarding";
     const projects = route.view === "projects" && settingsAreEditable() && hasProjects();
     const settings = settingsPage !== null || projects;
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [compact, setCompact] = useState(() => route.view !== "notebooks");
     const workView = route.view !== "question";
-    const nested = projects ? "projects" : isWorkspacePage(settingsPage) ? settingsPage : null;
+    const nested = onboarding
+      ? null
+      : projects
+        ? "projects"
+        : isWorkspacePage(settingsPage)
+          ? settingsPage
+          : null;
     const [folded, fold] = useState(false);
     const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
@@ -727,7 +739,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
         >
           Skip to content
         </a>
-        {authenticated && (
+        {authenticated && !onboarding && (
           <Sidebar
             id="desktop-navigation"
             className="ds-sidebar hidden shrink-0 md:block"
@@ -770,7 +782,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
         >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
-              {authenticated && (
+              {authenticated && !onboarding && (
                 <Sheet
                   open={open}
                   onOpenChange={(next) => {
@@ -832,10 +844,12 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                 overview ||
                 route.view === "repositories" ||
                 route.view === "projects" ||
+                onboarding ||
                 route.view === "workspace") &&
               summary && <PageStatus {...summary} />}
             {authenticated &&
               route.view === "workspace" &&
+              !onboarding &&
               settingsAreEditable() &&
               !summary &&
               settingsPage && (
@@ -888,16 +902,30 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
-              {authenticated && workView && route.view !== "settings" && (
+              {authenticated && onboarding && settingsAreEditable() && (
                 <Link
                   className="work-settings"
-                  aria-label="My settings"
-                  title="My settings"
-                  to={routePath({ view: "settings" })}
+                  aria-label="Workspace settings"
+                  title="Workspace settings"
+                  to={routePath({ view: "workspace", page: "overview" })}
                 >
-                  <Settings size={14} aria-hidden="true" /> <span>My settings</span>
+                  <Briefcase size={14} />
+                  <span>Workspace settings</span>
                 </Link>
               )}
+              {authenticated &&
+                (!onboarding || !settingsAreEditable()) &&
+                workView &&
+                route.view !== "settings" && (
+                  <Link
+                    className="work-settings"
+                    aria-label="My settings"
+                    title="My settings"
+                    to={routePath({ view: "settings" })}
+                  >
+                    <Settings size={14} aria-hidden="true" /> <span>My settings</span>
+                  </Link>
+                )}
               {authenticated && workView && (
                 <span className="workspace-divider" aria-hidden="true" />
               )}
@@ -912,21 +940,23 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             <div
               data-workspace-page={(authenticated && nested) || undefined}
               className={
-                overview
-                  ? "inbox-scroll"
-                  : board
-                    ? "overview-scroll min-h-0 flex-1 overflow-auto"
-                    : issueList
-                      ? "issue-scroll"
-                      : authenticated
-                        ? issueDetail
-                          ? "issue-content flex w-full flex-1 flex-col"
-                          : settings
-                            ? nested
-                              ? "settings-scroll settings-page workspace-detail workspace-pane"
-                              : "settings-scroll settings-page personal-settings"
-                            : "ds-page extra-page"
-                        : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+                onboarding
+                  ? "ob-scroll"
+                  : overview
+                    ? "inbox-scroll"
+                    : board
+                      ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                      : issueList
+                        ? "issue-scroll"
+                        : authenticated
+                          ? issueDetail
+                            ? "issue-content flex w-full flex-1 flex-col"
+                            : settings
+                              ? nested
+                                ? "settings-scroll settings-page workspace-detail workspace-pane"
+                                : "settings-scroll settings-page personal-settings"
+                              : "ds-page extra-page"
+                          : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
               }
             >
               {authenticated && nested && (

@@ -21,7 +21,7 @@ function setupSteps({ steps: text }: CodeHostSetupGuide, connected: boolean): st
       ...text.repositories,
     }),
   ];
-  return `<ol role="list">${steps.join("")}</ol>`;
+  return `<div class="ob-track-title"><b>Workspace setup</b><span>${connected ? 2 : 1} of 3</span></div><div class="ob-meter" aria-hidden="true"><span data-done="true"></span><span data-done="${connected}"></span><span></span></div><ol role="list">${steps.join("")}</ol>`;
 }
 
 export function renderSetupScreen(
@@ -40,12 +40,15 @@ export function renderSetupScreen(
   if (!options.admin || host?.app === undefined) {
     renderMarkup(
       content,
-      `<section class="login-panel" data-setup-screen="member"><h1>Paws is being set up</h1><p class="setup-lede">An admin is still setting up Paws. You'll be able to use it once ${label} is connected.</p>${signOut}</section>`,
+      `<section class="login-panel" data-setup-screen="member"><h1>Waiting for your admin</h1><p class="setup-lede">An admin is still setting up Paws. You'll be able to use it once ${label} is connected.</p><button type="button" class="btn self-start" data-setup-recheck>Check again</button>${signOut}</section>`,
     );
+    content
+      .querySelector("[data-setup-recheck]")!
+      .addEventListener("click", () => location.reload());
   } else {
     renderMarkup(
       content,
-      `<section class="setup" data-setup-screen="admin"><h1>Finish setting up Paws</h1><p class="setup-lede">Connect ${label} and choose repositories before Paws can take work.</p><div data-setup-steps></div><div data-setup-github></div>${signOut}</section>`,
+      `<section class="ob-flow" data-setup-screen="admin"><aside class="ob-track"><div data-setup-steps></div>${signOut}</aside><div class="ob-current"><h1 class="sr-only">Connect ${label} and choose repositories</h1><div data-setup-github></div></div></section>`,
     );
     const list = content.querySelector<HTMLElement>("[data-setup-steps]")!;
     renderMarkup(list, setupSteps(host, false));

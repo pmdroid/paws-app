@@ -4,6 +4,7 @@ import {
   createAgentAccount,
   insertIssueVmGrantSteps,
   saveVmHostSteps,
+  viewerSetupFactsSteps,
   type IssueVmProvider,
 } from "../src/db";
 import { startDashboardFixture, type DashboardFixture } from "./dashboard-fixture";
@@ -111,6 +112,10 @@ test("setup facts scope credentials and delegation to the viewer", async () => {
 
   await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ ownerUserId: "admin" }));
   expect((await readSetup(f.adminCookie)).delegated).toBe(true);
+  const restricted = await f.db.run((q) =>
+    viewerSetupFactsSteps(q, "workspace", "admin", true, []),
+  );
+  expect(restricted.delegated).toBe(false);
   expect((await readSetup(f.cookie)).delegated).toBe(false);
   await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ ownerUserId: "member" }));
   expect((await readSetup(f.cookie)).delegated).toBe(true);

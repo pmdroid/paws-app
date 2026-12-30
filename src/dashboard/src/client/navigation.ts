@@ -4,6 +4,7 @@ import type { Route } from "./route";
 
 export const PAGES = {
   overview: { title: "Overview" },
+  onboarding: { title: "Onboarding" },
   issues: { title: "Issues" },
   question: { title: "Issues" },
   mergeQueue: { title: "Merge queue" },

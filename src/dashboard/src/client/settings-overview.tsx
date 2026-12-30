@@ -95,7 +95,7 @@ function Row({
     </a>
   );
 }
-function WorkspaceOverview({ setupPage, summary }: { setupPage: boolean; summary: Summary }) {
+function WorkspaceOverview({ summary }: { summary: Summary }) {
   const [version, refresh] = useState(0);
   const [data, show] = useState<Report>();
   const local = localWorkspace();
@@ -184,61 +184,36 @@ function WorkspaceOverview({ setupPage, summary }: { setupPage: boolean; summary
               </Button>
             </div>
           )}
-          {setupPage ? (
+          <SettingsSection>{complete ? "Setup and access" : "Get started"}</SettingsSection>
+          <Row
+            page="onboarding"
+            icon={ListChecks}
+            title={complete ? "Onboarding" : "Continue setup"}
+            hint={mode + (local ? " · Set up this computer" : " · Review setup and first task")}
+            status={!setup ? undefined : complete ? "Complete" : "Needs attention"}
+            tone={complete ? "ok" : "warn"}
+          />
+          {!local && (
             <>
-              {checklist ? (
-                <div
-                  ref={(node) => {
-                    if (node) renderMarkup(node, checklist);
-                  }}
-                />
-              ) : (
-                setup && (
-                  <>
-                    <SettingsSection>Setup complete</SettingsSection>
-                    <a className="ws-link" href={routeHref({ view: "issues", id: null })}>
-                      View issues <ArrowRight size={14} />
-                    </a>
-                  </>
-                )
-              )}
-            </>
-          ) : (
-            <>
-              <SettingsSection>{complete ? "Setup and access" : "Get started"}</SettingsSection>
               <Row
-                page="onboarding"
-                icon={ListChecks}
-                title={complete ? "Onboarding" : "Continue setup"}
-                hint={mode + (local ? " · Set up this computer" : " · Review setup and first task")}
-                status={!setup ? undefined : complete ? "Complete" : "Needs attention"}
-                tone={complete ? "ok" : "warn"}
+                page="members"
+                icon={Users}
+                title="Members"
+                hint="Workspace access and permissions"
+                status={active === undefined ? undefined : active + " active"}
               />
-              {!local && (
-                <>
-                  <Row
-                    page="members"
-                    icon={Users}
-                    title="Members"
-                    hint="Workspace access and permissions"
-                    status={active === undefined ? undefined : active + " active"}
-                  />
-                  <Row
-                    page="required-accounts"
-                    icon={KeyRound}
-                    title="Accounts & payment"
-                    hint={
-                      setup?.workspacePays
-                        ? "Manage shared keys"
-                        : "Choose who pays and set allowed sign-in methods"
-                    }
-                    status={
-                      !setup ? undefined : setup.workspacePays ? "Workspace pays" : "Members pay"
-                    }
-                    tone="accent"
-                  />
-                </>
-              )}
+              <Row
+                page="required-accounts"
+                icon={KeyRound}
+                title="Accounts & payment"
+                hint={
+                  setup?.workspacePays
+                    ? "Manage shared keys"
+                    : "Choose who pays and set allowed sign-in methods"
+                }
+                status={!setup ? undefined : setup.workspacePays ? "Workspace pays" : "Members pay"}
+                tone="accent"
+              />
             </>
           )}
           <SettingsSection>Work and infrastructure</SettingsSection>
@@ -307,10 +282,7 @@ function WorkspaceOverview({ setupPage, summary }: { setupPage: boolean; summary
     </div>
   );
 }
-export function mountWorkspaceOverview(root: HTMLElement, setupPage: boolean, summary: Summary) {
+export function mountWorkspaceOverview(root: HTMLElement, summary: Summary) {
   if (!settingsAreEditable()) return;
-  renderMarkup(
-    root,
-    <WorkspaceOverview key={workspaceReader()} setupPage={setupPage} summary={summary} />,
-  );
+  renderMarkup(root, <WorkspaceOverview key={workspaceReader()} summary={summary} />);
 }
