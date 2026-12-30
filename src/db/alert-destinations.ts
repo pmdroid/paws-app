@@ -1,17 +1,27 @@
 import { and, desc, eq, like } from "drizzle-orm";
 import type { Q } from "./db";
 import { enqueueOutboxOnceSteps } from "./outbox";
-import { readSettingSteps, updateSettingSteps } from "./settings";
+import { readSettingSteps, readSettingsByPrefixSteps, updateSettingSteps } from "./settings";
 
 export type AlertDestinationKind = "chat" | "email";
 // Why: Each kind has its own setting, so two admins who save at once don't undo each other.
+const settingPrefix = (kind: AlertDestinationKind) => `alert.destination.${kind}:`;
 const settingKey = (workspaceId: string, kind: AlertDestinationKind) =>
-  `alert.destination.${kind}:${workspaceId}`;
+  settingPrefix(kind) + workspaceId;
+
+export function* usedAlertDestinationsSteps(q: Q) {
+  const used: AlertDestinationKind[] = [];
+  for (const kind of ["chat", "email"] as const) {
+    const flags = yield* readSettingsByPrefixSteps(q, settingPrefix(kind));
+    if ([...flags.values()].includes("true")) used.push(kind);
+  }
+  return used;
+}
 const deliveryKey = (kind: AlertDestinationKind, workspaceId: string) =>
   `alert:${kind}:${workspaceId}:`;
 
 // Why: Each level is sent once a month, so the tries last through an outage of about 20 minutes.
-const MAX_ATTEMPTS = 25;
+export const ALERT_MAX_ATTEMPTS = 25;
 
 export type AlertDelivery = { workspaceId: string; title: string; text: string };
 
@@ -39,7 +49,7 @@ export function* enqueueAlertSteps(q: Q, key: string, alert: AlertDelivery, now:
         op: kind,
         idempotencyKey: `${deliveryKey(kind, alert.workspaceId)}${key}`,
         payload: alert,
-        maxAttempts: MAX_ATTEMPTS,
+        maxAttempts: ALERT_MAX_ATTEMPTS,
         now,
       });
 }

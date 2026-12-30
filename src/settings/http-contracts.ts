@@ -427,6 +427,7 @@ const entry = identity.extend({
   defaults: values,
   bindings: binding.array(),
   canCheck: flag,
+  probeFolders: identity.array().optional(),
   defaultProvider: z.object({ current: text.nullable(), choices: identity.array() }).optional(),
   status,
   actions: action.array().optional(),

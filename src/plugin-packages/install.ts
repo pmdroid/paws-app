@@ -96,7 +96,7 @@ function installable(archive: Uint8Array): PluginPackage {
   // Why: Paws delivers code only through GitHub so far, and only our own package may use that ID.
   if (kind === "code-host" && !SHIPPED_PLUGIN_IDS[kind].includes(id))
     throw new PluginPackageError("Paws can only use its own GitHub plugin as a code host.");
-  if (kind === "stage") requireStageNeeds(plugin.manifest.needs);
+  if (kind === "stage") requireStageNeeds(plugin.manifest.needs, id);
   return plugin;
 }
 

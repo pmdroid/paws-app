@@ -151,6 +151,39 @@ const api = {
   [unusedRunnerTime]: unused,
   "/api/settings/cost-budget": { monthlyUsd: 500 },
   "/api/settings/alert-destinations": {
+    adapters: {
+      chat: {
+        services: [
+          { id: "slack", label: "Slack" },
+          { id: "discord", label: "Discord" },
+          { id: "teams", label: "Microsoft Teams" },
+        ],
+        webhook: {
+          label: "Webhook address",
+          hint: "Create an incoming webhook in the chat service. Paws never shows the address again.",
+        },
+      },
+      email: {
+        fields: [
+          { name: "host", label: "Mail server", hint: "Paws only sends over TLS.", type: "text" },
+          { name: "port", label: "Port", hint: "Usually 587 or 465.", type: "number" },
+          { name: "user", label: "User name", type: "text" },
+          {
+            name: "password",
+            label: "Password",
+            hint: "Paws never shows it again.",
+            type: "password",
+          },
+          { name: "sender", label: "Sender address", type: "email" },
+          {
+            name: "recipients",
+            label: "Send to",
+            hint: "Separate addresses with commas.",
+            type: "text",
+          },
+        ],
+      },
+    },
     chat: {
       service: "slack",
       enabled: true,
@@ -239,4 +272,21 @@ export default [
     api: { ...statusApi(), "/api/costs": { total: nothing, entries: [] } },
   },
   { name: "costs-settings-tab", path: "/costs", api, act: openSettings },
+  {
+    name: "costs-missing-alerts",
+    path: "/costs",
+    api: {
+      ...api,
+      "/api/settings/alert-destinations": {
+        adapters: { chat: null, email: null },
+        chat: {
+          service: "slack",
+          enabled: true,
+          last: { status: "queued", at: TODAY, error: null },
+        },
+        email: null,
+      },
+    },
+    act: openSettings,
+  },
 ] satisfies Screen[];
