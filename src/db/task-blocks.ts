@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, not, notInArray, or, sql } from "drizzle-orm";
 import { type BlockerHold } from "../core";
 import { type Q, type Steps } from "./db";
 
@@ -9,7 +9,12 @@ export function* listTaskBlockersOfSteps(q: Q, blockedRefs: readonly string[]) {
     q.orm
       .select({ blocker: workDependency.blockerRef, blocked: workDependency.blockedRef })
       .from(workDependency)
-      .where(inArray(workDependency.blockedRef, [...blockedRefs]))
+      .where(
+        and(
+          isNull(workDependency.releasedAt),
+          inArray(workDependency.blockedRef, [...blockedRefs]),
+        ),
+      )
       .orderBy(asc(workDependency.blockedRef), asc(workDependency.blockerRef)),
   );
   const blockers = new Map<string, string[]>();
@@ -24,7 +29,8 @@ export function* listTaskBlocksSteps(q: Q) {
   return yield* q.all(
     q.orm
       .select({ blocker: workDependency.blockerRef, blocked: workDependency.blockedRef })
-      .from(workDependency),
+      .from(workDependency)
+      .where(isNull(workDependency.releasedAt)),
   );
 }
 
@@ -32,7 +38,11 @@ export const ITEM_DEPENDENCY = "item";
 
 export type DependencyNode = { kind: string; ref: string };
 
-export type DependencyBlocker = DependencyNode & { hold?: BlockerHold; holdMet?: string | null };
+export type DependencyBlocker = DependencyNode & {
+  hold?: BlockerHold;
+  holdMet?: string | null;
+  releasedAt?: number;
+};
 
 export function* listItemBlockerNodesSteps(
   q: Q,
@@ -50,6 +60,7 @@ export function* listItemBlockerNodesSteps(
         ref: workDependency.blockerRef,
         hold: workDependency.hold,
         holdMet: workDependency.holdMet,
+        releasedAt: workDependency.releasedAt,
       })
       .from(workDependency)
       .where(
@@ -66,10 +77,15 @@ export function* listItemBlockerNodesSteps(
       .orderBy(asc(workDependency.blockerKind), asc(workDependency.blockerRef)),
   );
   const found = new Map<string, DependencyBlocker>();
-  for (const { kind, ref, hold, holdMet } of rows) {
+  for (const { kind, ref, hold, holdMet, releasedAt } of rows) {
     const key = `${kind}\u0000${ref}`;
     if (!found.has(key) || (hold !== null && !found.get(key)!.hold))
-      found.set(key, { kind, ref, ...(hold ? { hold: hold as BlockerHold, holdMet } : {}) });
+      found.set(key, {
+        kind,
+        ref,
+        ...(releasedAt === null ? {} : { releasedAt }),
+        ...(hold ? { hold: hold as BlockerHold, holdMet } : {}),
+      });
   }
   return [...found.values()];
 }
@@ -147,14 +163,27 @@ export function* saveItemDependenciesSteps(
   const blockerIds = items.map((node) => node.ref);
   if (yield* itemDependencyCycleSteps(q, itemId, blockerIds))
     throw new Error("These dependencies would make a cycle");
+  const retained = or(
+    ...[...unique.values()].map(({ kind, ref }) =>
+      and(eq(workDependency.blockerKind, kind), eq(workDependency.blockerRef, ref)),
+    ),
+  );
   yield* q.exec(
     q.orm
       .delete(workDependency)
       .where(
-        and(eq(workDependency.blockedKind, ITEM_DEPENDENCY), eq(workDependency.blockedRef, itemId)),
+        and(
+          eq(workDependency.blockedKind, ITEM_DEPENDENCY),
+          eq(workDependency.blockedRef, itemId),
+          retained ? not(retained) : undefined,
+        ),
       ),
   );
-  for (const blocker of unique.values())
+  for (const blocker of unique.values()) {
+    const values = {
+      hold: blocker.hold ?? null,
+      holdMet: (blocker.hold && blocker.holdMet) ?? null,
+    };
     yield* q.exec(
       q.orm
         .insert(workDependency)
@@ -163,11 +192,42 @@ export function* saveItemDependenciesSteps(
           blockerRef: blocker.ref,
           blockedKind: ITEM_DEPENDENCY,
           blockedRef: itemId,
-          hold: blocker.hold ?? null,
-          holdMet: (blocker.hold && blocker.holdMet) ?? null,
+          ...values,
         })
-        .onConflictDoNothing(),
+        .onConflictDoUpdate({
+          target: [
+            workDependency.blockedRef,
+            workDependency.blockedKind,
+            workDependency.blockerRef,
+            workDependency.blockerKind,
+          ],
+          set: values,
+        }),
     );
+  }
+}
+
+export function* releaseDependencySteps(
+  q: Q,
+  itemId: string,
+  blocker: DependencyNode,
+  now: number,
+) {
+  const d = q.t.workDependency;
+  yield* q.exec(
+    q.orm
+      .update(d)
+      .set({ releasedAt: now })
+      .where(
+        and(
+          eq(d.blockedKind, ITEM_DEPENDENCY),
+          eq(d.blockedRef, itemId),
+          eq(d.blockerKind, blocker.kind),
+          eq(d.blockerRef, blocker.ref),
+          isNull(d.releasedAt),
+        ),
+      ),
+  );
 }
 
 /* Why: Whether `itemId` would wait on itself, directly or through others, if `blockerIds` blocked it. */

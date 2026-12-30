@@ -171,8 +171,8 @@ export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefu
   return ELIGIBLE_REFUSAL_CODES[reason] ?? "other";
 }
 
-function* runnerNameOrIdSteps(q: Q, runnerId: string) {
-  return (yield* runnerNameSteps(q, runnerId)) ?? runnerId;
+function* runnerDisplayNameSteps(q: Q, runnerId: string) {
+  return (yield* runnerNameSteps(q, runnerId)) ?? "the runner";
 }
 
 function* signInNeedSteps(
@@ -244,7 +244,7 @@ export function* runnerSetupNeedSteps(
     return {
       reason: "agent-not-signed-in",
       runnerId: signIn.id,
-      runnerName: yield* runnerNameOrIdSteps(q, signIn.id),
+      runnerName: yield* runnerDisplayNameSteps(q, signIn.id),
       ...use,
     };
   if (
@@ -354,7 +354,7 @@ export function* itemOwnerEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
       named.push({
         id: runner.id,
         own: found.policy.carriesPayer(runner),
-        name: yield* runnerNameOrIdSteps(q, runner.id),
+        name: yield* runnerDisplayNameSteps(q, runner.id),
       });
   named.sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
   return named[0] ? { id: named[0].id, name: named[0].name } : null;
@@ -458,7 +458,7 @@ export function* itemRepositoryRefusalsSteps(q: Q, input: { itemId: string; now?
     if (refusal === null) return null;
     refusals.push({
       runnerId: runner.id,
-      runnerName: yield* runnerNameOrIdSteps(q, runner.id),
+      runnerName: yield* runnerDisplayNameSteps(q, runner.id),
       code: refusal.list === "admin" ? "repository_admin" : "repository_host",
       allowed: refusal.allowed,
     });

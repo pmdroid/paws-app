@@ -37,7 +37,8 @@ export function* missingAgentAccountSteps(
   heldFor?: AgentUse,
 ): Steps<AgentSignInNeed | null> {
   const need = yield* itemSignInNeedSteps(q, itemId, implementer);
-  if (need) return need;
+  if (need || (implementer.agent === reviewer.agent && implementer.provider === reviewer.provider))
+    return need;
   const review = yield* itemSignInNeedSteps(q, itemId, reviewer);
   if (review?.reason === "no-agent-account") return { ...review, forReviews: true };
   // Why: New work may start while its reviewer's sign-in is refused. Work that already waits for that sign-in says so.

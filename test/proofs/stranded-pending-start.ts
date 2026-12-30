@@ -1,3 +1,4 @@
+import { registerRecoveryJobs } from "../../src/scheduler";
 import { FakeClock } from "../../src/core";
 import * as data from "../../src/db";
 import { widgetAgent } from "./fixtures/widget-agent";
@@ -25,19 +26,26 @@ export default {
     await data.setCurrentRun(db, item.id, run.id);
 
     clock.advance(120_000);
+    const jobs = new data.JobLoop(db, clock);
+    await registerRecoveryJobs(jobs, () => {});
+    const first = await jobs.tick(["work.recovery"]);
     await proof.dispatch();
     const held = (await data.getRun(db, run.id))?.status;
-    proof.expect("the pending start keeps its run through the grace period", held === "active", {
-      held,
-    });
+    proof.expect(
+      "the run stays active through the grace period",
+      first !== null && held === "active",
+      { held, job: first?.id },
+    );
 
     clock.advance(1);
+    await data.enqueueJob(db, { queue: "work.recovery", now: clock.now() });
+    const second = await jobs.tick(["work.recovery"]);
     await proof.dispatch();
     const [next] = await db.run(data.listSchedulerAdmissionsSteps);
     const status = (await data.getRun(db, run.id))?.status;
     proof.expect(
-      "one dispatch releases the run and admits a new start",
-      status === "lost" && next?.status === "pending",
+      "recovery releases the stranded run and the next admission starts fresh",
+      second !== null && status === "lost" && next?.status === "pending",
       { status, oldJob: admission.jobId, next },
     );
     if (status !== "lost") return;

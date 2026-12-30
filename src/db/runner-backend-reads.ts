@@ -11,7 +11,10 @@ import { workspaceMemberUsableWhere } from "./workspace";
 export function* runnerNameSteps(q: Q, runnerId: string): Steps<string | null> {
   const { runner } = q.t;
   const row = yield* q.one(
-    q.orm.select({ name: runner.name }).from(runner).where(eq(runner.id, runnerId)),
+    q.orm
+      .select({ name: runner.name })
+      .from(runner)
+      .where(and(eq(runner.id, runnerId), isNull(runner.revokedAt), ne(runner.status, "revoked"))),
   );
   return row?.name ?? null;
 }

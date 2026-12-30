@@ -466,7 +466,7 @@ export function createRunnerModels(
 export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
+  const catalogsByQuery = new WeakMap<object, Map<string, AgentModelCatalog[]>>();
   const { agents = () => [] } = options;
   let added: ReadonlyMap<string, readonly string[]> = new Map();
   let addedAt = 0;
@@ -499,10 +499,11 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     principal: { workspaceId: string; userId: string },
   ): Steps<AgentModelCatalog[]> {
     const key = JSON.stringify([principal.workspaceId, principal.userId]);
-    let catalogsByPrincipal = catalogsByQuery.get(q);
+    const scope = q.transactionScope ?? q;
+    let catalogsByPrincipal = catalogsByQuery.get(scope);
     if (!catalogsByPrincipal) {
       catalogsByPrincipal = new Map();
-      catalogsByQuery.set(q, catalogsByPrincipal);
+      catalogsByQuery.set(scope, catalogsByPrincipal);
     }
     const cached = catalogsByPrincipal.get(key);
     if (cached) return cached;

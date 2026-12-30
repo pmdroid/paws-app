@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { JobLoop, enqueueJob, ensureLinearSession, insertQueuedItem, listJobs } from "../src/db";
-import { registerScheduler } from "../src/scheduler";
+import { registerRecoveryJobs } from "../src/scheduler";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -10,7 +10,7 @@ import { postedTexts } from "./start-work";
 
 const GRACE_MS = 10 * 60_000;
 
-test("one scheduler tick requeues an orphan and admits its resume in the same pass", async () => {
+test("work recovery requeues an orphan and immediately requests admission of its resume", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000_000);
   try {
@@ -36,17 +36,13 @@ test("one scheduler tick requeues an orphan and admits its resume in the same pa
     );
     await insertQueuedItem(db, { id: "next", now: 2 });
     const jobs = new JobLoop(db, clock);
-    const ticks: string[][] = [];
-    await registerScheduler(
-      jobs,
-      async () => {
-        ticks.push(await workspaceDispatchPg(db, { now: clock.now() }));
-      },
-      clock.now(),
-    );
-
-    const tick = await jobs.tick(["scheduler.tick"]);
-    expect(tick?.queue).toBe("scheduler.tick");
+    const ticks: Promise<string[]>[] = [];
+    await registerRecoveryJobs(jobs, () => {
+      ticks.push(workspaceDispatchPg(db, { now: clock.now() }));
+    });
+    const tick = await jobs.tick(["work.recovery"]);
+    expect(tick?.queue).toBe("work.recovery");
+    expect(await Promise.all(ticks)).toEqual([["next"]]);
     const resume = (await listJobs(db)).filter(
       (job) => job.queue === JOB_KIND.resume && job.status === "pending",
     );
@@ -67,7 +63,6 @@ test("one scheduler tick requeues an orphan and admits its resume in the same pa
         ),
       ),
     ).toEqual({ itemId: "orphan", jobId: resume[0]!.id });
-    expect(ticks).toEqual([["next"]]);
     expect(
       (await postedTexts(db))
         .map((post) => post.body)

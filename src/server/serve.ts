@@ -59,6 +59,7 @@ import { observeRequest, type RequestMetrics } from "./request-metrics";
 import type { createRepositoryChecksHandler } from "../repository-checks";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
 import { runnerContracts } from "../runner-control";
+import { itemDriversSteps, stuckWorkContract } from "../liveness";
 import { ALERTS_PATH, alertsContract, readAlerts, type DeployLagCheck } from "../alerts";
 import {
   ALERT_DESTINATIONS_PATH,
@@ -1332,6 +1333,17 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (/^\/api\/repositories(?:\/|$)/.test(path) && secrets.repositoryChecks)
     return secrets.repositoryChecks(request, principal);
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
+  if (path === stuckWorkContract.path && secrets.store) {
+    if (request.method !== "GET")
+      return send(stuckWorkContract, 405, { error: "Method not allowed" });
+    if (!principal || !isWorkspaceAdmin(principal.role))
+      return send(stuckWorkContract, 403, { error: "Workspace admin required." });
+    const workspaceId = principal.workspaceId;
+    const report = await secrets.store.run((q) =>
+      itemDriversSteps(q, Date.now(), { workspaceId, codeHostMissing: !secrets.codeHost }),
+    );
+    return send(stuckWorkContract, 200, report);
+  }
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET") return send(alertsContract, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))

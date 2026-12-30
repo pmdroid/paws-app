@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import { eq } from "drizzle-orm";
-import { listJobs, pgSchema, requeueOrphanedWork, type Job } from "../src/db";
+import { setJournalSink, listJobs, pgSchema, requeueOrphanedWork, type Job } from "../src/db";
 import {
   AGENT_QUEUES,
   FIXTURES,
@@ -324,9 +324,17 @@ test("a failed merge recovery write leaves the lane and accepted head intact for
     w.advance(HOUR);
     const before = await dump(w.db);
     await failWrites(w.db, "AFTER INSERT ON job");
-    const failure = await requeueOrphanedWork(w.db, w.now).catch((error: unknown) => error);
-    await allowWrites(w.db);
-    expect(injectedWriteFailure(failure)).toBe(true);
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    try {
+      expect(await requeueOrphanedWork(w.db, w.now)).toEqual([]);
+    } finally {
+      restore();
+      await allowWrites(w.db);
+    }
+    expect(
+      lines.filter((line) => line.includes(id) && line.includes("injected write failure")),
+    ).toHaveLength(1);
     expect(await dump(w.db)).toEqual(before);
     expect(await requeueOrphanedWork(w.db, w.now)).toEqual([id]);
     expect(await factsOf(w.db, id)).toMatchObject({
