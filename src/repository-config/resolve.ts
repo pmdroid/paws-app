@@ -7,10 +7,9 @@ type SettingSource = "paws.yaml" | "default";
 
 export async function repositoryDescriptionLine(
   repository: string,
-  saved?: string,
   readConfig?: RepositoryConfigReader,
 ) {
-  const text = (await readConfig?.(repository))?.description ?? saved;
+  const text = (await readConfig?.(repository))?.description;
   return text ? `${repository}: ${text.replace(/\s*[\r\n]+\s*/g, " ")}` : repository;
 }
 

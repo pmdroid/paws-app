@@ -34,7 +34,6 @@ export * from "./repositories";
 export * from "./local-repositories";
 export * from "./local-acceptance";
 export * from "./repository-catalog";
-export * from "./repository-descriptions";
 export * from "./pull-request-drafts";
 export * from "./candidate-risk";
 export * from "./review-findings";

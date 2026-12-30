@@ -107,7 +107,6 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-checks`          | The checks a repository runs on main, for its dashboard page          |
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
-| `src/repository-summaries`       | Repository descriptions from GitHub and the workspace helper model    |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
 | `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
