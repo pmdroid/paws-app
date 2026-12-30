@@ -110,6 +110,7 @@ test("a copied address shows the same filters, order and row", async () => {
   ]);
   expect(again.all("aside dd")[0]?.textContent).toBe("C");
   await again.click("Close details");
+  expect(again.window.document.activeElement?.textContent).toBe("C");
   expect(again.address()).toBe("?is.severity=high&sort=title&order=down");
   expect(again.all("aside")).toEqual([]);
 });
@@ -124,6 +125,15 @@ test("Show more adds the next rows once", async () => {
   const rows = () => ui.all("tbody tr").length;
   await ui.shows("120 rows");
   expect(rows()).toBe(50);
+  const { answered } = ui.net;
+  ui.net.answered = async () => {
+    throw new TypeError("The connection broke off.");
+  };
+  await ui.click("Show more");
+  await ui.shows("Paws couldn't be reached.");
+  ui.net.answered = answered;
+  await ui.click("Title");
+  await waitFor(() => !ui.text().includes("couldn't be reached"), { what: "the other list" });
   await ui.click("Show more");
   expect(rows()).toBe(100);
   await ui.click("Show more");
@@ -275,6 +285,35 @@ test("a retry after a lost answer keeps its ID and acts once", async () => {
   expect(ids).toHaveLength(2);
   expect(ids[0]).toBe(ids[1]!);
   expect(await stored()).toMatchObject({ row: { revision: 2 }, presses: [{ kind: "saved" }] });
+});
+
+test("typed text stays when the newer row can't be loaded", async () => {
+  const { page, ui, id } = await withRow();
+  await ui.click("Edit");
+  await ui.enter("New title", "Mine");
+  const form = { title: "Theirs", note: "", severity: "low", known: false };
+  await page.press("admin", { row: id, button: "edit", form });
+  const { answered } = ui.net;
+  ui.net.answered = async (response) => {
+    if (ui.net.calls.at(-1)!.path.endsWith("/press")) return response;
+    throw new TypeError("The connection broke off.");
+  };
+  await ui.click("Edit", "form");
+  await ui.shows("These details can be old.");
+  expect(ui.labelled("New title").value).toBe("Mine");
+  ui.net.answered = answered;
+  await ui.click("Load again");
+  await waitFor(() => !ui.text().includes("can be old"), { what: "the newer row" });
+  expect(ui.labelled("New title").value).toBe("Mine");
+});
+
+test("a press that the server turns away shows the server's words", async () => {
+  const { ui } = await withRow();
+  await ui.click("Edit");
+  ui.net.answered = async () => Response.json({ error: "Reload the page." }, { status: 403 });
+  await ui.click("Edit", "form");
+  await ui.shows("Reload the page. You can try again.");
+  expect(ui.text()).not.toContain("couldn't be reached");
 });
 
 test("a refused or failed press says why, and its form stays", async () => {

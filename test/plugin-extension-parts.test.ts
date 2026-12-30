@@ -161,6 +161,8 @@ test("a manifest with a broken part is refused", async () => {
     skills({ ...file, path: "/etc/passwd" }),
     skills({ ...file, path: "a\\b.md" }),
     skills({ ...file, path: "big.md", size: 1024 * 1024 }),
+    skills({ ...file, path: ".GIT/config" }),
+    skills({ ...file, path: "Guide" }, { ...file, path: "guide/more.md" }),
     { surprise: true },
   ])
     expect(read(change)).toThrow();

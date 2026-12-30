@@ -283,13 +283,13 @@ test("CI ignores unrelated heads and cancelled checks and groups repeated failur
   expect(first?.fingerprint).toBeDefined();
   expect(second?.fingerprint).toBe(first?.fingerprint);
 });
-test("a paws.yaml lists its plugins by their plain names, and the old forms name the new ones", () => {
+test("a paws.yaml lists its plugins by their plain names, and any other form is refused", () => {
   const read = (text: string) => parseRepositoryConfig("version: 1\n" + text);
   expect(read("plugins: [findings, mcp/sentry]")).toMatchObject({
     plugins: ["findings", "mcp/sentry"],
   });
-  expect(read("tools: [agent-tool:mcp/sentry]").error).toContain("rename tools to plugins");
-  expect(read("plugins:\n  agent-tool:mcp: {}").error).toContain("go under plugin_settings");
+  expect(read("tools: [mcp/sentry]").error).toContain("tools");
+  expect(read("plugins:\n  agent-tool:mcp: {}").error).toContain("/plugins must be array");
   expect(read("plugins: [agent-tool:mcp]").error).toBeDefined();
 });
 test("the MCP catalog refuses write and destructive annotations even when confirmed", () => {

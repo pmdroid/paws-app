@@ -9,7 +9,6 @@ import {
   type Db,
   type Q,
 } from "../db";
-import { journalCaught } from "../journal";
 import type { Collection, JsonValue } from "../plugins";
 import { canonicalJson } from "../runner-protocol";
 import { PluginPackageError, sha256 } from "./manifest";
@@ -49,8 +48,8 @@ function convertedValue(of: Collection, value: unknown, from: number): object | 
   try {
     const checked = checkRow(of, of.convert ? of.convert(value as JsonValue, from) : value);
     return "value" in checked ? checked.value : null;
-  } catch (error) {
-    journalCaught(error, "pluginPackages.convertRow", null);
+  } catch {
+    // Security: The plugin's own words can quote the row, so only the number of rows is reported.
     return null;
   }
 }

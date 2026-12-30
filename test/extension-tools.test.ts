@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { z } from "zod";
 import { createFakeGitReader, useGitReader } from "../src/closeout-spec";
 import { FakeClock } from "../src/core";
 import {
@@ -15,6 +16,7 @@ import { Orchestrator } from "../src/loop";
 import type { RunAgentOptions } from "../src/acp";
 import { createPluginPackages } from "../src/plugin-packages";
 import type { Extension, JsonValue, ToolAnswer, ToolCall } from "../src/plugins";
+import { collection, type Paws } from "../src/plugins/api";
 import { admin, extensionSite, repositoryFile } from "./extension-site";
 import { insertWorkItemSteps, insertWorkStartSteps } from "./pglite-fixtures";
 import { savePluginValues, workspaceSettings } from "./plugin-values";
@@ -192,6 +194,63 @@ test("the same call acts once, and one that broke off stays uncertain", async ()
   expect(new Set(keys).size).toBe(3);
   expect((await call("file_issue", { finding: 7 })).text).toContain("don't fit");
   expect(keys).toHaveLength(3);
+});
+
+test("a tool that doesn't say that it changes something can only read", async () => {
+  const { install, turn, allow } = await setup();
+  const notes = collection({
+    name: "notes",
+    version: 1,
+    value: z.strictObject({ text: z.string() }),
+  });
+  const needs = ["data", "issues"] as const;
+  type NotesPaws = Paws<typeof needs>;
+  const does: Record<string, (paws: NotesPaws) => Promise<unknown>> = {
+    add: (paws) => paws.data.add(notes, "a", { text: "A" }),
+    change: (paws) => paws.data.change(notes, "a", 1, { text: "B" }),
+    remove: (paws) => paws.data.remove(notes, "a", 1),
+    list: async (paws) => (await paws.data.list(notes)).rows.length,
+    get: async (paws) => (await paws.data.get(notes, "a"))?.value.text ?? "none",
+    create: (paws) => paws.issues.create({ key: "a", itemId: "one", title: "A", body: "A" }),
+  };
+  const call = async (paws: unknown, { args }: ToolCall) =>
+    JSON.stringify(await does[String(args.finding)]!(paws as NotesPaws));
+  await install("findings", {
+    ...{ needs, data: [notes] },
+    agent: {
+      tools: {
+        find: { description: "Find one.", input, call },
+        file_issue: { description: "File one.", input, changes: true, call },
+      },
+    },
+  });
+  await allow(true);
+  const agentTurn = await turn(["findings"]);
+  const find = async (finding: string) => (await agentTurn.call("find", { finding })).text;
+  for (const write of ["add", "change", "remove", "create"])
+    expect(await find(write)).toBe("The tool failed.");
+  expect(await find("list")).toBe("0");
+  expect((await agentTurn.call("file_issue", { finding: "add" })).text).toContain("saved");
+  expect(await find("get")).toBe('"A"');
+});
+
+test("another package under the same plugin ID gets no answers of the old one", async () => {
+  const { install, running, turn, allow } = await setup();
+  const keys: string[] = [];
+  const parts = {
+    agent: agent(async ({ key }) => {
+      keys.push(key);
+      return `Call ${keys.length}\0`;
+    }),
+  };
+  await install("findings", parts);
+  await allow(true);
+  const file = async () => (await turn(["findings"])).call("file_issue", { finding: "a" });
+  expect((await file()).text).toBe("Call 1");
+  expect((await file()).text).toBe("Call 1");
+  running[0] = { ...running[0]!, package: "@other/findings" };
+  expect((await file()).text).toBe("Call 2");
+  expect(new Set(keys).size).toBe(2);
 });
 
 test("a slow tool ends after 20 seconds, a long answer says that it was cut, and the log holds no content", async () => {

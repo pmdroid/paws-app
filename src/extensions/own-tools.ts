@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import Ajv2020 from "ajv/dist/2020";
+import { storable } from "../core";
 import {
   endPluginCallSteps,
   startPluginCallSteps,
@@ -34,7 +35,7 @@ const CUT = "\n[Paws cut this answer because it was too long.]";
 /* Security: The one way for a plugin's answer to an agent. */
 export function toolAnswer(answer: ToolAnswer, secrets: readonly string[]): Answer {
   const { text, isError } = typeof answer === "string" ? { text: answer } : answer;
-  const bytes = Buffer.from(redactAgentText(String(text), secrets));
+  const bytes = Buffer.from(storable(redactAgentText(String(text), secrets)));
   const most = HOST_TOOL_LIMITS.answerBytes;
   const kept = bytes.subarray(0, most - CUT.length).toString("utf8");
   return {
@@ -88,7 +89,7 @@ export function createOwnTools(store: Db, own: OwnExtensions) {
     const ajv = new Ajv2020({ strict: false });
     if (!ajv.validate(input, args)) return failed(`The arguments don't fit: ${ajv.errorsText()}.`);
     const key = createHash("sha256")
-      .update(canonicalJson([workspaceId, definition.name, itemId, tool, args]))
+      .update(canonicalJson([workspaceId, now.package, definition.name, itemId, tool, args]))
       .digest("hex");
     if (changes) {
       const start = { key, workspaceId, plugin: definition.name, tool, itemId, now: Date.now() };
@@ -104,7 +105,11 @@ export function createOwnTools(store: Db, own: OwnExtensions) {
       const { values } = ready;
       const answer = await bounded(signal, async () => {
         const place = { repository, itemId };
-        const paws = own.pawsOf(now, { workspaceId, place, values, signal }, secrets);
+        const paws = own.pawsOf(
+          now,
+          { workspaceId, place, values, signal, readOnly: !changes },
+          secrets,
+        );
         return now.extension.agent!.tools![tool]!.call(paws, { key, itemId, repository, args });
       });
       const said = toolAnswer(answer, secrets);

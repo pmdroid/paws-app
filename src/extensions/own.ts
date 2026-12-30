@@ -13,6 +13,7 @@ import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
   createPluginRegistry,
   type IssueAnswer,
+  type DataPart,
   type JsonValue,
   type NewIssue,
   type Paws,
@@ -37,6 +38,12 @@ type Values = Readonly<Record<string, JsonValue>>;
 /* Invariant: What an extension runs with now. A saved change of its settings raises the revision. */
 export type Ready = Readonly<{ values: Values; revision: number }>;
 export type NotReady = "off" | "settings_missing";
+
+const onlyReads = () => Promise.reject(new Error("Without `changes: true` a tool can only read."));
+const readsOnly = (part: DataPart): DataPart => ({
+  ...part,
+  ...{ add: onlyReads, change: onlyReads, remove: onlyReads },
+});
 
 const DAY = 86_400_000;
 const PRESS_DAYS = 180;
@@ -77,30 +84,42 @@ export function createOwnExtensions(
   /* Security: `secrets` collects each secret that the plugin read, so its answer can be cleaned of them. */
   function pawsOf(
     installed: InstalledExtension,
-    call: { workspaceId: string; place: Place; values: Values; signal: AbortSignal },
+    call: {
+      workspaceId: string;
+      place: Place;
+      values: Values;
+      signal: AbortSignal;
+      /* Security: For a tool that nobody allowed to change something. */
+      readOnly?: boolean;
+    },
     secrets: string[],
   ): Paws {
     const { definition, data = [] } = installed.extension;
-    const { workspaceId, place, values, signal } = call;
+    const { workspaceId, place, values, signal, readOnly = false } = call;
     const owner = ownerOf(workspaceId, installed);
     const parts: { [K in keyof WorkParts]: () => WorkParts[K] } = {
-      data: () => dataPart(store, owner, place, data),
+      data: () => {
+        const part = dataPart(store, owner, place, data);
+        return readOnly ? readsOnly(part) : part;
+      },
       issues: () => ({
         create: async (issue) =>
-          (await createIssue?.(
-            owner,
-            place,
-            {
-              ...issue,
-              title: redactAgentText(issue.title, secrets),
-              body: redactAgentText(issue.body, secrets),
-            },
-            signal,
-          )) ?? {
-            kind: "refused",
-            why: "no_tracker",
-            reason: "No issue tracker is connected.",
-          },
+          readOnly
+            ? onlyReads()
+            : ((await createIssue?.(
+                owner,
+                place,
+                {
+                  ...issue,
+                  title: redactAgentText(issue.title, secrets),
+                  body: redactAgentText(issue.body, secrets),
+                },
+                signal,
+              )) ?? {
+                kind: "refused",
+                why: "no_tracker",
+                reason: "No issue tracker is connected.",
+              }),
       }),
     };
     const needs = definition.needs.filter((need): need is keyof WorkParts =>

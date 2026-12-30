@@ -215,14 +215,14 @@ async function storeVersion2(db: Db, { at = 2, name = PACKAGE, mark = "v2" } = {
       },
     });
     export default () => extension({
-      definition: { kind: "extension", name: "findings", apiVersion: 1, implementationVersion: "${at}.0.0", needs: ["data"] },
+      definition: { kind: "extension", name: "notes", apiVersion: 1, implementationVersion: "${at}.0.0", needs: ["data"] },
       data: [findings],
     });`;
   const bytes = new TextEncoder().encode(code);
   await storePlugin(
     db,
     {
-      ...{ format: 1, package: name, version: `${at}.0.0`, kind: "extension", id: "findings" },
+      ...{ format: 1, package: name, version: `${at}.0.0`, kind: "extension", id: "notes" },
       ...{ label: "Findings", apiVersion: 1, needs: ["data"], entry: "plugin.js" },
       ...{ sha256: createHash("sha256").update(bytes).digest("hex") },
       data: [{ name: "findings", version: 2, schema }],
@@ -273,7 +273,7 @@ test("1,200 rows get the new version's shape, with the same keys and links", asy
   );
   const links = await linksOf(db);
   await storeVersion2(db);
-  expect(await startPaws(db)).toMatchObject({ running: [{ name: "findings" }], problem: null });
+  expect(await startPaws(db)).toMatchObject({ running: [{ name: "notes" }], problem: null });
   expect(await rowsOf(db, "findings")).toEqual(
     before.map((row) => ({
       ...row,
@@ -358,7 +358,7 @@ test("rows expire by their last change, and imported ones stay", async () => {
       ...{ package: PACKAGE, label: "Findings", build: "one" },
       extension: extension({
         definition: {
-          ...{ kind: "extension", name: "findings", apiVersion: 1, implementationVersion: "1.0.0" },
+          ...{ kind: "extension", name: "notes", apiVersion: 1, implementationVersion: "1.0.0" },
           needs: ["data"],
         },
         data: [kept, collection({ name: "notes", version: 1, value: Finding })],

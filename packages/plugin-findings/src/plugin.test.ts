@@ -184,6 +184,16 @@ test("a dismissed finding keeps its reason when it comes up again, until somebod
   expect(open.values).not.toHaveProperty("because");
 });
 
+test("at the tracker's daily limit the findings stay, and Paws doesn't send the review again", async () => {
+  const { reviewed, rows, settings, tracker } = await setup();
+  await settings({ file_issues: ["P2"] });
+  await reviewed(Array.from({ length: 21 }, (_, at) => found({ key: `k${at}` })));
+  expect(tracker.createdIssues.size).toBe(20);
+  const [event] = await reviewed([]);
+  expect(event).toMatchObject({ status: "dropped", attempts: 1 });
+  expect((await rows()).filter(({ values }: Row) => values.status === "open")).toHaveLength(1);
+});
+
 test("one press files one issue, also when the tracker's answer gets lost", async () => {
   const { reviewed, rows, press, tracker } = await setup();
   tracker.afterCreate = () => {

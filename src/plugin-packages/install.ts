@@ -12,6 +12,7 @@ import {
   dropConvertedPluginRowsSteps,
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
+  lockPluginRowsSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
   liveInstancesSteps,
@@ -606,6 +607,8 @@ export function createPluginPackages(options: {
         const stored = yield* pluginPackagesSteps(q);
         const rows = stored.filter((row) => row.package === name);
         if (!rows.length) return false;
+        // Invariant: Before the changes below, because the plugin's own writes take this lock first.
+        if (deleteData) yield* lockPluginRowsSteps(q, name);
         for (const { kind, pluginId } of rows) {
           if (kind === "vm-provider") {
             const [open] = yield* openVmAllocationsSteps(q, pluginId);

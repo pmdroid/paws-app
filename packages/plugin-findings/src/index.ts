@@ -85,7 +85,9 @@ export default () =>
         for (const row of rows) {
           if (row.value.status !== "open" || !file_issues.includes(row.value.severity)) continue;
           const answer = await fileIssue(paws, row);
-          if (answer.kind === "refused" && answer.why === "unavailable") later = answer.reason;
+          if (answer.kind !== "refused") continue;
+          if (answer.why === "unavailable") later = answer.reason;
+          if (answer.why === "daily_limit" || answer.why === "unsupported") left = answer.reason;
         }
         if (later) throw new Error(later);
         if (left) return { again: false, reason: left };

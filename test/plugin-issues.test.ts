@@ -175,6 +175,22 @@ test("a tracker that refuses keeps the request, and the next ask sends it again"
   expect(tracker.createdIssues.size).toBe(1);
 });
 
+test("a request that the tracker refused can go out with a newer text, and doesn't use up the day", async () => {
+  const limit = new IssueSourceRateLimit(1_000);
+  for (let n = 0; n < 20; n += 1) {
+    tracker.failures.set("create", [limit]);
+    expect(await ask({ key: `k${n}` })).toMatchObject({ why: "unavailable" });
+  }
+  tracker.failures.clear();
+  expect(await ask({ key: "k0", title: "Newer" })).toMatchObject({ kind: "created" });
+  expect(tracker.createRequests.at(-1)).toMatchObject({ title: "Newer" });
+  expect(await ask({ key: "k0" })).toMatchObject({ why: "conflict" });
+  // Invariant: Sending refused ones again must not pass the limit either.
+  for (let n = 20; n < 39; n += 1)
+    expect(await ask({ key: `k${n}` })).toMatchObject({ kind: "created" });
+  expect(await ask({ key: "k1" })).toMatchObject({ kind: "refused", why: "daily_limit" });
+});
+
 test("the 21st request of a day is refused, and a repeat of an earlier one is not", async () => {
   for (let n = 0; n < 20; n += 1) {
     expect(await ask({ key: `k${n}` })).toMatchObject({ kind: "created" });

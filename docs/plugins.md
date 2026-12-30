@@ -86,7 +86,7 @@ plugin_settings:
     region: eu
 ```
 
-If a listed plugin brings nothing to a turn, the work says why, for example "Skipped findings: not enabled."
+If a listed plugin has tools or skills for agents and none of them reach a turn, the work says why, for example "Skipped findings: not enabled."
 
 ### Allow a plugin to change things
 
@@ -104,7 +104,7 @@ When the agent makes the same call twice in one piece of work, Paws runs it once
 
 ### When a plugin misses an event
 
-A plugin can react when a review is accepted or when the checks on the default branch change. If that fails, Paws tries again after 30 seconds, 2 minutes, 10 minutes and 1 hour. The plugin's page shows the **Last failure** with its reason. An event that is a week old, or whose plugin was turned off or removed, is dropped.
+A plugin can react when a review is accepted or when the checks on the default branch change. If that fails, Paws tries again after 30 seconds, 2 minutes, 10 minutes and 1 hour. The plugin's page shows the **Last failure** with its reason. An event that is a week old, or whose plugin was turned off or removed, is dropped. When Paws can't read `.agents/paws.yaml` at the moment of the event, it doesn't know which plugins the repository chose, so it sends the event to none.
 
 ## Install our plugins
 
@@ -233,6 +233,8 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. If the page asks for it, [restart Paws](#restart-paws) then. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. To turn the cost export off for good, do that on its page before you remove it. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 A plugin's own rows stay in Paws when you remove it. Installing the same package again shows them. To delete them, tick **Also delete its data** when you remove the plugin. That can't be undone.
+
+Settings and secrets belong to the plugin's ID, not to its package. A plugin from another package with the same ID takes them over. If you don't want that, clear them on the plugin's page before you remove it.
 
 ## Restart Paws
 
@@ -410,7 +412,7 @@ agent: {
 ```
 
 - The agent sees a tool as `<plugin>__<tool>`.
-- Set `changes: true` on every tool that changes something, and add `tools.write` to `needs`. An admin has to allow these tools, and a repository has to name your plugin.
+- Set `changes: true` on every tool that changes something, and add `tools.write` to `needs`. An admin has to allow these tools, and a repository has to name your plugin. Without it, a tool can only read: `paws.data` refuses `add`, `change` and `remove`, and `paws.issues.create` refuses too.
 - `input` is a JSON Schema. Paws checks the arguments before it calls you.
 - Return text, or `{ text, isError: true }` when it didn't work. A call may take 20 seconds. An answer longer than 16 KB is cut, and says so.
 - A call holds a `key`. The same call in the same work always has the same key, so pass it on to services that accept one. After a call of a changing tool throws or takes too long, Paws reports it as uncertain and never runs it again for this work.
@@ -454,10 +456,10 @@ if (answer.kind === "created" || answer.kind === "exists") {
 
 It works with Linear, GitHub Issues and Jira. The new issue is in the place of the original one: its team in Linear, its repository on GitHub, its project in Jira with the same issue type. From a subtask in Jira you get the project's first type that isn't a subtask. The issue links back to the original one, and to the work when Paws has a public address. Paws assigns it to nobody, and it starts no work.
 
-- `key` is your own name for the request, with up to 200 characters. It counts for one repository. The same key with the same title and text gives the same issue again, so you can repeat a request safely.
+- `key` is your own name for the request, with up to 200 characters. It counts for one repository. The same key with the same title and text gives the same issue again, so you can repeat a request safely. After a refusal you can send another text under the same key.
 - `itemId` is work in the same workspace and repository as the call.
 - Paws cuts a title after 200 characters and a text after 20,000. It removes the secrets that your plugin read. On GitHub and in Jira, an `@name` stays readable and notifies nobody.
-- A plugin can ask for 20 issues in 24 hours in each workspace. A repeat of an earlier request doesn't count.
+- A plugin can ask for 20 issues in 24 hours in each workspace. A repeat of an earlier request doesn't count, and neither does one that the tracker refused.
 
 The answer has one of these kinds:
 
@@ -522,8 +524,9 @@ Where Paws calls your code, `paws.data` reads and writes these rows:
 
 ```ts
 const saved = await paws.data.add(findings, "settings-title", { title, status: "open" }, itemId);
-const row = await paws.data.get(findings, "settings-title");
 const open = await paws.data.list(findings, { status: "open" });
+const row = await paws.data.get(findings, "settings-title");
+if (!row) return;
 await paws.data.change(findings, row.key, row.revision, { status: "dismissed" });
 await paws.data.remove(findings, row.key, row.revision);
 ```
@@ -558,7 +561,10 @@ const findings = collection({
   name: "findings",
   version: 2,
   value: nextShape,
-  convert: (value, fromVersion) => ({ ...(value as object), severity: "low" }),
+  convert: (value, fromVersion) => ({
+    ...(value as { title: string; status: "open" | "dismissed" }),
+    severity: "low",
+  }),
 });
 ```
 

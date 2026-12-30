@@ -1,4 +1,4 @@
-import { and, count, eq, gt, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import type { pluginIssue } from "./schema-pg";
 
@@ -38,37 +38,46 @@ export function* claimPluginIssueSteps(
       .from(issue)
       .where(and(mine, eq(issue.key, request.key))),
   );
-  if (row) {
+  /* Invariant: The tracker made nothing for this key yet, so the request starts over with its newest text. */
+  const unsent = row?.state === "claimed" && row.lockedUntil === null;
+  if (row && !unsent) {
     if (row.contentHash !== request.contentHash) return { kind: "conflict" };
     if (row.state !== "claimed" || (row.lockedUntil ?? 0) > now) return { kind: "known", row };
-    const unsent = row.lockedUntil === null;
     yield* q.exec(
-      q.orm
-        .update(issue)
-        .set({ lockedUntil, ...(unsent ? { updatedAt: now } : {}) })
-        .where(eq(issue.requestId, row.requestId)),
+      q.orm.update(issue).set({ lockedUntil }).where(eq(issue.requestId, row.requestId)),
     );
-    return {
-      kind: "claimed",
-      requestId: row.requestId,
-      checkFrom: unsent ? null : row.updatedAt,
-    };
+    return { kind: "claimed", requestId: row.requestId, checkFrom: row.updatedAt };
   }
   const today = yield* q.one(
     q.orm
       .select({ made: count() })
       .from(issue)
-      .where(and(mine, gt(issue.createdAt, at.dayStart))),
+      .where(
+        and(
+          mine,
+          gt(issue.createdAt, at.dayStart),
+          or(ne(issue.state, "claimed"), isNotNull(issue.lockedUntil)),
+        ),
+      ),
   );
   if ((today?.made ?? 0) >= at.daily) return { kind: "limit" };
+  const times = { lockedUntil, createdAt: now, updatedAt: now };
+  if (row) {
+    const { contentHash, provider, itemId } = request;
+    yield* q.exec(
+      q.orm
+        .update(issue)
+        .set({ contentHash, provider, itemId, ...times })
+        .where(eq(issue.requestId, row.requestId)),
+    );
+    return { kind: "claimed", requestId: row.requestId, checkFrom: null };
+  }
   yield* q.exec(
     q.orm.insert(issue).values({
       ...owner,
       ...request,
       state: "claimed",
-      lockedUntil,
-      createdAt: now,
-      updatedAt: now,
+      ...times,
     }),
   );
   return { kind: "claimed", requestId: request.requestId, checkFrom: null };

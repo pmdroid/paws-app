@@ -206,14 +206,6 @@ export function parseRepositoryConfig(
       return { vm: { packages: [] } };
     value = { version: "version" in value ? value.version : undefined, probes: value.probes };
   }
-  if (value && typeof value === "object" && "tools" in value)
-    return invalidRepositoryConfig(
-      "rename tools to plugins, and list each plugin by its plain name, such as mcp/sentry.",
-    );
-  if (value && typeof value === "object" && "plugins" in value && !Array.isArray(value.plugins))
-    return invalidRepositoryConfig(
-      "plugins has to be a list of plugin names. Settings of a plugin go under plugin_settings.",
-    );
   if (
     value &&
     typeof value === "object" &&

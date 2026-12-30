@@ -163,6 +163,50 @@ test("an event waits for an update or for settings, and that costs no try", asyn
   expect(await failureOf(db, "notes")).toBeNull();
 });
 
+test("an event that waited long is tried less often", async () => {
+  const site = await setup();
+  const { running, install, deliver, rows } = site;
+  const got: string[] = [];
+  await install("notes", {
+    on: { "review.completed": async (_paws, _event, { id }) => void got.push(id) },
+  });
+  await send(site, ["notes"]);
+  const [ready] = running.splice(0);
+  await deliver();
+  await site.db.run((q) =>
+    q.exec(q.orm.update(q.t.outbox).set({ createdAt: Date.now() - 100 * MINUTE })),
+  );
+  await deliver(2 * MINUTE);
+  running.push(ready!);
+  await deliver(8 * MINUTE);
+  expect(got).toEqual([]);
+  await deliver(3 * MINUTE);
+  expect(got).toEqual(["e1"]);
+  expect((await rows())[0]!.status).toBe("sent");
+});
+
+test("a reason that Postgres can't store is still kept", async () => {
+  const site = await setup();
+  await site.install("bad", {
+    on: {
+      "review.completed": async () => {
+        throw new Error(`${"x".repeat(499)}\u{1f600}`);
+      },
+    },
+  });
+  await site.install("null", {
+    on: {
+      "review.completed": async () => {
+        throw new Error("Broken\0 answer");
+      },
+    },
+  });
+  await send(site, ["bad", "null"]);
+  await site.deliver();
+  expect(await failureOf(site.db, "bad")).toMatchObject({ reason: `${"x".repeat(499)}\ufffd` });
+  expect(await failureOf(site.db, "null")).toMatchObject({ reason: "Broken answer" });
+});
+
 test("a result counts only for the build and the settings that it was made with", async () => {
   const site = await setup();
   const { db, install, deliver, rows } = site;

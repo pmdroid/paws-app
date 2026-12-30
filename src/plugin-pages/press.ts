@@ -1,3 +1,4 @@
+import { storable } from "../core";
 import type {
   PluginPressRequest,
   PluginPressResponse,
@@ -16,7 +17,7 @@ import {
   type StoredPluginRow,
 } from "../db";
 import { bounded } from "../extensions";
-import { journal, journalReason } from "../journal";
+import { journal } from "../journal";
 import { checkRow, rowHash } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
 import type { DataPart, PageButton } from "../plugins";
@@ -62,7 +63,7 @@ const UNCERTAIN: PluginPressResult = {
 function resultOf(pressed: unknown, secrets: readonly string[]): PluginPressResult {
   const { kind, message, reason } = (pressed ?? {}) as Readonly<Record<string, unknown>>;
   const words = (text: unknown) =>
-    typeof text === "string" ? redactAgentText(text, secrets).slice(0, MAX_TEXT) : null;
+    typeof text === "string" ? storable(redactAgentText(text, secrets), MAX_TEXT) : null;
   if (kind === "saved" || kind === "exists") return { kind: "saved", message: null };
   if (kind === "changed") return CONFLICT;
   if (kind === "done") return { kind, message: words(message) };
@@ -99,9 +100,10 @@ async function run(
       };
       return resultOf(await button.run(paws, { id, row: seen, form, change }), secrets);
     });
-  } catch (error) {
-    const reason = signal.aborted ? "too slow" : redactAgentText(journalReason(error), secrets);
-    journal(`plugin page press failed plugin=${of.plugin} button=${name} error=${reason}`);
+  } catch {
+    // Security: The plugin's own words can quote the row or what the person typed.
+    const reason = signal.aborted ? "too slow" : "failed";
+    journal(`plugin page press failed plugin=${of.plugin} button=${name} result=${reason}`);
     return signal.aborted ? UNCERTAIN : FAILED;
   }
 }

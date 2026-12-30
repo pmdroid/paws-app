@@ -144,7 +144,10 @@ beforeEach(() => {
         ],
       });
     if (pathname === "/api/settings/plugin-packages")
-      return Response.json({ canInstall: true, stops: "at_restart" });
+      return Response.json({
+        ...{ canInstall: true, stops: "at_restart" },
+        plugins: [{ package: "@acme/paws-harbor", rows: 1200 }],
+      });
     if (pathname === "/api/settings/probes/collect")
       return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname === "/api/settings/plugins/values")
@@ -461,13 +464,16 @@ test("removing a plugin asks first and then opens the Plugins page with a note",
   await waitFor(() => button("Remove"), { what: "removal" });
   button("Remove")!.click();
   await settleReactWork();
+  expect(document.body.textContent).toContain("Also delete its data (1,200 rows)");
+  document.querySelector<HTMLInputElement>(".plugin-removal input")!.click();
+  await settleReactWork();
   button("Remove Harbor Cloud")!.click();
   await waitFor(() => opened.length === 1, { what: "the Plugins page" });
   expect(calls.filter(({ method }) => method === "DELETE")).toEqual([
     {
       method: "DELETE",
       path: "/api/settings/plugin-packages",
-      body: { package: "@acme/paws-harbor" },
+      body: { package: "@acme/paws-harbor", deleteData: true },
     },
   ]);
   expect(takePluginsNote()).toBe("Harbor Cloud is removed. It keeps running until Paws restarts.");

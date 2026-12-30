@@ -16,7 +16,10 @@ export const repositoryFile = (plugins?: string[]): RepositoryConfig => ({
   mainCommit: "abcd",
   ...(plugins ? { plugins } : {}),
 });
-type Parts = Partial<Pick<Extension, "on" | "agent">> & { settings?: PluginSettingsDeclaration };
+type Parts = Partial<Pick<Extension, "on" | "agent" | "data">> & {
+  settings?: PluginSettingsDeclaration;
+  needs?: Extension["definition"]["needs"];
+};
 
 /* Why: One workspace with an admin, and extensions that run without a package build. */
 export async function extensionSite(cleanups: (() => unknown)[]) {
@@ -36,12 +39,12 @@ export async function extensionSite(cleanups: (() => unknown)[]) {
       }),
   );
   const running: InstalledExtension[] = [];
-  const build = (name: string, { settings, ...parts }: Parts, version = "1.0.0") => {
+  const build = (name: string, { settings, needs = [], ...parts }: Parts, version = "1.0.0") => {
     const changes = Object.values(parts.agent?.tools ?? {}).some((tool) => tool.changes);
     const definition: Extension["definition"] = {
       ...{ kind: "extension", name, apiVersion: PLUGIN_API_VERSION },
       implementationVersion: version,
-      needs: changes ? ["tools.write"] : [],
+      needs: changes ? [...needs, "tools.write"] : needs,
       ...(settings ? { settings } : {}),
     };
     const extension: Extension = { definition, ...parts };

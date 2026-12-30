@@ -10,7 +10,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
 import { ProviderPicker, usualChoice, type AgentProviderChoice } from "./agent-provider";
 import { pluginKindLabel } from "./plugin-groups";
-import { removedNote } from "./plugin-log";
+import { DeleteDataChoice, removedNote } from "./plugin-log";
 import { PluginList, type PluginSettingsListing } from "./plugin-list";
 import { pluginPackagesRequest, pluginSettingsRequest, takePluginsNote } from "./plugin-requests";
 import { renderMarkup } from "./theme";
@@ -95,8 +95,6 @@ function abilities({ check, events, tools, skills, data, page }: Parts): string[
     page !== null && `It adds the page “${page}”.`,
   ].filter((line) => line !== false);
 }
-
-const rowCount = (rows: number) => `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}`;
 
 /* Why: The manifests say which rows change their shape, so an admin knows it before the plugin's code runs. */
 function converts(current: Installed | undefined, next: Preview): string | null {
@@ -607,17 +605,12 @@ function PluginPackages({
                       )}
                       {removing === plugin.package && (
                         <>
-                          {!!plugin.rows && (
-                            <label>
-                              <input
-                                type="checkbox"
-                                checked={deleteData}
-                                disabled={!!busy}
-                                onChange={(event) => setDeleteData(event.target.checked)}
-                              />{" "}
-                              Also delete its data ({rowCount(plugin.rows)})
-                            </label>
-                          )}
+                          <DeleteDataChoice
+                            rows={plugin.rows}
+                            checked={deleteData}
+                            disabled={!!busy}
+                            choose={setDeleteData}
+                          />
                           <Button
                             size="sm"
                             type="button"

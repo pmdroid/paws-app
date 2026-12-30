@@ -1,7 +1,7 @@
 import { bugClass, reviewRecordsAt } from "../closeout";
 import type { OwnEvent } from "../extensions";
 import type { ReviewNote } from "../plugins";
-import { findingPlace, repositoryIdOf, reviewFindingKey } from "../core";
+import { findingPlace, repositoryIdOf, reviewFindingKey, storable } from "../core";
 import {
   acceptedCloseoutReviewsSteps,
   getWorkItemRepositorySteps,
@@ -108,8 +108,8 @@ export async function acceptedReviewEvent(
       key: Bun.SHA256.hash(reviewFindingKey({ repository, location, text: explanation }), "hex"),
       review: reviewId,
       severity,
-      location: location.slice(0, 500),
-      explanation: explanation.slice(0, 1000),
+      location: storable(location, 500),
+      explanation: storable(explanation, 1000),
       reason: why,
     };
     bytes += Buffer.byteLength(JSON.stringify(note)) + 1;

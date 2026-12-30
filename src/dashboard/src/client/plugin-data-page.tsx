@@ -21,18 +21,26 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 
 /* Why: The last answer stays on screen while the next one loads, so the page doesn't jump. */
 function useRead<T>(path: string | null) {
-  const [state, setState] = useState<{ path: string; answer: Answer<T> } | null>(null);
+  type Read = { path: string; answer: Answer<T>; stale?: string };
+  const [state, setState] = useState<Read | null>(null);
   const [attempt, again] = useState(0);
   useEffect(() => {
     if (path === null) return;
     const abort = new AbortController();
     void pluginPageRequest<T>(path, { signal: abort.signal }).then((answer) => {
-      if (!abort.signal.aborted) setState({ path, answer });
+      if (abort.signal.aborted) return;
+      /* Why: What a person has open or typed must not vanish because one reload got no answer. */
+      setState((before) =>
+        before?.path === path && "value" in before.answer && "error" in answer && !answer.problem
+          ? { ...before, stale: answer.error }
+          : { path, answer },
+      );
     });
     return () => abort.abort();
   }, [path, attempt]);
   return {
     answer: state?.answer,
+    stale: state?.stale,
     loading: state?.path !== path,
     reload: () => again((count) => count + 1),
   };
@@ -287,7 +295,7 @@ function OpenRow({
   latest: Latest;
   changed(row: number, now: PluginPageRow | null): void;
 }) {
-  const { answer, reload } = useRead<PluginRowResponse>(
+  const { answer, stale, reload } = useRead<PluginRowResponse>(
     `/${encodeURIComponent(plugin)}/rows/${encodeURIComponent(id)}`,
   );
   const pressed = (press: PluginPressResponse | null) => {
@@ -295,7 +303,13 @@ function OpenRow({
     reload();
   };
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => {
+    heading.current?.focus();
+    return () => {
+      if (document.activeElement === document.body)
+        document.querySelector<HTMLElement>(`[data-row="${Number(id)}"]`)?.focus();
+    };
+  }, [id]);
   return (
     <aside className="wp-rail pp-details" aria-labelledby="pp-details-title">
       <header>
@@ -310,6 +324,14 @@ function OpenRow({
         <p role="status">Loading this row…</p>
       ) : "value" in answer ? (
         <>
+          {stale && (
+            <p role="alert">
+              {stale} These details can be old.{" "}
+              <Button type="button" variant="outline" size="sm" onClick={reload}>
+                Load again
+              </Button>
+            </p>
+          )}
           <RowButtons
             {...{ plugin, changed: pressed }}
             buttons={answer.value.page.buttons}
@@ -336,7 +358,9 @@ function useRows(plugin: string, query: string) {
   const first = useRead<PluginPageResponse>(path);
   type More = { of: PluginPageResponse; rows: PluginPageRow[]; next: string | null };
   const [more, setMore] = useState<More | null>(null);
-  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const [state, setState] = useState<{ busy: boolean; of?: unknown; error?: string }>({
+    busy: false,
+  });
   const start = first.answer && "value" in first.answer ? first.answer.value : null;
   const added = more?.of === start ? more : null;
   const next = added ? added.next : (start?.next ?? null);
@@ -347,7 +371,7 @@ function useRows(plugin: string, query: string) {
       `/${encodeURIComponent(plugin)}${withParams(query, { after: next })}`,
       { signal: AbortSignal.timeout(30_000) },
     );
-    setState({ busy: false, ...("value" in answer ? {} : { error: answer.error }) });
+    setState({ busy: false, ...("value" in answer ? {} : { of: start, error: answer.error }) });
     if (!("value" in answer)) return;
     /* Why: A row that changed in between can stand on both pages. */
     const seen = new Set([...start.rows, ...(added?.rows ?? [])].map(({ id }) => id));
@@ -364,7 +388,12 @@ function useRows(plugin: string, query: string) {
     rows: [...(start?.rows ?? []), ...(added?.rows ?? [])].flatMap(
       (row) => newest(latest, row) ?? [],
     ),
-    more: { ...state, next, show: () => void showMore() },
+    more: {
+      busy: state.busy,
+      error: state.of === start ? state.error : undefined,
+      next,
+      show: () => void showMore(),
+    },
   };
 }
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { storable } from "../core";
 import {
   DEFAULT_OUTBOX_MAX_ATTEMPTS,
   enqueueOutboxOnceSteps,
@@ -30,7 +31,8 @@ import { extensionSettingsSteps, type OwnExtensions } from "./own";
 
 const ATTEMPT_MS = 60_000;
 const LEASE_MS = ATTEMPT_MS + 15_000;
-const WAIT_MS = 60_000;
+/* Why: An event that waited long can wait a little longer, so a plugin that stays off costs little. */
+const waitFor = (age: number) => Math.min(Math.max(Math.ceil(age / 10), 60_000), 15 * 60_000);
 const BUSY_MS = 15_000;
 const LONGEST_WAIT_MS = 7 * 24 * 60 * 60_000;
 const PAUSES_MS = [30_000, 120_000, 600_000, 3_600_000];
@@ -148,7 +150,7 @@ export function createOwnEvents(store: Db, own: OwnExtensions) {
   ) =>
     saveExtensionFailureSteps(q, sent, {
       ...{ event: row.op, at: Date.now(), attempt, again },
-      reason: reason.slice(0, 500),
+      reason: storable(reason, 500),
     });
   const ended = (reason: string) => new OutboxFinalDisposition("dropped", reason);
 
@@ -164,8 +166,8 @@ export function createOwnEvents(store: Db, own: OwnExtensions) {
       .find((entry) => entry.package === sent.package && entry.build === before.build);
     const ready = installed && (await own.ready(workspaceId, installed));
     if (!installed || typeof ready !== "object") {
-      if (Date.now() - row.createdAt < LONGEST_WAIT_MS)
-        throw new OutboxWait("The plugin isn't ready yet.", WAIT_MS);
+      const age = Date.now() - row.createdAt;
+      if (age < LONGEST_WAIT_MS) throw new OutboxWait("The plugin isn't ready yet.", waitFor(age));
       const reason = "The plugin didn't run or had no settings for a week.";
       await store.transaction((q) => fail(q, sent, row, 0, reason, false));
       throw ended(reason);

@@ -157,6 +157,12 @@ test("a review's event names what was left out and stays one event when Paws acc
     expect(long.data.findings).toHaveLength(200);
     expect(long.data.findings[0]).toMatchObject({ severity: "P1", reason: "pre-existing" });
 
+    const odd = { ...MINOR, location: `a\0${"b".repeat(498)}\u{1f600}`, explanation: "\0Slow." };
+    const [clear] = (await eventOf("odd", [odd])).data.findings;
+    expect(clear).toMatchObject({
+      ...{ location: `a${"b".repeat(498)}\ufffd`, explanation: "Slow." },
+    });
+
     const big = await eventOf("big", many(200, "é".repeat(2000)));
     expect(big.data.truncated).toBe(true);
     expect(big.data.findings.length).toBeGreaterThan(100);

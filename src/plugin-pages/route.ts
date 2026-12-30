@@ -1,5 +1,6 @@
 import { PLUGIN_PAGES_PATH, type PluginPageProblem } from "../dashboard";
 import { ContractBodyError, readBody, send, type RouteContract } from "../http-contract";
+import { JsonBodyError } from "../webhook-body";
 import { isWorkspaceAdmin } from "../workspace";
 import { pageContracts as routes } from "./http-contracts";
 import { pressButton, readRow, type PageAccess } from "./press";
@@ -34,7 +35,7 @@ export function createPluginPageRoute(options: PageOptions) {
       try {
         return send(contract, 200, await body());
       } catch (error) {
-        if (error instanceof ContractBodyError)
+        if (error instanceof ContractBodyError || error instanceof JsonBodyError)
           return send(contract, 400, { error: "Paws can't read this press.", problem: "invalid" });
         if (!(error instanceof PageProblem)) throw error;
         const { problem, message } = error;

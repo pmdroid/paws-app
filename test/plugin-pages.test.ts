@@ -11,6 +11,7 @@ import {
   setWorkspacePluginSwitchSteps,
   syncWorkspaceMember,
 } from "../src/db";
+import { setJournalSink } from "../src/journal";
 import type { PluginPageResponse, PluginRowResponse } from "../src/dashboard/src/plugin-pages";
 import { button, pluginSettings } from "../src/plugins/api";
 import { bindingName } from "../src/settings";
@@ -309,6 +310,18 @@ test("a wrong form, a missing right and a button that doesn't fit never reach th
   expect((await row(page)).revision).toBe(1);
 });
 
+test("a press that isn't JSON is refused as one", async () => {
+  const { page } = await pressable();
+  const response = await page.send(
+    "member",
+    new Request("https://paws.example.test/api/plugin-pages/incidents/press", {
+      ...{ method: "POST", headers: { "content-type": "application/json" }, body: "{" },
+    }),
+  );
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ problem: "invalid" });
+});
+
 test("a person who lost access while the page was open can't act", async () => {
   const { page, id } = await pressable();
   const act = () => page.press("member", { row: id, button: "close" });
@@ -373,6 +386,10 @@ test("a plugin that throws, is too slow or gives a secret away gets a short mess
           throw new Error(`Bad key ${KEY}`);
         },
       }),
+      cut: button(needs, incidents, {
+        label: "Cut",
+        run: async () => ({ kind: "done", message: `\0${"x".repeat(399)}\u{1f600}` }),
+      }),
       odd: button(needs, incidents, { label: "Odd", run: async () => ({ html: "<b>" }) as never }),
       tells: button(needs, incidents, {
         label: "Tells",
@@ -415,7 +432,12 @@ test("a plugin that throws, is too slow or gives a secret away gets a short mess
     expect(body.result.message.length).toBeLessThanOrEqual(400);
     return body.result.kind;
   };
+  const logged: string[] = [];
+  cleanups.push(setJournalSink((line) => logged.push(line)));
   expect(await result("throws")).toBe("failed");
+  expect(logged.join("\n")).toContain("plugin=incidents button=throws result=failed");
+  expect(logged.join("\n")).not.toContain("Bad key");
+  expect(await result("cut")).toBe("done");
   expect(await result("odd")).toBe("failed");
   expect(await result("tells")).toBe("refused");
   expect(await result("slow")).toBe("uncertain");

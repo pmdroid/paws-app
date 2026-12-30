@@ -78,7 +78,9 @@ export async function handlePluginPackages(
     const plugins = await packages.list();
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
-    const rows = await packages.rowCounts();
+    const canInstall = await packages.mayInstall(actor);
+    // Security: The numbers are of all workspaces, so only who may delete the rows sees them.
+    const rows = canInstall ? await packages.rowCounts() : new Map<string, number>();
     const withProviders = (list: typeof moved.available) =>
       Promise.all(
         list.map(async ({ vms: _vms, ...plugin }) => ({
@@ -89,7 +91,7 @@ export async function handlePluginPackages(
     return send(op, 200, {
       moved: await withProviders(moved.inUse),
       available: await withProviders(moved.available),
-      canInstall: await packages.mayInstall(actor),
+      canInstall,
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({

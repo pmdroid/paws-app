@@ -34,7 +34,10 @@ const unique = <T>(of: (entry: T) => string) =>
 export const isSkillPath = (path: string) =>
   path.length <= 200 &&
   /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(path) &&
-  !path.split("/").some((part) => part === "." || part === ".." || part === ".git");
+  !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git");
+
+const isInside = (file: { path: string }, folder: { path: string }) =>
+  file.path.toLowerCase().startsWith(`${folder.path.toLowerCase()}/`);
 
 /* Invariant: What an extension holds, so an admin approves it and Paws shows it without running the package. */
 export const ExtensionManifest = {
@@ -73,7 +76,11 @@ export const ExtensionManifest = {
                 (files) => files.some(({ path }) => path === "SKILL.md"),
                 "It has no SKILL.md.",
               )
-              .refine(...unique<{ path: string }>(({ path }) => path.toLowerCase())),
+              .refine(...unique<{ path: string }>(({ path }) => path.toLowerCase()))
+              .refine(
+                (files) => !files.some((file) => files.some((other) => isInside(other, file))),
+                "One name is both a file and a folder.",
+              ),
           }),
         )
         .max(MAX_SKILLS)

@@ -15,7 +15,7 @@ import { Button } from "./ui/button";
 
 const WAIT_MS = 45_000;
 const ONE_LINE = 300;
-const NO_ANSWER = "Paws couldn't be reached. You can try again. Paws does this only once.";
+const TRY_AGAIN = "You can try again. Paws does this only once.";
 
 /* Why: Changing a value starts with the value that the row has. */
 const startValues = ({ fields }: PluginPageButton, row: PluginPageRow): Values =>
@@ -101,7 +101,7 @@ export function RowButtons({
     sending.current = false;
     setBusy(false);
     if (!("value" in answer)) {
-      if (!answer.problem) return setNote({ text: NO_ANSWER, bad: true });
+      if (!answer.problem) return setNote({ text: `${answer.error} ${TRY_AGAIN}`, bad: true });
       press.current = null;
       setNote({ text: answer.error, bad: true });
       return changed(null);

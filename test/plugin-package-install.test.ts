@@ -376,7 +376,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       checkedAt: NOW,
     }),
   );
-  const list = async () => (await call("GET")).json();
+  const list = async () => (await (await call("GET")).json()) as { plugins: object[] };
   expect((await call("GET", undefined, { userId: member })).status).toBe(403);
   expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
@@ -397,6 +397,8 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
   });
   expect(await packages.list()).toEqual([]);
   expect((await call("POST", wanted)).status).toBe(200);
+  await fillRows(db, 2, { workspaceId: actor.workspaceId, package: NAME, plugin: "acme-tracker" });
+  expect((await list()).plugins).toMatchObject([{ rows: 2 }]);
   expect(await (await call("GET")).json()).toMatchObject({
     plugins: [
       { package: NAME, version: "1.0.0", id: "acme-tracker", state: "waiting_for_restart" },
@@ -407,6 +409,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
     q.orm.insert(q.t.workspace).values({ id: workspaceId(), name: "Second", createdAt: NOW }),
   );
   expect(await list()).toMatchObject({ canInstall: false });
+  expect((await list()).plugins[0]).not.toHaveProperty("rows");
   const refused = await call("DELETE", { package: NAME });
   expect(refused.status).toBe(403);
   expect(await refused.text()).toContain("more than one workspace");

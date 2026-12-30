@@ -51,7 +51,7 @@ export async function dataFor(
   data: readonly Collection[],
   about: { package?: string; id?: string; at?: number } = {},
 ) {
-  const { package: name = "@acme/paws-findings", id = "findings", at = 1 } = about;
+  const { package: name = "@acme/paws-findings", id = "notes", at = 1 } = about;
   const build = `${name}-${at}`;
   await storePlugin(
     db,
@@ -105,7 +105,7 @@ export async function fillRows(
     await seed(db, (q) =>
       q.orm.insert(q.t.pluginRow).values(
         Array.from({ length: Math.min(1_000, many - from) }, (_, row) => ({
-          ...{ workspaceId: "w", package: "@acme/paws-findings", plugin: "findings" },
+          ...{ workspaceId: "w", package: "@acme/paws-findings", plugin: "notes" },
           ...{ collection: "findings", scope: "acme/app", rowKey: `n-${from + row}`, version: 1 },
           ...{ value: { title: "N", status: "open" }, addedHash: "x" },
           ...{ createdAt: 1, updatedAt: 1 },
