@@ -12,6 +12,7 @@ import type {
   PolicyProfiles,
   ResolvedPolicyPresent,
   ResolvedRequirement,
+  ResolvedSetup,
   VerifyConfig,
 } from "./types";
 
@@ -27,6 +28,14 @@ export type PolicyCheck = {
   optional?: true;
   skippedBy: string[];
   addedBy: string[];
+  timeoutSeconds?: number;
+  executable?: string;
+  command?: string;
+  fast?: boolean;
+  scope?: string;
+  failOn?: string;
+  independence?: { differentSession: boolean; differentModel: boolean };
+  attempts?: number;
 };
 
 /* Why: `error` is what blocks this work before any check runs, and `note` says why a profile skipped nothing. */
@@ -40,6 +49,9 @@ export type PolicyChecks = {
   digest: string | null;
   error?: string;
   checks: PolicyCheck[];
+  preparation?: PolicyCheck[];
+  retry?: { attempts: number; fixRounds: number; scope: string };
+  profiles?: string[];
   preview?: ChecksPreview;
 };
 
@@ -57,6 +69,13 @@ export async function viewChecks(
   if (policy.source === "none") return { digest: null, checks: [] };
   return {
     digest: policy.digest,
+    profiles: Object.keys(policy.profiles ?? {}),
+    preparation: policy.setup.map((item) => checkOf(policy, item, fileOf(policy, item.id))),
+    retry: {
+      attempts: policy.retry?.maxFailedAttemptsPerItem ?? 3,
+      fixRounds: policy.retry?.fix_rounds_per_item ?? 3,
+      scope: policy.retry?.scope ?? "task",
+    },
     checks: [
       ...policy.items.map((item) => checkOf(policy, item, fileOf(policy, item.id))),
       ...(policy.rules ?? []).map((rule) =>
@@ -83,7 +102,7 @@ function naming(profiles: PolicyProfiles | undefined, list: "skip" | "add", id: 
 
 function checkOf(
   policy: ResolvedPolicyPresent,
-  item: ResolvedRequirement | RuleRequirement,
+  item: ResolvedRequirement | RuleRequirement | ResolvedSetup,
   file: string,
 ): PolicyCheck {
   const check: PolicyCheck = {
@@ -93,6 +112,32 @@ function checkOf(
     skippedBy: naming(policy.profiles, "skip", item.id),
     addedBy: naming(policy.profiles, "add", item.id),
   };
+  check.attempts = item.kind === "setup" ? 2 : (policy.retry?.maxFailedAttemptsPerItem ?? 3);
+  if ("timeoutSeconds" in item) check.timeoutSeconds = item.timeoutSeconds;
+  if ("scope" in item && item.scope) check.scope = item.scope;
+  if ("failOn" in item) check.failOn = item.failOn;
+  if ("independence" in item) check.independence = item.independence;
+  // Security: Arguments can contain inline credentials or arbitrary scripts. Only identify known tools.
+  if (
+    "exec" in item &&
+    item.exec[0] &&
+    /^(?:bun|npm|pnpm|yarn|npx|go|cargo|make|just|deno|pytest|python3?|node|ruby|bash|sh|docker|uv|gradle|mvn|dotnet)$/.test(
+      item.exec[0],
+    )
+  ) {
+    check.executable = item.exec[0];
+    // Security: Expose only a fixed vocabulary of non-sensitive subcommands and flags.
+    check.command = item.exec.every(
+      (arg, index) =>
+        !index ||
+        /^(?:run|test|install|lint|format|check|typecheck|build|verify|links|knip|fmt:check|build:dashboard|verify:proof|origin\/main|--(?:frozen-lockfile|no-orphans|changed|(?:parallel|timeout)=\d{1,6}))$/.test(
+          arg,
+        ),
+    )
+      ? item.exec.join(" ")
+      : item.exec[0] + " …";
+  }
+  if (item.kind === "command" && "fast" in item && item.fast) check.fast = true;
   if ("stageId" in item) check.stage = { id: item.stageId, config: item.config };
   if (item.paths !== undefined) check.paths = item.paths;
   if (item.except !== undefined) check.except = item.except;
@@ -122,11 +167,9 @@ function previewOf(
   });
   return {
     ...(chosen.note === undefined ? {} : { note: chosen.note }),
-    checks: judged.items
-      .filter((item) => item.kind !== "setup")
-      .map(({ id, state, message }) =>
-        state === "skipped" ? { id, runs: false, reason: message } : { id, runs: true },
-      ),
+    checks: judged.items.map(({ id, state, message }) =>
+      state === "skipped" ? { id, runs: false, reason: message } : { id, runs: true },
+    ),
   };
 }
 

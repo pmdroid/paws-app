@@ -2035,7 +2035,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           requireRulecheckAdapter && !installedRulecheck(verifyStages)
             ? RULECHECK_INSTALL
             : undefined,
-        mirror: (name) => mirrorPath(paths.home, ...(name.split("/", 2) as [string, string])),
+        mirror: (name) => {
+          const [owner, repo = ""] = name.split("/", 2);
+          return mirrorPath(paths.home, owner ?? "", repo);
+        },
         readConfig: readRepositoryConfig,
         plugin: async (check) => {
           const start = [...installedPlugins.starts.values()]
