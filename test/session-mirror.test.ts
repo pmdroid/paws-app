@@ -410,9 +410,26 @@ describe("question delivery", () => {
     provider.sessionMirror.failures.push(new Error("Still offline"));
     await mirror.deliver();
     expect(calls()).toHaveLength(11);
-    expect((await alerts())[0]?.detail).toContain("Still offline");
+    const last = (await alerts())[0]!;
+    expect(last.detail).toContain("Still offline");
+    expect(last.count).toBe(1);
     clock += 600_000;
-    await mirror.deliver();
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const send = provider.sessionMirror.deliver;
+    provider.sessionMirror.deliver = async (event, options) => {
+      started.resolve();
+      await finish.promise;
+      await send(event, options);
+    };
+    const retry = mirror.deliver();
+    await started.promise;
+    try {
+      expect(await alerts()).toMatchObject([{ count: 1, detail: last.detail }]);
+    } finally {
+      finish.resolve();
+      await retry;
+    }
     clock += 600_000;
     await mirror.deliver();
     expect(new Set(calls().map((event) => event.eventId)).size).toBe(1);

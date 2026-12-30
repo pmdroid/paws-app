@@ -10,7 +10,6 @@ import {
   ensureLinearSession,
   getWorkItem,
   insertQueuedItem,
-  listOutbox,
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerRepositories,
@@ -164,10 +163,6 @@ function questions(db: Db) {
   );
 }
 
-async function elicitations(db: Db): Promise<number> {
-  return (await listOutbox(db)).filter((row) => row.op === "elicitation").length;
-}
-
 async function start(jobs: JobLoop) {
   while ((await jobs.tick([JOB_KIND.start, JOB_KIND.resume])) !== null);
 }
@@ -211,15 +206,12 @@ test("the only runner's host list lacks the repository: one question names the r
       "runner-1 allows only acme/monorepo in its host config (`/etc/paws-runner/config.json`, `allowedRepositories`). Add acme/cli there, or remove `allowedRepositories` so the [runner's page]",
     );
     expect(question!.body).toContain(`${RUNNERS_URL}/runner-1`);
-    const asked = await elicitations(db);
-    expect(asked).toBe(1);
-
     clock.advance(60_000);
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }));
     await paws.reconcileExecution();
     await start(jobs);
     expect(await questions(db)).toHaveLength(1);
-    expect(await elicitations(db)).toBe(asked);
+    expect((await questions(db))[0]?.id).toBe(question!.id);
     expect(await startJobs(db)).toBe(0);
   });
 });

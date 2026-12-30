@@ -32,9 +32,7 @@ import {
 } from "../core";
 import { afterCommit, type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
-import { emitJobReady } from "./jobs";
 import { journal } from "./journal";
-import { openQuestionFilter, sentOpenElicitation } from "./question-handoffs";
 import type * as pgSchema from "./schema-pg";
 
 const OUTBOX_TARGETS = ["linear", "github", "webhook", "issue_source", "alert"] as const;
@@ -49,7 +47,6 @@ export const LINEAR_INTAKE_RETRY_MS = [
 export const DEFAULT_OUTBOX_MAX_ATTEMPTS = 5;
 
 const LINEAR_OUTBOX_NOT_BEFORE = "linear_outbox_not_before";
-const WAITING_FOR_ANSWER = "Waiting for a Linear question to close.";
 export const LINEAR_PROGRESS_INTERVAL_MS = 30_000;
 
 export class OutboxFinalDisposition extends Error {
@@ -58,12 +55,6 @@ export class OutboxFinalDisposition extends Error {
     message: string,
   ) {
     super(message);
-  }
-}
-
-export class OutboxQuestionHold extends Error {
-  constructor(readonly drop: boolean) {
-    super(WAITING_FOR_ANSWER);
   }
 }
 
@@ -252,7 +243,7 @@ export function* listDashboardOutboxSteps(q: Q, scope: DashboardOutboxScope) {
   const first = sql`split_part(${outbox.idempotencyKey}, ':', 1)`;
   const second = sql`split_part(${outbox.idempotencyKey}, ':', 2)`;
   const owner = sql`(CASE WHEN ${first} IN ('cap', 'fail') THEN ${second} ELSE ${first} END)`;
-  const activity = inArray(outbox.op, ["activity", "elicitation"]);
+  const activity = eq(outbox.op, "activity");
   const items = [...new Set(scope.itemIds)];
   const matches = or(
     owners.length === 0 ? undefined : and(activity, inArray(owner, owners)),
@@ -288,7 +279,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
   const intervalMs = options.progressIntervalMs ?? 0;
   const blockedKeys = options.blockedKeys ?? [];
   const progress = (row: string) => sql.raw(PROGRESS_SQL(row));
-  const waitingForAnswer = exists(sentOpenElicitation(q, sql`o.ordering_key`));
   const throttled =
     intervalMs > 0
       ? sql`AND NOT (${progress("o")} AND EXISTS (
@@ -299,7 +289,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
            SELECT 1 FROM outbox n WHERE n.target=o.target AND n.ordering_key=o.ordering_key
              AND n.delivery_generation=o.delivery_generation AND n.id>o.id
              AND n.status='pending' AND n.priority<=5 AND NOT ${progress("n")}
-         ) AND NOT ${waitingForAnswer})`
+         ))`
       : sql``;
   const blocked =
     blockedKeys.length > 0
@@ -311,9 +301,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
   const heads = sql`WITH ranked AS (
        SELECT o.id, ROW_NUMBER() OVER (
          PARTITION BY o.target, COALESCE('key:' || o.ordering_key, 'row:' || o.id)
-         ORDER BY CASE WHEN o.target='linear' AND (
-           o.delivery_kind IN ('terminal','status') OR o.op='elicitation'
-         ) THEN 5 ELSE o.priority END, o.id
+         ORDER BY CASE WHEN o.target='linear' AND o.delivery_kind IN ('terminal','status') THEN 5 ELSE o.priority END, o.id
        ) AS position
        FROM outbox o
        LEFT JOIN outbox_session_fence f ON f.target = o.target AND f.ordering_key = o.ordering_key
@@ -325,7 +313,6 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
          )})
          AND o.delivery_generation = COALESCE(f.generation, 0)
          AND (COALESCE(f.stopped, 0) = 0 OR o.delivery_kind = 'stop')
-         AND NOT CASE WHEN o.error = ${WAITING_FOR_ANSWER} THEN ${waitingForAnswer} ELSE false END
          AND (o.status != 'dead' OR o.delivery_kind != 'ordered' OR NOT EXISTS (
            SELECT 1 FROM outbox terminal WHERE terminal.target = o.target
              AND terminal.ordering_key = o.ordering_key
@@ -592,8 +579,7 @@ export async function retryOutbox(
   error: unknown,
   options: RetryOptions = {},
 ): Promise<void> {
-  const { reasked } = await store.transaction((q) => retryOutboxSteps(q, row, error, options));
-  if (reasked) emitJobReady(store);
+  await store.transaction((q) => retryOutboxSteps(q, row, error, options));
 }
 
 export function* retryOutboxSteps(
@@ -601,49 +587,9 @@ export function* retryOutboxSteps(
   row: OutboxRow,
   error: unknown,
   options: RetryOptions = {},
-): Steps<{ reasked: boolean }> {
+): Steps<void> {
   const { outbox, setting } = q.t;
   const now = options.now ?? Date.now();
-  if (error instanceof OutboxQuestionHold) {
-    const held = yield* q.one(
-      q.orm
-        .update(outbox)
-        .set({
-          status: error.drop ? "dropped" : "pending",
-          attempts: row.attempts - 1,
-          notBefore: now,
-          lockedBy: null,
-          lockedUntil: null,
-          error: error.message,
-          payload: sql`${outbox.payload} - 'session'`,
-        })
-        .where(
-          and(
-            eq(outbox.id, row.id),
-            eq(outbox.status, "pending"),
-            heldBy(q, row.lockedBy),
-            eq(outbox.attempts, row.attempts),
-          ),
-        )
-        .returning({ id: outbox.id }),
-    );
-    if (held) {
-      yield* q.exec(
-        q.orm
-          .update(outbox)
-          .set({ status: "pending", error: null })
-          .where(
-            and(
-              eq(outbox.orderingKey, row.orderingKey ?? ""),
-              eq(outbox.status, "dropped"),
-              eq(outbox.error, `Sending with outbox ${row.id}.`),
-            ),
-          ),
-      );
-      outboxReadyAt(q, now);
-    }
-    return { reasked: false };
-  }
   if (error instanceof OutboxFinalDisposition) {
     yield* q.exec(
       q.orm
@@ -663,7 +609,7 @@ export function* retryOutboxSteps(
           ),
         ),
     );
-    return { reasked: false };
+    return;
   }
   const retryAfter =
     error instanceof OutboxWait || isIssueSourceRateLimit(error) ? error.retryAfterMs : undefined;
@@ -726,9 +672,8 @@ export function* retryOutboxSteps(
       )
       .returning({ status: outbox.status }),
   );
+  if (updated?.status === "dead") yield* settleDeadOutboxSteps(q, row, message);
   if (updated?.status === "pending") outboxReadyAt(q, now + delay);
-  const reasked =
-    updated?.status === "dead" ? yield* settleDeadOutboxSteps(q, row, message, now) : false;
   yield* q.exec(
     q.orm
       .update(outbox)
@@ -746,7 +691,6 @@ export function* retryOutboxSteps(
         ),
       ),
   );
-  return { reasked };
 }
 
 type DispatchOptions = OutboxClaimOptions & {
@@ -969,9 +913,6 @@ function followingThoughts(head: OutboxRow, others: readonly OutboxRow[]): Outbo
   return merged;
 }
 
-const ELICITATION_REDELIVERY_SUFFIX = ":redelivery";
-export const ELICITATION_REASK_SUFFIX = ":reask";
-
 export const OUTBOX_ITEM_SQL = (row: string) => `COALESCE(
   (SELECT i.id FROM work_item i WHERE i.id = ${jsonText(`${row}.payload`, "itemId")}),
   (SELECT r.item_id FROM run r WHERE r.id = ${row}.activity_run_id),
@@ -995,61 +936,11 @@ export function oneLine(text: string, max = 200): string {
   return text.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string, now: number): Steps<boolean> {
-  const { outbox, question, workItem } = q.t;
+function* settleDeadOutboxSteps(q: Q, row: OutboxRow, error: string): Steps<void> {
   const itemId = yield* outboxItemIdSteps(q, row.id);
   journal(
     `outbox ${row.id} ${row.target}.${row.op} dead item=${itemId ?? "-"} attempts=${row.attempts}/${row.maxAttempts} error=${oneLine(error)}`,
   );
-  if (row.op !== "elicitation" || itemId === null) return false;
-  const item = yield* q.one(
-    q.orm.select({ state: workItem.state }).from(workItem).where(eq(workItem.id, itemId)),
-  );
-  if (item?.state !== "awaiting_input") return false;
-  const stored = yield* getOutboxSteps(q, row.id);
-  const questionId = (stored?.payload as { questionId?: unknown } | undefined)?.questionId;
-  let open = false;
-  if (typeof questionId === "string") {
-    const asked = yield* q.one(
-      q.orm
-        .select({ status: question.status, cancelledAt: question.cancelledAt })
-        .from(question)
-        .where(eq(question.id, questionId)),
-    );
-    open = asked?.status === "open" && asked.cancelledAt === null;
-    if (!open) return false;
-  }
-  const lastChance =
-    row.idempotencyKey.endsWith(ELICITATION_REDELIVERY_SUFFIX) ||
-    row.idempotencyKey.endsWith(ELICITATION_REASK_SUFFIX);
-  if (lastChance) {
-    journal(`outbox ${row.id} elicitation dead again item=${itemId}; retry it from the issue page`);
-    return false;
-  }
-  const id = yield* insertOutboxSteps(
-    q,
-    {
-      target: row.target,
-      op: row.op,
-      ...(row.orderingKey === null ? {} : { orderingKey: row.orderingKey }),
-      idempotencyKey: `${row.idempotencyKey}${ELICITATION_REDELIVERY_SUFFIX}`,
-      payload: stored?.payload ?? row.payload,
-      priority: row.priority,
-      ...(row.delivery === undefined ? {} : { delivery: row.delivery }),
-      ...(row.generation === undefined ? {} : { generation: row.generation }),
-      now,
-    },
-    true,
-  );
-  if (id === null || (yield* getOutboxSteps(q, id))?.status !== "pending") return false;
-  yield* q.exec(
-    q.orm
-      .update(outbox)
-      .set({ status: "dropped", error: `Dead: ${oneLine(error)} Re-enqueued as outbox ${id}.` })
-      .where(and(eq(outbox.id, row.id), eq(outbox.status, "dead"))),
-  );
-  journal(`outbox ${row.id} elicitation re-enqueued as outbox ${id} item=${itemId}`);
-  return false;
 }
 
 function outboxItemId(row: NewOutbox): string | null {
@@ -1062,9 +953,7 @@ export const QUESTIONS_NOT_MIRRORED = "Questions are not mirrored to the Linear 
 /* Why: A question, its reminder and the note that it was answered in Paws all belong to the question mirror. With the mirror switched off they are stored as dropped, so the question is asked and answered on the Paws session page only. */
 function* unmirroredQuestionSteps(q: Q, row: NewOutbox): Steps<boolean> {
   if (row.target !== "linear") return false;
-  const question =
-    row.op === "elicitation" ||
-    (row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:"));
+  const question = row.op === "activity" && row.idempotencyKey.startsWith("paws-answer:");
   const itemId = outboxItemId(row);
   return (
     question && itemId !== null && !(yield* itemTrackerSessionSteps(q, itemId)).mirrorQuestions
@@ -1120,8 +1009,7 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     row.orderingKey &&
     (delivery === "progress" ||
       (delivery === "critical" &&
-        (row.op === "elicitation" ||
-          ["thought", "action"].includes((row.payload as { kind?: string })?.kind ?? "")))) &&
+        ["thought", "action"].includes((row.payload as { kind?: string })?.kind ?? ""))) &&
     (yield* q.one(
       q.orm
         .select({ id: outbox.id })
@@ -1245,18 +1133,12 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     !inserted ||
     blocked ||
     !row.orderingKey ||
-    !(
-      ["critical", "terminal", "stop"].includes(delivery) ||
-      (delivery === "ordered" && row.op === "elicitation")
-    )
+    !["critical", "terminal", "stop"].includes(delivery)
   )
     return inserted?.id ?? null;
   const supersedesCritical =
     delivery === "terminal"
-      ? sql`OR (op='elicitation' AND delivery_kind IN ('critical', 'ordered')
-            AND COALESCE((SELECT state FROM work_item
-              WHERE id = ${sql.raw(OUTBOX_ITEM_SQL("outbox"))}), '') <> 'awaiting_input')
-          OR (delivery_kind = 'critical' AND ${kind} IN ('thought','action'))`
+      ? sql`OR (delivery_kind = 'critical' AND ${kind} IN ('thought','action'))`
       : sql``;
   yield* q.exec(
     q.orm
@@ -1264,7 +1146,7 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
       .set({ status: "dropped", error: "Superseded by a critical session update." })
       .where(
         sql`target = ${row.target} AND ordering_key = ${row.orderingKey} AND id < ${inserted.id}
-          AND status IN ('pending', 'dead') AND error IS DISTINCT FROM ${WAITING_FOR_ANSWER}
+          AND status IN ('pending', 'dead')
           AND ((delivery_kind = 'progress' AND (op <> 'activity'
             OR ${ephemeral}
             OR COALESCE(${kind},'') NOT IN ('thought','action')))
@@ -1296,8 +1178,8 @@ function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
           eq(outbox.orderingKey, row.orderingKey),
           eq(outbox.deliveryGeneration, generation),
           inArray(outbox.status, ["pending", "sent"]),
-          sql`(${outbox.op} = 'elicitation' OR (${outbox.op} = 'activity'
-            AND ${kind} IN ('thought', 'response', 'error')))`,
+          sql`(${outbox.op} = 'activity'
+            AND ${kind} IN ('thought', 'response', 'error'))`,
         ),
       )
       .orderBy(desc(outbox.id))
@@ -1319,7 +1201,6 @@ function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
 function deliveryKind(row: NewOutbox): OutboxDelivery {
   if (row.target !== "linear") return "ordered";
   const payload = row.payload as { kind?: string; stateType?: string } | undefined;
-  if (row.op === "elicitation") return "critical";
   if (row.op === "status") return payload?.stateType === "completed" ? "status" : "progress";
   if (row.op === "activity") {
     return payload?.kind === "response" || payload?.kind === "error" ? "terminal" : "progress";
@@ -1438,23 +1319,6 @@ export function* outboxKeyExistsSteps(q: Q, idempotencyKey: string) {
   return row !== undefined;
 }
 
-export function* dropQuestionElicitationsSteps(q: Q, questionId: string, error: string) {
-  const { outbox } = q.t;
-  yield* q.exec(
-    q.orm
-      .update(outbox)
-      .set({ status: "dropped", error })
-      .where(
-        and(
-          eq(outbox.target, "linear"),
-          eq(outbox.op, "elicitation"),
-          inArray(outbox.status, ["pending", "dead"]),
-          eq(jsonField(outbox.payload, "questionId"), questionId),
-        ),
-      ),
-  );
-}
-
 const KEPT_SENT_OUTBOX_KEYS = [
   "pull-request-ready:",
   "merged:",
@@ -1465,7 +1329,7 @@ const KEPT_SENT_OUTBOX_KEYS = [
 ];
 
 export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Steps<number> {
-  const { outbox, question } = q.t;
+  const { outbox } = q.t;
   const newer = alias(outbox, "newer");
   const prunable = q.orm
     .select({ id: outbox.id })
@@ -1475,20 +1339,6 @@ export function* pruneSentOutboxSteps(q: Q, cutoff: number, limit: number): Step
         eq(outbox.status, "sent"),
         lt(outbox.sentAt, cutoff),
         notInArray(outbox.deliveryKind, ["terminal", "stop"]),
-        or(
-          ne(outbox.op, "elicitation"),
-          notExists(
-            q.orm
-              .select({ id: question.id })
-              .from(question)
-              .where(
-                and(
-                  eq(question.id, jsonField(outbox.payload, "questionId")),
-                  openQuestionFilter(q, outbox.orderingKey),
-                ),
-              ),
-          ),
-        ),
         ...KEPT_SENT_OUTBOX_KEYS.map((prefix) => notLike(outbox.idempotencyKey, `${prefix}%`)),
         or(
           isNull(outbox.orderingKey),
