@@ -283,6 +283,24 @@ describe("live closeout ui", () => {
     ]);
   });
 
+  test("an interrupted review replaced by a different candidate stays behind the new result", async () => {
+    const db = await database();
+    const id = "ENG-45";
+    const now = 1_700_000_000_000;
+    const previous = identity(id, sha("a"), policy("a"));
+    const current = identity(id, sha("b"), policy("b"));
+    await insertQueuedItem(db, { id, now });
+    await seedVerifying(db, id, current.head, now);
+    await upsertCloseoutStep(db, id, previous, step("old", "running", { kind: "review" }), now + 1);
+    await ensureCloseoutProgress(db, id, current, now + 2, true);
+    await upsertCloseoutStep(db, id, current, step("latest", "failed"), now + 3);
+    await finishCloseoutProgress(db, id, current, "rejected", now + 4);
+    expect(verdictOf(await snapshotOf(db, now + 5), id)).toMatchObject({
+      headSha: current.head,
+      decision: "rejected",
+    });
+  });
+
   test("a superseded review with a running step cannot hide a completed Closeout", async () => {
     const db = await database();
     const id = "ENG-44";
