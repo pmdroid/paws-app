@@ -70,17 +70,17 @@ function ruleRow(
   const open = isOpen(view, verdict.itemId, attempt.number, rule);
   const anchor = checkAnchor(attempt.number, rule.id, verdict.itemId);
   const log = view.logs?.[checkKey(verdict.itemId, attempt.number, rule.id)];
-  const rulecheck = parseRulecheckResult(
+  const parsedReport = parseRulecheckResult(
     log?.status === "loaded" ? log.stdout : (rule.stdout ?? ""),
   );
   const result =
-    rulecheck?.error && !rule.approval ? { label: "Error", tone: "failed" } : ruleResult(rule);
+    parsedReport?.error && !rule.approval ? { label: "Error", tone: "failed" } : ruleResult(rule);
   const hash = rule.probeSha256
     ? `<span class="mono muted check-command" title="${esc(rule.probeSha256)}">probe ${esc(shortHash(rule.probeSha256))}</span>`
     : '<span class="muted check-command">probe hash not recorded</span>';
   const meta = [
-    rulecheck
-      ? `${rulecheck.rules} rules · ${rulecheck.passed} pass · ${rulecheck.failed} fail`
+    parsedReport
+      ? `${parsedReport.rules} rules · ${parsedReport.passed} pass · ${parsedReport.failed} fail`
       : "",
     typeof rule.exitCode === "number" ? `exit ${rule.exitCode}` : "",
     typeof rule.elapsedMs === "number" ? durationLabel(rule.elapsedMs) : "",
@@ -89,7 +89,7 @@ function ruleRow(
     .join(" · ");
   const head = `<button class="chk${open ? " on" : ""}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(rule.id)}" aria-expanded="${open}" aria-controls="${anchor}-out"><span class="ico ${esc(rule.state)}" aria-label="${esc(rule.state)}">${checkMark(rule.state)}</span><span class="mono check-name">${esc(rule.id)}</span>${hash}<span class="check-meta">${meta}</span><span class="tag ${result.tone}">${esc(result.label)}</span><span class="check-chevron" aria-hidden="true">${open ? "⌄" : "›"}</span></button>`;
   const body = open
-    ? `<div class="check-detail" id="${anchor}-out">${rulecheck ? rulecheckBlock(rulecheck) : ""}${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
+    ? `<div class="check-detail" id="${anchor}-out">${parsedReport ? rulecheckBlock(parsedReport) : ""}${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
     : "";
   return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule, verdict.itemId)}${body}</div>`;
 }
@@ -112,7 +112,7 @@ function decision(rule: StatusCheck, itemId: string): string {
   const busy = linkAskPending(id) ? ' disabled=""' : "";
   const field = `rule-reason-${esc(id)}-${esc(rule.id.replace(/[^A-Za-z0-9_-]/g, "_"))}`;
   const draft = bypassReason(id, rule.id);
-  return `<form class="rule-decision link-ask-form" data-link-ask="${esc(id)}" data-rule="${esc(rule.id)}"><label class="field" for="${field}"><span>Reason</span><span class="muted">Approve accepts this break for commit ${commit} only. Send back gives the reason to the agent.</span></label><textarea id="${field}" name="reason" data-check="${esc(rule.id)}" rows="2" maxlength="10000">${esc(draft)}</textarea><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button>${draft ? `<button class="btn" type="button" data-discard-link-ask="${esc(id)}">Discard draft</button>` : ""}</div><p class="muted">${LINK_ASK_ANSWERERS} A reply in Linear never approves a rule.</p><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form>`;
+  return `<form class="rule-decision link-ask-form" data-link-ask="${esc(id)}" data-rule="${esc(rule.id)}"><label class="field" for="${field}"><span>Reason</span><span class="muted">Approve accepts this break for commit ${commit} only. Send back gives the reason to the agent.</span></label><textarea id="${field}" name="reason" data-check="${esc(rule.id)}" rows="2" maxlength="10000">${esc(draft)}</textarea><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Send back</button>${draft ? `<button class="btn" type="button" data-discard-link-ask="${esc(id)}">Discard draft</button>` : ""}</div><p class="muted">${LINK_ASK_ANSWERERS} A reply on the issue never approves a rule.</p><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form>`;
 }
 
 function rulecheckBlock(result: RulecheckSummary): string {

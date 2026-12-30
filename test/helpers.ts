@@ -1,9 +1,11 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { candidateRef, mirrorPath, type RunAgentOptions, type RunAgentResult } from "../src/acp";
-import { openPawsStore, type Db } from "../src/db";
+import { writeSecretSteps, type Db } from "../src/db";
 import { pawsPaths } from "../src/config";
+import { sealSecret } from "../src/credentials";
 import { copyMigratedPglite } from "./pglite";
 export function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "paws-"));
@@ -116,10 +118,18 @@ export async function migratedHome(home: string = tempHome()): Promise<string> {
 
 export async function withHomeStore<T>(home: string, work: (store: Db) => Promise<T>): Promise<T> {
   await migratedHome(home);
-  const database = await openPawsStore({ url: null, pgliteDir: pawsPaths(home).pgliteDir });
+  const database = await openStoreWithAgents({ url: null, pgliteDir: pawsPaths(home).pgliteDir });
   try {
     return await work(database.store);
   } finally {
     await database.close();
   }
+}
+
+/* Why: Saves a secret the way Paws keeps it, sealed in the database, before Paws starts on this home. */
+export async function saveHomeSecret(path: string, value: string, home: string): Promise<string> {
+  const name = basename(path);
+  const sealed = sealSecret(dirname(path), name, value);
+  await withHomeStore(home, (db) => db.run((q) => writeSecretSteps(q, name, sealed, null)));
+  return path;
 }

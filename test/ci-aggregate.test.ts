@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ciPattern } from "../src/closeout-spec";
-import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
+import { CI_TEST_SHARDS } from "./ci-shards";
 
 type Step = { shell?: string; name?: string; run?: string; env?: Record<string, string> };
 const workflow = Bun.YAML.parse(
@@ -58,11 +58,13 @@ test("the tooling checks run in a parallel job instead of after every test shard
     "bun run build:dashboard",
     "bun run links",
     "bun run raw-sql",
+    "bun run plugin-names",
     "bun run graphql",
     "bun run knip",
     "bun run knip:production",
+    "bun run openapi",
     'python3 -I -B deploy/linux/package.py --source "$GITHUB_WORKSPACE" --bun "$(command -v bun)" --version 0.0.0 --platform linux-x64 --output "$RUNNER_TEMP/runner-archive"\n',
-    "bun scripts/check-runner-versions.ts --since-latest-release",
+    'python3 -I -B scripts/agent-pins.py check --bun "$(command -v bun)" --base HEAD^1',
     'python3 -I -B - "$RUNNER_TEMP/rulecheck" <<\'PY\'\nimport importlib.util, pathlib, sys\nspec = importlib.util.spec_from_file_location("paws_release", "deploy/linux/release.py")\nrelease = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(release)\nrelease.check_rulecheck_pin(pathlib.Path("mise.toml").read_text())\nout = pathlib.Path(sys.argv[1])\nout.mkdir(parents=True)\nfor name, content in release.download_rulecheck("linux-x64").items():\n    (out / name).write_bytes(content)\n    (out / name).chmod(0o755)\nPY\necho "$RUNNER_TEMP/rulecheck" >> "$GITHUB_PATH"\n',
     "rulecheck test --strict-fixtures",
     "rulecheck check --baseline .rulecheck/baseline.json",

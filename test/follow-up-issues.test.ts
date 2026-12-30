@@ -3,7 +3,6 @@ import { asc, eq } from "drizzle-orm";
 import { githubIssuesDefinition, jiraIssueSourceDefinition } from "./plugin-sources";
 import { FakeClock } from "../src/core";
 import {
-  enqueueOutboxOnceSteps,
   getWorkItem,
   linkFollowUpIssueSteps,
   sessionActivitySteps,
@@ -95,7 +94,7 @@ async function deliver() {
   }
 }
 
-async function followUps(kind: FollowUpKind = "plan") {
+async function followUps(kind: FollowUpKind = "finding") {
   provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Plan the sort" });
   await delegate("iss-1");
   const origin = (await items())[0]!.id;
@@ -148,7 +147,7 @@ for (const definition of [jiraIssueSourceDefinition, githubIssuesDefinition]) {
   }
 }
 
-test("a plan keeps its steps and keys in Paws, once", async () => {
+test("follow-ups keep their titles and keys in Paws, once", async () => {
   const { ids, keys, save } = await followUps();
   await save();
   await deliver();
@@ -169,7 +168,7 @@ test("a source gets no new issues for work left after a merge", async () => {
 });
 
 test("a finding stays in Paws and never sends a draft to its source", async () => {
-  const { ids } = await followUps("finding");
+  const { ids } = await followUps();
   await deliver();
   expect(provider.issues.size).toBe(1);
   for (const id of ids) expect((await getWorkItem(store.db, id))?.issue).toBeNull();
@@ -188,7 +187,7 @@ async function previouslyFiled(ids: string[]) {
 }
 
 test("delegating a filed issue starts the work Paws already keeps for it", async () => {
-  const { ids } = await followUps("finding");
+  const { ids } = await followUps();
   await previouslyFiled(ids);
   await delegate("filed-1");
   expect((await items()).length).toBe(3);
@@ -197,7 +196,7 @@ test("delegating a filed issue starts the work Paws already keeps for it", async
 });
 
 test("an issue delegated before Paws links it keeps its own work", async () => {
-  const { ids } = await followUps("finding");
+  const { ids } = await followUps();
   provider.addIssue({ externalId: "filed-1", key: "FILED-1", title: "Add the key" });
   await delegate("filed-1");
   await previouslyFiled(ids);
@@ -206,7 +205,7 @@ test("an issue delegated before Paws links it keeps its own work", async () => {
 });
 
 test("closing a filed issue closes the work that waits in Paws", async () => {
-  const { ids } = await followUps("finding");
+  const { ids } = await followUps();
   await previouslyFiled(ids);
   provider.record({ externalId: "filed-1", event: "issue_closed", outcome: "cancelled" });
   await wired.intake.pollOnce("fake");
@@ -235,64 +234,11 @@ test("a source that can't file issues leaves the follow-ups in Paws", async () =
   expect(waiting).toEqual([]);
 });
 
-test("Linear exposes no method for filing plan steps or findings", async () => {
+test("Linear exposes no method for filing findings", async () => {
   const linear = createLinearIssueProvider({
     tracker: createFakeTracker(),
     webhookSecret: async () => null,
     connection: async () => ({ connected: true }),
   });
   expect("fileFollowUps" in linear).toBe(false);
-});
-
-test("an older plugin loads but queued findings never call its filing method", async () => {
-  let calls = 0;
-  await wired.intake.stop();
-  const legacy = Object.assign(provider, {
-    async fileFollowUps() {
-      calls++;
-      return [];
-    },
-  });
-  wired = await wireSources(store.db, {
-    issueProviders: [
-      { instance: "fake", definition: fakeIssueProviderDefinition, provider: legacy },
-    ],
-  });
-  outbox.setTargetHandler(ISSUE_SOURCE_TARGET, wired.deliverIssueUpdate);
-  const { ids, origin } = await followUps("finding");
-  await store.db.transaction((q) =>
-    enqueueOutboxOnceSteps(q, {
-      target: ISSUE_SOURCE_TARGET,
-      op: "follow_ups",
-      orderingKey: origin,
-      idempotencyKey: "old-finding",
-      payload: {
-        itemId: origin,
-        instance: "fake",
-        externalId: "iss-1",
-        update: {
-          kind: "follow_ups",
-          key: "finding:1",
-          from: "finding",
-          repository: null,
-          drafts: DRAFTS,
-          itemIds: ids,
-        },
-      },
-    }),
-  );
-  await deliver();
-  expect(calls).toBe(0);
-  expect(
-    await store.db.run((q) =>
-      q.one(
-        q.orm
-          .select({ status: q.t.outbox.status })
-          .from(q.t.outbox)
-          .where(eq(q.t.outbox.idempotencyKey, "old-finding")),
-      ),
-    ),
-  ).toEqual({ status: "sent" });
-  for (const id of ids)
-    expect(await getWorkItem(store.db, id)).toMatchObject({ state: "proposed", issue: null });
 });

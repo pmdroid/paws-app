@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, notInArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 
 export function* saveRunProfileSteps(q: Q, runId: string, snapshot: object, now: number) {
@@ -28,24 +28,6 @@ export function* insertRunProfileIfMissingSteps(
   );
 }
 
-export function* currentRunsWithoutProfileSteps(q: Q): Steps<string[]> {
-  const { workItem, runProfile } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ runId: workItem.currentRunId })
-      .from(workItem)
-      .leftJoin(runProfile, eq(runProfile.runId, workItem.currentRunId))
-      .where(
-        and(
-          isNotNull(workItem.currentRunId),
-          isNull(runProfile.runId),
-          notInArray(workItem.state, ["merged", "completed", "cancelled"]),
-        ),
-      ),
-  );
-  return rows.flatMap((row) => (row.runId ? [row.runId] : []));
-}
-
 export function* runProfilesSteps(q: Q, runIds: readonly string[]): Steps<Map<string, unknown>> {
   if (runIds.length === 0) return new Map();
   const { runProfile } = q.t;
@@ -69,7 +51,7 @@ export function* getRunProfileSteps(q: Q, runId: string): Steps<unknown | null> 
   return row?.snapshot ?? null;
 }
 
-export function* itemAllowsGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolean | null> {
+export function* itemRunProfileSteps(q: Q, itemId: string): Steps<unknown | null> {
   const { workItem, runProfile } = q.t;
   const row = yield* q.one(
     q.orm
@@ -78,11 +60,5 @@ export function* itemAllowsGoogleAiPlanSteps(q: Q, itemId: string): Steps<boolea
       .innerJoin(runProfile, eq(runProfile.runId, workItem.currentRunId))
       .where(eq(workItem.id, itemId)),
   );
-  if (!row) return null;
-  const config = (
-    row.snapshot as {
-      repositoryConfig?: { kind?: string; agents?: { google_ai_plan?: boolean } };
-    }
-  ).repositoryConfig;
-  return config?.kind !== "unavailable" && config?.agents?.google_ai_plan !== false;
+  return row?.snapshot ?? null;
 }

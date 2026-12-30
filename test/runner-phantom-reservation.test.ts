@@ -4,7 +4,6 @@ import {
   boundResultSubmissions,
 } from "./bound-runner-account";
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +23,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -77,14 +75,12 @@ async function fixture() {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "acme/fixture", teamId: "acme-team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const enroll = async (name: string, ready: number) => {
-    const enrollment = { name, csr: (await createRunnerKey(join(root, name))).csr };
+    const enrollment = { name };
     const { runnerId } = await control.enroll({
       ...enrollment,
       token: (
@@ -109,8 +105,6 @@ async function fixture() {
   await boundPlacementAccounts(store);
   const work = createRunnerWork({
     store,
-    keyId: "acme",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock,
   });
@@ -132,7 +126,7 @@ async function fixture() {
       throw new Error("This fixture does not return a candidate");
     },
   });
-  for (const id of [agentbox, goldbox]) await work.heartbeat(id, 1);
+  for (const id of [agentbox, goldbox]) await work.heartbeat(id);
   let sequence = 0;
   const item = async (held = false) => {
     const id = `acme-${++sequence}`;
@@ -191,7 +185,7 @@ async function fixture() {
   const probe = async (runnerId: string) => {
     for (const until = performance.now() + 5_000; performance.now() < until; await Bun.sleep(5))
       for (const envelope of await work.commands(runnerId)) {
-        const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
+        const command = envelope.payload;
         if (command.type === "probe") return command as RunnerCommand;
       }
     throw new Error(`no probe on ${runnerId}`);
@@ -209,7 +203,7 @@ async function fixture() {
     },
     heartbeat: async (id: string) => {
       await boundPlacementAccounts(store);
-      return work.heartbeat(id, 1);
+      return work.heartbeat(id);
     },
   };
 }
@@ -259,8 +253,11 @@ test("a run held between commands keeps its slot, and the rejection names what f
       role: "implementer",
       purpose: "prepare",
       rejected: [
-        "agentbox: offline",
-        "goldbox: no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
+        { runnerId: f.agentbox, detail: "offline" },
+        {
+          runnerId: f.goldbox,
+          detail: "no free capacity (work 0, unassigned 0, between commands 1, reserved 0 of 1)",
+        },
       ],
     });
   } finally {
@@ -321,7 +318,10 @@ test("an item with a missing issue VM binding reports sign-in and refuses anothe
   try {
     await expect(f.item()).rejects.toThrow("goldbox: agent not signed in");
     expect(warn.mock.calls[0]![1]).toMatchObject({
-      rejected: expect.arrayContaining(["agentbox: the item runs only in its own issue VM"]),
+      rejected: expect.arrayContaining([
+        { runnerId: f.agentbox, detail: "the item runs only in its own issue VM" },
+        { runnerId: f.goldbox, detail: "agent not signed in" },
+      ]),
     });
   } finally {
     warn.mockRestore();

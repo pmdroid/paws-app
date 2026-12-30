@@ -17,12 +17,11 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { git } from "../src/acp";
 import type { FakeResult, FakeScript } from "../src/acp/testing/script";
-import { initializeRunnerAuthority } from "../src/runner-identity";
-import { prepareOpenCodeExecution } from "../src/runner-worker/opencode-execution";
-import type { RunnerJob } from "../src/runner-execution";
+import { prepareTurnStorage } from "../src/runner-worker/turn-storage";
+import { runnerSignInsLeft, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../src/runner-worker";
-import { RunnerCommandSchema, withoutJournalTime } from "../src/runner-protocol";
-import { launchOf, packaged } from "./agent-package";
+import { agentTarget, withoutJournalTime } from "../src/runner-protocol";
+import { declaredProgram } from "./agent-package";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const linux = process.platform === "linux" && process.getuid!() !== 0;
@@ -49,10 +48,9 @@ function bundleOf(entries: Entry[]): Buffer {
   );
 }
 
-function opencodePackage(options: { sessionVersions?: string[] }) {
-  const target = packaged("opencode", ["acp"]);
-  const { sessionVersions } = options;
-  return launchOf({ ...target, program: { ...target.program, sessionVersions } });
+function opencodeProgram(sessionVersions?: string[], restoresSessions = true) {
+  const { program, ...declared } = declaredProgram("opencode", "2.7.0", restoresSessions);
+  return agentTarget({ ...declared, program: { ...program, args: ["acp"], sessionVersions } });
 }
 
 /* Why: One program does everything in a package, so the scripted agent and the commands share a file. */
@@ -134,11 +132,11 @@ async function fixture(
     stored?: Buffer | null;
     restore?: boolean;
     script?: Partial<FakeScript>;
-    certificate?: string;
-    fromPackage?: { program: string; sessionVersions?: string[] };
+    managedSignIn?: true;
+    fromPackage?: { program: string; sessionVersions?: string[]; restoresSessions?: boolean };
     plugin?: Pick<
       RunnerWorkerOptions,
-      | "openCodeExecution"
+      | "turnStorage"
       | "sessionSupport"
       | "sessionProgram"
       | "sessionCommandMs"
@@ -162,18 +160,22 @@ async function fixture(
       ...options.plugin,
       job: {
         executionId: EXECUTION,
-        ...(options.certificate ? { credentials: { certificate: options.certificate } } : {}),
-        command: {
-          ...command(options.bundle, options.restore ?? true),
-          ...(options.fromPackage ? { provider: opencodePackage(options.fromPackage) } : {}),
-        },
+        ...(options.managedSignIn ? { managedSignIn: true as const } : {}),
+        command: command(options.bundle, options.restore ?? true),
       },
       repositoryBundle,
       ...(stored ? { sessionBundle } : {}),
       outputDirectory: output,
       workRoot,
       home: agentHome,
-      resultsGid: process.getgid!(),
+      ...(options.fromPackage
+        ? {
+            installed: opencodeProgram(
+              options.fromPackage.sessionVersions,
+              options.fromPackage.restoresSessions,
+            ),
+          }
+        : {}),
       launch: options.fromPackage
         ? { command: options.fromPackage.program, args: ["acp"] }
         : {
@@ -214,7 +216,6 @@ async function fixture(
     walk(join(home, ".claude", "projects"), ".claude/projects");
     return found.sort();
   }
-  const restoring = (provider: object) => ({ ...command(Buffer.from("saved")), provider });
   return {
     root,
     home,
@@ -225,7 +226,6 @@ async function fixture(
     execute,
     restoredFiles,
     output,
-    restoring,
   };
 }
 
@@ -439,7 +439,7 @@ async function openCodeHome() {
 set -eu
 test "$1" = session && test "$3" = --standalone || exit 2
 case "$2" in
-  export) test -z "\${OPENROUTER_API_KEY:-}" || exit 2; cat "$HOME/$4";;
+  export) test -z "\${PAWS_INFERENCE_API_KEY:-}" || exit 2; cat "$HOME/$4";;
   delete) rm "$HOME/$4" "$HOME/child";;
   import)
     test "$4" = --directory && test -d "$5" || exit 2
@@ -539,11 +539,6 @@ for (const children of [true, false])
   );
 
 const vm = linux && existsSync("/dev/shm");
-const owners = {
-  runnerUid: -1,
-  agentUid: process.getuid?.() ?? 0,
-  agentGid: process.getgid?.() ?? 0,
-};
 for (const [mode, fromPackage] of [
   ...["restore", "busy", "full", "load", "legacy-64m"].map((name) => [name, false] as const),
   ...["restore", "full", "load", "untested"].map((name) => [name, true] as const),
@@ -554,11 +549,10 @@ for (const [mode, fromPackage] of [
       const vmHome = mkdtempSync("/dev/shm/paws-open-");
       roots.push(vmHome);
       const f = await fixture("opencode", openId, vmHome);
-      const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
       const sessionProgram = join(f.root, "opencode");
       const otherId = "01J00000000000000000000003";
-      const other = (await prepareOpenCodeExecution(vmHome, owners, otherId, true))!;
-      writeFileSync(other.env.OPENCODE_DB, "unrelated");
+      const other = (await prepareTurnStorage(vmHome, "opencode", otherId, true))!;
+      writeFileSync(other.env.OPENCODE_DB!, "unrelated");
       const content = JSON.stringify({
         info: { id: openId },
         messages: ["previous turn", { type: "tool" }, { type: "file" }],
@@ -566,7 +560,7 @@ for (const [mode, fromPackage] of [
       const limit = 16 * 1024 * 1024 + Math.ceil(2.25 * Buffer.byteLength(content));
       const legacyCapacity = 64 * 1024 * 1024;
       const otherUsage = 48 * 1024 * 1024;
-      const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true, () =>
+      const execution = (await prepareTurnStorage(vmHome, "opencode", EXECUTION, true, () =>
         mode === "legacy-64m" ? legacyCapacity - otherUsage : limit - (mode === "busy" ? 1 : 0),
       ))!;
       writeFileSync(
@@ -589,13 +583,13 @@ esac
       );
       const { result, trace, restores, events } = await f.execute({
         bundle: bundleOf([{ path: "export.json", data: content }]),
-        certificate,
+        managedSignIn: true,
         script: {
-          loadFile: execution.env.OPENCODE_DB,
+          loadFile: execution.env.OPENCODE_DB!,
           sessionId: openId,
           ...(mode === "load" ? { loadError: "Incompatible session" } : {}),
         },
-        plugin: { openCodeExecution: execution, ...(fromPackage ? {} : { sessionProgram }) },
+        plugin: { turnStorage: execution, ...(fromPackage ? {} : { sessionProgram }) },
         ...(fromPackage
           ? {
               fromPackage: {
@@ -614,7 +608,7 @@ esac
         XDG_CACHE_HOME: cache,
         XDG_DATA_HOME: execution.env.XDG_DATA_HOME,
         XDG_STATE_HOME: execution.env.XDG_STATE_HOME,
-        OPENCODE_DB: execution.env.OPENCODE_DB,
+        OPENCODE_DB: execution.env.OPENCODE_DB!,
         BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
         npm_config_cache: join(cache, "npm"),
         PIP_CACHE_DIR: join(cache, "pip"),
@@ -642,7 +636,7 @@ esac
         });
       }
       expect(existsSync(execution.directory)).toBe(false);
-      expect(readFileSync(other.env.OPENCODE_DB, "utf8")).toBe("unrelated");
+      expect(readFileSync(other.env.OPENCODE_DB!, "utf8")).toBe("unrelated");
       expect(existsSync(join(f.output, "session.json"))).toBe(true);
       other.finish();
     },
@@ -651,16 +645,13 @@ esac
 for (const interrupted of [false, true])
   test.skipIf(!vm)(
     interrupted
-      ? "an interrupted private handoff fails closed before cleanup"
-      : "a cancelled OpenCode turn returns its sign-in and removes the execution without exporting",
+      ? "a cleanup that fails gives no result"
+      : "a cancelled OpenCode turn removes its sign-in and the execution without exporting",
     async () => {
       const vmHome = mkdtempSync("/dev/shm/paws-cancel-");
       roots.push(vmHome);
       const f = await fixture("opencode", openId, vmHome);
-      const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
-      const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
-      const returned = join(f.home, ".paws-returned", EXECUTION);
-      if (interrupted) mkdirSync(returned, { recursive: true });
+      const execution = (await prepareTurnStorage(vmHome, "opencode", EXECUTION, true))!;
       const secret = "synthetic-key-2477";
       mkdirSync(join(f.home, ".paws"), { recursive: true });
       writeFileSync(
@@ -671,20 +662,29 @@ for (const interrupted of [false, true])
         bundle: Buffer.alloc(0),
         restore: false,
         stored: null,
-        certificate,
+        managedSignIn: true,
         script: { sessionId: openId, steps: [{ type: "end", stopReason: "cancelled" }] },
-        plugin: { openCodeExecution: execution },
+        plugin: {
+          turnStorage: interrupted
+            ? {
+                ...execution,
+                finish() {
+                  throw new Error(`EACCES ${secret}`);
+                },
+              }
+            : execution,
+        },
       });
       if (interrupted) {
-        await expect(pending).rejects.toThrow("sign-in return or cleanup could not be verified");
-        expect(existsSync(execution.directory)).toBe(true);
+        await expect(pending).rejects.toThrow("OpenCode sign-in cleanup could not be verified");
         expect(existsSync(join(f.output, "result.json"))).toBe(false);
       } else {
         const { result } = await pending;
         expect(result.run.stopReason).toBe("cancelled");
         expect(existsSync(execution.directory)).toBe(false);
-        expect(readFileSync(returned, "utf8")).not.toContain(secret);
       }
+      expect(runnerSignInsLeft(vmHome)).toEqual(interrupted ? [expect.any(String)] : []);
+      expect(existsSync(join(f.home, ".paws/api-key.json"))).toBe(false);
       expect(existsSync(join(f.output, "session.json"))).toBe(false);
       expect(readFileSync(join(f.output, "events.jsonl"), "utf8")).not.toContain(secret);
     },
@@ -696,8 +696,7 @@ test.skipIf(!vm)(
     const vmHome = mkdtempSync("/dev/shm/paws-package-");
     roots.push(vmHome);
     const f = await fixture("opencode", openId, vmHome);
-    const execution = (await prepareOpenCodeExecution(vmHome, owners, EXECUTION, true))!;
-    const { certificate } = await initializeRunnerAuthority(join(f.root, "issuer"));
+    const execution = (await prepareTurnStorage(vmHome, "opencode", EXECUTION, true))!;
     mkdirSync(join(f.home, ".paws"), { recursive: true });
     const access = "synthetic-access-4678";
     writeFileSync(
@@ -709,7 +708,7 @@ test.skipIf(!vm)(
     writeFileSync(
       setup,
       `import { Database } from "bun:sqlite";
-new Database(process.env.OPENCODE_DB, { create: true }).run(
+new Database(process.env.OPENCODE_DB!, { create: true }).run(
   "CREATE TABLE credential (id text PRIMARY KEY, integration_id text, label text NOT NULL, value text NOT NULL, active integer, time_created integer, time_updated integer)",
 );`,
     );
@@ -729,10 +728,10 @@ esac
       bundle: Buffer.alloc(0),
       restore: false,
       stored: null,
-      certificate,
+      managedSignIn: true,
       fromPackage: { program },
       script: { sessionId: openId },
-      plugin: { openCodeExecution: execution },
+      plugin: { turnStorage: execution },
     });
     expect(result.run.stopReason).toBe("end_turn");
     expect(readFileSync(join(f.root, "calls"), "utf8")).toBe("auth list --standalone\nexport\n");
@@ -742,11 +741,15 @@ esac
   },
 );
 
-test.skipIf(!linux)("only an approved package may be given a saved session", async () => {
-  const { restoring } = await fixture("opencode", openId);
-  const { implementation, ...foreign } = opencodePackage({});
-  expect(RunnerCommandSchema.safeParse(restoring({ ...foreign, implementation })).success).toBe(
-    true,
-  );
-  expect(RunnerCommandSchema.safeParse(restoring(foreign)).success).toBe(false);
+test.skipIf(!linux)("an installed program that keeps no sessions starts a new one", async () => {
+  const { root, saved, execute } = await fixture("opencode", openId);
+  const program = join(root, "opencode");
+  writeFileSync(program, `#!/bin/sh\ncase "$1" in ${agentCommand(root)} esac\n`, { mode: 0o700 });
+  const { trace, restores } = await execute({
+    bundle: bundleOf(saved),
+    fromPackage: { program, sessionVersions: ["2.6.3"], restoresSessions: false },
+  });
+  expect(trace.methods).toContain("session/new");
+  expect(trace.methods).not.toContain("session/load");
+  expect(restores).toEqual([{ type: "session_restore", restored: false, reason: "load" }]);
 });

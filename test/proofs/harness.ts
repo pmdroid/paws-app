@@ -1,6 +1,8 @@
+import "../host-addresses";
+import { openStoreWithAgents } from "../agent-facts";
 import { createEvidenceStore } from "../../src/evidence";
 import { createExecutionControls, type ExecutionControlCore } from "../../src/execution-controls";
-import { useFixtureAgents } from "../fixture-agents";
+import { fixtureRepositoryConfig, useFixtureAgents } from "../fixture-agents";
 import {
   createCloseoutGate,
   type CloseoutGate,
@@ -21,7 +23,6 @@ import {
   listWorkItemEventRows,
   listOutbox,
   listWorkItemsByStates,
-  openPawsStore,
   submitCommand,
   type Db,
   type IssueSourceDelivery,
@@ -61,6 +62,7 @@ import { copySeededRepo } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { linkReviewers } from "../linked-reviewers";
 import { tempStore } from "../pglite";
+import { withTrackers } from "../tracker-settings";
 import {
   answerOpenQuestion,
   askedQuestions,
@@ -592,7 +594,7 @@ export type ProofContext = {
   }): Promise<"answered" | "rejected">;
   sendFromPaws(
     body: string,
-    options?: { issue?: TestIssue; actorId?: string; startFresh?: boolean },
+    options?: { issue?: TestIssue; actorId?: string },
   ): Promise<"sent" | "not_running" | "rejected">;
   sendSessionMessage(input: {
     itemId: string;
@@ -634,6 +636,7 @@ export type Proof = {
   storeEvidence?: boolean;
   reviewer?: Reviewer;
   verifyStages?: OrchestratorOptions["verifyStages"];
+  requireRulecheckAdapter?: boolean;
   missingStage?: OrchestratorOptions["missingStage"];
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];
@@ -651,7 +654,7 @@ export type Proof = {
   ownerHasRunner?: OrchestratorOptions["ownerHasRunner"];
   runnerSetup?: (
     db: Db,
-  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm">;
+  ) => Pick<OrchestratorOptions, "runnerSetupNeed" | "eligibleRunner" | "issueVm" | "itemRunners">;
   gitFault?: (args: string[], itemState: string | null) => string | null;
   agent(input: LaunchInput): FakeStep[];
   agentOptions?(input: LaunchInput): Partial<FakeScript>;
@@ -716,9 +719,12 @@ export async function runProof(name: string, proof: Proof, dir: string) {
   const pgliteDir = pawsPaths(pawsRoot).pgliteDir;
   const externalUrl = process.env.PAWS_DATABASE_URL ?? null;
   const open = async () => {
-    if (externalUrl !== null) return await openPawsStore({ url: externalUrl, pgliteDir });
+    if (externalUrl !== null) {
+      const opened = await openStoreWithAgents({ url: externalUrl, pgliteDir });
+      return { store: withTrackers(opened.store), close: opened.close };
+    }
     const pooled = await tempStore();
-    return { store: pooled.db, close: pooled.close };
+    return { store: withTrackers(pooled.db), close: pooled.close };
   };
   let database = await open();
   let db = database.store;
@@ -755,7 +761,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       brief: issue.description || issue.title,
       acceptanceCriteria: issue.acceptanceCriteria ?? null,
       repository: issue.repository ?? null,
-      mode: issue.mode ?? "code",
       source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
       sourceInstance: "tracker",
       idempotencyKey: `start:${issue.id}`,
@@ -787,13 +792,14 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       store: db,
       clock,
       verifyStages: proof.verifyStages,
+      requireRulecheckAdapter: proof.requireRulecheckAdapter,
       missingStage: proof.missingStage,
       ciReadDebounceMs: proof.ciReadDebounceMs,
       retryBaseMs: proof.retryBaseMs,
       modelCatalogs: proof.modelCatalogs,
       remoteExecution: proof.remoteExecution?.(db),
       ...(proof.remoteFollowUp ? { remoteFollowUp: proof.remoteFollowUp } : {}),
-      readRepositoryConfig: proof.readRepositoryConfig,
+      readRepositoryConfig: proof.readRepositoryConfig ?? fixtureRepositoryConfig,
       repositoryProfile: proof.repositoryProfile,
       itemRunners: proof.itemRunners,
       ownerHasRunner: proof.ownerHasRunner,
@@ -815,6 +821,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       workFiles: { root: join(pawsRoot, "work-files"), secrets: async () => false },
       repositories,
       githubForRepository: forGitHub(() => binding),
+      codeHostLabel: "GitHub",
       codeHostForRepository: () =>
         boundGitHubHost(binding, {
           gitAccess: (...input) => remote.gitAccess(...input),
@@ -1001,7 +1008,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
               .set({ taskKey: item.id })
               .where(eq(q.t.workItem.id, item.id)),
           );
-          yield* saveTaskClassificationSteps(q, item.id, { mode: issue.mode ?? "code", estimate });
+          yield* saveTaskClassificationSteps(q, item.id, { mode: "code", estimate });
         });
       await orchestrator.reconcileExecution();
       return item;
@@ -1062,10 +1069,8 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       act(`Answer on the Paws session page: ${input.answer}`);
       return orchestrator.answerFromPaws(input);
     },
-    async sendFromPaws(body, { issue = ACME, actorId = TEST_STARTER, startFresh } = {}) {
-      act(
-        `${startFresh ? "Start fresh" : "Send a message"} on the ${issue.identifier} Paws session page: ${body}`,
-      );
+    async sendFromPaws(body, { issue = ACME, actorId = TEST_STARTER } = {}) {
+      act(`Send a message on the ${issue.identifier} Paws session page: ${body}`);
       const item = await itemOf(issue);
       if (!item) return "rejected";
       return await orchestrator.sendFromPaws({
@@ -1073,7 +1078,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
         body,
         key: `proof-${actions.length}`,
         actorId,
-        ...(startFresh ? { startFresh: true } : {}),
         requestedAt: Date.now(),
       });
     },

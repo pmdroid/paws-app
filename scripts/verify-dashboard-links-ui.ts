@@ -19,8 +19,7 @@ const server = Bun.serve({
     if (url.pathname === "/api/settings/queue") return Response.json({ queue: {} });
     if (url.pathname === "/api/runners")
       return Response.json({ setupRequired: true, workspaceReady: false, runners: [] });
-    if (url.pathname === "/api/linear/sessions")
-      return Response.json({ available: true, sessions: [] });
+    if (url.pathname === "/api/issue-starts") return Response.json({ trackers: [] });
     if (url.pathname === "/api/execution-controls")
       return Response.json({ available: true, actions: [] });
     return (
@@ -54,13 +53,12 @@ try {
     await expect(page.locator("#content")).toContainText("ENG-103");
     await page.screenshot({ path: join(evidence, `issue-${width}.png`), fullPage: true });
 
-    await page.goto(`${origin}/dashboard/settings/integrations`);
-    await expect(page).toHaveURL(`${origin}/dashboard/workspace/integrations`);
+    await page.goto(`${origin}/dashboard/workspace/merging`);
     await expect(page.getByRole("region", { name: "Workspace settings" })).toContainText(
       "This Paws runs on this computer for one owner",
     );
     await page.reload();
-    await expect(page).toHaveURL(`${origin}/dashboard/workspace/integrations`);
+    await expect(page).toHaveURL(`${origin}/dashboard/workspace/merging`);
     await expect(page.getByRole("region", { name: "Workspace settings" })).toContainText(
       "This Paws runs on this computer for one owner",
     );

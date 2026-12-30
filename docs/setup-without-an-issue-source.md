@@ -7,7 +7,7 @@ Paws can run without Linear. People sign in with GitHub, only the people an admi
 Create the App as [GitHub App](github-app.md#create-the-app) describes, with the same permissions and webhook events. Register three callback URLs on your Paws HTTPS origin:
 
 - `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in.
-- `https://YOUR-PAWS-HOST/auth/github-app/callback` for Integrations.
+- `https://YOUR-PAWS-HOST/auth/github-app/callback` for choosing repositories.
 - `https://YOUR-PAWS-HOST/auth/github-attribution/callback` for the credit link.
 
 An App you already use with Paws needs only the sign-in callback added.
@@ -35,7 +35,7 @@ bun run paws
 
 Sign-in sends the browser to GitHub and back to `/auth/github/callback`, so the address only has to be reachable from the browsers of the people who sign in. An address that only your tailnet reaches is enough.
 
-GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet.
+GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet ([A public address for webhooks](webhook-address.md)).
 
 ## First sign-in
 
@@ -57,42 +57,44 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Repositories
 
-[Install the GitHub plugin](plugins.md#install-our-plugins) and restart Paws. Then open **Workspace › Integrations**, select **Connect GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
+[Install the GitHub plugin](plugins.md#install-our-plugins) and restart Paws. Then open **Workspace › Plugins › GitHub**, select **Sign in with GitHub**, and choose the repositories Paws can work on. Every invited member can see and start work on every repository you choose; repositories are not split by team. Paws opens and merges pull requests with the App.
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Issue VMs ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then add the agent account the work runs on in Settings › Agent accounts, and [choose your agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Overview lists these steps until each is done.
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Virtual machines ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install a coding agent](plugins.md#choose-the-provider-of-an-agent) with its provider, then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Start the first work item
 
-Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Pick a mode, then select **Start work**. Paws gives the item a Paws key and opens its page.
+Open **New work** on the Issues page. Fill in a title and a brief, and optionally acceptance criteria. Choose a repository, or leave it on **Choose later** and Paws asks which repository to use. Then select **Start work**. Paws gives the item a Paws key and opens its page.
 
 The person who started an item and the workspace's admins decide on its questions; other members cannot.
 
 ## Check the setup
 
-Workspace › Integrations shows the prerequisite checks under Prerequisites. While Linear is not connected, there are no Linear rows. The `workspace` check fails until the first admin has signed in with GitHub.
+Workspace › Health shows the prerequisite checks under Prerequisites. While Linear is not connected, there are no Linear rows. The `workspace` check fails until the first admin has signed in with GitHub.
 
 ## Connect Linear later
 
-First [install the Linear plugin](plugins.md) and restart Paws. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Integrations**, save the app's client ID and secret and select **Connect** for Linear. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
+First [install the Linear plugin](plugins.md) and restart Paws. Then create an OAuth app in Linear, with the callback URL `https://<your Paws address>/api/settings/issue-sources/linear/callback`. An admin can now open **Workspace › Plugins › Linear**, save the app's client ID and secret and select **Connect**. Authorize the app in the Linear organization you want to use. Each organization can connect to only one workspace. If authorization fails, you can keep working and try again later.
 
-If you use webhooks, copy the **Webhook URL** shown for Linear in **Workspace › Integrations** into the Linear app and save the webhook secret in Paws. Without webhooks, Paws polls Linear.
+If you use webhooks, copy the **Webhook URL** from the same page into the Linear app, save the webhook signing secret in Paws and turn on **Take webhooks**. Without webhooks, Paws polls Linear.
 
 Everyone still signs in with GitHub. Connecting Linear imports no members and leaves existing work unchanged. Each member must link their own tracker account before delegating an issue. New delegations start separate work. Disconnecting Linear stops new delegations. Work already running can finish in Paws, and **New work** remains available.
 
 ## Link your tracker account later
 
-Once an admin connects a supported issue source in **Workspace › Integrations**, open **Settings › Your account › Tracker accounts**. Select **Link** for that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
+Once an admin connects a supported issue source on its page in **Workspace › Plugins**, open **Settings › Connections**. Select **Link your account** under that source and sign in to your own tracker account within ten minutes. Paws uses the account ID to recognize issues you delegate and discards the sign-in token. Each tracker account can belong to only one member in the workspace.
 
-Select **Unlink** in the same place to remove the link. This leaves your Paws sign-in unchanged.
+Select **Unlink your account** in the same place to remove the link. This leaves your Paws sign-in unchanged.
 
-Paws credits work to the GitHub account you sign in with unless you link another account or revoke consent in [GitHub credit](github-app.md#credit-link).
+Paws credits work to the GitHub account you sign in with unless you link another account or remove the link in [Settings › Connections](github-app.md#credit-link).
 
 ## Start work from GitHub Issues
 
-An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then opt in each connected repository under **Workspace › Integrations › GitHub Issues**. The GitHub App needs read and write access to Issues and a subscription to Issues events. Check Doctor for missing access. Use the same App for sign-in, installation and webhook delivery. Save the App credentials and webhook secret in **Workspace › Integrations › GitHub**.
+An admin first [installs the plugin](plugins.md#install-a-plugin) `@pmdroid/paws-plugin-github-issues`. Then open **Workspace › Plugins › GitHub Issues**, select **Edit** next to a repository, turn on **Take issues** and save. The table lists the repositories of your GitHub connection. The GitHub App needs read and write access to Issues and a subscription to Issues events. Paws checks this when you save, and the repository stays off with the reason in its row if something is missing. Use the same App for sign-in, installation and webhook delivery. Save the App credentials and webhook secret in **Workspace › Plugins › GitHub**.
 
-Change the trigger and status labels under **Workspace › Plugins**. Then select [**Restart Paws**](plugins.md#restart-paws) there after enabling a repository or changing labels. Rotate the webhook secret in Integrations. Reconnects that change the installation require turning the switch off and on again. Turning off a repository stops intake and status updates immediately.
+The same page has the three labels for the workspace, and a repository can have labels of its own. Select [**Restart Paws**](plugins.md#restart-paws) there after you turn a repository on or change a label. Turning a repository off stops new issues and status updates at once. Only labels that someone adds after you turned the repository on start work. Rotate the webhook secret on the GitHub page there.
+
+When the connection to GitHub changes, such as another App, another installation or another choice of repositories, every repository shows **Check again** and takes no issues until you select it and restart Paws. A repository that you rename on GitHub keeps its switch and labels once you choose it again under its new name. A repository that leaves the connection has no row, and its settings stay stored.
 
 An active workspace member with write access can add the `paws:start` label to an open issue. Paws posts one session link, applies `paws:started` and later `paws:in-review`, and closes the issue on merge. Cancellation leaves the issue open. Ask and answer questions in Paws. Blocker labels, project merge lanes, planning sessions and Linear updates do not apply.

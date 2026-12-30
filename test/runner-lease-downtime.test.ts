@@ -1,7 +1,5 @@
 import { answeredCandidate } from "./published-candidate";
 import { expect, test } from "bun:test";
-import { CONTROL_PLANE_PROTOCOL_LEVEL, MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +28,6 @@ import {
   type Db,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   RUNNER_LEASE_GRACE_MS,
   type RunnerCommand,
@@ -39,7 +36,7 @@ import {
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
-import { json, seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 
@@ -72,14 +69,12 @@ async function fixture() {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now,
   });
-  const pending = { name: "Runner", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const pending = { name: "Runner" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (
@@ -95,7 +90,7 @@ async function fixture() {
     (q) =>
       q.orm
         .insert(q.t.runnerHostStatus)
-        .values({ runnerId, runnerVersion: MINIMUM_RUNNER_VERSION.join("."), reportedAt: now() }),
+        .values({ runnerId, runnerVersion: CURRENT_RUNNER_RELEASE, reportedAt: now() }),
   );
   const item = await insertQueuedItem(db, { id: "item", now: now(), sessionKey: "session" });
   const { run } = await beginImplementRun(db, item.id, now());
@@ -113,12 +108,9 @@ async function fixture() {
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
   await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
-  const keys = generateKeyPairSync("ed25519");
   const open = () => {
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now,
     });
@@ -563,16 +555,6 @@ test("leases renewed after an obsolete alive mark receive no downtime credit", a
     await f.close();
   }
 }, 30_000);
-
-test("a runner is told the control plane's level on the heartbeat reply", async () => {
-  const f = await fixture();
-  expect((await f.work.heartbeat(f.runnerId)).protocolLevel).toBe(CONTROL_PLANE_PROTOCOL_LEVEL);
-  await seed(f.db, (q) =>
-    q.orm.delete(q.t.runnerHostStatus).where(eq(q.t.runnerHostStatus.runnerId, f.runnerId)),
-  );
-  expect((await f.work.heartbeat(f.runnerId)).protocolLevel).toBe(CONTROL_PLANE_PROTOCOL_LEVEL);
-  await f.close();
-});
 
 test("revoked runners receive no downtime credit", async () => {
   const f = await fixture();

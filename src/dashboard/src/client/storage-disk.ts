@@ -24,7 +24,7 @@ type Snapshot = {
 type RunnerView = {
   machine: string;
   name: string;
-  state: "fresh" | "stale" | "missing" | "unsupported";
+  state: "fresh" | "stale" | "missing";
   online: boolean;
   reporting: boolean;
   snapshot: Snapshot | null;
@@ -197,16 +197,11 @@ export function createStorageDisk() {
       `${server ? kept(server, usage!.live.home) : ""}${server?.partial ? '<p class="ds-hint">The scan stopped early, so these numbers are partial.</p>' : ""}<div class="row">${usage ? refresh(SERVER, "Paws server", false) : ""}<button class="btn compact" type="button" id="disk-refresh-all" data-disk="refresh-all"${busy || !engine ? " disabled" : ""}>Refresh all</button></div>${note ? `<div role="${feedback ? "alert" : "status"}">${feedback ? settingsStatus("bad", note) : `<p class="ds-hint">${esc(note)}</p>`}</div>` : ""}`,
     );
     if (!usage) return used;
-    return `${used}${settingsRow({ label: "Disks", hint: "Everything on the Paws server's disks, not only what Paws keeps." }, disks(usage.live))}${server ? categories(SERVER, "By category", server) : ""}`;
+    return `${used}${settingsRow({ label: "Disks", help: "Everything on the Paws server's disks, not only what Paws keeps." }, disks(usage.live))}${server ? categories(SERVER, "By category", server) : ""}`;
   };
 
   const runnerRows = (runner: RunnerView, now: number) => {
     const { machine, name, snapshot } = runner;
-    if (runner.state === "unsupported")
-      return settingsRow(
-        { label: name },
-        settingsStatus("attention", "Update the runner to see disk use"),
-      );
     const scanned = runner.reporting
       ? "Scanning now."
       : snapshot

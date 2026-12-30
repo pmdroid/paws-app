@@ -10,11 +10,16 @@ import {
   formatDoctor,
   realProbe,
   withSourceChecks,
+  type CodeHostFacts,
+  type DoctorCheck,
   type DoctorProbe,
   type GitHubDoctorFacts,
   type ProbeFacts,
   vmProviderKeyFacts,
 } from "../src/doctor";
+import { codeHostChecks } from "../src/server";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host/github";
+import { createFakeCodeHost } from "../src/plugins";
 import type { Db } from "../src/db";
 import { tempStore } from "./pglite";
 import { sectionSettings } from "./saved-settings";
@@ -74,18 +79,18 @@ test("doctor reports the local prerequisites and skips webhook checks", () => {
 
 test("doctor reports where secrets are read from and fails when the key does not decrypt them", () => {
   const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
+  ready.facts.secrets = { count: 3, failed: [] };
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: true,
     detail: expect.stringContaining("3 read from the database secret table"),
   });
-  ready.facts.secrets.failed = ["github-app.pem"];
+  ready.facts.secrets.failed = ["github-browser-app.json"];
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).toMatchObject({
     ok: false,
-    detail: expect.stringContaining("does not decrypt github-app.pem"),
+    detail: expect.stringContaining("does not decrypt github-browser-app.json"),
     fix: "Set PAWS_SECRET_KEY to the base64 of the .envelope-key these secrets were written with.",
   });
-  ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x", "github-app.pem"];
+  ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x", "github-browser-app.json"];
   expect(doctorChecks(ready).find((item) => item.name === "secrets")).not.toHaveProperty("note");
   ready.facts.secrets.failed = ["linear-oauth.json.pre-reset-x"];
   const stray = doctorChecks(ready).find((item) => item.name === "secrets");
@@ -98,22 +103,6 @@ test("doctor reports where secrets are read from and fails when the key does not
     fix: "Remove them: they aren't used.",
   });
   expect(formatDoctor([stray!])).toContain("note secrets:");
-});
-
-test("doctor warns about secret files still on disk and names the retired copies", () => {
-  const ready = probe(true);
-  ready.facts.secrets = { where: "the database secret table", count: 3, failed: [] };
-  expect(doctorChecks(ready).some((item) => item.name.startsWith("secret-files"))).toBe(false);
-  ready.facts.secrets.files = { kept: 2, retired: [".retired-20261128T101500Z"] };
-  const checks = doctorChecks(ready);
-  expect(checks.find((item) => item.name === "secret-files")).toMatchObject({
-    ok: false,
-    detail: "2 secret files still on disk besides the table",
-  });
-  expect(checks.find((item) => item.name === "secret-files-retired")).toMatchObject({
-    note: true,
-    detail: expect.stringContaining("retired copies in .retired-20261128T101500Z are still usable"),
-  });
 });
 
 test("doctor has no settings-overrides check", () => {
@@ -242,7 +231,7 @@ test("doctor checks Paws config on origin/main and leaves the Closeout prerequis
     await seedWorkspace(db);
     const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
     const git = createFakeGitReader();
-    const running = async () => [];
+    const running = async () => gitHubFacts([]);
     const ready = await realProbe(env, db, git, running);
     expect(ready.facts.repos).toEqual(["acme/api", "acme/widgets"]);
     expect(ready.facts.workspace).toBe("Workspace");
@@ -370,10 +359,10 @@ test("missing App credentials are one actionable line that names the GitHub App 
   expect(text).not.toContain("login github");
 });
 
-test("Doctor shows the code host's own rows, and names the plugin that is missing without one", () => {
+test("Doctor shows the code host's own rows, and without one only says that chosen repositories wait", () => {
   const ready = probe(true);
   const broken = { name: "github-app-push", ok: false, detail: "no push access", fix: "Allow it." };
-  ready.facts = { ...ready.facts, codeHost: [broken] };
+  ready.facts = { ...ready.facts, codeHost: gitHubFacts([broken]) };
   expect(doctorChecks(ready)).toContainEqual(broken);
 
   ready.facts = {
@@ -382,16 +371,62 @@ test("Doctor shows the code host's own rows, and names the plugin that is missin
     githubDoctor: { appId: null, privateKeyReadable: false },
   };
   const checks = doctorChecks(ready);
-  expect(checks.every((item) => item.ok)).toBe(true);
-  expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([
+  expect(checks.filter((item) => item.name.startsWith("github"))).toEqual([]);
+  expect(checks.filter((item) => !item.ok)).toEqual([
     {
-      name: "github",
-      ok: true,
-      note: true,
+      name: "code-host",
+      ok: false,
       detail:
-        "the GitHub plugin (@pmdroid/paws-plugin-github) isn't running, so work on repositories waits; install or update it and restart Paws",
+        "no code host plugin is running, so work on these repositories waits; install or update one and restart Paws",
+      fix: "Install a code host plugin under Workspace › Plugins, then restart Paws.",
     },
   ]);
+
+  expect(JSON.stringify(checks)).not.toContain("GitHub");
+
+  ready.facts = { ...ready.facts, repos: [] };
+  const empty = doctorChecks(ready);
+  expect(empty.map((item) => item.name)).not.toContain("code-host");
+  expect(empty.find((item) => item.name === "repository")?.fix).toContain("Workspace › Plugins");
+  expect(JSON.stringify(empty)).not.toContain("GitHub");
+});
+
+test("Doctor names another code host in its own words", async () => {
+  const { plugin, context } = createFakeCodeHost();
+  const setup = createGitHubCodeHost().repositorySetup!;
+  const text = { ...setup.text, app: "Example Host app" };
+  const scope = { workspaceId: null, repositories: ["acme/widgets"] };
+  const rows = async (host: typeof plugin, facts: Partial<ProbeFacts>) => {
+    const ready = probe(true);
+    const codeHost = await codeHostChecks({ plugin: host, context }, scope);
+    ready.facts = { ...ready.facts, codeHost, webhooks: true, ...facts };
+    return doctorChecks(ready);
+  };
+  const noApp = { githubDoctor: { appId: null, privateKeyReadable: false }, repos: [] };
+  const withApp = { ...plugin, repositorySetup: { ...setup, text } };
+  const checks = [
+    ...(await rows(plugin, noApp)),
+    ...(await rows(withApp, noApp)),
+    ...(await rows(withApp, { ...noApp, local: true })),
+  ];
+  expect(checks).toContainEqual({
+    name: "fake-host-app",
+    label: "Example Host app",
+    ok: false,
+    detail: "Example Host app id is required",
+    fix: "Save the Example Host app on its page.",
+  });
+  expect(checks).toContainEqual({
+    name: "fake-host-webhook",
+    label: "Example Host webhook",
+    ok: false,
+    detail: "no signed Example Host webhook delivery has arrived",
+    fix: "Turn on the webhook on Example Host.",
+  });
+  expect(checks.find((row) => row.name === "repository")?.fix).toBe(
+    "Connect Example Host and choose repositories on its page in Workspace › Plugins.",
+  );
+  expect(JSON.stringify(checks)).not.toContain("GitHub");
 });
 
 test("doctor notes when deploy lag can't be checked", () => {
@@ -401,7 +436,7 @@ test("doctor notes when deploy lag can't be checked", () => {
     doctorChecks(probe(true), { deployLagUnavailable: unavailable }).filter(
       (check) => check.name === "deploy-lag",
     ),
-  ).toEqual([{ name: "deploy-lag", ok: true, detail, note: true }]);
+  ).toEqual([{ name: "deploy-lag", ok: true, detail, note: true, owner: "code-host" }]);
   expect(doctorChecks(probe(true)).some((check) => check.name === "deploy-lag")).toBe(false);
 });
 
@@ -491,6 +526,14 @@ function githubReady(): GitHubDoctorFacts {
   };
 }
 
+const gitHubFacts = (rows: readonly DoctorCheck[]): CodeHostFacts => ({
+  name: "github",
+  label: "GitHub",
+  app: "GitHub App",
+  texts: createGitHubCodeHost().texts.health,
+  rows,
+});
+
 const HOST_ROWS = [
   { name: "github-app-installation", ok: true, detail: "installation 22 on pmdroid/paws-demo" },
   { name: "github-app-push", ok: true, detail: "push access to pmdroid/paws-demo" },
@@ -502,7 +545,7 @@ function greenFacts(): ProbeFacts {
   return {
     configError: null,
     githubDoctor: githubReady(),
-    codeHost: HOST_ROWS,
+    codeHost: gitHubFacts(HOST_ROWS),
     webhooks: false,
     workspace: "Paws Demo",
     publicUrl: null,
@@ -519,7 +562,7 @@ function redFacts(override: Partial<ProbeFacts>): ProbeFacts {
       appId: null,
       privateKeyReadable: false,
     },
-    codeHost: [],
+    codeHost: gitHubFacts([]),
     webhooks: false,
     publicUrl: null,
     repos: [],
@@ -557,7 +600,7 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   expect(names({ workspace: undefined })).toEqual(["workspace"]);
   expect(names({ configError: "settings can't be read" })).not.toEqual([]);
   expect(checks({}).find((item) => item.name === "linear")?.detail).toContain(
-    "Settings › Integrations",
+    "Workspace › Plugins",
   );
   const connected = [{ name: "linear", ok: true, detail: "connected" }];
   expect(withSourceChecks(checks({}), connected).filter((item) => item.name === "linear")).toEqual(
@@ -579,3 +622,41 @@ test("an empty local Paws passes, and a broken one still fails", () => {
   expect(withGitHub).not.toContain("github-webhook");
   expect(names({ ...github, local: false })).toContain("github-webhook");
 });
+
+test("a plain http runner address shows as a note that its traffic is unencrypted", () => {
+  const plain = probe(true);
+  plain.facts = { ...plain.facts, runnerHttp: "http://10.0.0.5:8789" };
+  expect(doctorChecks(plain).find((row) => row.name === "runner-http")).toMatchObject({
+    ok: true,
+    note: true,
+    detail: expect.stringContaining("plain HTTP at http://10.0.0.5:8789"),
+  });
+  expect(doctorChecks(probe(true)).map((row) => row.name)).not.toContain("runner-http");
+});
+
+test("the probe reports the runners' address only when it is plain HTTP", async () => {
+  const home = mkdtempSync(join(tmpdir(), "paws-doctor-runner-http-"));
+  const { db, close } = await tempStore();
+  const settings = await useSettingsStore(home, sectionSettings(db));
+  try {
+    const env = { HOME: home, PAWS_HOME: home, PATH: process.env.PATH ?? "" };
+    const git = createFakeGitReader();
+    const enrollment = { PAWS_RUNNER_ENROLLMENT_HOST: "0.0.0.0" };
+    const plain = await realProbe(
+      { ...env, ...enrollment, PAWS_RUNNER_ENROLLMENT_URL: "http://10.0.0.5:8789" },
+      db,
+      git,
+    );
+    expect(plain.facts.runnerHttp).toBe("http://10.0.0.5:8789");
+    const tls = await realProbe(
+      { ...env, ...enrollment, PAWS_RUNNER_ENROLLMENT_URL: "https://10.0.0.5:8789" },
+      db,
+      git,
+    );
+    expect(tls.facts.runnerHttp).toBeNull();
+  } finally {
+    settings.release();
+    await close();
+    rmSync(home, { recursive: true, force: true });
+  }
+}, 30_000);

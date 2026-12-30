@@ -4,8 +4,6 @@ import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../../src/core";
 import { startPaws } from "../../../src/index";
-import { MINIMUM_RUNNER_VERSION } from "../../../src/runner-protocol";
-import { CLAUDE_ONLY, writeInstallationAgents } from "../../fixture-agents";
 import { migratedHome, withHomeStore } from "../../helpers";
 import { localEnv, openLocalPaws } from "../../local-paws";
 import { createRunnerCaFixture } from "../../local/runner-ca";
@@ -17,6 +15,7 @@ import {
   type AgentSteps,
   type PawsAddresses,
 } from "./standalone-vms";
+import { CURRENT_RUNNER_RELEASE } from "../../pglite-fixtures";
 
 const PACKAGES = "https://get.paws.boo/apt/";
 
@@ -34,7 +33,7 @@ export const say = (text: string) => ({
 export function reachable(url: URL): Response | null {
   if (url.href === "https://api.anthropic.com/v1/models") return Response.json({ data: [] });
   if (url.href.startsWith(PACKAGES))
-    return new Response(`Package: paws-runner\nVersion: ${MINIMUM_RUNNER_VERSION.join(".")}\n`);
+    return new Response(`Package: paws-runner\nVersion: ${CURRENT_RUNNER_RELEASE}\n`);
   return null;
 }
 
@@ -90,8 +89,10 @@ export function spaced(act: () => Promise<unknown>) {
 /* Why: Paws ships no coding agent, so its owner has installed Claude's package. */
 export async function homeWithClaude(root: string): Promise<string> {
   const home = await migratedHome(join(root, "paws"));
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
-  writeInstallationAgents(home, CLAUDE_ONLY);
+  await withHomeStore(home, async (db) => {
+    await installPackagedPlugin(db, "claude");
+    await installPackagedPlugin(db, "anthropic");
+  });
   return home;
 }
 
@@ -133,16 +134,13 @@ export function machineEnv(root: string, home: string, path: string) {
   const enrollmentHost = "0.0.0.0";
   const ca = createRunnerCaFixture(join(root, "tls"), `DNS:localhost,IP:${enrollmentHost}`);
   const { keyPath, certPath } = ca.issue("server");
-  const [runnerPort, enrollmentPort] = freePorts(2);
+  const [enrollmentPort] = freePorts(1);
   return {
     ...localEnv(home),
     PATH: path,
     PAWS_EXECUTION: "remote",
-    PAWS_RUNNER_HOST: "127.0.0.1",
-    PAWS_RUNNER_PORT: String(runnerPort),
-    PAWS_RUNNER_URL: `https://localhost:${runnerPort}`,
-    PAWS_RUNNER_TLS_KEY_PATH: keyPath,
-    PAWS_RUNNER_TLS_CERT_PATH: certPath,
+    PAWS_TLS_KEY_PATH: keyPath,
+    PAWS_TLS_CERT_PATH: certPath,
     PAWS_RUNNER_CA_PATH: ca.caPath,
     PAWS_RUNNER_ENROLLMENT_HOST: enrollmentHost,
     PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
@@ -165,12 +163,11 @@ export async function addVmHost(
 ) {
   const { send, session, request } = paws;
   const accounts = "/api/runners/agent-accounts";
-  const account = await send(accounts, { agent: "claude", label: "Claude" });
+  const account = await send(accounts, { agent: "claude" });
   await send(`${accounts}/${account.id}/token`, { token: input.signIn }, "PUT");
   const offered = await send("/api/runners/enrollments", {
     name: "Home server",
     kind: "vm_host",
-    vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
   });
   const host = await startVmHost({
     root: input.root,

@@ -1,51 +1,78 @@
-import { useEffect, useState } from "react";
+import { personalSignIn, workspacePays } from "./settings-pages";
+import { loadAgents } from "./agents";
+import type { InstalledAgent } from "../agents";
+import type { ViewStatus } from "./issue-tracker";
+import { ArrowLeft, ArrowRight, CircleCheck } from "lucide-react";
+import { SetupEditor, guidedPlugin, type SetupAction } from "./plugin-setup";
+import { TrackerLinks } from "./registration-links";
+import { SETUP_PROVIDERS } from "../../../plugins/shipped";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
-import { readCsrfToken } from "./csrf";
+import { AgentDefaultProvider, type DefaultProvider } from "./agent-provider";
+import { CodeHostSetupPart } from "./code-host-page";
+import { ProbeCollections } from "./probe-collections";
+import { PluginLog, PluginRemoval } from "./plugin-log";
+import {
+  PluginActionBar,
+  PluginFacts,
+  stateLabels,
+  type PluginAction,
+  type PluginStatus as PluginConnection,
+} from "./plugin-actions";
+import { Field, shownFields, valueText, type FormPart, type Values } from "./plugin-fields";
+import { pluginKindLabel } from "./plugin-groups";
+import { RepositoryValues, type RepositoryPart, type SavedValues } from "./plugin-own-values";
+import { openPluginsWithNote, pluginSettingsRequest } from "./plugin-requests";
+import { PluginSecrets, typedSecrets, type SecretSlot } from "./plugin-secrets";
+import {
+  healthDetail,
+  PluginHealthState,
+  pluginState,
+  WorkspaceSwitch,
+  usePluginHealth,
+  type PluginHealthList,
+  type PluginSummary,
+  type WorkspaceSwitches,
+} from "./plugin-state";
 import { RestartPaws } from "./restart-paws";
-import { routeHref } from "./route";
-import type { createRunnerVmKeys } from "./runner-vm-keys";
-import { settingsAreEditable } from "./settings-pages";
+import { routeHref, pluginHref } from "./route";
 import { renderMarkup } from "./theme";
-import { SettingsChoice, SettingsRow, SettingsSection } from "./ui/design";
+import { SettingsRow, SettingsSection, SettingsFold, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
+import { Button } from "./ui/button";
 
-type Values = Record<string, unknown>;
-type Schema = {
-  type?: string;
-  title?: string;
-  description?: string;
-  enum?: unknown[];
-  oneOf?: { const?: unknown; title?: string }[];
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  maxLength?: number;
-  properties?: Record<string, Schema>;
-  items?: Schema;
-  maxItems?: number;
-  minItems?: number;
+export type Entry = PluginSummary &
+  FormPart & {
+    version: string;
+    schemaVersion?: number;
+    restartRequired: boolean;
+    repositoryKeys: string[];
+    canEdit: boolean;
+    /* Why: The plugin stores its settings itself, so only its running code can show them. */
+    ownSettings?: boolean;
+    problem?: string;
+    secrets?: { id: string; label: string; help?: string }[];
+    revision: number;
+    workspace: Values;
+    bindings: SecretSlot[];
+    canCheck: boolean;
+    probeFolders?: { id: string; label: string }[];
+    status?: PluginConnection;
+    actions?: PluginAction[];
+    presets?: { id: string; label: string; help?: string; values: Values }[];
+    links?: { label: string; url: string }[];
+    copy?: { id: string; label: string; value: string | null }[];
+    member?: object;
+    /* Why: Only a coding agent has one. */
+    defaultProvider?: DefaultProvider;
+    repository?: RepositoryPart;
+  };
+type Listing = {
+  entries: Entry[];
+  repositories?: string[];
+  switches?: WorkspaceSwitches;
 };
-type Entry = {
-  id: string;
-  version: string;
-  label: string;
-  schemaVersion?: number;
-  schema: Schema | false;
-  scope?: "installation" | "workspace";
-  fields?: { id: string; label?: string; help?: string; scope?: "installation" | "workspace" }[];
-  restartRequired: boolean;
-  repositoryKeys: string[];
-  canEdit: boolean;
-  problem?: string;
-  secrets?: { id: string; label: string; help?: string }[];
-  revision: number;
-  workspace: Values;
-  defaults: Values;
-  bindings: { id: string; label: string; help?: string; version: number }[];
-  canCheck: boolean;
-};
-type Listing = { admin: boolean; entries: Entry[]; repositories?: string[] };
 type Access = {
   commit: string;
   agent: string[];
@@ -127,210 +154,442 @@ function RepositoryAccess({ repositories, engine }: { repositories: string[]; en
   );
 }
 type Health = {
-  state: "working" | "limited" | "rejected" | "unreachable";
+  state: keyof typeof stateLabels;
   facts: { name: string; text: string }[];
 };
-const labels = {
-  working: "Working",
-  limited: "Limited",
-  rejected: "Key rejected",
-  unreachable: "Can’t reach",
-};
-const unsupported = "This field uses a schema the form cannot edit.";
-const labelFor = (key: string, schema: Schema) =>
-  typeof schema?.title === "string"
-    ? schema.title
-    : key.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());
+type Run = (action: () => Promise<void>) => Promise<void>;
 
-function Field({
-  schema: s,
-  value,
-  set,
-  label,
-  level = 0,
+function PluginHead({ plugin, name }: { plugin: Entry | undefined; name: string }) {
+  return (
+    <header className="settings-head">
+      <a className="btn compact" href={routeHref({ view: "workspace", page: "plugins" })}>
+        <ArrowLeft size={15} aria-hidden="true" /> All plugins
+      </a>
+      <h1 className="sr-only">{plugin?.label ?? name}</h1>
+    </header>
+  );
+}
+
+function PluginConnections({
+  engine,
+  plugin,
+  entries,
 }: {
-  schema: Schema;
-  value: unknown;
-  set: (value: unknown) => void;
-  label: string;
-  level?: number;
+  engine: string;
+  plugin: Entry;
+  entries: Entry[];
 }) {
-  if (level > 5 || !s || typeof s !== "object") return <p>{unsupported}</p>;
-  const choices = s.oneOf ?? s.enum?.map((choice) => ({ const: choice, title: undefined }));
-  if (
-    choices?.length &&
-    choices.every((v) => ["number", "string", "boolean"].includes(typeof v.const))
-  )
-    return (
+  const [kind, agent] = plugin.id.split(":");
+  const provider = plugin.defaultProvider;
+  const [installed, setInstalled] = useState<InstalledAgent>();
+  useEffect(() => {
+    if (!provider) return;
+    let active = true;
+    void loadAgents(engine).then((result) => {
+      if (active) setInstalled(result?.agents.find((a) => a.id === agent));
+    });
+    return () => {
+      active = false;
+    };
+  }, [engine, agent, provider]);
+  const models = installed?.models;
+  const current = provider?.choices.find((p) => p.id === provider.current);
+  const users = entries.filter((p) =>
+    p.defaultProvider?.choices.some((choice) => "inference-provider:" + choice.id === plugin.id),
+  );
+  if (!provider && kind !== "inference-provider") return null;
+  return (
+    <>
+      {current && entries.some((p) => p.id === "inference-provider:" + current.id) && (
+        <SettingsRow
+          label="Inference provider"
+          help="The repository selects the agent and model. Its provider in .agents/paws.yaml overrides this default."
+        >
+          <a className="ws-link" href={pluginHref("inference-provider:" + current.id)}>
+            Provider settings <ArrowRight size={14} />
+          </a>
+        </SettingsRow>
+      )}
+      {!!models?.length && (
+        <SettingsFold label="Supported models" value={String(models.length)}>
+          {models.map((model) => (
+            <SettingsRow key={model.id} label={model.label} hint={model.efforts.join(" · ")}>
+              <code>{model.id}</code>
+            </SettingsRow>
+          ))}
+        </SettingsFold>
+      )}
+      {users.length > 0 && (
+        <>
+          <SettingsSection>Compatible coding agents</SettingsSection>
+          {users.map((user) => (
+            <SettingsRow
+              key={user.id}
+              label={user.label}
+              hint={
+                user.defaultProvider?.current === agent
+                  ? "Default provider"
+                  : "Available in paws.yaml"
+              }
+            >
+              <a className="ws-link" href={pluginHref(user.id)}>
+                Agent settings <ArrowRight size={14} />
+              </a>
+            </SettingsRow>
+          ))}
+        </>
+      )}
+      <SettingsSection>Payment</SettingsSection>
+      <SettingsRow label="New work">
+        <span>{workspacePays() ? "Workspace pays" : "Personal sign-in"}</span>
+        <a className="ws-link" href={routeHref({ view: "workspace", page: "required-accounts" })}>
+          Accounts &amp; payment <ArrowRight size={14} />
+        </a>
+        {personalSignIn() && (
+          <a className="ws-link" href={routeHref({ view: "settings", page: "agent-accounts" })}>
+            Your agent accounts <ArrowRight size={14} />
+          </a>
+        )}
+      </SettingsRow>
+    </>
+  );
+}
+
+function PluginStatus({
+  engine,
+  plugin,
+  data,
+  health,
+  checked,
+  reload,
+  details,
+}: {
+  details: boolean;
+  engine: string;
+  plugin: Entry;
+  data: Listing;
+  health: PluginHealthList | null | undefined;
+  checked: Health | undefined;
+  reload: () => Promise<void>;
+}) {
+  const { id } = plugin;
+  const { glyph, label, reason, works } = pluginState(plugin, data.switches);
+  return (
+    <>
+      <SettingsRow label={details ? "Workspace access" : "State"} hint={reason}>
+        <div className="settings-panel-actions">
+          <StatusGlyph state={glyph} label={label} />
+          <WorkspaceSwitch id={id} engine={engine} switches={data.switches} onChange={reload} />
+        </div>
+      </SettingsRow>
+      {(!details || plugin.canCheck || checked || health?.[id] || health === null) && (
+        <SettingsRow
+          label="Health"
+          hint={checked ? stateLabels[checked.state] : works && healthDetail(id, health)}
+        >
+          {checked ? (
+            checked.facts.map((fact, i) => (
+              <p key={i}>
+                {fact.name} · {fact.text}
+              </p>
+            ))
+          ) : (
+            <PluginHealthState id={id} works={works} health={health} />
+          )}
+        </SettingsRow>
+      )}
+      {details && plugin.defaultProvider && <SettingsSection>Models</SettingsSection>}
+      {plugin.defaultProvider && (
+        <AgentDefaultProvider
+          engine={engine}
+          agent={id.slice(id.indexOf(":") + 1)}
+          label={plugin.label}
+          provider={plugin.defaultProvider}
+          saved={reload}
+        />
+      )}
+      {details && (plugin.defaultProvider || id.startsWith("inference-provider:")) && (
+        <PluginConnections engine={engine} plugin={plugin} entries={data.entries} />
+      )}
+      <PluginFacts status={plugin.status} />
+    </>
+  );
+}
+
+function CopyRow({ label, value }: { label: string; value: string | null }) {
+  const address = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState("");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value!);
+      setNote("Copied.");
+    } catch (error) {
+      journalCaught(error, "plugin-settings.copy", null);
+      address.current?.select();
+      setNote("Your browser didn’t let Paws copy it. It is selected, so you can copy it.");
+    }
+  };
+  return (
+    <SettingsRow
+      label={label}
+      hint={
+        value === null
+          ? "Shows here once Paws has a public address for webhooks. Set PAWS_WEBHOOK_URL and restart Paws."
+          : undefined
+      }
+    >
+      {value !== null && (
+        <>
+          <input ref={address} aria-label={label} readOnly value={value} />
+          <Button
+            variant="outline"
+            size="compact"
+            aria-label={`Copy ${label}`}
+            onClick={() => void copy()}
+          >
+            Copy
+          </Button>
+        </>
+      )}
+      <p className="ds-hint empty:hidden" role="status">
+        {note}
+      </p>
+    </SettingsRow>
+  );
+}
+
+function PluginAddresses({
+  links = [],
+  copy = [],
+  id,
+  webhooks,
+}: Pick<Entry, "links" | "copy" | "id"> & { webhooks: boolean }) {
+  const callback =
+    id === SETUP_PROVIDERS.tracker.id
+      ? copy.find((item) => item.id === "callback-url")?.value
+      : null;
+  const webhook = webhooks ? (copy.find((item) => item.id === "webhook-url")?.value ?? null) : null;
+  if (!links.length && !copy.length) return null;
+  return (
+    <section aria-label="Links and addresses">
+      <SettingsSection>Links and addresses</SettingsSection>
+      {links.length > 0 && (
+        <SettingsRow label="Links">
+          <div className="settings-links">
+            {links.map(({ label, url }, index) =>
+              callback && index === 0 ? (
+                <TrackerLinks
+                  base={url}
+                  key={url}
+                  label={label}
+                  callback={callback}
+                  webhook={webhook}
+                />
+              ) : (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                  {label}
+                </a>
+              ),
+            )}
+          </div>
+        </SettingsRow>
+      )}
+      {copy.map(({ id: copyId, label, value }) => (
+        <CopyRow key={copyId} label={label} value={value} />
+      ))}
+    </section>
+  );
+}
+
+/* Invariant: A preset only fills the form. Save is a step of its own. */
+function PluginPresets({
+  presets,
+  disabled,
+  chosen,
+  choose,
+}: {
+  presets: NonNullable<Entry["presets"]>;
+  disabled: boolean;
+  chosen: string;
+  choose: (id: string) => void;
+}) {
+  const id = useId();
+  const preset = presets.find((entry) => entry.id === chosen);
+  return (
+    <SettingsRow
+      label="Fill in for …"
+      controlId={id}
+      help={[preset?.help, "A preset fills in the form. Review the values and save to apply them."]
+        .filter(Boolean)
+        .join(" ")}
+    >
       <select
-        aria-label={label}
-        value={choices.findIndex((choice) => choice.const === value)}
-        onChange={(e) => set(choices[Number(e.target.value)]!.const)}
+        id={id}
+        aria-describedby={`${id}-hint`}
+        disabled={disabled}
+        value={chosen}
+        onChange={(event) => choose(event.currentTarget.value)}
       >
-        <option disabled value="-1">
-          Choose a value
+        <option value="" disabled>
+          Choose a preset
         </option>
-        {choices.map((v, i) => (
-          <option key={i} value={i}>
-            {v.title ?? String(v.const)}
+        {presets.map(({ id: value, label }) => (
+          <option key={value} value={value}>
+            {label}
           </option>
         ))}
       </select>
-    );
-  if (s.type === "boolean")
-    return (
-      <SettingsChoice
-        kind="toggle"
-        aria-label={label}
-        label={value === true ? "On" : "Off"}
-        checked={value === true}
-        onChange={(e) => set(e.target.checked)}
-      />
-    );
-  if (s.type === "string")
-    return (
-      <input
-        aria-label={label}
-        type="text"
-        minLength={s.minLength}
-        maxLength={s.maxLength}
-        value={String(value ?? "")}
-        onChange={(e) => set(e.target.value)}
-      />
-    );
-  if (s.type === "integer" || s.type === "number")
-    return (
-      <input
-        aria-label={label}
-        type="number"
-        min={s.minimum}
-        max={s.maximum}
-        step={s.type === "integer" ? 1 : "any"}
-        value={String(value ?? "")}
-        onChange={(e) => set(e.target.value === "" ? undefined : e.target.valueAsNumber)}
-      />
-    );
-  if (s.type === "object" && s.properties && Object.keys(s.properties).length <= 24) {
-    const obj = (value ?? {}) as Values;
-    return (
-      <div className="settings-panel">
-        {Object.entries(s.properties).map(([k, child]) => (
-          <div key={k} className="settings-panel-field">
-            <span>{labelFor(k, child)}</span>
-            <Field
-              schema={child}
-              level={level + 1}
-              label={label + " " + k}
-              value={obj[k]}
-              set={(next) => set({ ...obj, [k]: next })}
-            />
-          </div>
-        ))}
-      </div>
-    );
-  }
-  if (s.type === "array" && s.items && s.maxItems !== undefined && s.maxItems <= 50) {
-    const list = Array.isArray(value) ? value : [];
-    return (
-      <div className="settings-panel">
-        {list.map((item, i) => (
-          <div key={i} className="settings-panel-actions">
-            <Field
-              schema={s.items!}
-              value={item}
-              label={label + " " + (i + 1)}
-              level={level + 1}
-              set={(next) => set(list.map((v, j) => (i === j ? next : v)))}
-            />
-            <button
-              className="btn compact"
-              type="button"
-              disabled={list.length <= (s.minItems ?? 0)}
-              onClick={() => set(list.filter((_, j) => j !== i))}
-            >
-              Remove item
-            </button>
-          </div>
-        ))}
-        <button
-          className="btn compact"
-          type="button"
-          disabled={list.length >= s.maxItems}
-          onClick={() =>
-            set([
-              ...list,
-              s.items?.enum?.[0] ??
-                (s.items?.type === "boolean" ? false : s.items?.type === "object" ? {} : ""),
-            ])
+    </SettingsRow>
+  );
+}
+
+function PluginSettings({
+  engine,
+  plugin,
+  busy,
+  dirty,
+  changes,
+  setChanges,
+  save,
+  discard,
+}: {
+  engine: string;
+  plugin: Entry;
+  busy: boolean;
+  dirty: boolean;
+  changes: Values | undefined;
+  setChanges: (values: Values) => void;
+  save: () => void;
+  discard: () => void;
+}) {
+  const [preset, setPreset] = useState("");
+  const fields = shownFields(plugin);
+  const presets = plugin.presets ?? [];
+  const values = changes ?? plugin.workspace;
+  const canChange = plugin.canEdit;
+  if (
+    (plugin.defaultProvider || plugin.id.startsWith("inference-provider:")) &&
+    !fields.length &&
+    !plugin.restartRequired &&
+    !plugin.problem &&
+    !plugin.ownSettings &&
+    !plugin.secrets?.length &&
+    !plugin.bindings.length
+  )
+    return null;
+  return (
+    <section aria-label="Settings">
+      <SettingsSection>Settings</SettingsSection>
+      {plugin.problem && <p role="alert">{plugin.problem}</p>}
+      {canChange && plugin.restartRequired && (
+        <RestartPaws
+          engine={engine}
+          hint={
+            dirty
+              ? "Save your changes first. They apply after a restart."
+              : "Saved changes apply after a restart."
           }
-        >
-          Add item
-        </button>
-      </div>
-    );
-  }
-  if (s.type === "object")
-    return (
-      <textarea
-        aria-label={label}
-        rows={6}
-        defaultValue={JSON.stringify(value ?? {}, null, 2)}
-        onChange={(e) => {
-          try {
-            const next = JSON.parse(e.target.value);
-            e.target.setCustomValidity("");
-            set(next);
-          } catch {
-            e.target.setCustomValidity("Enter a JSON object.");
-            e.target.reportValidity();
-          }
-        }}
-      />
-    );
-  return <p>{unsupported}</p>;
+          disabled={dirty}
+        />
+      )}
+      {plugin.ownSettings ? (
+        <p className="settings-empty">
+          This plugin stores its settings itself, so they show only while it runs. They are kept.
+        </p>
+      ) : (
+        fields.length === 0 &&
+        !plugin.secrets?.length &&
+        !plugin.bindings.length &&
+        !plugin.repository && <p className="settings-empty">This plugin has no settings.</p>
+      )}
+      {canChange && fields.length > 0 && presets.length > 0 && (
+        <PluginPresets
+          presets={presets}
+          disabled={busy}
+          chosen={changes ? preset : ""}
+          choose={(id) => {
+            setPreset(id);
+            setChanges({ ...values, ...presets.find((entry) => entry.id === id)?.values });
+          }}
+        />
+      )}
+      {fields.map(({ key, schema, label: name, help, scope }) => {
+        const others =
+          scope === "member"
+            ? "Counts for each member without a choice of their own."
+            : scope === "repository" && "Counts for each repository without a value of its own.";
+        const label = others ? `${name}: workspace default` : name;
+        const source = Object.hasOwn(values, key)
+          ? scope === "installation"
+            ? "Applies to every workspace of this Paws."
+            : "Workspace setting."
+          : Object.hasOwn(plugin.defaults, key)
+            ? "Plugin default."
+            : "Not set.";
+        const own =
+          plugin.repositoryKeys.includes(key) &&
+          "A repository can set its own value in .agents/paws.yaml.";
+        const value = Object.hasOwn(values, key) ? values[key] : plugin.defaults[key];
+        const change = (next: unknown) => {
+          setPreset("");
+          const { [key]: _old, ...rest } = values;
+          setChanges(next === undefined ? rest : { ...values, [key]: next });
+        };
+        return (
+          <SettingsRow
+            key={key}
+            label={label}
+            help={[help, others, own].filter(Boolean).join(" ")}
+            hint={source}
+          >
+            {canChange ? (
+              <fieldset disabled={busy} className="min-w-0">
+                <Field label={label} schema={schema} value={value} set={change} />
+                {Object.hasOwn(values, key) && (
+                  <Button variant="ghost" size="compact" onClick={() => change(undefined)}>
+                    Reset
+                  </Button>
+                )}
+              </fieldset>
+            ) : (
+              <span data-plugin-value={key}>{valueText(schema, value)}</span>
+            )}
+          </SettingsRow>
+        );
+      })}
+      {canChange && (dirty || plugin.problem) && (
+        <div className="settings-panel-actions">
+          <Button disabled={busy} onClick={save}>
+            Save settings
+          </Button>
+          <Button variant="outline" disabled={busy || !dirty} onClick={discard}>
+            Discard
+          </Button>
+        </div>
+      )}
+    </section>
+  );
 }
 
-export async function pluginSettingsRequest(engine: string, method: string, body?: unknown) {
-  const response = await fetch(new URL("/api/settings/plugins", engine), {
-    method,
-    cache: "no-store",
-    headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Cannot load plugins.");
-  return result;
-}
-
-/* Why: The plugin's own order, labels and help come first. A field it doesn't describe follows with the schema's words. */
-function shownFields(plugin: Entry) {
-  const properties = (plugin.schema && plugin.schema.properties) || {};
-  const named = (plugin.fields ?? []).filter(({ id }) => Object.hasOwn(properties, id));
-  const rest = Object.keys(properties).filter((key) => !named.some(({ id }) => id === key));
-  return [
-    ...named,
-    ...rest.map((id) => ({ id, label: undefined, help: undefined, scope: undefined })),
-  ].map(({ id, label, help, scope }) => ({
-    key: id,
-    schema: properties[id]!,
-    label: label ?? labelFor(id, properties[id]!),
-    help: help ?? properties[id]?.description,
-    everywhere: (scope ?? plugin.scope) === "installation",
-  }));
-}
-
-type Connection = ReturnType<typeof createRunnerVmKeys>;
-
-function PluginPage({
+/* Invariant: Every plugin's page has the same order: head, status, buttons, addresses, secrets, settings, repositories, log and removal. */
+export function PluginPage({
   engine,
   id,
   head,
-  connection,
+  status,
+  aside,
+  summary,
+  open,
+  onSetupAction,
 }: {
   engine: string;
   id: string;
-  head: HTMLElement;
-  connection: Connection;
+  head?: HTMLElement;
+  status?: HTMLElement;
+  aside?: HTMLElement | null;
+  summary?: (value: ViewStatus | null) => void;
+  onSetupAction?: (action: SetupAction) => void;
+  open: (path: string) => void;
 }) {
   const [data, setData] = useState<Listing>();
   const [busy, setBusy] = useState(false);
@@ -338,12 +597,32 @@ function PluginPage({
   const [error, setError] = useState("");
   const [changes, setChanges] = useState<Values>();
   const [secrets, setSecrets] = useState<Record<string, string>>({});
-  const [health, setHealth] = useState<Health>();
+  const [checked, setChecked] = useState<Health>();
+  const pending = useRef(changes);
+  pending.current = changes;
+  const health = usePluginHealth(engine, head ? data : undefined);
   const [kind, name = id] = id.split(":");
-  const editable = settingsAreEditable();
   const plugin = data?.entries.find((entry) => entry.id === id);
+  const state = plugin && pluginState(plugin, data?.switches);
+  const attention = checked
+    ? checked.state !== "working"
+    : health?.[id] && health[id]?.state !== "working";
+  useEffect(() => {
+    if (!summary || !plugin || !state) return;
+    if (error || attention)
+      summary({ tone: "warn", label: "Needs attention", detail: plugin.label });
+    else if (changes || Object.values(secrets).some(Boolean))
+      summary({ tone: "warn", label: "Unsaved changes", detail: plugin.label });
+    else
+      summary({
+        tone: state.label === "Running" ? "ok" : state.label === "Off" ? "mute" : "warn",
+        label: state.label,
+        detail: plugin.label,
+      });
+    return () => summary(null);
+  }, [summary, plugin, state?.label, error, attention, changes, secrets]);
   const request = (method: string, body?: unknown) => pluginSettingsRequest(engine, method, body);
-  const run = async (action: () => Promise<void>) => {
+  const run: Run = async (action) => {
     setBusy(true);
     setNote("");
     setError("");
@@ -356,20 +635,65 @@ function PluginPage({
       setBusy(false);
     }
   };
-  const load = async () => {
-    setData(await request("GET"));
+  /* Invariant: A form that stays as it is keeps the revision it started from, so a save still finds out that someone else saved. */
+  const load = async (keep?: "form" | "secrets") => {
+    const next: Listing = await request("GET");
+    if (!next.entries.some((entry) => entry.id === id)) {
+      const known = next.switches?.entries.find((entry) => entry.id === id)?.label;
+      openPluginsWithNote(open, `${known ?? name} isn’t installed.`);
+      return;
+    }
+    if (keep === "form")
+      return setData((current) => {
+        const before = pending.current && current?.entries.find((entry) => entry.id === id);
+        if (!before) return next;
+        const { revision, workspace } = before;
+        return {
+          ...next,
+          entries: next.entries.map((entry) =>
+            entry.id === id ? { ...entry, revision, workspace } : entry,
+          ),
+        };
+      });
+    setData(next);
     setChanges(undefined);
-    setSecrets({});
+    setSecrets(keep ? keys : {});
   };
   useEffect(() => {
-    void run(load);
+    void run(() => load());
   }, [engine]);
+  // Why: These are saved together with the settings, because the plugin checks them together.
+  const withSettings = plugin?.canEdit ? (plugin.secrets ?? []) : [];
   const typed = Object.fromEntries(
-    Object.entries(secrets).flatMap(([slot, value]) =>
-      value.trim() ? [[slot, value.trim()]] : [],
-    ),
+    withSettings.flatMap(({ id: slot }) => {
+      const value = secrets[slot]?.trim();
+      return value ? [[slot, value]] : [];
+    }),
   );
+  const keys = typedSecrets(plugin?.bindings ?? [], secrets);
   const dirty = changes !== undefined || Object.keys(typed).length > 0;
+  const type = (slot: string, value: string) =>
+    setSecrets((current) => ({ ...current, [slot]: value }));
+  const repositorySaved = (repository: string, next: SavedValues) =>
+    setData(
+      (current) =>
+        current && {
+          ...current,
+          entries: current.entries.map((entry) =>
+            entry.id === id && entry.repository
+              ? {
+                  ...entry,
+                  repository: {
+                    ...entry.repository,
+                    rows: entry.repository.rows.map((row) =>
+                      row.repository === repository ? { ...row, ...next } : row,
+                    ),
+                  },
+                }
+              : entry,
+          ),
+        },
+    );
   const save = (current: Entry) =>
     run(async () => {
       await request("PUT", {
@@ -378,10 +702,8 @@ function PluginPage({
         values: changes ?? current.workspace,
         ...(Object.keys(typed).length ? { secrets: typed } : {}),
       });
-      setSecrets({});
-      await load();
-      setHealth(undefined);
-      if (kind === "vm-provider") connection.reload();
+      await load("secrets");
+      setChecked(undefined);
       setNote(
         current.restartRequired ? "Settings saved. Restart Paws to apply them." : "Settings saved.",
       );
@@ -389,250 +711,226 @@ function PluginPage({
   const bind = (slot: string, version: number, secret?: string) =>
     run(async () => {
       await request(secret ? "POST" : "DELETE", { id, slot, version, secret });
-      setHealth(undefined);
-      await load();
+      setChecked(undefined);
+      type(slot, "");
+      await load("form");
       setNote(secret ? "Credential saved." : "Credential removed.");
     });
-  const admin = editable && data?.admin === true;
-  const fields = plugin ? shownFields(plugin) : [];
-  const values = changes ?? plugin?.workspace ?? {};
+  if (!head && data && plugin && guidedPlugin(plugin)) {
+    return (
+      <SetupEditor
+        engine={engine}
+        plugin={plugin}
+        onSetupAction={onSetupAction}
+        load={() => load()}
+      />
+    );
+  }
   return (
     <div data-design-primitive="">
-      {createPortal(
-        <header className="settings-head">
-          <div>
-            <a href={routeHref({ view: "workspace", page: "plugins" })}>Plugins</a>
-            <h1>{plugin?.label ?? name}</h1>
-            {plugin && (
-              <p className="settings-lede">
-                Version {plugin.version}
-                {plugin.schemaVersion !== undefined &&
-                  ` · Settings version ${plugin.schemaVersion}`}
-              </p>
-            )}
-          </div>
-        </header>,
-        head,
-      )}
+      {aside &&
+        plugin &&
+        data &&
+        createPortal(
+          <>
+            <section>
+              <h2>{plugin.label}</h2>
+              <dl className="ws-facts">
+                <div>
+                  <dt>Type</dt>
+                  <dd>{pluginKindLabel(plugin.id.split(":")[0]!)}</dd>
+                </div>
+                <div>
+                  <dt>Version</dt>
+                  <dd>{plugin.version}</dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    {state?.label === "Running" ? (
+                      <span className="flag ok">
+                        <CircleCheck size={14} />
+                        {state.label}
+                      </span>
+                    ) : (
+                      state?.label
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Package changes</dt>
+                  <dd>{plugin.restartRequired ? "Restart required" : "Apply immediately"}</dd>
+                </div>
+              </dl>
+              {plugin.package && <p className="plugin-address">{plugin.package}</p>}
+            </section>
+            <section>
+              <h2>Package</h2>
+              <a
+                className="ws-link"
+                href={routeHref({ view: "workspace", page: "plugins" }) + "#packages"}
+              >
+                Manage packages <ArrowRight size={14} />
+              </a>
+            </section>
+          </>,
+          aside,
+        )}
+      {head && createPortal(<PluginHead plugin={plugin} name={name} />, head)}
+      {data &&
+        plugin &&
+        (status
+          ? (body: React.ReactNode) => createPortal(body, status)
+          : (body: React.ReactNode) => body)(
+          <div data-design-primitive="">
+            <PluginStatus
+              details={!!head}
+              engine={engine}
+              plugin={plugin}
+              data={data}
+              health={health}
+              checked={checked}
+              reload={() => run(() => load())}
+            />
+            <PluginActionBar
+              engine={engine}
+              pluginId={id}
+              actions={plugin.actions ?? []}
+              form={{
+                ...(changes && { values: changes }),
+                ...(Object.keys(keys).length > 0 && { secrets: keys }),
+              }}
+              unsaved={dirty || Object.keys(keys).length > 0}
+              disabled={busy}
+              done={() => run(() => load("form"))}
+            >
+              {plugin.canCheck && (
+                <Button
+                  variant="outline"
+                  size="compact"
+                  disabled={busy || dirty}
+                  onClick={() => void run(async () => setChecked(await request("POST", { id })))}
+                >
+                  {id.startsWith("agent-tool:") ? "Test and refresh tools" : "Check now"}
+                </Button>
+              )}
+            </PluginActionBar>
+          </div>,
+        )}
       {error && (
         <p role="alert">
           {error}{" "}
-          <button className="btn compact" disabled={busy} onClick={() => void run(load)}>
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={busy}
+            onClick={() => void run(() => load())}
+          >
             Reload
-          </button>
+          </Button>
         </p>
       )}
       {note && <p role="status">{note}</p>}
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
-      {data && !plugin && (
-        <p className="settings-empty">
-          This plugin isn’t running, so its settings can’t be shown. Your saved settings are kept.
-        </p>
-      )}
       {data && plugin && (
         <div data-plugin-settings="">
-          {(kind === "agent-tool" || kind === "secrets-provider") && (
-            <RepositoryAccess
-              key={plugin.revision}
+          <PluginAddresses
+            id={id}
+            links={plugin.links}
+            copy={plugin.copy}
+            webhooks={(changes?.webhooks ?? plugin.workspace.webhooks) === true}
+          />
+          <PluginSecrets
+            withSettings={withSettings}
+            bindings={plugin.bindings}
+            busy={busy}
+            typed={secrets}
+            type={type}
+            save={(slot, version, secret) => void bind(slot, version, secret)}
+            removeLabel={kind === "agent-tool" ? "Remove key" : "Remove"}
+          />
+          <PluginSettings
+            engine={engine}
+            plugin={plugin}
+            busy={busy}
+            dirty={dirty}
+            changes={changes}
+            setChanges={setChanges}
+            save={() => void save(plugin)}
+            discard={() => {
+              setChanges(undefined);
+              setSecrets(keys);
+            }}
+          />
+          <CodeHostSetupPart id={id} setup={!head} />
+          {head && plugin.repository && (
+            <RepositoryValues
               engine={engine}
-              repositories={data.repositories ?? []}
+              pluginId={id}
+              part={plugin.repository}
+              onSaved={repositorySaved}
+              reload={() => load("form")}
             />
           )}
-          <SettingsSection>Settings</SettingsSection>
-          {plugin.problem && (
-            <p role={admin ? "alert" : undefined}>
-              {admin ? plugin.problem : "A workspace admin has to check these settings."}
+          {head && plugin.member && (
+            <p className="ds-hint">
+              What each person sets for themselves is under{" "}
+              <a href={routeHref({ view: "settings", page: "connections" })}>
+                Settings › Connections
+              </a>
+              .
             </p>
           )}
-          {!admin && (
-            <p className="ds-hint">View only. Ask a workspace admin to change these settings.</p>
-          )}
-          {admin && !plugin.canEdit && !plugin.problem && (
-            <p className="ds-hint">The operator of this Paws manages these settings.</p>
-          )}
-          {admin && plugin.canEdit && plugin.restartRequired && (
-            <RestartPaws
+          {head && plugin.probeFolders && pluginState(plugin, data.switches).works && (
+            <ProbeCollections
+              key={plugin.revision}
               engine={engine}
-              hint={
-                dirty
-                  ? "Save your changes first. They apply after a restart."
-                  : "Saved changes apply after a restart."
-              }
-              disabled={dirty}
+              choices={[
+                ...(data.repositories ?? []).map((repositoryId) => ({
+                  id: repositoryId,
+                  label: repositoryId,
+                })),
+                ...plugin.probeFolders,
+              ]}
             />
           )}
-          {fields.length === 0 && !plugin.secrets?.length && (
-            <p className="settings-empty">This plugin has no settings.</p>
-          )}
-          {fields.map(({ key, schema, label, help, everywhere }) => {
-            const source = Object.hasOwn(values, key)
-              ? everywhere
-                ? "Applies to every workspace of this Paws."
-                : "Workspace setting."
-              : Object.hasOwn(plugin.defaults, key)
-                ? "Plugin default."
-                : "Not set.";
-            const own =
-              plugin.repositoryKeys.includes(key) &&
-              "A repository can set its own value in .agents/paws.yaml.";
-            const change = (value: unknown) => {
-              const next = { ...values };
-              if (value === undefined) delete next[key];
-              else next[key] = value;
-              setChanges(next);
-            };
-            return (
-              <SettingsRow
-                key={key}
-                label={label}
-                hint={[help, source, own].filter(Boolean).join(" ")}
-              >
-                <fieldset disabled={!admin || !plugin.canEdit || busy} className="min-w-0">
-                  <Field
-                    label={label}
-                    schema={schema}
-                    value={Object.hasOwn(values, key) ? values[key] : plugin.defaults[key]}
-                    set={change}
-                  />
-                  {admin && plugin.canEdit && Object.hasOwn(values, key) && (
-                    <button
-                      type="button"
-                      className="btn compact"
-                      data-variant="ghost"
-                      onClick={() => change(undefined)}
-                    >
-                      Reset
-                    </button>
-                  )}
-                </fieldset>
-              </SettingsRow>
-            );
-          })}
-          {admin &&
-            plugin.canEdit &&
-            plugin.secrets?.map((slot) => (
-              <SettingsRow
-                key={slot.id}
-                label={slot.label}
-                hint={[slot.help, "Leave blank to keep the current one."].filter(Boolean).join(" ")}
-              >
-                <input
-                  type="password"
-                  aria-label={slot.label}
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  maxLength={8192}
-                  disabled={busy}
-                  value={secrets[slot.id] ?? ""}
-                  onChange={(e) => setSecrets({ ...secrets, [slot.id]: e.target.value })}
-                />
-              </SettingsRow>
-            ))}
-          {plugin.bindings.map((slot) => (
-            <SettingsRow
-              key={slot.id}
-              label={slot.label}
-              hint={[
-                slot.help,
-                slot.version
-                  ? "Connected. Paws never displays a saved credential."
-                  : "Not connected.",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {admin && (
-                <form
-                  className="settings-panel-actions"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const input = event.currentTarget.querySelector("input")!;
-                    const secret = input.value.trim();
-                    input.value = "";
-                    if (secret) void bind(slot.id, slot.version, secret);
-                  }}
-                >
-                  <input
-                    type="password"
-                    aria-label={slot.label}
-                    required
-                    maxLength={8192}
-                    autoComplete="new-password"
-                    disabled={busy || dirty}
-                  />
-                  <button className="btn compact" disabled={busy || dirty}>
-                    {slot.version ? "Replace" : "Connect"}
-                  </button>
-                  {slot.version > 0 && (
-                    <button
-                      className="btn compact"
-                      disabled={busy || dirty}
-                      type="button"
-                      onClick={() => void bind(slot.id, slot.version)}
-                    >
-                      {kind === "agent-tool" ? "Remove key" : "Remove"}
-                    </button>
-                  )}
-                </form>
-              )}
-            </SettingsRow>
-          ))}
-          {plugin.canCheck && (
-            <SettingsRow label="Health" hint={health ? labels[health.state] : "Not checked yet"}>
-              {health?.facts.map((fact, i) => (
-                <p key={i}>
-                  {fact.name} · {fact.text}
-                </p>
-              ))}
-              {admin && (
-                <button
-                  className="btn compact"
-                  disabled={busy || dirty}
-                  onClick={() => void run(async () => setHealth(await request("POST", { id })))}
-                >
-                  {id === "agent-tool:mcp" ? "Test and refresh tools" : "Check now"}
-                </button>
-              )}
-            </SettingsRow>
-          )}
-          {admin && plugin.canEdit && (dirty || plugin.problem) && (
-            <div className="settings-panel-actions">
-              <button className="btn primary" disabled={busy} onClick={() => void save(plugin)}>
-                Save settings
-              </button>
-              <button
-                className="btn"
-                disabled={busy || !dirty}
-                onClick={() => {
-                  setChanges(undefined);
-                  setSecrets({});
-                }}
-              >
-                Discard
-              </button>
-            </div>
-          )}
+          {head &&
+            !plugin.probeFolders &&
+            (kind === "agent-tool" || kind === "secrets-provider") && (
+              <RepositoryAccess
+                key={plugin.revision}
+                engine={engine}
+                repositories={data.repositories ?? []}
+              />
+            )}
+          {head && <PluginLog engine={engine} id={id} revision={data} />}
+          {head && plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
         </div>
       )}
     </div>
   );
 }
 
-/* Why: The header and the VM provider's connection come before the settings, and the connection paints its own markup, so each has its own place on the page. */
-export function mountPluginPage(root: HTMLElement, engine: string, connection: Connection) {
+export function mountPluginPage(
+  root: HTMLElement,
+  engine: string,
+  open: (path: string) => void,
+  summary?: (value: ViewStatus | null) => void,
+) {
   const id = root.dataset.plugin!;
-  const [kind, name] = id.split(":");
   const head = document.querySelector<HTMLElement>("#plugin-head");
-  if (!head) return;
-  const provider = document.querySelector<HTMLElement>("#plugin-connection");
-  if (provider && kind === "vm-provider") connection.mount(provider, engine, name);
+  const status = document.querySelector<HTMLElement>("#plugin-status");
+  if (!head || !status) return;
   renderMarkup(
     root,
     <PluginPage
       engine={engine}
       id={id}
       head={head}
-      connection={connection}
+      summary={summary}
+      aside={root.closest(".ws-layout")?.querySelector<HTMLElement>("[data-ws-summary]")}
+      status={status}
+      open={open}
       key={`${workspaceReader()} ${id}`}
     />,
     { preserveEdits: false },

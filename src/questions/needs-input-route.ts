@@ -1,7 +1,10 @@
+import { send } from "../http-contract";
+import { needsInputContract as contract } from "./http-contracts";
 import {
   recentResultsSteps,
   seeResultSteps,
   needsInputSteps,
+  questionDeliverySteps,
   RISK_WAIT_REASON,
   START_WAIT_KIND,
   type Db,
@@ -12,6 +15,7 @@ export const NEEDS_INPUT_PATH = "/api/needs-input";
 
 export type NeedsInputItem = {
   questionId: string | null;
+  undeliveredTo?: string;
   itemId: string;
   itemKey: string;
   title: string;
@@ -51,7 +55,9 @@ export async function handleNeedsInput(
   if (!seen && url.pathname !== NEEDS_INPUT_PATH) return null;
   const { store, principal, sessionIds } = options;
   if (principal === undefined || sessionIds === undefined)
-    return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    return seen
+      ? Response.json({ error: "Sign in to Paws." }, { status: 401 })
+      : send(contract, 401, { error: "Sign in to Paws." });
   const reader = { workspaceId: principal.workspaceId, userId: principal.userId, sessionIds };
   if (seen) {
     if (request.method !== "POST")
@@ -66,12 +72,21 @@ export async function handleNeedsInput(
   if (request.method !== "GET")
     return new Response(null, { status: 405, headers: { allow: "GET" } });
   const rows = await store.run((q) => needsInputSteps(q, reader));
+  const failed = await store.run((q) =>
+    questionDeliverySteps(
+      q,
+      rows.flatMap((row) => (row.questionId ? [row.questionId] : [])),
+    ),
+  );
   const results = await store.run((q) => recentResultsSteps(q, reader, Date.now()));
   const body: NeedsInputList = {
     count: rows.length,
     ...(results.length ? { results } : {}),
     items: rows.map((row) => ({
       questionId: row.questionId,
+      ...(row.questionId && failed.has(row.questionId)
+        ? { undeliveredTo: failed.get(row.questionId)!.undeliveredTo }
+        : {}),
       itemId: row.itemId,
       itemKey: row.itemKey,
       title: row.title,
@@ -79,5 +94,5 @@ export async function handleNeedsInput(
       askedAt: row.askedAt,
     })),
   };
-  return Response.json(body, { headers: { "cache-control": "no-store" } });
+  return send(contract, 200, body);
 }

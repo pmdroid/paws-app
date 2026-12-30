@@ -2,7 +2,6 @@ import { journalCaught } from "../journal";
 import type { MetricsRecorder } from "../metrics";
 import { routes as agentsRoutes } from "./request-routes/agents";
 import { routes as alertsRoutes } from "./request-routes/alerts";
-import { routes as aliasesRoutes } from "./request-routes/aliases";
 import { routes as authRoutes } from "./request-routes/auth";
 import { routes as closeoutArtifactRoutes } from "./request-routes/closeout-artifact";
 import { routes as costsRoutes } from "./request-routes/costs";
@@ -24,6 +23,7 @@ import { routes as otherRoutes } from "./request-routes/other";
 import { routes as overviewRoutes } from "./request-routes/overview";
 import { routes as pagesRoutes } from "./request-routes/pages";
 import { routes as questionsRoutes } from "./request-routes/questions";
+import { routes as repositoriesRoutes } from "./request-routes/repositories";
 import { routes as reviewFindingsRoutes } from "./request-routes/review-findings";
 import { routes as followUpsRoutes } from "./request-routes/follow-ups";
 import { routes as runnerEnrollmentsRoutes } from "./request-routes/runner-enrollments";
@@ -33,6 +33,7 @@ import { routes as sessionRoutes } from "./request-routes/session";
 import { routes as settingsRoutes } from "./request-routes/settings";
 import { routes as setupRoutes } from "./request-routes/setup";
 import { routes as statusRoutes } from "./request-routes/status";
+import { routes as stuckWorkRoutes } from "./request-routes/stuck-work";
 import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
 import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
 import { routes as workRoutes } from "./request-routes/work";
@@ -41,7 +42,6 @@ import { routes as workspacesRoutes } from "./request-routes/workspaces";
 const ROUTES = [
   ...agentsRoutes,
   ...alertsRoutes,
-  ...aliasesRoutes,
   ...authRoutes,
   ...closeoutArtifactRoutes,
   ...costsRoutes,
@@ -63,6 +63,7 @@ const ROUTES = [
   ...overviewRoutes,
   ...pagesRoutes,
   ...questionsRoutes,
+  ...repositoriesRoutes,
   ...reviewFindingsRoutes,
   ...followUpsRoutes,
   ...runnerEnrollmentsRoutes,
@@ -72,6 +73,7 @@ const ROUTES = [
   ...settingsRoutes,
   ...setupRoutes,
   ...statusRoutes,
+  ...stuckWorkRoutes,
   ...visualReviewChangesRoutes,
   ...vmHostsRoutes,
   ...workRoutes,

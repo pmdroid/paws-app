@@ -1,5 +1,4 @@
 import { generateKeyPairSync } from "node:crypto";
-import { systemClock } from "../src/core";
 import { expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
@@ -12,10 +11,7 @@ import {
 } from "../src/acp";
 import { createGitHubTokenProvider } from "./github-host";
 import { createRepositoryGit } from "../src/loop";
-import { getWorkItem, JobLoop, OutboxDispatcher } from "../src/db";
 import { tempHome } from "./helpers";
-import { attachTestWork, testIssue } from "./start-work";
-import { tempStore } from "./pglite";
 
 const token = "synthetic-host-git-token";
 
@@ -158,6 +154,7 @@ test("host credentials reach real host clone and fetch without reaching reposito
       `import {writeFileSync} from "node:fs";writeFileSync(${JSON.stringify(leaked)},JSON.stringify({leaked:JSON.stringify(process.env).includes(${JSON.stringify(token)})||JSON.stringify(process.argv).includes(${JSON.stringify(token)})}));await import(${JSON.stringify(resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"))});`,
     );
     const result = await runAgent({
+      profile: { agent: "claude", model: null },
       role: "implementer",
       itemId: "task",
       runId: "run",
@@ -173,6 +170,7 @@ test("host credentials reach real host clone and fetch without reaching reposito
     });
     expect(result.stopReason).toBe("end_turn");
     const executed = await executeItem({
+      profile: { agent: "claude", model: null },
       owner: "acme",
       repo: "private",
       remoteUrl,
@@ -192,74 +190,6 @@ test("host credentials reach real host clone and fetch without reaching reposito
       "Updated source\n",
     );
     expect(JSON.parse(await readFile(leaked, "utf8"))).toEqual({ leaked: false });
-    const { db, close } = await tempStore();
-    const orchestratedRoot = join(home, "orchestrated-paws");
-    const jobs = new JobLoop(db, systemClock);
-    const outbox = new OutboxDispatcher(db, systemClock);
-    let checkedReads = 0;
-    const priorCa = process.env.GIT_SSL_CAINFO;
-    process.env.GIT_SSL_CAINFO = cert;
-    const orchestrator = attachTestWork({
-      store: db,
-      jobs,
-      outbox,
-      pawsRoot: orchestratedRoot,
-      home,
-      repositories: [{ owner: "acme", repo: "private", remoteUrl }],
-      issues: [testIssue("PRIVATE-1", { title: "Explain the readme", mode: "answer" })],
-      repositoryAccess: async (_repository, _signal, purpose) => {
-        expect(purpose).toBe("read");
-        checkedReads++;
-        return true;
-      },
-      repositoryToken: async (_item, _repository, _signal, purpose) => {
-        expect(purpose).toBe("read");
-        return provider.token();
-      },
-      launch(input) {
-        expect(input.purpose).toBe("answer");
-        expect(input.prompt).toContain("./repository");
-        return {
-          command: process.execPath,
-          args: [wrapper, trace, script],
-          env: { PATH: "/usr/bin:/bin", HOME: home },
-        };
-      },
-    });
-    try {
-      await writeFile(
-        script,
-        JSON.stringify({
-          steps: [
-            { type: "fs_read", path: "repository/README.md" },
-            {
-              type: "update",
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "Complete private repository explanation." },
-              },
-            },
-            { type: "end" },
-          ],
-        }),
-      );
-      const item = await orchestrator.startIssue();
-      await jobs.tick();
-      expect((await getWorkItem(db, item.id))?.state).toBe("completed");
-      expect(checkedReads).toBe(1);
-      expect(
-        await readFile(
-          join(orchestratedRoot, "tasks", item.id, "answer", "repository", "README.md"),
-          "utf8",
-        ),
-      ).toBe("Updated source\n");
-      expect(JSON.parse(await readFile(leaked, "utf8"))).toEqual({ leaked: false });
-    } finally {
-      await orchestrator.shutdown();
-      await close();
-      if (priorCa === undefined) delete process.env.GIT_SSL_CAINFO;
-      else process.env.GIT_SSL_CAINFO = priorCa;
-    }
     expect(accepted).toBeGreaterThan(3);
     expect(assertions).toBeGreaterThanOrEqual(8);
   } finally {

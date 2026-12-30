@@ -56,7 +56,7 @@ test("one pending draft shows every section, previews nothing, and explains appr
     split: split(),
     identifier: "ENG-102",
     question: question(1),
-    linear: true,
+    tracker: "Linear",
   });
   const words = text(html);
   expect(words).toContain("Review the proposed split");
@@ -92,7 +92,7 @@ test("Suggest edits opens the feedback panel in place of the buttons, and Cancel
     split: split({ id: "split-edit" }),
     identifier: "ENG-102",
     question: question(1, { id: "q-edit" }),
-    linear: true,
+    tracker: "Linear",
   };
   openSplitFeedback("q-edit", true);
   const open = splitCard(input);
@@ -113,7 +113,7 @@ test("drafts that touch the same files chain, and selecting one shows it in full
     split: chained,
     identifier: "ENG-102",
     question: question(2),
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(first)).toContain(
     "The agent proposes splitting ENG-102 into two sub-issues. Both changes touch the same files, so the second waits for the first to merge.",
@@ -140,7 +140,7 @@ test("drafts that touch the same files chain, and selecting one shows it in full
     split: chained,
     identifier: "ENG-102",
     question: question(2),
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(second)).toContain("Move the writer is too big.");
   expect(second).toContain(
@@ -148,7 +148,14 @@ test("drafts that touch the same files chain, and selecting one shows it in full
   );
   selectSplitDraft("split-chain", 9);
   expect(
-    text(splitCard({ split: chained, identifier: "ENG-102", question: question(2), linear: true })),
+    text(
+      splitCard({
+        split: chained,
+        identifier: "ENG-102",
+        question: question(2),
+        tracker: "Linear",
+      }),
+    ),
   ).toContain("Move the reader is too big.");
 });
 
@@ -161,7 +168,7 @@ test("longer chains and multiple dependencies name every earlier draft", () => {
     }),
     identifier: "ENG-102",
     question: question(3),
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(html)).toContain(
     "into three sub-issues. The changes touch the same files, so each waits for the one before it to merge.",
@@ -178,7 +185,7 @@ test("independent drafts run in parallel", () => {
     split: split({ drafts: [draft("Move the reader"), draft("Move the writer")] }),
     identifier: "ENG-102",
     question: question(2),
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(html)).toContain("Both changes can run in parallel.");
   expect(html).toContain("<small>Parallel</small>");
@@ -195,7 +202,7 @@ test("a draft shows only the sections the stored proposal holds", () => {
       }),
       identifier: "ENG-102",
       question: question(1),
-      linear: true,
+      tracker: "Linear",
     }),
   );
   expect(html).not.toContain("Proposed change");
@@ -209,8 +216,7 @@ test("native work can be approved without a Linear source and nothing names Line
     split: split(),
     identifier: "PAWS-7",
     question: question(1, { links: [] }),
-    linear: false,
-    native: true,
+    tracker: null,
   });
   expect(html).toContain('name="option" value="Split into 1 sub-issue"');
   expect(html).toContain("Approve split</button>");
@@ -222,13 +228,12 @@ test("native work can be approved without a Linear source and nothing names Line
   expect(html).toContain("Send feedback</button>");
 });
 
-test("an item with neither Linear nor native eligibility cannot approve a split", () => {
+test("a question that offers no split cannot approve one", () => {
   const html = splitCard({
     split: split(),
     identifier: "ENG-102",
-    question: question(1, { links: [] }),
-    linear: false,
-    native: false,
+    question: question(1, { links: [], options: ["Keep as one issue"] }),
+    tracker: null,
   });
   expect(html).not.toContain("Approve split");
   expect(text(html)).toContain("This split cannot be approved here.");
@@ -240,7 +245,7 @@ test("a question answered only in the source conversation shows no form", () => 
     split: split(),
     identifier: "ENG-102",
     question: question(1, { answerable: false }),
-    linear: true,
+    tracker: "Linear",
   });
   expect(html).not.toContain("data-question-answer");
   expect(html).toContain("Decide this split in the source conversation.");
@@ -248,7 +253,11 @@ test("a question answered only in the source conversation shows no form", () => 
 });
 
 test("a stale proposal is read-only", () => {
-  const html = splitCard({ split: split({ stale: true }), identifier: "ENG-102", linear: true });
+  const html = splitCard({
+    split: split({ stale: true }),
+    identifier: "ENG-102",
+    tracker: "Linear",
+  });
   expect(html).not.toContain("data-question-answer");
   expect(text(html)).toContain("ENG-102 no longer waits for this decision");
   expect(html).toContain('data-split-status="asked-stale"');
@@ -261,7 +270,7 @@ test("a rejected proposal keeps its drafts read-only, and sent feedback collapse
       drafts: [draft("Move the reader"), draft("Move the writer", [0])],
     }),
     identifier: "ENG-102",
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(rejected)).toContain("Keeping ENG-102 as one issue");
   expect(text(rejected)).toContain(
@@ -274,7 +283,7 @@ test("a rejected proposal keeps its drafts read-only, and sent feedback collapse
   const edited = splitCard({
     split: split({ status: "edited" }),
     identifier: "ENG-102",
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(edited)).toContain("Feedback sent");
   expect(text(edited)).toContain("The agent is revising the proposal. No sub-issues were created.");
@@ -290,7 +299,7 @@ test("automatic approval, partial filing and filed children", () => {
     drafts,
     children: [{ position: 0, identifier: "ENG-201", url: null, merged: false }],
   });
-  const filing = text(splitCard({ split: filingSplit, identifier: "ENG-102", linear: true }));
+  const filing = text(splitCard({ split: filingSplit, identifier: "ENG-102", tracker: "Linear" }));
   expect(splitParentStatus(filingSplit)?.label).toBe("Filing sub-issues");
   expect(text(splitBranch(filingSplit))).toContain("Split approved automatically");
   expect(filing).toContain("Paws approved the split automatically");
@@ -303,7 +312,9 @@ test("automatic approval, partial filing and filed children", () => {
     filedAt: "2026-12-21T10:05:00.000Z",
     children: [{ position: 0, identifier: "ENG-201", url: null, merged: false }],
   });
-  const partial = text(splitCard({ split: partialSplit, identifier: "ENG-102", linear: true }));
+  const partial = text(
+    splitCard({ split: partialSplit, identifier: "ENG-102", tracker: "Linear" }),
+  );
   expect(text(splitRail({ split: partialSplit }))).toContain("Only 1 of 2 sub-issues were filed.");
   expect(partial).toContain("Paws did not file this sub-issue.");
 
@@ -330,7 +341,7 @@ test("automatic approval, partial filing and filed children", () => {
       ],
     }),
     identifier: "ENG-102",
-    linear: true,
+    tracker: "Linear",
   });
   expect(text(filed)).toContain("Sub-issues");
   expect(filed).toMatch(/href="[^"]*\/issues\/ENG-201">/);
@@ -346,9 +357,9 @@ test("automatic approval, partial filing and filed children", () => {
     closedAt: "2026-12-21T12:00:00.000Z",
   });
   expect(splitParentStatus(closedSplit)?.label).toBe("Done · Both sub-issues merged");
-  expect(text(splitCard({ split: closedSplit, identifier: "ENG-102", linear: true }))).toContain(
-    "Paws marked ENG-102 done.",
-  );
+  expect(
+    text(splitCard({ split: closedSplit, identifier: "ENG-102", tracker: "Linear" })),
+  ).toContain("Paws marked ENG-102 done.");
 });
 
 test("feedback that reads as a decision word is caught before it is sent", () => {

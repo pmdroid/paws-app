@@ -1,11 +1,12 @@
+import { z } from "zod";
 import { boatCatalogue } from "./catalogue";
 import { createBoat, type BoatOptions } from "./client";
 import {
   definePlugin,
   isVmProviderError,
   type PluginHost,
-  type PluginSettingsDeclaration,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
@@ -14,6 +15,7 @@ import {
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
+  type VmNetwork,
   type VmRemoteInstall,
   type VmRunnerBootstrap,
 } from "../../../src/plugins/api";
@@ -39,6 +41,9 @@ export { BOAT_ENDPOINT, createBoat, hasBoatCode } from "./client";
 export type { BoatOptions };
 export type BoatVmPlugin = ReturnType<typeof createBoatVmPlugin>;
 
+// Why: Boat's provider-only policy keeps the empty allowlist and has no outbound setting.
+const BOAT_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };
+
 export const BOAT_PREPARE_COMMAND = [
   "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
   "sudo chown root:root /opt",
@@ -47,7 +52,7 @@ export const BOAT_PREPARE_COMMAND = [
   "printf '%s\\n' 'vm.overcommit_memory = 1' | sudo tee /etc/sysctl.d/90-paws-overcommit.conf >/dev/null",
   "sudo chmod 0644 /etc/sysctl.d/90-paws-overcommit.conf",
   "sudo sysctl -q -p /etc/sysctl.d/90-paws-overcommit.conf",
-  "if getent passwd paws-agent >/dev/null; then sudo mkdir -p /var/lib/paws-agent/.local/share && sudo chown paws-agent:paws-agent /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share && sudo chmod 2770 /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
+  "if getent passwd paws-runner >/dev/null; then sudo install -d -m 0700 -o paws-runner -g paws-runner /var/lib/paws-agent/.local /var/lib/paws-agent/.local/share; fi",
 ].join(" && ");
 
 export type BoatVmBootstrap = Omit<
@@ -60,43 +65,29 @@ export type BoatVmBootstrap = Omit<
   withBootstrapFirewall<T>(name: string, action: () => Promise<T>): Promise<T>;
 };
 
-export const boatSettings = {
-  schemaVersion: 2,
-  scope: "workspace",
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      snapshot: {
-        type: "string",
-        maxLength: 68,
-        pattern: "^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$",
-      },
-      prepareSnapshot: { type: "boolean" },
-    },
-  },
-  defaults: { prepareSnapshot: true },
-  secrets: [
-    {
-      id: "token",
-      credentialKind: "api-token",
-      label: "Boat API token",
-      help: "Connect a Boat workspace for runner VMs.",
-    },
-  ],
-  fields: [
-    {
-      id: "snapshot",
-      label: "Issue VM snapshot",
-      help: "Leave blank to use the snapshot Paws prepares, or the default image without one.",
-    },
-    {
-      id: "prepareSnapshot",
-      label: "Prepare a snapshot for each Paws version, so new VMs start faster",
-      scope: "installation",
-    },
-  ],
-} as const satisfies PluginSettingsDeclaration;
+const values = z.strictObject({
+  snapshot: z
+    .string()
+    .max(68)
+    .regex(/^(?:bsh_[A-Za-z0-9]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/)
+    .optional()
+    .meta({
+      title: "Issue VM snapshot",
+      description:
+        "Leave blank to use the snapshot Paws prepares, or the default image without one.",
+    }),
+  prepareSnapshot: z.boolean().default(true).meta({
+    title: "Prepare a snapshot for each Paws version, so new VMs start faster",
+    scope: "installation",
+  }),
+});
+const secrets = z.strictObject({
+  token: z.string().meta({
+    title: "Boat API token",
+    description: "Connect a Boat workspace for runner VMs.",
+    credentialKind: "api-token",
+  }),
+});
 
 export const boatVmDefinition = definePlugin({
   kind: "vm-provider",
@@ -106,12 +97,27 @@ export const boatVmDefinition = definePlugin({
     reuseSleeping: true,
     label: "Boat",
     member: true,
+    deletedOnStop: "Turn zero data retention off for the boat account, then try again.",
+    bareSnapshotScope: true,
   },
   name: "boat",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.2.0",
   needs: [],
-  settings: boatSettings,
+  hosts: ["boat.dev", "docs.boat.dev"],
+  settings: pluginSettings({
+    schemaVersion: 2,
+    scope: "workspace",
+    values,
+    secrets,
+    links: [
+      { label: "Open Boat", url: "https://boat.dev" },
+      {
+        label: "Boat documentation",
+        url: "https://docs.boat.dev/api/reference/sandboxes/create-sandbox",
+      },
+    ],
+  }),
 });
 
 export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unknown) => boolean) {
@@ -160,11 +166,12 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     },
     exec: (name, command, options?: { timeoutMs?: number }) =>
       client.execVm(name, command, options),
-    async closeInbound(name: string) {
+    async verifyNetwork(name: string) {
       await client.closeInbound(name);
       await client.verifyInboundPolicy(name, true);
+      return BOAT_NETWORK;
     },
-  } satisfies VmAdapter & { closeInbound(name: string): Promise<void> };
+  } satisfies VmAdapter;
 
   async function withBootstrapFirewall<T>(name: string, action: () => Promise<T>): Promise<T> {
     await client.verifyInboundPolicy(name, true);
@@ -177,7 +184,7 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
     async launch<T>(name: string, enroll: () => Promise<T>, start: () => Promise<void>) {
       const identity = await withBootstrapFirewall(name, enroll);
       await withBootstrapFirewall(name, start);
-      await adapter.closeInbound(name);
+      await adapter.verifyNetwork(name);
       return identity;
     },
     async prepare(name, timeoutMs) {
@@ -247,8 +254,6 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       sleep: true,
       exec: true,
       snapshot: true,
-      closeInbound: true,
-      inbound: "provider-only",
     } as const,
     adapter: {
       ...adapter,
@@ -272,7 +277,6 @@ export function createBoatVmPlugin(client: BoatTransport, isMissing: (error: unk
       bootstrap,
       inspect,
       listVms: () => client.listVms(),
-      verifyInbound: (name: string) => client.verifyInboundPolicy(name, true),
     },
   };
   return plugin satisfies VmProviderPlugin;

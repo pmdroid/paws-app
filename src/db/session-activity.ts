@@ -1,9 +1,8 @@
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, like, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
 import { interimResponseSteps } from "./session-done";
 import { emitSessionMirrorEventSteps } from "./session-mirror";
-import { readSettingSectionsSteps } from "./settings";
 
 export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
 export type SessionActivityKind = (typeof SESSION_ACTIVITY_KINDS)[number];
@@ -61,6 +60,49 @@ export function* recordSessionActivitySteps(
 
 export const SESSION_ACTIVITY_LIMIT = 500;
 
+// Invariant: Match the same per-item messages as the issue reader. A shared tracker session must not supply a sibling issue's preview.
+export function* latestSessionMessagesSteps(
+  q: Q,
+  items: readonly { id: string; pawsOnly: boolean }[],
+) {
+  const latest = new Map<string, { id: number; at: string; preview: string }>();
+  if (!items.length) return latest;
+  const t = q.t.sessionActivity;
+  const native = items.filter((row) => row.pawsOnly).map((row) => row.id);
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinctOn([t.itemId], {
+        itemId: t.itemId,
+        id: t.id,
+        at: t.createdAt,
+        preview: sql<string>`left(${t.body}, 240)`,
+      })
+      .from(t)
+      .where(
+        and(
+          inArray(
+            t.itemId,
+            items.map((row) => row.id),
+          ),
+          or(
+            inArray(t.itemId, native),
+            like(t.sourceKey, "paws-action:%"),
+            like(t.sourceKey, "post:update:%"),
+          ),
+        ),
+      )
+      .orderBy(t.itemId, desc(t.createdAt), desc(t.id)),
+  );
+  for (const row of rows)
+    if (row.itemId)
+      latest.set(row.itemId, {
+        id: row.id,
+        at: new Date(row.at).toISOString(),
+        preview: row.preview,
+      });
+  return latest;
+}
+
 /* Invariant: The entries of an item's session, oldest first: those that name the item, and those posted to its session without naming an item. Only the newest `SESSION_ACTIVITY_LIMIT` are returned. */
 export function* sessionActivitySteps(
   q: Q,
@@ -88,16 +130,6 @@ export function* sessionActivitySteps(
   return rows
     .toReversed()
     .flatMap((row) => (isSessionActivityKind(row.kind) ? [{ ...row, kind: row.kind }] : []));
-}
-
-/* Invariant: Whether questions are mirrored to the Linear agent session: the `mirror_questions` field of the saved `linear_session` settings. On unless an admin turned it off. */
-export function* linearQuestionMirrorSteps(q: Q): Steps<boolean> {
-  const section = (yield* readSettingSectionsSteps(q, ["linear_session"]))["linear_session"];
-  return !(
-    typeof section === "object" &&
-    section !== null &&
-    (section as Record<string, unknown>)["mirror_questions"] === false
-  );
 }
 
 const SESSION_ACTION_KEY = "paws-action:";

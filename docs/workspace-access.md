@@ -4,6 +4,46 @@ People sign in to Paws with GitHub. The first person to use the setup link becom
 
 To use Paws on your own without a GitHub account, [open Paws on your own computer](#open-paws-on-your-own-computer).
 
+## Start with a private setup link
+
+On a **new Linux installation** you can opt into guided setup. For your own account, use this from a login session with a systemd user manager.
+
+```sh
+curl -fsSL https://get.paws.boo | sudo sh -s -- --setup
+```
+
+This starts `paws-personal.service` under your account. It uses `~/.paws` and can see the same checkouts as you. It runs while your systemd user manager runs. Back up that home before upgrades. For a team, use `--team-setup` instead. The team service uses the restricted `paws` account and `/var/lib/paws`. Set up your HTTPS reverse proxy first. Preserve the original Host and Origin headers and forward requests to `127.0.0.1:8787`. Paws checks that your browser can reach this listener through the proxy before it enables GitHub sign-in. Keep the personal dashboard off the proxy.
+
+If you already have the standalone executable and a fresh home, run `paws setup` as the user who will run Paws. Keep the terminal open. After setup, start it with `paws` using the same home. The chosen access mode stays with this workspace.
+
+Open the private link on the installing computer within 15 minutes. On a remote personal host, forward both ports with `ssh -L 8788:127.0.0.1:8788 -L 8787:127.0.0.1:8787 <server>`. For a team only forward 8788. Keep the link private. You can recover an unused link with `paws setup-link` as the owner or `sudo -u paws env PAWS_HOME=/var/lib/paws paws setup-link` for a team.
+
+If you close the tab before choosing access, restart setup for a fresh link. Use `systemctl --user restart paws-personal.service` for a packaged personal installation or `sudo systemctl restart paws.service` for a team. After choosing access, return to the dashboard or use the team setup link to finish GitHub sign-in. Existing installations use their usual upgrade and sign-in process.
+
+## Finish setup
+
+Pick Local to start work in the dashboard, GitHub for repositories and pull requests, or Linear to delegate issues. Choose delivery before connecting each provider. Leave public delivery off for a private installation. [Webhook setup](webhook-address.md) covers the separate listener, Tailscale Funnel and verification.
+
+Install the plugins you want. You can defer agent sign-in and runner preparation. Keep the tab open if Paws asks to restart. Finish opens **Projects**, even when the workspace has no repositories. Select **Add project** to inspect a folder or repository. Review any proposed policy changes before creating a setup branch or pull request.
+
+Invited members sign in with the invited GitHub account. The member guide shows their workspace, personal connections and access. It can be resumed from Overview. A member can enter the workspace with no VM allowance or agent account.
+
+## Settings of a person and of the workspace
+
+**My costs** shows paid usage recorded against your work, including agent charges, runner time and VMs. Grouping by project still shows only your share. Reassigning an issue does not move past charges. **Workspace costs** lets admins compare members, see unused runner time and include the estimated value of subscription usage. Dates use UTC.
+
+**Settings** has what counts only for you: **Account**, **Agent accounts**, **Connections** and **VM costs**. **VM costs** only shows: your own VMs, how many you have in use and can have at once, and what they cost this month. **Workspace** has what counts for everyone. Only admins can open it:
+
+| Group    | Pages                                                                             |
+| -------- | --------------------------------------------------------------------------------- |
+| People   | Members, Agent accounts, Audit history                                            |
+| Plugins  | Plugins, with [a page for each plugin](plugins.md#find-a-plugin-and-its-settings) |
+| Work     | Agent instructions, Merging, Queue and limits, Item limits, Background helpers    |
+| Machines | Virtual machines                                                                  |
+| System   | Health, Storage, Alerts, Webhooks, Experimental                                   |
+
+**Overview** opens first and links to all of them.
+
 ## Set up GitHub sign-in
 
 [Create a GitHub App](github-app.md#create-the-app). Register `https://YOUR-PAWS-HOST/auth/github/callback` for sign-in. This works before you install the GitHub plugin for repository access.
@@ -27,7 +67,7 @@ When Paws says it is ready for the first admin, run `paws setup-link` on the ser
 
 ### Behind a proxy
 
-When a proxy in front of Paws terminates HTTPS, such as a Render web service, set `PAWS_PUBLIC_TLS=proxy` and leave out `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. `PAWS_PUBLIC_URL` stays the `https:` origin the browser sees. Paws loads no certificate and serves plain HTTP on `PAWS_HOST`:`PAWS_PORT`. It treats each request as arriving on that HTTPS origin and keys the sign-in limits on the last `X-Forwarded-For` entry, which the proxy appends, falling back to the socket peer when the header is missing. Proxy mode trusts that the proxy is the only route to `PAWS_PORT` and that the last `X-Forwarded-For` entry is the client; anything that reaches the port directly can choose its own address. Runner control (`PAWS_RUNNER_HOST`) needs its own certificate and is not available in proxy mode yet.
+When a proxy in front of Paws terminates HTTPS, such as a Render web service, set `PAWS_PUBLIC_TLS=proxy` and leave out `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`. `PAWS_PUBLIC_URL` stays the `https:` origin the browser sees. Paws loads no certificate and serves plain HTTP on `PAWS_HOST`:`PAWS_PORT`. It treats each request as arriving on that HTTPS origin and keys the sign-in limits on the last `X-Forwarded-For` entry, which the proxy appends, falling back to the socket peer when the header is missing. Proxy mode trusts that the proxy is the only route to `PAWS_PORT` and that the last `X-Forwarded-For` entry is the client; anything that reaches the port directly can choose its own address. Runners join and work through the same HTTPS origin, so the proxy must pass on `/v1/` and `/api/runner-enrollments` with the headers of each request and answer. A runner treats a 401, 403 or 404 without Paws' `x-paws-runner-answer` header as an outage of the proxy and tries again. To keep runners off the proxy, give them [a private enrollment address](runner-enrollment.md#a-private-enrollment-address).
 
 ## Invite people and manage access
 
@@ -35,7 +75,7 @@ An admin [invites a GitHub login](setup-without-an-issue-source.md#invites) as `
 
 In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners. You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
 
-Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or revoke consent in [GitHub credit](github-app.md#credit-link). Paws never needs your private email address.
+Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or remove the link in [Settings › Connections](github-app.md#credit-link). Paws never needs your private email address.
 
 ### When nobody can sign in
 
@@ -49,17 +89,17 @@ paws admin-link 12345+ada@users.noreply.github.com
 
 The link signs in an active admin once, within 15 minutes. **Workspace › Audit history** records its use.
 
-If you previously supplied GitHub App credentials through the environment, use this link to open **Workspace › Integrations**. Install the GitHub plugin if it is missing. Enter the existing App ID, client ID, client secret, private key and webhook secret, then confirm with the same admin’s GitHub account. Paws uses only the credentials saved in the UI. Existing credentials saved in the UI continue to work.
+If you previously supplied GitHub App credentials through the environment, use this link to open **Workspace › Plugins › GitHub**. Install the GitHub plugin if it is missing. Enter the existing App ID, client ID, client secret, private key and webhook secret, then confirm with the same admin’s GitHub account. Paws uses only the credentials saved in the UI. Existing credentials saved in the UI continue to work.
 
 ## Link your Linear account
 
-You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Integrations**.
+You can [start work from the dashboard](setup-without-an-issue-source.md#start-the-first-work-item) without a tracker. To delegate issues in Linear, first ask a Paws admin to [connect Linear](setup-without-an-issue-source.md#connect-linear-later) in **Workspace › Plugins › Linear**.
 
-1. Sign in to Paws with GitHub and open **Settings › Your account › Tracker accounts**.
-2. Select **Link** for Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
-3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Your account** and no work starts. After linking, delegate again.
+1. Sign in to Paws with GitHub and open **Settings › Connections**.
+2. Select **Link your account** under Linear and authorize your own account. Paws keeps your Linear account ID and discards the sign-in token.
+3. Delegate an issue in Linear. Paws uses the link to find your Paws membership and agent accounts. If you delegated before linking, the session shows a link to **Connections** and no work starts. After linking, delegate again.
 
-Select **Unlink** under **Tracker accounts** to remove your link. An admin can disconnect or reconnect the workspace's Linear integration under **Integrations**. These changes leave GitHub sign-in and Paws roles alone.
+Select **Unlink your account** in the same place to remove your link. An admin can disconnect or reconnect the workspace's Linear in **Workspace › Plugins › Linear**. These changes leave GitHub sign-in and Paws roles alone.
 
 ## Open Paws on your own computer
 
@@ -71,10 +111,10 @@ PAWS_SIGN_IN=local bun run paws
 
 Open `http://127.0.0.1:8787`. Paws creates the workspace and its owner at that first start and remembers the choice, so later starts work without the setting. [Run Paws on your own](standalone.md) covers the whole installation, with issue VMs on the same computer.
 
-An empty Paws opens on **New work**. Ask a question, or have Paws make a file or write a plan: none of these needs a repository. Changing code does, so Paws refuses that until it has one. You can save a draft right away. To run it, add an agent account in **Settings › Agent accounts** and a machine in **Workspace › Issue VMs**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
+An empty Paws opens on **New work**. Paws changes code, so work needs a repository or a [folder on this computer](standalone.md#work-on-a-folder-of-this-computer), and Paws refuses to start without one. You can save a draft right away. To run it, sign in to an agent in **Settings › Agent accounts** and add a machine in **Workspace › Virtual machines**. A VM host can join without a GitHub App or a public address ([private enrollment address](runner-enrollment.md#a-private-enrollment-address)). Doctor shows Linear and GitHub as not connected, and that is not a failure.
 
 - Only your own browser on this computer can use it, at the address and port that Paws prints or at `localhost` with the same port. The setting can't be combined with `PAWS_PUBLIC_DASHBOARD=1`.
-- For access from another device, list its private network under **Workspace › Runner VMs › Network**, or choose an installed network plugin. Save and restart Paws. Serve HTTPS with `PAWS_HOST=0.0.0.0`, `PAWS_TLS_KEY_PATH`, `PAWS_TLS_CERT_PATH` and a matching `PAWS_PUBLIC_URL` such as `https://paws.wg.internal:8787`. Open that exact address. Every device on an allowed network that reaches the port can use Paws as its owner. Restrict access with your firewall or VPN policy. Plain HTTP works only on this computer.
+- For access from another device, list its private network under **Workspace › Virtual machines › Network**, or choose an installed network plugin. Save and restart Paws. Serve HTTPS with `PAWS_HOST=0.0.0.0`, `PAWS_TLS_KEY_PATH`, `PAWS_TLS_CERT_PATH` and a matching `PAWS_PUBLIC_URL` such as `https://paws.wg.internal:8787`. Open that exact address. Every device on an allowed network that reaches the port can use Paws as its owner. Restrict access with your firewall or VPN policy. Plain HTTP works only on this computer.
 - It answers 403 through a reverse proxy, a tunnel or a forwarded port with another number, and refuses everything that arrives through Tailscale Funnel or Serve. Webhooks come in on [a port of their own](standalone.md#let-webhooks-in) instead. Without that port, Linear and Jira are still checked for changes every few minutes.
 - Other websites and other ports on this computer can link to its pages, but can't read or change anything. The dashboard needs a browser that sends `Sec-Fetch-Site`, as current versions of Chrome, Firefox and Safari do. A script or `curl` gets 403 from `/api`.
 - You can connect [Linear](standalone.md#work-from-linear) and [GitHub](standalone.md#work-with-github) and link your own accounts there. Only what you delegate or label yourself starts work. Connecting them doesn't turn on sign-in, and there are no invites.
@@ -89,7 +129,7 @@ Earlier versions also opened on `127.0.0.1` with neither setting. After the upda
 
 ## Repository access
 
-An admin [chooses repositories in Integrations](github-app.md#integrations). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
+An admin [chooses repositories on the GitHub plugin's page](github-app.md#choose-repositories). If a delegation cannot use a repository, ask an admin to check that the GitHub App has access to it and that the workspace includes it, then delegate again.
 
 ## MCP connections
 

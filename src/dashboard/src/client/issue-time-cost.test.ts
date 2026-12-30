@@ -186,7 +186,7 @@ describe("summary", () => {
         "Total cost": "$2.75",
       });
       expect(html).toContain('<span class="total">Total cost<b>$2.75</b></span>');
-      expect(html).toContain('<span class="issue-meter-label">Time &amp; costs</span></summary>');
+      expect(html).toContain('<span class="issue-meter-label">Usage and costs</span></summary>');
       // Invariant: The runner share is a separate charge and never part of the summary's total.
       const summary = html.match(/<summary[^>]*>(.*?)<\/summary>/)?.[1] ?? "";
       expect(summary).not.toContain("$3.00");
@@ -563,7 +563,7 @@ describe("on the issue page", () => {
     for (const mode of ["simple", "detailed"] as const) {
       const html = page(mode, undefined, model());
       const rail = html.slice(html.indexOf('data-issue-slot="rail"'));
-      expect(rail).toContain("<h2>Progress</h2>");
+      expect(html).toContain('aria-label="Issue progress"');
       expect(rail).toContain("<h2>Usage</h2>");
       expect(rail).toContain(`data-item="time-cost:${mode}:ENG-102"`);
       expect(rail).toContain(`data-item="issue-usage:${mode}:ENG-102"`);
@@ -587,12 +587,13 @@ describe("on the issue page", () => {
     expect(usage("simple")).not.toContain(expanded);
   });
 
-  test("sits in the summary slot, before the stages, and replaces the older cost line", () => {
+  test("sits in the summary slot in the details rail, and replaces the older cost line", () => {
     const html = page("simple", undefined, model());
     const summary = html.slice(html.indexOf('data-issue-slot="summary"'));
-    expect(summary.indexOf("issue-meter")).toBeLessThan(
-      summary.indexOf('data-issue-slot="stages"'),
+    expect(html.indexOf('data-issue-slot="rail"')).toBeLessThan(
+      html.indexOf('data-issue-slot="summary"'),
     );
+    expect(summary).toContain("issue-meter");
     expect(html).not.toContain('id="issue-costs"');
     expect(page("simple", undefined)).toContain('id="issue-costs"');
   });

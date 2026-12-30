@@ -1,5 +1,4 @@
 import { codexSignIn } from "./runner-account-home";
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import {
   existsSync,
@@ -20,6 +19,7 @@ import { dirname, join } from "node:path";
 import {
   markRunnerAccountSignedIn,
   runnerAgentCredentials,
+  runnerSignInsLeft,
   onTmpfs,
   openRunnerAccountHome,
   publishRunnerAccountHome,
@@ -83,9 +83,7 @@ async function check(
   roots.push(script);
   const job: RunnerJob = {
     executionId: ulid(),
-    ...(managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
+    ...(managed ? { managedSignIn: true as const } : {}),
     command: {
       id: "check",
       runnerId: "runner",
@@ -104,7 +102,6 @@ async function check(
     outputDirectory,
     workRoot: work,
     home: root,
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [fake, join(outputDirectory, "..", `${Date.now()}-trace.json`), script],
@@ -127,8 +124,7 @@ async function check(
         stderr: "",
       };
     },
-    claudeRateLimits: async () => null,
-    codexRateLimits: async (env) => {
+    rateLimits: async (env) => {
       if (managed) reads.push(env);
       if (typeof managed === "function") managed(env.CODEX_HOME!, 200);
       return { rateLimits: {} };
@@ -301,15 +297,14 @@ test("a managed Codex login and rate check use the same turn home", async () => 
   const root = runnerHomeRoot("paws-managed-codex-");
   const home = seedCodex(root, a, "fixture");
   writeFileSync(join(home, ".codex/auth.json"), codexSignIn(100));
-  let verified = false;
+  let followed = "";
   const { reads } = await check(root, a, "codex", (dir, at) => {
-    if (at === 200)
-      verified =
-        readFileSync(join(dir, "../observed/.codex/auth.json"), "utf8") === codexSignIn(300);
+    if (at === 200) followed = readFileSync(join(dir, "auth.json"), "utf8");
     writeFileSync(join(dir, "rotation"), codexSignIn(at));
     renameSync(join(dir, "rotation"), join(dir, "auth.json"));
   });
-  expect(verified).toBe(true);
+  expect(followed).toBe(codexSignIn(100));
+  expect(runnerSignInsLeft(root)).toEqual([]);
   expect(reads).toHaveLength(2);
   expect(reads[0]?.CODEX_HOME).toContain("/.paws-codex-");
   expect(reads[1]?.CODEX_HOME).toBe(reads[0]?.CODEX_HOME);
@@ -354,34 +349,14 @@ test.each(["claude", "codex"] as const)(
   },
 );
 
-test("a login replacement for another Codex account blocks the rate check", async () => {
-  const root = runnerHomeRoot("paws-changed-account-");
-  const home = seedCodex(root, a, "fixture");
-  writeFileSync(join(home, ".codex/auth.json"), codexSignIn(100));
-  const calls: number[] = [];
-  let dir = "";
-  try {
-    await expect(
-      check(root, a, "codex", (folder, at) => {
-        dir = folder;
-        calls.push(at);
-        writeFileSync(join(dir, "rotation"), codexSignIn(at, "other"));
-        renameSync(join(dir, "rotation"), join(dir, "auth.json"));
-      }),
-    ).rejects.toThrow("Codex sign-in return");
-    expect(calls).toEqual([300]);
-  } finally {
-    if (dir && dirname(dir).startsWith("/dev/shm/.paws-codex-"))
-      rmSync(dirname(dir), { recursive: true, force: true });
-  }
-});
-
-test("the runner binds a routed key to the signed account before installing it", () => {
+test("one saved key serves every model of its provider and nothing else", () => {
   const root = runnerHomeRoot("paws-routed-");
   const credentials = runnerAgentCredentials(root);
   const route = {
     accountId: a.accountId,
-    method: "openrouter",
+    provider: "acme",
+    protocol: "anthropic-messages",
+    baseUrl: "https://acme.example/api",
     revision: 2,
     agent: "claude",
     model: "example/one:free",
@@ -390,20 +365,16 @@ test("the runner binds a routed key to the signed account before installing it",
   const file = (saved?: unknown) => ({
     path: ".paws/api-key.json",
     data: Buffer.from(
-      JSON.stringify({ kind: "api_key", agent: "claude", key: "fixture", route: saved }),
+      JSON.stringify({ kind: "api_key", agent: "claude", key: "fixture", provider: saved }),
     ).toString("base64"),
   });
-  for (const other of [
-    undefined,
-    { ...route, revision: 1 },
-    { ...route, accountId: b.accountId },
-    { ...route, model: "example/two:free" },
-  ])
+  for (const other of [undefined, "other"])
     expect(() => credentials.write(account, "claude", [file(other)])).toThrow("unsafe");
-  expect(() => credentials.write(a, "claude", [file(route)])).toThrow("unsafe");
+  expect(() => credentials.write(a, "claude", [file("acme")])).toThrow("unsafe");
   expect(() => credentials.write(account, "claude", [])).toThrow("unsafe");
   expect(readdirSync(root)).toEqual([]);
-  credentials.write(account, "claude", [file(route)]);
+  for (const model of [route.model, "example/two:free"])
+    credentials.write({ ...a, route: { ...route, model } }, "claude", [file("acme")]);
   const home = openRunnerAccountHome(root, account, "claude");
-  expect(JSON.parse(readFileSync(join(home, ".paws/api-key.json"), "utf8")).route).toEqual(route);
+  expect(JSON.parse(readFileSync(join(home, ".paws/api-key.json"), "utf8")).provider).toBe("acme");
 });

@@ -28,7 +28,6 @@ test("policy chunk requests retain their metadata through the journal", async ()
       type: "closeout_policy" as const,
       offset: 24000,
       hash: "a".repeat(64),
-      includeRulecheckMode: true as const,
     };
     await journal.ingest(execution.id, Buffer.from(JSON.stringify({ ...event, requestId }) + "\n"));
     expect(journal.pending(execution.id)).toEqual([{ sequence: 1, event }]);
@@ -428,6 +427,15 @@ test("progress records carry the agent's update text", async () => {
       journal.ingest(
         execution.id,
         Buffer.from(valid + `${JSON.stringify({ type: "progress", text: "x".repeat(501) })}\n`),
+      ),
+    ).rejects.toThrow("Invalid runner progress");
+    await expect(
+      journal.ingest(
+        execution.id,
+        Buffer.from(
+          valid +
+            `${JSON.stringify({ type: "progress", text: "Ready.", preparation: "finished" })}\n`,
+        ),
       ),
     ).rejects.toThrow("Invalid runner progress");
   } finally {

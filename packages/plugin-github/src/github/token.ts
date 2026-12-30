@@ -52,6 +52,7 @@ export async function mintInstallationToken(input: {
   owner: string;
   repo: string;
   access?: TokenAccess;
+  signal?: AbortSignal;
   now?: Date;
   metrics?: MetricsRecorder;
 }): Promise<MintedToken> {
@@ -67,6 +68,7 @@ export async function mintInstallationToken(input: {
       method: "POST",
       path: `/app/installations/${input.installationId}/access_tokens`,
       token: jwt,
+      ...(input.signal ? { signal: input.signal } : {}),
       body: { repositories: [input.repo], permissions },
     });
   let response!: GitHubResponse;
@@ -91,8 +93,8 @@ export async function mintInstallationToken(input: {
     if (response.status !== 201) grantedOptional.delete(input.installationId);
   }
   if (response.status === 404)
-    (input.metrics ?? defaultRecorder).incrementCounter("github.installation_missing", {
-      installation: input.installationId,
+    (input.metrics ?? defaultRecorder).incrementCounter("code_host.connection_missing", {
+      connection: input.installationId,
     });
   if (response.status !== 201) throw mintFailure(response);
   const minted = assertScopedToken(response.body, input.owner, input.repo, now, input.access);
@@ -201,20 +203,6 @@ export function assertScopedToken(
   return { token: body.token, expiresAt };
 }
 
-export async function revokeInstallationToken(client: GitHubClient, token: string): Promise<void> {
-  const response = await client.request({
-    method: "DELETE",
-    path: "/installation/token",
-    token,
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (response.status !== 204 && response.status !== 401)
-    throw new GitHubTokenError(
-      `installation token revoke failed with status ${response.status}`,
-      response,
-    );
-}
-
 export type GitHubAppOptions = {
   client: GitHubClient;
   appId: string;
@@ -233,6 +221,7 @@ export function createGitHubApp(options: GitHubAppOptions): GitHubApp {
         privateKeyPem: options.privateKeyPem,
         owner,
         repo,
+        ...(input.signal ? { signal: input.signal } : {}),
         ...(input.access ? { access: input.access } : {}),
         ...(options.now ? { now: options.now() } : {}),
       });

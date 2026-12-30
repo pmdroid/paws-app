@@ -1,13 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import {
-  getTaskModeSteps,
-  getWorkItemRepository,
-  standaloneTeamId,
-  type Db,
-  type IssueVm,
-  type Q,
-} from "../src/db";
-import type { TaskMode } from "../src/core";
+import { standaloneTeamId, type Db, type IssueVm, type Q } from "../src/db";
 import {
   createFakeIssueVmDriver,
   createIssueVmSweep,
@@ -22,7 +14,6 @@ import { seed } from "./pglite-fixtures";
 const NOW = Date.now();
 const TEAM = standaloneTeamId("acme");
 const actor = { workspaceId: "acme", userId: "ada" };
-const DEFAULT = { vcpus: 4, memoryGb: 8, diskGb: null, packages: [] };
 
 let db: Db;
 let close: () => Promise<void>;
@@ -78,14 +69,13 @@ const connect = (name: string) =>
         .values({ workspaceId: "acme", teamId: TEAM, repository: `acme/${name}` }),
   );
 
-async function start(mode: TaskMode, repository: string | null = null) {
+async function start(repository: string | null = null) {
   const started = await db.transaction((q) =>
     saveAndStartWorkSteps(q, {
       actor,
-      idempotencyKey: `${mode}-${repository}`,
+      idempotencyKey: `start-${repository}`,
       title: "Widgets",
-      brief: "How many widgets are there?",
-      mode,
+      brief: "Sort the widgets.",
       repository,
     }),
   );
@@ -117,22 +107,9 @@ const vms = () =>
     IssueVm[]
   >;
 
-for (const connected of [[], ["web"], ["web", "docs"]])
-  test.each(["answer", "plan", "artifact"] as const)(
-    `%s work without a repository gets one default VM with ${connected.length} connected`,
-    async (mode) => {
-      for (const name of connected) await connect(name);
-      const itemId = await start(mode);
-      await tick();
-      expect(await vms()).toEqual([expect.objectContaining({ itemId, spec: DEFAULT })]);
-      expect(await getWorkItemRepository(db, itemId)).toBeNull();
-      expect(await db.run((q) => getTaskModeSteps(q, itemId))).toBe(mode);
-    },
-  );
-
-test("a question that names a repository gets that repository's VM", async () => {
+test("work that names a repository gets that repository's VM", async () => {
   await connect("web");
-  const itemId = await start("answer", "acme/web");
+  const itemId = await start("acme/web");
   await tick();
   expect(await vms()).toEqual([
     expect.objectContaining({
@@ -142,17 +119,17 @@ test("a question that names a repository gets that repository's VM", async () =>
   ]);
 });
 
-test("code work without a repository still picks one before it gets a VM", async () => {
+test("work without a repository still picks one before it gets a VM", async () => {
   await connect("web");
-  const itemId = await start("code");
+  const itemId = await start();
   const placement = await db.transaction((q) => placing(q, itemId));
   expect(placement).toEqual({ prepare: true });
   expect(await vms()).toEqual([]);
 });
 
-test("a question that is placed again keeps the VM it asked for", async () => {
+test("work that is placed again keeps the VM it asked for", async () => {
   await connect("web");
-  const itemId = await start("answer");
+  const itemId = await start("acme/web");
   const driver = createFakeIssueVmDriver();
   const sweep = () => createIssueVmSweep(db, { drivers: { boat: driver }, now: () => NOW })();
   await tick();

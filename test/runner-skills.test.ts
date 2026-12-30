@@ -12,27 +12,19 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { useMemorySettings } from "../src/config";
-import { git, snapshotImplementationSkills } from "../src/acp";
+import { git } from "../src/acp";
 import { publishRunnerJob, readRunnerJobInputs, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
-test("paired runner consumes snapshotted external skills without committing the bundle or resources", async () => {
+test("a runner unpacks sent skills outside the checkout and commits none of them", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-remote-skills-"));
   try {
     const source = join(root, "source");
     const home = join(root, "home");
-    const pawsRoot = join(root, "paws");
     const workRoot = join(root, "work");
     const outputDirectory = join(root, "output");
-    for (const path of [
-      source,
-      home,
-      workRoot,
-      outputDirectory,
-      join(pawsRoot, "skills/check/scripts"),
-    ])
+    for (const path of [source, home, workRoot, outputDirectory])
       mkdirSync(path, { recursive: true });
     const env = {
       ...process.env,
@@ -49,18 +41,17 @@ test("paired runner consumes snapshotted external skills without committing the 
     const repositoryBundle = join(root, "source.bundle");
     await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
     chmodSync(repositoryBundle, 0o600);
-    useMemorySettings(pawsRoot, '[skills.projects."acme/repo"]\nroot = "skills"\n');
-    writeFileSync(join(pawsRoot, "skills/check/SKILL.md"), "External implementation skill");
-    writeFileSync(
-      join(pawsRoot, "skills/check/scripts/run.sh"),
-      "printf 'remote skill ran' > result.txt\n",
+    const sent = (path: string, text: string) => ({
+      path,
+      executable: false,
+      data: Buffer.from(text).toString("base64"),
+    });
+    const bundle = Buffer.from(
+      JSON.stringify([
+        sent("check/SKILL.md", "External implementation skill"),
+        sent("check/scripts/run.sh", "printf 'remote skill ran' > result.txt\n"),
+      ]),
     );
-    const bundle = (await snapshotImplementationSkills({
-      pawsRoot,
-      worktree: source,
-      repository: "acme/repo",
-    }))!;
-    rmSync(join(pawsRoot, "skills"), { recursive: true });
     const attachments = Array.from({ length: 20 }, (_, id) => Buffer.from(`attachment ${id}`));
     const job: RunnerJob = {
       executionId: "01J00000000000000000000001",
@@ -105,10 +96,9 @@ test("paired runner consumes snapshotted external skills without committing the 
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     publishRunnerJob(spool, job, { repositoryBundle, inputFiles: [...attachments, bundle] });
     const trace = join(root, "trace.json");
     const adapter = join(root, "adapter.ts");
@@ -133,7 +123,6 @@ process.exit(await child.exited);
       outputDirectory,
       workRoot,
       home,
-      resultsGid: process.getgid!(),
       launch: { command: process.execPath, args: [adapter] },
     });
     expect(result.run.stopReason).toBe("end_turn");
@@ -149,7 +138,6 @@ process.exit(await child.exited);
     expect(readdirSync(workRoot).some((name) => name.startsWith(".paws-skills-"))).toBe(false);
     const prompts = JSON.stringify(JSON.parse(readFileSync(trace, "utf8")).prompts);
     expect(prompts).toContain("External implementation skill");
-    expect(prompts).not.toContain(join(pawsRoot, "skills"));
     expect(prompts).not.toContain("Input file: ./private-skills.json");
     expect(await git(["-C", source, "status", "--porcelain"])).toBe("");
   } finally {

@@ -5,7 +5,6 @@ import {
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
   type Delivery,
-  type TaskMode,
   type WorkItemState,
 } from "../core";
 import { type Q } from "./db";
@@ -18,12 +17,11 @@ export type ItemDependencyTarget = {
   key: string;
   state: WorkItemState;
   cancelRequested: number;
-  mode: TaskMode | null;
   issue: DependencyNode | null;
 };
 
 export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
-  const { workItem, workItemSpecification, workItemTask } = q.t;
+  const { workItem, workItemSpecification } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -32,12 +30,10 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
         key: itemKeySql(workItem),
         state: workItem.state,
         cancelRequested: workItem.cancelRequested,
-        mode: workItemTask.mode,
         issueProvider: workItem.issueProvider,
         issueExternalId: workItem.issueExternalId,
       })
       .from(workItem)
-      .leftJoin(workItemTask, eq(workItemTask.itemId, workItem.id))
       .leftJoin(workItemSpecification, eq(workItemSpecification.itemId, workItem.id))
       .where(and(eq(workItem.id, itemId), sql`COALESCE(${workItemSpecification.present},1)=1`)),
   );
@@ -46,7 +42,6 @@ export function* readItemDependencyTargetSteps(q: Q, itemId: string) {
   return {
     ...item,
     state: item.state as WorkItemState,
-    mode: item.mode as TaskMode | null,
     issue:
       issueProvider !== null && issueExternalId !== null
         ? { kind: issueProvider, ref: issueExternalId }
@@ -58,7 +53,6 @@ export type DependencyBlockerItem = {
   id: string;
   key: string;
   state: WorkItemState;
-  mode: TaskMode | null;
   cancelRequested: number;
   mergeSha: string | null;
   delivery: Delivery;
@@ -77,8 +71,7 @@ export function* listDependencyBlockerItemsSteps(
   nodes: readonly DependencyNode[],
   forItemId?: string,
 ) {
-  const { remoteMergeFact, workItem, workItemSpecification, workItemTask, workStart, question } =
-    q.t;
+  const { remoteMergeFact, workItem, workItemSpecification, workStart, question } = q.t;
   const own = alias(workStart, "own_start");
   const elsewhere =
     forItemId === undefined
@@ -104,7 +97,6 @@ export function* listDependencyBlockerItemsSteps(
         id: workItem.id,
         key: itemKeySql(workItem),
         state: workItem.state,
-        mode: workItemTask.mode,
         cancelRequested: workItem.cancelRequested,
         mergeSha: remoteMergeFact.mergeSha,
         delivery: workItem.delivery,
@@ -128,7 +120,6 @@ export function* listDependencyBlockerItemsSteps(
         issueExternalId: workItem.issueExternalId,
       })
       .from(workItem)
-      .leftJoin(workItemTask, eq(workItemTask.itemId, workItem.id))
       .leftJoin(remoteMergeFact, eq(remoteMergeFact.itemId, workItem.id))
       .leftJoin(workItemSpecification, eq(workItemSpecification.itemId, workItem.id))
       .where(
@@ -172,7 +163,6 @@ export function* listDependencyBlockerItemsSteps(
     const item: DependencyBlockerItem = {
       ...row,
       state: row.state as WorkItemState,
-      mode: row.mode as TaskMode | null,
       splitClosed: splitClosed.has(row.id),
     };
     const keys = [

@@ -15,8 +15,7 @@ import { publishRunnerAnswer } from "../src/runner-answers";
 import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-execution";
 import { RunnerCommandSchema, RunnerPluginAgentTargetSchema } from "../src/runner-protocol";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
-import { installPackage, launchOf, packaged, withReview } from "./agent-package";
-import { serverIdentity } from "./local/runner-daemon";
+import { installPackage, packaged, withReview } from "./agent-package";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 import { waitFor } from "./wait-for";
 
@@ -33,7 +32,7 @@ function directory() {
 const agents = [
   ["claude", "ANTHROPIC_API_KEY", []],
   ["codex", "OPENAI_API_KEY", []],
-  ["opencode", "OPENROUTER_API_KEY", ["acp"]],
+  ["opencode", "PAWS_INFERENCE_API_KEY", ["acp"]],
 ] as const;
 
 test.each(agents)("%s gets the host's plain settings and only its own key", (agent, variable) => {
@@ -50,7 +49,7 @@ test.each(agents)("%s gets the host's plain settings and only its own key", (age
     GITHUB_TOKEN: "secret",
     ANTHROPIC_API_KEY: "host",
     OPENAI_API_KEY: "host",
-    OPENROUTER_API_KEY: "host",
+    PAWS_INFERENCE_API_KEY: "host",
     CLAUDE_CODE_OAUTH_TOKEN: "host",
     SSH_AUTH_SOCK: "/run/agent",
   };
@@ -99,12 +98,11 @@ async function turn(
 ) {
   const root = directory();
   const uid = process.getuid!();
-  const gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   for (const [path, mode] of [
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
     [join(root, "home"), 0o700],
   ] as const) {
     mkdirSync(path);
@@ -123,13 +121,9 @@ async function turn(
   const repositoryBundle = join(root, "source.bundle");
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
-  const skills = join(root, "skills");
-  for (const folder of [".claude/skills/deploy", ".codex/skills/deploy"]) {
-    mkdirSync(join(skills, folder), { recursive: true });
-    writeFileSync(join(skills, folder, "SKILL.md"), "Deploy");
-  }
   const { review } = options;
-  const target = review ? withReview(packaged(agent, options.args)) : packaged(agent, options.args);
+  const plain = packaged(agent, options.args);
+  const target = review?.tool ? withReview(plain) : plain;
   installPackage(root, target, review?.tool ? reviewTool(root) : undefined);
   if (review) writeFileSync(join(root, "events.txt"), review.events);
   writeFileSync(
@@ -140,10 +134,7 @@ async function turn(
           type: "spawn",
           wait: true,
           command: "/bin/sh",
-          args: [
-            "-c",
-            `{ cat "$CODEX_HOME/hooks.json"; ls "$CODEX_HOME/skills"; } > ${root}/codex.txt 2>/dev/null; true`,
-          ],
+          args: ["-c", `cat "$CODEX_HOME/hooks.json" > ${root}/codex.txt 2>/dev/null; true`],
         },
         { type: "end" },
       ],
@@ -172,7 +163,7 @@ async function turn(
     repository: { id: "fixture/repository", baseSha },
     account: RUNNER_ACCOUNT,
     profile: { agent, model: review ? "review-model" : null },
-    ...(review ? { agentPackage: target, reviewCommand: { base } } : {}),
+    ...(review ? { reviewCommand: { base } } : {}),
     ...(review
       ? {}
       : {
@@ -189,21 +180,15 @@ async function turn(
           ],
           checkpoint: false,
         }),
-    ...(options.package && !review
-      ? {
-          provider: launchOf(target),
-        }
-      : {}),
     prompt: "Implement the issue",
   });
   if (command.type !== "run" && command.type !== "review") throw new Error("Expected agent work");
-  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
   const job = {
     executionId: EXECUTION,
     command,
-    ...(options.signedIn === false ? {} : { credentials }),
+    ...(options.signedIn === false ? {} : { managedSignIn: true as const }),
   };
-  const shared = { home, workRoot: join(root, "work"), skills };
+  const shared = { home, workRoot: join(root, "work") };
   let run;
   if (options.package) {
     publishRunnerJob(spool, job, { repositoryBundle });
@@ -235,13 +220,12 @@ async function turn(
     run = await running;
   } else {
     const outputDirectory = join(results.root, EXECUTION);
-    mkdirSync(outputDirectory, { mode: 0o770 });
+    mkdirSync(outputDirectory, { mode: 0o700 });
     run = await executeRunnerCommand({
       ...shared,
       job,
       outputDirectory,
       repositoryBundle,
-      resultsGid: gid,
       launch: { command: join(root, "opt/plugin-bin", agent), args: [...options.args] },
     });
   }
@@ -262,7 +246,7 @@ async function turn(
 }
 
 test.skipIf(!linux).each(agents)(
-  "a %s package gets the built-in agent's sign-in, hooks and skills",
+  "a %s package gets the built-in agent's sign-in and hooks",
   async (agent, _variable, args) => {
     const [builtin, fromPackage] = await Promise.all([
       turn(agent, { args, package: false }),
@@ -283,8 +267,7 @@ test.skipIf(!linux).each(agents)(
     if (hooks !== null) {
       expect(hooks).toContain("closeout-stop.ts");
       expect(hooks).toContain("workspace-hook-0");
-      expect(hooks).toContain(agent === "claude" ? "ROOT/skills" : "deploy");
-    } else expect(fromPackage.trace.env.openRouterApiKey).toBe("sk-own");
+    }
   },
 );
 

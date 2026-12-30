@@ -3,8 +3,8 @@ export default [
   "journal",
   "db",
   "credentials",
-  "runner-identity",
   "runner-protocol",
   "runner-transcripts",
   "agent-sessions",
+  "plugins",
 ];

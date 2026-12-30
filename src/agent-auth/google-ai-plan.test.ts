@@ -1,4 +1,6 @@
+import { TEST_AGENTS } from "../../test/agent-facts";
 import {
+  ownAgent,
   ownAgents,
   createOpencodeProvider,
   createGoogleAiPlanProvider,
@@ -10,14 +12,15 @@ import { join } from "node:path";
 import { tempStore } from "../../test/pglite";
 import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
 import {
-  acceptGoogleTermsSteps,
+  acceptSignInNoticeSteps,
   agentAccountOverviewSteps,
   agentAuthFailureSteps,
   agentCredentialCiphertextSteps,
   createAgentAccountSteps,
+  postgresDb,
 } from "../db";
 import { readAgentCredentialSteps } from "../credentials";
-import { createAgentAuth, googlePlan, runnerAccessFiles } from "./index";
+import { browserSignIns, createAgentAuth, createSignInFacts, runnerSignIn } from "./index";
 
 import { fakeGoogleOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
@@ -27,7 +30,8 @@ afterEach(async () => {
 async function setup() {
   let time = 1_800_000_000_000;
   const now = () => time;
-  const { db, close } = await tempStore();
+  const { db: plain, close } = await tempStore();
+  const db = postgresDb(plain.orm, TEST_AGENTS, undefined, createSignInFacts(ownAgent));
   cleanup.push(close);
   const dir = mkdtempSync(join(tmpdir(), "google-auth-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -44,27 +48,19 @@ async function setup() {
       ownerUserId: "user",
       workspaceId: "w",
       agent: "opencode",
-      label: "Plan",
       now: time,
     }),
   );
   await db.transaction((q) =>
-    acceptGoogleTermsSteps(
-      q,
-      { workspaceId: "w", accountId: id, userId: "user", now: time },
-      googlePlan(ownAgents())?.agent,
-    ),
+    acceptSignInNoticeSteps(q, { workspaceId: "w", accountId: id, userId: "user", now: time }, [
+      ...browserSignIns(ownAgents()).keys(),
+    ]),
   );
   const auth = createAgentAuth({
     store: db,
     secretsDir: dir,
     providers: [
-      createOpencodeProvider(
-        undefined,
-        now,
-        undefined,
-        createGoogleAiPlanProvider(fake.endpoints, now),
-      ),
+      createOpencodeProvider(undefined, now, createGoogleAiPlanProvider(fake.endpoints, now)),
     ],
     now,
   });
@@ -111,7 +107,7 @@ test("a wrong state, an expired flow or a missing quota scope stores nothing", a
   s.fake.options.scope = "openid email profile";
   await expect(s.paste(fresh)).rejects.toThrow("allowance");
   expect(await s.stored()).toBeNull();
-  expect(readdirSync(s.dir).filter((name) => name.startsWith("agent-auth-google"))).toEqual([]);
+  expect(readdirSync(s.dir).filter((name) => name.startsWith("agent-auth-browser"))).toEqual([]);
 });
 test("a pasted address with the wrong state can be corrected in the same flow", async () => {
   const s = await setup();
@@ -138,20 +134,20 @@ test("a valid paste stores the credential encrypted, refreshes with DPoP and sig
     refresh: "google-refresh-1",
     metadata: { email: "plan@test.invalid", sub: "google-sub", dpopNonce: "nonce-1" },
   });
-  const [delivered] = runnerAccessFiles(
+  const [delivered] = runnerSignIn(
     ownAgents(),
     "opencode",
     credential!.blob!,
     "google-ai-plan",
-  );
+  ).files;
   expect(JSON.parse(Buffer.from(delivered!.data, "base64").toString())).toEqual({
     ...value,
     refresh: "",
   });
-  expect(() => runnerAccessFiles(ownAgents(), "opencode", credential!.blob!, "device")).toThrow();
-  expect(() => runnerAccessFiles(ownAgents(), "opencode", credential!.blob!, "unknown")).toThrow();
+  expect(() => runnerSignIn(ownAgents(), "opencode", credential!.blob!, "device")).toThrow();
+  expect(() => runnerSignIn(ownAgents(), "opencode", credential!.blob!, "unknown")).toThrow();
   const [account] = await s.db.run((q) => agentAccountOverviewSteps(q, "w", Date.now()));
-  expect(account!.signInMethod).toBe("google-ai-plan");
+  expect(account!.signIn).toEqual({ id: "google-ai-plan", label: "Google AI plan" });
   expect(await s.auth.refresh(s.id)).toBe(true);
   const refresh = s.fake.calls[1]!;
   expect(refresh.form).toMatchObject({

@@ -13,6 +13,7 @@ import {
   type ExtensionContext,
   type HostCheck,
 } from "../src/plugins";
+import type { VaultOverview } from "@1password/sdk";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
 import ci from "../packages/plugin-ci-main/src/plugin";
 import sentry from "../packages/plugin-sentry/src/plugin";
@@ -64,37 +65,132 @@ test("trusted main supplies previews, browser checks and per-target names", asyn
   expect(legacy.browser_check?.port).toBe(4321);
   expect(livePreviewFor(legacy)).toBeUndefined();
 });
-test("1Password reads only authorized vaults and distinguishes missing and unavailable", async () => {
-  const calls: string[] = [];
-  const provider = createProvider(async (token, args) => {
-    calls.push(args.at(-1)!);
-    if (token === "expired") throw new Error("expired");
-    return args.at(-1) === "op://ci/db/key" ? null : "fixture";
-  });
-  const config = { vaults: [{ name: "ci", repositories: ["acme/web"] }] };
-  const request = {
-    repository: "acme/web",
-    itemId: "item",
-    runId: "run",
-    refs: [
-      { name: "URL", ref: "op://ci/db/url" },
-      { name: "KEY", ref: "op://ci/db/key" },
-      { name: "DENIED", ref: "op://team/db/key" },
-    ],
+function onePassword({ broken = false } = {}) {
+  const connections: string[] = [];
+  const calls: string[][] = [];
+  const answers = {
+    "op://ci/db/url": { content: { secret: "fixture", itemId: "db", vaultId: "ci" } },
+    "op://ci/db/key": { error: { type: "fieldNotFound" as const } },
+    "op://ci/db/two": { error: { type: "tooManyItems" as const } },
   };
-  expect(await provider.resolve(context(config), request)).toEqual({
-    values: { URL: "fixture" },
+  const provider = createProvider(async (token) => {
+    connections.push(token);
+    if (token === "expired") throw new Error("expired");
+    return {
+      secrets: {
+        async resolveAll(refs) {
+          calls.push(refs);
+          if (broken) throw new Error("offline");
+          return {
+            individualResponses: Object.fromEntries(
+              Object.entries(answers).filter(([ref]) => refs.includes(ref)),
+            ),
+          };
+        },
+      },
+      vaults: {
+        list: async () =>
+          [
+            { id: "1", title: "ci" },
+            { id: "2", title: "twice" },
+            { id: "3", title: "twice" },
+          ] as VaultOverview[],
+      },
+    };
+  });
+  return { provider, connections, calls };
+}
+const vaults = { vaults: [{ name: "ci", repositories: ["acme/web"] }] };
+const secretRequest = (refs: Record<string, string>) => ({
+  repository: "acme/web",
+  itemId: "item",
+  runId: "run",
+  refs: Object.entries(refs).map(([name, ref]) => ({ name, ref })),
+});
+
+test("1Password reads only authorized vaults and distinguishes missing and unavailable", async () => {
+  const { provider, connections, calls } = onePassword();
+  const request = secretRequest({
+    URL: "op://ci/db/url",
+    KEY: "op://ci/db/key",
+    DENIED: "op://team/db/key",
+    TWO: "op://ci/db/two",
+    SILENT: "op://ci/db/silent",
+    AGAIN: "op://ci/db/url",
+  });
+  expect(await provider.resolve(context(vaults), request)).toEqual({
+    values: { URL: "fixture", AGAIN: "fixture" },
     missing: [
       { name: "KEY", reason: "not_found" },
       { name: "DENIED", reason: "not_allowed" },
+      { name: "TWO", reason: "unavailable" },
+      { name: "SILENT", reason: "unavailable" },
     ],
   });
-  expect(calls).toEqual(["op://ci/db/url", "op://ci/db/key"]);
-  expect((await provider.resolve(context(config, "expired"), request)).missing[0]?.reason).toBe(
-    "unavailable",
-  );
+  expect(connections).toEqual(["example"]);
+  expect(calls).toEqual([
+    ["op://ci/db/url", "op://ci/db/key", "op://ci/db/two", "op://ci/db/silent"],
+  ]);
   const registry = createPluginRegistry([provider, ci(), sentry(), mcp()]);
   expect(registry.list()).toHaveLength(4);
+});
+
+test("1Password isn't contacted for a denied reference, without a token or after a cancel", async () => {
+  const { provider, connections } = onePassword();
+  const readable = secretRequest({ URL: "op://ci/db/url" });
+  const reason = async (ctx: ExtensionContext, request = readable) =>
+    (await provider.resolve(ctx, request)).missing.map((entry) => entry.reason);
+  expect(await reason(context(vaults), secretRequest({ URL: "op://team/db/url" }))).toEqual([
+    "not_allowed",
+  ]);
+  expect(await reason({ ...context(vaults), secret: async () => null })).toEqual(["unavailable"]);
+  expect(await reason({ ...context(vaults), signal: AbortSignal.abort() })).toEqual([
+    "unavailable",
+  ]);
+  expect(connections).toEqual([]);
+});
+
+test("a cancelled 1Password read returns at once and sends nothing more", async () => {
+  const cancel = new AbortController();
+  const connected = Promise.withResolvers<void>();
+  const calls: string[][] = [];
+  const provider = createProvider(async () => {
+    cancel.abort();
+    await connected.promise;
+    return {
+      secrets: { resolveAll: async (refs) => (calls.push(refs), { individualResponses: {} }) },
+      vaults: { list: async () => [] },
+    };
+  });
+  const result = await provider.resolve(
+    { ...context(vaults), signal: cancel.signal },
+    secretRequest({ URL: "op://ci/db/url" }),
+  );
+  expect(result.missing).toEqual([{ name: "URL", reason: "unavailable" }]);
+  connected.resolve();
+  await new Promise((done) => setImmediate(done));
+  expect(calls).toEqual([]);
+});
+
+test("a 1Password failure is unavailable, and the connection test names each vault", async () => {
+  const request = secretRequest({ URL: "op://ci/db/url" });
+  const unavailable = { values: {}, missing: [{ name: "URL", reason: "unavailable" as const }] };
+  const { provider } = onePassword();
+  expect(await provider.resolve(context(vaults, "expired"), request)).toEqual(unavailable);
+  expect(await onePassword({ broken: true }).provider.resolve(context(vaults), request)).toEqual(
+    unavailable,
+  );
+  const names = ["ci", "twice", "other"].map((name) => ({ name, repositories: [] }));
+  expect(await provider.check!(context({ vaults: names }))).toEqual([
+    { label: "Service account", ok: true },
+    { label: "ci", ok: true },
+    { label: "twice", ok: false },
+    { label: "other", ok: false },
+  ]);
+  expect(await provider.check!(context(vaults, "expired"))).toEqual([
+    { label: "Service account", ok: false },
+    { label: "ci", ok: false },
+  ]);
 });
 test("Sentry checks the signature on the original body, severity and count", async () => {
   const plugin = sentry();
@@ -125,6 +221,40 @@ test("Sentry checks the signature on the original body, severity and count", asy
   expect(await send(4, "fatal")).toEqual([]);
   expect(await send(20, "warning")).toEqual([]);
 });
+test("Sentry's check names a missing secret, an unmapped project and a refused token", async () => {
+  const plugin = sentry();
+  const original = globalThis.fetch;
+  const asked: string[] = [];
+  let status = 200;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    asked.push(String(input));
+    return new Response("{}", { status });
+  }) as typeof fetch;
+  try {
+    const settings = { organization: "acme", projects: { web: { repository: "acme/web" } } };
+    expect(await plugin.check!(context(settings))).toEqual([
+      { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" },
+      { label: "Projects", ok: true, detail: "1 project mapped to a repository" },
+      { label: "Read token", ok: true, detail: "reads acme" },
+    ]);
+    expect(asked).toEqual(["https://sentry.io/api/0/organizations/acme/"]);
+    status = 401;
+    const unset: ExtensionContext = {
+      ...context({ organization: "acme", projects: {} }),
+      secret: async (slot) => (slot === "token" ? "token" : null),
+    };
+    expect(
+      (await plugin.check!(unset)).map(({ label, ok, warn }) => [label, ok, warn ?? false]),
+    ).toEqual([
+      ["Webhook", false, false],
+      ["Projects", true, true],
+      ["Read token", false, false],
+    ]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("CI ignores unrelated heads and cancelled checks and groups repeated failures", async () => {
   const plugin = ci(),
     ctx = context({ checks: ["test"] });

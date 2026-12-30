@@ -12,6 +12,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { codeHostGuide } from "../src/plugins";
 import { eq } from "drizzle-orm";
 import {
   readSecretSteps,
@@ -28,6 +30,7 @@ import {
   createAdminLink,
   workspaceTokenHash,
   createWorkspaceAccess,
+  requestWorkspaceSession,
   WORKSPACE_COOKIE,
 } from "../src/workspace";
 import { tempStore } from "./pglite";
@@ -163,6 +166,8 @@ test("only invited GitHub accounts sign in, and a revoked member is refused", as
   expect(stranger.status).toBe(403);
   expect(stranger.cookie).toBeNull();
   expect(stranger.body).toContain("stranger has not been invited");
+  expect(stranger.body).toContain("This account has no invitation");
+  expect(stranger.body).toContain('href="/auth/github"');
 
   const invited = await f.api(cookie, "POST", "/api/workspaces/invites", { login: "@Invited-Dev" });
   expect(invited.status).toBe(200);
@@ -303,6 +308,7 @@ async function setupFixture(verify?: () => Promise<boolean>) {
       clientId: "",
       secretsDir,
       githubAttributionClient: () => app() ?? undefined,
+      codeHost: codeHostGuide(createGitHubCodeHost()),
       setup: {
         token: async () => token,
         verify,
@@ -356,6 +362,10 @@ test("GitHub App setup requires the private link, matching origin and valid fiel
   expect(form?.status).toBe(200);
   expect(form?.headers.get("cache-control")).toBe("no-store");
   const html = await form!.text();
+  expect(html).toContain('class="paws-guide"');
+  expect(html).toContain("callback_urls%5B%5D=");
+  expect(html).toContain("webhook_active=false");
+  expect(html).not.toContain(ORIGIN + "/webhooks/github");
   for (const field of ["appId", "clientId", "clientSecret", "webhookSecret", "privateKeyPem"])
     expect(html).toContain('name="' + field + '"');
   expect((await post({ token: "wrong" })).status).toBe(403);
@@ -401,10 +411,11 @@ test("only a successful first GitHub sign-in saves the App and enables subsequen
   expect((await get())?.status).toBe(410);
   expect((await post()).status).toBe(410);
   expect((await get("/auth/github"))?.status).toBe(303);
-  const attribution = await first.handle(
-    new Request(ORIGIN + "/api/workspaces/github-attribution", { headers: { cookie } }),
-  );
-  expect(await attribution?.json()).toMatchObject({ configured: true });
+  const signedIn = new Request(ORIGIN + "/api/settings/plugins", { headers: { cookie } });
+  const { principal } = (await requestWorkspaceSession(db, signedIn, Date.now()))!;
+  expect(await first.githubAccount(signedIn, principal).read()).toMatchObject({
+    notConfigured: null,
+  });
 });
 
 test("a competing App write rolls back the first admin claim and keeps the setup link", async () => {
@@ -453,7 +464,7 @@ test("GitHub App rotation requires the same administrator, session and version a
   await saveGitHubAppFields(home, { rotatingUntil: Date.now() - 1 });
   const updated = await callback(await begin(), "owner", cookie);
   expect(updated.status).toBe(303);
-  expect(updated.headers.get("location")).toBe("/dashboard/workspace/integrations");
+  expect(updated.headers.get("location")).toBe("/dashboard/workspace/plugins/code-host/github");
   expect(app()).toMatchObject({ clientSecret: "rotated", installationId: "123" });
   expect(gitHubWebhookSecrets(home)).toEqual([fields.webhookSecret, "pending"]);
 });
@@ -488,4 +499,58 @@ test("an existing admin can restore a missing GitHub App through their admin lin
   expect(restored.headers.getSetCookie().some((v) => v.startsWith(WORKSPACE_COOKIE + "="))).toBe(
     true,
   );
+});
+
+test("an invited member has personal progress isolated from the first admin", async () => {
+  const f = await fixture();
+  const { cookie, workspaceId } = await claim(f);
+  await f.api(cookie, "POST", "/api/workspaces/invites", { login: "teammate" });
+  const { cookie: invited } = await f.signIn("/auth/github", { id: 10, login: "teammate" });
+  const before = await f.session(invited!);
+  expect(before.body.onboarding).toMatchObject({
+    revision: 1,
+    resumeAt: "workspace",
+    status: "active",
+  });
+  const save = (changes: object) =>
+    f.api(invited!, "PUT", "/api/setup/onboarding", {
+      workspaceId,
+      role: "member",
+      preset: "local",
+      resumeAt: "review",
+      status: "complete",
+      expectedRevision: 1,
+      ...changes,
+    });
+  expect((await save({ role: "admin" })).status).toBe(403);
+  expect((await save({ resumeAt: "agents" })).status).toBe(400);
+  expect((await save({})).status).toBe(200);
+  const again = await f.signIn("/auth/github", { id: 10, login: "teammate" });
+  expect((await f.session(again.cookie!)).body.onboarding).toMatchObject({
+    status: "complete",
+    revision: 2,
+  });
+  expect((await f.session(cookie)).body.onboarding).toMatchObject({
+    status: "active",
+    revision: 1,
+    resumeAt: "workflow",
+  });
+});
+
+test("first setup accepts a PEM file and rejects invalid file inputs before authorization", async () => {
+  const { first, fields } = await setupFixture();
+  const send = async (name: string, pem: string) => {
+    const body = new FormData();
+    for (const [key, value] of Object.entries(fields))
+      if (key !== "privateKeyPem") body.set(key, value);
+    body.set("token", SETUP_TOKEN);
+    body.set("privateKeyPem", new File([pem], name));
+    return first.handle(
+      new Request(ORIGIN + "/setup", { method: "POST", headers: { origin: ORIGIN }, body }),
+    );
+  };
+  expect((await send("app.txt", fields.privateKeyPem))?.status).toBe(400);
+  expect((await send("app.pem", ""))?.status).toBe(400);
+  expect((await send("app.pem", "x".repeat(8193)))?.status).toBe(400);
+  expect((await send("app.pem", fields.privateKeyPem))?.status).toBe(303);
 });

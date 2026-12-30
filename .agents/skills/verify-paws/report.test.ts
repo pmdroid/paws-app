@@ -10,7 +10,7 @@ test("all workflows include the new journeys and every proof", () => {
   expect(ids).toContain("F66");
   const selected = checksFor(ids);
   expect(selected.proofs).toContain("standalone-local-folder");
-  expect(checksFor(["F59"]).proofs).toContain("reviewer-upgrade");
+  expect(checksFor(["F59"]).tests).toContain("test/loop.reviewer-park.test.ts");
   expect(checksFor(["F63"]).proofs).toHaveLength(6);
 });
 
@@ -116,6 +116,78 @@ test("core selection uses only focused Paws checks and deduplicates shared suite
   expect(recovery.tests.length).toBe(new Set(recovery.tests).size);
   expect(() => checksFor(["F57", "F66"], "core")).toThrow("No core checks for F66");
   expect(checksFor(["F57"]).proofs).toContain("bound-issue-vm");
+});
+
+test("the core wait checks run independently of the tracker, GitHub and local VM workflows", () => {
+  const ids = ["F73", "F81", "F83", "F84"];
+  const selected = checksFor(ids, "core");
+  expect(selected.proofs).toEqual([]);
+  expect(selected.tests).toContain("test/stopped-blockers.test.ts");
+  expect(selected.tests).toContain("test/repository-read-limit.test.ts");
+  expect(selected.tests).toContain("test/queue-wait.test.ts");
+  expect(selected.tests).toContain("src/liveness/drivers.test.ts");
+  expect(selected.tests).toContain("test/stuck-work-http.test.ts");
+  expect(selected.tests).not.toContain("test/auth-app.test.ts");
+  expect(selected.tests).not.toContain("test/external-blocker-policy.test.ts");
+  expect(() => checksFor(["F80"], "core")).toThrow("No core checks for F80");
+  const workflows = checksFor(ids);
+  expect(workflows.tests).toContain("test/auth-app.test.ts");
+  expect(workflows.tests).toContain("src/liveness/drivers.test.ts");
+  expect(workflows.tests).toContain("test/stuck-work-http.test.ts");
+  expect(workflows.tests).toContain("test/external-blocker-policy.test.ts");
+  expect(workflows.proofs).toContain("standalone-dependencies");
+});
+
+test("wait decisions have focused checks and keep workflow fixtures out of core", () => {
+  const ids = ["F85", "F86", "F87", "F88", "F89", "F90"];
+  const focused = checksFor(ids, "core");
+  const workflows = checksFor(ids);
+  expect(focused.proofs).toEqual([]);
+  expect(workflows.proofs).toEqual([]);
+  for (const file of [
+    "src/db/wait-record.test.ts",
+    "src/db/drive-item.test.ts",
+    "src/liveness/sweep.test.ts",
+    "test/scheduler-fairness.test.ts",
+    "test/scheduler-parked-overflow.test.ts",
+    "test/mcp-work-writer.test.ts",
+    "src/loop/risk-approval.test.ts",
+    "src/liveness/verification.test.ts",
+    "src/merge/wait-clock.test.ts",
+    "src/db/runless-recovery.test.ts",
+    "test/scheduler-orphan-tick.test.ts",
+    "test/clock-gap-parked-waits.test.ts",
+    "test/publication-recovery-sweeps.test.ts",
+    "test/usage-pause-pglite.test.ts",
+    "src/loop/push-outage.test.ts",
+  ]) {
+    expect(focused.tests).toContain(file);
+    expect(workflows.tests).toContain(file);
+  }
+  for (const file of [
+    "src/dashboard/src/live/doing.test.ts",
+    "src/dashboard/src/client/session-section.test.ts",
+    "test/work-start.test.ts",
+    "test/loop.visual-review.test.ts",
+    "test/loop.reviewer-park.test.ts",
+    "test/merge-deadlines.test.ts",
+    "test/workflow-recovery-matrix.test.ts",
+  ]) {
+    expect(focused.tests).not.toContain(file);
+    expect(workflows.tests).toContain(file);
+  }
+});
+
+test("the merge wait row tracks CI, queue and blocker work together", () => {
+  const directory = mkdtempSync(join(tmpdir(), "paws-wait-report-"));
+  try {
+    report(directory, [{ id: "F89", ...checksFor(["F89"]) }], "abc");
+    const md = readFileSync(join(directory, "matrix-results.md"), "utf8");
+    for (const issue of ["PAS-4357", "PAS-4358", "PAS-3651"])
+      expect(md).toContain(`[${issue}](https://linear.app/kyku/issue/${issue})`);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("core results require every selected suite and show the decision under test", () => {

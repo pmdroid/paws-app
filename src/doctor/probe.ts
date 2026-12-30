@@ -5,6 +5,7 @@ import type { GitReader } from "../closeout-spec";
 import {
   gitHubWebhookSecret,
   loadGitHubAppCredentials,
+  loadRunnerControl,
   loadRuntime,
   signInModeOf,
   vmProviderTokenStatus,
@@ -12,7 +13,7 @@ import {
   type VmProviderTokenStatus,
   type RuntimeConfig,
 } from "../config";
-import { KNOWN_VMS } from "../plugins";
+import { KNOWN_VMS, shippedPluginLabel, type CodeHostTexts } from "../plugins";
 import {
   distinctWorkspaceRepositoriesSteps,
   latestGitHubDeliverySteps,
@@ -29,22 +30,28 @@ export type GitHubDoctorFacts = {
   privateKeyReadable: boolean;
 };
 
+/* Invariant: The running code host. `app` is null for a host that Paws connects without its app form. */
+export type CodeHostFacts = Readonly<{
+  name: string;
+  label: string;
+  app: string | null;
+  texts: CodeHostTexts["health"];
+  rows: readonly DoctorCheck[];
+}>;
+
 export type ProbeFacts = {
   configError: string | null;
-  secrets?: {
-    where: string;
-    count: number;
-    failed: string[];
-    files?: { kept: number; retired: string[] };
-  };
+  secrets?: { count: number; failed: string[] };
   githubDoctor: GitHubDoctorFacts;
-  /* Invariant: The code host's own health rows. null when Paws has no code host. */
-  codeHost: readonly DoctorCheck[] | null;
+  /* Invariant: null when Paws has no code host. */
+  codeHost: CodeHostFacts | null;
   webhooks: boolean;
   workspace?: string | null;
   githubDelivery?: { event: string; receivedAt: number } | null;
   vmKeys?: { id: string; label: string; status: VmProviderTokenStatus }[];
   network?: { ok: boolean; detail: string };
+  /* Invariant: The runners' private address when it is plain HTTP, otherwise null. */
+  runnerHttp?: string | null;
   publicUrl: string | null;
   repos: string[];
   closeout: {
@@ -59,9 +66,7 @@ export type ProbeFacts = {
 };
 
 /* Invariant: Gets the repositories that this Paws works on. */
-export type CodeHostHealth = (
-  repositories: readonly string[],
-) => Promise<readonly DoctorCheck[] | null>;
+export type CodeHostHealth = (repositories: readonly string[]) => Promise<CodeHostFacts | null>;
 
 export async function realProbeFacts(
   env: EnvSource,
@@ -72,7 +77,7 @@ export async function realProbeFacts(
   signInModeOf(env);
   const runtime = loadRuntime(env);
   const repos = await chosenRepositories(runtime, store);
-  const [codeHostRows, pawsConfig] = await Promise.all([
+  const [host, pawsConfig] = await Promise.all([
     codeHost(repos),
     pawsConfigFact(runtime.env.home, repos, git),
   ]);
@@ -82,12 +87,13 @@ export async function realProbeFacts(
       appId: runtime.env.githubAppId,
       privateKeyReadable: Boolean(loadGitHubAppCredentials(runtime.env.home)?.privateKeyPem),
     },
-    codeHost: codeHostRows,
+    codeHost: host,
     webhooks: runtime.webhooks,
     githubWebhookSecret: gitHubWebhookSecret(runtime.env.home) !== null,
     githubDelivery: await readPawsDb(store, (db) => db.run(latestGitHubDeliverySteps)),
     workspace: await readPawsDb(store, (db) => db.run(oldestWorkspaceNameSteps)),
     publicUrl: runtime.publicUrl,
+    runnerHttp: plainRunnerAddress(env, runtime),
     repos,
     closeout: CLOSEOUT_POLICY_FACT,
     pawsConfig,
@@ -100,11 +106,23 @@ export async function realProbeFacts(
       })) ?? undefined,
   };
 }
+function plainRunnerAddress(env: EnvSource, runtime: RuntimeConfig): string | null {
+  try {
+    const url = loadRunnerControl(env, runtime.env)?.enrollment?.url ?? null;
+    return url?.startsWith("http:") ? url : null;
+  } catch (error) {
+    journalCaught(error, "probe.plainRunnerAddress", null);
+    return null;
+  }
+}
+
 export function vmProviderKeyFacts(home: string): Pick<ProbeFacts, "vmKeys"> {
   return {
-    vmKeys: KNOWN_VMS.flatMap(({ id, label }) => {
+    vmKeys: KNOWN_VMS.flatMap(({ id }) => {
       const status = vmProviderTokenStatus(home, id);
-      return status === "absent" ? [] : [{ id, label, status }];
+      return status === "absent"
+        ? []
+        : [{ id, label: shippedPluginLabel("vm-provider", id), status }];
     }),
   };
 }

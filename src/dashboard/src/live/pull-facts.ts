@@ -11,6 +11,7 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../../../db";
+import { hostAddress, readHostAddress } from "../../../core";
 import type { PullState, StatusPullCi, StatusPullRequest, StatusPullSize } from "../contract";
 
 export type PullFacts = Omit<StatusPullRequest, "number" | "url"> & {
@@ -57,6 +58,9 @@ export async function pullFactsFor(
     const size = mirror && branch && tip ? await diffSize(mirror, branch.base, tip) : null;
     const ci = head ? ciOf(rounds.findLast((round) => round.head === head)) : null;
     const url = pull?.pullUrl ?? merge?.pullUrl ?? null;
+    const home = url && merge?.mergeSha ? readHostAddress("change", url) : null;
+    const mergeUrl =
+      home && hostAddress("commit", { repository: home.repository, commit: merge!.mergeSha! });
     facts.set(id, {
       ...(url ? { number: pull?.pullNumber ?? merge!.pullNumber, url } : {}),
       ...(title?.trim() ? { title: title.trim() } : {}),
@@ -64,6 +68,7 @@ export async function pullFactsFor(
       ...(pull ? { openedAt: new Date(pull.openedAt).toISOString() } : {}),
       ...(head ? { head } : {}),
       ...(merge?.mergeSha ? { mergeSha: merge.mergeSha } : {}),
+      ...(mergeUrl ? { mergeUrl } : {}),
       ...(merge ? { mergedAt: new Date(merge.confirmedAt).toISOString() } : {}),
       ...(ci ? { ci } : {}),
       ...(size ? { size } : {}),

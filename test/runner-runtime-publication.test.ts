@@ -90,16 +90,14 @@ async function fixture(
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: Extract<RunnerCommand, { type: "run" }> = {
     id: "command",
@@ -133,6 +131,7 @@ async function fixture(
   const bundles = acceptedBundles(publishingTo(origin, "refs/heads/paws/fixture"));
   const starts: string[] = [];
   const reports: string[][] = [];
+  let reportsBeforeResult: number | undefined;
   const errors: string[] = [];
   const transcript = { uploaded: new Map<number, string>(), finished: [] as number[] };
   const refused: number[] = [];
@@ -176,9 +175,9 @@ async function fixture(
           starts.push(id);
           const directory = join(results.root, id);
           mkdirSync(directory);
-          chmodSync(directory, 0o750);
+          chmodSync(directory, 0o700);
           writeFileSync(join(directory, "events.jsonl"), "");
-          chmodSync(join(directory, "events.jsonl"), 0o640);
+          chmodSync(join(directory, "events.jsonl"), 0o600);
           return { alreadyAdmitted: false };
         },
         async stop() {},
@@ -205,7 +204,7 @@ async function fixture(
           return answer;
         },
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live) {
+        async heartbeat(_runtimes, _agents, live) {
           await gate();
           if (authority === "down") throw new Error("ECONNREFUSED");
           reports.push((live ?? []).map((value) => value.runId));
@@ -216,7 +215,7 @@ async function fixture(
         },
         async pollCommands() {
           await gate();
-          return { commands: pending, rejected: [], deniedRepositories: [] };
+          return { commands: pending, rejected: [] };
         },
         pendingCommands: () => pending,
         async acknowledgeCommand(id) {
@@ -239,10 +238,8 @@ async function fixture(
         async postResult(_runId, _generation, result) {
           await gate();
           posted.push(result);
+          reportsBeforeResult ??= reports.length;
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadArtifact() {
           await gate();
@@ -290,7 +287,7 @@ async function fixture(
   });
   const directory = join(results.root, execution);
   copyFileSync(join(root, "candidate.bundle"), join(directory, "candidate.bundle"));
-  chmodSync(join(directory, "candidate.bundle"), 0o640);
+  chmodSync(join(directory, "candidate.bundle"), 0o600);
   if (!options.running)
     appendFileSync(
       join(directory, "events.jsonl"),
@@ -314,7 +311,7 @@ async function fixture(
       candidateSha,
     }),
   );
-  chmodSync(resultPath, 0o640);
+  chmodSync(resultPath, 0o600);
   const journal = <T>(read: (db: Database) => T) => {
     const db = new Database(join(root, "executions.db"), { readonly: true });
     try {
@@ -328,6 +325,7 @@ async function fixture(
     handedOver,
     starts,
     reports,
+    reportsBeforeResult: () => reportsBeforeResult,
     errors,
     transcript,
     refused,
@@ -426,7 +424,7 @@ for (const crashAt of [
         expect(f.publication()?.phase).toBe("publishing");
         await f.restart();
         await f.settle(() => f.posted.length > 0);
-        expect(f.reports.at(-1)).toEqual(["run"]);
+        expect(f.reports[f.reportsBeforeResult()! - 1]).toEqual(["run"]);
         expect(f.posted).toHaveLength(1);
         expectRealOutcome(f.posted[0], f.candidateSha);
         expect(f.remoteBranch()).toBe(f.candidateSha);

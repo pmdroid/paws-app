@@ -1,6 +1,5 @@
 import { acceptedBundles } from "./run-bundle-fake";
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,12 +14,13 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerWorkCleaner } from "../src/runner-execution";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../src/runner-protocol";
+import type { RunnerCommand } from "../src/runner-protocol";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
+import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
 
 async function tornDownRun(state: string) {
   const root = mkdtempSync(join(tmpdir(), "paws-checkout-cleanup-"));
@@ -86,11 +86,8 @@ async function tornDownRun(state: string) {
       profile: { agent: "claude", model: null },
       prompt: "Implement the issue",
     };
-    const keys = generateKeyPairSync("ed25519");
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => now,
     });
@@ -101,14 +98,10 @@ async function tornDownRun(state: string) {
     );
     const reply = await work.heartbeat(
       "box",
-      1,
-      { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
-      undefined,
-      undefined,
+      { runnerVersion: CURRENT_RUNNER_RELEASE },
       undefined,
       undefined,
       [],
-      undefined,
       [{ runId: run.id, generation: 1, commandId: command.id }],
     );
     const workRoot = join(root, "work");
@@ -146,8 +139,8 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       start: async () => ({ alreadyAdmitted: false }),
       stop: async () => {},
@@ -163,16 +156,13 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
         expiresAt: Date.now() + 3_600_000,
       }),
       heartbeat: async () => ({ leases: [], fenced: [], finishedRuns: ["run-over"] }),
-      pollCommands: async () => ({ commands: [], rejected: [], deniedRepositories: [] }),
+      pollCommands: async () => ({ commands: [], rejected: [] }),
       pendingCommands: () => [],
       acknowledgeCommand: async () => {},
       issueRunGrant: async () => ({ token: "", expiresAt: 0 }),
       sendEvent: async () => ({ duplicate: false }),
       answers: async () => ({ answers: [] }),
       postResult: async () => ({ duplicate: false }),
-      renewCertificate: async () => {
-        throw new Error("Unexpected renewal");
-      },
       uploadTranscript: async () => {
         throw new Error("Unexpected transcript");
       },

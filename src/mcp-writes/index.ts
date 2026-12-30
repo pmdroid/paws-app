@@ -7,3 +7,4 @@ export {
   MCP_REQUESTS_PATH,
 } from "./http";
 export type { ExecutionControlCore } from "../execution-controls";
+export { writeContracts, HTTP_CONTRACTS } from "./http-contracts";

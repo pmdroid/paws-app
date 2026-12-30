@@ -135,10 +135,10 @@ describeSharedPglite((store) => {
       (q) =>
         q.orm
           .insert(q.t.runnerAgentPolicy)
-          .values({ runnerId: "box", agent: "grok", cooldownUntil: NOW + 1 }),
-      (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: "box", agent: "opencode" }),
+          .values({ runnerId: "box", agent: "opencode", cooldownUntil: NOW + 1 }),
+      (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: "box", agent: "grok" }),
       ...bound("codex"),
-      ...bound("grok"),
+      ...bound("opencode"),
       ...bound("claude", { enabled: 0 }),
     );
     const codex = {
@@ -149,7 +149,7 @@ describeSharedPglite((store) => {
     };
     expect(await db.run((q) => agentModelSourcesSteps(q, NOW))).toEqual([codex]);
     const later = await db.run((q) => agentModelSourcesSteps(q, NOW + 1));
-    expect(later.map((source) => source.agent).sort()).toEqual(["codex", "grok"]);
+    expect(later.map((source) => source.agent).sort()).toEqual(["codex", "opencode"]);
     await db.run(function* (q) {
       yield* q.exec(q.orm.update(q.t.workspaceMember).set({ revokedAt: NOW }));
     });
@@ -247,6 +247,7 @@ describeSharedPglite((store) => {
         model: "",
         resultJson: null,
         expiresAt: NOW + 1_000,
+        accountId: null,
       },
     ]);
     await seed(db, (q) =>
@@ -319,14 +320,16 @@ describeSharedPglite((store) => {
         bindingId: "b-first",
         accountId: "A",
         agent: "codex",
-        label: "first",
+        auth: null,
+        method: null,
         enabled: 1,
       },
       {
         bindingId: "b-later",
         accountId: "B",
         agent: "codex",
-        label: "second",
+        auth: null,
+        method: null,
         enabled: 0,
       },
     ]);

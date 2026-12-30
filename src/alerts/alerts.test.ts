@@ -14,7 +14,7 @@ import { NOW as RUNNER_NOW, workspaceWithRunners } from "../../test/runner-slot-
 import { readAlerts } from "./alerts";
 import { normalizeFailure } from "../core";
 import { agentQuotaExhausted, mergeStalled, sharedCheckFailures } from "./alerts";
-import { githubBudgetLow } from "./alerts";
+import { createFakeCodeHost } from "../plugins";
 
 test.each([
   { count: 0, pausedCount: 0 },
@@ -27,6 +27,7 @@ test.each([
       accounts: [
         {
           agent: "claude",
+          agentLabel: "Claude",
           accountId: "account",
           label: "Team",
           resetsAt: Date.UTC(2026, 10, 29, 3, 30),
@@ -156,42 +157,11 @@ test("a merge that changed the test after its last failure clears the alert unti
   expect(alerts([merged(2)], [failed("PAS-2900", 1)])).toBe(1);
 });
 
-test("github_budget_low names the top three callers of the last hour", () => {
-  const minute = Date.UTC(2026, 10, 29, 6, 40);
-  const row = (name: string, labels: Record<string, string>, count: number, gauge?: number) => ({
-    ...{ minute, name, count, sum: count, max: count, buckets: null, gauge: gauge ?? null },
-    labels: { installation: "171413222", resource: "core", ...labels },
-  });
-  const calls = { checks: 2100, merge: 600, "ci-recheck": 400, release: 20 };
-  const budget = (remaining: number, reset = Date.UTC(2026, 10, 29, 7, 0)) => [
-    ...Object.entries({ remaining, limit: 5000, reset }).map(([name, gauge]) =>
-      row(`github.rate_${name}`, {}, 1, gauge),
-    ),
-    ...Object.entries(calls).map(([caller, count]) => row("github.call", { caller }, count)),
-    row("github.call", { caller: "merge", status_class: "4xx" }, 300),
-    row("github.call", { caller: "pulls", resource: "graphql" }, 9000),
-  ];
-  expect(githubBudgetLow(budget(312), minute)).toEqual([
-    {
-      id: "github_budget_low:171413222:core",
-      severity: "warning",
-      title:
-        "GitHub core budget for installation 171413222 is at 312 of 5000 until Sun 29 Nov 07:00 UTC",
-      detail: "Top GitHub callers in the last hour: checks (2100), merge (900), ci-recheck (400).",
-      since: minute,
-      count: 312,
-    },
-  ]);
-  expect(githubBudgetLow(budget(0), minute)[0]?.severity).toBe("critical");
-  expect(githubBudgetLow(budget(500), minute)).toEqual([]);
-  expect(githubBudgetLow(budget(312, minute), minute)).toEqual([]);
-});
-
 describePglite((open) => {
   test("runner disk alerts follow the latest active runner filesystem report", async () => {
     const { db } = await open();
     const { pair } = await workspaceWithRunners(db);
-    const runner = await pair("agentbox", 1, null);
+    const runner = await pair("agentbox");
     const gb = 1024 ** 3;
     const sizes = { totalBytes: 100 * gb, totalInodes: 100, freeInodes: 90 };
     const fs = { ...sizes, mount: "/tmp", freeBytes: 24 * gb };
@@ -233,6 +203,7 @@ describeSharedPglite((db) => {
         recordPolicyOutageSteps(q, {
           repository: `paws/${repo}`,
           error: "Missing policy",
+          reason: "unreadable",
           policyPath: ".agents/closeout.yaml",
           main: "abc",
           changedBy: null,
@@ -252,6 +223,39 @@ describeSharedPglite((db) => {
     );
     for (const repo of repos) await store.run((q) => endPolicyOutageSteps(q, `paws/${repo}`));
     expect(await alerts()).toEqual([]);
+  });
+
+  test.each([
+    [
+      "no-answer",
+      ".agents/closeout.yaml",
+      "Paws can't read the Closeout policy of paws/app",
+      "Example Host has not answered for 30 min (HTTP 500). 0 items wait and start once Paws can read .agents/closeout.yaml again.",
+    ],
+    [
+      "folder",
+      ".agents/paws.yaml",
+      "Paws can't read the .agents/paws.yaml of paws/app",
+      "Paws could not read its copy of the folder for 30 min (HTTP 500). Queued items start once Paws can read .agents/paws.yaml again.",
+    ],
+    [
+      "unreadable",
+      ".agents/paws.yaml",
+      "paws/app has no usable .agents/paws.yaml on main",
+      "HTTP 500. Queued items start once main has a valid .agents/paws.yaml.",
+    ],
+  ] as const)("an alert about a %s outage of %s says why", async (reason, path, title, detail) => {
+    await db().run((q) =>
+      recordPolicyOutageSteps(q, {
+        ...{ repository: "paws/app", error: "HTTP 500", reason, policyPath: path, path },
+        ...{ main: "", changedBy: null, now: NOW },
+      }),
+    );
+    const alerts = await readAlerts(db(), NOW, undefined, undefined, createFakeCodeHost().plugin);
+    expect(alerts.find(({ id }) => id === "closeout_policy_missing:paws/app")).toMatchObject({
+      title,
+      detail,
+    });
   });
 
   test("five recent rounds for a check in one repository warn with their turn tokens", async () => {
@@ -334,7 +338,8 @@ describeSharedPglite((store) => {
   test("running alerts track lease and progress for the current run, and active slot capacity", async () => {
     const db = store();
     const { pair, workspace } = await workspaceWithRunners(db);
-    const runnerId = await pair("agentbox", 10, null, "none");
+    const runnerId = await pair("agentbox");
+    for (let i = 1; i < 10; i++) await pair(`agentbox-${i}`);
     const now = RUNNER_NOW;
     for (let i = 0; i < 11; i++) {
       const id = `PAS-${i}`;
@@ -385,7 +390,7 @@ describeSharedPglite((store) => {
   test("running no progress warns only for long-running items with quiet leased runs", async () => {
     const db = store();
     const { pair, workspace } = await workspaceWithRunners(db);
-    const runnerId = await pair("agentbox", 10, null);
+    const runnerId = await pair("agentbox");
     const now = RUNNER_NOW;
     for (const [id, runningMinutes, eventMinutes] of [
       ["PAS-quiet", 25, null],

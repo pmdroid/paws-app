@@ -1,4 +1,6 @@
-import { IMPLEMENTERS, isImplementer } from "../config";
+import { ContractResponseError, send } from "../http-contract";
+import { modelsContract } from "./http-contracts";
+export { modelsContract, HTTP_CONTRACTS } from "./http-contracts";
 import {
   afterCommit,
   getWorkItemSteps,
@@ -8,16 +10,20 @@ import {
   workAccountPolicySteps,
   agentModelSourcesSteps,
   availableRunnerIdentitySteps,
+  issueVmReadyAgentsSteps,
   issueVmModelTargetsSteps,
   queuedModelWaitsSteps,
   runnerCapacityWait,
   cachedAgentModelsSteps,
+  copyAgentModelCatalogSteps,
+  emitJobReady,
   newestAgentModelsSteps,
   latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
   getRunnerSteps,
   insertAgentModelProbeSteps,
   lastAgentModelProbeAtSteps,
+  needsProviderRoute,
   pendingAgentModelProbesSteps,
   recentAgentModelsSteps,
   runnerHealthCommandOutstandingSteps,
@@ -29,13 +35,17 @@ import {
   saveAgentModelCatalogSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
+  wakeRunnerSlotWaitsSteps,
+  agentFacts,
+  ownAgent,
+  type AgentFacts,
   type AgentModelSource,
   type ProbeProfile,
   type Q,
   type Steps,
   type Db,
+  signInsForModel,
 } from "../db";
-import { readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
 import type { AgentProvider } from "../plugins";
 import { randomUUID } from "node:crypto";
@@ -44,28 +54,15 @@ import {
   MODEL_PROBE_FAILURE_STREAK,
   modelProbeFailuresSteps,
   modelProbeSaves,
-  openRouterModel,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import { versionedModel, type AgentProfile, type AgentProfiles } from "../config";
-import {
-  GOOGLE_AI_PLAN_MODELS,
-  RunnerHealthResultSchema,
-  catalogModelId,
-  googleAiPlanModel,
-  labelModels,
-} from "../runner-protocol";
+import { MODELS_DEV_URL } from "../core";
+import type { AgentProfile } from "../config";
+import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
-import {
-  MODELS_DEV_URL,
-  OPENROUTER_MODELS_URL,
-  defaultModels,
-  modelsDevAdditions,
-  openRouterModels,
-  type OpenRouterModel,
-} from "./defaults";
+import { defaultModels, modelsDevAdditions } from "./defaults";
 
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
@@ -74,7 +71,7 @@ const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: 
 type ModelProbe = z.infer<typeof ModelProbeSchema>;
 type Principal = { workspaceId: string; userId: string };
 type ModelSelection = { agent: string | null; model: string | null };
-type ProbeCandidate = { source: Source; need?: ProbeProfile };
+type ProbeCandidate = { source: Source; issueVm: boolean; need?: ProbeProfile };
 export type AgentModelCatalog = {
   agent: Agent;
   models: Array<
@@ -93,24 +90,28 @@ const refreshMs = 6 * 60 * 60_000;
 const modelRefreshMs = 24 * 60 * 60_000;
 const recentUsageMs = 7 * 24 * 60 * 60_000;
 const retryMs = 10 * 60_000;
-const concrete = (id: string) =>
-  !["default", "auto", "claude", "codex", "grok", "opencode"].includes(id.toLowerCase());
+const concrete = (q: Q, id: string) =>
+  !["default", "auto"].includes(id.toLowerCase()) && !agentFacts(q, id.toLowerCase());
 
-function compareVersions(left: bigint[], right: bigint[]): number {
+function compareVersions(left: readonly number[], right: readonly number[]): number {
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const difference = (left[i] ?? 0n) - (right[i] ?? 0n);
-    if (difference !== 0n) return difference > 0n ? 1 : -1;
+    const difference = (left[i] ?? 0) - (right[i] ?? 0);
+    if (difference) return difference;
   }
   return 0;
 }
 
-export function resolveModelFamily(value: string, catalogIds: readonly string[]): string {
-  if (catalogIds.includes(value)) return value;
+export function resolveModelFamily(
+  value: string,
+  catalogIds: readonly string[],
+  modelFamily: AgentFacts["modelFamily"],
+): string {
+  if (!modelFamily || catalogIds.includes(value)) return value;
   const family = value.toLowerCase();
   let selected = value;
-  let newest: bigint[] | undefined;
+  let newest: readonly number[] | undefined;
   for (const id of catalogIds) {
-    const match = versionedModel(id);
+    const match = modelFamily(id);
     if (!match || match.family !== family) continue;
     const { version } = match;
     if (newest && compareVersions(version, newest) <= 0) continue;
@@ -128,7 +129,8 @@ export function* repositoryProfileSteps(
   profile: AgentProfile,
   repository?: { owner: string; repo: string },
 ): Steps<AgentProfile | string> {
-  const { agent, model, effort } = profile;
+  const { agent, provider, model, effort } = profile;
+  const modelFamily = agentFacts(q, agent)?.modelFamily;
   const item = yield* getWorkItemSteps(q, itemId);
   const workspaceId = (yield* itemOwnerScopeRowSteps(q, itemId))?.workspaceId;
   if (
@@ -141,18 +143,17 @@ export function* repositoryProfileSteps(
   if (!preview) return "no usable agent account";
   const request = { itemId, role, repository, purpose: "work" as const };
   try {
-    const candidates = yield* preview(q, { ...request, profile: { agent, model: null } });
-    if (!candidates.length) return "no usable agent account";
-    if (model === null && effort === undefined) return profile;
+    // Why: The provider's own list has the model. A runner's catalog only names the agent's own.
     if (
-      model !== null &&
-      (openRouterModel(agent, model) || googleAiPlanModel(model)) &&
-      effort === undefined
-    ) {
-      return (yield* preview(q, { ...request, profile: { agent, model } })).length
+      needsProviderRoute(q, profile) ||
+      (signInsForModel(q, agent, model).length > 0 && effort === undefined)
+    )
+      return (yield* preview(q, { ...request, profile: { agent, provider, model } })).length
         ? profile
         : "no usable agent account for the model";
-    }
+    const candidates = yield* preview(q, { ...request, profile: { agent, provider, model: null } });
+    if (!candidates.length) return "no usable agent account";
+    if (model === null && effort === undefined) return profile;
     const listed = new Set<string>();
     const supported = new Map<string, Set<string>>();
     for (const runner of candidates) {
@@ -160,7 +161,8 @@ export function* repositoryProfileSteps(
       if (!row) continue;
       const header = RunnerHealthResultSchema.parse(JSON.parse(row.resultJson));
       const ids = model === null ? [header.identity?.model] : header.models?.map(({ id }) => id);
-      const alias = model === null ? undefined : catalogModelId(model, header.models ?? []);
+      const alias =
+        model === null ? undefined : catalogModelId(model, header.models ?? [], modelFamily);
       for (const id of ids ?? []) {
         if (!id) continue;
         const key = model !== null && id === alias ? model : id;
@@ -181,15 +183,18 @@ export function* repositoryProfileSteps(
     }
     if (model === null)
       return supported.size ? profile : "the default model has no matching probed effort";
-    const listedModel = resolveModelFamily(model, [...listed]);
-    const selected = resolveModelFamily(model, [...supported.keys()]);
+    const listedModel = resolveModelFamily(model, [...listed], modelFamily);
+    const selected = resolveModelFamily(model, [...supported.keys()], modelFamily);
     const concreteModel = supported.has(selected) ? selected : listedModel;
     const runners = supported.get(concreteModel);
     if (!runners)
       return listed.has(concreteModel)
         ? "the model has no matching probed effort"
         : "the model is missing from eligible runners' probed catalogs";
-    const matching = yield* preview(q, { ...request, profile: { agent, model: concreteModel } });
+    const matching = yield* preview(q, {
+      ...request,
+      profile: { agent, provider, model: concreteModel },
+    });
     const runner = matching.find(({ id }) => runners.has(id));
     if (!runner) return "no usable agent account for the model";
     return { ...profile, model: concreteModel };
@@ -203,28 +208,30 @@ type CatalogOptions = {
   store: Db;
   now?: () => number;
   fetch?: typeof fetch;
-  secretsDir?: string;
   agents?: () => readonly AgentProvider[];
-  apiKeyAccountSteps?: (q: Q, principal: Principal, agent: Agent) => Steps<boolean>;
 };
 
 export function createRunnerModels(
   options: CatalogOptions & {
     work: RunnerWork;
-    defaultProfiles?: () => AgentProfiles | undefined;
     catalog?: ReturnType<typeof createRunnerModelCatalog>;
   },
 ) {
   const { store, work, catalog: modelCatalog = createRunnerModelCatalog(options) } = options;
   const now = options.now ?? Date.now;
   const skipInterval = 60 * 60_000;
-  async function receive() {
-    const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
+  /* Invariant: The current time, never the list's own. A copied list is older than the work that waits for it. */
+  function* wakeWaitingSteps(q: Q, runnerId: string) {
+    if (yield* wakeRunnerSlotWaitsSteps(q, runnerId, now()))
+      afterCommit(q, () => emitJobReady(store));
+  }
+  async function receive(runnerId?: string) {
+    const pending = await store.run((q) => pendingAgentModelProbesSteps(q, runnerId));
     for (const probe of pending) {
       if (!probe.resultJson && probe.expiresAt > now()) continue;
       await store.transaction(function* (q) {
-        const saves = modelProbeSaves(probe);
-        if (saves)
+        if (!(yield* finishAgentModelProbeSteps(q, probe.commandId, now()))) return;
+        if (modelProbeSaves(probe)) {
           yield* saveAgentModelCatalogSteps(q, {
             runnerId: probe.runnerId,
             userId: probe.userId,
@@ -232,9 +239,11 @@ export function createRunnerModels(
             model: probe.model,
             resultJson: probe.resultJson!,
             updatedAt: now(),
+            accountId: probe.accountId,
           });
-        yield* finishAgentModelProbeSteps(q, probe.commandId, now());
-        if (saves) return;
+          yield* wakeWaitingSteps(q, probe.runnerId);
+          return;
+        }
         const failures = yield* modelProbeFailuresSteps(q, probe.runnerId, probe.agent);
         if (failures.count !== MODEL_PROBE_FAILURE_STREAK) return;
         const runner = (yield* getRunnerSteps(q, probe.runnerId))?.name ?? probe.runnerId;
@@ -249,19 +258,24 @@ export function createRunnerModels(
     const add = (id: string, profiles: ProbeProfile[]) =>
       needs.set(id, [...(needs.get(id) ?? []), ...profiles]);
     for (const vm of yield* issueVmModelTargetsSteps(q, runnerId)) {
-      const agent = vm.agent ?? options.defaultProfiles?.()?.implementer.agent;
       if (!vm.runnerId) continue;
       if (vm.profiles.length) add(vm.runnerId, vm.profiles);
-      else if (agent) add(vm.runnerId, [{ agent, model: null }]);
+      else if (vm.agent) add(vm.runnerId, [{ agent: vm.agent, model: null }]);
     }
-    if (runnerId === undefined)
-      for (const { payload } of yield* queuedModelWaitsSteps(q)) {
-        const probe = runnerCapacityWait(payload)?.modelProbe;
-        if (probe) for (const id of probe.runnerIds) add(id, [{ agent: probe.agent, model: null }]);
-      }
+    for (const { payload } of yield* queuedModelWaitsSteps(q)) {
+      const probe = runnerCapacityWait(payload)?.modelProbe;
+      for (const id of probe?.runnerIds ?? [])
+        if (runnerId === undefined || id === runnerId)
+          add(id, [{ agent: probe!.agent, model: null }]);
+    }
     const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
+    const itemAgents = new Map<string, ReadonlySet<string> | null>();
     for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
-      if (!isImplementer(source.agent)) continue;
+      // Why: Only Paws' own agents have a model probe on the runner.
+      if (!ownAgent(q, source.agent)) continue;
+      if (!itemAgents.has(source.runnerId))
+        itemAgents.set(source.runnerId, yield* issueVmReadyAgentsSteps(q, source.runnerId));
+      if (!(itemAgents.get(source.runnerId)?.has(source.agent) ?? true)) continue;
       const priority = Number(
         needs.get(source.runnerId)?.some(({ agent }) => agent === source.agent) ?? false,
       );
@@ -271,16 +285,21 @@ export function createRunnerModels(
     const sources = ranked
       .sort((a, b) => b.priority - a.priority || a.lastAt - b.lastAt)
       .map(({ source }) => source);
-    return [...Map.groupBy(sources, (source) => source.runnerId)].map(([id, group]) => [
-      ...Map.groupBy(needs.get(id) ?? [], ({ agent, model, effort }) =>
-        JSON.stringify([agent, model, effort]),
-      )
-        .values()
-        .flatMap(([need]) =>
-          group.flatMap((source) => (source.agent === need!.agent ? [{ source, need }] : [])),
-        ),
-      ...group.map((source) => ({ source })),
-    ]);
+    return [...Map.groupBy(sources, (source) => source.runnerId)].map(([id, group]) => {
+      const issueVm = itemAgents.get(id) !== null;
+      return [
+        ...Map.groupBy(needs.get(id) ?? [], ({ agent, model, effort }) =>
+          JSON.stringify([agent, model, effort]),
+        )
+          .values()
+          .flatMap(([need]) =>
+            group.flatMap((source) =>
+              source.agent === need!.agent ? [{ source, issueVm, need }] : [],
+            ),
+          ),
+        ...group.map((source) => ({ source, issueVm })),
+      ];
+    });
   }
   function* dueSteps(
     q: Q,
@@ -303,12 +322,14 @@ export function createRunnerModels(
       const last = yield* lastAgentModelProbeAtSteps(q, source, model);
       return last < since || last <= now() - retryMs;
     };
-    const ids = (catalog?.models ?? []).map(({ id }) => id).filter(concrete);
+    const ids = (catalog?.models ?? []).map(({ id }) => id).filter((id) => concrete(q, id));
+    const modelFamily = agentFacts(q, source.agent)?.modelFamily;
     const eligible = new Set<string>();
     for (const { agent, model } of need ? [need] : yield* modelsInUse()) {
-      if (agent === source.agent && model && concrete(model))
+      if (agent === source.agent && model && concrete(q, model))
         eligible.add(
-          catalogModelId(model, catalog?.models ?? []) ?? resolveModelFamily(model, ids),
+          catalogModelId(model, catalog?.models ?? [], modelFamily) ??
+            resolveModelFamily(model, ids, modelFamily),
         );
     }
     const lacking = [...eligible].some((model) => !ids.includes(model));
@@ -333,12 +354,7 @@ export function createRunnerModels(
     function* modelsInUse(workspaceId: string) {
       const cached = byWorkspace.get(workspaceId);
       if (cached) return cached;
-      const defaults = options.defaultProfiles?.();
-      const profiles = defaults ? [defaults.implementer, defaults.reviewer] : [];
-      const models = [
-        ...profiles,
-        ...(yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs)),
-      ];
+      const models = yield* recentAgentModelsSteps(q, workspaceId, now() - recentUsageMs);
       byWorkspace.set(workspaceId, models);
       return models;
     }
@@ -356,15 +372,23 @@ export function createRunnerModels(
     if (yield* runnerHealthCommandOutstandingSteps(q, runnerId, now())) return null;
     for (const candidate of candidates) {
       const { source } = candidate;
-      const due = yield* dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
+      const dueNow = () => dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
+      let due = yield* dueNow();
       if (due === undefined) continue;
-      const fit = yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
-        agent: source.agent,
-        model: null,
-        purpose: "helper",
-        catalog: false,
-        at: now(),
-      });
+      const fits = function* (provider: string | undefined) {
+        return yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
+          agent: source.agent,
+          provider,
+          model: null,
+          purpose: "helper",
+          catalog: false,
+          at: now(),
+        });
+      };
+      let fit = yield* fits(undefined);
+      // Why: Only the agent's own sign-in or its maker's key lists the agent's own models.
+      const ownProvider = q.inference?.agent(source.agent)?.ownProvider;
+      if ("reason" in fit && ownProvider) fit = yield* fits(ownProvider);
       if ("reason" in fit) {
         const key = `model-probe-skip:${sourceKey(source.runnerId, source.agent)}`;
         const last = yield* syncCursorSteps(q, key);
@@ -377,6 +401,18 @@ export function createRunnerModels(
           );
         }
         continue;
+      }
+      if (
+        candidate.issueVm &&
+        (yield* copyAgentModelCatalogSteps(
+          q,
+          { ...source, accountId: fit.account.accountId },
+          { list: now() - refreshMs, model: now() - modelRefreshMs },
+        ))
+      ) {
+        yield* wakeWaitingSteps(q, source.runnerId);
+        due = yield* dueNow();
+        if (due === undefined) continue;
       }
       return { source, due, account: fit.account };
     }
@@ -411,7 +447,7 @@ export function createRunnerModels(
     });
   }
   async function refresh(runnerId?: string) {
-    if (runnerId === undefined) await receive();
+    await receive(runnerId);
     const groups = await store.run((q) => availableSteps(q, runnerId));
     const byWorkspace = new Map<string, ModelSelection[]>();
     let enqueued = 0;
@@ -427,17 +463,13 @@ export function createRunnerModels(
   return { ...modelCatalog, refresh };
 }
 
-export { MODELS_DEV_URL } from "./defaults";
-
 export function createRunnerModelCatalog(options: CatalogOptions) {
-  const { store, secretsDir } = options;
+  const { store } = options;
   const now = options.now ?? Date.now;
-  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
+  const catalogsByQuery = new WeakMap<object, Map<string, AgentModelCatalog[]>>();
   const { agents = () => [] } = options;
   let added: ReadonlyMap<string, readonly string[]> = new Map();
   let addedAt = 0;
-  let openRouter: OpenRouterModel[] = [];
-  let openRouterAt = 0;
   const failing = new Set<string>();
   async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
     try {
@@ -453,38 +485,25 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     }
   }
   async function refreshDefaults() {
-    const [merged, routed] = await Promise.all([
-      download(MODELS_DEV_URL, (document) => modelsDevAdditions(document, agents())),
-      download(OPENROUTER_MODELS_URL, openRouterModels),
-    ]);
+    const merged = await download(MODELS_DEV_URL, (document) =>
+      modelsDevAdditions(document, agents()),
+    );
     if (merged) [added, addedAt] = [merged, now()];
-    if (routed) [openRouter, openRouterAt] = [routed, now()];
   }
   function* payerAccountsSteps(q: Q, { workspaceId, userId }: Principal) {
     const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId: userId });
     return yield* agentAccountOverviewSteps(q, workspaceId, now(), payer.ownerUserId);
   }
-  const apiKeyAccountSteps =
-    options.apiKeyAccountSteps ??
-    (secretsDir &&
-      function* (q: Q, { workspaceId, userId }: Principal, agent: Agent): Steps<boolean> {
-        for (const account of yield* payerAccountsSteps(q, { workspaceId, userId })) {
-          if (account.agent !== agent || !account.enabled || !account.credential) continue;
-          const blob = (yield* readAgentCredentialSteps(q, secretsDir, account.id))?.blob;
-          const files: Array<{ path: string }> = blob ? JSON.parse(blob) : [];
-          if (files.some(({ path }) => path === ".paws/api-key.json")) return true;
-        }
-        return false;
-      });
   function* readSteps(
     q: Q,
     principal: { workspaceId: string; userId: string },
   ): Steps<AgentModelCatalog[]> {
     const key = JSON.stringify([principal.workspaceId, principal.userId]);
-    let catalogsByPrincipal = catalogsByQuery.get(q);
+    const scope = q.transactionScope ?? q;
+    let catalogsByPrincipal = catalogsByQuery.get(scope);
     if (!catalogsByPrincipal) {
       catalogsByPrincipal = new Map();
-      catalogsByQuery.set(q, catalogsByPrincipal);
+      catalogsByQuery.set(scope, catalogsByPrincipal);
     }
     const cached = catalogsByPrincipal.get(key);
     if (cached) return cached;
@@ -508,27 +527,25 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
       return parsed.get(rowKey)!;
     };
     const catalogs: AgentModelCatalog[] = [];
-    const apiKey = openRouter.length > 0 && apiKeyAccountSteps;
-    const plan = (yield* payerAccountsSteps(q, principal)).some(
-      (account) =>
-        account.signInMethod === "google-ai-plan" && account.enabled && account.credential,
+    const signedIn = (yield* payerAccountsSteps(q, principal)).filter(
+      (account) => account.enabled && account.credential,
     );
-    const routed = [
-      ...(apiKey && (yield* apiKey(q, principal, "opencode")) ? openRouter : []),
-      ...(plan ? GOOGLE_AI_PLAN_MODELS.map((id) => ({ id, name: id, longContext: false })) : []),
-    ].map((model) => ({ ...model, efforts: null, defaultEffort: null }));
-    for (const agent of IMPLEMENTERS) {
+    const signInModels = (agent: string) =>
+      (q.signIns?.(agent) ?? [])
+        .filter(({ id }) => signedIn.some((a) => a.agent === agent && a.signIn?.id === id))
+        .flatMap(({ models = [] }) => models)
+        .map((id) => ({ id, name: id, longContext: false, efforts: null, defaultEffort: null }));
+    for (const agent of q.agentProviders?.().keys() ?? []) {
       const header = newest.get(`${agent}\n`);
       if (!header) {
-        if (agent === "opencode") {
-          const empty = { efforts: [], defaultModel: null, updatedAt: openRouterAt };
-          if (routed.length) catalogs.push({ agent, ...empty, models: routed });
-          continue;
-        }
         const choices = (ids: string[]) => ids.map((id) => ({ id, name: id }));
         const provider = agents().find(({ definition }) => definition.name === agent);
         const defaults = provider && defaultModels(provider, added.get(agent));
-        if (!defaults) continue;
+        if (!defaults) {
+          const empty = { efforts: [], defaultModel: null, updatedAt: addedAt };
+          if (signInModels(agent).length) catalogs.push({ agent, ...empty, models: [] });
+          continue;
+        }
         const { models, efforts, defaultModel } = defaults;
         catalogs.push({
           agent,
@@ -553,7 +570,7 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
         efforts: result.efforts ?? [],
         defaultModel: result.identity?.model ?? null,
         models: labelModels(result.models ?? [])
-          .filter((model) => concrete(model.id))
+          .filter((model) => concrete(q, model.id))
           .map(({ id, name, longContext }) => ({
             id,
             name,
@@ -563,10 +580,11 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
             ...(current(id)?.fast === undefined ? {} : { fast: current(id)!.fast }),
           })),
       });
-      const listed = catalogs.at(-1)!.models;
-      if (agent === "opencode")
-        listed.push(...routed.filter(({ id }) => !listed.some((model) => model.id === id)));
     }
+    for (const { agent, models } of catalogs)
+      models.push(
+        ...signInModels(agent).filter(({ id }) => !models.some((model) => model.id === id)),
+      );
     catalogsByPrincipal.set(key, catalogs);
     return catalogs;
   }
@@ -576,15 +594,15 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     read: (principal: { workspaceId: string; userId: string }) =>
       store.run((q) => readSteps(q, principal)),
     async browser(request: Request, principal: { workspaceId: string; userId: string }) {
-      if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
+      if (request.method !== "GET") return send(modelsContract, 405, { error: "Use GET." });
       try {
-        return Response.json(
-          { catalogs: await store.run((q) => readSteps(q, principal)) },
-          { headers: { "cache-control": "no-store" } },
-        );
+        return send(modelsContract, 200, {
+          catalogs: await store.run((q) => readSteps(q, principal)),
+        });
       } catch (caughtError1) {
+        if (caughtError1 instanceof ContractResponseError) throw caughtError1;
         journalCaught(caughtError1, "runner-models.browser.json", null);
-        return Response.json({ error: "Agent model choices are unavailable." }, { status: 403 });
+        return send(modelsContract, 403, { error: "Agent model choices are unavailable." });
       }
     },
   };

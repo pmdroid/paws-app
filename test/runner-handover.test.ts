@@ -1,6 +1,7 @@
+import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,8 +24,7 @@ import {
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import { checkRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
@@ -75,15 +75,12 @@ async function setup() {
       teamId: "fixture-team",
     }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now,
   });
-  const key = await createRunnerKey(join(root, "client"));
-  const pending = { name: "A", csr: key.csr };
+  const pending = { name: "A" };
   const principal = {
     workspaceId: workspace.id,
     userId,
@@ -135,11 +132,8 @@ async function setup() {
       ),
     ))!;
   await release(CURRENT_RUNNER_RELEASE);
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now,
   });
@@ -185,30 +179,20 @@ async function setup() {
   async function next() {
     for (let index = 0; index < 5000; index++) {
       for (const envelope of await work.commands(runnerId)) {
-        const verified = verifyRunnerCommand(envelope, {
-          trustedKeys: new Map([["fixture", signing.publicKey]]),
+        const verified = checkRunnerCommand(envelope, {
+          agentRules: runnerAgentRules,
           runnerId,
           workspaceId: workspace.id,
           now: now(),
-          allowedRepositories: ["fixture/repository"],
           claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
         });
         if (verified.ok) {
           await work.acknowledge(runnerId, verified.command.id);
           const command = verified.command;
           if (command.type === "cancel")
-            await work.heartbeat(
-              runnerId,
-              1,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-            );
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
+              { runId: command.runId, generation: command.generation, commandId: command.id },
+            ]);
           return command;
         }
       }

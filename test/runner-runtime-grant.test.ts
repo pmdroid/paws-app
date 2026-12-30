@@ -3,23 +3,23 @@ import { expect, test } from "bun:test";
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
+  existsSync,
   chmodSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { RunnerRequestError } from "../src/runner-daemon";
+import { createCodeHostRelay, RunnerRequestError } from "../src/runner-daemon";
 import {
   readRunnerAnswer,
-  runnerGitHubReadFailedId,
+  RUNNER_CODE_HOST_SOCKET_ID,
   RUNNER_PRESERVE_STALLED_ID,
-  runnerGitHubReadId,
 } from "../src/runner-answers";
-import { z } from "zod";
 import { waitFor } from "./wait-for";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
@@ -68,7 +68,7 @@ async function fixture(input: {
   refuse?: Refusal;
   inTransit?: InTransit;
   fenceHandOver?: boolean;
-  githubRead?: { failures: number; token: string; error?: () => Error };
+  githubRead?: "open" | "no-folder";
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-grant-"));
   let wall = Date.now();
@@ -87,16 +87,14 @@ async function fixture(input: {
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const results = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, results.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === results.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const command: RunnerCommand = {
     id: "command",
@@ -131,7 +129,12 @@ async function fixture(input: {
   let offline = false;
   let alive = true;
   let preserving = false;
-  let readAttempts = 0;
+  const agentRoot = join(root, input.githubRead === "no-folder" ? "missing/agent" : "agent");
+  if (input.githubRead === "open") mkdirSync(agentRoot);
+  let socketAtStart: string | null = null;
+  const socketPath = () =>
+    readRunnerAnswer(spool, execution, RUNNER_CODE_HOST_SOCKET_ID, { logMissing: false })?.answer ??
+    null;
   const calls = { handOver: 0, transcript: 0, finish: 0 };
   const posted: RunnerResult[] = [];
   const handOvers: string[] = [];
@@ -164,6 +167,7 @@ async function fixture(input: {
     results,
     repositoryRoot: join(root, "repositories"),
     home: root,
+    agentRoot,
     now: () => wall,
     monotonic: () => wall,
     onError: () => {},
@@ -176,11 +180,12 @@ async function fixture(input: {
     broker: {
       async start(id) {
         execution = id;
+        socketAtStart = socketPath();
         const directory = join(results.root, id);
         mkdirSync(directory);
-        chmodSync(directory, 0o750);
+        chmodSync(directory, 0o700);
         writeFileSync(join(directory, "events.jsonl"), "");
-        chmodSync(join(directory, "events.jsonl"), 0o640);
+        chmodSync(join(directory, "events.jsonl"), 0o600);
         return { alreadyAdmitted: false };
       },
       async stop(id) {
@@ -201,7 +206,7 @@ async function fixture(input: {
         return { leases: [{ runId: "run", generation: 1, expiresAt: wall + 60_000 }], fenced: [] };
       },
       async pollCommands() {
-        return { commands: pending, rejected: [], deniedRepositories: [] };
+        return { commands: pending, rejected: [] };
       },
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {
@@ -213,9 +218,10 @@ async function fixture(input: {
         return { token, expiresAt: wall + GRANT_MS };
       },
       async sendEvent(event, token) {
-        if (input.refuse === "fenced")
+        const preparing = event.event.type === "progress" && event.event.preparation;
+        if (!preparing && input.refuse === "fenced")
           throw new RunnerRequestError(409, "POST", "/v1/events", 1, "Runner work is fenced.");
-        if (input.refuse === "expired-once" && !refusedOnce) {
+        if (!preparing && input.refuse === "expired-once" && !refusedOnce) {
           refusedOnce = true;
           throw new RunnerRequestError(
             403,
@@ -226,7 +232,7 @@ async function fixture(input: {
           );
         }
         refuseExpired(token, "/v1/events");
-        sent.push({ type: event.event.type, token });
+        sent.push({ type: preparing ? "preparation" : event.event.type, token });
         return { duplicate: false };
       },
       async answers(_runId, _generation, _after, token) {
@@ -250,15 +256,11 @@ async function fixture(input: {
         wall += input.publishMs ?? 0;
         return bundles.bundlePublication(owner, id);
       },
-      async renewCertificate() {
-        return paired;
-      },
-      async githubReadCredential() {
-        readAttempts++;
-        if (readAttempts <= (input.githubRead?.failures ?? 0))
-          throw input.githubRead?.error?.() ?? new Error("Runner control plane is unavailable");
-        return { token: input.githubRead!.token, expiresAt: wall + 3_600_000 };
-      },
+      codeHostRelay: createCodeHostRelay({
+        origin: "https://localhost:1",
+        token: () => "",
+        grant: async () => "grant",
+      }),
       async uploadArtifact(_runId, _chunk, token) {
         refuseExpired(token, "/v1/runs/run/artifacts");
         chunks.push(token);
@@ -294,11 +296,11 @@ async function fixture(input: {
       offline = value;
     },
     agentExited: () =>
-      writeFileSync(join(directory, "agent-state.txt"), "exited:1", { mode: 0o640 }),
+      writeFileSync(join(directory, "agent-state.txt"), "exited:1", { mode: 0o600 }),
     finish() {
       const bundle = join(directory, "candidate.bundle");
       copyFileSync(join(root, "checkpoint.bundle"), bundle);
-      chmodSync(bundle, 0o640);
+      chmodSync(bundle, 0o600);
       const file = join(directory, "result.json");
       writeFileSync(
         file,
@@ -316,13 +318,13 @@ async function fixture(input: {
           candidateSha: checkpointSha,
         }),
       );
-      chmodSync(file, 0o640);
+      chmodSync(file, 0o600);
     },
     issuedCount: () => issued,
     checkpoint() {
       const bundle = join(directory, `checkpoint-${checkpointSha}.bundle`);
       copyFileSync(join(root, "checkpoint.bundle"), bundle);
-      chmodSync(bundle, 0o640);
+      chmodSync(bundle, 0o600);
       event({ type: "checkpoint", reason: "interval", sha: checkpointSha });
     },
     dropCheckpointBundle() {
@@ -334,7 +336,7 @@ async function fixture(input: {
       const bytes = Buffer.alloc(524_288 * chunkCount - 7, 1);
       const file = join(directory, `artifact-${id}.bytes`);
       writeFileSync(file, bytes);
-      chmodSync(file, 0o640);
+      chmodSync(file, 0o600);
       event({
         type: "artifact",
         requestId: id,
@@ -353,12 +355,9 @@ async function fixture(input: {
       event({ type: "progress", text });
     },
     tick,
-    readAttempts: () => readAttempts,
-    readToken: () => readRunnerAnswer(spool, execution, runnerGitHubReadId(1))?.answer ?? null,
-    readFailures: () =>
-      [1, 2, 3, 4].flatMap(
-        (slot) => readRunnerAnswer(spool, execution, runnerGitHubReadFailedId(slot))?.answer ?? [],
-      ),
+    stop: () => runtime.stop(),
+    socketAtStart: () => socketAtStart,
+    agentRoot,
     advance(ms: number) {
       wall += ms;
     },
@@ -539,7 +538,7 @@ linuxOnly(
     try {
       f.progress("Working on the acme widgets");
       await f.settleUntil("the fenced run stops", () => f.stopped.length > 0);
-      expect(f.sent).toEqual([]);
+      expect(f.sent.map(({ type }) => type)).toEqual(["preparation", "preparation"]);
       expect(f.stopped.length).toBeGreaterThan(0);
     } finally {
       await f.cleanup();
@@ -549,19 +548,17 @@ linuxOnly(
 );
 
 linuxOnly(
-  "a read token whose first fetches fail still reaches the turn on a later retry",
+  "the turn's socket for gh is open before the worker starts and gone once the turn has ended",
   async () => {
-    const token = "ghs_ab.cd-ef~gh";
-    const f = await fixture({ githubRead: { failures: 2, token } });
+    const f = await fixture({ githubRead: "open" });
     try {
-      expect(f.readAttempts()).toBe(1);
-      expect(f.readToken()).toBeNull();
-      f.advance(5_000);
-      await f.settleUntil("the second attempt runs", () => f.readAttempts() === 2);
-      expect(f.readToken()).toBeNull();
-      f.advance(15_000);
-      await f.settleUntil("the third attempt delivers the token", () => f.readToken() !== null);
-      expect(JSON.parse(f.readToken()!).token).toBe(token);
+      const path = f.socketAtStart()!;
+      expect(path).toStartWith(`${f.agentRoot}/`);
+      expect(path).toEndWith(".gh/api.sock");
+      expect(existsSync(path)).toBe(true);
+      f.finish();
+      await f.settleUntil("the result is posted", () => f.posted.length > 0);
+      await waitFor(() => readdirSync(f.agentRoot).length === 0, { what: "the socket's folder" });
     } finally {
       await f.cleanup();
     }
@@ -570,20 +567,28 @@ linuxOnly(
 );
 
 linuxOnly(
-  "a read token the runner rejects hands the worker its reason once, without the token",
+  "a stopped runner leaves no socket for gh behind",
   async () => {
-    const token = "ghs_has space";
-    const rejected = () =>
-      z.object({ token: z.string().regex(/^[!-~]+$/) }).safeParse({ token }).error!;
-    const f = await fixture({ githubRead: { failures: 3, token, error: rejected } });
+    const f = await fixture({ githubRead: "open" });
     try {
-      expect(f.readAttempts()).toBe(1);
-      expect(f.readFailures()).toEqual(["format"]);
-      f.advance(5_000);
-      await f.settleUntil("the second attempt runs", () => f.readAttempts() === 2);
-      expect(f.readFailures()).toEqual(["format"]);
-      expect(f.readToken()).toBeNull();
-      expect(JSON.stringify(f.readFailures())).not.toContain(token);
+      expect(existsSync(f.socketAtStart()!)).toBe(true);
+      await f.stop();
+      expect(readdirSync(f.agentRoot)).toEqual([]);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  30_000,
+);
+
+linuxOnly(
+  "a turn starts without a socket for gh when the runner can't open one",
+  async () => {
+    const f = await fixture({ githubRead: "no-folder" });
+    try {
+      expect(f.socketAtStart()).toBeNull();
+      expect(f.stopped).toEqual([]);
+      expect(f.status().active?.phase).toBe("running");
     } finally {
       await f.cleanup();
     }

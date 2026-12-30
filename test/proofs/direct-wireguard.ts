@@ -30,8 +30,8 @@ export default {
       publicUrl,
       direct,
       installer: () => "#!/bin/sh\n",
-      latestRelease: async () => null,
-      runnerControl: async () => ({ port: 8788, serverVersion: "1.2.3" }),
+      runnerRelease: async () => "1.2.3",
+      runnerControl: async () => true,
       providers: [detaching(provider)],
     })("exe-dev");
     await provider.createVm(vm);
@@ -59,11 +59,11 @@ export default {
       worktree: "/work",
       path: "/bin",
       network: await previewNetworkFrom(
-        { network: "direct", direct, runnerApiUrl: "https://paws.wg.internal:8788" },
+        { network: "direct", direct, controlPlaneUrl: "https://paws.wg.internal:8443" },
         async (url) => {
           proof.expect(
-            "the interface is selected toward the runner listener",
-            url.hostname === "paws.wg.internal" && url.port === "8788",
+            "the interface is selected toward Paws",
+            url.hostname === "paws.wg.internal" && url.port === "8443",
           );
           return "10.8.0.12";
         },

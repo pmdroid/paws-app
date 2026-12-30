@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   linkSync,
@@ -16,6 +17,7 @@ import { join, relative } from "node:path";
 import {
   publishRunnerJob,
   readRunnerJob,
+  readRunnerJobInputs,
   runnerRepositoryBundlePath,
   type RunnerJob,
 } from "../src/runner-execution";
@@ -39,9 +41,9 @@ const probe: RunnerJob = {
 
 function spool(name: string) {
   const path = join(root, name);
-  mkdirSync(path, { mode: 0o750 });
-  chmodSync(path, 0o750);
-  return { root: path, runnerUid: process.getuid!(), agentGid: process.getgid!() };
+  mkdirSync(path, { mode: 0o700 });
+  chmodSync(path, 0o700);
+  return { root: path, runnerUid: process.getuid!() };
 }
 
 describe("Linux execution spool", () => {
@@ -77,29 +79,29 @@ describe("Linux execution spool", () => {
       const job = join(files.root, id, "job.json");
       chmodSync(job, 0o660);
       expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
-      chmodSync(job, 0o640);
+      chmodSync(job, 0o600);
       if (setgidAllowed()) {
         chmodSync(job, 0o2640);
         expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
-        chmodSync(job, 0o640);
-        chmodSync(join(files.root, id), 0o2750);
-        expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
-        chmodSync(join(files.root, id), 0o750);
-        chmodSync(files.root, 0o2750);
+        chmodSync(job, 0o600);
       }
+      chmodSync(join(files.root, id), 0o750);
+      expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
+      chmodSync(join(files.root, id), 0o700);
       expect(readRunnerJob(files, id)).toEqual(probe);
       linkSync(job, join(root, "hardlink"));
       expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
       rmSync(join(root, "hardlink"));
       rmSync(job);
-      writeFileSync(join(root, "replacement"), JSON.stringify(probe), { mode: 0o640 });
+      writeFileSync(join(root, "replacement"), JSON.stringify(probe), { mode: 0o600 });
       symlinkSync(join(root, "replacement"), job);
       expect(() => readRunnerJob(files, id)).toThrow();
       rmSync(join(files.root, id), { recursive: true });
       symlinkSync(root, join(files.root, id));
       expect(() => readRunnerJob(files, id)).toThrow();
-      chmodSync(files.root, 0o770);
+      chmodSync(files.root, 0o750);
       expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
+      chmodSync(files.root, 0o700);
       const alias = join(root, "alias");
       symlinkSync(files.root, alias);
       expect(() => readRunnerJob({ ...files, root: alias }, id)).toThrow();
@@ -151,7 +153,7 @@ describe("Linux execution spool", () => {
       }
       const bundle = runnerRepositoryBundlePath(files, id);
       expect(readFileSync(bundle, "utf8")).toBe("synthetic git bundle");
-      expect(statSync(bundle).mode & 0o7777).toBe(0o640);
+      expect(statSync(bundle).mode & 0o7777).toBe(0o600);
       expect(publishRunnerJob(files, work, { repositoryBundle: source })).toEqual(work);
       writeFileSync(source, "source changed");
       expect(() => publishRunnerJob(files, work, { repositoryBundle: source })).toThrow(
@@ -160,7 +162,7 @@ describe("Linux execution spool", () => {
       expect(readFileSync(bundle, "utf8")).toBe("synthetic git bundle");
       chmodSync(bundle, 0o660);
       expect(() => readRunnerJob(files, id)).toThrow("Unsafe");
-      chmodSync(bundle, 0o640);
+      chmodSync(bundle, 0o600);
       rmSync(bundle);
       expect(() => publishRunnerJob(files, work, { repositoryBundle: source })).toThrow();
       expect(JSON.parse(readFileSync(join(files.root, id, "job.json"), "utf8"))).toEqual(work);
@@ -168,6 +170,61 @@ describe("Linux execution spool", () => {
       expect(() => publishRunnerJob(files, work, { repositoryBundle: source })).toThrow();
     },
   );
+  test.skipIf(!nonRootLinux)("stored attachments and prompts are read back only unchanged", () => {
+    const files = spool("inputs");
+    const bundle = join(root, "inputs.bundle");
+    writeFileSync(bundle, "synthetic git bundle", { mode: 0o600 });
+    const attachment = Buffer.from("Private attachment 日本語");
+    const prompt = Buffer.from("Full prepared prompt");
+    const describeBytes = (bytes: Buffer) => ({
+      sizeBytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    });
+    const path = ".paws-linear-inputs/task/input.txt";
+    const work: RunnerJob = {
+      executionId: id,
+      command: {
+        ...probe.command,
+        type: "run",
+        runId: "run",
+        itemId: "item",
+        generation: 1,
+        repository: { id: "owner/repo", baseSha: "a".repeat(40) },
+        profile: { agent: "codex", model: null },
+        prompt: "Run synthetic task",
+        inputFiles: [{ id: 0, path, mimeType: "text/plain", ...describeBytes(attachment) }],
+        promptContext: describeBytes(prompt),
+      },
+    };
+    publishRunnerJob(files, work, {
+      repositoryBundle: bundle,
+      inputFiles: [attachment],
+      promptContext: prompt,
+    });
+    const read = () => readRunnerJobInputs(files, id);
+    expect(read().prompt).toBe(prompt.toString());
+    expect(read().inputFiles[0]!.path).toBe(path);
+    expect(Buffer.from(read().inputFiles[0]!.bytes).equals(attachment)).toBe(true);
+    for (const [name, bytes] of [
+      ["input-0.bytes", attachment],
+      ["prompt.bytes", prompt],
+    ] as const) {
+      const stored = join(files.root, id, name);
+      expect(statSync(stored).mode & 0o7777).toBe(0o600);
+      chmodSync(stored, 0o660);
+      expect(read).toThrow();
+      chmodSync(stored, 0o600);
+      writeFileSync(stored, Buffer.alloc(bytes.length, 120));
+      expect(read).toThrow();
+      rmSync(stored);
+      symlinkSync("/etc/passwd", stored);
+      expect(read).toThrow();
+      rmSync(stored);
+      writeFileSync(stored, bytes, { mode: 0o600 });
+      chmodSync(stored, 0o600);
+      read();
+    }
+  });
   test.skipIf(!nonRootLinux)(
     "refuses a retro job an older runner left in the spool and still serves other jobs",
     () => {
@@ -178,7 +235,7 @@ describe("Linux execution spool", () => {
       const command = { ...probe.command, type: "retro", capability: 1, retroId: "retro" };
       chmodSync(path, 0o600);
       writeFileSync(path, JSON.stringify({ executionId: old, command }));
-      chmodSync(path, 0o640);
+      chmodSync(path, 0o600);
       expect(() => readRunnerJob(files, old)).toThrow("invalid_union");
       publishRunnerJob(files, probe);
       expect(readRunnerJob(files, id)).toEqual(probe);

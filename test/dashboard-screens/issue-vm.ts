@@ -43,7 +43,6 @@ function attempt(index: number, change: Partial<StatusIssueVmAttempt> = {}): Sta
     packagesAt: reached(3),
     runnerInstallAt: reached(4),
     runnerOnlineAt: reached(5),
-    reusedAt: null,
     endedAt: null,
     failure: null,
     ...change,
@@ -122,7 +121,7 @@ function failed() {
 }
 
 const detailed = async (page: Page) => await showIssueView(page, "detailed");
-const READY = "[data-issue-vm-page]";
+const READY = ".work-progress, [data-issue-vm-page]";
 
 const scenarios: [string, { now: string; api: Record<string, unknown> }][] = [
   ...PHASES.map((name, index) => [`vm${name}`, phase(index)] as [string, ReturnType<typeof phase>]),

@@ -5,7 +5,7 @@ import {
   activeRunnerIdsSteps,
   listRunnerOverview,
   prioritySlotsReservedSteps,
-  recordRunnerCapacitySteps,
+  recordRunnerConversationsSteps,
   releasePrioritySlotSteps,
   runnerCancelPendingSteps,
   runnerFleetOccupancySteps,
@@ -18,6 +18,7 @@ import {
   runTeardownOwnerSteps,
   savePrioritySlotsSteps,
   slotWaitRunnersSteps,
+  wakeRunnerSlotWaitsSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -25,16 +26,6 @@ import { describeSharedPglite, json, seed } from "./pglite-fixtures";
 import { seedCommand, seedRun, seedRunner } from "./runner-rows";
 
 const NOW = 1_000_000_000;
-
-function seedCapacity(
-  db: Db,
-  runnerId: string,
-  row: { capacity?: number; ceiling?: number; desired?: number; conversation?: number } = {},
-) {
-  return seed(db, (q) =>
-    q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 4, ...row }),
-  );
-}
 
 type WorkRow = {
   leaseUntil?: number;
@@ -129,22 +120,9 @@ const occupancy = (db: Db, excludeRunId = "") =>
   db.run((q) => runnerOccupancySteps(q, "box", NOW, excludeRunId));
 
 describeSharedPglite((store) => {
-  test("capacity is the lower of applied and desired, and one when unreported", async () => {
-    const db = store();
-    expect(await occupancy(db)).toEqual({ capacity: 1, occupied: 0 });
-    await seedCapacity(db, "box", { capacity: 4, desired: 2 });
-    expect(await occupancy(db)).toEqual({ capacity: 2, occupied: 0 });
-    await seedCapacity(db, "other", { capacity: 3 });
-    expect(await db.run((q) => runnerOccupancySteps(q, "other", NOW))).toEqual({
-      capacity: 3,
-      occupied: 0,
-    });
-  });
-
   test("occupancy counts leased agent work and unresolved teardown", async () => {
     const db = store();
     await seedRunner(db, "box");
-    await seedCapacity(db, "box");
     await seedWork(db, "leased", "box");
     await seedWork(db, "expired", "box", { leaseUntil: 0, endedAt: 1, teardownConfirmedAt: 2 });
     await seedWork(db, "tearing-down", "box", { endedAt: 1 });
@@ -154,15 +132,13 @@ describeSharedPglite((store) => {
     await seedHelper(db, "stale", { expiresAt: NOW });
     await seedCommand(db, "command-check", { runnerId: "box", runId: "check", kind: "check" });
     await seedWork(db, "check", "box", { endedAt: 1 });
-    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 3 });
+    expect(await occupancy(db)).toEqual({ capacity: 1, occupied: 3 });
     await seedResult(db, "check");
-    expect(await occupancy(db)).toEqual({ capacity: 4, occupied: 2 });
-    expect(await occupancy(db, "leased")).toEqual({ capacity: 4, occupied: 1 });
-    const has = (extra: number) =>
-      db.run((q) => runnerHasCapacitySteps(q, "box", NOW, "leased", extra));
+    expect(await occupancy(db)).toEqual({ capacity: 1, occupied: 2 });
+    expect(await occupancy(db, "leased")).toEqual({ capacity: 1, occupied: 1 });
+    const has = (extra: number) => db.run((q) => runnerHasCapacitySteps(q, "idle", NOW, "", extra));
     expect(await has(0)).toBe(true);
-    expect(await has(2)).toBe(true);
-    expect(await has(3)).toBe(false);
+    expect(await has(1)).toBe(false);
   });
 
   test("slots stay held between commands until CI waits or the run is excluded", async () => {
@@ -219,10 +195,50 @@ describeSharedPglite((store) => {
     expect(await runners("run", ["known"])).toEqual(["known"]);
   });
 
+  test("only the owning item can use an issue VM to wake parked work", async () => {
+    const db = store();
+    await seedRunner(db, "vm", { lastSeenAt: NOW });
+    await seedRun(db, "run-a", "a");
+    await seedRun(db, "run-b", "b");
+    await seed(db, (q) =>
+      q.orm.insert(q.t.issueVm).values({
+        id: "vm-a",
+        workspaceId: "acme",
+        memberUserId: "owner",
+        itemId: "a",
+        provider: "host",
+        runnerId: "vm",
+        state: "awake",
+        want: "awake",
+        generation: 1,
+        createdAt: 0,
+        stateAt: 0,
+      }),
+    );
+    const capacityWait = { since: 0, attempt: 1, runnerIds: ["unavailable"] };
+    await seedJob(db, 1, { itemId: "a", capacityWait });
+    await seedJob(db, 2, { itemId: "b", capacityWait });
+    expect(await db.run((q) => runnerSlotFreeSteps(q, [], NOW, "run-b"))).toBe(false);
+    expect(await db.run((q) => runnerSlotFreeSteps(q, [], NOW, "run-a"))).toBe(true);
+    expect(await db.run((q) => slotWaitRunnersSteps(q, "run-b", capacityWait, NOW))).toEqual([
+      "unavailable",
+    ]);
+    await db.transaction((q) => wakeRunnerSlotWaitsSteps(q, "vm", NOW));
+    const next = await db.run((q) =>
+      q.all(
+        q.orm.select({ id: q.t.job.id, runAt: q.t.job.runAt }).from(q.t.job).orderBy(q.t.job.id),
+      ),
+    );
+    expect(next).toEqual([
+      { id: 1, runAt: NOW },
+      { id: 2, runAt: 0 },
+    ]);
+    expect(await payloadOf(db, 2)).toEqual({ itemId: "b", capacityWait });
+  });
+
   test("a slot is free on a named runner or, with none named, any active runner", async () => {
     const db = store();
     await seedRunner(db, "busy", { lastSeenAt: NOW });
-    await seedCapacity(db, "busy", { capacity: 1 });
     await seedWork(db, "run", "busy");
     const free = (ids: string[], runId = "") =>
       db.run((q) => runnerSlotFreeSteps(q, ids, NOW, runId));
@@ -233,42 +249,32 @@ describeSharedPglite((store) => {
     expect(await free([])).toBe(true);
   });
 
-  test("recording capacity upserts and answers with the concurrency to apply", async () => {
+  test("recording the conversation lane keeps only the latest report", async () => {
     const db = store();
     await seedRunner(db, "box");
-    const record = (capacity: number, ceiling?: number, conversations?: number) =>
-      db.run((q) => recordRunnerCapacitySteps(q, "box", capacity, ceiling, conversations));
-    expect(await record(2)).toBeUndefined();
-    expect(await record(4, 16, 2)).toBe(16);
-    expect(await record(2, 8, 1)).toBe(8);
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.runnerCapacity)
-        .set({ desired: 3 })
-        .where(eq(q.t.runnerCapacity.runnerId, "box")),
-    );
-    expect(await record(3, 8, 1)).toBe(3);
-    expect(await record(3, 3)).toBe(3);
-    const stored = await db.run((q) =>
-      q.one(q.orm.select().from(q.t.runnerCapacity).where(eq(q.t.runnerCapacity.runnerId, "box"))),
-    );
-    expect(stored).toEqual({
-      runnerId: "box",
-      capacity: 3,
-      ceiling: 3,
-      desired: 3,
-      conversation: null,
-    });
-    await expect(record(0)).rejects.toThrow("Invalid runner capacity");
-    await expect(record(4, 3)).rejects.toThrow("Invalid runner capacity ceiling");
-    await expect(record(1, 3, 17)).rejects.toThrow("Invalid runner conversation capacity");
+    const record = (conversations?: number) =>
+      db.run((q) => recordRunnerConversationsSteps(q, "box", conversations));
+    const stored = async () =>
+      (await db.run((q) =>
+        q.one(
+          q.orm
+            .select({ conversation: q.t.runnerCapacity.conversation })
+            .from(q.t.runnerCapacity)
+            .where(eq(q.t.runnerCapacity.runnerId, "box")),
+        ),
+      ))!.conversation;
+    await record(2);
+    expect(await stored()).toBe(2);
+    await record(1);
+    expect(await stored()).toBe(1);
+    await record();
+    expect(await stored()).toBeNull();
   });
 
-  test("issue VMs have one agent-turn slot before and after a capacity report", async () => {
+  test("a runner has one agent-turn slot", async () => {
     const db = store();
     await seedRunner(db, "box", { isolation: "issue_vm", lastSeenAt: NOW });
     expect(await occupancy(db)).toEqual({ capacity: 1, occupied: 0 });
-    await seedCapacity(db, "box", { capacity: 4, ceiling: 16, desired: 3, conversation: 2 });
     await seedWork(db, "first", "box");
     const available = () => db.run((q) => runnerHasCapacitySteps(q, "box", NOW, "second"));
     expect(await available()).toBe(false);
@@ -279,16 +285,6 @@ describeSharedPglite((store) => {
     ]);
     expect(await listRunnerOverview(db, "acme", NOW)).toMatchObject([
       { id: "box", isolation: "issue_vm", slots: { used: 1, total: 1 } },
-    ]);
-    const record = (ceiling?: number) =>
-      db.run((q) => recordRunnerCapacitySteps(q, "box", 4, ceiling, 2));
-    expect(await record(16)).toBe(1);
-    expect(await record()).toBe(1);
-    expect(await record(16)).toBe(1);
-    expect(await available()).toBe(false);
-    const rows = await db.run((q) => q.all(q.orm.select().from(q.t.runnerCapacity)));
-    expect(rows).toEqual([
-      { runnerId: "box", capacity: 4, ceiling: 16, desired: 1, conversation: 2 },
     ]);
   });
 
@@ -460,7 +456,7 @@ describeSharedPglite((store) => {
     const lane = () => db.run((q) => runnerHelperAvailabilitySteps(q, "box", NOW, true, true));
     const answer = (available: boolean) => ({ available, preempts: false, held: false });
     expect(await lane()).toEqual(answer(false));
-    await seedCapacity(db, "box", { conversation: 1 });
+    await db.run((q) => recordRunnerConversationsSteps(q, "box", 1));
     expect(await lane()).toEqual(answer(true));
     await seedHelper(db, "talking", { purpose: "conversation" });
     expect(await lane()).toEqual(answer(false));

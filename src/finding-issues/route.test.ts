@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   bindWorkItemRepository,
+  latestMatchSteps,
+  acceptanceJudgementSteps,
   claimReviewFindingIssueSteps,
   getWorkItem,
   saveReviewFindingIssue,
@@ -420,26 +422,6 @@ test("an existing group filing cannot be duplicated from a review", async () => 
   expect(await proposals()).toHaveLength(0);
 });
 
-test("a prior individual link survives an attempted group save even without a claim", async () => {
-  const { db, row, group, proposals, stored } = await bothRoutes();
-  await saveReviewFindingIssue(db, {
-    key,
-    repository: row.repository,
-    path: row.path,
-    lines: row.lines,
-    sourceKind: "linear",
-    sourceRef: "old",
-    identifier: "PAS-91",
-    url: "https://example.invalid/PAS-91",
-    itemId: "PAS-633",
-    filedBy: null,
-    filedAt: NOW,
-  });
-  expect((await group())?.status).toBe(409);
-  expect(await proposals()).toHaveLength(0);
-  expect(await stored()).toMatchObject([{ identifier: "PAS-91" }]);
-});
-
 test.each(["group", "review"])(
   "a %s click racing the other route saves one proposal",
   async (first) => {
@@ -453,3 +435,90 @@ test.each(["group", "review"])(
     expect(saved.length + (await stored()).length).toBe(1);
   },
 );
+
+test("acceptance decisions follow text, reject a stale answer and require a visible item and active member", async () => {
+  const { db, access } = await setup();
+  const itemId = "PAS-633";
+  const snapshot = (text: string, id = "p") =>
+    db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({ acceptanceSnapshot: { hash: text, scenarios: [{ id, text }] } })
+          .where(eq(q.t.workItem.id, itemId)),
+      ),
+    );
+  await snapshot("Retry");
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.closeoutProgress).values({
+        id: "progress",
+        itemId,
+        taskId: itemId,
+        base: "b",
+        head: "h",
+        policyDigest: "p",
+        startedAt: NOW,
+        updatedAt: NOW,
+        decision: "rejected",
+      }),
+    (q) =>
+      q.orm.insert(q.t.closeoutStep).values({
+        progressId: "progress",
+        stepId: "review",
+        kind: "review",
+        state: "failed",
+        command: "review",
+        attempt: 1,
+        ordinal: 0,
+        issueMatch: {
+          block: true,
+          hash: "Retry",
+          points: [{ id: "p", verdict: "missing", reason: "No retry" }],
+          notAskedFor: [],
+          notChecked: 0,
+        },
+      }),
+  );
+  const latest = () => db.run((q) => latestMatchSteps(q, itemId));
+  const current = (await latest())!;
+  const handle = createFindingIssueRoute({ db, reviews: async () => [] });
+  const post = async (decision: string, token = current.review, scope = access, origin = ORIGIN) =>
+    (
+      await handle(
+        new Request(ORIGIN + "/api/review-findings/acceptance", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin,
+            "x-paws-csrf": access.session.csrfToken,
+          },
+          body: JSON.stringify({ itemId, review: token, decision, point: "p" }),
+        }),
+        scope,
+      )
+    )?.status;
+  expect(await post("not_needed", "stale")).toBe(409);
+  expect(await post("not_needed", current.review, { ...access, sessionIds: [] })).toBe(404);
+  expect(await post("not_needed", current.review, access, "https://other.example")).toBe(403);
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ state: "verifying" }).where(eq(q.t.workItem.id, itemId)),
+  );
+  expect(await post("not_needed")).toBe(200);
+  const jobs = await db.run((q) => q.all(q.orm.select({ payload: q.t.job.payload }).from(q.t.job)));
+  expect(jobs).toContainEqual({ payload: { itemId, decide: true } });
+  expect((await latest())?.points[0]?.choice?.by).toBe("Sam");
+  expect(await post("undo")).toBe(200);
+  expect((await latest())?.points[0]?.choice).toBeUndefined();
+  expect(await post("counts_as_met")).toBe(200);
+  const settled = async () =>
+    (await db.run((q) => acceptanceJudgementSteps(q, itemId))).points[0]?.settled;
+  await snapshot("Retry", "moved");
+  expect(await settled()).toBe(true);
+  await snapshot("Retry again");
+  expect(await settled()).toBe(false);
+  expect(await latest()).toBeNull();
+  await db.run((q) => q.exec(q.orm.update(q.t.workspaceMember).set({ active: 0 })));
+  expect(await post("undo")).toBe(403);
+});

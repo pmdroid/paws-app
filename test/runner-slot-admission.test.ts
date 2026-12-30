@@ -1,9 +1,9 @@
-import { generateKeyPairSync } from "node:crypto";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
+  beginImplementRun,
   enqueueJob,
   getJob,
   holdForRunnerSetup,
@@ -13,8 +13,6 @@ import {
   schedulerRunnerSlots,
   getWorkItem,
   runnerHasCapacity,
-  recordRunnerCapacity,
-  recordRunnerRepositories,
   runnerSlotFree,
   setJournalSink,
   slotWaitRunners,
@@ -38,7 +36,13 @@ import { workspaceAdmission } from "./fake-workspace";
 import { workspaceWithRunners, REPOSITORY, NOW } from "./runner-slot-fixture";
 import { tempStore } from "./pglite";
 import { queriesDuring } from "./query-log";
-import { json, reportFixtureBindings, seed } from "./pglite-fixtures";
+import {
+  bindFixtureAccounts,
+  json,
+  reportFixtureBindings,
+  seed,
+  shareIssueVmRunners,
+} from "./pglite-fixtures";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -90,22 +94,35 @@ function setAgentPolicy(db: Db, where: (q: Q) => ReturnType<typeof eq>, values: 
   return seed(db, (q) => q.orm.update(q.t.runnerAgentPolicy).set(values).where(where(q)));
 }
 
-test("only as many items leave queued as runners that allow their repository are free", async () => {
+function removeBindings(db: Db, runnerId: string) {
+  return seed(db, (q) =>
+    q.orm
+      .update(q.t.agentAccountBinding)
+      .set({ removedAt: NOW })
+      .where(eq(q.t.agentAccountBinding.runnerId, runnerId)),
+  );
+}
+
+async function signInCodex(db: Db, runnerId: string) {
+  await seed(db, (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "codex" }));
+  await bindFixtureAccounts(db, runnerId, "codex");
+}
+
+test("only as many items leave queued as runners are free", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  await pair("goldbox", 6, ["other/repo"]);
-  await pair("agentbox", 1, [REPOSITORY]);
-  await pair("hetzner-01", 1, [REPOSITORY]);
+  await pair("goldbox");
+  await pair("agentbox");
+  await pair("hetzner-01");
   for (const id of ["a", "b", "c", "d"]) await queue(id);
 
-  expect(await pass()).toHaveLength(2);
+  expect(await pass()).toHaveLength(3);
 });
 
 test("a capacity wait names no runner", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  await pair("goldbox", 6, ["other/repo"]);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   for (const id of ["a", "b"]) await queue(id);
 
   const admitted = await pass();
@@ -119,33 +136,18 @@ test("a capacity wait names no runner", async () => {
   });
 });
 
-test("every in-scope runner refusing the repository leaves the item queued", async () => {
-  const db = await database();
-  const { pair, queue, pass } = await workspaceWithRunners(db);
-  await pair("goldbox", 6, ["other/repo"]);
-  await queue("a");
-
-  expect(await pass()).toEqual([]);
-  expect((await listItemHolds(db))[0]?.blockers[0]).toContain("goldbox: repository not allowed");
-});
-
 test("a runner refusing every item is reported once per runner and journaled every 10 minutes", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  const goldbox = await pair("goldbox", 6, ["other/repo"]);
-  await pair("agentbox", 2, [REPOSITORY]);
+  const goldbox = await pair("goldbox");
+  await removeBindings(db, goldbox);
+  await pair("agentbox");
   for (const id of ["a", "b", "c"]) await queue(id);
 
   const reported: RunnerHostRefusal[][] = [];
   await pass(reported);
   expect(reported.at(-1)).toEqual([
-    {
-      runnerId: goldbox,
-      runnerName: "goldbox",
-      repository: REPOSITORY,
-      kind: "repository",
-      agent: "claude",
-    },
+    { runnerId: goldbox, runnerName: "goldbox", repository: REPOSITORY, agent: "claude" },
   ]);
 
   const refusals = createRunnerHostRefusals();
@@ -158,7 +160,7 @@ test("a runner refusing every item is reported once per runner and journaled eve
   } finally {
     restore();
   }
-  const line = `goldbox can't take ${REPOSITORY} (not in its allowed repositories)`;
+  const line = `goldbox can't take ${REPOSITORY} (claude is not signed in)`;
   expect(journaled.filter((entry) => entry.includes(line))).toHaveLength(2);
   expect(refusals.lines(goldbox)).toEqual([line]);
 });
@@ -166,13 +168,17 @@ test("a runner refusing every item is reported once per runner and journaled eve
 test("a runner that accepts some of the items is not reported", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  const agentbox = await pair("agentbox", 2, [REPOSITORY]);
-  await queue("a");
+  const agentbox = await pair("agentbox");
+  await removeBindings(db, agentbox);
+  await signInCodex(db, agentbox);
+  const goldbox = await pair("goldbox");
+  await removeBindings(db, goldbox);
+  for (const id of ["a", "b"]) await queue(id);
 
   const reported: RunnerHostRefusal[][] = [];
-  await pass(reported);
+  await pass(reported, (itemId) => (itemId === "a" ? "claude" : "codex"));
 
-  expect(reported.at(-1)!.filter((entry) => entry.runnerId === agentbox)).toEqual([]);
+  expect(new Set(reported.at(-1)!.map((entry) => entry.runnerId))).toEqual(new Set([goldbox]));
 });
 
 async function parkedRun(db: Db, id: string, runnerIds: string[], online: string[]) {
@@ -190,11 +196,12 @@ async function parkedRun(db: Db, id: string, runnerIds: string[], online: string
   return { jobId, runId: run.id };
 }
 
-test("a parked item is placed on a runner as soon as it reports the repository allowed", async () => {
+test("a parked item is placed on a runner as soon as it comes online", async () => {
   const db = await database();
   const { pair, queue, workspace } = await workspaceWithRunners(db);
-  const goldbox = await pair("goldbox", 6, ["other/repo"]);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  const goldbox = await pair("goldbox");
+  await setRunner(db, goldbox, { lastSeenAt: NOW - 10 * 60_000 });
+  const agentbox = await pair("agentbox");
   const occupant = await insertRun(db, {
     itemId: (await queue("busy"), "busy"),
     now: NOW,
@@ -215,7 +222,7 @@ test("a parked item is placed on a runner as soon as it reports the repository a
     await runnerSlotFree(db, await slotWaitRunners(db, runId, await waited(), NOW), NOW, runId),
   ).toBe(false);
 
-  const previous = await pair("previous", 1, [REPOSITORY]);
+  const previous = await pair("previous");
   await setRunner(db, previous, { status: "paused" });
   await insertRunnerWork(db, {
     runId,
@@ -229,15 +236,10 @@ test("a parked item is placed on a runner as soon as it reports the repository a
   const clock = { now: NOW + 1_000 };
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.now,
   });
-  await work.heartbeat(goldbox, 6, {}, undefined, undefined, undefined, undefined, undefined, [
-    "other/repo",
-    REPOSITORY,
-  ]);
+  await work.heartbeat(goldbox, {});
 
   expect((await getJob(db, jobId))!.runAt).toBe(clock.now);
   expect((await waited()).online).toEqual([agentbox]);
@@ -260,23 +262,14 @@ test("a parked item is placed on a runner as soon as it reports the repository a
   expect(candidates[0]?.id).toBe(goldbox);
 });
 
-test("a raised capacity and a resumed runner wake parked items; an unchanged report does not", async () => {
+test("a resumed runner wakes parked items", async () => {
   const db = await database();
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY], "none");
+  const agentbox = await pair("agentbox", "none");
   await queue("parked");
   const { jobId } = await parkedRun(db, "parked", [agentbox], [agentbox]);
   const runAt = async () => (await getJob(db, jobId))!.runAt;
-  const parkedUntil = NOW + 60_000;
-
-  await recordRunnerCapacity(db, agentbox, 1, undefined, undefined, NOW + 1);
-  await recordRunnerRepositories(db, agentbox, [REPOSITORY], NOW + 1);
-  expect(await runAt()).toBe(parkedUntil);
-
-  await recordRunnerCapacity(db, agentbox, 2, undefined, undefined, NOW + 2);
-  expect(await runAt()).toBe(NOW + 2);
-
-  await setJobRunAt(db, jobId, parkedUntil);
+  expect(await runAt()).toBe(NOW + 60_000);
   await updateRunnerStatus(db, {
     runnerId: agentbox,
     workspaceId: workspace.id,
@@ -289,9 +282,9 @@ test("a raised capacity and a resumed runner wake parked items; an unchanged rep
 
 test("an admission reserves only its chosen runner and placement honors that choice", async () => {
   const db = await database();
-  const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  await pair("owner", 1, null);
-  const other = await pair("shared", 1, [REPOSITORY]);
+  const { pair, queue, pass } = await workspaceWithRunners(db);
+  await signInCodex(db, await pair("owner"));
+  const other = await pair("shared");
   await seed(db, (q) =>
     q.orm
       .update(q.t.runnerAgentPolicy)
@@ -300,18 +293,7 @@ test("an admission reserves only its chosen runner and placement honors that cho
   );
   await queue("a-flexible");
   await queue("b-exclusive");
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.workItemRepository)
-        .set({ repo: "exclusive" })
-        .where(eq(q.t.workItemRepository.itemId, "b-exclusive")),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceRepository)
-        .values({ workspaceId: workspace.id, repository: "pmdroid/exclusive", teamId: "team" }),
-  );
+  const agentFor = (itemId: string) => (itemId === "b-exclusive" ? "codex" : "claude");
   expect(
     (await db.run((q) =>
       itemRunnerVerdictsSteps(q, db, { itemId: "a-flexible", agent: "claude", now: NOW }),
@@ -321,13 +303,13 @@ test("an admission reserves only its chosen runner and placement honors that cho
     (await db.run((q) =>
       itemRunnerVerdictsSteps(q, db, {
         itemId: "b-exclusive",
-        agent: "claude",
+        agent: "codex",
         now: NOW,
       }),
     ))!.runners.find((r) => r.id === other)!.rejection,
   ).not.toBeNull();
-  expect(await pass()).toEqual(["a-flexible", "b-exclusive"]);
-  expect(await pass()).toEqual([]);
+  expect(await pass([], agentFor)).toEqual(["a-flexible", "b-exclusive"]);
+  expect(await pass([], agentFor)).toEqual([]);
   expect(
     (await schedulerRunnerSlots(db, NOW)).find((row) => row.itemId === "a-flexible")?.runnerId,
   ).toBe(other);
@@ -341,56 +323,29 @@ test("an admission reserves only its chosen runner and placement honors that cho
   expect(offered.map((runner) => runner.id)).toEqual([other]);
 });
 
-test("an admin repository policy refusal is not a host-config warning", async () => {
-  const db = await database();
-  const { pair, queue, pass } = await workspaceWithRunners(db);
-  const id = await pair("admin-limited", 2, [REPOSITORY]);
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.runnerRepositories)
-      .set({ adminRepositories: json(db, []) as string })
-      .where(eq(q.t.runnerRepositories.runnerId, id)),
-  );
-  await queue("a");
-  const verdict = (await db.run((q) =>
-    itemRunnerVerdictsSteps(q, db, { itemId: "a", agent: "claude", now: NOW }),
-  ))!;
-  expect(verdict.runners[0]!.rejection).toContain("runner's page");
-  expect(verdict.runners[0]!.hostConfig).toBeNull();
-  const reported: RunnerHostRefusal[][] = [];
-  await pass(reported);
-  expect(reported.at(-1)).toEqual([]);
-});
-
 test("a reconnect with unchanged reports wakes parked work once, without waking on every heartbeat", async () => {
   const db = await database();
   const { pair, queue } = await workspaceWithRunners(db);
-  const id = await pair("reconnecting", 2, [REPOSITORY]);
+  const id = await pair("reconnecting");
   await queue("parked");
   const { jobId } = await parkedRun(db, "parked", [id], [id]);
   const now = NOW + 60_000;
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
-  await work.heartbeat(id, 2, {}, undefined, undefined, undefined, undefined, undefined, [
-    REPOSITORY,
-  ]);
+  await work.heartbeat(id, {});
   expect((await getJob(db, jobId))!.runAt).toBe(now);
   await setJobRunAt(db, jobId, now + 60_000);
-  await work.heartbeat(id, 2, {}, undefined, undefined, undefined, undefined, undefined, [
-    REPOSITORY,
-  ]);
+  await work.heartbeat(id, {});
   expect((await getJob(db, jobId))!.runAt).toBe(now + 60_000);
 });
 
 test("offline runners never give admission an unlimited slot budget", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  const id = await pair("offline-box", 6, [REPOSITORY]);
+  const id = await pair("offline-box");
   await setRunner(db, id, { lastSeenAt: NOW - 60_000 });
   await queue("a");
   expect(await pass()).toEqual([]);
@@ -400,21 +355,20 @@ test("offline runners never give admission an unlimited slot budget", async () =
 test("a successful background sign-in check wakes parked work", async () => {
   const db = await database();
   const { pair, queue } = await workspaceWithRunners(db);
-  const id = await pair("agentbox", 1, [REPOSITORY]);
+  const id = await pair("agentbox");
   await queue("parked");
   const { jobId } = await parkedRun(db, "parked", [id], [id]);
+  await shareIssueVmRunners(db);
   const at = NOW + 1;
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => at,
   });
   const health = createRunnerHealth({ store: db, work, now: () => at });
   expect(await health.afterSignIn(id, "claude")).toBe(true);
   const envelope = (await work.commands(id))[0]!;
-  const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString()) as {
+  const command = envelope.payload as {
     id: string;
     account: { accountId: string; bindingId: string };
   };
@@ -442,7 +396,7 @@ test("a successful background sign-in check wakes parked work", async () => {
 test("admission includes teardown occupancy that placement still considers full", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const id = await pair("agentbox", 1, [REPOSITORY]);
+  const id = await pair("agentbox");
   await queue("old");
   const run = await insertRun(db, { itemId: "old", now: NOW, status: "ended" });
   await seed(db, (q) =>
@@ -472,7 +426,7 @@ test("admission includes teardown occupancy that placement still considers full"
 test("unreported runner eligibility stays queued while disabled checks allow legacy dispatch", async () => {
   const db = await database();
   const { pair, queue } = await workspaceWithRunners(db);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   await queue("unknown");
   const options = { now: NOW, admission: workspaceAdmission(db) };
   expect(await dispatch(db, { ...options, itemRunners: () => syncSteps(() => null) })).toEqual([]);
@@ -486,8 +440,8 @@ test("unreported runner eligibility stays queued while disabled checks allow leg
 test("two flexible slow starts reserve different runner slots", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  await pair("one", 1, [REPOSITORY]);
-  await pair("two", 1, [REPOSITORY]);
+  await pair("one");
+  await pair("two");
   await queue("a");
   await queue("b");
   expect(await pass()).toEqual(["a", "b"]);
@@ -508,12 +462,12 @@ test("two flexible slow starts reserve different runner slots", async () => {
   }
 });
 
-for (const failure of ["offline", "repository", "excluded"] as const)
+for (const failure of ["offline", "excluded"] as const)
   test(`an unusable admission choice permits failover: ${failure}`, async () => {
     const db = await database();
     const { pair, queue, pass } = await workspaceWithRunners(db);
-    const first = await pair("first", 1, [REPOSITORY]);
-    const second = await pair("second", 1, [REPOSITORY]);
+    const first = await pair("first");
+    const second = await pair("second");
     await setAgentPolicy(db, (q) => eq(q.t.runnerAgentPolicy.runnerId, second), {
       virtualFinish: 100,
     });
@@ -521,7 +475,6 @@ for (const failure of ["offline", "repository", "excluded"] as const)
     expect(await pass()).toEqual(["item"]);
     expect((await schedulerRunnerSlots(db, NOW))[0]!.runnerId).toBe(first);
     if (failure === "offline") await setRunner(db, first, { status: "paused" });
-    if (failure === "repository") await recordRunnerRepositories(db, first, ["other/repo"], NOW);
     const offered = await createRunnerPlacement({ store: db, now: () => NOW }).candidates({
       itemId: "item",
       role: "implementer",
@@ -536,8 +489,8 @@ for (const failure of ["offline", "repository", "excluded"] as const)
 test("admission preserves placement quota ranking over free slot count", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  const normal = await pair("normal", 1, [REPOSITORY]);
-  const extra = await pair("extra", 6, [REPOSITORY]);
+  const normal = await pair("normal");
+  const extra = await pair("extra");
   await setAgentPolicy(db, (q) => eq(q.t.runnerAgentPolicy.runnerId, extra), {
     quotaState: "spent_extra",
   });
@@ -549,8 +502,8 @@ test("admission preserves placement quota ranking over free slot count", async (
 test("a queued resume prefers its free previous runner and keeps the admission after dispatch", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const pinned = await pair("pinned", 1, [REPOSITORY]);
-  await pair("other", 6, [REPOSITORY]);
+  const pinned = await pair("pinned");
+  await pair("other");
   await queue("resume");
   const run = await insertRun(db, { itemId: "resume", now: NOW, status: "active" });
   await setCurrentRun(db, "resume", run.id);
@@ -583,7 +536,7 @@ test("a queued resume prefers its free previous runner and keeps the admission a
 test("unavailable session authority holds only its item and does not abort unrelated admission", async () => {
   const db = await database();
   const { pair, queue, pass } = await workspaceWithRunners(db);
-  await pair("agentbox", 2, [REPOSITORY]);
+  await pair("agentbox");
   await queue("a-stopped");
   await queue("b-ready");
   await seed(db, (q) =>
@@ -604,7 +557,7 @@ test("unavailable session authority holds only its item and does not abort unrel
 test("a queued restart reuses its active run's held slot without admitting unrelated work", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const pinned = await pair("pinned", 1, [REPOSITORY]);
+  const pinned = await pair("pinned");
   await queue("a-unrelated");
   await queue("b-resume");
   const run = await insertRun(db, { itemId: "b-resume", now: NOW, status: "active" });
@@ -636,13 +589,8 @@ test("a queued restart reuses its active run's held slot without admitting unrel
 test("sign-in host warnings persist while queued work is held for runner setup", async () => {
   const db = await database();
   const { pair, queue, pass, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("unsigned", 1, [REPOSITORY]);
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.agentAccountBinding)
-      .set({ removedAt: NOW })
-      .where(eq(q.t.agentAccountBinding.runnerId, runnerId)),
-  );
+  const runnerId = await pair("unsigned");
+  await removeBindings(db, runnerId);
   await queue("held");
   const reports: RunnerHostRefusal[][] = [];
   await pass(reports);
@@ -712,11 +660,10 @@ async function previousSession(db: Db, workspaceId: string, holder: string, item
 test("two sessions on a full runner both take free slots once grace ends", async () => {
   const db = await database();
   const { pair, queue, workspace } = await workspaceWithRunners(db);
-  const holder = await pair("holder", 1, [REPOSITORY]);
-  const others = [await pair("other", 1, [REPOSITORY]), await pair("another", 1, [REPOSITORY])];
+  const holder = await pair("holder");
+  const others = [await pair("other"), await pair("another")];
   await queue("busy");
-  await applyWorkItemEvent(db, "busy", "dispatched");
-  const occupant = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
+  const { run: occupant } = await beginImplementRun(db, "busy", NOW);
   await insertRunnerWork(db, {
     runId: occupant.id,
     runnerId: holder,
@@ -741,6 +688,10 @@ test("two sessions on a full runner both take free slots once grace ends", async
     expect(await pass(NOW + waited)).toEqual([]);
 
   expect((await pass(NOW + SESSION_GRACE_MS)).sort()).toEqual(["first", "second"]);
+  expect(await getWorkItem(db, "busy")).toMatchObject({
+    state: "running",
+    currentRunId: occupant.id,
+  });
   expect(
     (await schedulerRunnerSlots(db, NOW + SESSION_GRACE_MS)).map((row) => row.runnerId),
   ).toEqual(expect.arrayContaining(others));
@@ -749,8 +700,8 @@ test("two sessions on a full runner both take free slots once grace ends", async
 test("waiting for a full runner does not name the previous runner", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  await pair("goldbox", 2, [REPOSITORY]);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  await pair("goldbox");
+  const agentbox = await pair("agentbox");
   await queue("busy");
   const occupant = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
   await insertRunnerWork(db, {
@@ -799,13 +750,10 @@ test("waiting for a full runner does not name the previous runner", async () => 
 async function pinnedBehindFullRunner(pinnedWaits: boolean) {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  const agentbox = await pair("agentbox");
   const occupy = async (itemId: string, runnerId: string) => {
     await queue(itemId);
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, itemId)),
-    );
-    const run = await insertRun(db, { itemId, now: NOW, status: "active" });
+    const { run } = await beginImplementRun(db, itemId, NOW);
     await insertRunnerWork(db, {
       runId: run.id,
       runnerId,
@@ -847,7 +795,7 @@ async function pinnedBehindFullRunner(pinnedWaits: boolean) {
 
 test("resumed work gets a free slot ahead of older new work from the same owner", async () => {
   const { db, pair, pass, agentbox, occupy, free } = await pinnedBehindFullRunner(true);
-  const goldbox = await pair("goldbox", 1, [REPOSITORY]);
+  const goldbox = await pair("goldbox");
   await occupy("elsewhere", goldbox);
   expect(await pass()).toEqual([]);
 
@@ -861,7 +809,7 @@ test("resumed work gets a free slot ahead of older new work from the same owner"
 
 test("new work takes another runner while a resume uses its preferred runner", async () => {
   const { db, pair, pass, agentbox, free } = await pinnedBehindFullRunner(true);
-  const goldbox = await pair("goldbox", 1, [REPOSITORY]);
+  const goldbox = await pair("goldbox");
   await free();
   expect((await pass()).sort()).toEqual(["early", "pinned"]);
   const slots = await schedulerRunnerSlots(db, NOW);
@@ -883,12 +831,11 @@ test("new work takes a freed slot when no resume waits", async () => {
 test("a resume takes a freed slot and newer work goes elsewhere", async () => {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const hetzner = await pair("hetzner-01", 1, [REPOSITORY]);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  const hetzner = await pair("hetzner-01");
+  const agentbox = await pair("agentbox");
   const occupy = async (itemId: string, runnerId: string) => {
     await queue(itemId);
-    await applyWorkItemEvent(db, itemId, "dispatched");
-    const run = await insertRun(db, { itemId, now: NOW, status: "active" });
+    const { run } = await beginImplementRun(db, itemId, NOW);
     await insertRunnerWork(db, {
       runId: run.id,
       runnerId,
@@ -955,7 +902,7 @@ test("resumable candidates add no runner occupancy reads to an admission pass", 
   const statements = async (resumable: boolean) => {
     const db = await database();
     const { pair, queue, pass } = await workspaceWithRunners(db);
-    for (const name of ["one", "two", "three"]) await pair(name, 1, [REPOSITORY]);
+    for (const name of ["one", "two", "three"]) await pair(name);
     for (const id of ["a", "b", "c", "d", "e"]) {
       await queue(id);
       if (!resumable) continue;
@@ -977,8 +924,8 @@ test("resumable candidates add no runner occupancy reads to an admission pass", 
 async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
   const db = await database();
   const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-  const goldbox = await pair("goldbox", 2, [REPOSITORY]);
-  const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+  const goldbox = await pair("goldbox");
+  const agentbox = await pair("agentbox");
   const work = (runId: string, commandId: string, ended: boolean) =>
     insertRunnerWork(db, {
       runId,
@@ -991,12 +938,8 @@ async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
     });
   if (agentboxFull) {
     await queue("busy");
-    await applyWorkItemEvent(db, "busy", "dispatched");
-    await work(
-      (await insertRun(db, { itemId: "busy", now: NOW, status: "active" })).id,
-      "busy",
-      false,
-    );
+    const { run } = await beginImplementRun(db, "busy", NOW);
+    await work(run.id, "busy", false);
   }
   await queue("switched");
   const earlier = await insertRun(db, { itemId: "switched", now: NOW, status: "ended" });
@@ -1005,14 +948,12 @@ async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
   const binding = (await listAgentBindings(db, workspace.id)).find(
     (row) => row.runnerId === agentbox,
   )!;
-  const payload = Buffer.from(
-    JSON.stringify({
-      runnerId: agentbox,
-      runId: earlier.id,
-      profile: { agent: lastAgent },
-      account: { accountId: binding.accountId, bindingId: binding.id },
-    }),
-  ).toString("base64url");
+  const payload = {
+    runnerId: agentbox,
+    runId: earlier.id,
+    profile: { agent: lastAgent },
+    account: { accountId: binding.accountId, bindingId: binding.id },
+  };
   await seed(
     db,
     (q) =>

@@ -1,4 +1,6 @@
-import { agentsYaml, PINNED_AGENTS, writeInstallationAgents } from "../fixture-agents";
+import "../host-addresses";
+import { agentsYaml, PINNED_AGENTS } from "../fixture-agents";
+import { parseRepositoryConfig } from "../../src/repository-config";
 import { readUpstreamFrom } from "./upstream-reads";
 import { acceptedBundles, directGitRelay, publishingTo } from "../run-bundle-fake";
 import { bindFixtureAccounts } from "../pglite-fixtures";
@@ -6,8 +8,7 @@ import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account"
 import { migratedHome } from "../helpers";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, type SQL } from "drizzle-orm";
-import { offerFixtureModels, seed } from "../pglite-fixtures";
-import { generateKeyPairSync } from "node:crypto";
+import { offerFixtureModels, seed, shareIssueVmRunners } from "../pglite-fixtures";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spyOn } from "bun:test";
@@ -25,7 +26,6 @@ import {
   insertQueuedItem,
   listWorkItems,
   putWorkspaceUser,
-  saveTaskMode,
   setJournalSink,
   type Q,
 } from "../../src/db";
@@ -34,7 +34,6 @@ import { createFakeGitHub } from "../../packages/plugin-github/src/github";
 import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import { createRunnerPlacement } from "../../src/runner-placement";
 import { RunnerRequestError } from "../../src/runner-daemon";
 import { readRunnerJob } from "../../src/runner-execution";
@@ -46,7 +45,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
-import { ownAgents } from "../plugin-sources";
+import { ownAgents, ownInferenceProviders } from "../plugin-sources";
 import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
@@ -118,10 +117,8 @@ const head = await git(["-C", source, "rev-parse", "HEAD"]);
 await git(["-C", source, "bundle", "create", join(root, "candidate.bundle"), "HEAD", `^${base}`]);
 mkdirSync(home, { recursive: true });
 await migratedHome(home);
-writeInstallationAgents(home, PINNED_AGENTS);
 
 const github = createFakeGitHub();
-const signing = generateKeyPairSync("ed25519");
 let services!: {
   work: ReturnType<typeof createRunnerWork>;
   results: ReturnType<typeof createRunnerResults>;
@@ -133,8 +130,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
   const { store, jobs, outbox } = options;
   const work = createRunnerWork({
     store: store,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   const results = createRunnerResults({ store: store, work });
@@ -161,6 +156,7 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
     },
   });
   orchestrator = attach({
+    readRepositoryConfig: async () => parseRepositoryConfig(agentsYaml(PINNED_AGENTS)),
     store: store,
     jobs,
     outbox,
@@ -198,7 +194,11 @@ const start = () =>
       PAWS_HOME: home,
       PAWS_PORT: "0",
     },
-    { refreshRepositories: false, ownAgents: ownAgents() },
+    {
+      refreshRepositories: false,
+      ownAgents: ownAgents(),
+      inferenceProviders: ownInferenceProviders(),
+    },
   );
 let paws = await start();
 await paws.ready;
@@ -222,13 +222,11 @@ await seed(paws.store, (q) =>
     .values({ workspaceId: workspace.id, repository: "pmdroid/paws-demo", teamId: "team" }),
 );
 readUpstreamFrom(remoteUrl, origin);
-const issuer = join(root, "issuer");
 const control = createRunnerControl({
   store: paws.store,
-  authority: await initializeRunnerAuthority(issuer),
   disconnect() {},
 });
-const enrollment = { name: "fixture", csr: (await createRunnerKey(join(root, "client"))).csr };
+const enrollment = { name: "fixture" };
 const { runnerId } = await control.enroll({
   ...enrollment,
   token: (
@@ -257,6 +255,7 @@ await seed(
       { runnerId, agent: "codex" },
     ]),
 );
+await shareIssueVmRunners(paws.store);
 
 let down = false;
 let offlineCalls = 0;
@@ -281,16 +280,14 @@ mkdirSync(runnerRoot, { mode: 0o700 });
 const spool = {
   root: join(runnerRoot, "spool"),
   runnerUid: process.getuid!(),
-  agentGid: process.getgid!(),
 };
 const resultFiles = {
   root: join(runnerRoot, "results"),
-  agentUid: process.getuid!(),
-  resultsGid: process.getgid!(),
+  runnerUid: process.getuid!(),
 };
 for (const directory of [spool.root, resultFiles.root]) {
   mkdirSync(directory);
-  chmodSync(directory, directory === resultFiles.root ? 0o770 : 0o750);
+  chmodSync(directory, 0o700);
 }
 const paired = {
   phase: "paired" as const,
@@ -346,9 +343,9 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       executions.set(command.id, id);
       const directory = join(resultFiles.root, id);
       mkdirSync(directory);
-      chmodSync(directory, 0o750);
-      writeFileSync(join(directory, "events.jsonl"), "", { mode: 0o640 });
-      chmodSync(join(directory, "events.jsonl"), 0o640);
+      chmodSync(directory, 0o700);
+      writeFileSync(join(directory, "events.jsonl"), "", { mode: 0o600 });
+      chmodSync(join(directory, "events.jsonl"), 0o600);
       return { alreadyAdmitted: false };
     },
     async stop(id) {
@@ -377,15 +374,12 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       },
     },
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       reachable();
       heartbeats++;
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
-        skills,
         runtimes,
         agents,
         live,
@@ -394,16 +388,14 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
     async pollCommands() {
       reachable();
       for (const envelope of await services.work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         commands.set(command.id, command);
         if (command.type === "probe") {
           await services.work.acknowledge(runnerId, command.id);
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {
@@ -429,7 +421,10 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       reachable();
       const receipt = await services.work.event({ runnerId, token, ...event });
       if (receipt.duplicate) duplicateEvents++;
-      if (!lostEventReceipts.has(`${event.runId}:${event.generation}`)) {
+      if (
+        !(event.event.type === "progress" && event.event.preparation) &&
+        !lostEventReceipts.has(`${event.runId}:${event.generation}`)
+      ) {
         lostEventReceipts.add(`${event.runId}:${event.generation}`);
         throw new RunnerRequestError(503, "POST", "/events");
       }
@@ -451,10 +446,6 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       if (!receipt.duplicate) accepted.push(value);
       if (!receipt.duplicate) throw new RunnerRequestError(503, "POST", "/result");
       return receipt;
-    },
-    async renewCertificate() {
-      reachable();
-      return paired;
     },
     async uploadArtifact() {
       throw new Error("Unexpected artifact");
@@ -503,7 +494,7 @@ async function until(label: string, done: () => boolean | Promise<boolean>) {
     },
   );
 }
-async function addItem(id: string, answer = false) {
+async function addItem(id: string) {
   await insertQueuedItem(paws.store, { id, now: Date.now() });
   await seed(paws.store, (q) =>
     q.orm
@@ -516,20 +507,18 @@ async function addItem(id: string, answer = false) {
       itemId: id,
       workspaceId: workspace.id,
       idempotencyKey: `start:${id}`,
-      mode: answer ? "answer" : "code",
+      mode: "code",
       proposedBy: userId,
       proposedAt: Date.now(),
       startedBy: userId,
       startedAt: Date.now(),
     }),
   );
-  if (answer) await saveTaskMode(paws.store, id, "answer");
-  else
-    await bindWorkItemRepository(paws.store, id, {
-      owner: "pmdroid",
-      repo: "paws-demo",
-      remoteUrl,
-    });
+  await bindWorkItemRepository(paws.store, id, {
+    owner: "pmdroid",
+    repo: "paws-demo",
+    remoteUrl,
+  });
   const { run } = await beginImplementRun(paws.store, id, Date.now(), undefined, "claude");
   await enqueueJob(paws.store, {
     queue: JOB_KIND.resume,
@@ -572,7 +561,7 @@ function finish(command: RunnerCommand) {
     writeFileSync(
       join(resultFiles.root, id, "candidate.bundle"),
       readFileSync(join(root, "candidate.bundle")),
-      { mode: 0o640 },
+      { mode: 0o600 },
     );
   writeFileSync(
     join(resultFiles.root, id, "result.json"),
@@ -581,16 +570,16 @@ function finish(command: RunnerCommand) {
       commandId: command.id,
       run: result(command, id),
       ...(candidate ? { candidateSha: head } : {}),
-      ...(command.type === "review" ? { reviewText: "[]" } : {}),
+      ...(command.type === "review" ? { reviewText: JSON.stringify({ findings: [] }) } : {}),
     }),
-    { mode: 0o640 },
+    { mode: 0o600 },
   );
   for (const file of command.type === "run" ? ["result.json", "candidate.bundle"] : ["result.json"])
-    chmodSync(join(resultFiles.root, id, file), 0o640);
+    chmodSync(join(resultFiles.root, id, file), 0o600);
   finished.add(id);
 }
 async function restartMidTurn(command: RunnerCommand) {
-  assert(command.type === "run" || command.type === "review" || command.type === "task");
+  assert(command.type === "run" || command.type === "review");
   const execution = executions.get(command.id)!;
   const consumed = async () =>
     (await paws.store.run((q) =>
@@ -733,24 +722,14 @@ try {
     await until("reviewer running", () => !!activeCommand("review"));
     await restartMidTurn(activeCommand("review")!);
     await until("one pull request published", () => github.opened.length === 1);
-    const answer = await addItem("answer", true);
-    await until("answer running", () => !!activeCommand("task"));
-    await restartMidTurn(activeCommand("task")!);
-    await until(
-      "answer completed",
-      async () => (await getWorkItem(paws.store, answer))?.state === "completed",
-    );
     assert.equal(github.opened.length, 1);
     assert.equal((await getWorkItem(paws.store, code))?.acceptedHead, head);
     assert.equal(stops, 0);
     assert.equal(await commandRows((q) => eq(q.t.runnerCommand.kind, "cancel")), 0);
-    assert.equal(executions.size, 3);
-    assert.equal(
-      await commandRows((q) => inArray(q.t.runnerCommand.kind, ["run", "review", "task"])),
-      3,
-    );
-    assert.equal(accepted.length, 3);
-    assert(duplicateEvents >= 3, "lost event receipts must replay across restarts");
+    assert.equal(executions.size, 2);
+    assert.equal(await commandRows((q) => inArray(q.t.runnerCommand.kind, ["run", "review"])), 2);
+    assert.equal(accepted.length, 2);
+    assert(duplicateEvents >= 2, "lost event receipts must replay across restarts");
     for (const value of accepted) {
       assert.equal(value.stopReason, "end_turn");
       assert.equal(value.cancelled, false);

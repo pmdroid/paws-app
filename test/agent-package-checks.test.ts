@@ -6,7 +6,6 @@ import { publishRunnerJob, runnerAgentCredentials } from "../src/runner-executio
 import { RunnerCommandSchema } from "../src/runner-protocol";
 import { runRunnerWorker } from "../src/runner-worker";
 import { installPackage, packaged, withReview } from "./agent-package";
-import { serverIdentity } from "./local/runner-daemon";
 import { RUNNER_ACCOUNT } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -46,19 +45,18 @@ async function check(
   const root = mkdtempSync(join(tmpdir(), "paws-package-check-"));
   roots.push(root);
   const uid = process.getuid!();
-  const gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   const home = join(root, "home");
   for (const [path, mode] of [
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
     [home, 0o700],
   ] as const) {
     mkdirSync(path);
     chmodSync(path, mode);
   }
-  const target = withReview(packaged(agent));
+  const target = reviewTool ? withReview(packaged(agent)) : packaged(agent);
   installPackage(root, target, reviewTool);
   writeFileSync(
     join(root, "script.json"),
@@ -77,13 +75,11 @@ async function check(
     issuedAt: now,
     expiresAt: now + 60_000,
     account: RUNNER_ACCOUNT,
-    agentPackage: target,
     ...(type === "probe" ? { profile: { agent, model: null } } : { agent }),
   });
   if (command.type !== "probe" && command.type !== "login_check")
     throw new Error("Expected a check");
-  const credentials = { certificate: (await serverIdentity(join(root, "keys"))).cert };
-  publishRunnerJob(spool, { executionId: EXECUTION, command, credentials });
+  publishRunnerJob(spool, { executionId: EXECUTION, command, managedSignIn: true });
   return runRunnerWorker({
     home,
     workRoot: join(root, "work"),

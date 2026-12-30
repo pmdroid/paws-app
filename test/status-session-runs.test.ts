@@ -84,9 +84,9 @@ test("one Linear session shows as one run with every attempt in its timeline", a
     expect(session.agent).toBe("Claude");
     const texts = session.activity.map((line) => line.text);
     expect(texts.indexOf("Wrote the filters.")).toBeLessThan(
-      texts.indexOf("Review started with Grok."),
+      texts.indexOf("Review started with grok."),
     );
-    expect(texts.indexOf("Review started with Grok.")).toBeLessThan(
+    expect(texts.indexOf("Review started with grok.")).toBeLessThan(
       texts.indexOf("Review found one issue."),
     );
     expect(texts.indexOf("Review found one issue.")).toBeLessThan(
@@ -94,11 +94,6 @@ test("one Linear session shows as one run with every attempt in its timeline", a
     );
     expect(parsed.response.issue.runId).toBe(first.id);
 
-    const alias = await handleStatusRequest(
-      new Request(`http://127.0.0.1/api/aliases/runs/${review.id}`),
-      { store: db, env: {} },
-    );
-    expect(await alias?.json()).toEqual({ issueId: "ENG-7" });
     const route = parseRoute("/issues/ENG-7");
     const itemResponse = await handleStatusRequest(
       new Request("http://127.0.0.1/api/issues/ENG-7"),
@@ -170,7 +165,7 @@ test("a reply in the Linear session shows in the run's timeline with its author,
     if (!parsed.ok) return;
     const lines = parsed.response.runs.find((entry) => entry.itemId === "ENG-8")!.activity;
     expect(lines.map((line) => [line.kind, line.text])).toEqual([
-      ["system", "Implementation started with Cursor."],
+      ["system", "Implementation started with cursor."],
       ["thought", "Closeout needs your help."],
       ["prompt", "Pascal replied."],
       ["thought", "Running Closeout again."],

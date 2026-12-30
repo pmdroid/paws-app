@@ -2,13 +2,11 @@ import { createWorkspaceRelated } from "./workspace-related";
 import { createAgentAccountSettings } from "./agent-account-settings";
 import { mountHelpers } from "./helper-settings";
 import { createBriefSettings } from "./brief-settings";
-import { createDebugSettings } from "./debug-settings";
 import { createDoctorChecks } from "./doctor-checks";
 import { createHookSettings } from "./hooks";
 import { mountPluginPackages } from "./plugin-packages";
 import { mountPluginPage } from "./plugin-settings";
 import { createExperimentalSettings } from "./experimental-settings";
-import { createIssueSources } from "./issue-sources";
 import { createIssueVmSettings } from "./issue-vm-settings";
 import { createAuditSettings } from "./workspace-audit";
 import { createRequiredAccounts } from "./required-accounts";
@@ -17,41 +15,40 @@ import { createMembersSettings } from "./workspace-members";
 import { createMergeSettings } from "./merge-settings";
 import { createNotebooks } from "./notebooks";
 import { createPerformance } from "./performance";
-import { createRunnerVmKeys } from "./runner-vm-keys";
 import { dropStaleSaveBar } from "./settings-save-bar";
-import { createSettingsOverview } from "./settings-overview";
-import { createSkillSettings } from "./skills";
+import { mountWorkspaceOverview } from "./settings-overview";
+import type { ViewStatus } from "./issue-tracker";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
-import { createTelemetrySettings } from "./telemetry-settings";
+import { mountVmCosts } from "./vm-costs";
+import { createVmTest } from "./vm-test";
 import { createItemLimitSettings } from "./item-limit-settings";
 import { createLimitSettings } from "./limit-settings";
 import { createWebhookSettings } from "./webhook-settings";
 
-export function createSettingsMounts(paint: () => void) {
+export function createSettingsMounts(
+  paint: () => void,
+  open: (path: string) => void,
+  summary: (status: ViewStatus | null) => void,
+) {
   const webhooks = createWebhookSettings();
-  const skillSettings = createSkillSettings();
   const mergeSettings = createMergeSettings(paint);
   const hookSettings = createHookSettings();
   const briefSettings = createBriefSettings();
   const storageSettings = createStorageSettings();
   const alertSettings = createAlertSettings();
-  const telemetrySettings = createTelemetrySettings();
   const storageDisk = createStorageDisk();
   const performancePage = createPerformance();
   const issueVmSettings = createIssueVmSettings();
-  const runnerVmKeys = createRunnerVmKeys();
-  const debugSettings = createDebugSettings();
-  const issueSources = createIssueSources();
+  const vmTest = createVmTest();
   const doctorChecks = createDoctorChecks();
   const itemLimitSettings = createItemLimitSettings();
   const limitSettings = createLimitSettings();
-  const pluginVms = createRunnerVmKeys();
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
-  const agentAccountSettings = createAgentAccountSettings();
-  const overview = createSettingsOverview();
+  const agentAccountSettings = createAgentAccountSettings(summary);
+
   const required = createRequiredAccounts();
   const membersSettings = createMembersSettings();
   const auditSettings = createAuditSettings();
@@ -63,11 +60,9 @@ export function createSettingsMounts(paint: () => void) {
       related();
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
-      if (overviewRoot) overview.mount(overviewRoot, engine);
+      if (overviewRoot) mountWorkspaceOverview(overviewRoot, summary);
       const helpers = document.querySelector<HTMLElement>("#helper-settings");
       if (helpers) mountHelpers(helpers, engine);
-      const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
-      if (skillsRoot) skillSettings.mount(skillsRoot, engine);
       const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
       mergeSettings.mount(mergeRoot, engine);
       const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
@@ -76,9 +71,9 @@ export function createSettingsMounts(paint: () => void) {
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
       const pluginRoot = document.querySelector<HTMLElement>("#plugin-page");
-      if (pluginRoot) mountPluginPage(pluginRoot, engine, pluginVms);
+      if (pluginRoot) mountPluginPage(pluginRoot, engine, open, summary);
       const packageRoot = document.querySelector<HTMLElement>("#plugin-packages");
-      if (packageRoot) mountPluginPackages(packageRoot, engine);
+      if (packageRoot) mountPluginPackages(packageRoot, engine, summary);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       notebooks.mount(document.querySelector<HTMLElement>("#notebooks-page"), engine);
@@ -86,19 +81,15 @@ export function createSettingsMounts(paint: () => void) {
       if (storageRoot) storageSettings.mount(storageRoot, engine);
       const alertRoot = document.querySelector<HTMLElement>("#alert-settings");
       if (alertRoot) alertSettings.mount(alertRoot, engine);
-      const telemetryRoot = document.querySelector<HTMLElement>("#telemetry-settings");
-      if (telemetryRoot) telemetrySettings.mount(telemetryRoot, engine);
       const storageDiskRoot = document.querySelector<HTMLElement>("#storage-disk-settings");
       if (storageDiskRoot) storageDisk.mount(storageDiskRoot, engine);
       const performanceRoot = document.querySelector<HTMLElement>("#performance-settings");
       if (performanceRoot) performancePage.mount(performanceRoot, engine);
-      debugSettings.mount(document.querySelector<HTMLElement>("#debug-settings"), engine);
+      vmTest.mount(document.querySelector<HTMLElement>("#test-vm"), engine);
+      const vmCostsRoot = document.querySelector<HTMLElement>("#vm-costs");
+      if (vmCostsRoot) mountVmCosts(vmCostsRoot, summary);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
-      const runnerVmKeysRoot = document.querySelector<HTMLElement>("#runner-vm-keys");
-      if (runnerVmKeysRoot) runnerVmKeys.mount(runnerVmKeysRoot, engine);
-      const issueSourcesRoot = document.querySelector<HTMLElement>("#issue-sources");
-      if (issueSourcesRoot) issueSources.mount(issueSourcesRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");
       if (doctorRoot) doctorChecks.mount(doctorRoot, engine);
       itemLimitSettings.mount(document.querySelector<HTMLElement>("#item-limit-settings"), engine);

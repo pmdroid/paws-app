@@ -1,8 +1,12 @@
 import {
+  afterCommit,
+  agentListSteps,
   closeIssueVmAwakeSteps,
   moveIssueVmSteps,
+  runnerHostVersionSteps,
   runnerWorkSettledSteps,
   runPlacementCommandSteps,
+  runnerOccupancySteps,
   type Q,
   errorText,
   getWorkItemSteps,
@@ -13,17 +17,20 @@ import {
   moveFailedIssueVmToDeletingSteps,
   setIssueVmWantSteps,
   undeletedFailedIssueVmsSteps,
+  workspaceAgent,
   type Db,
   type IssueVm,
   type IssueVmProvider,
   type Steps,
 } from "../db";
+import { deleteWithDeadline } from "./delete";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
 import { issueVmStopFailure, scheduleIssueVmAdvanceSteps, type IssueVmDriver } from "./lifecycle";
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
+import type { NewVmRunner } from "./runner-release";
 
-const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
+export const ENDED_ITEM_STATES = ["completed", "merged", "cancelled", "failed"];
 
 export type IssueVmSession = { runId: string; generation: number; sessionId: string };
 
@@ -36,7 +43,7 @@ export type IssueVmReplacementResult = IssueVmReplacement & { oldDeleted: boolea
 
 export type IssueVmReplacer = { sweep(): Promise<IssueVmReplacementResult[]> };
 
-function* retireForReplacementSteps(q: Q, vm: IssueVm, now: number) {
+export function* retireForReplacementSteps(q: Q, vm: IssueVm, now: number) {
   const input = { id: vm.id, generation: vm.generation, now };
   const moved =
     vm.state === "failed"
@@ -75,6 +82,45 @@ export function* requestIssueVmReplacementSteps(
     throw new Error("The VM changed while answering. Please try again.");
 }
 
+/* Invariant: A VM keeps the agents and the runner it was made with. When its issue's next turn needs another agent, or its runner is not the release Paws puts on new VMs, the VM is deleted as soon as nothing runs on it, and placement makes a new VM with the agents and runner of now. */
+export function* replaceOldIssueVmSteps(
+  q: Q,
+  input: {
+    itemId: string;
+    runId: string | null;
+    agents: readonly string[];
+    runner: NewVmRunner | null;
+    now: number;
+  },
+) {
+  const { itemId, runId, agents, runner, now } = input;
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (!vm?.runnerId || vm.operation || !["awake", "asleep"].includes(vm.state)) return false;
+  const needed = agents.filter((agent) => workspaceAgent(q, vm.workspaceId, agent)?.program);
+  const list = needed.length && vm.agentsSha256 ? yield* agentListSteps(q, vm.agentsSha256) : [];
+  const missing = needed.find((agent) => !list.some((program) => program.agent === agent));
+  const had = yield* runnerHostVersionSteps(q, vm.runnerId);
+  /* Why: A VM this Paws made after it moved to its runner got the newest runner its backend has,
+   * so a new one would get the same, and the issue would get a new VM at every turn. */
+  const current =
+    runner !== null && had !== null && had !== runner.version && vm.createdAt < runner.since
+      ? runner.version
+      : null;
+  if (missing === undefined && current === null) return false;
+  if (runId !== null && !(yield* runnerWorkSettledSteps(q, runId, now))) return false;
+  if ((yield* runnerOccupancySteps(q, vm.runnerId, now, runId ?? "")).occupied > 0) return false;
+  if (!(yield* retireForReplacementSteps(q, vm, now))) return false;
+  afterCommit(q, () => {
+    const reason = missing === undefined ? `runner=${had}` : `missing=${missing}`;
+    journal(`issue_vm_deleting vm=${vm.id} item=${itemId} from=${vm.state} ${reason}`);
+    if (current !== null)
+      journal(
+        `issue_vm_recycled vm=${vm.id} item=${itemId} reason=runner had=${had} current=${current}`,
+      );
+  });
+  return true;
+}
+
 export function createIssueVmReplacer(
   store: Db,
   options: { drivers: Partial<Record<IssueVmProvider, IssueVmDriver>>; now?: () => number },
@@ -104,7 +150,8 @@ export function createIssueVmReplacer(
       const { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec } = failed;
       const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec, now: at };
       const vm = yield* recordIssueVmSteps(q, fields);
-      if (failed.want === "asleep") yield* setIssueVmWantSteps(q, { id: vm, want: "asleep" });
+      if (failed.want === "asleep")
+        yield* setIssueVmWantSteps(q, { id: vm, want: "asleep", now: at });
       yield* scheduleIssueVmAdvanceSteps(q, { id: vm, now: at });
       const snapshot = item.currentRunId
         ? yield* latestSealedSnapshotSteps(q, item.currentRunId)
@@ -122,8 +169,7 @@ export function createIssueVmReplacer(
   }
 
   async function removeOld(failed: IssueVm, driver: IssueVmDriver, keepRow: boolean) {
-    const call = { generation: failed.generation, signal: new AbortController().signal };
-    await driver.delete(failed.id, call);
+    await deleteWithDeadline(driver, failed);
     const at = now();
     await store.transaction(function* (q) {
       yield* revokeIssueVmRunnerSteps(q, failed, at);

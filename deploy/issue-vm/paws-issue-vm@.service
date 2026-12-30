@@ -1,7 +1,6 @@
 [Unit]
 Description=Paws issue VM %i
-After=paws-issue-vm-pool.service
-Requires=paws-issue-vm-pool.service
+ConditionPathExists=/etc/paws-runner/vm-host
 CollectMode=inactive-or-failed
 
 [Service]
@@ -9,10 +8,10 @@ Type=exec
 User=paws-issue-vm
 Group=paws-issue-vm
 SupplementaryGroups=kvm
-ExecStartPre=+/usr/local/sbin/paws-issue-vm prepare %i
-ExecStart=/usr/local/sbin/paws-issue-vm run %i
-ExecStartPost=+/usr/local/sbin/paws-issue-vm unseed %i
-ExecStopPost=+/usr/local/sbin/paws-issue-vm clean %i
+ExecStartPre=+/opt/paws-runner/deploy/issue-vm/vm.sh prepare %i
+ExecStart=/opt/paws-runner/deploy/issue-vm/vm.sh run %i
+ExecStartPost=+/opt/paws-runner/deploy/issue-vm/vm.sh unseed %i
+ExecStopPost=+/opt/paws-runner/deploy/issue-vm/vm.sh clean %i
 AmbientCapabilities=CAP_NET_ADMIN
 CapabilityBoundingSet=CAP_NET_ADMIN
 NoNewPrivileges=yes
@@ -21,6 +20,6 @@ TimeoutStartSec=120s
 TimeoutStopSec=30s
 UMask=0077
 ProtectSystem=strict
-ReadWritePaths=/var/lib/paws-issue-vm-state -/var/lib/paws-runner/issue-vm-enroll
+ReadWritePaths=/var/lib/paws-issue-vm-state /var/lib/paws-issue-vm-disks -/var/lib/paws-runner/issue-vm-enroll
 ProtectHome=yes
 PrivateTmp=yes

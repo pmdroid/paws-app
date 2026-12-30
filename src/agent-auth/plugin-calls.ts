@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentCredential, AgentProvider, AgentSignIn } from "../plugins";
+import type { AgentCredential, AgentWithSignIns, AgentSignIn } from "../plugins";
 
 const CALL_MS = 30_000;
 const Credential = z.object({
@@ -9,6 +9,7 @@ const Credential = z.object({
     .max(4),
   expiresAt: z.number().finite().nonnegative(),
 }) satisfies z.ZodType<AgentCredential, unknown>;
+const Renewed = z.union([z.object({ state: z.literal("refused") }), Credential]);
 const Prompt = z.object({
   deviceId: z.string().min(1).max(4096),
   userCode: z.string().min(1).max(100),
@@ -46,18 +47,16 @@ export async function pluginCall<T>(
 }
 
 /* Invariant: Every sign-in call of a plugin agent has a time limit and a checked answer. */
-export function guardedProvider(provider: AgentProvider, limitMs?: number): AgentProvider {
+export function guardedProvider(provider: AgentWithSignIns, limitMs?: number): AgentWithSignIns {
   const { label } = provider;
   const run = <T>(call: () => Promise<unknown>, shape: z.ZodType<T>) =>
     pluginCall(label, call, shape, limitMs);
-  const guard = (method: AgentSignIn): AgentSignIn => {
-    if (method.kind === "api-key")
-      return { ...method, check: (key) => run(() => method.check(key), z.boolean()) };
+  const guard = <T extends AgentSignIn>(method: T): T => {
     if (method.kind === "token")
       return { ...method, check: (token) => run(() => method.check(token), Credential.nullable()) };
     const { revoke } = method;
     const renewal = {
-      refresh: (credential: AgentCredential) => run(() => method.refresh(credential), Credential),
+      refresh: (credential: AgentCredential) => run(() => method.refresh(credential), Renewed),
       ...(revoke
         ? {
             revoke: (credential: AgentCredential) =>

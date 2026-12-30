@@ -30,7 +30,6 @@ export type OverviewTools = {
           key: string;
           title: string;
           repository: string | null;
-          mode: string;
         }[]
       | null;
     openProposal: (itemId: string, action: "start" | "edit") => void;
@@ -38,21 +37,11 @@ export type OverviewTools = {
   focusSearch: (input: HTMLInputElement | null) => void | (() => void);
 };
 
-const modes: Record<string, string> = {
-  code: "Code",
-  plan: "Plan",
-  answer: "Answer",
-  artifact: "File",
-};
-
 export function workContext(item: {
   repository?: string | null;
-  mode?: string;
   project?: OverviewIssue["project"];
 }) {
-  return [item.repository || item.project?.name, item.mode && (modes[item.mode] ?? item.mode)]
-    .filter(Boolean)
-    .join(" · ");
+  return item.repository || item.project?.name || "";
 }
 
 function Capacity({ runners }: { runners: RunnerPresence }) {

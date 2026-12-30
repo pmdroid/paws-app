@@ -44,7 +44,6 @@ export default {
         title: "Count the widgets",
         brief: "Count the widgets in widgets.txt.",
         repository: "acme/widgets",
-        mode: "code",
       }),
     );
     if (!started.ok) throw new Error(`The work did not start: ${JSON.stringify(started)}`);

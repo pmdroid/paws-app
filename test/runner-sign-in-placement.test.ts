@@ -19,7 +19,6 @@ import {
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import {
   currentRunnerHost,
-  CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
   reportFixtureBindings,
   seed,
@@ -99,12 +98,11 @@ async function acme() {
     });
     return { placed, rejected };
   };
-  const createAccount = async (label: string) => {
+  const createAccount = async () => {
     const account = await createAgentAccount(db, {
       ownerUserId: ada,
       workspaceId: workspace.id,
       agent: "claude",
-      label,
       now,
     });
     await seedCredential(db, account.id, "claude", now);
@@ -126,7 +124,7 @@ async function acme() {
 
 test("healthy bindings work without local sign-in; expired and full accounts are refused", async () => {
   const f = await acme();
-  const account = await f.createAccount("Team");
+  const account = await f.createAccount();
   const bindings = await Promise.all(
     ["acme-1", "acme-2"].map((runnerId) => f.bind(runnerId, account.id)),
   );
@@ -209,7 +207,7 @@ test("healthy bindings work without local sign-in; expired and full accounts are
       recordedAt: f.now,
     }),
   );
-  const disabled = await f.createAccount("disabled");
+  const disabled = await f.createAccount();
   await f.bind("acme-2", disabled.id);
   await seed(f.db, (q) =>
     q.orm.update(q.t.agentAccount).set({ enabled: 0 }).where(eq(q.t.agentAccount.id, disabled.id)),
@@ -250,7 +248,7 @@ test("a missing owner credential takes precedence over runner setup", async () =
 
 test("an expired sign-in asks the owner to sign in again unless another account is healthy", async () => {
   const f = await acme();
-  const work = await f.createAccount("Work");
+  const work = await f.createAccount();
   for (const runnerId of ["acme-1", "acme-2"]) await f.bind(runnerId, work.id);
   await f.db.transaction((q) =>
     writeAgentAuthSteps(
@@ -272,9 +270,8 @@ test("an expired sign-in asks the owner to sign in again unless another account 
   expect(await f.placement.setupNeed!(request)).toEqual({
     reason: "sign-in-expired",
     agent: "claude",
-    accountLabel: "Work",
   });
-  const spare = await f.createAccount("Spare");
+  const spare = await f.createAccount();
   await f.bind("acme-2", spare.id);
   expect((await f.place()).placed.map((runner) => runner.id)).toEqual(["acme-2"]);
   expect(await f.placement.setupNeed!(request)).toBeNull();
@@ -284,7 +281,7 @@ for (const state of ["exhausted", "restricted"] as const)
   test(state + " survives another disabled binding", async () => {
     const f = await acme();
     for (const disabled of [false, true]) {
-      const account = await f.createAccount(String(disabled));
+      const account = await f.createAccount();
       const binding = await f.bind("acme-1", account.id);
       if (disabled)
         await seed(f.db, (q) =>
@@ -308,44 +305,3 @@ for (const state of ["exhausted", "restricted"] as const)
     expect(placed).toEqual([]);
     expect(rejected.some((r) => r.runnerId === "acme-1" && (r.until ?? 0) > f.now)).toBe(true);
   });
-
-test("work and reviews require the same minimum runner version", async () => {
-  const f = await acme();
-  const selected = await f.createAccount("Selected");
-  for (const id of ["acme-1", "acme-2"]) await f.bind(id, selected.id);
-  for (const [runnerId, runnerVersion] of [
-    ["acme-1", "0.1.132"],
-    ["acme-2", CURRENT_RUNNER_RELEASE],
-  ] as const)
-    await seed(f.db, (q) =>
-      q.orm
-        .insert(q.t.runnerHostStatus)
-        .values({ runnerId, runnerVersion, reportedAt: f.now })
-        .onConflictDoUpdate({ target: q.t.runnerHostStatus.runnerId, set: { runnerVersion } }),
-    );
-  const placement = createRunnerPlacement({
-    store: f.db,
-    now: () => f.now,
-  });
-  const place = async (role: "implementer" | "reviewer") => {
-    const rejected: string[] = [];
-    const placed = await placement.candidates({
-      itemId: f.item.id,
-      profile: { agent: "claude" },
-      role,
-      purpose: "work",
-      onRejected: ({ detail }) => {
-        rejected.push(detail);
-      },
-    });
-    return { placed: placed.map((r) => r.id).sort(), rejected };
-  };
-  expect(await place("implementer")).toEqual({
-    placed: ["acme-2"],
-    rejected: [`Upgrade this runner to ${CURRENT_RUNNER_RELEASE}`],
-  });
-  expect(await place("reviewer")).toEqual({
-    placed: ["acme-2"],
-    rejected: [`Upgrade this runner to ${CURRENT_RUNNER_RELEASE}`],
-  });
-});

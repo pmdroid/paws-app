@@ -1,1 +1,1 @@
-export default ["assets", "core", "db", "journal", "settings", "workspace"];
+export default ["assets", "core", "db", "http-contract", "journal", "settings", "workspace"];

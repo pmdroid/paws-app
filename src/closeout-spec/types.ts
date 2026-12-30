@@ -33,6 +33,9 @@ export type Independence = {
 export type PolicyImport = {
   path: string;
   as: string;
+  paths?: PolicyPaths;
+  except?: PolicyPaths;
+  dir?: string;
 };
 
 export type PolicyPaths = string[];
@@ -45,7 +48,10 @@ export type PolicyCommand = {
   timeoutSeconds: number;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
+  optional?: boolean;
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -70,6 +76,10 @@ export type TestSelect = {
   package_roots?: string[];
 };
 
+import type { IssueMatch } from "../core";
+export type IssueMatchMode = "inform" | "block" | "off";
+
+export type { PointAnswer, IssueMatch } from "../core";
 export type PolicyReview = {
   id: string;
   kind: "review";
@@ -77,11 +87,14 @@ export type PolicyReview = {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
@@ -101,6 +114,8 @@ export type PolicyEvidence = {
   approval?: EvidenceApprovalMode;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
@@ -112,10 +127,12 @@ export type PolicyPreview = {
   hint?: string;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
-type VerifyConfig =
+export type VerifyConfig =
   | null
   | boolean
   | string
@@ -130,10 +147,12 @@ export type PolicyVerify = {
   config: VerifyConfig;
   paths?: PolicyPaths;
   except?: PolicyPaths;
+  after?: string[];
+  optional?: boolean;
   recheck?: boolean;
 };
 
-export type ResolvedVerify = PolicyVerify;
+export type ResolvedVerify = PolicyVerify & ProfileMarks;
 
 export type RuleOnFail = "fix" | "approve";
 
@@ -165,12 +184,25 @@ export type PolicySetupStep = {
   except?: PolicyPaths;
 };
 
+export type PolicyProfile = { skip?: string[]; add?: string[] };
+
+export type PolicyProfiles = Record<string, PolicyProfile>;
+
+/* Why: `skipped` and `added` are set for one change by `applyProfile` and are never part of a policy file.
+   An item that still has `optional` runs nowhere. `added` keeps what the file gave the item. */
+type ProfileMarks = {
+  optional?: boolean;
+  skipped?: string;
+  added?: { optional?: true; paths?: string[]; except?: string[]; minChangedLines?: number };
+};
+
 export type PolicyDocument = {
   specVersion: SpecVersion;
   description?: string;
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
   imports?: PolicyImport[];
   items?: PolicyItem[];
   setup?: PolicySetupStep[];
@@ -192,7 +224,7 @@ export type RerunPolicy = {
 
 export type ReviewFirstPolicy = { since_reviews?: string[] };
 
-export type ResolvedCommand = {
+export type ResolvedCommand = ProfileMarks & {
   id: string;
   kind: "command";
   gate: Gate;
@@ -200,7 +232,9 @@ export type ResolvedCommand = {
   timeoutSeconds: number;
   paths?: string[];
   except?: string[];
+  after?: string[];
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -210,22 +244,24 @@ export type ResolvedCommand = {
   fast?: boolean;
 };
 
-export type ResolvedReview = {
+export type ResolvedReview = ProfileMarks & {
   id: string;
   kind: "review";
   gate: Gate;
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
   paths?: string[];
   except?: string[];
+  after?: string[];
   recheck?: boolean;
 };
 
-export type ResolvedEvidence = {
+export type ResolvedEvidence = ProfileMarks & {
   id: string;
   kind: "evidence";
   gate: Gate;
@@ -235,10 +271,11 @@ export type ResolvedEvidence = {
   approval?: EvidenceApprovalMode;
   paths?: string[];
   except?: string[];
+  after?: string[];
   recheck?: boolean;
 };
 
-export type ResolvedPreview = {
+export type ResolvedPreview = ProfileMarks & {
   id: string;
   kind: "preview";
   gate: Gate;
@@ -246,6 +283,7 @@ export type ResolvedPreview = {
   hint?: string;
   paths?: string[];
   except?: string[];
+  after?: string[];
   recheck?: boolean;
 };
 
@@ -289,13 +327,14 @@ export type ResolvedRule = {
   recheck?: boolean;
 };
 
-export type ResolvedUnsupported = {
+export type ResolvedUnsupported = ProfileMarks & {
   id: string;
   kind: string;
   gate: Gate;
   supported: false;
   paths?: string[];
   except?: string[];
+  after?: string[];
 };
 
 export type ResolvedItem =
@@ -321,6 +360,9 @@ export type ResolvedPolicyPresent = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
+  // Why: The file behind each import prefix, so a check's ID leads to the file that defines it.
+  importFiles?: Record<string, string>;
   files: PolicyFile[];
 };
 
@@ -345,6 +387,7 @@ export type PolicyIdentity = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
 };
 
 export type PolicyLoadResult =
@@ -381,6 +424,8 @@ export type ReviewProducer = {
   session: string;
   model: string;
   provider: string;
+  // Why: The name of the service that was asked for the model. Unset when the agent asked its maker.
+  requestedThrough?: string;
 };
 
 export type CommandExec = {
@@ -412,6 +457,7 @@ export type CommandRecord = {
 };
 
 export type CiProvenance = {
+  log?: string;
   run: string | null;
   checks: CiCheckConclusion[];
 };
@@ -420,6 +466,8 @@ export type CiCheckConclusion = { name: string; conclusion: string; url: string 
 
 export type CiResult = CiProvenance & { id: string };
 
+export class DraftCiTimeout extends Error {}
+export class DraftConflict extends Error {}
 export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | null> };
 
 export type CarriedPass = { id: string; head: string };
@@ -450,6 +498,7 @@ export type ReviewRecord = {
   evaluator: ProducerIdentity;
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
   carried?: { head: string };
 };
@@ -464,6 +513,7 @@ export type CandidateIdentity = {
 };
 
 export type ItemState =
+  | "waiting"
   | "skipped"
   | "exhausted"
   | "unsupported"
@@ -573,6 +623,7 @@ export type EarlierFinding = {
 export type ReviewResult = {
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
 };
 

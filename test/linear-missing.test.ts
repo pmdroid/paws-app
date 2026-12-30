@@ -50,7 +50,7 @@ test("an invalid webhook handler disables the package and leaves the workspace a
     return broken;
   });
   const paws = await openInstallation(home);
-  expect(await paws.session(cookies.admin)).toMatchObject({ role: "admin", linearMissing: true });
+  expect(await paws.session(cookies.admin)).toMatchObject({ role: "admin" });
   const { plugins } = await read(paws, "/api/settings/plugin-packages", cookies.admin);
   expect(plugins).toMatchObject([{ package: PLUGIN, state: "failed" }]);
 });
@@ -65,7 +65,7 @@ test("a new installation has no Linear route or setting until the plugin is inst
   });
   const env = { PAWS_SIGN_IN: "github", LINEAR_CLIENT_ID: "", LINEAR_CLIENT_SECRET: "" };
   const paws = await openInstallation(home, env);
-  expect(await paws.session(cookie)).toMatchObject({ signIn: "github", linearMissing: true });
+  expect(await paws.session(cookie)).toMatchObject({ signIn: "github" });
   await linearSettings(paws, cookie);
   expect(await trackers(paws, cookie)).not.toContain("linear");
   expect((await paws.get("/auth/linear")).status).toBe(404);

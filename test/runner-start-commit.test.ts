@@ -5,7 +5,6 @@ import {
 } from "./bound-runner-account";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +42,6 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const BRANCH = "paws/item";
@@ -90,6 +88,7 @@ test("a run without a route carries none", async () => {
 
 const ROUTE = {
   name: "docs",
+  profile: "light",
   paths: ["docs/**"],
   maxFiles: 3,
   maxLines: 80,
@@ -722,10 +721,9 @@ async function startScenario(input: {
   await exec(sql`INSERT INTO workspace_repository VALUES(${workspace.id},'acme/fixture','team')`);
   const control = createRunnerControl({
     store: db,
-    authority: createFakeRunnerAuthority(),
     disconnect() {},
   });
-  const enrollment = { name: "fixture", csr: fakeRunnerCsr("client") };
+  const enrollment = { name: "fixture" };
   const { runnerId } = await control.enroll({
     ...enrollment,
     token: (
@@ -794,12 +792,9 @@ async function startScenario(input: {
     });
   mkdirSync(join(root, "runs"), { recursive: true });
 
-  const keys = generateKeyPairSync("ed25519");
   await boundPlacementAccounts(db);
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
@@ -849,9 +844,7 @@ async function startScenario(input: {
     while (!sim.stopped) {
       await work.heartbeat(runnerId);
       for (const envelope of await work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         received.add(command.type);
         if (command.type !== "run" || assigned) continue;
         assigned = command;

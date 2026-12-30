@@ -1,4 +1,4 @@
-import { MINIMUM_RUNNER_VERSION, RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
+import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -25,7 +25,7 @@ import {
 } from "../src/runner-placement";
 import { saveAndStartWork, saveWork } from "../src/work-start";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
-import { seed, seedCredential } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed, seedCredential } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 type Member = { role: "member" | "admin"; active: boolean; teamIds: string[] };
@@ -37,8 +37,6 @@ type Runner = {
   seenAgoMs?: number;
   ready?: number;
   authExpired?: number;
-  vmHost?: boolean;
-  upgradingTo?: string;
 };
 
 const MEMBERS: Record<string, Member> = {
@@ -102,32 +100,15 @@ async function workspace(runners: Record<string, Runner>) {
     await seed(db, (q) =>
       q.orm.insert(q.t.runnerHostStatus).values({
         runnerId: id,
-        runnerVersion:
-          runner.version === undefined ? MINIMUM_RUNNER_VERSION.join(".") : runner.version,
-        upgradingTo: runner.upgradingTo ?? null,
+        runnerVersion: runner.version === undefined ? CURRENT_RUNNER_RELEASE : runner.version,
         reportedAt: now,
       }),
     );
-    if (runner.vmHost)
-      await seed(db, (q) =>
-        q.orm.insert(q.t.vmHost).values({
-          runnerId: id,
-          vmVcpus: 4,
-          vmMemoryGb: 8,
-          vmDiskGb: 40,
-          reserveVcpus: 2,
-          reserveMemoryGb: 4,
-          slotCap: null,
-          updatedAt: now,
-          updatedBy: users[runner.owner]!,
-        }),
-      );
     if (runner.ready !== 0 && runner.status !== "revoked") {
       const account = await createAgentAccount(db, {
         ownerUserId: users[runner.owner]!,
         workspaceId: ws.id,
         agent: "codex",
-        label: id,
         now,
       });
       await seedCredential(db, account.id, "codex", now);
@@ -189,16 +170,14 @@ const CASES: {
   purpose?: EligibleRunnersInput["purpose"];
   reason: EligibleRunnerReason;
 }[] = [
-  { name: "an older runner", runner: { owner: "me", version: "0.1.83" }, reason: "outdated" },
+  {
+    name: "a runner of another release, whose VM is replaced at its next turn",
+    runner: { owner: "me", version: "0.1.83" },
+    reason: "issue-vm",
+  },
   {
     name: "a runner without a version",
     runner: { owner: "me", version: null },
-    reason: "outdated",
-  },
-  {
-    name: "a runner without a version while preparing",
-    runner: { owner: "me", version: null },
-    purpose: "prepare",
     reason: "issue-vm",
   },
   {
@@ -207,41 +186,25 @@ const CASES: {
     reason: "offline",
   },
   {
-    name: "the delegator's own personal runner",
-    runner: { owner: "me", isolation: "none" },
-    reason: "personal",
-  },
-  {
-    name: "an own runner with a pending upgrade while preparing",
-    runner: { owner: "me", upgradingTo: "9.0.0" },
-    purpose: "prepare",
-    reason: "upgrading",
-  },
-  {
     name: "the delegator's own runner that hosts issue VMs",
-    runner: { owner: "me", vmHost: true },
+    runner: { owner: "me", isolation: "none" },
+    reason: "vm-host",
+  },
+  {
+    name: "the delegator's own runner that hosts issue VMs while preparing",
+    runner: { owner: "me", isolation: "none" },
+    purpose: "prepare",
+    reason: "vm-host",
+  },
+  {
+    name: "a project lead's runner that hosts issue VMs",
+    runner: { owner: "lead", isolation: "none" },
     reason: "vm-host",
   },
   {
     name: "another member's runner that hosts issue VMs",
-    runner: { owner: "colleague", vmHost: true },
-    reason: "vm-host",
-  },
-  {
-    name: "the delegator's own personal runner while preparing",
-    runner: { owner: "me", isolation: "none" },
-    purpose: "prepare",
-    reason: "personal",
-  },
-  {
-    name: "a project lead's runner without isolation",
-    runner: { owner: "lead", isolation: "none" },
-    reason: "not-yours",
-  },
-  {
-    name: "another member's runner without isolation",
     runner: { owner: "colleague", isolation: "none" },
-    reason: "not-yours",
+    reason: "vm-host",
   },
   {
     name: "another member's issue VM runner",
@@ -262,11 +225,6 @@ const CASES: {
     name: "another member's issue VM runner whose agent is not signed in",
     runner: { owner: "colleague", isolation: "issue_vm", ready: 0 },
     reason: "agent-not-signed-in",
-  },
-  {
-    name: "another member's outdated issue VM runner",
-    runner: { owner: "colleague", isolation: "issue_vm", version: "0.1.83" },
-    reason: "outdated",
   },
   {
     name: "an own runner without a recent heartbeat",
@@ -345,7 +303,7 @@ test("eligibleRunners lists every unrevoked runner in the workspace in id order"
   try {
     expect((await ws.check()).map(({ id, reason }) => [id, reason])).toEqual([
       ["a", "issue-vm"],
-      ["b", "not-yours"],
+      ["b", "vm-host"],
       ["c", "issue-vm"],
     ]);
   } finally {
@@ -390,17 +348,17 @@ test("a runner with an unacknowledged cancel stays online; capacity accounts for
   }
 });
 
-test("a repository command goes to the item's last runner while it is eligible and current, then to another", async () => {
+test("a repository command goes to the item's last runner while it is eligible, then to another", async () => {
   const w = await workspace({ first: { owner: "me" }, last: { owner: "me", ready: 0 } });
   try {
     const { db, now } = w;
     const repositoryRunner = () =>
       db.run((q) => itemRepositoryRunnerSteps(q, { itemId: "item", now }));
-    const version = (runnerVersion: string, runnerId?: string) => (q: Q) =>
+    const offline = (runnerId: string) => (q: Q) =>
       q.orm
-        .update(q.t.runnerHostStatus)
-        .set({ runnerVersion })
-        .where(runnerId === undefined ? undefined : eq(q.t.runnerHostStatus.runnerId, runnerId));
+        .update(q.t.runner)
+        .set({ lastSeenAt: now - RUNNER_ONLINE_MS })
+        .where(eq(q.t.runner.id, runnerId));
     await seed(db, (q) =>
       q.orm.insert(q.t.linearSession).values({
         sessionId: "ses",
@@ -423,13 +381,13 @@ test("a repository command goes to the item's last runner while it is eligible a
           .values(
             ["first", "last"].map((runnerId) => ({
               runnerId,
-              runnerVersion: MINIMUM_RUNNER_VERSION.join("."),
+              runnerVersion: CURRENT_RUNNER_RELEASE,
               reportedAt: now,
             })),
           )
           .onConflictDoUpdate({
             target: q.t.runnerHostStatus.runnerId,
-            set: { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
+            set: { runnerVersion: CURRENT_RUNNER_RELEASE },
           }),
       (q) =>
         q.orm.insert(q.t.run).values({
@@ -456,24 +414,17 @@ test("a repository command goes to the item's last runner while it is eligible a
       id: "last",
       workspaceId: w.ws.id,
     });
-    await seed(db, version("0.1.83", "last"));
+    await seed(db, offline("last"));
     expect((await repositoryRunner())?.id).toBe("first");
-    await seed(db, version(MINIMUM_RUNNER_VERSION.join(".")), (q) =>
-      q.orm
-        .update(q.t.runner)
-        .set({ lastSeenAt: now - RUNNER_ONLINE_MS })
-        .where(eq(q.t.runner.id, "last")),
-    );
-    expect((await repositoryRunner())?.id).toBe("first");
-    await seed(db, version("0.1.83", "first"));
+    await seed(db, offline("first"));
     expect(await repositoryRunner()).toBeNull();
   } finally {
     await w.close();
   }
 });
 
-test("an owner whose only runner is outdated is not told to add a runner", async () => {
-  const w = await workspace({ old: { owner: "me", version: "0.1.83" } });
+test("an owner whose only runner is paused is not told to add a runner", async () => {
+  const w = await workspace({ old: { owner: "me", status: "paused" } });
   try {
     const { db, now } = w;
     await seed(db, (q) =>
@@ -491,7 +442,7 @@ test("an owner whose only runner is outdated is not told to add a runner", async
         .set({ ownerUserId: w.users.me! })
         .where(eq(q.t.workItem.id, "item")),
     );
-    expect((await w.check()).map((runner) => runner.reason)).toEqual(["outdated"]);
+    expect((await w.check()).map((runner) => runner.reason)).toEqual(["paused"]);
     expect(
       await db.run((q) =>
         itemOwnerRunnerSetupNeedSteps(q, { itemId: "item", agent: "codex", now }),
@@ -520,7 +471,6 @@ async function startWorkWithoutIssue(w: Awaited<ReturnType<typeof workspace>>, r
     title: "Work with no issue",
     brief: "Started in Paws.",
     repository,
-    mode: "code",
   });
   if (!started.ok) throw new Error(started.refusal.message);
   return started.item.id;
@@ -580,7 +530,6 @@ test("work saved in Paws but not started still has no owner scope", async () => 
       title: "Later",
       brief: "Not started yet.",
       repository: "acme/later",
-      mode: "code",
     });
     if (!saved.ok) throw new Error(saved.refusal.message);
     expect(await w.db.run((q) => itemOwnerScopeSteps(q, saved.item.id))).toBeNull();

@@ -55,13 +55,6 @@ export type StoredVisualReview = {
   carried: VisualReviewCarry[];
 };
 
-export type VisualReviewFile = { id: string; link: string };
-
-export type VisualReviewShown = {
-  evidence: (VisualReviewFile & { approved?: VisualReviewFile })[];
-  carried?: string[];
-};
-
 type VisualReviewRow = {
   question_id: string;
   item_id: string;

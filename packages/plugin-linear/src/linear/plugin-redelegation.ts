@@ -3,7 +3,7 @@ import type { LinearAdministration } from "./administration";
 import type { IntakePollSource } from "./catchup";
 import { isRecord, readNumber, readString } from "./read";
 import { sessionCreatedKey } from "./events";
-import { REDELEGATION_CHECK_DELAY_MS, reusedSession } from "./redelegation";
+import { assignedSessionKey, REDELEGATION_CHECK_DELAY_MS, reusedSession } from "./redelegation";
 import type { LinearSessionMirror } from "./session-mirror";
 
 export type IssueHistory = (
@@ -38,7 +38,7 @@ export function assignmentStarts(options: {
     async reserved(issueId: string, sessionId: string) {
       return (
         (await pending(issueId))?.session === sessionId ||
-        (await state.get(`assigned-session:${sessionId}`)) !== null
+        (await state.get(assignedSessionKey(sessionId))) !== null
       );
     },
     async events(
@@ -95,12 +95,12 @@ export function assignmentStarts(options: {
         const used =
           latest &&
           ((await state.localId("agent-session", latest.id)) ||
-            (await state.get(`assigned-session:${latest.id}`)) !== null ||
+            (await state.get(assignedSessionKey(latest.id))) !== null ||
             (await options.handled?.(install.instance, issueId, sessionCreatedKey(latest.id))));
         sessionId = latest && !used ? latest.id : (await options.create(issueId)).id;
         await state.set(eventId, sessionId);
       }
-      await state.set(`assigned-session:${sessionId}`, at);
+      await state.set(assignedSessionKey(sessionId), at);
       await options.mirror.delegated({ linearSessionId: sessionId, issueId, createdAtMs: at });
       await options.mirror.observeDelegate(issueId, at);
       return true;

@@ -1,3 +1,4 @@
+import { SAMPLE_AGENTS, TEST_AGENTS } from "../../test/agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import type { RunnerCommand } from "../runner-protocol";
 import { seed as insert } from "../../test/pglite-fixtures";
@@ -7,11 +8,9 @@ import {
   postgresDb,
   runnerAccountUnsupportedSteps,
   agentAccountOverviewSteps,
-  saveAgentModelCatalogSteps,
   ensureRunnerAgentPolicySteps,
   insertAgentModelProbeSteps,
   insertRunnerExecutionUsageSteps,
-  sealAgentSessionSnapshotSteps,
   bindAgentAccount,
   commandAccount,
   createAgentAccount,
@@ -20,7 +19,6 @@ import {
   recordRunnerAccountCapability,
   removeAgentAccount,
   removeAgentBinding,
-  renameAgentAccount,
   setAgentAccountEnabled,
   type Db,
   type Q,
@@ -141,28 +139,14 @@ test("one account has several bindings and rejects duplicates and foreign worksp
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "Team",
     now: NOW,
   });
-  expect(
-    await code(
-      async () =>
-        await createAgentAccount(db, {
-          ownerUserId: "user-W1",
-          workspaceId: "W1",
-          agent: "claude",
-          label: " team ",
-          now: NOW,
-        }),
-    ),
-  ).toBe("duplicate");
   expect(
     (
       await createAgentAccount(db, {
         ownerUserId: "user-W1",
         workspaceId: "W1",
         agent: "codex",
-        label: "Team",
         now: NOW,
       })
     ).agent,
@@ -172,21 +156,8 @@ test("one account has several bindings and rejects duplicates and foreign worksp
       async () =>
         await createAgentAccount(db, {
           ownerUserId: "user-W1",
-          workspaceId: "W1",
-          agent: "claude",
-          label: "",
-          now: NOW,
-        }),
-    ),
-  ).toBe("invalid");
-  expect(
-    await code(
-      async () =>
-        await createAgentAccount(db, {
-          ownerUserId: "user-W1",
           workspaceId: "nope",
           agent: "claude",
-          label: "X",
           now: NOW,
         }),
     ),
@@ -248,17 +219,6 @@ test("one account has several bindings and rejects duplicates and foreign worksp
     ),
   ).toBe("foreign_workspace");
   expect(await code(async () => await listAgentBindings(db, "W2", a.id))).toBe("foreign_workspace");
-  expect(
-    await code(
-      async () =>
-        await renameAgentAccount(db, {
-          workspaceId: "W2",
-          accountId: a.id,
-          label: "X",
-          now: NOW,
-        }),
-    ),
-  ).toBe("foreign_workspace");
 
   await removeAgentBinding(db, { workspaceId: "W1", bindingId: first.id, now: NOW + 1 });
   expect(
@@ -280,7 +240,6 @@ test("the schema keeps each binding to one workspace, account and agent", async 
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const bind = (workspace: string, agent: string, runner: string, quotaScope = "account") =>
@@ -335,7 +294,6 @@ test("a named account is refused unless the runner reports the binding", async (
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const bound = await bindAgentAccount(db, {
@@ -388,7 +346,6 @@ test("identity stays attached after an account is disabled or removed", async ()
     ownerUserId: "user-W1",
     workspaceId: "W1",
     agent: "claude",
-    label: "A",
     now: NOW,
   });
   const bound = await bindAgentAccount(db, {
@@ -447,21 +404,18 @@ test("identity stays attached after an account is disabled or removed", async ()
         ownerUserId: "user-W1",
         workspaceId: "W1",
         agent: "claude",
-        label: "A",
         now: NOW + 2,
       })
-    ).label,
-  ).toBe("A");
+    ).removedAt,
+  ).toBeNull();
 });
 
 test("provider accounts survive disabling the registry without enabling dispatch", async () => {
   const db = await fresh();
   const agent = "sample-agent";
   let enabled = true;
-  const active = postgresDb(db.orm, () =>
-    enabled ? new Map([[agent, "Sample agent"]]) : undefined,
-  );
-  const entry = { workspaceId: "W1", ownerUserId: "user-W1", agent, label: "Sample", now: NOW };
+  const active = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
+  const entry = { workspaceId: "W1", ownerUserId: "user-W1", agent, now: NOW };
   const saved = await createAgentAccount(active, entry);
   expect(saved.agent).toBe(agent);
   const binding = await bindAgentAccount(active, {
@@ -500,15 +454,12 @@ test("provider accounts survive disabling the registry without enabling dispatch
   ).rejects.toThrow(/Unknown/);
 });
 
-test("unregistered IDs fail before constrained writes", async () => {
+test("no work starts for an agent that is not installed", async () => {
   const db = await fresh();
   const agent = "plausible";
   const common = { agent, runnerId: "R1", userId: "user-W1", model: "", commandId: "c" };
   const unknown = /Unknown.*plausible/;
   await expect(db.run((q) => ensureRunnerAgentPolicySteps(q, common))).rejects.toThrow(unknown);
-  await expect(
-    db.run((q) => saveAgentModelCatalogSteps(q, { ...common, resultJson: "{}", updatedAt: NOW })),
-  ).rejects.toThrow(unknown);
   await expect(
     db.run((q) => insertAgentModelProbeSteps(q, { ...common, requestedAt: NOW })),
   ).rejects.toThrow(unknown);
@@ -523,24 +474,6 @@ test("unregistered IDs fail before constrained writes", async () => {
         purpose: "work",
         startedAt: NOW,
         placementReason: null,
-      }),
-    ),
-  ).rejects.toThrow(unknown);
-  await expect(
-    db.run((q) =>
-      sealAgentSessionSnapshotSteps(q, {
-        ...common,
-        runId: "r",
-        generation: 1,
-        agentVersion: "1",
-        sessionId: "sid",
-        workspacePath: "/work",
-        commitSha: "abc",
-        turn: 0,
-        ownerUserId: "user-W1",
-        sealedSize: 1,
-        sha256: "a",
-        sealedAt: NOW,
       }),
     ),
   ).rejects.toThrow(unknown);

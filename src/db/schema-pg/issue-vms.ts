@@ -39,6 +39,12 @@ export type IssueVmProviderProgress = {
   at: number;
 };
 
+/* Why: One row for each list of agents that a VM was made with, under the sha256 of its text. VMs made with the same plugins share it. */
+export const agentList = pgTable("agent_list", {
+  sha256: text().primaryKey(),
+  list: text().notNull(),
+});
+
 export const issueVm = pgTable(
   "issue_vm",
   {
@@ -61,18 +67,24 @@ export const issueVm = pgTable(
     stateAt: bigint("state_at", { mode: "number" }).notNull(),
     deletedAt: bigint("deleted_at", { mode: "number" }),
     want: text().notNull().default("awake"),
+    // Why: Since when Paws wants the VM awake or asleep. Null in a row from before this column.
+    wantAt: bigint("want_at", { mode: "number" }),
+    // Why: Null while the provider doesn't answer for the VM, then the time of its first answer.
+    answersSince: bigint("answers_since", { mode: "number" }),
     operation: text(),
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     generation: integer().notNull().default(0),
     failure: text(),
+    // Why: Counts failed provider deletes. After a few the VM stops blocking its item and its budget place.
+    deleteFailures: integer("delete_failures").notNull().default(0),
     providerProgress: jsonb("provider_progress").$type<IssueVmProviderProgress>(),
     unitRunning: boolean("unit_running"),
     unitSeenAt: bigint("unit_seen_at", { mode: "number" }),
-    sleepRefusal: text("sleep_refusal"),
-    sleepRefusedAt: bigint("sleep_refused_at", { mode: "number" }),
     packagesAt: bigint("packages_at", { mode: "number" }),
     tokenMintedAt: bigint("token_minted_at", { mode: "number" }),
     spec: jsonb().$type<IssueVmSpec>(),
+    // Invariant: Set when making the VM starts and never changed, so a plugin update reaches only the next VM.
+    agentsSha256: text("agents_sha256").references(() => agentList.sha256),
     provisionedSize: jsonb("provisioned_size").$type<
       Omit<IssueVmSpec, "packages" | "diskGb"> & { diskGb: number }
     >(),
@@ -143,6 +155,7 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .primaryKey()
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+  memberMonthlyLimitUsd: doublePrecision("member_monthly_limit_usd"),
   snapshots: providerJson("snapshots").$type<Record<string, string | null>>().notNull().default({}),
   // Invariant: Older processes still read these columns during rolling upgrades.
   boatSnapshot: text("boat_snapshot"),
@@ -150,6 +163,22 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
   updatedBy: text("updated_by").references(() => workspaceUser.id),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
+
+// Why: Unused since admins set one limit for each member. Dropping the table needs a decision of its own.
+export const issueVmMemberSpend = pgTable(
+  "issue_vm_member_spend",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    memberUserId: text("member_user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.memberUserId] })],
+);
 
 export const issueVmOversize = pgTable(
   "issue_vm_oversize",

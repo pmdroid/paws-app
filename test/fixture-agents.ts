@@ -1,5 +1,5 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { sep } from "node:path";
 import { stringify } from "yaml";
 import {
   loadDeploymentDefaults,
@@ -8,9 +8,10 @@ import {
   type AgentProfiles,
   type EnvSource,
 } from "../src/config";
+import { readMirrorRepositoryConfig, type RepositoryConfig } from "../src/repository-config";
 import { renderSettingsToml } from "./saved-settings";
 
-type FileProfile = { agent: string; model: string | null; effort?: string };
+type FileProfile = { agent: string; provider?: string; model: string | null; effort?: string };
 type FileProfiles = Record<keyof AgentProfiles, FileProfile>;
 
 const FIXTURE_AGENTS: AgentProfiles = {
@@ -40,15 +41,23 @@ export const CLAUDE_ONLY: AgentProfiles = {
   reviewer: { agent: "claude", model: "claude-sonnet-5-6" },
 };
 
-/* Why: The installation's own paws.yaml names the agents for work without a repository. */
-export function writeInstallationAgents(
-  home: string,
-  profiles: Partial<FileProfiles> = {},
-): string {
-  const path = join(home, "paws.yaml");
-  mkdirSync(home, { recursive: true });
-  writeFileSync(path, agentsYaml(profiles));
-  return path;
+const agentsByHome = new Map<string, AgentProfiles>();
+
+/* Why: Most fixture repositories are not cloned or have no paws.yaml, and work can't start without its agents. A
+ * repository that names agents keeps them. */
+export async function fixtureRepositoryConfig(
+  mirror: string,
+  commit?: string,
+): Promise<RepositoryConfig> {
+  const file = await readMirrorRepositoryConfig(mirror, undefined, commit);
+  const readable = existsSync(mirror) && file.kind !== "unavailable";
+  if (file.agents || (file.error && !file.missing && readable)) return file;
+  delete file.error;
+  delete file.missing;
+  delete file.kind;
+  const home = [...agentsByHome.keys()].find((path) => mirror.startsWith(path + sep));
+  file.agents = (home && agentsByHome.get(home)) || FIXTURE_AGENTS;
+  return file;
 }
 
 export function useFixtureAgents(
@@ -56,6 +65,12 @@ export function useFixtureAgents(
   profiles: Partial<AgentProfiles> = {},
   { text = renderSettingsToml(readSettingSections(home)), env = {} as EnvSource } = {},
 ): { release(): void } {
-  const agentsFile = writeInstallationAgents(home, profiles);
-  return useMemorySettings(home, text, { ...loadDeploymentDefaults(env), agentsFile });
+  agentsByHome.set(home, { ...FIXTURE_AGENTS, ...profiles });
+  const settings = useMemorySettings(home, text, loadDeploymentDefaults(env));
+  return {
+    release() {
+      agentsByHome.delete(home);
+      settings.release();
+    },
+  };
 }

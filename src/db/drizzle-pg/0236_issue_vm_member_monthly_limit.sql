@@ -1,0 +1,1 @@
+ALTER TABLE "issue_vm_spend" ADD COLUMN "member_monthly_limit_usd" double precision;

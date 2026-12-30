@@ -129,7 +129,6 @@ function options(
     runnerVersion: "1.4.0",
     installer: "#!/bin/sh\n",
     mise: { version: "2026.10.18", sha256: "0".repeat(64) },
-    runnerApiUrl: "https://agentbox.wg.internal:8788",
     controlPlaneUrl: PAWS,
     serverCa: null,
     network: tailscalePlugin(authKey).join,
@@ -205,6 +204,22 @@ test("a fresh VM installs the pinned Tailscale, sets up systemd-resolved, joins,
   expect(vm.backend).toBe("Running");
 });
 
+test("a Paws at a plain http address on the tailnet is checked over HTTP, with no TLS", async () => {
+  const { exe } = simulate();
+  const plain = { ...options(exe), controlPlaneUrl: "http://agentbox.wg.internal:8789" };
+  expect(await createRunnerBootstrap(plain).joinNetwork(VM)).toBe("joined");
+  const reach = commands(exe)[6]!;
+  expect(reach).toContain("url='http://agentbox.wg.internal:8789/health'");
+  expect(reach).toContain("curl --proto '=http' -sS");
+  expect(reach).not.toContain("tlsv1.2");
+});
+
+test("the TLS reach check keeps HTTPS only", async () => {
+  const { exe } = simulate();
+  await createRunnerBootstrap(options(exe)).joinNetwork(VM);
+  expect(commands(exe)[6]).toContain("curl --proto '=https' --tlsv1.2 -sS");
+});
+
 test("a boat VM keeps its own systemd-resolved: the join skips the exe.dev resolver setup", async () => {
   const { exe, vm } = simulate();
   const boat = options(exe);
@@ -262,7 +277,7 @@ test("an expired or revoked auth key fails the tailnet step with how to replace 
   const error = await bootstrapError(createRunnerBootstrap(options(exe)).joinNetwork(VM));
   expect(error.step).toBe("network");
   expect(error.message).toBe(
-    "ada-paws: network credential rejected. Replace it on Workspace › Plugins.",
+    "ada-paws: network credential rejected. An admin can replace it under Workspace › Plugins.",
   );
   expect(error.join).toBe("rejected");
 });
@@ -367,6 +382,7 @@ test("a VM that cannot reach Paws after the join is a clear tailnet failure", as
   expect(error.message).toBe(
     "ada-paws: network: the VM cannot reach this Paws at https://agentbox.wg.internal:8787 (exit 2): cannot resolve agentbox.wg.internal",
   );
+  expect(error.unreachable).toBe(true);
 });
 
 test("an auth key that is not a Tailscale key is refused before staging", async () => {

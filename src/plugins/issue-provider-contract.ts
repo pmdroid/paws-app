@@ -228,7 +228,7 @@ export async function runIssueProviderContract(
     const pull = {
       repository: "example/widgets",
       number: 1,
-      url: "https://github.com/example/widgets/pull/1",
+      url: "https://code.example.test/example/widgets/pull/1",
     };
     await provider.linkPullRequest(fixture.issue.externalId, { ...pull, state: "open" });
     await provider.linkPullRequest(fixture.issue.externalId, { ...pull, state: "merged" });

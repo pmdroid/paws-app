@@ -1555,6 +1555,181 @@
       "when": 1798416129798,
       "tag": "0221_models_dev_price",
       "breakpoints": true
+    },
+    {
+      "idx": 222,
+      "version": "7",
+      "when": 1798436812508,
+      "tag": "0222_issue_vm_overtime",
+      "breakpoints": true
+    },
+    {
+      "idx": 223,
+      "version": "7",
+      "when": 1798443378148,
+      "tag": "0223_runner_token",
+      "breakpoints": true
+    },
+    {
+      "idx": 224,
+      "version": "7",
+      "when": 1798444609853,
+      "tag": "0224_agent-lists",
+      "breakpoints": true
+    },
+    {
+      "idx": 225,
+      "version": "7",
+      "when": 1798459460994,
+      "tag": "0225_add_inference_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 226,
+      "version": "7",
+      "when": 1798464779937,
+      "tag": "0226_add_setup_hold_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 227,
+      "version": "7",
+      "when": 1798477026800,
+      "tag": "0227_policy_outage_reason",
+      "breakpoints": true
+    },
+    {
+      "idx": 228,
+      "version": "7",
+      "when": 1798482924225,
+      "tag": "0228_plugin_scoped_value",
+      "breakpoints": true
+    },
+    {
+      "idx": 229,
+      "version": "7",
+      "when": 1798500371696,
+      "tag": "0229_drop_runner_upgrading_to",
+      "breakpoints": true
+    },
+    {
+      "idx": 230,
+      "version": "7",
+      "when": 1798505304649,
+      "tag": "0230_issue_vm_sign_ins_in_heartbeat",
+      "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1798514745204,
+      "tag": "0231_issue_vm_member_spend",
+      "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1798521075007,
+      "tag": "0232_notebook_entry_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1798521341896,
+      "tag": "0233_notebook_entry_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1798521692685,
+      "tag": "0234_notebook_entry_tier",
+      "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1798522937802,
+      "tag": "0235_notebook_entry_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1798567452968,
+      "tag": "0236_issue_vm_member_monthly_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1798573800183,
+      "tag": "0237_share_model_lists",
+      "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1798584719495,
+      "tag": "0238_work_commit",
+      "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1798584923933,
+      "tag": "0239_acceptance_decision",
+      "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1798585238478,
+      "tag": "0240_session_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1798589067789,
+      "tag": "0241_session_embeddings",
+      "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1798592251666,
+      "tag": "0242_session_word_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1798595110201,
+      "tag": "0243_release_stopped_blocker",
+      "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1798603473661,
+      "tag": "0244_draft_pull_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 245,
+      "version": "7",
+      "when": 1798606820285,
+      "tag": "0245_wait_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 246,
+      "version": "7",
+      "when": 1798659912459,
+      "tag": "0246_issue_vm_delete_failures",
+      "breakpoints": true
     }
   ]
 }

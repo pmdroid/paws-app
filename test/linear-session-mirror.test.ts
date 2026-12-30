@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -9,14 +10,10 @@ import {
   beginImplementRun,
   enqueueOutboxOnce,
   getWorkItem,
-  SETTINGS_SECTION_PREFIX,
   insertQueuedItem,
-  itemSessionDetailSteps,
+  itemTrackerSessionSteps,
   recordItemPullRequest,
   recordSessionActivitySteps,
-  saveSessionDone,
-  setMemberLinearSessionDetailSteps,
-  updateSettingSteps,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
@@ -35,9 +32,8 @@ import {
   type LinearSessionMirrorOptions,
 } from "../packages/plugin-linear/src/linear";
 import type { ProgressUpdate } from "../src/core";
-import type { LinearSessionDetail } from "../src/config";
 import type { PullCi } from "../packages/plugin-github/src/github";
-import { attachOrchestrator } from "../src/loop";
+import { activityDetail, attachOrchestrator } from "../src/loop";
 import { finishOpenedSessions } from "../src/loop/session-done";
 import {
   runSessionMirrorContract,
@@ -51,11 +47,13 @@ import { sessionPageActs } from "../src/session-mirror";
 import { askPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { saveOwnTrackerValues, saveTrackerValues, withTrackers } from "./tracker-settings";
 import { wireSources } from "./wire-sources";
 
 const NOW = Date.parse("2026-12-21T12:00:00.000Z");
 const SECRET = "fake-linear-webhook-secret";
 const ISSUE = { externalId: "issue-1", key: "PAS-1" };
+const LINEAR = { definition: linearSourceDefinition };
 
 function reconcilingTracker() {
   const tracker = createFakeTracker();
@@ -526,13 +524,21 @@ describe("the Linear session mirror", () => {
   });
 
   test("the plugin's settings read the switch and the detail level", () => {
-    expect(linearMirrorSettings(undefined)).toEqual({ mirror: true, detail: "standard" });
-    expect(linearMirrorSettings({ session_mirror: false, session_detail: "quiet" })).toEqual({
+    expect(linearMirrorSettings(undefined)).toEqual({
+      mirror: true,
+      mirrorQuestions: true,
+      detail: "standard",
+    });
+    expect(
+      linearMirrorSettings({ session_mirror: false, mirrorQuestions: false, updates: "quiet" }),
+    ).toEqual({
       mirror: false,
+      mirrorQuestions: false,
       detail: "quiet",
     });
-    expect(linearMirrorSettings({ session_detail: "loud" })).toEqual({
+    expect(linearMirrorSettings({ updates: "loud" })).toEqual({
       mirror: true,
+      mirrorQuestions: true,
       detail: "standard",
     });
   });
@@ -584,7 +590,9 @@ describe("the Linear session mirror", () => {
   });
 
   test("with questions kept in Paws, neither the question nor its answer shows in Linear", async () => {
-    const { tracker, mirror } = mirrorFixture({ mirrorQuestions: async () => false });
+    const { tracker, mirror } = mirrorFixture({
+      settings: { mirror: true, mirrorQuestions: false, detail: "standard" },
+    });
     await mirror.delegated({
       linearSessionId: "linear-session-1",
       issueId: ISSUE.externalId,
@@ -857,7 +865,7 @@ describe("the Linear plugin in Paws", () => {
 
   beforeEach(async () => {
     store = await tempStore();
-    db = store.db;
+    db = withTrackers(store.db, [linearSourceDefinition]);
     stops = [];
     await seed(
       db,
@@ -896,6 +904,7 @@ describe("the Linear plugin in Paws", () => {
       sessions,
       state,
       settings: async () => ({ mirror: true, detail: "standard" }),
+      activityDetail: (kind, key) => activityDetail(kind, key.replace(/^outbox:/, "")),
       sessionThread: async (commentId) => commentId === "session-root",
       now,
     });
@@ -911,6 +920,7 @@ describe("the Linear plugin in Paws", () => {
     const followUps: { itemId: string; body: string }[] = [];
     const fake = new FakeClock(NOW + 1_000);
     const orchestrator = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs: new JobLoop(db, fake),
       outbox: new OutboxDispatcher(db, fake),
@@ -952,10 +962,10 @@ describe("the Linear plugin in Paws", () => {
       expect(response.status).toBe(200);
       await mirror.apply();
     };
-    return { mirror, tracker, followUps, send };
+    return { mirror, tracker, followUps, send, orchestrator };
   }
 
-  async function linearItem(id: string) {
+  async function linearItem(id: string, queued = false) {
     await insertQueuedItem(db, { id, title: "Sort widgets" });
     await seed(db, (q) =>
       q.orm
@@ -983,19 +993,42 @@ describe("the Linear plugin in Paws", () => {
         startedAt: NOW,
       }),
     );
-    await beginImplementRun(db, id, NOW);
+    if (!queued) await beginImplementRun(db, id, NOW);
     return (await getWorkItem(db, id))!;
   }
 
-  const says = (itemId: string, kind: "thought" | "response", body: string) =>
+  const says = (itemId: string, kind: "thought" | "response", body: string, key: string = kind) =>
     enqueueOutboxOnce(db, {
       target: "linear",
       op: "activity",
       orderingKey: itemId,
-      idempotencyKey: `${kind}:${itemId}:${body}`,
+      idempotencyKey: `${key}:${itemId}:${body}`,
       payload: { kind, body, itemId },
       now: NOW,
     });
+
+  test("a queued Linear reply is acknowledged once and reaches the first running agent", async () => {
+    const { mirror, tracker, followUps, send, orchestrator } = await paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("waiting-for-slot", true);
+    await says(item.id, "thought", "Waiting for capacity.");
+    await mirror.deliver();
+    const payload = prompted({ activityId: "prompt-early", body: "Keep the green badge." });
+    await send(payload, "early");
+    await send(payload, "repeat");
+    await mirror.deliver();
+    expect(followUps).toEqual([]);
+    expect(tracker.progress.filter((entry) => entry.body?.includes("next turn"))).toMatchObject([
+      { kind: "thought" },
+    ]);
+    await beginImplementRun(db, item.id, NOW + 1);
+    await orchestrator.deliverPendingSessionMessages(item.id);
+    await orchestrator.deliverPendingSessionMessages(item.id);
+    await mirror.deliver();
+    expect(followUps).toEqual([{ itemId: item.id, body: "Keep the green badge." }]);
+    expect(bodies(tracker.progress).filter((body) => body?.includes("green badge"))).toEqual([]);
+  });
 
   test("a delegated Linear issue's agent session shows the Paws session and takes a message, an answer and a stop", async () => {
     const { mirror, tracker, followUps, send } = await paws();
@@ -1087,15 +1120,49 @@ describe("the Linear plugin in Paws", () => {
     ]);
   });
 
-  async function choose(userId: string | null, detail: LinearSessionDetail) {
-    if (userId === null)
-      await db.run((q) =>
-        updateSettingSteps(q, `${SETTINGS_SECTION_PREFIX}linear_session`, () =>
-          JSON.stringify({ detail }),
-        ),
-      );
-    else await db.transaction((q) => setMemberLinearSessionDetailSteps(q, "ws", userId, detail));
-  }
+  type Updates = LinearMirrorSettings["detail"];
+
+  const choose = (userId: string | null, updates: Updates) =>
+    userId === null
+      ? saveTrackerValues(db, { updates }, LINEAR)
+      : saveOwnTrackerValues(db, userId, { updates }, LINEAR);
+
+  test.each<[Updates, string[]]>([
+    ["quiet", ["Done."]],
+    ["standard", ["Reading the issue.", "Done."]],
+    ["detailed", ["Reading the issue.", "Ran the tests.", "Done."]],
+  ])("the %s level decides which updates reach Linear", async (level, expected) => {
+    const { mirror, tracker, send } = await paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("linear-item-1");
+    const before = bodies(tracker.progress).length;
+    await choose(null, level === "quiet" ? "detailed" : "quiet");
+    await choose("user-2", level);
+    await says(item.id, "thought", "Reading the issue.");
+    await says(item.id, "thought", "Ran the tests.", "update");
+    await says(item.id, "response", "Done.");
+    await mirror.deliver();
+    expect(bodies(tracker.progress).slice(before)).toEqual(expected);
+  });
+
+  test("an update that is being sent while the level changes still arrives", async () => {
+    const { mirror, tracker, send } = await paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("linear-item-1");
+    const create = tracker.createActivity.bind(tracker);
+    tracker.createActivity = async (update, options) => {
+      await choose("user-2", "quiet");
+      return create(update, options);
+    };
+    await says(item.id, "thought", "Sent before the change.");
+    await mirror.deliver();
+    await says(item.id, "thought", "Said after the change.");
+    await mirror.deliver();
+    expect(bodies(tracker.progress)).toContain("Sent before the change.");
+    expect(bodies(tracker.progress)).not.toContain("Said after the change.");
+  });
 
   test("each member sees their own level, and one who left gets the workspace default", async () => {
     const { mirror, tracker, send } = await paws();
@@ -1126,9 +1193,9 @@ describe("the Linear plugin in Paws", () => {
       teamIds: [],
       now: NOW,
     });
-    expect(await db.run((q) => itemSessionDetailSteps(q, item.id))).toBe("standard");
+    expect((await db.run((q) => itemTrackerSessionSteps(q, item.id))).updates).toBe("standard");
     await choose(null, "detailed");
-    expect(await db.run((q) => itemSessionDetailSteps(q, item.id))).toBe("detailed");
+    expect((await db.run((q) => itemTrackerSessionSteps(q, item.id))).updates).toBe("detailed");
   });
 
   test.each([
@@ -1138,7 +1205,7 @@ describe("the Linear plugin in Paws", () => {
   ] as const)("finish %s ends the Linear session once", async (sessionDone, wait, ci, line) => {
     const { mirror, tracker, send } = await paws();
     await mirror.sync();
-    await saveSessionDone(db, { sessionDone, sessionQuietMinutes: 10 });
+    await saveTrackerValues(db, { sessionDone, sessionQuietMinutes: 10 }, LINEAR);
     await send(sessionCreated(), "delivery-created");
     const item = await linearItem("linear-item-1");
     await db.run((q) =>

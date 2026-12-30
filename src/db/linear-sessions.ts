@@ -470,7 +470,7 @@ function mapTurn(row: Q["t"]["linearTurn"]["$inferSelect"]): StoredLinearTurn {
   };
 }
 
-export function* listLinearTurnsForItemSteps(q: Q, itemId: string): Steps<StoredLinearTurn[]> {
+export function* listAppliedTurnsForItemSteps(q: Q, itemId: string): Steps<StoredLinearTurn[]> {
   return (yield* listLinearTurnsForItemsSteps(q, [itemId])).get(itemId) ?? [];
 }
 
@@ -517,19 +517,4 @@ export function* linearSessionClientIdSteps(q: Q, sessionId: string): Steps<stri
       .where(eq(linearSession.sessionId, sessionId)),
   );
   return row?.clientId ?? null;
-}
-
-export function* linearSessionForQuestionSteps(
-  q: Q,
-  question: { itemId: string; sessionId: string },
-): Steps<string | null> {
-  const { workItem } = q.t;
-  const item = yield* q.one(
-    q.orm
-      .select({ sessionId: workItem.sessionId, sessionKey: workItem.sessionKey })
-      .from(workItem)
-      .where(eq(workItem.id, question.itemId)),
-  );
-  if (!item || item.sessionId !== question.sessionId) return question.sessionId;
-  return item.sessionKey || null;
 }

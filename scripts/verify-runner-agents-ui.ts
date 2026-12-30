@@ -24,7 +24,7 @@ const runner = {
   codingAgents: [
     { agent: "claude", current: "2.0.14", reportedAt: now },
     { agent: "codex", current: "0.40.0", reportedAt: now },
-    { agent: "grok", current: "0.1.9", reportedAt: now },
+    { agent: "opencode", current: "0.1.9", reportedAt: now },
   ],
 };
 const requests: string[] = [];
@@ -91,7 +91,7 @@ try {
       const list = block.getByRole("list", { name: `Agents on ${runner.name}` });
       await expect(list.locator('[data-coding-agent="claude"]')).toContainText("2.0.14");
       await expect(list.locator('[data-coding-agent="codex"]')).toContainText("0.40.0");
-      await expect(list.locator('[data-coding-agent="grok"]')).toContainText("0.1.9");
+      await expect(list.locator('[data-coding-agent="opencode"]')).toContainText("0.1.9");
       await expect(block.locator("table, input[type=checkbox]")).toHaveCount(0);
       await expect(list).not.toContainText(/Sign|Usage|usage/);
       await expect(block.getByRole("link", { name: "Your agent accounts" })).toHaveAttribute(

@@ -1,18 +1,20 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { eq, notInArray } from "drizzle-orm";
-import type { TaskMode } from "../src/core";
 import {
   bindToOwnerRunnersSteps,
+  followWorkspacePayerSteps,
   listAgentBindings,
   setWorkspacePayerSteps,
   standaloneTeamId,
   updateSettingSteps,
   viewerSetupFactsSteps,
   type Db,
+  type Q,
 } from "../src/db";
 import { missingAgentAccountSteps } from "../src/loop/item-reads";
 import { createRunnerPlacement, type PlacementRefusal } from "../src/runner-placement";
 import { saveWork, startWork } from "../src/work-start";
+import { inferenceModels } from "./inference-catalogue";
 import { tempStore } from "./pglite";
 import {
   bindFixtureAccounts,
@@ -30,7 +32,6 @@ const PEOPLE = ["requester", "colleague", "removed"] as const;
 type Row = {
   name: string;
   owner: (typeof PEOPLE)[number];
-  isolation: "issue_vm" | "none";
   requesterSignedIn?: false;
   result: { payer: string } | { refused: string };
   setup: "no-runner" | "no-agent-account" | null;
@@ -40,35 +41,18 @@ const TABLE: Row[] = [
   {
     name: "the requester's VM",
     owner: "requester",
-    isolation: "issue_vm",
     result: { payer: "requester" },
     setup: null,
   },
   {
-    name: "the requester's personal runner",
-    owner: "requester",
-    isolation: "none",
-    result: { refused: "personal" },
-    setup: "no-runner",
-  },
-  {
-    name: "another member's personal runner",
-    owner: "colleague",
-    isolation: "none",
-    result: { refused: "not-yours" },
-    setup: "no-runner",
-  },
-  {
     name: "another member's VM, which that member's account pays for",
     owner: "colleague",
-    isolation: "issue_vm",
     result: { payer: "colleague" },
     setup: null,
   },
   {
     name: "another member's VM when the requester has no account",
     owner: "colleague",
-    isolation: "issue_vm",
     requesterSignedIn: false,
     result: { payer: "colleague" },
     setup: "no-agent-account",
@@ -76,7 +60,6 @@ const TABLE: Row[] = [
   {
     name: "a removed member's VM",
     owner: "removed",
-    isolation: "issue_vm",
     result: { refused: "owner-inactive" },
     setup: "no-runner",
   },
@@ -127,7 +110,7 @@ beforeAll(async () => {
           ownerUserId,
           name: ownerUserId,
           status: "active",
-          isolation: "none",
+          isolation: "issue_vm",
           createdAt: NOW,
           lastSeenAt: NOW,
         })),
@@ -142,6 +125,7 @@ beforeAll(async () => {
         ),
   );
   await bindFixtureAccounts(db);
+  await seed(db, inferenceModels("north", { model: "large" }));
   const actor = { workspaceId: "acme", userId: "requester" };
   const saved = await saveWork(db, {
     actor,
@@ -149,7 +133,6 @@ beforeAll(async () => {
     title: "Sort widgets",
     brief: "Add a sort.",
     repository: null,
-    mode: "code",
   });
   if (!saved.ok) throw new Error(saved.refusal.message);
   const started = await startWork(db, { actor, itemId: saved.item.id });
@@ -169,7 +152,7 @@ for (const row of TABLE)
           (q) =>
             q.orm
               .update(q.t.runner)
-              .set({ status: "active", revokedAt: null, isolation: row.isolation })
+              .set({ status: "active", revokedAt: null })
               .where(eq(q.t.runner.id, runnerId)),
           (q) =>
             q.orm
@@ -222,10 +205,18 @@ async function requireTypes(requirements: Record<string, string>) {
   );
 }
 
-async function placed(agent: (typeof AGENTS)[number]) {
+/* Why: paws.yaml names the provider whose key pays, so a key counts only for such an entry. */
+const KEYS = {
+  claude: { agent: "claude", provider: "anthropic" },
+  codex: { agent: "codex", provider: "openai" },
+  opencode: { agent: "opencode", provider: "north", model: "large" },
+} as const;
+
+async function placed(agent: (typeof AGENTS)[number], key = false) {
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  const request = { itemId, profile: { agent }, role: "implementer", purpose: "work" } as const;
-  const profile = { agent, model: null };
+  const use = key ? KEYS[agent] : { agent };
+  const request = { itemId, profile: use, role: "implementer", purpose: "work" } as const;
+  const profile = { model: null, ...use };
   return {
     offered: (await placement.candidates(request)).length > 0,
     need: await placement.setupNeed!(request),
@@ -247,6 +238,13 @@ async function onlyRequesterVm(auth: (typeof TYPES)[number] | null) {
         .set({ status: "active", revokedAt: null, isolation: "issue_vm" })
         .where(eq(q.t.runner.id, "requester-runner")),
     (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1, auth }),
+    ...AGENTS.map(
+      (agent) => (q: Q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ signInMethod: auth === "api_key" ? KEYS[agent].provider : null })
+          .where(eq(q.t.agentAccount.agent, agent)),
+    ),
   );
 }
 
@@ -256,25 +254,23 @@ for (const agent of AGENTS)
       test(`${agent} work with ${auth ?? "an unrecorded sign-in"} when ${required} is required`, async () => {
         await onlyRequesterVm(auth);
         await requireTypes({ [agent]: required });
+        const key = auth === "api_key";
         if (required === "either" || auth === null || auth === required)
-          return expect(await placed(agent)).toEqual(usable);
+          return expect(await placed(agent, key)).toEqual(usable);
+        const { provider } = KEYS[agent];
         const need = { reason: "no-agent-account" as const, agent, type: required };
-        expect(await placed(agent)).toEqual({ offered: false, need, missing: need });
+        const named = key ? { ...need, provider } : need;
+        expect(await placed(agent, key)).toEqual({ offered: false, need: named, missing: named });
       });
 
-const RESPONSE_MODES = ["answer", "plan", "artifact"] as const;
-
-async function missingFor(mode: TaskMode, signedIn: readonly string[]) {
+async function missingFor(signedIn: readonly string[]) {
   await onlyRequesterVm("subscription");
   await requireTypes({});
-  await seed(
-    db,
-    (q) =>
-      q.orm
-        .update(q.t.agentAccount)
-        .set({ enabled: 0 })
-        .where(notInArray(q.t.agentAccount.agent, [...signedIn, "none"])),
-    (q) => q.orm.update(q.t.workItemTask).set({ mode }).where(eq(q.t.workItemTask.itemId, itemId)),
+  await seed(db, (q) =>
+    q.orm
+      .update(q.t.agentAccount)
+      .set({ enabled: 0 })
+      .where(notInArray(q.t.agentAccount.agent, [...signedIn, "none"])),
   );
   return db.run((q) =>
     missingAgentAccountSteps(q, itemId, {
@@ -284,29 +280,32 @@ async function missingFor(mode: TaskMode, signedIn: readonly string[]) {
   );
 }
 
-for (const mode of RESPONSE_MODES) {
-  test(`${mode} work starts with only its implementer signed in`, async () => {
-    expect(await missingFor(mode, ["claude"])).toBeNull();
-    expect(await missingFor(mode, ["claude", "codex"])).toBeNull();
+test("work needs its implementer and its reviewer signed in", async () => {
+  expect(await missingFor(["codex"])).toEqual({ reason: "no-agent-account", agent: "claude" });
+  expect(await missingFor(["claude"])).toEqual({
+    reason: "no-agent-account",
+    agent: "codex",
+    forReviews: true,
   });
+  expect(await missingFor(["claude", "codex"])).toBeNull();
+});
 
-  test(`${mode} work without a signed-in implementer names the implementer`, async () => {
-    expect(await missingFor(mode, ["codex"])).toEqual({
-      reason: "no-agent-account",
-      agent: "claude",
-    });
+test("a reviewer using the same agent with a different provider needs its own sign-in", async () => {
+  await onlyRequesterVm("api_key");
+  await requireTypes({});
+  const need = await db.run((q) =>
+    missingAgentAccountSteps(q, itemId, {
+      implementer: KEYS.opencode,
+      reviewer: { ...KEYS.opencode, provider: "south" },
+    }),
+  );
+  expect(need).toEqual({
+    reason: "no-agent-account",
+    agent: "opencode",
+    provider: "south",
+    forReviews: true,
   });
-
-  test(`${mode} work that becomes code needs its reviewer too`, async () => {
-    expect(await missingFor(mode, ["claude"])).toBeNull();
-    expect(await missingFor("code", ["claude"])).toEqual({
-      reason: "no-agent-account",
-      agent: "codex",
-      forReviews: true,
-    });
-    expect(await missingFor("code", ["claude", "codex"])).toBeNull();
-  });
-}
+});
 
 test("a rule for one agent leaves the others alone", async () => {
   await onlyRequesterVm("subscription");
@@ -381,16 +380,17 @@ async function workspacePays() {
   );
 }
 
-const payerOf = async (agent: (typeof AGENTS)[number]) => {
+const payerOf = async (agent: (typeof AGENTS)[number], key = true) => {
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
-  const request = { itemId, profile: { agent }, role: "reviewer", purpose: "work" } as const;
+  const profile = key ? KEYS[agent] : { agent };
+  const request = { itemId, profile, role: "reviewer", purpose: "work" } as const;
   return (await placement.candidates(request))[0]?.account?.accountId;
 };
 
 test("the workspace key pays for every agent, and personal work stays personal", async () => {
   await workspacePays();
-  const need = { reason: "no-agent-account" as const, agent: "claude", workspace: true };
-  expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
+  const need = { reason: "no-agent-account" as const, ...KEYS.claude, workspace: true };
+  expect(await placed("claude", true)).toEqual({ offered: false, need, missing: need });
 
   const keys = new Map<string, string>();
   for (const agent of AGENTS) {
@@ -403,6 +403,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
         ownerUserId: null,
         agent,
         auth: "api_key",
+        signInMethod: KEYS[agent].provider,
         label: "Workspace API key",
         createdAt: NOW,
         updatedAt: NOW,
@@ -424,7 +425,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
       .where(eq(q.t.agentAccount.ownerUserId, "requester")),
   );
   for (const agent of AGENTS) {
-    expect(await placed(agent)).toEqual(usable);
+    expect(await placed(agent, true)).toEqual(usable);
     expect(await payerOf(agent)).toBe(`key-${agent}`);
   }
 
@@ -437,7 +438,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
         .set({ enabled: 0 })
         .where(eq(q.t.agentAccount.id, "key-claude")),
   );
-  expect(await placed("claude")).toEqual({ offered: false, need, missing: need });
+  expect(await placed("claude", true)).toEqual({ offered: false, need, missing: need });
 
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ paidBy: "member" }).where(eq(q.t.workItem.id, itemId)),
@@ -451,7 +452,7 @@ test("the workspace key pays for every agent, and personal work stays personal",
     }),
   );
   expect(await placed("codex")).toEqual(usable);
-  expect(await payerOf("codex")).not.toBe("key-codex");
+  expect(await payerOf("codex", false)).not.toBe("key-codex");
 
   await seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ paidBy: null }).where(eq(q.t.workItem.id, itemId)),
@@ -465,4 +466,95 @@ test("the workspace key pays for every agent, and personal work stays personal",
   );
   const facts = await db.run((q) => viewerSetupFactsSteps(q, "acme", "requester", false));
   expect(facts.agent).toBe(true);
+});
+
+const setPayer = (payer: "member" | "workspace") =>
+  db.transaction((q) =>
+    setWorkspacePayerSteps(q, { workspaceId: "acme", userId: "requester", payer, now: NOW }),
+  );
+
+const follow = () => db.transaction((q) => followWorkspacePayerSteps(q, itemId, NOW));
+
+async function vmAccounts() {
+  const bound = (await listAgentBindings(db, "acme")).filter(
+    (row) => row.runnerId === "requester-runner" && row.removedAt === null,
+  );
+  return new Set(bound.map((row) => (row.accountId.startsWith("key-") ? "workspace" : "member")));
+}
+
+async function startedOnWorkspaceKey() {
+  await seed(
+    db,
+    (q) => q.orm.delete(q.t.runnerCommandAccount),
+    (q) => q.orm.update(q.t.agentAccount).set({ enabled: 1 }),
+    (q) => q.orm.update(q.t.workItem).set({ paidBy: "member" }).where(eq(q.t.workItem.id, itemId)),
+  );
+  await setPayer("workspace");
+  await follow();
+  expect(await vmAccounts()).toEqual(new Set(["workspace"]));
+}
+
+async function ranOn(owner: "member" | "workspace") {
+  const binding = (await listAgentBindings(db, "acme")).find(
+    (row) =>
+      row.runnerId === "requester-runner" &&
+      row.agent === "claude" &&
+      row.accountId.startsWith("key-") === (owner === "workspace"),
+  )!;
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerCommandAccount).values({
+      commandId: "turn",
+      workspaceId: "acme",
+      runnerId: "requester-runner",
+      agent: "claude",
+      accountId: binding.accountId,
+      bindingId: binding.id,
+      named: 1,
+      recordedAt: NOW,
+    }),
+  );
+}
+
+test("work that leaves the workspace's key gets the member's accounts on its VM, and only those", async () => {
+  await startedOnWorkspaceKey();
+  await ranOn("workspace");
+  expect(await follow()).toBe(false);
+
+  await setPayer("member");
+  expect(await follow()).toBe(true);
+  expect(await vmAccounts()).toEqual(new Set(["member"]));
+  expect(await follow()).toBe(false);
+  await reportFixtureBindings(db, "acme", "requester-runner", NOW);
+  expect(await payerOf("codex", false)).not.toBe("key-codex");
+  expect(await placed("codex")).toEqual(usable);
+});
+
+test("work that left the workspace's key follows the rule on sign-in types", async () => {
+  await startedOnWorkspaceKey();
+  await ranOn("workspace");
+  await setPayer("member");
+  await follow();
+  await requireTypes({ claude: "api_key" });
+  expect((await placed("claude")).missing).toEqual({
+    reason: "no-agent-account",
+    agent: "claude",
+    type: "api_key",
+  });
+  await requireTypes({});
+});
+
+test("switching back returns the work to the workspace unless a member's account already ran it", async () => {
+  await startedOnWorkspaceKey();
+  await setPayer("member");
+  await follow();
+  await setPayer("workspace");
+  expect(await follow()).toBe(true);
+  expect(await vmAccounts()).toEqual(new Set(["workspace"]));
+
+  await setPayer("member");
+  await follow();
+  await ranOn("member");
+  await setPayer("workspace");
+  expect(await follow()).toBe(false);
+  expect(await vmAccounts()).toEqual(new Set(["member"]));
 });

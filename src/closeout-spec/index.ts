@@ -1,5 +1,11 @@
 export { anyPathMatches } from "./policy/paths";
-export { SPEC_COMMIT, SPEC_VERSION, STALE_POLICY_EVIDENCE } from "./types";
+export {
+  DraftCiTimeout,
+  DraftConflict,
+  SPEC_COMMIT,
+  SPEC_VERSION,
+  STALE_POLICY_EVIDENCE,
+} from "./types";
 
 export type {
   CandidateIdentity,
@@ -31,6 +37,9 @@ export type {
   Gate,
   Independence,
   ItemState,
+  PointAnswer,
+  IssueMatch,
+  IssueMatchMode,
   PolicyCommand,
   PolicyDocument,
   PolicyEvidence,
@@ -90,7 +99,6 @@ export { scrubText } from "./run/scrub";
 export {
   addReview,
   approvalRules,
-  broadTestCheck,
   ciMappings,
   decision,
   candidatePolicyDigests,
@@ -99,6 +107,7 @@ export {
   mainRerun,
   mainTestChecks,
   mainPreviewChecks,
+  checksForChange,
   type RerunCommand,
   DEFAULT_NARROW_AFTER_LINES,
   FETCH_TIMEOUT_MS,
@@ -109,7 +118,10 @@ export {
   trustedMergeResultPolicyError,
   retryBaseline,
   reviewRecordsSince,
+  checksToRunNow,
+  commandsLeftOut,
   reviewRequirements,
+  policyChecks,
   policySummary,
   diskMirrorMain,
   reviewRoundFindings,
@@ -118,7 +130,9 @@ export {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
+  trustedRulecheckDigest,
   checkoutPolicyFiles,
+  createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,
   trustedMirrorMain,
   readMainPolicy,
@@ -134,11 +148,10 @@ export {
   trustedMainFile,
   validate,
   validateTree,
-  visualReviewRequirements,
   workspacePolicyFiles,
 } from "./facade";
 export { coversAnyPath, type SinceRun } from "./since";
-export type { CloseoutRoute } from "./evaluate/route";
+export { PROFILE_KEPT_ALL_CODE, type CloseoutRoute } from "./evaluate/profile";
 export {
   CARRIED_PREFIX,
   carriedMessage,
@@ -177,17 +190,19 @@ export {
   findingsJsonSchema,
   parseFindings,
   parseReviewEvents,
-  reaskArgv,
   REVIEW_COMMAND_RULE,
   REVIEW_INSTRUCTIONS_BYTES,
-  reviewArgv,
+  reviewAcceptance,
+  reaskPrompt,
+  uncheckedMatch,
   reviewBriefWithDecisions,
   reviewInstructions,
   runReviewCommand,
 } from "./review/index";
 export type {
   FakeReviewCommandRunner,
-  ReviewCommandAgent,
+  ReviewAgent,
+  ReviewProgram,
   ReviewCommandOptions,
   ReviewCommandOutcome,
   ReviewCommandReply,
@@ -234,3 +249,5 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
+export type { PolicyCheck } from "./checks-view";
+export { loadMemoryPolicy } from "./policy/resolve";

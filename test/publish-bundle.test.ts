@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -115,8 +115,7 @@ beforeEach(async () => {
   await store.bindLinearSessionTask(db, "session", item.delegationId, { actorId: "org" });
   await store.bindWorkItemRepository(db, itemId, repository);
   await setItem({ branchName: BRANCH });
-  const { privateKey } = generateKeyPairSync("ed25519");
-  work = createRunnerWork({ store: db, keyId: "k", privateKey, eventKey: Buffer.alloc(32, 7) });
+  work = createRunnerWork({ store: db, eventKey: Buffer.alloc(32, 7) });
   const commandId = workspaceId();
   await work.assign({
     ...{ id: commandId, runnerId: RUNNER, workspaceId: workspace, itemId, type: "run" },
@@ -413,16 +412,9 @@ async function handOverAs(kind: Kind, target: string, startedAt: string) {
   await db.run(function* (q) {
     const at = eq(q.t.runnerCommand.id, run.commandId);
     const rows = yield* q.all(q.orm.select().from(q.t.runnerCommand).where(at));
-    const envelope = rows[0]!.envelope as { payload: string };
-    const command = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
-    command.repository.id = target;
-    const payload = Buffer.from(JSON.stringify(command)).toString("base64url");
-    yield* q.exec(
-      q.orm
-        .update(q.t.runnerCommand)
-        .set({ envelope: { ...envelope, payload } })
-        .where(at),
-    );
+    const envelope = rows[0]!.envelope as { payload: { repository: { id: string } } };
+    envelope.payload.repository.id = target;
+    yield* q.exec(q.orm.update(q.t.runnerCommand).set({ envelope }).where(at));
   });
   host = createFakeRepositoryAccess({ [target]: remote });
   return id;

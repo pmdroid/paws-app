@@ -11,25 +11,14 @@ import {
   type Steps,
 } from "../db";
 import {
-  CENTRAL_CREDENTIAL_AGENTS,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
   type RunnerHelperResult,
   type RunnerResult,
 } from "../runner-protocol";
 import { RUNNER_ONLINE_MS } from "./eligible";
-import { isRoutedAccount, quotaSignal, type QuotaSignal } from "../core";
+import { quotaSignal, type QuotaSignal } from "../core";
 
-export type AgentFailureKind =
-  | "ok"
-  | "quota"
-  | "auth"
-  | "provider"
-  | "model"
-  | "runner_fault"
-  | "runner"
-  | "task";
-
-export const SKILLS_UNREADABLE = /\bEACCES\b[^\n]*\/\.paws-skills\//;
+export type AgentFailureKind = "ok" | "quota" | "auth" | "provider" | "model" | "runner" | "task";
 
 export type AgentFailure = { kind: AgentFailureKind; quota: QuotaSignal | null };
 
@@ -44,13 +33,13 @@ export function classifyAgentFailure(input: {
   now: number;
 }): AgentFailure {
   const { result } = input;
+  if (result?.failureReason === "preparation_failed") return { kind: "runner", quota: null };
   if (result?.authRequired) return { kind: "auth", quota: null };
   const message = result?.errorMessage ?? "";
   const quota = message ? quotaSignal(message, input.now) : null;
   if (quota?.state === "exhausted") return { kind: "quota", quota };
   if (PROVIDER_RESTRICTED.test(message.slice(0, 16_384))) return { kind: "provider", quota };
   if (MODEL_UNSUPPORTED.test(message.slice(0, 16_384))) return { kind: "model", quota };
-  if (SKILLS_UNREADABLE.test(message.slice(0, 16_384))) return { kind: "runner_fault", quota };
   if (input.failure && input.failure !== "error") return { kind: "runner", quota };
   if (
     !input.failure &&
@@ -76,8 +65,7 @@ export type BindingUnavailableReason =
   | "exhausted"
   | "provider-restricted"
   | "unsupported-model"
-  | "unsupported-route"
-  | "runner-fault";
+  | "runtime-unavailable";
 
 export type BindingReadiness =
   | { ready: true; low: boolean; revalidating: boolean }
@@ -90,7 +78,7 @@ const BLOCKS: Partial<Record<AccountHealth["state"], BindingUnavailableReason>> 
   auth_required: "auth-required",
   restricted: "provider-restricted",
   unsupported_model: "unsupported-model",
-  runner_fault: "runner-fault",
+  runner_fault: "runtime-unavailable",
 };
 
 function* healthBlockSteps(
@@ -134,21 +122,14 @@ export function* bindingReadinessSteps(
     return unavailable("removed");
   if (!workspaceAgent(q, binding.workspaceId, binding.agent) || binding.enabled !== 1)
     return unavailable("disabled");
-  if (isRoutedAccount(binding.agent, binding.signInMethod, binding.modelPin))
-    return unavailable("unsupported-route");
   if ((binding.lastSeenAt ?? 0) <= input.now - RUNNER_ONLINE_MS) return unavailable("offline");
-  if (binding.refreshLease)
-    return binding.refreshLease.expiresAt > input.now
-      ? unavailable("busy", binding.refreshLease.expiresAt)
-      : unavailable("auth-required");
-  if (CENTRAL_CREDENTIAL_AGENTS.includes(binding.agent) && !binding.credential)
-    return unavailable("auth-required");
+  if (!binding.credential) return unavailable("auth-required");
   if (
     binding.isolation === "issue_vm" &&
     (binding.accountProtocol ?? 0) < RUNNER_MEMORY_ACCOUNT_PROTOCOL
   )
     return unavailable("sign-ins-on-disk");
-  const rows = yield* bindingAccountHealthSteps(q, input.bindingId, input.model, input.now);
+  const rows = yield* bindingAccountHealthSteps(q, input.bindingId, input.model);
   const blocked = yield* accountHealthBlockSteps(
     q,
     input.bindingId,
@@ -202,9 +183,8 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   "auth-required": "agent account sign-in needs repair",
   exhausted: "agent account quota cooldown",
   "provider-restricted": "agent provider restricted",
-  "unsupported-route": "This runner cannot use an OpenRouter account for this agent.",
   "unsupported-model": "model unavailable to the agent account",
-  "runner-fault": "runner can't read the agent account's skills folder",
+  "runtime-unavailable": "the agent runtime is unavailable on this runner",
 };
 
 export function quotaOnlyRefusal(codes: readonly string[]): boolean {

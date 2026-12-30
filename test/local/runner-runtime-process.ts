@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { RUNNER_OFFLINE_BUDGET_MS } from "../../src/runner-protocol";
 import { encodePolicyChunk } from "../../src/closeout-spec";
 import assert from "node:assert/strict";
@@ -11,13 +12,12 @@ import {
   bindWorkItemRepository,
   consumeWorkspaceBootstrap,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
 import { createLocalRunnerTranscriptObjects } from "../../src/runner-transcripts";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { RunnerRequestError, openRunnerDaemon } from "../../src/runner-daemon";
 import {
   executionAccount,
@@ -49,7 +49,7 @@ const pgliteDir = join(server, "pglite");
 const inputPath = ".paws-linear-inputs/private [a]*!.bin";
 const inputBytes = Buffer.from([0, 255, 40, 20]);
 const fullPrompt = "Restored native context 日本語 " + "x".repeat(1_048_576) + " context-tail";
-type Fixture = { browserPort: number; runnerPort: number; commands: WorkCommand[]; base: string };
+type Fixture = { runnerPort: number; commands: WorkCommand[]; base: string };
 const configuration = () => JSON.parse(readFileSync(join(root, "fixture.json"), "utf8")) as Fixture;
 const tls = () => ({
   key: readFileSync(join(server, "server.key"), "utf8"),
@@ -57,10 +57,8 @@ const tls = () => ({
 });
 const daemonOptions = (config: Fixture) => ({
   root: join(root, "daemon"),
-  controlPlaneUrl: `https://127.0.0.1:${config.browserPort}`,
-  runnerApiUrl: `https://127.0.0.1:${config.runnerPort}`,
+  controlPlaneUrl: `https://127.0.0.1:${config.runnerPort}`,
   serverCa: readFileSync(join(root, "server.pem"), "utf8"),
-  allowedRepositories: ["fixture/repository"],
   accountBindings: () =>
     config.commands
       .slice(0, 1)
@@ -109,7 +107,6 @@ if (mode === "prepare") {
   git(["clone", "--bare", "origin", "host/origin.git"]);
   for (const allowed of ["allowFilter", "allowAnySHA1InWant"])
     git(["--git-dir", "host/origin.git", "config", `uploadpack.${allowed}`, "true"]);
-  await initializeRunnerCoordinator(join(server, "identity"));
   const certificate = Bun.spawnSync(
     [
       "/usr/bin/openssl",
@@ -139,7 +136,7 @@ if (mode === "prepare") {
   chmodSync(join(server, "server.key"), 0o600);
   writeFileSync(join(root, "server.pem"), tls().cert);
   await copyMigratedPglite(pgliteDir);
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
@@ -166,22 +163,16 @@ if (mode === "prepare") {
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port: 0 },
+    },
     repositoryAccess: {},
     transcripts,
     onError: () => {},
   });
-  const browser = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls: tls(),
-    fetch: (request) => coordinator.hostEnrollment(request),
-  });
   const config: Fixture = {
-    browserPort: browser.port!,
-    runnerPort: coordinator.port,
+    runnerPort: coordinator.enrollmentPort!,
     commands: [],
     base,
   };
@@ -253,21 +244,21 @@ if (mode === "prepare") {
     writeFileSync(join(root, "fixture.json"), JSON.stringify(config));
   } finally {
     daemon.close();
-    await browser.stop(true);
     await coordinator.stop();
     await close();
   }
 } else if (mode === "coordinator") {
   const config = configuration();
-  const { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  const { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const host = serveGitHost(join(root, "host"), server);
   const coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     db,
     root: join(server, "identity"),
-    tls: tls(),
-    hostname: "127.0.0.1",
-    port: config.runnerPort,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: tls(), hostname: "127.0.0.1", port: config.runnerPort },
+    },
     repositoryAccess: { source: repositorySourceFor(host.access) },
     runBundles: localRunBundles(join(server, "bundles")),
     transcripts,
@@ -358,7 +349,7 @@ if (mode === "prepare") {
     valid: `artifact-${string}.bytes`;
     rejected: `artifact-${string}.bytes`[];
   };
-  const options = { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 };
+  const options = { root: join(root, "results"), runnerUid: 1001 };
   assert.equal(
     readRunnerResultFile(options, cases.executionId, cases.valid).toString(),
     "assigned base\n",
@@ -368,7 +359,7 @@ if (mode === "prepare") {
   console.log(JSON.stringify({ artifactReaderRejections: cases.rejected.length }));
 } else if (mode === "worker") {
   const id = process.argv[4]!;
-  const spool = { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 };
+  const spool = { root: join(root, "spool"), runnerUid: 1001 };
   const job = readRunnerJob(spool, id);
   assert(job.command.type === "run" || job.command.type === "review");
   assert.throws(() => readFileSync(join(root, "daemon", "identity", "state.json")));
@@ -420,7 +411,6 @@ if (mode === "prepare") {
     outputDirectory: join(root, "results", id),
     workRoot: join(root, "agent", "work"),
     home: join(root, "agent"),
-    resultsGid: 1003,
     launch: {
       command: process.execPath,
       args: ["--no-env-file", "/proof/fake-agent.js", agentLog, script],
@@ -562,8 +552,8 @@ if (mode === "prepare") {
         return daemon.heartbeat();
       },
     },
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1001 },
     repositoryRoot: join(root, "repositories"),
     home: join(root, "daemon"),
     broker: {

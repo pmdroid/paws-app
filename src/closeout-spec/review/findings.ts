@@ -1,7 +1,8 @@
 import { journalCaught } from "../../journal";
 import Ajv2020 from "ajv/dist/2020";
 import type { AnySchema, ErrorObject, ValidateFunction } from "ajv/dist/2020";
-import type { Finding, Severity } from "../types";
+import type { AcceptanceSnapshot } from "../../core";
+import type { Finding, Severity, IssueMatch, PointAnswer } from "../types";
 import evidenceSchema from "../schema/evidence.schema.json" with { type: "json" };
 
 const SEVERITIES = new Set<Severity>(["P0", "P1", "P2", "P3"]);
@@ -21,7 +22,7 @@ const SEVERITY_SCALE = [
 ];
 
 export const FINDING_FORMAT = [
-  "Reply with a JSON array of findings and no other text.",
+  "Reply with a JSON object containing the findings array and, when asked, issueMatch. Send no other text.",
   "Each finding has these fields and no others:",
   "- severity: P0, P1, P2, or P3. P0 is the most severe.",
   ...SEVERITY_SCALE.map((line) => `  - ${line}`),
@@ -31,53 +32,120 @@ export const FINDING_FORMAT = [
   `At most ${MAX_FINDINGS} findings. An empty array means you found nothing.`,
 ].join("\n");
 
-export type ParsedFindings = { ok: true; findings: Finding[] } | { ok: false; reason: string };
+export type ParsedFindings =
+  | { ok: true; findings: Finding[]; issueMatch?: IssueMatch }
+  | { ok: false; reason: string };
 
 let compiled: ValidateFunction | undefined;
 
-export function parseFindings(text: string): ParsedFindings {
+const matchSchema = evidenceSchema.$defs.review.properties.issueMatch;
+let validateMatch: ValidateFunction<IssueMatch> | undefined;
+
+function checkedMatch(
+  value: unknown,
+  acceptance?: AcceptanceSnapshot,
+  decisions?: readonly string[],
+): IssueMatch | undefined {
+  validateMatch ??= new Ajv2020({ strict: false }).compile<IssueMatch>(matchSchema);
+  if (!validateMatch(value)) return;
+  if (acceptance && acceptance.hash !== value.hash) return;
+  const expected = acceptance?.scenarios.slice(0, 20) ?? value.points;
+  const byId = new Map(value.points.map((point) => [point.id, point]));
+  if (byId.size !== value.points.length || byId.size !== expected.length) return;
+  const points: PointAnswer[] = [];
+  for (const { id } of expected) {
+    const point = byId.get(id);
+    if (!point || !point.reason.trim()) return;
+    const proof = point.proof?.trim();
+    const unsupported =
+      (point.verdict === "met" && !proof) ||
+      (point.verdict === "settled" &&
+        (!proof || (decisions !== undefined && !decisions.includes(proof))));
+    points.push({
+      id,
+      verdict: unsupported ? "unclear" : point.verdict,
+      reason: point.reason.trim(),
+      ...(proof ? { proof } : {}),
+    });
+  }
+  return {
+    ...value,
+    points,
+    notChecked: acceptance ? acceptance.scenarios.length - points.length : value.notChecked,
+  };
+}
+
+export function uncheckedMatch(acceptance: AcceptanceSnapshot): IssueMatch {
+  return {
+    hash: acceptance.hash,
+    points: [],
+    notAskedFor: [],
+    notChecked: acceptance.scenarios.length,
+  };
+}
+
+export function parseFindings(
+  text: string,
+  acceptance?: AcceptanceSnapshot,
+  decisions?: readonly string[],
+): ParsedFindings {
+  const validate = (value: unknown) => validateParsed(value, acceptance, decisions);
   const trimmed = text.trim();
   if (!trimmed) return { ok: false, reason: "the reviewer returned no text" };
   const fenced = lastParsed(fenceBodies(text));
-  if (fenced.sawJson) return validateParsed(fenced.value);
+  if (fenced.sawJson) return validate(fenced.value);
   const whole = tryParse(trimmed);
-  if (whole.ok) return validateParsed(whole.value);
+  if (whole.ok) return validate(whole.value);
+  const start = text.indexOf("{");
+  if (start >= 0 && text.lastIndexOf("}") > start && !trimmed.startsWith("[")) {
+    const inner = tryParse(text.slice(start, text.lastIndexOf("}") + 1));
+    if (inner.ok && isRecord(inner.value) && "findings" in inner.value)
+      return validate(inner.value);
+    if (trimmed.startsWith("{")) return { ok: false, reason: "reply was not valid JSON" };
+  }
   const slices = bracketSlices(text);
   for (const slice of slices) {
     const inner = tryParse(slice);
-    if (inner.ok) return validateParsed(inner.value);
+    if (inner.ok) return validate(inner.value);
   }
   if (slices.length > 0) return { ok: false, reason: "reply was not valid JSON" };
   return { ok: false, reason: "reply did not contain a JSON array" };
 }
 
-export function reaskPrompt(reason: string): string {
+export function reaskPrompt(reason: string, match = false): string {
   return [
-    "The previous reply was not a valid findings array.",
+    "The previous review did not match the requested format.",
     reason,
-    "Reply again with only a JSON array of findings.",
+    match
+      ? "Include findings and the complete issueMatch for the original points."
+      : "Include only findings.",
     FINDING_FORMAT,
   ].join("\n\n");
 }
 
-export function codexFormatPrompt(): string {
+export function convertPrompt(match = false): string {
   return [
-    "Convert only the findings from your review above into the required JSON format.",
+    match
+      ? "Convert the findings and issueMatch from your review above into the required JSON format. Keep the original point ids and hash."
+      : "Convert only the findings from your review above into the required JSON format.",
     "Do not run commands, inspect files, re-review the change, or add findings that were not already reported above.",
     "If the review above found no defects, return an empty findings array.",
     FINDING_FORMAT,
   ].join("\n\n");
 }
 
-/* Why: JSON Schema for a review command's final message: `{ findings: [...] }`. Structured output
+/* Why: Structured output
  * from OpenAI and Anthropic requires an object at the top level, so the array is wrapped.
  */
-export function findingsJsonSchema(): AnySchema {
+export function findingsJsonSchema(match = false): AnySchema {
+  const issueMatch = structuredClone(matchSchema);
+  // Why: Structured output requires every property, including an empty proof for an unclear point.
+  issueMatch.properties.points.items.required.push("proof");
   return {
     type: "object",
     additionalProperties: false,
-    required: ["findings"],
-    properties: { findings: commandFindingsSchema() },
+    required: match ? ["findings", "issueMatch"] : ["findings"],
+    properties: { findings: commandFindingsSchema(), ...(match ? { issueMatch } : {}) },
   };
 }
 
@@ -112,9 +180,15 @@ function field(value: unknown): Record<string, unknown> {
   return value;
 }
 
-function validateParsed(parsed: unknown): ParsedFindings {
+function validateParsed(
+  parsed: unknown,
+  acceptance?: AcceptanceSnapshot,
+  decisions?: readonly string[],
+): ParsedFindings {
   const value =
-    isRecord(parsed) && Object.keys(parsed).length === 1 && "findings" in parsed
+    isRecord(parsed) &&
+    Object.keys(parsed).every((key) => key === "findings" || key === "issueMatch") &&
+    "findings" in parsed
       ? parsed.findings
       : parsed;
   const validate = findingsValidator();
@@ -122,7 +196,11 @@ function validateParsed(parsed: unknown): ParsedFindings {
   if (!Array.isArray(value) || !value.every(isFinding)) {
     return { ok: false, reason: "findings do not match the evidence schema" };
   }
-  return { ok: true, findings: value };
+  const issueMatch =
+    isRecord(parsed) && "issueMatch" in parsed
+      ? checkedMatch(parsed.issueMatch, acceptance, decisions)
+      : undefined;
+  return { ok: true, findings: value, ...(issueMatch ? { issueMatch } : {}) };
 }
 
 function schemaReason(errors: ErrorObject[] | null | undefined): string {

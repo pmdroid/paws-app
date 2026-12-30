@@ -7,7 +7,6 @@ import {
   insertQueuedItem,
   listJobs,
   listOpenQuestions,
-  listOutbox,
   emitJobReady,
   syncSteps,
   type Db,
@@ -16,7 +15,6 @@ import { questionEffects } from "../src/loop";
 import {
   answerSteps,
   askSteps,
-  elicitationBody,
   handoffNote,
   getQuestion,
   type AnswerEffects,
@@ -42,30 +40,7 @@ async function answer(db: Db, message: QuestionReply, effects: AnswerEffects = {
   return outcome;
 }
 
-test("elicitation keeps select options and a free-text reply", () => {
-  const body = elicitationBody("Include archived rows?", "The export is empty today.", ["yes"]);
-  expect(body).toContain("Include archived rows?");
-  expect(body).toContain("answer in your own words");
-  expect(body).not.toContain("- yes");
-});
-
 const NOW = 1_700_000_000_000;
-
-test.each([
-  [[], "Which outcome?\n\nContext."],
-  [
-    ["Code"],
-    "Which outcome?\n\nContext.\n\nReply with one of the options, or answer in your own words.",
-  ],
-])("only a question with options asks to reply with one of them", async (options, body) => {
-  const { db, asker } = await parked();
-  await ask(db, asker, "clarification", "Which outcome?", {
-    options,
-    context: "Context.",
-    now: NOW,
-  });
-  expect((await listOutbox(db))[0]?.payload).toMatchObject({ body });
-});
 
 async function parked() {
   const { db, close } = await tempStore();
@@ -122,9 +97,7 @@ test("an answered agent question restarts the same run with the handoff", async 
     options: ["yes", "no"],
     now: NOW,
   });
-  expect((await listOutbox(db)).map((row) => row.idempotencyKey)).toEqual([
-    `question:${asked.question.id}`,
-  ]);
+  expect((await listOpenQuestions(db)).map((row) => row.id)).toEqual([asked.question.id]);
 
   const outcome = await answer(
     db,
@@ -201,10 +174,7 @@ test("an agent question queued behind another is delivered once that one is answ
   });
   expect((await getWorkItem(db, asker.itemId))?.state).toBe("awaiting_input");
   expect(await resumes(db)).toEqual([]);
-  expect((await listOutbox(db)).map((row) => row.idempotencyKey)).toEqual([
-    `question:${waiting.question.id}`,
-    `question:${queued.question.id}`,
-  ]);
+  expect((await listOpenQuestions(db)).map((row) => row.id)).toEqual([queued.question.id]);
 });
 
 test("an amended question delivers and keeps the added context and options", async () => {
@@ -220,12 +190,6 @@ test("an amended question delivers and keeps the added context and options", asy
   });
   expect(asked.question).toMatchObject({
     context: "Saved decision: archive rows stay out",
-    options: ["yes", { label: "Use saved decision", value: "/paws decision 1" }],
-  });
-  expect((await listOutbox(db))[0]?.payload).toMatchObject({
-    body: elicitationBody("Include archived rows?", "Saved decision: archive rows stay out", [
-      "yes",
-    ]),
     options: ["yes", { label: "Use saved decision", value: "/paws decision 1" }],
   });
 });

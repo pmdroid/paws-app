@@ -1,4 +1,4 @@
-import { sessionFor } from "../src/plugins";
+import { agentRunner } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import {
   chmodSync,
@@ -10,28 +10,18 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { parseDocument } from "yaml";
 import { git } from "../src/acp";
 import type { FakeResult } from "../src/acp/testing/script";
-import { publishRunnerJob, type RunnerJob } from "../src/runner-execution";
-import {
-  publishRunnerAnswer,
-  readRunnerAnswer,
-  removeRunnerGitHubRead,
-  runnerGitHubReadId,
-} from "../src/runner-answers";
+import type { RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, writeFileSessionBundle } from "../src/runner-worker";
 import { GITHUB_READ_PROMPT } from "../src/acp";
-import { redactGitHubTokens, type GitHubReadFailure } from "../src/runner-protocol";
-import { openGitHubReadConfig } from "../src/runner-worker/github-read";
+import { redactGitHubTokens } from "../src/runner-protocol";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
-import { waitFor } from "./wait-for";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -40,6 +30,7 @@ afterEach(() => {
 
 const TOKEN = `ghs_${"a".repeat(36)}`;
 const FRESH = `ghs_${"b".repeat(36)}`;
+const SOCKET = "/run/paws-runner/agent/turn.gh/api.sock";
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 
 function temporary() {
@@ -48,25 +39,13 @@ function temporary() {
   return root;
 }
 
-function hostsUseToken(path: string, token: string): boolean {
-  const document = parseDocument(readFileSync(path, "utf8"));
-  const host = ["github.com"];
-  const user = document.getIn([...host, "user"]);
-  return (
-    document.errors.length === 0 &&
-    user === "paws" &&
-    document.getIn([...host, "git_protocol"]) === "https" &&
-    document.getIn([...host, "oauth_token"]) === token &&
-    document.getIn([...host, "users", user, "oauth_token"]) === token
-  );
-}
-
 async function turn(
   githubRead: boolean,
-  tokens: Record<number, string> = { 1: TOKEN },
-  extra: Record<string, unknown> = {},
-  launchEnv: Record<string, string> = {},
-  read: { prompt?: string; failures?: GitHubReadFailure[]; confirmMs?: number } = {},
+  input: {
+    socket?: string;
+    script?: Record<string, unknown>;
+    launchEnv?: Record<string, string>;
+  } = {},
 ) {
   const root = temporary();
   const source = join(root, "source");
@@ -100,7 +79,7 @@ async function turn(
     profile: { agent: "claude", model: "fixture-model" },
     account: RUNNER_ACCOUNT,
     repository: { id: "acme/monorepo", baseSha },
-    prompt: read.prompt ?? "Implement the request",
+    prompt: githubRead ? PROMPT : "Implement the request",
     type: "run",
     checkpoint: false,
     ...(githubRead ? { githubRead: true as const } : {}),
@@ -120,7 +99,7 @@ async function turn(
         },
         { type: "end" },
       ],
-      ...extra,
+      ...input.script,
     }),
   );
   const outputDirectory = join(root, "output");
@@ -129,32 +108,23 @@ async function turn(
   const home = join(root, "home");
   mkdirSync(home);
   signInRunnerAccount(home, "claude");
-  const asked: number[] = [];
   const result = await executeRunnerCommand({
     job: { executionId, command },
     repositoryBundle,
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [fakeAgent, join(root, "trace.json"), script],
-      env: launchEnv,
+      env: input.launchEnv ?? {},
     },
-    githubRead(sequence) {
-      asked.push(sequence);
-      const token = tokens[sequence];
-      return token ? { token, expiresAt: Date.now() + 3_600_000 } : null;
-    },
-    ...(read.failures ? { githubReadFailures: () => read.failures! } : {}),
-    ...(read.confirmMs !== undefined ? { githubReadConfirmMs: read.confirmMs } : {}),
+    codeHostSocket: () => input.socket,
   });
   const trace = JSON.parse(readFileSync(join(root, "trace.json"), "utf8")) as FakeResult;
   return {
     result,
     trace,
-    asked,
     journal: readFileSync(join(outputDirectory, "events.jsonl"), "utf8"),
     stored: readFileSync(join(outputDirectory, "result.json"), "utf8"),
     transcript: readFileSync(
@@ -171,8 +141,10 @@ async function turn(
   };
 }
 
-test("the agent finds the turn's token in gh's config, never in its environment, and the folder goes when the turn ends", async () => {
-  const { result, trace, journal, transcript, directory } = await turn(true);
+const PROMPT = `Implement the request\n\n${GITHUB_READ_PROMPT}`;
+
+test("gh's config names the turn's socket and holds no token, and the folder goes when the turn ends", async () => {
+  const { result, trace, directory } = await turn(true, { socket: SOCKET });
   expect(result.run.stopReason).toBe("end_turn");
   expect(trace.env?.ghConfig).toEqual({
     directory,
@@ -182,133 +154,54 @@ test("the agent finds the turn's token in gh's config, never in its environment,
       "github.com": {
         git_protocol: "https",
         user: "paws",
-        oauth_token: "string",
-        users: { paws: { oauth_token: "string" } },
+        oauth_token: "paws",
+        users: { paws: { oauth_token: "paws" } },
       },
+    },
+    config: {
+      version: "1",
+      git_protocol: "https",
+      prompt: "disabled",
+      http_unix_socket: SOCKET,
     },
   });
   expect(trace.env?.ghToken).toBe(false);
   expect(trace.env?.githubToken).toBe(false);
-  expect(journal).not.toContain(TOKEN);
-  expect(journal).toContain("gh auth token printed [redacted]");
-  expect(transcript).not.toContain(TOKEN);
-  expect(transcript).toContain("gh auth token printed [redacted]");
-  expect(existsSync(directory)).toBe(false);
-});
-
-test("a turn without a read token gets no GH_CONFIG_DIR, not even an inherited one, and nothing is written", async () => {
-  const inherited = join(temporary(), "operator-gh");
-  const { trace, asked, directory } = await turn(
-    false,
-    { 1: TOKEN },
-    {},
-    { GH_CONFIG_DIR: inherited },
-  );
-  expect(trace.env?.ghConfig).toBeUndefined();
-  expect(asked).toEqual([]);
+  expect(JSON.stringify(trace.prompts)).toContain("`gh` can read this task's repository");
   expect(existsSync(directory)).toBe(false);
 }, 30_000);
 
-test("a token minted after the agent started still reaches gh's config", async () => {
-  const directory = join(temporary(), ".gh-run");
-  const published: Record<number, string> = {};
-  const config = openGitHubReadConfig(
-    directory,
-    (sequence) => {
-      const token = published[sequence];
-      return token ? { token, expiresAt: Date.now() + 3_600_000 } : null;
-    },
-    10,
-  );
-  expect(config?.directory).toBe(directory);
-  expect(readdirSync(directory)).toEqual([]);
-  expect(config.tokens()).toEqual([]);
-  published[1] = TOKEN;
-  const hosts = join(directory, "hosts.yml");
-  await waitFor(() => existsSync(hosts));
-  expect(hostsUseToken(hosts, TOKEN)).toBe(true);
-  config.close();
-  expect(existsSync(directory)).toBe(false);
-});
-
-test("the newest token replaces both gh credentials atomically after a missed refresh", async () => {
-  const directory = join(temporary(), ".gh-run");
-  const published: Record<number, string> = { 1: TOKEN };
-  const config = openGitHubReadConfig(
-    directory,
-    (sequence) => {
-      const token = published[sequence];
-      return token ? { token, expiresAt: Date.now() + 3_600_000 } : null;
-    },
-    10,
-  )!;
-  const hosts = join(directory, "hosts.yml");
-  expect(hostsUseToken(hosts, TOKEN)).toBe(true);
-  const before = statSync(hosts).ino;
-  delete published[1];
-  published[3] = FRESH;
-  await waitFor(() => statSync(hosts).ino !== before, { what: "hosts.yml replacement" });
-  expect(hostsUseToken(hosts, FRESH)).toBe(true);
-  expect(statSync(hosts).mode & 0o777).toBe(0o600);
-  expect(readdirSync(directory)).toEqual(["hosts.yml"]);
-  expect(config.tokens().length === 2 && config.tokens().includes(FRESH)).toBe(true);
-  config.close();
-  expect(existsSync(directory)).toBe(false);
-});
-
-test("a restarted worker starts from the newest token the runner kept", async () => {
-  const directory = join(temporary(), ".gh-run");
-  const config = openGitHubReadConfig(directory, (sequence) =>
-    sequence === 3 ? { token: FRESH, expiresAt: Date.now() + 3_600_000 } : null,
-  );
-  expect(hostsUseToken(join(directory, "hosts.yml"), FRESH)).toBe(true);
-  config.close();
-});
-
-test("the spool keeps only the newest token, and none once the turn is gone", () => {
-  const root = temporary();
-  const spool = {
-    root: join(root, "spool"),
-    runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
-  };
-  mkdirSync(spool.root);
-  chmodSync(spool.root, 0o750);
-  const executionId = "01J00000000000000000000009";
-  publishRunnerJob(spool, {
-    executionId,
-    command: {
-      id: "check",
-      runnerId: "runner",
-      workspaceId: "workspace",
-      issuedAt: 1,
-      expiresAt: Date.now() + 60_000,
-      type: "login_check",
-      agent: "codex",
-    },
-  });
-  const held = () =>
-    [1, 2, 3].filter((sequence) =>
-      readRunnerAnswer(spool, executionId, runnerGitHubReadId(sequence)),
-    );
-  for (const sequence of [1, 2, 3]) {
-    publishRunnerAnswer(spool, executionId, {
-      requestId: runnerGitHubReadId(sequence),
-      answer: JSON.stringify({ token: TOKEN, expiresAt: Date.now() + 3_600_000 }),
-    });
-    removeRunnerGitHubRead(spool, executionId, sequence);
+test("a GitHub token that the agent prints is kept out of the journal and the transcript", async () => {
+  const { journal, transcript } = await turn(true, { socket: SOCKET });
+  for (const stored of [journal, transcript]) {
+    expect(stored).not.toContain(TOKEN);
+    expect(stored).toContain("gh auth token printed [redacted]");
   }
-  expect(held()).toEqual([3]);
-  removeRunnerGitHubRead(spool, executionId);
-  expect(held()).toEqual([]);
-});
+}, 30_000);
+
+test("a turn whose code host can't be read gets no GH_CONFIG_DIR, not even an inherited one", async () => {
+  const GH_CONFIG_DIR = join(temporary(), "operator-gh");
+  const { trace, directory } = await turn(false, {
+    socket: SOCKET,
+    launchEnv: { GH_CONFIG_DIR },
+  });
+  expect(trace.env?.ghConfig).toBeUndefined();
+  expect(existsSync(directory)).toBe(false);
+}, 30_000);
+
+test("a turn whose runner could not open the socket still runs, and its prompt leaves out the gh line", async () => {
+  const { result, trace } = await turn(true);
+  expect(result.run.stopReason).toBe("end_turn");
+  expect(trace.env?.ghConfig).toBeUndefined();
+  expect(JSON.stringify(trace.prompts)).toContain("Implement the request");
+  expect(JSON.stringify(trace.prompts)).not.toContain("`gh`");
+}, 30_000);
 
 test("an agent error that carries the token is stored redacted in the worker's result", async () => {
-  const { result, stored } = await turn(
-    true,
-    { 1: TOKEN },
-    { modelError: `model refused ${TOKEN}` },
-  );
+  const { result, stored } = await turn(true, {
+    socket: SOCKET,
+    script: { modelError: `model refused ${TOKEN}` },
+  });
   expect(result.run.errorMessage).toBeDefined();
   expect(stored).not.toContain(TOKEN);
   expect(result.run.errorMessage).toStartWith(
@@ -328,13 +221,13 @@ test("a session snapshot leaves the token out, even where it straddles a read ch
   const output = join(root, "session.ndjson.gz");
   const fd = openSync(output, "w", 0o600);
   try {
-    await writeFileSessionBundle(sessionFor("codex")!, {
+    await writeFileSessionBundle(agentRunner("codex").session, {
       cwd: root,
       home,
       sessionId: thread,
       output: fd,
       maxBytes: 64 * 1024 * 1024,
-      redact: (text) => redactGitHubTokens(text, [TOKEN]),
+      redact: (text) => redactGitHubTokens(text),
     });
   } finally {
     closeSync(fd);
@@ -346,61 +239,4 @@ test("a session snapshot leaves the token out, even where it straddles a read ch
   expect(restored).not.toContain(TOKEN);
   expect(restored).not.toContain(FRESH);
   expect(restored).toBe(`${head}[redacted] and [redacted]\n${"é".repeat(5)} tail`);
-});
-
-const PROMPT = `Implement the request\n\n${GITHUB_READ_PROMPT}`;
-const failures = (journal: string) =>
-  journal
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line) as { type: string; reason?: string })
-    .filter((event) => event.type === "github_read_failed");
-
-test("a rejected read token is reported once per reason, and the prompt leaves out the gh line", async () => {
-  const { trace, journal, directory } = await turn(
-    true,
-    {},
-    {},
-    {},
-    {
-      prompt: PROMPT,
-      failures: ["format"],
-      confirmMs: 600,
-    },
-  );
-  expect(failures(journal)).toEqual([expect.objectContaining({ reason: "format" })]);
-  expect(JSON.stringify(trace.prompts)).toContain("Implement the request");
-  expect(JSON.stringify(trace.prompts)).not.toContain("`gh` is signed in");
-  expect(journal).not.toContain(TOKEN);
-  expect(existsSync(directory)).toBe(false);
-}, 30_000);
-
-test("a turn whose read token landed keeps the gh line and reports nothing", async () => {
-  const { trace, journal } = await turn(
-    true,
-    { 1: TOKEN },
-    {},
-    {},
-    { prompt: PROMPT, confirmMs: 600 },
-  );
-  expect(JSON.stringify(trace.prompts)).toContain("`gh` is signed in");
-  expect(failures(journal)).toEqual([]);
-}, 30_000);
-
-test("a token the worker cannot read or write is reported once per reason, never with the token", async () => {
-  const directory = join(temporary(), ".gh-run");
-  const reported: string[] = [];
-  const config = openGitHubReadConfig(
-    directory,
-    () => {
-      throw new Error("Unreadable credential");
-    },
-    5,
-    64,
-    { read: () => ["fetch"], report: (reason) => reported.push(reason) },
-  );
-  expect(await config.delivered(100)).toBe(false);
-  expect(reported).toEqual(["format", "fetch"]);
-  expect(JSON.stringify(reported)).not.toContain(TOKEN);
-  config.close();
 });

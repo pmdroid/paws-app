@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeStep } from "../../../src/acp/testing/script";
+import { runnerSleepLeftovers } from "../../../src/runner-cli";
 import { issueVmReconciler } from "../../../src/runner-cli/daemon";
 import {
   createFakeIssueVmDiskHelper,
@@ -27,11 +28,17 @@ import {
   runnerCheckpointRequestId,
 } from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
-import { MINIMUM_RUNNER_VERSION, type RunnerCommand } from "../../../src/runner-protocol";
-import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
+import { writeAgentStatus, writeInstalledAgent } from "../../agent-package";
+import { readAgentList, type RunnerCommand } from "../../../src/runner-protocol";
+import {
+  openRunnerAgents,
+  openRunnerRuntime,
+  type RunnerAgents,
+} from "../../../src/runner-runtime";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
+import { CURRENT_RUNNER_RELEASE } from "../../pglite-fixtures";
 
-export type PawsAddresses = { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+export type PawsAddresses = { controlPlaneUrl: string; serverCa?: string };
 export type AgentSteps = (command: RunnerCommand) => FakeStep[];
 export type AgentPrograms = (
   command: RunnerCommand,
@@ -70,7 +77,7 @@ const size = {
   memoryTotalBytes: 64 * 1024 ** 3,
   memoryAvailableBytes: 60 * 1024 ** 3,
 };
-const release = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
+const release = { runnerVersion: CURRENT_RUNNER_RELEASE };
 
 /* Why: One issue VM without the VM. It is the real runner an issue VM starts, joined with the token
  * its host was given; only the coding agent inside it is fake.
@@ -81,6 +88,8 @@ export async function startVm(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  models?: readonly string[];
+  openCode?: boolean;
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
   ran: (command: RunnerCommand) => void;
@@ -91,33 +100,31 @@ export async function startVm(input: {
 }) {
   const { id, root, failed } = input;
   const uid = process.getuid!();
-  const gid = process.getgid!();
   // Invariant: An issue VM keeps sign-ins in memory only, and the runner checks that.
   const memory = mkdtempSync("/dev/shm/paws-standalone-");
   const home = privateFolder(join(memory, "agent"));
-  const owners = { runnerUid: uid, agentGid: gid, agentUid: uid };
+  const agentRoot = privateFolder(join(memory, "runtime"));
   const sample = createRunnerHostSampler({ workRoot: root });
   const daemon = openRunnerDaemon({
     root: privateFolder(join(root, "runner")),
     ...input.paws,
     sampleHost: () => ({ ...sample(), ...release }),
-    agentCredentials: runnerAgentCredentials(home, owners, true),
-    credentialStore: privateFolder(join(memory, "sign-ins")),
+    // Why: On an issue VM OpenCode's sign-in needs an agent user of its own, and a proof has one user.
+    agentCredentials: runnerAgentCredentials(home, !input.openCode),
     memorySignIns: () => true,
+    signInsLeft: () => runnerSleepLeftovers(home, true, agentRoot),
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
   assert(paired.phase === "paired");
   input.enrolled?.(paired.runnerId);
 
   const spool = {
-    root: privateFolder(join(root, "spool"), 0o750),
+    root: privateFolder(join(root, "spool"), 0o700),
     runnerUid: uid,
-    agentGid: gid,
   };
   const results = {
-    root: privateFolder(join(root, "results"), 0o770),
-    agentUid: uid,
-    resultsGid: gid,
+    root: privateFolder(join(root, "results"), 0o700),
+    runnerUid: uid,
   };
   const scripts = privateFolder(join(root, "scripts"));
   const workRoot = privateFolder(join(root, "work"));
@@ -127,16 +134,22 @@ export async function startVm(input: {
       const job = readRunnerJob(spool, executionId);
       const { command } = job;
       input.ran(command);
-      // Why: On a VM the root supervisor makes this folder before the agent's user starts.
-      if (command.type === "task") privateFolder(join(workRoot, executionId), 0o770);
       const programs = input.programs?.(command, home);
+      const route = "account" in command ? command.account?.route : undefined;
       const model = "profile" in command ? (command.profile.model ?? "test-model") : "test-model";
       const script = join(scripts, `${executionId}.json`);
       writeFileSync(
         script,
         JSON.stringify({
           model,
-          models: [model],
+          models: [
+            ...new Set([
+              model,
+              // Why: OpenCode offers a provider's model under the name that Paws gave that provider.
+              ...(route ? [`paws/${route.model}`] : []),
+              ...(input.models ?? []),
+            ]),
+          ],
           promptCapabilities: { embeddedContext: true },
           steps: [...input.steps(command), { type: "end", stopReason: "end_turn" }],
         }),
@@ -160,8 +173,6 @@ export async function startVm(input: {
         outputDirectory: createRunnerResultDirectory(results, executionId),
         workRoot,
         home,
-        resultsGid: gid,
-        owners,
         checkpointIntervalMs: CHECKPOINT_EVERY_MS,
         signal: abort.signal,
         checkpointPublished(sequence) {
@@ -202,6 +213,7 @@ export async function startVm(input: {
     root: privateFolder(join(root, "runtime")),
     agents: input.agents?.(privateFolder(join(root, "agents"))),
     repositoryRoot: privateFolder(join(root, "repositories")),
+    agentRoot,
     home,
   });
   const health = await openRunnerHealthRuntime({
@@ -221,6 +233,26 @@ export async function startVm(input: {
   };
 }
 
+function simulatedInstaller(root: string): RunnerAgents {
+  const base = join(root, "opt");
+  const status = join(root, "status.json");
+  const agents = openRunnerAgents({ base, status, requests: join(root, "requests.json") });
+  let installed: string | undefined;
+  return {
+    ...agents,
+    apply(list) {
+      agents.apply(list);
+      if (!list || list === installed) return;
+      const receipts = readAgentList(list).map((target) => [
+        target.agent,
+        writeInstalledAgent(base, target, "exit 1", target.review ? "exit 1" : undefined),
+      ]);
+      writeAgentStatus(status, Object.fromEntries(receipts));
+      installed = list;
+    },
+  };
+}
+
 /* Why: The VM host's own runner and its own reconcile loop, with fake VM units. Paws creates, names
  * and stops the VMs, and each one joins with the token Paws made for it.
  */
@@ -229,6 +261,8 @@ export async function startVmHost(input: {
   token: string;
   paws: PawsAddresses;
   steps: AgentSteps;
+  models?: readonly string[];
+  openCode?: boolean;
   programs?: AgentPrograms;
   agents?: (root: string) => RunnerAgents;
   machines?: (addresses: PawsAddresses) => {
@@ -247,7 +281,6 @@ export async function startVmHost(input: {
   const daemon = openRunnerDaemon({
     root: privateFolder(join(input.root, "host")),
     ...input.paws,
-    allowedRepositories: [],
     sampleHost: () => ({ ...sample(), ...release, ...size }),
   });
   assert((await daemon.enroll("Home server", input.token)).phase === "paired");
@@ -264,8 +297,10 @@ export async function startVmHost(input: {
         token: readFileSync(join(tokens, id), "utf8").split("\n")[0]!,
         paws: input.paws,
         steps: input.steps,
+        models: input.models,
+        openCode: input.openCode,
         programs: input.programs,
-        agents: input.agents,
+        agents: input.agents ?? simulatedInstaller,
         ran: (command) => void ran.push({ vm: id, command }),
         failed,
       });
@@ -301,8 +336,12 @@ export async function startVmHost(input: {
     ran,
     failures,
     idle: () => vms.size === 0,
-    async whileIdle(restart: () => Promise<void>) {
+    async whileIdle(restart: () => Promise<void>, lostVm?: string) {
       await stopTicks();
+      if (lostVm) {
+        const unit = [...fake.active].find((name) => idOf(name) === lostVm);
+        if (unit) await units.stop(unit);
+      }
       assert.equal(vms.size, 0);
       await restart();
       stopTicks = every(tick, failed);

@@ -3,7 +3,7 @@ import { Window } from "happy-dom";
 import { NAVIGATION } from "./navigation";
 import { render } from "./render";
 import { matchRoute } from "./route";
-import { WORKSPACE_PAGES, setSettingsAdmin, settingsRedirect } from "./settings-pages";
+import { WORKSPACE_PAGES, setSettingsAdmin } from "./settings-pages";
 import {
   NOTEBOOK_CHANGED,
   NOTEBOOK_EMPTY,
@@ -162,13 +162,6 @@ test("Notebooks is in the main navigation after Issues for every member", () => 
   expect(rendered.title).toBe("Paws status · Notebooks");
   expect(rendered.content).toContain('id="notebooks-page"');
   expect(rendered.content).not.toContain("notebooks-lede");
-});
-
-test("the old settings page redirects to Notebooks", () => {
-  expect(settingsRedirect("/workspace/notebook")).toBe("/notebooks");
-  expect(settingsRedirect("/settings/notebook")).toBe("/notebooks");
-  setSettingsAdmin(true);
-  expect(settingsRedirect("/workspace/notebook")).toBe("/notebooks");
 });
 
 test("the page opens on your notebook, with counts on the tabs that hold notebooks", async () => {
@@ -398,4 +391,180 @@ test("refusals read as something to do", () => {
   );
   expect(notebookError("operation 1: old_text matches no entry")).toBe(NOTEBOOK_CHANGED);
   expect(notebookError("the entry has changed since")).toBe("The entry has changed since.");
+});
+
+test("a note's words and paths are shown, changed by note id and kept apart from the text", async () => {
+  const scoped = {
+    ...NOTEBOOK,
+    entries: [
+      { ...NOTEBOOK.entries[0], triggers: ["merge queue"], scopeGlobs: ["src/merge/**"] },
+      NOTEBOOK.entries[1],
+    ],
+    changes: [
+      change("c3", "patch", {
+        ...{ before: CHECK, after: CHECK, beforeMeta: { triggers: [], scopeGlobs: [] } },
+        afterMeta: { triggers: ["merge queue"], scopeGlobs: [] },
+      }),
+    ],
+  };
+  reply = (url) => (url.includes("acme%2Fapp") ? Response.json(scoped) : answer(url));
+  await mounted();
+  expect(page().querySelector(".wp-audience")).toBeNull();
+  await click(button("Repositories"));
+  const rows = () => [...page().querySelectorAll(".wp-audience li")].map((row) => row.textContent);
+  expect(rows()[0]).toContain("Issues that mention merge queue or paths src/merge/**");
+  expect(rows()[1]).toContain("Every issue");
+  expect(page().querySelector(".wp-rail")!.textContent).toContain("Before: Every issue");
+  await click(page().querySelector<HTMLElement>('[data-notebook-edit="e2"]')!);
+  const field = page().querySelector<HTMLInputElement>('[data-notebook-field="triggers"]')!;
+  field.value = "dashboard,  static files ,";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await click(button("Save note"));
+  expect(posts()).toEqual([
+    {
+      url: `${ENGINE}/api/notebooks/repository/acme%2Fapp/edits`,
+      method: "POST",
+      body: {
+        operations: [
+          {
+            ...{ action: "set", id: "e2", tier: "core" },
+            ...{ triggers: ["dashboard", "static files"], scope_globs: [] },
+          },
+        ],
+      },
+    },
+  ]);
+  expect(page().querySelector("[data-notebook-field]")).toBeNull();
+});
+
+test("a refused note setting keeps the fields and shows why", async () => {
+  reply = (url, body) =>
+    body
+      ? Response.json(
+          { error: 'operation 1: path "**" would match every file', notebook: NOTEBOOK },
+          { status: 409 },
+        )
+      : answer(url);
+  await mounted();
+  await click(button("Repositories"));
+  await click(page().querySelector<HTMLElement>('[data-notebook-edit="e1"]')!);
+  const field = page().querySelector<HTMLInputElement>('[data-notebook-field="scopeGlobs"]')!;
+  field.value = "**";
+  field.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await click(button("Save note"));
+  expect(page().querySelector(".wp-audience [role=alert]")!.textContent).toBe(
+    'Path "**" would match every file.',
+  );
+  expect(page().querySelector<HTMLInputElement>('[data-notebook-field="scopeGlobs"]')!.value).toBe(
+    "**",
+  );
+});
+
+test("a search-only note stays out of the text, and can go back to briefs or be removed", async () => {
+  const tiered = {
+    ...{ ...NOTEBOOK, episodicSize: 21, episodicLimit: 480_000 },
+    entries: [...NOTEBOOK.entries, { id: "e3", body: "CI was slow in October", tier: "episodic" }],
+  };
+  reply = (url) => (url.includes("acme%2Fapp") ? Response.json(tiered) : answer(url));
+  await mounted();
+  await click(button("Repositories"));
+  expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
+  const section = () => page().querySelector(".wp-audience")!.textContent;
+  expect(section()).toContain("Only in search: 21 of 480,000 characters");
+  const openNote = () => click(page().querySelector<HTMLElement>('[data-notebook-edit="e3"]')!);
+  await openNote();
+  const tier = page().querySelector<HTMLSelectElement>('[data-notebook-field="tier"]')!;
+  expect(tier.value).toBe("episodic");
+  tier.value = "core";
+  tier.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  await click(button("Save note"));
+  await openNote();
+  await click(button("Remove note"));
+  expect(posts().map((request) => request.body)).toEqual([
+    { operations: [{ action: "set", id: "e3", tier: "core", triggers: [], scope_globs: [] }] },
+    { operations: [{ action: "remove", id: "e3" }] },
+  ]);
+  write("repository:acme/app", CHECK);
+  await save();
+  expect(posts().at(-1)?.body).toEqual({ operations: [{ action: "remove", old_text: STATIC }] });
+});
+
+test("an expired note is out of the text, and can get a later day", async () => {
+  const expiring = {
+    ...NOTEBOOK,
+    entries: [
+      ...NOTEBOOK.entries,
+      {
+        ...{ id: "e4", body: "The beta flag is on", tier: "core", expired: true },
+        ...{ expiresAt: Date.parse("2026-01-31T23:59:59.999Z"), expiresNote: "beta ends" },
+      },
+    ],
+  };
+  reply = (url) => (url.includes("acme%2Fapp") ? Response.json(expiring) : answer(url));
+  await mounted();
+  await click(button("Repositories"));
+  expect(notes("repository:acme/app").value).toBe(`${CHECK}\n\n${STATIC}`);
+  const section = page().querySelector(".wp-audience")!;
+  expect(section.textContent).toContain("1 note has expired. Agents no longer see it.");
+  expect(section.textContent).toContain("Expired Jan 31, 2026. Valid until: beta ends");
+  const openNote = () => click(page().querySelector<HTMLElement>('[data-notebook-edit="e4"]')!);
+  await openNote();
+  await click(button("Save note"));
+  await openNote();
+  const day = page().querySelector<HTMLInputElement>('[data-notebook-field="expiresAt"]')!;
+  expect(day.value).toBe("2026-01-31");
+  day.value = "2027-01-31";
+  day.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
+  await click(button("Save note"));
+  const same = { action: "set", id: "e4", tier: "core", triggers: [], scope_globs: [] };
+  expect(posts().map((request) => request.body)).toEqual([
+    { operations: [same] },
+    { operations: [{ ...same, expires_at: "2027-01-31" }] },
+  ]);
+});
+
+test("forgetting an issue's notes selects its own ones and leaves shared ones to the person", async () => {
+  const origins = [
+    { by: { actorId: "ann" }, label: "Ann" },
+    { by: { itemId: "item-7" }, label: "ENG-7" },
+  ];
+  const mine = { id: "e1", lineage: "single", body: CHECK, others: [], earlier: null };
+  const shared = {
+    ...{ id: "e2", lineage: "mixed", body: STATIC, earlier: "Old text" },
+    others: [{ item: "ENG-1", actor: "Bob" }],
+  };
+  const gone = { ...mine, id: "e9", lineage: "removed", body: "Gone" };
+  reply = (url) =>
+    url.includes("/forget?")
+      ? Response.json({ revision: 4, entries: [mine, shared, gone] })
+      : url.includes("acme%2Fapp")
+        ? Response.json({ ...NOTEBOOK, origins })
+        : answer(url);
+  await mounted();
+  await click(button("Repositories"));
+  const pick = (selector: string, value: string) => {
+    const field = page().querySelector<HTMLSelectElement>(selector)!;
+    field.value = value;
+    field.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
+  };
+  pick("[data-notebook-origin]", "1");
+  await click(button("Show notes"));
+  const list = page().querySelector('[aria-label="Notes to forget"]')!;
+  expect(list.textContent).toContain("Also written by Bob for ENG-1");
+  expect(list.textContent).toContain("Already removed");
+  const choices = [...page().querySelectorAll<HTMLSelectElement>("[data-notebook-choice]")];
+  expect(choices.map((field) => field.value)).toEqual(["remove", "keep"]);
+  pick('[data-notebook-choice="e2"]', "revert");
+  await click(button("Change 2 notes"));
+  expect(posts().at(-1)).toMatchObject({
+    body: {
+      by: { itemId: "item-7" },
+      revision: 4,
+      entries: [
+        { id: "e1", action: "remove" },
+        { id: "e2", action: "revert" },
+      ],
+    },
+  });
+  expect(page().querySelector('[aria-label="Notes to forget"]')).toBeNull();
 });

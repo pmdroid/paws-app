@@ -1,13 +1,18 @@
 export const AGENTS_API_PATH = "/api/agents";
 
-type AgentFeature = "accountRules" | "sharedKeys" | "extraUsage" | "skills" | "hooks";
+type AgentFeature = "accountRules" | "extraUsage" | "hooks" | "review";
 
-type AgentSignInView = {
+/* Why: The plugin writes this text, and the page only draws it. */
+export type OptionText = {
+  label: string;
+  description: string;
+  link: { label: string; url: string };
+};
+
+export type AgentSignInView = OptionText & {
   id: string;
-  kind: "device" | "browser" | "token" | "api-key";
-  billing: "subscription" | "api_key";
-  vendor?: string;
-  help?: string;
+  kind: "device" | "browser" | "token";
+  notice?: { text: string; url: string };
 };
 
 export type InstalledAgent = {

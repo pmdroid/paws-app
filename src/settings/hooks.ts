@@ -1,27 +1,26 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import {
-  HOOK_AGENTS,
   HOOK_EVENT_LABELS,
   HOOK_EVENTS,
   HOOK_TIMEOUT_DEFAULT_SECONDS,
   WORKSPACE_HOOK_LIMIT,
   workspaceHookProblem,
-  type HookAgent,
-  type HookEvent,
   type WorkspaceHook,
 } from "../core";
-import { deleteHookSteps, listHooksSteps, listSkillsSteps, saveHookSteps, type Db } from "../db";
 import {
-  addUploadedSkill,
-  SKILL_BUNDLE_LIMIT,
-  SkillError,
-  skillFile,
-  type SkillResolver,
-} from "../skills";
-import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
-import { readSkillUpload } from "./upload";
+  agentFacts,
+  agentLabels,
+  agentsWith,
+  deleteHookSteps,
+  listHooksSteps,
+  saveHookSteps,
+  type Db,
+} from "../db";
+import { localRequest, sameToken } from "./handler";
 
 export const HOOK_SETTINGS_PATH = "/api/settings/hooks";
 
@@ -31,105 +30,73 @@ export type HookSettingsOptions = {
   trustedOrigin?: string;
   role?: string;
   audit: (action: string, subject: string) => Promise<void>;
-  root?: string;
-  resolver?: SkillResolver;
-  limit?: number;
   now?: () => number;
 };
-
-const AGENT_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", grok: "Grok" };
-
-type UploadedHook = { skill: string; path: string; command: string };
 
 export async function handleHookSettingsRequest(
   request: Request,
   options: HookSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== HOOK_SETTINGS_PATH) return null;
+  const op = request.method === "POST" ? routes.changeHooks : routes.hooks;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Hook settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Hook settings are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change hooks." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change hooks." });
   const { store } = options;
-  const skills = async () =>
-    (await store.run(listSkillsSteps))
-      .filter((skill) => skill.removedAt === null)
-      .map((skill) => ({ name: skill.name, agents: skill.agents }));
-  const listing = async (notice?: string, uploaded?: UploadedHook) =>
-    json({
+  const listing = async (notice?: string) => {
+    const body = {
       hooks: await store.run(listHooksSteps),
       events: HOOK_EVENTS.map((id) => ({ id, label: HOOK_EVENT_LABELS[id] })),
-      skills: await skills(),
       limit: WORKSPACE_HOOK_LIMIT,
-      limitBytes: options.limit ?? SKILL_BUNDLE_LIMIT,
       ...(notice ? { notice } : {}),
-      ...(uploaded ? { uploaded } : {}),
-    });
+    };
+    return send(op, 200, body);
+  };
   if (request.method === "GET") return listing();
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "POST") return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
-  const type = request.headers.get("content-type")?.split(";")[0]?.trim();
-  if (type === "multipart/form-data") {
-    try {
-      const uploaded = await uploadHook(request, options);
-      await options.audit(
-        "settings.skill.add",
-        `Uploaded hook ${uploaded.path} as skill ${uploaded.skill}`,
-      );
-      return await listing(
-        `Uploaded ${uploaded.skill}. Review the prefilled script path and command, then add the hook.`,
-        uploaded,
-      );
-    } catch (error) {
-      journalCaught(error, "hooks.handleHookSettingsRequest.upload", null);
-      if (error instanceof SkillError) return json({ error: error.message }, error.status);
-      return json({ error: "The hook could not be uploaded" }, 503);
-    }
-  }
-  let body: unknown;
+    return send(op, 403, { error: "CSRF token missing" });
+  let body;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.changeHooks, request, 128 * 1024);
   } catch (caughtError1) {
+    if (caughtError1 instanceof ContractBodyError && caughtError1.issues.length) {
+      const field = caughtError1.issues[0]?.path[0];
+      if (field === "event") return send(op, 400, { error: "Choose when the hook runs." });
+      return send(op, 400, {
+        error: field === "action" ? "Unknown hook action" : "Expected a JSON object",
+      });
+    }
+
     journalCaught(caughtError1, "hooks.handleHookSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
   }
-  if (!isRecord(body)) return json({ error: "Expected a JSON object" }, 400);
+
   if (body.action === "remove") {
     const id = body.id;
     const removed = typeof id === "string" ? await store.run((q) => deleteHookSteps(q, id)) : null;
-    if (!removed) return json({ error: "That hook is already gone." }, 404);
-    await options.audit("settings.hook.remove", `Removed hook ${describeHook(removed)}`);
+    if (!removed) return send(op, 404, { error: "That hook is already gone." });
+    await options.audit("settings.hook.remove", `Removed hook ${describeHook(store, removed)}`);
     return listing("Removed the hook. Runs that already started keep it until they end.");
   }
-  if (body.action !== "add") return json({ error: "Unknown hook action" }, 400);
-  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+
   const hook: WorkspaceHook = {
     id: `hook_${randomUUID().replaceAll("-", "")}`,
-    event: text(body.event) as HookEvent,
-    matcher: text(body.matcher) || null,
-    command: text(body.command),
+    event: body.event,
+    matcher: body.matcher?.trim() || null,
+    command: body.command.trim(),
     timeoutSeconds:
       body.timeoutSeconds === undefined || body.timeoutSeconds === ""
         ? HOOK_TIMEOUT_DEFAULT_SECONDS
         : Number(body.timeoutSeconds),
-    agents: Array.isArray(body.agents)
-      ? (body.agents.filter((agent) => typeof agent === "string") as HookAgent[])
-      : [...HOOK_AGENTS],
-    skill: text(body.skill) || null,
+    agents: body.agents ?? agentsWith(store, "hooks"),
   };
   const problem = workspaceHookProblem(hook);
-  if (problem) return json({ error: problem }, 400);
-  if (hook.skill !== null) {
-    const skill = (await skills()).find((entry) => entry.name === hook.skill);
-    if (!skill) return json({ error: `No registered skill is named ${hook.skill}.` }, 400);
-    const missing = hook.agents.filter((agent) => !(skill.agents as string[]).includes(agent));
-    if (missing.length)
-      return json(
-        { error: `${hook.skill} is not installed for ${agentNames(missing)}. Pick its agents.` },
-        400,
-      );
-  }
+  if (problem) return send(op, 400, { error: problem });
+  const unable = hook.agents.filter((agent) => !agentFacts(store, agent)?.hooks);
+  if (unable.length)
+    return send(op, 400, { error: `Hooks do not run for ${agentLabels(store, unable)}.` });
   const now = (options.now ?? Date.now)();
   const added = await store.transaction(function* (q) {
     if ((yield* listHooksSteps(q)).length >= WORKSPACE_HOOK_LIMIT) return false;
@@ -137,58 +104,14 @@ export async function handleHookSettingsRequest(
     return true;
   });
   if (!added)
-    return json(
-      { error: `Paws runs at most ${WORKSPACE_HOOK_LIMIT} hooks. Remove one first.` },
-      409,
-    );
-  await options.audit("settings.hook.add", `Added hook ${describeHook(hook)}`);
+    return send(op, 409, {
+      error: `Paws runs at most ${WORKSPACE_HOOK_LIMIT} hooks. Remove one first.`,
+    });
+  await options.audit("settings.hook.add", `Added hook ${describeHook(store, hook)}`);
   return listing(`Added the hook. Runs that start from now on get it.`);
 }
 
-async function uploadHook(request: Request, options: HookSettingsOptions): Promise<UploadedHook> {
-  if (!options.root || !options.resolver)
-    throw new SkillError("Hook uploads are not configured on this Paws server.", 503);
-  const upload = await readSkillUpload(request, options.limit ?? SKILL_BUNDLE_LIMIT);
-  if (upload.files.size !== 1) throw new SkillError("Choose one hook script to upload.");
-  const [sourcePath, bytes] = upload.files.entries().next().value!;
-  const path = `hooks/${sourcePath}`;
-  if (/[\r\n]/.test(path)) throw new SkillError("The hook file name must stay on one line.");
-  const command = `"$PAWS_SKILL_DIR/${path.replace(/[\\"$`]/g, (character) => `\\${character}`)}"`;
-  if (command.length > 4096) throw new SkillError("The hook file name is too long.");
-  const agents = upload.agents ?? [...HOOK_AGENTS];
-  if (agents.some((agent) => !(HOOK_AGENTS as readonly string[]).includes(agent)))
-    throw new SkillError("Hook scripts run only for Claude and Codex.");
-  const manifest = new TextEncoder().encode(
-    "---\ndescription: Workspace hook uploaded in Paws settings.\n---\n",
-  );
-  const skill = await addUploadedSkill(
-    {
-      store: options.store,
-      root: options.root,
-      resolver: options.resolver,
-      now: (options.now ?? Date.now)(),
-      signal: request.signal,
-      ...(options.limit === undefined ? {} : { limit: options.limit }),
-    },
-    upload.folder,
-    new Map([
-      ["SKILL.md", manifest as Uint8Array & { executable?: true }],
-      [path, skillFile(bytes, 0o700)],
-    ]),
-    {
-      ...(upload.name ? { name: upload.name } : {}),
-      agents,
-    },
-  );
-  return { skill: skill.name, path, command };
-}
-
-export function describeHook(hook: WorkspaceHook): string {
+export function describeHook(store: Db, hook: WorkspaceHook): string {
   const matcher = hook.matcher ? ` matching ${hook.matcher}` : "";
-  const skill = hook.skill ? ` from skill ${hook.skill}` : "";
-  return `${HOOK_EVENT_LABELS[hook.event].toLowerCase()}${matcher}: ${hook.command}${skill} for ${agentNames(hook.agents)}`;
-}
-
-export function agentNames(agents: readonly string[]): string {
-  return agents.map((agent) => AGENT_NAMES[agent] ?? agent).join(", ");
+  return `${HOOK_EVENT_LABELS[hook.event].toLowerCase()}${matcher}: ${hook.command} for ${agentLabels(store, hook.agents)}`;
 }

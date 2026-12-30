@@ -1,9 +1,18 @@
 import { journalCaught } from "../journal";
-import type { ClientRequest } from "node:http";
-import { Agent, request } from "node:https";
-import { RUNNER_IDENTITY_REJECTED, RUNNER_REVOKED_FENCED } from "../runner-identity";
+import { Agent as HttpAgent, request as httpRequest } from "node:http";
+import type { ClientRequest, IncomingMessage } from "node:http";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import {
+  RUNNER_ANSWER_HEADER,
+  RUNNER_IDENTITY_REJECTED,
+  RUNNER_REVOKED_FENCED,
+  RUNNER_TOKEN_HEADER,
+} from "../runner-protocol";
 
-const connections = new Agent({ keepAlive: true });
+const connections = {
+  "http:": new HttpAgent({ keepAlive: true }),
+  "https:": new HttpsAgent({ keepAlive: true }),
+};
 
 function staleConnection(error: unknown, req: ClientRequest, responded: boolean): boolean {
   const code = (error as { code?: unknown } | null)?.code;
@@ -47,8 +56,39 @@ export class RunnerTransportError extends Error {
   }
 }
 
+/* Why: Only Paws can refuse for good. A 4xx from a proxy in front of it passes like any outage, except 413: the same request stays too large. */
+export function proxyRefusal(
+  input: { origin: string; method: string; path: string },
+  response: IncomingMessage,
+  elapsedMs: number,
+): RunnerTransportError | null {
+  const status = response.statusCode ?? 0;
+  if (
+    status < 400 ||
+    status >= 500 ||
+    status === 413 ||
+    !input.path.startsWith("/v1/") ||
+    response.headers[RUNNER_ANSWER_HEADER] !== undefined
+  )
+    return null;
+  return new RunnerTransportError(
+    `Runner request ${input.method} ${input.path} got HTTP ${status} from a proxy and not from Paws after ${elapsedMs} ms.`,
+    endpointHost(new URL(input.origin)),
+    `HTTP_${status}`,
+    undefined,
+  );
+}
+
+export function isTemporaryFailure(error: unknown): boolean {
+  return (
+    error instanceof RunnerTransportError ||
+    (error instanceof RunnerRequestError &&
+      (error.status >= 500 || [408, 425, 429].includes(error.status)))
+  );
+}
+
 export function endpointHost(url: URL): string {
-  return `${url.hostname}:${url.port || "443"}`;
+  return `${url.hostname}:${url.port || (url.protocol === "http:" ? "80" : "443")}`;
 }
 
 export function transportFailure(
@@ -74,29 +114,71 @@ export function transportFailure(
   );
 }
 
-export function httpsOrigin(value: string): string {
+/* Why: Local and on-premises installs may run Paws's runner address on plain HTTP. The token then crosses that network unencrypted, which the operator chose by setting an http address. */
+export function runnerOrigin(value: string, serverCa?: string): string {
   const url = new URL(value);
   if (
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
     url.username ||
     url.password ||
     url.pathname !== "/" ||
     url.search ||
     url.hash
   )
-    throw new Error("Runner endpoints require an HTTPS origin.");
+    throw new Error("Runner endpoints require an HTTP or HTTPS origin.");
+  if (url.protocol === "http:" && serverCa)
+    throw new Error("serverCa needs an https controlPlaneUrl: plain HTTP has no certificate.");
   return url.origin;
 }
 
-type RunnerRequest = {
+type PawsRequest = {
   origin: string;
   path: string;
   method: "GET" | "POST";
-  body?: unknown;
   serverCa?: string;
-  identity?: { key: string; certificate: string };
+  token?: string;
   runGrant?: string;
 };
+type RunnerRequest = PawsRequest & { body?: unknown };
+
+// Security: Every request to Paws starts here, so each one checks the address and carries the token.
+export function pawsRequest(
+  input: PawsRequest,
+  options: {
+    reuse: boolean;
+    headers: Record<string, string | number>;
+    signal?: AbortSignal;
+  },
+  answered?: (response: IncomingMessage) => void,
+): ClientRequest {
+  const url = new URL(input.path, runnerOrigin(input.origin, input.serverCa));
+  const common = {
+    method: input.method,
+    ...(options.signal ? { signal: options.signal } : {}),
+    headers: {
+      ...options.headers,
+      ...(input.token ? { [RUNNER_TOKEN_HEADER]: input.token } : {}),
+      ...(input.runGrant ? { authorization: `Bearer ${input.runGrant}` } : {}),
+    },
+  };
+  if (url.protocol === "http:")
+    return httpRequest(
+      url,
+      { ...common, agent: options.reuse ? connections["http:"] : false },
+      answered,
+    );
+  return httpsRequest(
+    url,
+    {
+      ...common,
+      agent: options.reuse ? connections["https:"] : false,
+      rejectUnauthorized: true,
+      minVersion: "TLSv1.3",
+      ...(input.serverCa ? { ca: input.serverCa } : {}),
+    },
+    answered,
+  );
+}
 
 export async function requestJson(input: RunnerRequest, timeoutMs?: number): Promise<unknown> {
   const bytes = await requestBytes(input, "application/json", 16 * 1024 * 1024, timeoutMs);
@@ -114,7 +196,7 @@ export function requestStream(
   onData: (chunk: Buffer) => void,
   timeoutMs: number,
 ): Promise<Record<string, string | string[] | undefined>> {
-  return sendStream(input, accept, limit, onData, timeoutMs, connections);
+  return sendStream(input, accept, limit, onData, timeoutMs, true);
 }
 
 function sendStream(
@@ -123,7 +205,7 @@ function sendStream(
   limit: number,
   onData: (chunk: Buffer) => void,
   timeoutMs: number,
-  agent: Agent | false,
+  reuse: boolean,
 ): Promise<Record<string, string | string[] | undefined>> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
@@ -132,18 +214,12 @@ function sendStream(
     const url = new URL(input.path, input.origin);
     let timedOut = false;
     let responded = false;
-    const req = request(
-      url,
+    const req = pawsRequest(
+      input,
       {
-        method: input.method,
-        agent,
-        rejectUnauthorized: true,
-        minVersion: "TLSv1.3",
-        ...(input.serverCa ? { ca: input.serverCa } : {}),
-        ...(input.identity ? { key: input.identity.key, cert: input.identity.certificate } : {}),
+        reuse,
         headers: {
           accept,
-          ...(input.runGrant ? { authorization: `Bearer ${input.runGrant}` } : {}),
           ...(body ? { "content-type": "application/json", "content-length": body.length } : {}),
         },
       },
@@ -171,7 +247,13 @@ function sendStream(
         response.on("end", () => {
           if (!ok) {
             reject(
-              new RunnerRequestError(response.statusCode ?? 0, input.method, input.path, elapsed()),
+              proxyRefusal(input, response, elapsed()) ??
+                new RunnerRequestError(
+                  response.statusCode ?? 0,
+                  input.method,
+                  input.path,
+                  elapsed(),
+                ),
             );
             return;
           }
@@ -185,7 +267,7 @@ function sendStream(
     }, timeoutMs);
     req.on("close", () => clearTimeout(timer));
     req.on("error", (error) => {
-      if (agent && !timedOut && staleConnection(error, req, responded))
+      if (reuse && !timedOut && staleConnection(error, req, responded))
         return resolve(sendStream(input, accept, limit, onData, timeoutMs, false));
       reject(transportFailure(error, url, input.method, input.path, elapsed(), timedOut));
     });
@@ -199,7 +281,7 @@ export function requestBytes(
   limit: number,
   timeoutMs = 30_000,
 ): Promise<Buffer> {
-  return sendBytes(input, accept, limit, timeoutMs, connections);
+  return sendBytes(input, accept, limit, timeoutMs, true);
 }
 
 function sendBytes(
@@ -207,7 +289,7 @@ function sendBytes(
   accept: string,
   limit: number,
   timeoutMs: number,
-  agent: Agent | false,
+  reuse: boolean,
 ): Promise<Buffer> {
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
@@ -216,18 +298,12 @@ function sendBytes(
     const url = new URL(input.path, input.origin);
     let timedOut = false;
     let responded = false;
-    const req = request(
-      url,
+    const req = pawsRequest(
+      input,
       {
-        method: input.method,
-        agent,
-        rejectUnauthorized: true,
-        minVersion: "TLSv1.3",
-        ...(input.serverCa ? { ca: input.serverCa } : {}),
-        ...(input.identity ? { key: input.identity.key, cert: input.identity.certificate } : {}),
+        reuse,
         headers: {
           accept,
-          ...(input.runGrant ? { authorization: `Bearer ${input.runGrant}` } : {}),
           ...(body ? { "content-type": "application/json", "content-length": body.length } : {}),
         },
       },
@@ -247,13 +323,14 @@ function sendBytes(
         response.on("end", () => {
           if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
             reject(
-              new RunnerRequestError(
-                response.statusCode ?? 0,
-                input.method,
-                input.path,
-                elapsed(),
-                errorReason(Buffer.concat(chunks)),
-              ),
+              proxyRefusal(input, response, elapsed()) ??
+                new RunnerRequestError(
+                  response.statusCode ?? 0,
+                  input.method,
+                  input.path,
+                  elapsed(),
+                  errorReason(Buffer.concat(chunks)),
+                ),
             );
             return;
           }
@@ -267,7 +344,7 @@ function sendBytes(
     }, timeoutMs);
     req.on("close", () => clearTimeout(timer));
     req.on("error", (error) => {
-      if (agent && !timedOut && staleConnection(error, req, responded))
+      if (reuse && !timedOut && staleConnection(error, req, responded))
         return resolve(sendBytes(input, accept, limit, timeoutMs, false));
       reject(transportFailure(error, url, input.method, input.path, elapsed(), timedOut));
     });

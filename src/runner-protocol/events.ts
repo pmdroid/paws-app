@@ -7,7 +7,6 @@ import {
 import { RunnerArtifactSchema } from "./artifacts";
 import { RunnerActivitySchema, RunnerPermissionSchema } from "./activity";
 import { RunnerPreviewEventSchema, RunnerPreviewReviewSchema } from "./preview";
-import { GITHUB_READ_FAILURES } from "./github-read";
 import { HostToolArgumentsSchema, HostToolNameSchema } from "./host-tools";
 
 export const RunnerPlanStepSchema = z.object({
@@ -135,33 +134,6 @@ const closeoutTestSelection = z.object({
   selectedBy: z.enum(["graph", "direct"]).optional(),
 });
 
-export const RunnerTestPermitEventSchema = z.object({
-  type: z.literal("test_permit"),
-  checkId: closeoutText.min(1),
-  cpus: z.number().positive().max(512),
-  memory_gb: z.number().positive().max(4096),
-});
-
-export const RunnerTestPermitAnswerSchema = z.discriminatedUnion("granted", [
-  z.object({ granted: z.literal(true) }),
-  z.object({
-    granted: z.literal(false),
-    holder: z.string().nullable(),
-    retryAfterMs: z.number().int().min(5000).max(30000),
-  }),
-]);
-
-export function testLaneWaitReason(
-  runner: string,
-  oversize: { cpus: number; memoryGb: number } | null = null,
-  holder?: string | null,
-): string {
-  const reason = `Closeout is waiting for the test lane on ${runner}`;
-  if (holder) return `${reason}, held by ${holder}.`;
-  if (!oversize) return `${reason}.`;
-  return `${reason}. This test check needs more than the runner's test capacity of ${oversize.cpus} CPUs and ${oversize.memoryGb} GB, so it runs alone once the lane is empty.`;
-}
-
 export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("report"),
@@ -203,7 +175,6 @@ export const RunnerCloseoutProgressSchema = z.discriminatedUnion("type", [
     clean: z.boolean().optional(),
     failedTests: closeoutFailedTests.optional(),
     testSelection: closeoutTestSelection.optional(),
-    testPermit: z.literal(true).optional(),
   }),
 ]);
 
@@ -224,16 +195,22 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
   "artifact",
   "closeout_policy",
   "ci_rerun",
-  "test_permit",
   "remember",
   "recall",
   "tool",
 ];
 
-export const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [
-  ...RUNNER_QUESTION_EVENT_TYPES,
-  "checkpoint",
-];
+const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [...RUNNER_QUESTION_EVENT_TYPES, "checkpoint"];
+
+export function wakesRunnerTurn(event: RunnerEvent): boolean {
+  return (
+    RUNNER_WAKE_EVENT_TYPES.includes(event.type) ||
+    (event.type === "progress" && event.preparation !== undefined)
+  );
+}
+
+const RunnerPreparationSchema = z.enum(["started", "retrying", "finished"]);
+export type RunnerPreparation = z.infer<typeof RunnerPreparationSchema>;
 
 export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -245,6 +222,8 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     type: z.literal("progress"),
     text: z.string().min(1).max(500),
     notice: z.literal(true).optional(),
+    // Why: The runner is released before the Paws that reads this. A released Paws shows the text and drops the field, but refuses an unknown event type.
+    preparation: RunnerPreparationSchema.optional(),
   }),
   z.object({ type: z.literal("reply"), text: z.string().min(1).max(4000) }),
   z.object({ type: z.literal("activity"), update: RunnerActivitySchema }),
@@ -281,7 +260,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     command: z.string().min(1).max(512),
     reason: z.string().min(1).max(1024),
   }),
-  z.object({ type: z.literal("github_read_failed"), reason: z.enum(GITHUB_READ_FAILURES) }),
   z.object({ type: z.literal("permission"), permission: RunnerPermissionSchema }),
   z.object({
     type: z.literal("plan"),
@@ -320,7 +298,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("candidate"), sha: z.string().regex(/^[a-f0-9]{40}$/) }),
   z.object({
     type: z.literal("closeout_policy"),
-    includeRulecheckMode: z.literal(true).optional(),
     offset: z
       .number()
       .int()
@@ -332,7 +309,6 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
       .regex(/^[a-f0-9]{64}$/)
       .optional(),
   }),
-  RunnerTestPermitEventSchema,
   z.object({ type: z.literal("ci_rerun"), reason: z.string().min(1).max(2000) }),
   z.object({ type: z.literal("remember"), operations: RunnerRememberOperationsSchema }),
   z.object({ type: z.literal("recall"), ...recallFields }).refine(...oneRecallTarget),

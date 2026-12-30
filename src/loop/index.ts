@@ -1,4 +1,3 @@
-export { parsePlanResult, planDecision } from "./plan-proposal";
 export { highRiskPathsFileAt } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
@@ -22,6 +21,7 @@ export {
   type RepositoryBinding,
 } from "./orchestrator";
 export { itemPathId, worktreeBranch } from "./sources";
+export { checkQuietCloseout, type CloseoutMonitor } from "./closeout-quiet";
 export { askCloseoutHelp } from "./closeout-help";
 export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { keepLeftForLaterSteps } from "./left-for-later";
@@ -32,23 +32,26 @@ export { closeClosedIssueTasks, issueClosedResponse } from "./issue-closed";
 export { createRepositoryGit } from "./repository-git";
 export { listedRepository, repositoryGrant } from "./repositories";
 export { createLinearSessionProgress } from "./session-progress";
-export {
-  createEvidenceArtifactPublisher,
-  evidenceSectionUrl,
-  evidenceThoughts,
-  createLinearArtifactReader,
-  backfillLinearSnapshots,
-  importLinearUploadManifests,
-  unimportedLinearUploadManifests,
-  type LinearSnapshotBackfill,
-} from "./artifacts";
+export { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts } from "./artifacts";
 
-export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
+export {
+  waitForMergeTurn,
+  waitForRunnerSlot,
+  acceptCloseout,
+  acceptGitHubDelivery,
+  enqueueVerifiedMerge,
+} from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, halt, askSteps } from "./operations";
 export { decideLinkAsk } from "./link-ask";
-export { VISUAL_REVIEW_NEEDS_LINK } from "./visual-review";
+export { runnerWaitQuestionSteps } from "./runner-wait";
+export {
+  pendingVisualReviewSteps,
+  cancelVisualReviewQuestionSteps,
+  VISUAL_REVIEW_NEEDS_LINK,
+  postNoteSteps,
+} from "./visual-review";
 export {
   failedReviewFindings,
   inertMarkdown,
@@ -77,11 +80,13 @@ export { RiskDisplayReader } from "./risk-display";
 export { HOST_DISK_FULL_THOUGHT } from "./disk-full";
 export { publishingCloseoutProgress } from "./closeout-progress";
 
+export { askMergeDeadlineSteps, mergeWaitActions } from "./merge-deadlines";
 export { repositoryAtPath } from "./repository-location";
-export { backfillRunProfiles } from "./run-profile-backfill";
 export { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";
+export { closeoutRouteFor } from "./closeout-route";
 
 export { pluginSettings } from "./plugin-inputs";
 export { installStage, type StageHost } from "./stage-context";
-export { BUILTIN_VERIFY_STAGES, verifyRegistrations } from "./verify-stages";
+export { BUILTIN_VERIFY_STAGES, verifyRegistrations, verifyStageInfo } from "./verify-stages";
+export { installedRulecheck, RULECHECK_INSTALL } from "./rulecheck-adapter";

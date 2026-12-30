@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { boundGitHubHost, type GitHubClient } from "../../test/github-fixture";
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -14,7 +15,6 @@ import {
   beginImplementRun,
   bindWorkItemRepository,
   insertQueuedItem,
-  getWorkItem,
   listOpenPolicyBlocks,
   saveCheckpoint,
   type Db,
@@ -26,7 +26,6 @@ import { attachOrchestrator } from "./orchestrator";
 import { policyOutageNote } from "./policy-outage";
 import { workspaceAdmission } from "../../test/fake-workspace";
 import { tempStore } from "../../test/pglite";
-import { waitFor } from "../../test/wait-for";
 import { forGitHub } from "../../test/github-repository";
 
 const NOW = 1_700_000_000_000;
@@ -58,7 +57,7 @@ function githubRepository(root: string) {
   const file = join(work, ".agents/closeout.yaml");
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, POLICY);
-  writeFileSync(join(work, ".agents/paws.yaml"), "version: 1\ncloseout: { test: ci }\n");
+  writeFileSync(join(work, ".agents/paws.yaml"), "version: 1\n");
   git("add", ".");
   git("-c", "user.name=Acme", "-c", "user.email=acme@example.com", "commit", "-qm", "policy");
   const main = git("rev-parse", "HEAD").trim();
@@ -68,8 +67,6 @@ function githubRepository(root: string) {
     async request({ method, path, body }) {
       calls.push(`${method} ${path}`);
       if (path === "/repos/acme/app") return { status: 200, body: { node_id: "app-id" } };
-      if (path === "/repos/acme/app/git/ref/heads/paws-ci/eng-3")
-        return { status: 200, body: { object: { sha: main } } };
       if (path === "/graphql") {
         const {
           variables: {
@@ -114,6 +111,7 @@ async function mirrorsOff() {
   };
   const start = () => {
     const orchestrator = attachOrchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       admission: workspaceAdmission(db),
       jobs: new JobLoop(db, systemClock),
@@ -204,43 +202,6 @@ test("with mirrors off, stopping an item without a known CI push preserves the b
 
   s.orchestrator.bus.emit({ type: "stop", itemId: "ENG-2", source: "linear", requestedAt: NOW });
 
-  await s.orchestrator["deleteCiBranch"]("ENG-2");
   expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual([]);
-  expect(existsSync(s.mirror)).toBe(false);
-});
-
-test("after restart, CI replacement and cleanup use only the tip Paws published", async () => {
-  const s = await mirrorsOff();
-  const id = "ENG-3";
-  await parked(s.db, id);
-  const item = (await getWorkItem(s.db, id))!;
-  const branch = "paws-ci/eng-3";
-  const first = "a".repeat(40);
-  const leases: (string | null)[] = [];
-  const ci = {
-    repository: REPOSITORY,
-    github: {
-      ...s.host,
-      pushBranch: async (input: { expected: string | null; candidate?: string }) => {
-        leases.push(input.expected);
-        return { branch, head: input.candidate! };
-      },
-    },
-  };
-  expect(await s.orchestrator["publishCiBranch"](item, ci, s.mirror, first, first)).toBe(true);
-  await saveCheckpoint(s.db, id, {
-    phase: "awaiting_input",
-    ciPublication: { repository: "acme/app", branch, head: "d".repeat(40) },
-  });
-  const restarted = s.start();
-  expect(await restarted["publishCiBranch"](item, ci, s.mirror, s.main, s.main)).toBe(true);
-  expect(leases).toEqual([null, first]);
-  await applyWorkItemEvent(s.db, id, "answer_stopped");
-  restarted.bus.emit({ type: "stop", itemId: id, source: "linear", requestedAt: NOW });
-  await waitFor(() => s.updates.length > 0);
-  expect(s.updates).toEqual([
-    { name: "refs/heads/" + branch, beforeOid: s.main, afterOid: "0".repeat(40), force: false },
-  ]);
-  expect(s.calls.filter((call) => !call.startsWith("GET "))).toEqual(["POST /graphql"]);
   expect(existsSync(s.mirror)).toBe(false);
 });

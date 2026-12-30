@@ -14,7 +14,11 @@ import {
   type Db,
 } from "../src/db";
 import { keepLeftForLaterSteps } from "../src/loop";
-import { createFollowUpRoute, saveFollowUpsSteps } from "../src/follow-ups";
+import {
+  createFollowUpRoute,
+  saveAndStartSplitChildrenSteps,
+  saveFollowUpsSteps,
+} from "../src/follow-ups";
 import { dismissWork, saveAndStartWork, saveWork, type StartActor } from "../src/work-start";
 import { issueWorkspaceSession } from "../src/workspace";
 import type { SubIssueDraft } from "../src/core";
@@ -76,7 +80,6 @@ async function startedOrigin(db: Db) {
     title: "Plan the widget sort",
     brief: "Plan a colour sort for widgets.",
     repository: "acme/widgets",
-    mode: "plan",
     idempotencyKey: "origin",
     now: 1_000,
   });
@@ -107,45 +110,18 @@ const clearBlockers = (db: Db, key: string) =>
     setWorkDependenciesSteps(q, { ...ADA, repositories: ["acme/widgets"], key, dependsOn: [] }),
   );
 
-test("plans retain remote and native blockers and original keys after a partial filing", async () => {
+test("a split of native work saves its parts as started child work items in order", async () => {
   const db = await openStore();
   const origin = await startedOrigin(db);
   const input = {
     originItemId: origin.id,
-    kind: "plan" as const,
-    key: "plan:partial",
-    drafts: [...drafts, { ...drafts[1]!, title: "Finish the list", blockedBy: [0, 1] }],
-    previousIssues: [null, "old-issue", null],
-    now: 2_000,
-  };
-  const save = () => db.transaction((q) => saveFollowUpsSteps(q, input));
-  const saved = await save();
-  if (!saved.ok) throw new Error(saved.refusal.message);
-  expect(saved.items.map((item) => item.title)).toEqual(["Add the sort key", "Finish the list"]);
-  const last = saved.items[1]!;
-  expect((await db.run((q) => workStartSteps(q, last.id)))?.idempotencyKey).toBe("plan:partial:3");
-  expect(await save()).toMatchObject({ ok: true, created: false, items: saved.items });
-  expect(await clearBlockers(db, last.identifier)).toEqual({
-    ok: false,
-    reason: "managed_relation",
-  });
-  const blockers = await db.run((q) => listItemBlockerNodesSteps(q, last));
-  expect(blockers).toHaveLength(2);
-  expect(blockers).toContainEqual({ kind: "item", ref: saved.items[0]!.id });
-  expect(blockers).toContainEqual({ kind: "linear", ref: "old-issue" });
-});
-
-test("a plan on native work saves its steps as proposed child work items in order", async () => {
-  const db = await openStore();
-  const origin = await startedOrigin(db);
-  const input = {
-    originItemId: origin.id,
-    kind: "plan" as const,
-    key: "plan:q1",
+    splitId: "q1",
+    actor: ADA,
+    repository: "acme/widgets",
     drafts,
     now: 2_000,
   };
-  const saved = await db.transaction((q) => saveFollowUpsSteps(q, input));
+  const saved = await db.transaction((q) => saveAndStartSplitChildrenSteps(q, input));
   if (!saved.ok) throw new Error(saved.refusal.message);
   expect(saved.created).toBe(true);
   expect(saved.items.map((item) => item.title)).toEqual(["Add the sort key", "Sort the list"]);
@@ -156,15 +132,15 @@ test("a plan on native work saves its steps as proposed child work items in orde
   const [first, second] = saved.items.map((item) => item.id);
   const children = await db.run((q) => listWorkGroupChildrenSteps(q, origin.id));
   expect(children.map((child) => child.id)).toEqual([first!, second!]);
-  expect(children.every((child) => child.state === "proposed")).toBe(true);
+  expect(children.every((child) => child.state === "queued")).toBe(true);
   const blockers = await db.run((q) => listItemBlockerNodesSteps(q, { id: second! }));
   expect(blockers).toEqual([expect.objectContaining({ kind: "item", ref: first })]);
   const filed = await db.run((q) => itemFiledIssuesSteps(q, origin.id));
   expect(filed.map((row) => [row.sourceKind, row.sourceRef, row.started])).toEqual([
-    ["item", first!, false],
-    ["item", second!, false],
+    ["item", first!, true],
+    ["item", second!, true],
   ]);
-  const again = await db.transaction((q) => saveFollowUpsSteps(q, input));
+  const again = await db.transaction((q) => saveAndStartSplitChildrenSteps(q, input));
   if (!again.ok) throw new Error(again.refusal.message);
   expect(again.created).toBe(false);
   expect(again.items.map((item) => item.id)).toEqual([first!, second!]);
@@ -187,7 +163,6 @@ test("a dismissed follow-up is cancelled and never started, and dismissing twice
     title: "Tidy",
     brief: "Tidy up.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "tidy",
     now: 1_000,
   });
@@ -206,8 +181,8 @@ test("the dashboard starts or dismisses a follow-up of visible work", async () =
   const saved = await db.transaction((q) =>
     saveFollowUpsSteps(q, {
       originItemId: origin.id,
-      kind: "plan",
-      key: "plan:q1",
+      kind: "finding",
+      key: "finding:q1",
       drafts,
       now: 2_000,
     }),
@@ -329,7 +304,6 @@ async function mergedNativeItem(db: Db, remaining: { title: string; scope: strin
     title: "Sort the widgets",
     brief: "Sort widgets by colour.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "merging",
     now: 1_000,
   });

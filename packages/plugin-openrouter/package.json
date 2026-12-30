@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-openrouter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OpenRouter for Paws",
+  "type": "module",
+  "paws": {
+    "label": "OpenRouter",
+    "entry": "src/index.ts"
+  }
+}

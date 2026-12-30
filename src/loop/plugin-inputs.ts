@@ -1,7 +1,6 @@
-import type { Db } from "../db";
+import type { Db, Q, Steps } from "../db";
 import {
   pluginIdOf,
-  pluginSettingsRowSteps,
   readPluginSettingsSteps,
   savePluginSettingsSteps,
   type PluginValues,
@@ -24,6 +23,11 @@ import { isWorkspaceAdmin } from "../workspace";
 
 export type PluginHost = {
   installations: readonly PluginInstallation[];
+  /* Security: Runs before an admin's values are saved, in the same transaction. It throws to refuse them. */
+  saving?: (
+    q: Q,
+    change: { pluginId: PluginId; workspaceId: string; values: PluginValues },
+  ) => Steps<void>;
   granted?: (itemId: string, pluginId: string, slot: string, kind: string) => Promise<boolean>;
 };
 
@@ -49,13 +53,15 @@ export function pluginSettings(
     return id;
   }
   const isAgent = (id: string) => id.startsWith("agent-provider:");
+  const isProvider = (id: string) => id.startsWith("inference-provider:");
   const installations = host?.installations ?? [];
   function admin(role: string) {
     if (!isWorkspaceAdmin(role)) throw new PluginConfigError("Plugin settings unavailable");
   }
   /* Invariant: Only installed plugins with settings for runs. A removed plugin's values stay stored and hold nothing up. */
-  async function saved(wanted: readonly PluginInstallation[]) {
-    const id = await workspaceId();
+  async function saved(wanted: readonly PluginInstallation[], workspaceIsOptional = false) {
+    const id = workspaceIsOptional ? await workspace() : await workspaceId();
+    if (!id) return {};
     return store.run(function* (q) {
       const found: Record<PluginId, SavedPluginSettings> = {};
       for (const { definition } of wanted) {
@@ -73,6 +79,30 @@ export function pluginSettings(
         Object.keys(values).length ? [[id, values]] : [],
       ),
     );
+  /* Why: A setting can allow a provider's sign-in. Every run stores these settings, because any agent of the run can use that sign-in.
+   * Security: Settings that don't fit are left out of the list, never replaced by a default. Placement then refuses the sign-ins that need them. */
+  async function providerInputs(
+    trusted: ReturnType<typeof trustedPluginOverrides>,
+  ): Promise<PluginInputs[] | undefined> {
+    const kept = installations.filter(({ definition }) => isProvider(pluginIdOf(definition)));
+    if (!kept.length) return;
+    const stored = await saved(kept, true);
+    return kept.flatMap((installation) => {
+      const id = pluginIdOf(installation.definition);
+      const only = (values: Record<string, unknown>) =>
+        Object.hasOwn(values, id) ? { [id]: values[id] } : {};
+      try {
+        return resolvePluginInputs(
+          createPluginRegistry([installation]),
+          only(valuesOf(stored)),
+          trusted && { ...trusted, values: only(trusted.values), source: "trusted-main" },
+        );
+      } catch (error) {
+        if (!(error instanceof PluginConfigError)) throw error;
+        return [];
+      }
+    });
+  }
   async function updatedInput(old: PluginInputs, installation: PluginInstallation) {
     const { pluginId, mainCommit, provenanceByKey } = old;
     // Security: The repository's values were read from its trusted main branch when the run started.
@@ -102,10 +132,6 @@ export function pluginSettings(
       admin(role);
       return saved(installations);
     },
-    async stored(pluginId: PluginId) {
-      const id = await workspaceId();
-      return (await store.run((q) => pluginSettingsRowSteps(q, pluginId, id))).values;
-    },
     async update(
       role: string,
       pluginId: string,
@@ -124,8 +150,14 @@ export function pluginSettings(
       const only = createPluginRegistry([installation]);
       resolvePluginInputs(only, { [pluginId]: copy }, undefined, "settings");
       const id = await workspaceId();
-      const next = await store.transaction((q) =>
-        savePluginSettingsSteps(q, {
+      const next = await store.transaction(function* (q) {
+        if (host?.saving)
+          yield* host.saving(q, {
+            pluginId: pluginIdOf(definition),
+            workspaceId: id,
+            values: copy,
+          });
+        return yield* savePluginSettingsSteps(q, {
           definition,
           workspaceId: id,
           now: Date.now(),
@@ -134,8 +166,8 @@ export function pluginSettings(
             admin(role);
             return { ...splitValues(definition, current).rest, ...copy };
           },
-        }),
-      );
+        });
+      });
       return { revision: next.revision, values: splitValues(definition, next.values).run };
     },
     async prepare(file?: RepositoryConfig, agent?: string | null) {
@@ -144,21 +176,23 @@ export function pluginSettings(
         throw new PluginConfigError("Plugin settings require matching main");
       // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
       const selected = (id: string) =>
-        !isAgent(id) || agent === undefined || id === "agent-provider:" + agent;
+        !isProvider(id) &&
+        (!isAgent(id) || agent === undefined || id === "agent-provider:" + agent);
       const required = (id: string) => selected(id) || Object.hasOwn(trusted?.values ?? {}, id);
       const wanted = installations.filter(({ definition }) => required(pluginIdOf(definition)));
       const installed = createPluginRegistry(wanted);
+      const others = agent ? await providerInputs(trusted) : undefined;
       if (!installed.list().length) {
         if (trusted) resolvePluginInputs(installed, {}, { ...trusted, source: "trusted-main" });
-        return;
+        return others;
       }
       const inputs = resolvePluginInputs(
         installed,
-        valuesOf(await saved(wanted)),
+        valuesOf(await saved(wanted, true)),
         trusted && { ...trusted, source: "trusted-main" },
       );
       const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
-      return frozen.length ? frozen : undefined;
+      return frozen.length || others ? [...frozen, ...(others ?? [])] : undefined;
     },
     async launch(
       itemId: string,
@@ -174,6 +208,7 @@ export function pluginSettings(
         ({ pluginId }) =>
           // Why: A run never reads a tracker's settings, so a tracker without its package can't stop it.
           !pluginId.startsWith("issue-provider:") &&
+          !isProvider(pluginId) &&
           (agent === undefined || !isAgent(pluginId) || pluginId === id),
       );
       const installed = createPluginRegistry(installations);

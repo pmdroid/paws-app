@@ -9,13 +9,9 @@ StartLimitBurst=5
 Type=exec
 User=paws-runner
 Group=paws-runner
-SupplementaryGroups=paws-agent paws-results
 Environment=HOME=/var/lib/paws-runner
 StateDirectory=paws-runner
 StateDirectoryMode=0700
-RuntimeDirectory=paws-runner/credentials
-RuntimeDirectoryMode=0700
-RuntimeDirectoryPreserve=no
 WorkingDirectory=/var/lib/paws-runner
 ExecStart=/opt/paws-runner/bin/paws-runner runner daemon --config /etc/paws-runner/config.json
 SuccessExitStatus=130
@@ -23,7 +19,7 @@ Restart=on-failure
 RestartSec=5s
 KillMode=control-group
 TimeoutStopSec=30s
-UMask=0007
+UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
@@ -37,9 +33,8 @@ LockPersonality=yes
 ReadWritePaths=/var/lib/paws-runner-spool
 ReadWritePaths=/var/lib/paws-agent
 ReadWritePaths=/var/lib/paws-agent-results
-ReadWritePaths=/var/lib/paws-agent-tasks
 ReadWritePaths=-/run/paws-runner/agent
-ReadWritePaths=-/run/paws-runner/credentials
+ReadWritePaths=-/var/lib/paws-issue-vm-disks
 
 [Install]
 WantedBy=multi-user.target

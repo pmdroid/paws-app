@@ -1,11 +1,12 @@
 import Ajv2020, { type ValidateFunction } from "ajv/dist/2020";
 import type { JsonValue, PluginDefinition, PluginSettingsDeclaration } from "./api";
-import { settingNames } from "./settings";
+import { settingNames, settingsPart } from "./settings";
 
 type Values = Readonly<Record<string, JsonValue>>;
 
 export function vmSettingsOf({ settings }: PluginDefinition): PluginSettingsDeclaration | null {
-  return settings && settingNames(settings).length ? settings : null;
+  const own = settings && settingsPart(settings, "workspace");
+  return own && settingNames(own).length ? own : null;
 }
 
 const settingOf = (path: string) => path.split("/")[1]?.replaceAll("~1", "/").replaceAll("~0", "~");

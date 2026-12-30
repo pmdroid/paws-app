@@ -1,6 +1,6 @@
 # Connect an MCP client
 
-Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Account › MCP connections.
+Paws serves an MCP endpoint at `/mcp` on your configured HTTPS address. A client such as Claude Code connects with OAuth: you sign in to Paws in the browser, choose what the client may do and for how long, and Paws gives it a short-lived token. You can disconnect a client any time under Settings › Connections › MCP connections.
 
 A connection sees only the work you can see, narrowed to the repositories you picked when you connected it. An admin's connection sees no more than the admin's own view.
 
@@ -32,6 +32,12 @@ Every connection can use these read-only tools:
 ## Add and start work
 
 When the client also asks for `paws:work:write` and you tick the box for it on the consent page, the connection can add work, ask to start it, set its dependencies and attach files. [Workspace access](workspace-access.md) describes these tools.
+
+### Approve the merge
+
+A person approves the exact commit of work that came in through `add_work` before Paws merges it, also when high-risk approval is off. A new commit needs a new approval. A workspace admin or the member who started the item approves it on the item page. A request to start, a reply in a tracker and a passed check don't count.
+
+The same holds for work that Paws makes from it: the pieces of a split, follow-ups, continuations, scheduled runs, finding groups and combined rule work. When Paws can't tell where work comes from, it asks for the approval as well. Putting items under one parent by hand adds no approval.
 
 ## Pause, resume and stop
 

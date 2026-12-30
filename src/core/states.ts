@@ -1,5 +1,4 @@
 import type { Delivery } from "./delivery";
-import { isResponseTaskMode, type TaskMode } from "./task";
 
 // Invariant: Work-item states. The `work_item.state` CHECK list must match this union.
 export const WORK_ITEM_STATES = [
@@ -57,9 +56,7 @@ export const WORK_ITEM_EVENTS = [
   "answer_completed",
   "answer_stopped",
   "work_failed",
-  "artifact_completed",
   "cancel",
-  "start_timed_out",
   "work_started",
 ] as const;
 
@@ -67,15 +64,12 @@ export type WorkItemEvent = (typeof WORK_ITEM_EVENTS)[number];
 
 export const DELEGATION_STATES = ["planning", "running", "stalled", "done", "cancelled"] as const;
 
-export type DelegationState = (typeof DELEGATION_STATES)[number];
-
 export function isTerminalWorkItemState(state: WorkItemState): state is TerminalWorkItemState {
   return state === "completed" || state === "merged" || state === "cancelled";
 }
 
 export type Blocker = Readonly<{
   state: WorkItemState;
-  mode: TaskMode | null;
   mergeSha: string | null;
   delivery: Delivery;
   deliveredHead: string | null;
@@ -86,11 +80,9 @@ export type Blocker = Readonly<{
 export function isBlockerSatisfied(blocker: Blocker): boolean {
   return (
     (blocker.state === "merged" && !!blocker.mergeSha) ||
-    (blocker.state === "completed" && isResponseTaskMode(blocker.mode)) ||
     (blocker.state === "completed" &&
       blocker.delivery === "local_branch" &&
-      (!!blocker.deliveredHead ||
-        (blocker.mode === "code" && blocker.completedWithoutChange === true)))
+      (!!blocker.deliveredHead || blocker.completedWithoutChange === true))
   );
 }
 

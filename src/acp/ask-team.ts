@@ -206,7 +206,6 @@ interface HostToolBridgeOptions {
   startWork?: StartWorkHook;
   publishArtifact?: PublishArtifactHook;
   closeoutProgress?: CloseoutProgressHook;
-  withTestPermit?: RunAgentOptions["withTestPermit"];
   artifactLimits?: ArtifactLimits;
   context: { itemId: string; runId: string; role: AgentRole; worktreePath?: string };
   closeout?: CloseoutSession;
@@ -228,7 +227,7 @@ interface HostToolBridgeOptions {
   fromCi?: readonly string[];
   carried?: readonly string[];
   closeoutFocus?: CloseoutFocus;
-  closeoutRoute?: Omit<CloseoutRoute, "review">;
+  closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];
@@ -335,7 +334,6 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
     ? reused.session
     : worktreePath
       ? createCloseoutSession(worktreePath, {
-          withTestPermit: options.withTestPermit,
           policy: options.closeoutPolicy ?? (async () => workspacePolicyFiles(worktreePath)),
           signal: sessionAbort?.signal ?? closeoutSignal,
           probeChecks: allowCloseoutRun && options.closeoutPolicy !== undefined,
@@ -345,9 +343,7 @@ export async function startAskTeamBridge(options: HostToolBridgeOptions): Promis
           fromCi: options.fromCi,
           carried: options.carried,
           ...(options.closeoutFocus ? { focus: options.closeoutFocus } : {}),
-          ...(options.closeoutRoute
-            ? { route: { ...options.closeoutRoute, review: "security" } }
-            : {}),
+          ...(options.closeoutRoute ? { route: options.closeoutRoute } : {}),
           pullRequest: async () => finish.draft,
           allowCommand(argv) {
             authorizeCloseout(argv, worktreePath, options.commandGuard);

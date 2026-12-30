@@ -1,1 +1,11 @@
-export default ["dashboard-links", "db", "issue-intake", "journal", "plugins", "session-mirror"];
+export default [
+  "http-contract",
+  "dashboard-links",
+  "db",
+  "issue-intake",
+  "journal",
+  "plugin-settings",
+  "plugins",
+  "session-mirror",
+  "settings",
+];

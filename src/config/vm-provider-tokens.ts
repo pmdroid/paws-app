@@ -27,19 +27,19 @@ export function savedVmProviderKeys(home: string) {
   ];
 }
 
-export function readVmProviderToken(home: string, id: string, migrate = true): string | null {
-  return readSecretFile(vmProviderTokenPath(home, id), migrate)?.trim() || null;
+export function readVmProviderToken(home: string, id: string): string | null {
+  return readSecretFile(vmProviderTokenPath(home, id))?.trim() || null;
 }
 
-export async function saveVmProviderToken(home: string, id: string, token: string, first = false) {
-  await saveSecret(vmProviderTokenPath(home, id), token, first);
+export async function saveVmProviderToken(home: string, id: string, token: string) {
+  await saveSecret(vmProviderTokenPath(home, id), token);
 }
 
 export type VmProviderTokenStatus = "absent" | "empty" | "readable" | "unreadable";
 export function vmProviderTokenStatus(home: string, id: string): VmProviderTokenStatus {
   if (!secretFileExists(vmProviderTokenPath(home, id))) return "absent";
   try {
-    return readVmProviderToken(home, id, false) === null ? "empty" : "readable";
+    return readVmProviderToken(home, id) === null ? "empty" : "readable";
   } catch (error) {
     journalCaught(error, "vm-provider-tokens.vmProviderTokenStatus", null);
     return "unreadable";

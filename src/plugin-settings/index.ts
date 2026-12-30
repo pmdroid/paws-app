@@ -1,5 +1,7 @@
 export {
   pluginIdOf,
+  pluginSettingsKey,
+  pluginSettingsOwner,
   pluginSettingsRowSteps,
   readPluginSettingsSteps,
   savePluginSettingsSteps,
@@ -9,4 +11,9 @@ export {
   type StartupPluginSettings,
   type StoredPluginSettings,
 } from "./rows";
-export { movePluginSettingsSteps } from "./move";
+export {
+  checkScopedPluginSettingsSteps,
+  readScopedPluginSettingsSteps,
+  saveScopedPluginSettingsSteps,
+} from "./scoped";
+export { sessionOf, trackerSessionReader } from "./tracker-session";

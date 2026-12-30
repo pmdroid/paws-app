@@ -27,7 +27,7 @@ export function* providerAccountSteps(
   const { runnerId, workspaceId, provider, account, itemId } = command;
   if (!provider || !account) throw new Error("Missing provider binding.");
   const agent = provider.providerId;
-  requireAgentId(q, agent, "active");
+  requireAgentId(q, agent);
   const runner = yield* availableRunnerIdentitySteps(q, runnerId);
   const owner = yield* itemOwnerScopeRowSteps(q, itemId);
   if (
@@ -68,14 +68,13 @@ export function* providerAccountSteps(
       .where(eq(c.runnerId, runnerId)),
   );
   const capability = RunnerAccountCapabilitySchema.safeParse(report);
+  const plugin = provider.runnerIntegrationId === "plugin";
   if (
     !capability.success ||
-    (provider.program &&
+    (plugin &&
       !delivered &&
       (yield* runnerAccountUnsupportedSteps(q, runnerId, account.bindingId, agent))) ||
-    (!(
-      provider.program && !capability.data.bindings.some((b) => b.bindingId === account.bindingId)
-    ) &&
+    (!(plugin && !capability.data.bindings.some((b) => b.bindingId === account.bindingId)) &&
       !capability.data.bindings.some(
         (b) =>
           b.bindingId === account.bindingId &&

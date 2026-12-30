@@ -76,7 +76,7 @@ export async function verifySharedKey(secretsDir: string): Promise<void> {
   const path = join(secretsDir, SHARED_KEY_CHECK_FILE);
   const opened = (name: string): string | null => {
     try {
-      return readSecretFile(join(secretsDir, name), false);
+      return readSecretFile(join(secretsDir, name));
     } catch (error) {
       if (undecryptable(error)) throw mismatch;
       throw error;

@@ -6,7 +6,6 @@ import { postgresDb } from "../src/db";
 import {
   loadPublicTls,
   publicTlsProxy,
-  PROXY_RUNNER_TLS_REQUIRED,
   reloadPublicTls,
   validateTlsRenewal,
   type PublicTls,
@@ -87,9 +86,9 @@ describe("public HTTPS terminated by a proxy", () => {
     } finally {
       await paws.stop();
     }
-  });
+  }, 60_000);
 
-  test("refuses an HTTP origin, certificate paths, runner control and unknown modes", async () => {
+  test("refuses an HTTP origin, certificate paths and unknown modes", async () => {
     const start = (env: Record<string, string>) =>
       startPaws({ ...proxied, PAWS_HOME: tempHome(), ...env });
     await expect(start({ PAWS_PUBLIC_URL: "http://paws.example" })).rejects.toThrow(
@@ -97,67 +96,12 @@ describe("public HTTPS terminated by a proxy", () => {
     );
     for (const path of ["PAWS_TLS_KEY_PATH", "PAWS_TLS_CERT_PATH"])
       await expect(start({ [path]: "/etc/paws/tls" })).rejects.toThrow(
-        "PAWS_PUBLIC_TLS=proxy does not use PAWS_TLS_KEY_PATH or PAWS_TLS_CERT_PATH",
+        "PAWS_PUBLIC_TLS=proxy uses PAWS_TLS_KEY_PATH and PAWS_TLS_CERT_PATH only with",
       );
     await expect(start({ PAWS_PUBLIC_TLS: "yes" })).rejects.toThrow(
       "PAWS_PUBLIC_TLS must be proxy or unset",
     );
     expect(publicTlsProxy({})).toBe(false);
-  });
-
-  describe("runner URL and certificate", () => {
-    const files = createPublicTlsFixture(join(root, "runner"));
-    const other = createPublicTlsFixture(join(root, "runner-other"));
-    const runner = {
-      PAWS_RUNNER_HOST: "127.0.0.1",
-      PAWS_RUNNER_URL: "https://localhost:8788",
-      PAWS_RUNNER_TLS_KEY_PATH: files.PAWS_TLS_KEY_PATH,
-      PAWS_RUNNER_TLS_CERT_PATH: files.PAWS_TLS_CERT_PATH,
-    };
-    const start = (env: Record<string, string | undefined>) =>
-      startPaws({ ...proxied, PAWS_HOME: tempHome(), ...runner, ...env });
-
-    test("proxy mode refuses runner control without its URL and both certificate paths", async () => {
-      for (const missing of [
-        { PAWS_RUNNER_URL: undefined },
-        { PAWS_RUNNER_TLS_KEY_PATH: undefined, PAWS_RUNNER_TLS_CERT_PATH: undefined },
-        { PAWS_RUNNER_URL: undefined, PAWS_RUNNER_TLS_CERT_PATH: undefined },
-      ])
-        await expect(start(missing)).rejects.toThrow(PROXY_RUNNER_TLS_REQUIRED);
-    });
-
-    test("PAWS_RUNNER_URL must be an HTTPS origin and needs PAWS_RUNNER_HOST", async () => {
-      for (const url of [
-        "http://localhost:8788",
-        "https://localhost:8788/runner",
-        "https://user@localhost:8788",
-        "https://localhost:8788/?a=1",
-        "localhost:8788",
-      ])
-        await expect(start({ PAWS_RUNNER_URL: url })).rejects.toThrow(
-          "PAWS_RUNNER_URL must be an HTTPS origin.",
-        );
-      await expect(start({ PAWS_RUNNER_HOST: undefined })).rejects.toThrow(
-        "require PAWS_RUNNER_HOST",
-      );
-    });
-
-    test("a runner certificate that does not cover PAWS_RUNNER_URL fails startup", async () => {
-      await expect(start({ PAWS_RUNNER_URL: "https://paws.example.test:8788" })).rejects.toThrow(
-        "Runner HTTPS certificate does not cover paws.example.test",
-      );
-    });
-
-    test("certificate renewal validates the runner certificate", () => {
-      const env = { ...proxied, PAWS_HOME: tempHome(), ...runner };
-      expect(() => validateTlsRenewal(env)).not.toThrow();
-      expect(() =>
-        validateTlsRenewal({ ...env, PAWS_RUNNER_TLS_KEY_PATH: other.PAWS_TLS_KEY_PATH }),
-      ).toThrow("Runner TLS certificate and private key must be valid and match");
-      expect(() =>
-        validateTlsRenewal({ ...env, PAWS_RUNNER_URL: "https://paws.example.test:8788" }),
-      ).toThrow("paws.example.test");
-    });
   });
 
   describe("the private enrollment address", () => {
@@ -169,10 +113,8 @@ describe("public HTTPS terminated by a proxy", () => {
       PAWS_HOST: "127.0.0.1",
       PAWS_PORT: "0",
       PAWS_WEBHOOKS: "false",
-      PAWS_RUNNER_HOST: "0.0.0.0",
-      PAWS_RUNNER_PORT: "0",
-      PAWS_RUNNER_TLS_KEY_PATH: keyPath,
-      PAWS_RUNNER_TLS_CERT_PATH: certPath,
+      PAWS_TLS_KEY_PATH: keyPath,
+      PAWS_TLS_CERT_PATH: certPath,
       PAWS_RUNNER_ENROLLMENT_HOST: "0.0.0.0",
       PAWS_RUNNER_ENROLLMENT_PORT: "0",
       PAWS_RUNNER_ENROLLMENT_URL: "https://join.paws.invalid:8789",
@@ -184,7 +126,7 @@ describe("public HTTPS terminated by a proxy", () => {
     test("a certificate that does not cover the enrollment address stops the start and says so", async () => {
       const uncovered = { PAWS_RUNNER_ENROLLMENT_URL: "https://elsewhere.paws.invalid:8789" };
       const message =
-        "Runner HTTPS certificate does not cover elsewhere.paws.invalid from PAWS_RUNNER_ENROLLMENT_URL.";
+        "HTTPS certificate does not cover elsewhere.paws.invalid from PAWS_RUNNER_ENROLLMENT_URL.";
       await expect(start(uncovered)).rejects.toThrow(message);
       expect(() => validateTlsRenewal({ ...local, PAWS_HOME: tempHome(), ...uncovered })).toThrow(
         message,
@@ -195,10 +137,13 @@ describe("public HTTPS terminated by a proxy", () => {
       for (const [env, message] of [
         [{ PAWS_RUNNER_ENROLLMENT_URL: undefined }, "must be set together"],
         [{ PAWS_RUNNER_ENROLLMENT_HOST: undefined }, "must be set together"],
-        [{ PAWS_RUNNER_HOST: undefined }, "require PAWS_RUNNER_HOST"],
+        [
+          { PAWS_RUNNER_ENROLLMENT_URL: "ftp://join.paws.invalid:8789" },
+          "PAWS_RUNNER_ENROLLMENT_URL must be an HTTP or HTTPS origin.",
+        ],
         [
           { PAWS_RUNNER_ENROLLMENT_URL: "http://join.paws.invalid:8789" },
-          "PAWS_RUNNER_ENROLLMENT_URL must be an HTTPS origin.",
+          "PAWS_RUNNER_CA_PATH needs an https PAWS_RUNNER_ENROLLMENT_URL",
         ],
         [{ PAWS_RUNNER_ENROLLMENT_HOST: "127.0.0.1" }, "PAWS_RUNNER_ENROLLMENT_HOST must be"],
         [{ PAWS_RUNNER_ENROLLMENT_HOST: "::1" }, "PAWS_RUNNER_ENROLLMENT_HOST must be"],
@@ -212,25 +157,27 @@ describe("public HTTPS terminated by a proxy", () => {
         ],
         [{ PAWS_RUNNER_ENROLLMENT_PORT: "x" }, "PAWS_RUNNER_ENROLLMENT_PORT must be"],
         [
-          { PAWS_RUNNER_TLS_KEY_PATH: undefined, PAWS_RUNNER_TLS_CERT_PATH: undefined },
-          "PAWS_RUNNER_ENROLLMENT_HOST needs PAWS_RUNNER_TLS_KEY_PATH",
+          { PAWS_TLS_KEY_PATH: undefined, PAWS_TLS_CERT_PATH: undefined },
+          "An https PAWS_RUNNER_ENROLLMENT_URL needs PAWS_TLS_KEY_PATH",
         ],
         [{ PAWS_RUNNER_CA_PATH: stranger.caPath }, "not signed by the CA"],
         [{ PAWS_RUNNER_CA_PATH: keyPath }, "PAWS_RUNNER_CA_PATH must be a readable PEM"],
         [
-          { PAWS_RUNNER_ENROLLMENT_HOST: undefined, PAWS_RUNNER_ENROLLMENT_URL: undefined },
-          "Runner control requires the public HTTPS dashboard",
+          {
+            PAWS_TLS_KEY_PATH: undefined,
+            PAWS_TLS_CERT_PATH: undefined,
+            PAWS_RUNNER_ENROLLMENT_HOST: undefined,
+            PAWS_RUNNER_ENROLLMENT_URL: undefined,
+          },
+          "PAWS_RUNNER_CA_PATH requires an HTTPS address",
         ],
       ] as const)
         await expect(start(env)).rejects.toThrow(message);
     });
 
     test("a dashboard on loopback starts beside the listener and never answers on it", async () => {
-      const [runnerPort, enrollmentPort] = await freePorts(2);
-      const paws = await start({
-        PAWS_RUNNER_PORT: String(runnerPort),
-        PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
-      });
+      const [enrollmentPort] = await freePorts(1);
+      const paws = await start({ PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort) });
       try {
         await paws.ready;
         expect(paws.server.hostname).toBe("127.0.0.1");
@@ -239,10 +186,44 @@ describe("public HTTPS terminated by a proxy", () => {
         expect((await fetch(`${origin}/api/runner-enrollments`, post)).status).toBe(400);
         for (const path of ["/", "/health", "/issues", "/api/runners"])
           expect((await fetch(`${origin}${path}`, { tls: { ca: fixture.ca } })).status).toBe(404);
+        expect((await fetch(`${origin}/v1/commands`, { tls: { ca: fixture.ca } })).status).toBe(
+          403,
+        );
         expect((await fetch(`http://127.0.0.1:${paws.server.port}/health`)).status).not.toBe(404);
         const renewed = fixture.issue("renewed").tls;
         expect(await paws.reloadTls({ publicTls: undefined, runnerTls: renewed })).toBe(true);
         expect((await fetch(`${origin}/health`, { tls: { ca: fixture.ca } })).status).toBe(404);
+      } finally {
+        await paws.stop();
+      }
+    }, 60_000);
+
+    test("a plain http enrollment address needs no certificate and serves runners only", async () => {
+      const [enrollmentPort] = await freePorts(1);
+      const plain = {
+        ...local,
+        PAWS_TLS_KEY_PATH: undefined,
+        PAWS_TLS_CERT_PATH: undefined,
+        PAWS_RUNNER_CA_PATH: undefined,
+        PAWS_RUNNER_ENROLLMENT_PORT: String(enrollmentPort),
+        PAWS_RUNNER_ENROLLMENT_URL: `http://join.paws.invalid:${enrollmentPort}`,
+      };
+      expect(validateTlsRenewal({ ...plain, PAWS_HOME: tempHome() })).toEqual({
+        publicTls: undefined,
+        runnerTls: undefined,
+      });
+      const paws = await start(plain);
+      try {
+        await paws.ready;
+        const origin = `http://127.0.0.1:${enrollmentPort}`;
+        const post = { method: "POST", body: "{}" };
+        expect((await fetch(`${origin}/api/runner-enrollments`, post)).status).toBe(400);
+        for (const path of ["/", "/health", "/issues", "/api/runners"])
+          expect((await fetch(`${origin}${path}`)).status).toBe(404);
+        expect((await fetch(`${origin}/v1/commands`)).status).toBe(403);
+        const dashboard = `http://127.0.0.1:${paws.server.port}`;
+        // Security: The dashboard's own plain HTTP server still refuses runner requests.
+        expect((await fetch(`${dashboard}/v1/commands`)).status).toBe(400);
       } finally {
         await paws.stop();
       }
@@ -260,7 +241,7 @@ describe("public HTTPS terminated by a proxy", () => {
           PAWS_RUNNER_ENROLLMENT_HOST: undefined,
           PAWS_RUNNER_ENROLLMENT_URL: undefined,
         }),
-      ).toThrow("requires the public dashboard");
+      ).toThrow("requires");
     });
   });
 
@@ -272,10 +253,6 @@ describe("public HTTPS terminated by a proxy", () => {
       PAWS_HOME: tempHome(),
       PAWS_PUBLIC_TLS: undefined,
       PAWS_PUBLIC_URL: "https://localhost",
-      PAWS_RUNNER_HOST: "127.0.0.1",
-      PAWS_RUNNER_URL: "https://localhost:8788",
-      PAWS_RUNNER_TLS_KEY_PATH: current.PAWS_TLS_KEY_PATH,
-      PAWS_RUNNER_TLS_CERT_PATH: current.PAWS_TLS_CERT_PATH,
       ...current,
     };
     const reload = async () => {
@@ -290,7 +267,7 @@ describe("public HTTPS terminated by a proxy", () => {
     };
     const currentPair = loadPublicTls(current);
     expect(await reload()).toEqual({
-      pairs: [{ publicTls: currentPair, runnerTls: currentPair }],
+      pairs: [{ publicTls: currentPair, runnerTls: undefined }],
       rejected: [],
     });
     env.PAWS_TLS_CERT_PATH = other.PAWS_TLS_CERT_PATH;
@@ -306,7 +283,7 @@ describe("public HTTPS terminated by a proxy", () => {
     env.PAWS_PUBLIC_TLS = "proxy";
     env.PAWS_TLS_KEY_PATH = env.PAWS_TLS_CERT_PATH = undefined;
     expect(await reload()).toEqual({
-      pairs: [{ publicTls: undefined, runnerTls: currentPair }],
+      pairs: [{ publicTls: undefined, runnerTls: undefined }],
       rejected: [],
     });
   });

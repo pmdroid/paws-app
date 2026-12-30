@@ -1,7 +1,8 @@
 export type WorkCommand = {
   type: "stop" | "cancel";
   itemId: string;
-  source: "linear" | "dashboard";
+  /* Invariant: `dashboard` for Paws itself, else the name of the issue source the command came from. */
+  source: string;
   requestedAt: number;
 };
 
@@ -26,7 +27,7 @@ export function parseWorkCommand(payload: unknown): WorkCommand | null {
   if (!payload || typeof payload !== "object") return null;
   const record = payload as Record<string, unknown>;
   if (record.type !== "stop" && record.type !== "cancel") return null;
-  if (record.source !== "linear" && record.source !== "dashboard") return null;
+  if (typeof record.source !== "string" || record.source.length === 0) return null;
   if (typeof record.itemId !== "string" || record.itemId.length === 0) return null;
   if (typeof record.requestedAt !== "number" || !Number.isFinite(record.requestedAt)) return null;
   return {

@@ -1,4 +1,9 @@
-export { checkBlockerHolds } from "./item-order";
+export {
+  blockerIdentity,
+  mergeBlockersSteps,
+  checkBlockerHolds,
+  stoppedBlockersSteps,
+} from "./item-order";
 export type { RunnerReleases, RunningDeploy } from "./item-order";
 export { blockingIssuesSteps, itemReadiness, itemReadinessSteps } from "./readiness";
 export type { ReadinessHold, ReadinessPhase } from "./readiness";

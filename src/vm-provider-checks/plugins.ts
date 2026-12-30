@@ -1,7 +1,8 @@
+import { releaseNetworkIssueVmHoldsSteps, type Db } from "../db";
 import { readVmProviderToken } from "../config";
-import { knownVm, vmKeyOf, type VmProviderPlugin } from "../plugins";
+import { vmKeyOf, type VmProviderPlugin } from "../plugins";
 import { isProvisioningError } from "../provisioning";
-import type { VmProviderCheckResult, VmProviderKeyCheck } from "./checks";
+import type { VmProviderCheckResult, VmProviderChecks, VmProviderKeyCheck } from "./checks";
 
 type Bundled = {
   definition: { name: string; vm?: { label: string } };
@@ -40,14 +41,14 @@ export function vmPluginKeyChecks(
     if (
       typeof plugin.checkKey !== "function" ||
       !vmKeyOf(plugin.definition) ||
-      knownVm(id) ||
+      Object.hasOwn(checks, id) ||
       ["host", "constructor"].includes(id)
     )
       continue;
     const check = plugin.checkKey.bind(plugin);
     checks[id] = async (signal) => {
       try {
-        const key = readVmProviderToken(home, id, false);
+        const key = readVmProviderToken(home, id);
         if (!key || signal.aborted) return failedKeyCheck(id, null);
         // Security: Only accept a known state. Plugin output and errors may contain the key.
         const { state } = await check(key, signal);
@@ -66,6 +67,26 @@ export function vmPluginKeyChecks(
     };
   }
   return checks;
+}
+
+/* Why: "Check now" on a plugin's page runs the check that Paws also runs every 6 hours, and saves its result, so the page and Health always say the same. */
+export function vmPluginPageChecks(checks: VmProviderChecks, db: Db) {
+  return checks.names.map((name) => {
+    const id = name.includes(":") ? name : `vm-provider:${name}`;
+    const run = async (_workspaceId: string, signal: AbortSignal) => {
+      const row = await checks.checkNow(name, signal);
+      // Why: An admin who fixed the network and checked it shouldn't wait until Paws tries again.
+      if (name.startsWith("network:") && (row?.state === "working" || row?.state === "limited"))
+        await db.run(releaseNetworkIssueVmHoldsSteps);
+      return row
+        ? { state: row.state, facts: row.facts }
+        : {
+            state: "limited" as const,
+            facts: [{ name: "key", text: "There is no saved key that Paws can check now." }],
+          };
+    };
+    return [id, run] as const;
+  });
 }
 
 function failedKeyCheck(provider: string, error: unknown): VmProviderCheckResult {

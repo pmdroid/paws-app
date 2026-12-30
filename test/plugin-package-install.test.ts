@@ -1,3 +1,4 @@
+import { noPlugins } from "./no-plugins";
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -10,9 +11,11 @@ import {
 import {
   beginImplementRun,
   bindWorkItemRepository,
+  addProviderKeyAccountSteps,
   createAgentAccount,
   insertQueuedItem,
   openVmAllocationsSteps,
+  providerKeyAccountsSteps,
   pluginPackageSteps,
   putWorkspaceUser,
   saveCloseoutPolicySummarySteps,
@@ -253,7 +256,7 @@ test("a plugin in use can't be removed", async () => {
     updatedAt: NOW,
   });
   await seed(db, (q) => q.orm.insert(q.t.issueSourceInstall).values(source("connected")));
-  await expect(packages.remove(actor, NAME)).rejects.toThrow("still connected");
+  await expect(packages.remove(actor, NAME)).rejects.toThrow("still in use");
   for (const change of [{ id: "different" }, { kind: "vm-provider" }]) {
     const version = "2.0.0";
     publish(packageFiles({ manifest: { version, ...change } }), NAME, version);
@@ -324,11 +327,6 @@ test("a check installs like other plugins, and stays while open work needs it", 
   await refused();
   await summary(["other"], later + 1);
   expect(await refresh(later + 2)).toBe(false);
-  await seed(db, (q) =>
-    q.orm.update(q.t.closeoutPolicySummary).set({ summary: { ok: true, commit: "a", checks: [] } }),
-  );
-  // Why: An older Paws saved no stage names, so its summary is read again at once.
-  expect(await refresh(later + 2)).toBe(true);
   expect(await packages.remove(actor, NAME)).toBe(true);
 
   await install();
@@ -353,15 +351,7 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       {
         store: db,
         packages,
-        installed: {
-          off: false,
-          issueSources: [],
-          agentProviders: [],
-          vmProviders: [],
-          exporters: [],
-          stages: [],
-          starts: new Map(),
-        },
+        installed: noPlugins,
         csrfToken: "token",
         principal: {
           workspaceId: actor.workspaceId,
@@ -385,14 +375,8 @@ test("the API is for admins, and with two workspaces for nobody", async () => {
       checkedAt: NOW,
     }),
   );
-  const list = async (userId?: string) =>
-    (await call("GET", undefined, userId ? { userId } : {})).json();
-  expect(await list(member)).toMatchObject({
-    canInstall: false,
-    plugins: [],
-    moved: [],
-    available: [],
-  });
+  const list = async () => (await call("GET")).json();
+  expect((await call("GET", undefined, { userId: member })).status).toBe(403);
   expect(await list()).toMatchObject({ canInstall: true });
   expect((await call("POST", wanted, { userId: member })).status).toBe(403);
   await expect(packages.install({ ...actor, userId: member }, wanted)).rejects.toThrow(
@@ -535,7 +519,7 @@ test("only Jira's own package provides Jira, and it stays while connected", asyn
       updatedAt: NOW,
     }),
   );
-  await expect(packages.remove(actor, jira)).rejects.toThrow("still connected");
+  await expect(packages.remove(actor, jira)).rejects.toThrow("still in use");
   // Why: With PAWS_PLUGINS=off nothing can disconnect Jira, so a package that stops Paws has to go anyway.
   running = false;
   expect(await packages.remove(actor, jira)).toBe(true);
@@ -556,14 +540,37 @@ test("only our own package installs as Claude, and a running one stays while it 
     workspaceId: actor.workspaceId,
     ownerUserId: actor.userId,
     agent: "claude",
-    label: "Claude",
     now: NOW,
   });
   await expect(packages.remove(actor, claude)).rejects.toThrow("still has accounts");
   running = false;
   expect(await packages.remove(actor, claude)).toBe(true);
   const accounts = await db.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
-  expect(accounts).toMatchObject([{ agent: "claude", label: "Claude" }]);
+  expect(accounts).toMatchObject([{ agent: "claude" }]);
+});
+
+test("a provider's saved key doesn't keep a coding agent installed", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  const claude = "@pmdroid/paws-plugin-claude";
+  publish(
+    packageFiles({ manifest: { kind: "agent-provider", id: "claude", package: claude } }),
+    claude,
+  );
+  await packages.install(actor, { package: claude, version: "1.0.0" });
+  const owner = { workspaceId: actor.workspaceId, ownerUserId: null };
+  await db.transaction((q) =>
+    addProviderKeyAccountSteps(q, {
+      ...owner,
+      agent: "claude",
+      provider: "anthropic",
+      label: "Anthropic",
+      now: NOW,
+    }),
+  );
+  expect(await packages.remove(actor, claude)).toBe(true);
+  expect(await db.run((q) => providerKeyAccountsSteps(q, owner))).toMatchObject([
+    { agent: "claude", provider: "anthropic" },
+  ]);
 });
 
 test("Hetzner's package stays while a server is open or still costs money", async () => {

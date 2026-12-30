@@ -7,12 +7,10 @@ import {
   isBlockerSatisfied,
   type WorkItemState,
 } from "./states";
-import { TASK_MODES, type TaskMode } from "./task";
 
 describe("isBlockerSatisfied", () => {
   test("a no-change decision only releases completed local code", () => {
     const blocker = {
-      mode: "code",
       state: "completed",
       mergeSha: null,
       deliveredHead: null,
@@ -25,32 +23,17 @@ describe("isBlockerSatisfied", () => {
     expect(isBlockerSatisfied({ ...blocker, state: "awaiting_input" })).toBe(false);
     expect(isBlockerSatisfied({ ...blocker, state: "cancelled" })).toBe(false);
   });
-  const satisfied = new Set([
-    "merged:code",
-    "merged:answer",
-    "merged:artifact",
-    "merged:plan",
-    "merged:null",
-    "completed:answer",
-    "completed:artifact",
-    "completed:plan",
-  ]);
   for (const state of WORK_ITEM_STATES)
-    for (const mode of [...TASK_MODES, null] as (TaskMode | null)[])
-      for (const mergeSha of [null, "", "merge-sha"]) {
-        test(`${state} ${mode} blocker with merge SHA ${mergeSha}`, () => {
-          const blocker = { state, mode, mergeSha, deliveredHead: null };
-          expect(isBlockerSatisfied({ ...blocker, delivery: "merge" })).toBe(
-            satisfied.has(`${state}:${mode}`) && (state !== "merged" || !!mergeSha),
-          );
-          expect(
-            isBlockerSatisfied({ ...blocker, delivery: "local_branch", deliveredHead: "head" }),
-          ).toBe(
-            state === "completed" ||
-              (satisfied.has(`${state}:${mode}`) && (state !== "merged" || !!mergeSha)),
-          );
-        });
-      }
+    for (const mergeSha of [null, "", "merge-sha"]) {
+      test(`${state} blocker with merge SHA ${mergeSha}`, () => {
+        const blocker = { state, mergeSha, deliveredHead: null };
+        const done = state === "merged" && !!mergeSha;
+        expect(isBlockerSatisfied({ ...blocker, delivery: "merge" })).toBe(done);
+        expect(
+          isBlockerSatisfied({ ...blocker, delivery: "local_branch", deliveredHead: "head" }),
+        ).toBe(done || state === "completed");
+      });
+    }
 });
 
 describe("holdsExecution", () => {

@@ -11,26 +11,15 @@ export function notVmHostEnrollmentWhere(q: Q, runnerId: AnyColumn) {
   );
 }
 
-export type VmHostSettings = {
-  vmVcpus: number;
-  vmMemoryGb: number;
-  vmDiskGb: number;
-  reserveVcpus: number;
-  reserveMemoryGb: number;
-  slotCap: number | null;
-};
-
-export type VmHostRow = VmHostSettings & { runnerId: string; updatedAt: number; updatedBy: string };
-
 export type VmHostMachine = {
   runnerId: string;
   cpuCount: number | null;
   memoryTotalBytes: number | null;
-  host: VmHostRow | null;
+  host: boolean;
 };
 
 export function* vmHostMachineSteps(q: Q, workspaceId: string, runnerId: string) {
-  const { runner, runnerHostStatus: status, vmHost } = q.t;
+  const { runner, runnerHostStatus: status } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -44,8 +33,7 @@ export function* vmHostMachineSteps(q: Q, workspaceId: string, runnerId: string)
       .where(and(eq(runner.id, runnerId), eq(runner.workspaceId, workspaceId))),
   );
   if (!row) return null;
-  const host = yield* q.one(q.orm.select().from(vmHost).where(eq(vmHost.runnerId, runnerId)));
-  return { ...row, host: (host ?? null) as VmHostRow | null } as VmHostMachine & {
+  return { ...row, host: yield* runnerIsVmHostSteps(q, runnerId) } satisfies VmHostMachine & {
     ownerUserId: string;
   };
 }
@@ -60,7 +48,7 @@ export function* runnerIsVmHostSteps(q: Q, runnerId: string) {
 
 export function* saveVmHostSteps(
   q: Q,
-  input: VmHostSettings & { runnerId: string; updatedAt: number; updatedBy: string },
+  input: { runnerId: string; updatedAt: number; updatedBy: string },
 ) {
   const { runnerId: _runnerId, ...set } = input;
   yield* q.exec(
@@ -78,7 +66,7 @@ export function* deleteVmHostSteps(q: Q, runnerId: string) {
 
 export function* workspaceVmHostsSteps(q: Q, workspaceId: string, now?: number) {
   const { runner, runnerHostStatus: status, vmHost } = q.t;
-  const rows = yield* q.all(
+  return yield* q.all(
     q.orm
       .select({
         runnerId: runner.id,
@@ -87,7 +75,6 @@ export function* workspaceVmHostsSteps(q: Q, workspaceId: string, now?: number) 
         ownerUserId: runner.ownerUserId,
         cpuCount: status.cpuCount,
         memoryTotalBytes: status.memoryTotalBytes,
-        host: vmHost,
       })
       .from(vmHost)
       .innerJoin(runner, eq(runner.id, vmHost.runnerId))
@@ -102,12 +89,6 @@ export function* workspaceVmHostsSteps(q: Q, workspaceId: string, now?: number) 
       )
       .orderBy(runner.id),
   );
-  return rows as (VmHostMachine & {
-    host: VmHostRow;
-    name: string;
-    status: string;
-    ownerUserId: string;
-  })[];
 }
 
 export function* recordVmHostDisksSteps(

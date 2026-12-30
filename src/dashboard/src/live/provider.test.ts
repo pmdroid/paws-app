@@ -1,3 +1,4 @@
+import { recordWaitSteps } from "../../../db";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,7 +21,6 @@ import {
   insertRun,
   reviewFindingKey,
   saveReviewFindingIssue,
-  LINEAR_WEBHOOK_FIX,
   joinMergeQueue,
   keepTaskMergeSettings,
   putWorkspaceUser,
@@ -30,7 +30,6 @@ import {
   saveCloseoutBypassChecks,
   saveCloseoutRecovery,
   saveEvidence,
-  saveTaskMode,
   setCurrentRun,
   startCloseoutRound,
   upsertCloseoutStep,
@@ -44,6 +43,7 @@ import {
 import { seedCommand, seedRunner, seedWork } from "../../../../test/runner-rows";
 import { blockIssues, seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
+import { labelledDb } from "../../../../test/source-fresh-start";
 import {
   type IssueCheckLogResponse,
   parseIssueDetailResponse,
@@ -72,6 +72,22 @@ async function database(): Promise<Db> {
   open.push(store.close);
   return store.db;
 }
+
+const linearDatabase = async () => labelledDb(await database(), { linear: "Linear" });
+
+const setIssueUrl = (db: Db, id: string, issueUrl: string) =>
+  seed(db, (q) =>
+    q.orm
+      .update(q.t.workItem)
+      .set({
+        issueProvider: "linear",
+        issueExternalId: id,
+        issueKey: id,
+        issueInstance: "install",
+        issueUrl,
+      })
+      .where(eq(q.t.workItem.id, id)),
+  );
 
 async function listRecords(provider: Parameters<typeof issueRecords>[0]) {
   const records = await issueRecords(provider);
@@ -238,7 +254,7 @@ describe("live status provider", () => {
   });
 
   test("HTTP questions hand off to their own persisted Linear session", async () => {
-    const db = await database();
+    const db = await linearDatabase();
     const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "new-session" });
     await seedQuestion(db, item.id, "question-session");
     const source = "https://linear.app/paws/issue/ENG-1/demo#agent-session-question";
@@ -266,7 +282,6 @@ describe("live status provider", () => {
 
   test.each([
     ["agent", true],
-    ["plan-approval", true],
     ["push-outage", true],
     ["policy-outage", true],
     ["link", false],
@@ -287,19 +302,23 @@ describe("live status provider", () => {
     "https://private:secret@linear.app/question",
     "https://uploads.linear.app/question?signature=secret",
     "https://linear.app:444/question",
-  ])("question handoff falls back safely from an unsafe source %s", async (url) => {
-    const db = await database();
-    const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
-    await seedQuestion(db, item.id, "session");
-    await inboxEvent(db, {
-      dedupeKey: "event",
-      sessionId: "session",
-      payload: { agentSession: { url } },
-    });
-    expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([
-      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-1" },
-    ]);
-  });
+  ])(
+    "question handoff falls back to the issue's own link from an unsafe source %s",
+    async (url) => {
+      const db = await linearDatabase();
+      const item = await insertQueuedItem(db, { id: "ENG-1", sessionKey: "session" });
+      await setIssueUrl(db, item.id, "https://linear.app/paws/issue/ENG-1");
+      await seedQuestion(db, item.id, "session");
+      await inboxEvent(db, {
+        dedupeKey: "event",
+        sessionId: "session",
+        payload: { agentSession: { url } },
+      });
+      expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([
+        { label: "Answer in Linear", href: "https://linear.app/paws/issue/ENG-1" },
+      ]);
+    },
+  );
 
   test("the issue list carries the workspace owner ID only for owned rows", async () => {
     const db = await database();
@@ -322,14 +341,12 @@ describe("live status provider", () => {
     expect((await provider.issue("ENG-301"))?.issue.owner).toBe("Ada");
   });
 
-  test("a Linear question without session metadata uses its readable issue key", async () => {
+  test("a question with no saved link has none, so no address is made up", async () => {
     const db = await database();
     const item = await insertQueuedItem(db, { id: "ENG-123", sessionKey: "session" });
     await updateItem(db, item.id, { linearIssueId: "9cfb482a-81e3-4154-b5b9-2c805e70a02d" });
     await seedQuestion(db, item.id, "session");
-    expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([
-      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-123" },
-    ]);
+    expect((await createLiveStatusProvider(db).questions()).questions[0]?.links).toEqual([]);
   });
 
   test("a question about work with no issue has no Linear link or Linear session", async () => {
@@ -509,8 +526,6 @@ describe("live status provider", () => {
 
   test("HTTP status reads each run's pinned reviewer independently of current settings", async () => {
     const db = await database();
-    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
-    homes.push(home);
     const profiles = ["grok", "claude", "codex"] as const;
     for (const [index, reviewer] of profiles.entries()) {
       const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
@@ -518,19 +533,15 @@ describe("live status provider", () => {
       await seed(db, (q) =>
         q.orm.update(q.t.run).set({ agent: "codex" }).where(eq(q.t.run.id, run.id)),
       );
-      const dir = join(home, "runs", run.id);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "agent-profile.json"),
-        JSON.stringify({
-          profiles: {
-            implementer: { agent: "codex", model: "model-a" },
-            reviewer: { agent: reviewer, model: "model-b" },
-          },
-        }),
-      );
+      const snapshot = {
+        profiles: {
+          implementer: { agent: "codex", model: "model-a" },
+          reviewer: { agent: reviewer, model: "model-b" },
+        },
+      };
+      await db.run((q) => saveRunProfileSteps(q, run.id, snapshot, 3));
     }
-    const options = { store: db, closeoutHome: home, env: { PAWS_HOME: join(home, "wrong") } };
+    const options = { store: db, env: {} };
     const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues"), options);
     expect(response?.status).toBe(200);
     const detail = async (id: string) => {
@@ -543,38 +554,8 @@ describe("live status provider", () => {
       return parsed.response.runs[0]!;
     };
     const runs = [await detail("ENG-1"), await detail("ENG-2"), await detail("ENG-3")];
-    expect(runs.map((run) => run.reviewer)).toEqual(["Grok", "Claude", "Codex"]);
+    expect(runs.map((run) => run.reviewer)).toEqual(["grok", "Claude", "Codex"]);
     expect(runs.every((run) => run.agent === "Codex")).toBe(true);
-    const fromEnv = await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue("ENG-1");
-    expect(fromEnv?.runs[0]?.reviewer).toBe("Grok");
-  });
-
-  test("a run's stored profile names its reviewer over a stale or missing local file", async () => {
-    const db = await database();
-    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
-    homes.push(home);
-    const profile = (reviewer: string) => ({
-      profiles: {
-        implementer: { agent: "codex", model: "model-a" },
-        reviewer: { agent: reviewer, model: "model-b" },
-      },
-    });
-    for (const [index, reviewer] of ["grok", "claude"].entries()) {
-      const item = await insertQueuedItem(db, { id: `ENG-${index + 1}`, title: "Review", now: 1 });
-      const { run } = await beginImplementRun(db, item.id, 2);
-      await db.run((q) => saveRunProfileSteps(q, run.id, profile(reviewer), 3));
-      if (index === 0) {
-        mkdirSync(join(home, "runs", run.id), { recursive: true });
-        writeFileSync(
-          join(home, "runs", run.id, "agent-profile.json"),
-          JSON.stringify(profile("codex")),
-        );
-      }
-    }
-    const reviewer = async (id: string) =>
-      (await createLiveStatusProvider(db, { env: { PAWS_HOME: home } }).issue(id))?.runs[0]
-        ?.reviewer;
-    expect([await reviewer("ENG-1"), await reviewer("ENG-2")]).toEqual(["Grok", "Claude"]);
   });
 
   test("a run's stored route becomes the route fields, and partial snapshots show none", async () => {
@@ -582,7 +563,7 @@ describe("live status provider", () => {
     const matched = {
       name: "docs",
       preset: "cheap",
-      review: "security",
+      checks: "docs-only",
       reasons: ["only docs paths"],
       unrouted: { agent: "claude", model: "opus" },
     };
@@ -628,14 +609,14 @@ describe("live status provider", () => {
       name: "docs",
       preset: "cheap",
       reasons: ["only docs paths"],
-      reviewSkipped: true,
+      checks: "docs-only",
     });
     expect(await route("ENG-2")).toEqual({ none: "no rule matched" });
     expect(await route("ENG-3")).toEqual({
       name: "docs",
       preset: "cheap",
       reasons: ["only docs paths"],
-      reviewSkipped: false,
+      checks: "docs-only",
       restarted: { on: "Claude opus", reason: "scope exceeded" },
     });
     for (const id of ["ENG-4", "ENG-5", "ENG-6"]) expect(await route(id)).toBeUndefined();
@@ -646,30 +627,24 @@ describe("live status provider", () => {
 
   test("missing or invalid saved reviewers do not invent a Codex reviewer or break status", async () => {
     const db = await database();
-    const home = mkdtempSync(join(tmpdir(), "paws-status-reviewer-"));
-    homes.push(home);
     const item = await insertQueuedItem(db, { id: "ENG-1", title: "Review", now: 1 });
     const { run } = await beginImplementRun(db, item.id, 2);
-    const dir = join(home, "runs", run.id);
-    mkdirSync(dir, { recursive: true });
     for (const snapshot of [
       undefined,
-      "{",
-      "null",
-      "{}",
-      JSON.stringify({ profiles: { reviewer: { agent: "unexpected-secret" } } }),
+      {},
+      { profiles: null },
+      { profiles: { reviewer: { agent: "unexpected secret" } } },
     ]) {
-      if (snapshot !== undefined) writeFileSync(join(dir, "agent-profile.json"), snapshot);
+      if (snapshot !== undefined) await db.run((q) => saveRunProfileSteps(q, run.id, snapshot, 3));
       const response = await handleStatusRequest(new Request("http://127.0.0.1/api/issues/ENG-1"), {
         store: db,
-        closeoutHome: home,
         env: {},
       });
       expect(response?.status).toBe(200);
       const body = parseIssueDetailResponse(await response!.json());
       expect(body.ok).toBe(true);
       if (body.ok) expect(body.response.runs[0]?.reviewer).toBe("Unknown");
-      expect(JSON.stringify(body)).not.toContain("unexpected-secret");
+      expect(JSON.stringify(body)).not.toContain("unexpected secret");
     }
   });
 
@@ -740,17 +715,11 @@ describe("live status provider", () => {
       payload: { sessionId: "ses_1", kind: "thought", body: "Need a product decision." },
       now,
     });
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: "ask:q-archived",
-      payload: {
-        sessionId: "ses_1",
-        body: "Include archived rows?\n\nReply with one of the options, or answer in your own words.",
-        options: ["yes", "no"],
-      },
-      now,
+    await seedQuestion(db, waiting.id, "ses_1", {
+      id: "q-archived",
+      body: "Include archived rows?",
+      options: ["yes", "no"],
+      createdAt: now,
     });
     await enqueueOutbox(db, {
       target: "linear",
@@ -797,7 +766,7 @@ describe("live status provider", () => {
     expect(records.runs.map((run) => run.itemId).sort()).toEqual(["ENG-2", "ENG-3"]);
     const parked = records.runs.find((run) => run.itemId === "ENG-2");
     expect(parked?.state).toBe("awaiting_input");
-    expect(parked?.agent).toBe("Cursor");
+    expect(parked?.agent).toBe("cursor");
     expect(parked?.activity.some((line) => line.text === "Need a product decision.")).toBe(true);
     expect((await provider.questions()).questions).toEqual([
       expect.objectContaining({
@@ -807,12 +776,7 @@ describe("live status provider", () => {
         options: ["yes", "no"],
         kind: "decision",
         urgency: "blocking",
-        links: [
-          {
-            label: "Answer in Linear",
-            href: `https://linear.app/issue/${waiting.linearIdentifier}`,
-          },
-        ],
+        links: [],
       }),
     ]);
     const verdict = records.verdicts.find((entry) => entry.itemId === "ENG-3");
@@ -839,29 +803,6 @@ describe("live status provider", () => {
       state: "open",
     });
     expect(JSON.stringify(list)).not.toContain("Audit log export");
-  });
-
-  test("a waiting task without a question row shows its question:<id> elicitation", async () => {
-    const db = await database();
-    const now = 1_700_000_000_000;
-    const item = await insertQueuedItem(db, { id: "ENG-2", sessionKey: "ses_1", now });
-    await beginImplementRun(db, item.id, now);
-    await applyWorkItemEvent(db, item.id, "blocking_question");
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: "question:q-help",
-      payload: { sessionId: "ses_1", body: "Closeout needs your help." },
-      now,
-    });
-    expect((await createLiveStatusProvider(db).questions()).questions).toEqual([
-      expect.objectContaining({
-        id: "q-help",
-        itemId: "ENG-2",
-        title: "Closeout needs your help.",
-      }),
-    ]);
   });
 
   test("a bypass link ask carries its failed checks and the policy it binds to", async () => {
@@ -1030,9 +971,7 @@ describe("live status provider", () => {
     });
     expect(ask.spend).not.toHaveProperty("turns.granted");
     expect(ask.decisions).toEqual(["continue", "stop"]);
-    expect(parsed.response.questions[0]!.links).toEqual([
-      { label: "Answer in Linear", href: "https://linear.app/issue/ENG-7" },
-    ]);
+    expect(parsed.response.questions[0]!.links).toEqual([]);
   });
 
   test("a rounds ask carries its split option and why Paws recommends it", async () => {
@@ -1233,10 +1172,16 @@ describe("live status provider", () => {
           payload: {
             itemId: review.id,
             head,
-            mergeWait: { reason: "review", message: "Waiting for an approving review.", at: 4 },
           },
         })
         .where(sql`${q.t.job.payload}->>'itemId' = ${review.id}`),
+    );
+    await db.transaction((q) =>
+      recordWaitSteps(
+        q,
+        { itemId: review.id, reason: "review", line: "Waiting for an approving review." },
+        4,
+      ),
     );
     await keepTaskMergeSettings(
       db,
@@ -2023,7 +1968,7 @@ describe("live status provider", () => {
     const { run } = await beginImplementRun(db, item.id, now);
     await applyWorkItemEvent(db, item.id, "turn_ended");
     await withoutForeignKeys(db);
-    await seedRunner(db, "box");
+    await seedRunner(db, "box", { lastSeenAt: now + 180_000 });
     await seedCommand(db, `command-${run.id}`, { runnerId: "box", runId: run.id, kind: "review" });
     await seedWork(db, run.id, "box");
     const identity = {
@@ -2093,6 +2038,8 @@ describe("live status provider", () => {
       payload: { itemId: item.id, capacityWait: { since: now, attempt: 0, runnerIds: ["box"] } },
     });
     expect((await read()).waiting).toEqual({ kind: "slot" });
+    const offline = createLiveStatusProvider(db, { now: () => new Date(now + 300_000) });
+    expect((await offline.issue(item.id))!.verdicts[0]!.checks[0]!.waiting).toBeNull();
     const resetsAt = now + 240_000;
     await startUsagePause(db, {
       runId: run.id,
@@ -2336,37 +2283,31 @@ describe("live status provider", () => {
   });
 
   test.each([
-    ["merged", "code", null, true],
-    ["merged", "code", "merged-head", false],
-    ["completed", "code", null, true],
-    ["completed", "answer", null, false],
-    ["completed", "artifact", null, false],
-    ["cancelled", "code", null, true],
-  ] as const)(
-    "blocker %s in %s mode with merge SHA %s is named: %s",
-    async (state, mode, mergeSha, named) => {
-      const db = await database();
-      const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
-      const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
-      await updateItem(db, blocker.id, { state });
-      await saveTaskMode(db, blocker.id, mode);
-      if (mergeSha)
-        await recordConfirmedRemoteMerge(db, {
-          itemId: blocker.id,
-          repositoryOwner: "pmdroid",
-          repositoryName: "paws-app",
-          pullNumber: 1,
-          pullUrl: null,
-          mergeSha,
-          confirmedAt: 30,
-        });
-      await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
-      const list = await createLiveStatusProvider(db).issues();
-      const item = list.issues.find((entry) => entry.id === "PAS-710")!;
-      expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
-      expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
-    },
-  );
+    ["merged", null, true],
+    ["merged", "merged-head", false],
+    ["completed", null, true],
+    ["cancelled", null, true],
+  ] as const)("blocker %s with merge SHA %s is named: %s", async (state, mergeSha, named) => {
+    const db = await database();
+    const blocker = await insertQueuedItem(db, { id: "PAS-709", now: 10 });
+    const blocked = await insertQueuedItem(db, { id: "PAS-710", now: 20 });
+    await updateItem(db, blocker.id, { state });
+    if (mergeSha)
+      await recordConfirmedRemoteMerge(db, {
+        itemId: blocker.id,
+        repositoryOwner: "pmdroid",
+        repositoryName: "paws-app",
+        pullNumber: 1,
+        pullUrl: null,
+        mergeSha,
+        confirmedAt: 30,
+      });
+    await blockIssues(db, [blocker.linearIssueId!, blocked.linearIssueId!]);
+    const list = await createLiveStatusProvider(db).issues();
+    const item = list.issues.find((entry) => entry.id === "PAS-710")!;
+    expect(item.blockers).toEqual(named ? ["PAS-709"] : []);
+    expect(waitReason(item)).toBe(named ? "Blocked by PAS-709" : "Waiting to start");
+  });
 
   test("task blocks use the latest item on a Linear issue and skip issues with no item", async () => {
     const db = await database();
@@ -2391,22 +2332,32 @@ describe("live status provider", () => {
     expect(statusIntegrity(await listRecords(provider))).toEqual([]);
   });
 
-  test("the overview carries the warning when Linear may have disabled the webhook", async () => {
+  test("the overview carries what the viewer's trackers say about their webhooks", async () => {
     const db = await database();
-    const overview = async (atMs: number) =>
-      await createLiveStatusProvider(db, { now: () => new Date(atMs) }).overview();
-    expect((await overview(10_000)).linearWebhook).toBeNull();
-    await seed(db, (q) =>
-      q.orm.insert(q.t.syncCursor).values({ name: "linear:webhook", cursorMs: 1000 }),
-    );
-    expect((await overview(10_000)).linearWebhook).toBeNull();
-    await seed(db, (q) =>
-      q.orm.insert(q.t.syncCursor).values({ name: "linear:webhook-missed", cursorMs: 5000 }),
-    );
-    expect((await overview(10_000)).linearWebhook).toEqual({
-      warning: "Linear session webhooks aren't arriving; Paws is polling every minute",
-      fix: LINEAR_WEBHOOK_FIX,
-      lastVerifiedAt: new Date(1000).toISOString(),
-    });
+    const alert = {
+      id: "issue-provider:orbit",
+      label: "Orbit",
+      text: "No webhook arrived for an hour",
+      fix: "Turn the webhook on again.",
+    };
+    const asked: string[] = [];
+    const overview = (viewer?: { workspaceId: string; userId: string }) =>
+      createLiveStatusProvider(db, {
+        ...(viewer ? { viewer } : {}),
+        trackerAlerts: async (workspaceId) => {
+          asked.push(workspaceId);
+          return [
+            { ...alert, lastOkAt: 1000 },
+            { ...alert, lastOkAt: null },
+          ];
+        },
+      }).overview();
+    expect((await overview()).trackerAlerts).toEqual([]);
+    expect(asked).toEqual([]);
+    expect((await overview({ workspaceId: "ws", userId: "ada" })).trackerAlerts).toEqual([
+      { ...alert, lastOkAt: new Date(1000).toISOString() },
+      { ...alert, lastOkAt: null },
+    ]);
+    expect(asked).toEqual(["ws"]);
   });
 });

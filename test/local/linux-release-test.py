@@ -1,7 +1,6 @@
 import argparse
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import importlib.util
 import io
@@ -10,6 +9,7 @@ import os
 import pathlib
 import platform
 import pwd
+import re
 import shlex
 import shutil
 import stat
@@ -20,6 +20,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.error
 from unittest import mock
 from types import SimpleNamespace
 
@@ -31,17 +32,25 @@ spec.loader.exec_module(release)
 DEVELOPMENT = ("typescript", "oxlint", "@types/bun")
 
 
-AGENT_MANIFEST = pathlib.Path(sys.argv[1]).with_name("agents.json")
+REPOSITORY = pathlib.Path(sys.argv[1]).resolve().parents[2]
 
 
-def synthetic_source(source, agents=None):
+def load_packager():
+    specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
+    packager = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(packager)
+    packager.RUNNER_PLUGINS = ()
+    packager.RUNNER_DEPENDENCIES = ("adapter", "media")
+    packager.check_imports = mock.Mock()
+    return packager
+
+
+def synthetic_source(source):
     for name in release.REQUIRED:
         path = source / name.removeprefix("app/")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"synthetic package file")
-    agents = agents if agents is not None else AGENT_MANIFEST.read_bytes()
-    (source / "deploy/linux/agents.json").write_bytes(agents)
-    (source / "mise.toml").write_bytes(AGENT_MANIFEST.parents[2].joinpath("mise.toml").read_bytes())
+    (source / "mise.toml").write_bytes((REPOSITORY / "mise.toml").read_bytes())
     for name in ("adapter", "media"):
         (source / "node_modules" / name).mkdir(parents=True, exist_ok=True)
         (source / "node_modules" / name / "package.json").write_text(json.dumps({"name": name, "version": "1.0.0"}))
@@ -63,85 +72,8 @@ class ReleaseVerification(unittest.TestCase):
         self.archive()
         self.sign()
 
-    def test_active_execution_refusal_preserves_running_broker(self):
-        specification = importlib.util.spec_from_file_location("installer", pathlib.Path(sys.argv[1]).with_name("install.py"))
-        installer = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(installer)
-        calls = []
-        def systemctl(arguments):
-            calls.append(arguments)
-            if arguments[1] == "list-unit-files":
-                return b"paws-runner.service enabled\npaws-runner-broker.socket enabled\npaws-runner-broker.service enabled\n"
-            if arguments[1] == "list-units":
-                return b"paws-check-witness@01K00000000000000000000000.service loaded active running\n"
-            return b""
-        installer.release.command = systemctl
-        with self.assertRaises(ValueError):
-            installer.stop_for_install()
-        self.assertFalse(any(arguments[1] == "stop" for arguments in calls))
-
-    def test_extracted_directories_remain_searchable_under_private_umask(self):
-        specification = importlib.util.spec_from_file_location("installer", pathlib.Path(sys.argv[1]).with_name("install.py"))
-        installer = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(installer)
-        destination = self.root / "extracted"
-        destination.mkdir()
-        previous = os.umask(0o077)
-        try:
-            installer.extract_verified(self.artifact, destination)
-        finally:
-            os.umask(previous)
-        for directory in (destination / "app", destination / "app/src", destination / "app/node_modules", destination / "app/node_modules/.bin", destination / "deploy/linux", destination / "bin"):
-            self.assertEqual(directory.stat().st_mode & 0o7777, 0o755)
-
-    def test_fresh_install_does_not_request_absent_unit_names(self):
-        specification = importlib.util.spec_from_file_location("installer", pathlib.Path(sys.argv[1]).with_name("install.py"))
-        installer = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(installer)
-        calls = []
-        def systemctl(arguments):
-            calls.append(arguments)
-            if arguments[1] == "list-unit-files" and len(arguments) > 4:
-                raise ValueError("Required command failed: /usr/bin/systemctl")
-            return b""
-        installer.release.command = systemctl
-        installer.stop_for_install()
-        self.assertEqual([arguments[1] for arguments in calls], ["list-units", "list-unit-files", "list-units"])
-
-    def test_update_stops_only_installed_exact_unit_names(self):
-        specification = importlib.util.spec_from_file_location("installer", pathlib.Path(sys.argv[1]).with_name("install.py"))
-        installer = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(installer)
-        calls = []
-        def systemctl(arguments):
-            calls.append(arguments)
-            if arguments[1] == "list-unit-files":
-                return b"unrelated.service enabled\npaws-runner.service disabled\npaws-runner-broker.socket enabled\npaws-runner-broker.service.backup enabled\n"
-            return b""
-        installer.release.command = systemctl
-        installer.stop_for_install()
-        self.assertEqual([arguments for arguments in calls if arguments[1] == "stop"], [["/usr/bin/systemctl", "stop", "--", "paws-runner.service", "paws-runner-broker.socket"]])
-        self.assertEqual(calls[-1][1], "list-units")
-
-    def test_unit_enumeration_failure_does_not_stop_services(self):
-        specification = importlib.util.spec_from_file_location("installer", pathlib.Path(sys.argv[1]).with_name("install.py"))
-        installer = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(installer)
-        calls = []
-        def systemctl(arguments):
-            calls.append(arguments)
-            if arguments[1] == "list-unit-files":
-                raise ValueError("Required command failed: /usr/bin/systemctl")
-            return b""
-        installer.release.command = systemctl
-        with self.assertRaisesRegex(ValueError, "Required command failed"):
-            installer.stop_for_install()
-        self.assertFalse(any(arguments[1] == "stop" for arguments in calls))
-
     def test_packaged_launcher_targets_are_validated_and_archived(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         for index, target in enumerate(("adapter/dist/cli.js", "adapter/.hidden/cli.js", "adapter/dist/cli!.js")):
             with self.subTest(target=target):
                 source = self.root / ("source-" + str(index))
@@ -166,17 +98,14 @@ class ReleaseVerification(unittest.TestCase):
                         with tarfile.open(output / "artifact.tar") as archive:
                             self.assertEqual(archive.extractfile("bin/paws-runner").read(), release.RUNNER_LAUNCHER)
                             adapter = archive.extractfile("app/node_modules/.bin/adapter").read().decode()
-                            self.assertIn("exec /opt/paws-runner/bin/bun --no-env-file '/opt/paws-runner/current/node_modules/" + target, adapter)
+                            self.assertIn("exec /opt/paws-runner/bin/bun --no-env-file '/opt/paws-runner/node_modules/" + target, adapter)
                             self.assertNotIn("/usr/bin/node", adapter)
-                        self.assertFalse(any(name.startswith("app/node_modules/.bin/") and name.rsplit("/", 1)[1] in release.PROVIDER_EXECUTABLES for name in members))
                     else:
                         with self.assertRaises(ValueError):
                             packager.pack(arguments)
 
     def test_dependency_files_with_unsafe_names_are_left_out(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-unsafe"
         synthetic_source(source)
         fixture = source / "node_modules/media/test/fixtures/av01,aac.avi"
@@ -200,9 +129,7 @@ class ReleaseVerification(unittest.TestCase):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-unsafe-src"}))
 
     def test_production_install_runs_the_pinned_bun_apart_from_the_checkout(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-install"
         synthetic_source(source)
         (source / "bun.lock").write_bytes(b"synthetic lockfile")
@@ -225,9 +152,7 @@ class ReleaseVerification(unittest.TestCase):
                 packager.install_production(pathlib.Path("/pinned/bun"), source, self.root / "install-failed")
 
     def test_packed_dependencies_are_production_glibc_packages_only(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-production"
         synthetic_source(source)
         (source / "node_modules/only-in-checkout").mkdir()
@@ -274,17 +199,6 @@ class ReleaseVerification(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs a development dependency: typescript"):
                 packager.pack(argparse.Namespace(**{**vars(arguments), "output": self.root / "package-production-hard"}))
 
-    def test_archive_that_ships_a_coding_agent_is_rejected(self):
-        for extra in ("app/node_modules/@openai/codex/bin/codex.js", "app/node_modules/@opencode/cli/package.json", "app/node_modules/.bin/claude-agent-acp"):
-            with self.subTest(extra=extra):
-                with tarfile.open(self.artifact, "w") as archive:
-                    for name in release.REQUIRED | {extra}:
-                        member = tarfile.TarInfo(name)
-                        member.mode = 0o755
-                        archive.addfile(member, io.BytesIO())
-                with self.assertRaisesRegex(ValueError, "agents.json"):
-                    release.inspect_archive(self.artifact)
-
     def test_mise_is_pinned_for_both_architectures(self):
         self.assertRegex(release.MISE_VERSION, r"\A[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,4}\Z")
         self.assertEqual(set(release.MISE_SHA256), {"linux-x64", "linux-arm64"})
@@ -311,9 +225,7 @@ class ReleaseVerification(unittest.TestCase):
         self.assertEqual(requested, [release.mise_url("linux-x64"), release.mise_url("linux-arm64")])
 
     def test_mise_with_a_wrong_checksum_fails_the_package_build(self):
-        specification = importlib.util.spec_from_file_location("packager", pathlib.Path(sys.argv[1]).with_name("package.py"))
-        packager = importlib.util.module_from_spec(specification)
-        specification.loader.exec_module(packager)
+        packager = load_packager()
         source = self.root / "source-mise"
         synthetic_source(source)
         runtime = self.root / "bun-mise"
@@ -345,7 +257,7 @@ class ReleaseVerification(unittest.TestCase):
             release.inspect_archive(self.artifact)
 
     def test_runner_launcher_runs_the_runner_entry_on_the_bundled_bun(self):
-        self.assertEqual(release.RUNNER_LAUNCHER, b'#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/current/src/runner-cli/main.ts "$@"\n')
+        self.assertEqual(release.RUNNER_LAUNCHER, b'#!/bin/sh\nexec /opt/paws-runner/bin/bun --no-env-file --config=/dev/null /opt/paws-runner/src/runner-cli/main.ts "$@"\n')
         self.assertIn("app/src/runner-cli/main.ts", release.REQUIRED)
         root = self.root / "launcher"
         (root / "bin").mkdir(parents=True)
@@ -356,7 +268,7 @@ class ReleaseVerification(unittest.TestCase):
         launcher.write_bytes(release.RUNNER_LAUNCHER.replace(b"/opt/paws-runner/bin/bun", str(bun).encode()))
         launcher.chmod(0o755)
         completed = subprocess.run([str(launcher), "runner", "worker", "--execution-id", "it's spaced"], env=release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=10)
-        self.assertEqual(completed.stdout.decode().splitlines(), ["--no-env-file", "--config=/dev/null", "/opt/paws-runner/current/src/runner-cli/main.ts", "runner", "worker", "--execution-id", "it's spaced"])
+        self.assertEqual(completed.stdout.decode().splitlines(), ["--no-env-file", "--config=/dev/null", "/opt/paws-runner/src/runner-cli/main.ts", "runner", "worker", "--execution-id", "it's spaced"])
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -430,7 +342,7 @@ class ReleaseVerification(unittest.TestCase):
                     self.verify()
 
     def test_duplicate_member_and_unsafe_modes_fail(self):
-        for name, mode in (("app/src/index.ts", 0o644), ("app/src/extra.ts", 0o4777), ("app/src/extra.ts", 0o666)):
+        for name, mode in (("app/src/runner-cli/main.ts", 0o644), ("app/src/extra.ts", 0o4777), ("app/src/extra.ts", 0o666)):
             with self.subTest(name=name, mode=mode):
                 member = tarfile.TarInfo(name)
                 member.mode = mode
@@ -452,8 +364,8 @@ class ReleaseVerification(unittest.TestCase):
             self.verify()
 
 
-def load(name):
-    specification = importlib.util.spec_from_file_location(name.replace("-", "_"), pathlib.Path(sys.argv[1]).with_name(name + ".py"))
+def load(name, folder="deploy/linux"):
+    specification = importlib.util.spec_from_file_location(name.replace("-", "_"), REPOSITORY / folder / (name + ".py"))
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
@@ -468,34 +380,10 @@ input.on("line", (line) => {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { name: NAME, version: VERSION, argv: process.argv.slice(2), file: __filename } }) + "\\n");
 });
 """
-NATIVE_AGENT = """#!/bin/sh
-read -r line
-printf '{"jsonrpc":"2.0","id":1,"result":{"name":"NAME","version":"VERSION","argv":["%s"],"file":"%s"}}\\n' "$*" "$0"
-exec cat >/dev/null
-"""
 
 
 def node_agent(name, version):
     return NODE_AGENT.replace("NAME", json.dumps(name)).replace("VERSION", json.dumps(version)).encode()
-
-
-def native_agent(name, version):
-    return NATIVE_AGENT.replace("NAME", name).replace("VERSION", version).encode()
-
-
-def fake_packages(version, marker):
-    """Stand-ins for every package the three agents install, with the files the launchers and installer expect."""
-    vendor = f"vendor/{TRIPLE}-unknown-linux-musl"
-    return {
-        "@agentclientprotocol/claude-agent-acp": ({"bin": {"claude-agent-acp": "dist/index.js"}, "dependencies": {f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}": version, f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}-musl": version}}, {"dist/index.js": (node_agent("claude-agent-acp", version), 0o755)}),
-        f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}": ({}, {"claude": (native_agent("claude", version), 0o755)}),
-        f"@anthropic-ai/claude-agent-sdk-linux-{ARCH}-musl": ({}, {"claude": (native_agent("claude-musl", version), 0o755)}),
-        "@agentclientprotocol/codex-acp": ({"bin": {"codex-acp": "dist/index.js"}, "dependencies": {"@openai/codex": version, f"@openai/codex-linux-{ARCH}": version}}, {"dist/index.js": (node_agent("codex-acp", version), 0o755)}),
-        "@openai/codex": ({"bin": {"codex": "bin/codex.js"}}, {"bin/codex.js": (node_agent("codex", version), 0o755)}),
-        f"@openai/codex-linux-{ARCH}": ({}, {f"{vendor}/bin/codex": (native_agent("codex-native", version), 0o755), f"{vendor}/bin/codex-code-mode-host": (b"#!/bin/sh\n", 0o755), f"{vendor}/codex-resources/voice/bin/codex-voice-host": (b"#!/bin/sh\n", 0o755), f"{vendor}/codex-resources/bwrap": (b"#!/bin/sh\n", 0o755)}),
-        "@opencode/cli": ({"scripts":{"postinstall": f"touch {marker}"}, "optionalDependencies": {f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": version}}, {}),
-        f"@opencode/cli-linux-{ARCH}{'-baseline' if ARCH == 'x64' else ''}": ({}, {"bin/opencode": (native_agent("opencode", version), 0o755)}),
-    }
 
 
 def tarball(name, version, metadata, files):
@@ -547,11 +435,12 @@ class FakeRegistry:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def publish(self, name, version, metadata, files):
+    def publish(self, name, version, metadata, files, published=datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)):
         content = tarball(name, version, metadata, files)
         path = f"{name}/-/{name.split('/')[-1]}-{version}.tgz"
         self.served[path] = content
-        packument = self.packuments.setdefault(name, {"name": name, "dist-tags": {}, "versions": {}})
+        packument = self.packuments.setdefault(name, {"name": name, "dist-tags": {}, "versions": {}, "time": {}})
+        packument["time"][version] = published.isoformat().replace("+00:00", "Z")
         packument["versions"][version] = {"name": name, "version": version, **metadata, "dist": {"tarball": self.url + path, "integrity": integrity(content)}}
         packument["dist-tags"]["latest"] = version
         return path
@@ -561,766 +450,357 @@ class FakeRegistry:
         self.server.server_close()
 
 
+def lock_packages(registry, folder, package):
+    """The bun.lock a plugin's author makes with `bun install --lockfile-only`, as if this registry were npm."""
+    folder.mkdir(parents=True)
+    (folder / "package.json").write_text(json.dumps(package))
+    subprocess.run([BUN, "install", "--lockfile-only"], cwd=folder, env={**release.COMMAND_ENV, "HOME": str(folder), "BUN_CONFIG_REGISTRY": registry.url}, capture_output=True, check=True, timeout=60)
+    return from_npm(registry, (folder / "bun.lock").read_text())
+
+
+def from_npm(registry, text):
+    """Bun names a registry other than npm in the lockfile."""
+    return re.sub(json.dumps(registry.url)[:-1] + '[^"]*"', '""', text)
+
+
+@unittest.skipIf(BUN is None, "the pinned Bun is required to resolve lockfiles")
 class AgentPinMaintenance(unittest.TestCase):
-    now = datetime.datetime(2026, 12, 9, tzinfo=datetime.timezone.utc)
-    cutoff = now - datetime.timedelta(hours=48)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    names = {"claude": "@acme/claude-acp", "codex": "@acme/codex-acp", "opencode": "@acme/opencode"}
 
-    def metadata(self, ages):
-        return {
-            "time": {version: (self.now - age).isoformat() for version, age in ages.items()},
-            "versions": {version: {"dist": {"integrity": "sha512-test"}} for version in ages},
-        }
+    def setUp(self):
+        self.script = load("agent-pins", "scripts")
+        self.registry = FakeRegistry()
+        self.addCleanup(self.registry.close)
+        temporary = tempfile.TemporaryDirectory(prefix="paws-agent-pins-")
+        self.addCleanup(temporary.cleanup)
+        self.source = pathlib.Path(temporary.name) / "source"
+        for agent, name in self.names.items():
+            self.publish(name + "-build", "1.0.0", 30)
+            self.publish(name, "1.0.0", 30, {name + "-build": "^1.0.0"})
+            folder = self.source / f"packages/plugin-{agent}"
+            text = lock_packages(self.registry, folder / "made", {"name": "agent", "dependencies": {name: "1.0.0"}})
+            (folder / "src").mkdir()
+            (folder / "src/agent.lock").write_text(text)
+            (folder / "package.json").write_text(json.dumps({"name": agent, "version": "1.2.9"}, indent=2) + "\n")
+        self.script.NATIVE = {agent: name + "-build" for agent, name in self.names.items()}
 
-    def test_selects_greatest_stable_version_past_the_age_cutoff(self):
-        metadata = self.metadata({
-            "2.0.0": datetime.timedelta(hours=47),
-            "1.10.0": datetime.timedelta(hours=49),
-            "1.9.0": datetime.timedelta(hours=48),
-            "3.0.0-rc.1": datetime.timedelta(days=30),
-        })
-        self.assertEqual(release.newest_stable_version(metadata, self.cutoff), "1.10.0")
-        self.assertEqual(release.newest_stable_version(self.metadata({"1.0.0": datetime.timedelta(hours=48)}), self.cutoff), "1.0.0")
+    def publish(self, name, version, days, dependencies=None):
+        self.registry.publish(name, version, {"dependencies": dependencies or {}}, {}, self.now - datetime.timedelta(days=days))
 
-    def checkout(self, directory):
-        manifest = pathlib.Path(directory) / "deploy/linux/agents.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_bytes(AGENT_MANIFEST.read_bytes())
-        return pathlib.Path(directory), manifest
+    def files(self):
+        return {path.relative_to(self.source).as_posix(): path.read_text() for path in self.source.rglob("*") if path.is_file() and "made" not in path.parts}
 
-    def test_current_pins_leave_the_checkout_untouched(self):
-        script = load("agent-pins")
-        metadata = self.metadata({"0.0.1": datetime.timedelta(days=3)})
-        with tempfile.TemporaryDirectory() as directory:
-            source, manifest = self.checkout(directory)
-            fetch = mock.Mock(return_value=metadata)
-            self.assertEqual(script.refresh(source, "/missing-bun", {}, self.cutoff, fetch), "")
-            self.assertEqual(manifest.read_bytes(), AGENT_MANIFEST.read_bytes())
-            self.assertEqual(fetch.call_args_list, [mock.call(package) for package in release.AGENT_PACKAGES.values()])
+    def refresh(self, held=None):
+        run = subprocess.run
+        def npm(arguments, **options):
+            """Makes this registry look like npm in the lockfile, as in lock_packages."""
+            completed = run(arguments, **{**options, "env": {**options["env"], "BUN_CONFIG_REGISTRY": self.registry.url}})
+            lockfile = options["cwd"] / "bun.lock"
+            lockfile.write_text(from_npm(self.registry, lockfile.read_text()))
+            return completed
+        with mock.patch.object(self.script.subprocess, "run", side_effect=npm) as calls:
+            body = self.script.refresh(self.source, BUN, held or {}, 48 * 3600, self.now, self.registry.packuments.__getitem__)
+        self.assertTrue(all("--ignore-scripts" in call.args[0] for call in calls.call_args_list))
+        return body
 
-    def test_stale_warning_compares_publication_dates(self):
-        for days, expected in ((13, False), (14, False), (15, True)):
-            with self.subTest(days=days):
-                metadata = self.metadata({
-                    "1.0.0": datetime.timedelta(days=days + 3),
-                    "1.1.0": datetime.timedelta(days=3),
-                })
-                self.assertEqual(release.stale_agent_pin("1.0.0", "1.1.0", metadata), expected)
+    def test_current_agents_leave_the_checkout_untouched(self):
+        self.publish(self.names["claude"], "1.1.0", 1)
+        self.publish(self.names["codex"], "2.0.0-rc.1", 30)
+        before = self.files()
+        self.assertEqual(self.refresh(), "")
+        self.assertEqual(self.files(), before)
 
-    def test_refresh_records_a_hold_while_bumping_other_pins(self):
-        script = load("agent-pins")
-        metadata = self.metadata({"999.0.0": datetime.timedelta(days=3)})
-        pinned = json.loads(AGENT_MANIFEST.read_bytes())["agents"]["codex"]["version"]
-        with tempfile.TemporaryDirectory() as directory:
-            source, manifest = self.checkout(directory)
-            with mock.patch.object(script.subprocess, "run") as run:
-                body = script.refresh(source, "/bun", {"codex": "Adapter check failed"}, self.cutoff, lambda _: metadata)
-            self.assertIn(f"Held at {pinned}: Adapter check failed", body)
-            commands = [call.args[0] for call in run.call_args_list]
-            command = commands[0]
-            self.assertEqual(command[command.index("--manifest"):], ["--manifest", str(manifest), "--set", "claude=999.0.0", "--set", "opencode=999.0.0"])
-            self.assertEqual(commands[1:], [["/bun", "install", "--frozen-lockfile"], ["/bun", "x", "--no-install", "oxfmt", "deploy/linux/agents.json"]])
+    def test_a_new_version_updates_the_lockfile_and_raises_only_that_plugins_version(self):
+        name = self.names["claude"]
+        self.publish(name + "-build", "1.4.0", 5)
+        self.publish(name + "-build", "1.5.0", 1)
+        for version, days in (("1.9.0", 4), ("1.10.0", 3), ("1.11.0", 1)):
+            self.publish(name, version, days, {name + "-build": "^1.4.0"})
+        self.publish(self.names["codex"], "3.0.0", 5)
+        before = self.files()
+        body = self.refresh({"codex": "Adapter check failed"})
+        changed = {path for path, content in self.files().items() if content != before[path]}
+        self.assertEqual(changed, {"packages/plugin-claude/src/agent.lock", "packages/plugin-claude/package.json"})
+        self.assertEqual(self.files()["packages/plugin-claude/package.json"], before["packages/plugin-claude/package.json"].replace("1.2.9", "1.2.10"))
+        packages = release.locked_packages(release.parse_lockfile(self.files()["packages/plugin-claude/src/agent.lock"]))
+        self.assertEqual({name: version for name, version in packages.values()}, {name: "1.10.0", name + "-build": "1.4.0"})
+        for row in (f"| claude | `{name}` | 1.0.0 | 1.10.0 | Updated |", f"| claude | `{name}-build` | 1.0.0 | 1.4.0 | Updated |", "| codex | `@acme/codex-acp` | 1.0.0 | 1.0.0 | Held: Adapter check failed |", "| opencode | `@acme/opencode` | 1.0.0 | 1.0.0 | Current |"):
+            self.assertIn(row, body)
+
+    def test_a_version_that_needs_a_package_younger_than_48_hours_is_left_out(self):
+        name = self.names["claude"]
+        self.publish(name + "-build", "2.0.0", 1)
+        self.publish(name, "1.1.0", 5, {name + "-build": "^1.0.0"})
+        self.publish(name, "1.2.0", 3, {name + "-build": "2.0.0"})
+        body = self.refresh()
+        self.assertIn(f"| claude | `{name}` | 1.0.0 | 1.1.0 | 1.2.0 needs a package younger than 48 hours, so an older version stays |", body)
+
+    def test_the_check_refuses_a_changed_lockfile_without_a_higher_plugin_version(self):
+        git = lambda *arguments: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments], cwd=self.source, check=True, capture_output=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        run = subprocess.run
+        installs = []
+        def without_install(arguments, **options):
+            if arguments[0] == "git":
+                return run(arguments, **options)
+            installs.append(arguments[-1])
+        with mock.patch.object(self.script.subprocess, "run", side_effect=without_install):
+            self.script.check(self.source, BUN, "HEAD")
+            self.assertEqual(installs, ["--cpu=x64", "--cpu=arm64"] * 3)
+            lockfile = self.source / "packages/plugin-codex/src/agent.lock"
+            text = lockfile.read_text()
+            lockfile.write_text(text + "\n")
+            with self.assertRaisesRegex(ValueError, "agent.lock changed, so raise the version in packages/plugin-codex/package.json"):
+                self.script.check(self.source, BUN, "HEAD")
+            manifest = self.source / "packages/plugin-codex/package.json"
+            manifest.write_text(manifest.read_text().replace("1.2.9", "1.2.10"))
+            self.script.check(self.source, BUN, "HEAD")
+            lockfile.write_text(re.sub('"sha512-[^"]*"', '"sha1-abc"', text))
+            with self.assertRaisesRegex(ValueError, "with a sha512"):
+                self.script.check(self.source, BUN, "HEAD")
+
+
+ELF = pathlib.Path("/bin/true").read_bytes()
 
 
 @unittest.skipIf(BUN is None, "the pinned Bun is required to install agents")
 class AgentInstallation(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.temporary = tempfile.TemporaryDirectory(prefix="paws-agent-test-")
-        cls.root = pathlib.Path(cls.temporary.name)
-        cls.marker = cls.root / "install-script-ran"
-        cls.registry = FakeRegistry()
-        cls.paths = {}
-        for version in ("1.0.0", "2.0.0"):
-            for name, (metadata, files) in fake_packages(version, cls.marker).items():
-                cls.paths[(name, version)] = cls.registry.publish(name, version, metadata, files)
-        generator = load("agent-manifest")
-        cls.manifests = {}
-        for version in ("1.0.0", "2.0.0"):
-            agents = {}
-            for agent in release.AGENT_PACKAGES:
-                workspace = cls.root / f"lock-{agent}-{version}"
-                workspace.mkdir()
-                agents[agent] = generator.agent_entry(BUN, agent, version, workspace, registry=cls.registry.url)
-            cls.manifests[version] = json.dumps({"format": 1, "agents": agents}, indent=2)
-        cls.original = dict(cls.registry.served)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.registry.close()
-        cls.temporary.cleanup()
-
     def setUp(self):
-        self.registry.served = dict(self.original)
-        self.marker.unlink(missing_ok=True)
+        temporary = tempfile.TemporaryDirectory(prefix="paws-agent-test-")
+        self.addCleanup(temporary.cleanup)
+        self.work = pathlib.Path(temporary.name)
+        self.registry = FakeRegistry()
+        self.addCleanup(self.registry.close)
         self.installer = load("install")
-        self.work = pathlib.Path(tempfile.mkdtemp(prefix="case-", dir=self.root))
         self.base = self.work / "opt"
         (self.base / "bin").mkdir(parents=True)
         (self.base / "bin/bun").symlink_to(BUN)
         self.installer.root_directory = lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)
-        self.installer.STATE = self.work / "state"
-        self.installer.STATE.mkdir(mode=0o700)
+        self.installer.lock_agents = lambda: os.open(self.work / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.requests = self.work / "agent-requests.json"
+        self.checksum = self.work / "agents.sha256"
+        self.marker = self.work / "install-script-ran"
 
-    def manifest(self, version):
-        return release.parse_agent_manifest(self.manifests[version])
+    def target(self, agent="acme-agent", version="1.0.0", command="dist/acp.js", files=None, review=None, dependencies=None):
+        """What Paws sends for an agent whose package this publishes."""
+        name = f"@acme/{agent}"
+        files = files if files is not None else {"dist/acp.js": (node_agent(name, version), 0o644)}
+        metadata = {"scripts": {"postinstall": f"touch {self.marker}"}, "dependencies": dependencies or {}}
+        self.registry.publish(name, version, metadata, files)
+        folder = pathlib.Path(tempfile.mkdtemp(dir=self.work)) / "lock"
+        lockfile = lock_packages(self.registry, folder, {"name": agent, "dependencies": {name: version}})
+        program = {"package": name, "command": command, "args": [], "limitPhrases": [], "restoresSessions": False}
+        declared = {"agent": agent, "version": version, "program": program, **({"review": review} if review else {}), "lockfile": lockfile}
+        return {"id": hashlib.sha256(json.dumps(declared).encode()).hexdigest(), **declared}
 
-    def install(self, version):
-        return self.installer.install_agents(self.manifest(version), BUN, self.base, self.registry.url)
-
-    def current(self, agent):
-        return os.readlink(self.base / "agents" / agent / "current")
-
-    def session(self, launcher, *arguments):
-        """Start a launcher and wait until the fake agent answers, so its version folder is held."""
-        process = subprocess.Popen([str(self.base / "bin" / launcher), *arguments], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={"PATH": "/usr/bin:/bin", "HOME": str(self.work)})
-        process.stdin.write(b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n')
-        process.stdin.flush()
-        answer = json.loads(process.stdout.readline() or b"null")
-        def cleanup():
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            for stream in (process.stdin, process.stdout, process.stderr):
-                stream.close()
-        self.addCleanup(cleanup)
-        return process, answer
-
-    def finish(self, process):
-        process.stdin.close()
-        self.assertEqual(process.wait(timeout=10), 0, process.stderr.read().decode())
-
-    def test_a_new_version_changes_only_the_named_agent(self):
-        generator = load("agent-manifest")
-        path = self.work / "agents.json"
-        path.write_text(self.manifests["1.0.0"])
-        arguments = argparse.Namespace(bun=BUN, manifest=path, registry=self.registry.url, set=["codex=2.0.0"])
-        self.assertEqual(generator.build(arguments), {"claude": "1.0.0", "codex": "2.0.0", "opencode": "1.0.0"})
-        before, after = (json.loads(self.manifests[version])["agents"] for version in ("1.0.0", "2.0.0"))
-        self.assertEqual(json.loads(path.read_text())["agents"], {**before, "codex": after["codex"]})
-        written = path.read_bytes()
-        for change in ("codex", "codex=^2.0.0", "grok=1.0.0"):
-            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Name an agent and an exact version"):
-                generator.build(argparse.Namespace(**{**vars(arguments), "set": [change]}))
-        self.assertEqual(path.read_bytes(), written)
-
-    def test_package_install_then_agents_install_and_each_launcher_runs_a_fake_task(self):
-        packager = load("package")
-        source = self.work / "source"
-        synthetic_source(source, self.manifests["1.0.0"].encode())
-        output = self.work / "package"
-        arguments = argparse.Namespace(source=source, bun=pathlib.Path(BUN), version="1.2.3", platform={"x86_64": "linux-x64", "aarch64": "linux-arm64"}[platform.machine()], output=output, mise=None, gh=None)
-        if subprocess.run([BUN, "--version"], capture_output=True, check=True).stdout.decode().strip() != release.BUN_VERSION:
-            self.skipTest("the pinned Bun version is required")
-        with mock.patch.object(packager, "install_production", return_value=source / "node_modules"), mock.patch.object(packager.release, "download_mise", return_value=b"\x7fELFsynthetic-mise"), mock.patch.object(packager.release, "download_gh", return_value=b"\x7fELFsynthetic-gh"), mock.patch.object(packager.release, "download_rulecheck", return_value={"rulecheck": b"\x7fELFsynthetic-rulecheck", "rulecheck-evaluator": b"\x7fELFsynthetic-evaluator"}):
-            packager.pack(arguments)
-        unpacked = self.work / "unpacked"
-        unpacked.mkdir()
-        self.installer.extract_verified(output / "artifact.tar", unpacked)
-        self.assertEqual((unpacked / "deploy/linux/agents.json").read_text(), self.manifests["1.0.0"])
-        self.assertFalse((unpacked / "app/node_modules/@agentclientprotocol/claude-agent-acp").exists())
-        lock = self.work / "agents.lock"
-        with mock.patch.object(self.installer, "lock_agents", lambda: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)):
-            manifest = self.installer.prepare_agents(output / "artifact.tar", self.base, self.registry.url)
-            statuses = self.installer.finish_agents(manifest, self.base)
-        self.assertEqual(statuses, {agent: {"version": "1.0.0", "status": "installed"} for agent in release.AGENT_PACKAGES})
-        expected = {"claude-agent-acp": "claude-agent-acp", "claude": "claude", "codex-acp": "codex-acp", "codex": "codex", "opencode": "opencode"}
-        for launcher, (agent, target, _) in release.PROVIDER_EXECUTABLES.items():
-            with self.subTest(launcher=launcher):
-                folder = self.base / "agents" / agent / "1.0.0"
-                process, answer = self.session(launcher, "task", "it's spaced")
-                self.assertEqual(answer["result"]["name"], expected[launcher])
-                self.assertEqual(answer["result"]["version"], "1.0.0")
-                self.assertEqual(answer["result"]["argv"], ["task", "it's spaced"] if release.PROVIDER_EXECUTABLES[launcher][2] else ["task it's spaced"])
-                self.assertEqual(pathlib.Path(answer["result"]["file"]).resolve(), (folder / target).resolve())
-                self.assertTrue(self.installer.held(folder))
-                self.finish(process)
-                self.assertFalse(self.installer.held(folder))
-        codex = self.base / "agents/codex/1.0.0" / release.CODEX_VENDOR
-        self.assertFalse((codex / "codex-resources/voice").exists())
-        self.assertTrue((codex / "bin/codex-code-mode-host").is_file())
-        self.assertTrue((codex / "codex-resources/bwrap").is_file())
-        sdk = self.base / "agents/claude/1.0.0/node_modules/@anthropic-ai"
-        self.assertEqual(sorted(path.name for path in sdk.iterdir()), [f"claude-agent-sdk-linux-{ARCH}"])
-
-    def test_a_tarball_whose_integrity_does_not_match_is_refused_and_the_previous_version_stays(self):
-        self.install("1.0.0")
-        self.installer.activate_agents(self.manifest("1.0.0"), self.base)
-        path = self.paths[(f"@openai/codex-linux-{ARCH}", "2.0.0")]
-        metadata, files = fake_packages("2.0.0", self.marker)[f"@openai/codex-linux-{ARCH}"]
-        self.registry.served[path] = tarball(f"@openai/codex-linux-{ARCH}", "2.0.0", metadata, {**files, "extra": (b"tampered", 0o644)})
-        with self.assertRaisesRegex(self.installer.AgentInstallError, r"Coding agent codex 2\.0\.0 was not installed: .*[Ii]ntegrity") as raised:
-            self.install("2.0.0")
-        self.assertEqual(raised.exception.agent, "codex")
-        self.assertIn(path, self.registry.requests)
-        self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        self.assertEqual(sorted(path.name for path in (self.base / "agents/codex").iterdir()), ["1.0.0", "current"])
-        for agent in release.AGENT_PACKAGES:
-            self.assertEqual(self.current(agent), "1.0.0")
-        process, answer = self.session("codex-acp")
-        self.assertEqual(answer["result"]["version"], "1.0.0")
-        self.finish(process)
-
-    def test_a_manifest_whose_lockfile_and_pins_differ_is_refused_before_bun_runs(self):
-        changes = (
-            lambda manifest: manifest["agents"]["codex"]["packages"][0].update(integrity="sha512-" + "A" * 86 + "=="),
-            lambda manifest: manifest["agents"]["codex"]["lockfile"]["packages"]["@openai/codex"].__setitem__(1, self.registry.url + "elsewhere.tgz"),
-            lambda manifest: manifest["agents"]["codex"]["packages"].pop(),
-            lambda manifest: manifest["agents"]["opencode"]["lockfile"].__setitem__("trustedDependencies", ["@opencode/cli"]),
-            lambda manifest: manifest["agents"]["claude"].__setitem__("version", "2.0.0"),
-            lambda manifest: manifest["agents"].pop("opencode"),
-        )
-        for index, change in enumerate(changes):
-            with self.subTest(index=index):
-                manifest = json.loads(self.manifests["1.0.0"])
-                change(manifest)
-                with self.assertRaises(ValueError):
-                    release.parse_agent_manifest(json.dumps(manifest))
-
-    def test_install_scripts_do_not_run(self):
-        control = self.work / "control"
-        control.mkdir()
-        (control / "package.json").write_text(json.dumps({**release.agent_package_json("opencode", "1.0.0"), "trustedDependencies": ["@opencode/cli"]}))
-        subprocess.run([BUN, "install"], cwd=control, env={**release.COMMAND_ENV, "HOME": str(self.work), "BUN_INSTALL_CACHE_DIR": str(self.work / "control-cache"), "BUN_CONFIG_REGISTRY": self.registry.url}, capture_output=True, check=True, timeout=60)
-        self.assertTrue(self.marker.exists(), "the fake package's postinstall runs when scripts are allowed")
-        self.marker.unlink()
-        calls = []
-        run = subprocess.run
-        def recording(arguments, **options):
-            calls.append(arguments)
-            return run(arguments, **options)
-        with mock.patch.object(self.installer.subprocess, "run", side_effect=recording):
-            self.install("1.0.0")
-        self.assertFalse(self.marker.exists())
-        self.assertTrue(all("--ignore-scripts" in arguments and "--frozen-lockfile" in arguments for arguments in calls))
-        self.assertEqual(len(calls), len(release.AGENT_PACKAGES))
-
-    def test_a_second_version_installs_beside_the_first_and_current_waits_for_sessions_on_the_old_one(self):
-        self.install("1.0.0")
-        self.assertEqual(self.installer.activate_agents(self.manifest("1.0.0"), self.base)["claude"]["status"], "installed")
-        first = self.base / "agents/claude/1.0.0"
-        snapshot = {path: path.read_bytes() for path in first.rglob("*") if path.is_file() and not path.is_symlink()}
-        process, answer = self.session("claude-agent-acp")
-        self.assertEqual(answer["result"]["version"], "1.0.0")
-        self.install("2.0.0")
-        self.assertEqual(sorted(path.name for path in (self.base / "agents/claude").iterdir()), ["1.0.0", "2.0.0", "current"])
-        statuses = self.installer.activate_agents(self.manifest("2.0.0"), self.base)
-        self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "waiting"})
-        self.assertEqual(self.current("claude"), "1.0.0")
-        self.assertEqual({agent: statuses[agent]["status"] for agent in ("codex", "opencode")}, {"codex": "installed", "opencode": "installed"})
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.finish(process)
-        self.assertEqual(self.installer.activate_agents(self.manifest("2.0.0"), self.base)["claude"]["status"], "installed")
-        self.assertEqual(self.current("claude"), "2.0.0")
-        self.assertEqual({path: path.read_bytes() for path in first.rglob("*") if path.is_file() and not path.is_symlink()}, snapshot)
-        inode = first.stat().st_ino
-        self.installer.install_agent_version("claude", self.manifest("1.0.0")["agents"]["claude"], BUN, self.base, self.registry.url)
-        self.assertEqual(first.stat().st_ino, inode)
-        process, answer = self.session("claude-agent-acp")
-        self.assertEqual(answer["result"]["version"], "2.0.0")
-        self.finish(process)
-
-
-    def test_a_release_whose_pin_is_older_keeps_the_newer_current_version(self):
-        self.install("1.0.0")
-        self.install("2.0.0")
-        self.installer.activate_agents(self.manifest("2.0.0"), self.base)
-        statuses = self.installer.activate_agents(self.manifest("1.0.0"), self.base)
-        self.assertEqual(statuses["claude"], {"version": "2.0.0", "status": "kept"})
-        for agent in ("claude", "codex", "opencode"):
-            self.assertEqual(self.current(agent), "2.0.0")
-
-    def test_newer_compares_exact_versions(self):
-        self.assertTrue(self.installer.newer("0.99.1", "0.88.0"))
-        self.assertTrue(self.installer.newer("2.10.0", "2.9.9"))
-        self.assertFalse(self.installer.newer("2.1.1", "2.5.0"))
-        self.assertFalse(self.installer.newer("1.0.0-rc.1", "1.0.0"))
-        self.assertFalse(self.installer.newer("1.0.0", "1.0.0"))
-
-    def published_integrity(self, agent, version):
-        return self.registry.packuments[release.AGENT_PACKAGES[agent]]["versions"][version]["dist"]["integrity"]
-
-    def request(self, agent, version, request_id, integrity=True, native=None, packages=None):
-        """A request as Paws sends it: the catalog's integrity for the agent and for its native build package.
-
-        Paws never sends an empty package list. Where these fake packages have no separate native build,
-        the agent package itself stands in as the one checked pin.
-        """
-        name = release.AGENT_NATIVE_PACKAGE[agent]
-        if packages is None:
-            published = self.registry.packuments.get(name, {}).get("versions", {}).get(native)
-            packages = [{"name": name, "version": native, "integrity": published["dist"]["integrity"] if published else "sha512-" + "Q" * 86 + "=="}] if native is not None and name != release.AGENT_PACKAGES[agent] else [self.agent_pin(agent, version)]
-        return {"id": request_id, "agent": agent, "version": version, "integrity": self.published_integrity(agent, version) if integrity is True else integrity, "nativeVersion": native, "packages": packages}
-
-    def agent_pin(self, agent, version):
-        return {"name": release.AGENT_PACKAGES[agent], "version": version, "integrity": self.published_integrity(agent, version)}
-
-    def process(self, requests, sleep=None):
+    def process(self, targets, checksum=True):
         """Run `install.py agent-requests` against this case's folders, as paws-runner-agents.service does."""
-        path = self.work / "agent-requests.json"
-        path.write_text(json.dumps({"format": 1, "requests": requests}))
-        lock = self.work / "agents.lock"
-        with mock.patch.object(self.installer, "lock_agents", lambda: os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)):
-            return self.installer.process_agent_requests(BUN, self.base, self.registry.url, path, self.work / "status/status.json", sleep or (lambda _: self.fail("nothing should wait")))
+        content = json.dumps({"format": 1, "agents": targets}).encode()
+        self.requests.write_bytes(content)
+        if checksum:
+            self.checksum.write_text(hashlib.sha256(content).hexdigest() + "\n")
+        return self.run_installer()
 
-    def installed_one(self):
-        self.install("1.0.0")
-        self.installer.activate_agents(self.manifest("1.0.0"), self.base)
+    def run_installer(self, owner=0):
+        fstat = os.fstat
+        def owned(descriptor):
+            info = fstat(descriptor)
+            # Why: Only root can own the checksum file, and the test isn't root.
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=owner) if os.readlink(f"/proc/self/fd/{descriptor}") == str(self.checksum) else info
+        with mock.patch.object(self.installer.os, "fstat", owned):
+            return self.installer.process_agent_requests(BUN, self.base, self.registry.url, self.requests, self.checksum, self.work / "status/status.json")
 
-    def test_an_update_request_installs_the_version_paws_sent_and_reports_it(self):
-        self.installed_one()
-        status = self.process([self.request("codex", "2.0.0", "update-1", native="2.0.0")])
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(self.current("claude"), "1.0.0")
-        self.assertEqual(status["agents"]["codex"], {"current": "2.0.0", "request": {"id": "update-1", "version": "2.0.0", "status": "installed"}})
-        self.assertEqual(json.loads((self.work / "status/status.json").read_text()), status)
-        process, answer = self.session("codex-acp")
-        self.assertEqual(answer["result"]["version"], "2.0.0")
-        self.finish(process)
-        self.registry.requests.clear()
-        self.process([self.request("codex", "2.0.0", "update-1", native="2.0.0")])
-        self.assertEqual(self.registry.requests, [])
+    def folders(self):
+        return sorted(path.name for path in (self.base / "plugin-agents").iterdir())
 
-    def test_a_version_or_integrity_paws_did_not_send_is_refused(self):
-        self.installed_one()
-        other = self.published_integrity("codex", "1.0.0")
-        status = self.process([
-            self.request("codex", "2.0.0", "wrong-integrity", integrity=other),
-            self.request("claude", "2.0.0", "wrong-native", native="9.9.9"),
-        ])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
-        self.assertIn("is not the one Paws sent", status["agents"]["codex"]["request"]["error"])
-        self.assertEqual(status["agents"]["claude"]["request"]["status"], "failed")
-        self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        self.assertEqual(self.current("codex"), "1.0.0")
-        self.assertEqual(self.current("claude"), "1.0.0")
-        for content in ('{"format": 1, "requests": [{"id": "x", "agent": "left-pad", "version": "1.0.0", "integrity": null, "nativeVersion": null, "packages": []}]}', '{"format": 1, "requests": [{"id": "x", "agent": "codex", "version": "../1", "integrity": null, "nativeVersion": null, "packages": []}]}', '{"format": 1, "requests": [{"id": "x", "agent": "codex", "version": "2.0.0", "integrity": "sha1-abc", "nativeVersion": null, "packages": []}]}'):
-            with self.subTest(content=content), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
-        # Invariant: Every request carries the agent package's sha512 and at least one checked package.
-        for request in ({**self.request("opencode", "2.0.0", "x"), "integrity": None}, {**self.request("opencode", "2.0.0", "x"), "packages": []}):
-            content = json.dumps({"format": 1, "requests": [request]})
-            with self.subTest(content=content), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
+    def ask(self, launcher, *arguments):
+        result = subprocess.run([str(self.base / launcher), *arguments], input=b'{"jsonrpc":"2.0","id":1,"method":"initialize"}\n', env={"PATH": "/usr/bin:/bin", "HOME": str(self.work)}, capture_output=True, check=True, timeout=30)
+        answer = json.loads(result.stdout)["result"]
+        return answer["name"], answer["version"], answer["argv"]
 
-    def test_a_ranged_native_dependency_resolves_the_version_the_catalog_checked(self):
-        """codex-acp 3.0.0 accepts any @openai/codex ^2.0.0; npm also has 2.1.0, still inside its 48 hours."""
-        vendor_packages = fake_packages("2.1.0", self.marker)
-        metadata, files = vendor_packages["@openai/codex"]
-        self.registry.publish("@openai/codex", "2.1.0", metadata, files)
-        adapter_metadata, adapter_files = fake_packages("3.0.0", self.marker)["@agentclientprotocol/codex-acp"]
-        adapter_metadata = {**adapter_metadata, "dependencies": {"@openai/codex": "^2.0.0", f"@openai/codex-linux-{ARCH}": "2.0.0"}}
-        self.registry.publish("@agentclientprotocol/codex-acp", "3.0.0", adapter_metadata, adapter_files)
-        self.addCleanup(lambda: [self.registry.packuments[name]["versions"].pop(version, None) for name, version in (("@openai/codex", "2.1.0"), ("@agentclientprotocol/codex-acp", "3.0.0"))])
-        self.installed_one()
-        status = self.process([self.request("codex", "3.0.0", "ranged", native="2.0.0")])
-        self.assertEqual(status["agents"]["codex"]["request"], {"id": "ranged", "version": "3.0.0", "status": "installed"})
-        installed = json.loads((self.base / "agents/codex/3.0.0/node_modules/@openai/codex/package.json").read_text())
-        self.assertEqual(installed["version"], "2.0.0")
-        self.assertEqual(self.current("codex"), "3.0.0")
-
-    def test_platform_builds_published_as_versions_of_the_native_package_are_accepted(self):
-        """@openai/codex 0.160.1 pulls its platform builds through npm aliases such as npm:@openai/codex@0.160.1-linux-x64."""
-        sums = {name: "sha512-" + letter * 86 + "==" for name, letter in (("acp", "A"), ("native", "B"), ("linux", "C"), ("darwin", "D"))}
-        packages = [
-            {"path": "@agentclientprotocol/codex-acp", "name": "@agentclientprotocol/codex-acp", "version": "2.2.2", "integrity": sums["acp"]},
-            {"path": "@openai/codex", "name": "@openai/codex", "version": "0.160.1", "integrity": sums["native"]},
-            {"path": "@openai/codex-linux-x64", "name": "@openai/codex", "version": "0.160.1-linux-x64", "integrity": sums["linux"]},
-            {"path": "@openai/codex-darwin-arm64", "name": "@openai/codex", "version": "0.160.1-darwin-arm64", "integrity": sums["darwin"]},
-        ]
-        pins = [
-            {"name": "@openai/codex", "version": "0.160.1", "integrity": sums["native"]},
-            {"name": "@openai/codex", "version": "0.160.1-linux-x64", "integrity": sums["linux"]},
-            {"name": "@openai/codex", "version": "0.160.1-darwin-arm64", "integrity": sums["darwin"]},
-        ]
-        request = {"id": "aliases", "agent": "codex", "version": "2.2.2", "integrity": sums["acp"], "nativeVersion": "0.160.1", "packages": pins}
-        self.installer.verify_requested_packages(request, packages)
-        unchecked = {**request, "packages": pins[:2]}
-        with self.assertRaisesRegex(self.installer.AgentInstallError, "@openai/codex@0.160.1-darwin-arm64 does not carry the integrity Paws checked"):
-            self.installer.verify_requested_packages(unchecked, packages)
-        other = [*packages, {"path": "x/node_modules/@openai/codex", "name": "@openai/codex", "version": "0.161.0", "integrity": sums["native"]}]
-        with self.assertRaisesRegex(self.installer.AgentInstallError, "not 0.160.1 as Paws checked"):
-            self.installer.verify_requested_packages(request, other)
-
-    def test_a_native_package_with_bytes_other_than_the_catalog_checked_is_refused(self):
-        self.installed_one()
-        wrong = [{"name": "@openai/codex", "version": "2.0.0", "integrity": self.published_integrity("codex", "1.0.0")}]
-        status = self.process([self.request("codex", "2.0.0", "native-bytes", native="2.0.0", packages=wrong)])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
-        self.assertIn("@openai/codex@2.0.0 does not carry the integrity Paws checked", status["agents"]["codex"]["request"]["error"])
-        self.assertFalse((self.base / "agents/codex/2.0.0").exists())
-        # Why: Paws must name the native package's integrity, not only its version.
-        status = self.process([self.request("codex", "2.0.0", "native-missing", native="2.0.0", packages=[self.agent_pin("codex", "2.0.0")])])
-        self.assertIn("Paws sent no integrity for @openai/codex@2.0.0", status["agents"]["codex"]["request"]["error"])
-        self.assertEqual(self.current("codex"), "1.0.0")
-        with self.assertRaises(ValueError):
-            release.parse_agent_requests(json.dumps({"format": 1, "requests": [{**self.request("codex", "2.0.0", "x", native="2.0.0"), "packages": [{"name": "../x", "version": "1.0.0", "integrity": self.published_integrity("codex", "2.0.0")}]}]}))
-
-    def test_an_installed_version_is_checked_against_the_integrity_recorded_when_it_was_installed(self):
-        self.installed_one()
-        self.install("2.0.0")
-        self.assertTrue((self.base / "agents/codex/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).is_file())
-        self.registry.requests.clear()
-        status = self.process([self.request("codex", "2.0.0", "wrong-installed", integrity=self.published_integrity("codex", "1.0.0"), native="2.0.0")])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "failed")
-        self.assertIn("is not the one Paws sent", status["agents"]["codex"]["request"]["error"])
-        self.assertEqual(self.current("codex"), "1.0.0")
-        status = self.process([self.request("codex", "2.0.0", "right-installed", native="2.0.0")])
-        self.assertEqual(status["agents"]["codex"]["request"]["status"], "installed")
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(self.registry.requests, [])
-        # Security: A folder with no record (installed before records existed) is refused unless the installed release's agents.json names that version.
-        (self.base / "agents/opencode/2.0.0" / self.installer.AGENT_PACKAGE_RECORD).unlink()
-        status = self.process([self.request("opencode", "2.0.0", "no-record")])
-        self.assertIn("without a record of its integrity", status["agents"]["opencode"]["request"]["error"])
-        (self.base / "current/deploy/linux").mkdir(parents=True)
-        (self.base / "current/deploy/linux/agents.json").write_text(self.manifests["2.0.0"])
-        status = self.process([self.request("opencode", "2.0.0", "from-manifest")])
-        self.assertEqual(status["agents"]["opencode"]["request"]["status"], "installed")
-        self.assertEqual(self.current("opencode"), "2.0.0")
-
-    def test_a_running_session_keeps_its_version_until_it_ends(self):
-        self.installed_one()
-        process, answer = self.session("claude-agent-acp")
-        self.assertEqual(answer["result"]["version"], "1.0.0")
-        checks = []
-        def sleep(_):
-            status = json.loads((self.work / "status/status.json").read_text())
-            checks.append(status["agents"]["claude"]["request"])
-            self.assertEqual(self.current("claude"), "1.0.0")
-            if len(checks) == 2:
-                self.finish(process)
-        status = self.process([self.request("claude", "2.0.0", "update-2")], sleep)
-        self.assertEqual(checks[0]["status"], "waiting")
-        self.assertEqual(checks[0].get("sessions"), 1)
-        self.assertEqual(len(checks), 2)
-        self.assertEqual(status["agents"]["claude"]["request"], {"id": "update-2", "version": "2.0.0", "status": "installed"})
-        self.assertEqual(self.current("claude"), "2.0.0")
-
-    def publish_plugin(self, version, files):
-        metadata = {"bin": {"acme-acp": "dist/acp.js"}, "dependencies": {"@acme/acp-helper": "^1.0.0"}}
-        self.registry.publish("@acme/acp-helper", "1.0.0", {}, {"index.js": (b"module.exports = 1;\n", 0o644)})
-        self.registry.publish("@acme/acp-agent", version, metadata, files)
-        self.addCleanup(lambda: [self.registry.packuments.pop(name, None) for name in ("@acme/acp-agent", "@acme/acp-helper")])
-
-    def plugin_request(self, request_id, version="1.0.0", command="dist/acp.js", integrity=None):
-        """A plugin agent's request as the runner forwards it: its npm package, the file that speaks ACP, and the full package list."""
-        published = self.registry.packuments["@acme/acp-agent"]["versions"][version]["dist"]["integrity"]
-        helper = self.registry.packuments["@acme/acp-helper"]["versions"]["1.0.0"]["dist"]["integrity"]
-        return {"id": request_id, "agent": "acme-agent", "version": version, "integrity": integrity or published, "nativeVersion": None, "packages": [{"name": "@acme/acp-agent", "version": version, "integrity": published}, {"name": "@acme/acp-helper", "version": "1.0.0", "integrity": helper}], "program": {"package": "@acme/acp-agent", "command": command}}
-
-    def test_a_plugin_agent_installs_its_program_runs_it_over_acp_and_is_removed_when_withdrawn(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
-        self.installed_one()
-        self.registry.publish("@acme/acp-helper", "1.1.0", {}, {"index.js": (b"module.exports = 2;", 0o644)})
-        status = self.process([self.request("codex", "2.0.0", "codex-update", native="2.0.0"), self.plugin_request("plugin-1")])
-        start = {"adapter": hashlib.sha256(node_agent("acme-acp", "1.0.0")).hexdigest()}
-        self.assertEqual(status["agents"]["acme-agent"], {"current": "1.0.0", "request": {"id": "plugin-1", "version": "1.0.0", "status": "installed", "start": start}})
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(os.readlink(self.base / "plugin-agents/acme-agent/current"), "1.0.0")
+    def test_the_agents_on_the_list_are_installed_and_run_and_only_they_stay(self):
+        claude, acme = self.target("claude"), self.target()
+        status = self.process([claude, acme])
+        self.assertEqual(status, json.loads((self.work / "status/status.json").read_text()))
+        self.assertEqual(status["agents"]["claude"], {"id": claude["id"], "version": "1.0.0", "status": "installed", "start": {"program": hashlib.sha256(node_agent("@acme/claude", "1.0.0")).hexdigest()}})
+        self.assertEqual(self.folders(), ["acme-agent", "claude"])
+        self.assertEqual(self.ask("plugin-bin/claude", "--acp", "it's spaced"), ("@acme/claude", "1.0.0", ["--acp", "it's spaced"]))
+        self.assertEqual(self.ask("plugin-bin/acme-agent"), ("@acme/acme-agent", "1.0.0", []))
+        self.assertEqual(json.loads((self.base / "plugin-agents/claude/.paws-agent.json").read_text()), claude)
+        for path in (self.base / "plugin-agents").rglob("*"):
+            self.assertTrue(path.is_symlink() or not path.stat().st_mode & 0o022, path)
         self.assertFalse(self.marker.exists())
-        process, answer = self.session("../plugin-bin/acme-agent", "--acp")
-        self.assertEqual((answer["result"]["name"], answer["result"]["version"], answer["result"]["argv"]), ("acme-acp", "1.0.0", ["--acp"]))
-        checks = []
-        def sleep(_):
-            checks.append((self.base / "plugin-agents/acme-agent").is_dir())
-            self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-            self.finish(process)
-        status = self.process([self.request("codex", "2.0.0", "codex-update", native="2.0.0")], sleep)
-        self.assertEqual(checks, [True])
-        self.assertFalse((self.base / "plugin-agents/acme-agent").exists())
-        self.assertNotIn("acme-agent", status["agents"])
-        self.assertEqual(self.current("codex"), "2.0.0")
-        self.assertEqual(self.current("claude"), "1.0.0")
-
-    def test_a_damaged_plugin_program_is_installed_again_once_no_turn_holds_it(self):
-        request = self.paired_request()
-        first = self.process([request])["agents"]["codex"]["request"]
-        self.assertEqual(set(first["start"]), {"adapter", "review"})
-        root = self.base / "plugin-agents/codex/1.0.0"
         self.registry.requests.clear()
-        self.assertEqual(self.process([request])["agents"]["codex"]["request"], first)
+        self.assertEqual(self.process([claude, acme]), status)
         self.assertEqual(self.registry.requests, [])
-        launcher = self.base / "plugin-bin/codex"
+        (self.base / "plugin-agents/.install-stopped").mkdir()
+        newer = self.target("claude", "2.0.0")
+        self.assertEqual(list(self.process([newer])["agents"]), ["claude"])
+        self.assertEqual(self.folders(), ["claude"])
+        self.assertEqual([path.name for path in (self.base / "plugin-bin").iterdir()], ["claude"])
+        self.assertEqual(self.ask("plugin-bin/claude")[1], "2.0.0")
+
+    def test_old_agents_leave_the_disk_before_the_new_ones_come(self):
+        self.process([self.target("claude")])
+        seen = []
+        install = self.installer.install_packages
+        def watched(target, *arguments):
+            seen.append((target["agent"], [name for name in self.folders() if not name.startswith(".")]))
+            return install(target, *arguments)
+        with mock.patch.object(self.installer, "install_packages", watched):
+            self.process([self.target("zeta"), self.target("claude", "2.0.0")])
+        self.assertEqual(seen, [("zeta", []), ("claude", ["zeta"])])
+
+    def test_only_the_list_whose_checksum_root_wrote_is_installed(self):
+        acme = self.target()
+        first = self.process([acme])
+        claude = self.target("claude")
+        self.registry.requests.clear()
+        changed = self.process([claude], checksum=False)
+        self.assertEqual(changed, {**first, "error": "The list of agents is not the one Paws made for this VM"})
+        self.checksum.unlink()
+        self.assertEqual(self.run_installer()["error"], "This VM has no agent list from Paws")
+        secret = self.work / "elsewhere"
+        secret.write_text(hashlib.sha256(self.requests.read_bytes()).hexdigest())
+        self.checksum.symlink_to(secret)
+        with self.assertRaises(OSError):
+            self.installer.read_agents_sha256(self.checksum)
+        self.checksum.unlink()
+        shutil.copy(secret, self.checksum)
+        for owner, mode in ((1000, 0o644), (0, 0o664), (0, 0o646)):
+            with self.subTest(owner=owner, mode=mode):
+                self.checksum.chmod(mode)
+                self.assertIn("is not a checksum that only root can write", self.run_installer(owner)["error"])
+        self.assertEqual(self.registry.requests, [])
+        self.assertEqual(self.folders(), ["acme-agent"])
+        self.checksum.chmod(0o644)
+        self.assertEqual(list(self.run_installer()["agents"]), ["claude"])
+        self.requests.unlink()
+        self.assertEqual(list(self.run_installer()["agents"]), ["claude"])
+
+    def test_an_unreachable_registry_fails_the_install_at_once_and_says_so(self):
+        target = self.target("claude")
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        with mock.patch.object(self.registry, "url", f"http://127.0.0.1:{port}/"):
+            status = self.process([target])
+        state = status["agents"]["claude"]
+        self.assertEqual(state["status"], "failed")
+        self.assertIn(f"can't reach the package registry 127.0.0.1:{port}", state["error"])
+        self.assertIn("forwarding and NAT", state["error"])
+        self.assertNotIn("final", state)
+        self.assertEqual(self.folders(), [])
+
+    def test_a_damaged_agent_is_installed_again(self):
+        files = {"dist/acp.js": (node_agent("acme", "1.0.0"), 0o644), "review.js": (node_agent("review", "1.0.0"), 0o755)}
+        target = self.target(files=files, review={"package": "@acme/acme-agent", "command": "review.js"})
+        first = self.process([target])
+        self.assertEqual(set(first["agents"]["acme-agent"]["start"]), {"program", "review"})
+        self.assertEqual(self.ask("plugin-review-bin/acme-agent")[0], "review")
+        root = self.base / "plugin-agents/acme-agent"
         for name, damage in {
             "missing start file": lambda: (root / ".paws-program").resolve().unlink(),
             "changed review tool": lambda: (root / ".paws-review").resolve().write_text("#!changed"),
-            "missing record": lambda: (root / ".paws-start.json").unlink(),
-            "missing launcher": launcher.unlink,
+            "missing record": (root / ".paws-agent.json").unlink,
+            "missing launcher": (self.base / "plugin-review-bin/acme-agent").unlink,
             "deleted folder": lambda: shutil.rmtree(root),
+            "lost status": (self.work / "status/status.json").unlink,
         }.items():
             with self.subTest(name):
                 damage()
-                self.assertEqual(self.process([request])["agents"]["codex"]["request"], first)
-                self.assertEqual(self.installer.recorded_start(root, True), first["start"])
-                self.assertTrue(launcher.is_file())
-                self.assertEqual([path.name for path in root.parent.glob(".install-*")], [])
-        process, _ = self.session("../plugin-bin/codex")
-        (root / ".paws-review").resolve().write_text("#!changed")
-        def sleep(_):
-            state = json.loads((self.work / "status/status.json").read_text())["agents"]["codex"]["request"]
-            self.assertEqual((state["status"], state["sessions"]), ("waiting", 1))
-            self.assertTrue(root.is_dir())
-            self.finish(process)
-        self.assertEqual(self.process([request], sleep)["agents"]["codex"]["request"], first)
+                self.assertEqual(self.process([target]), first)
+                self.assertEqual(self.ask("plugin-review-bin/acme-agent")[0], "review")
+                self.assertEqual(self.folders(), ["acme-agent"])
 
-    def test_interrupted_withdrawal_and_malformed_lock(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
-        self.installed_one()
-        request = self.plugin_request("plugin-1")
-        parse = release.parse_lockfile
-        def malformed(text):
-            return {"packages": {"bad": []}, "workspaces": {}} if "acp-agent" in text else parse(text)
-        with mock.patch.object(self.installer.release, "parse_lockfile", malformed):
-            status = self.process([self.plugin_request("bad"), self.request("claude", "2.0.0", "next")])
-        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "failed")
-        self.assertEqual(self.current("claude"), "2.0.0")
-        self.process([request])
-        with mock.patch.object(self.installer.shutil, "rmtree", side_effect=InterruptedError()), self.assertRaises(InterruptedError):
-            self.process([])
+    def test_wrong_bytes_stay_failed_and_the_other_agents_are_installed(self):
+        target, other = self.target(), self.target("zeta")
+        path = "@acme/acme-agent/-/acme-agent-1.0.0.tgz"
+        served = self.registry.served[path]
+        self.registry.served[path] = tarball("@acme/acme-agent", "1.0.0", {}, {"dist/acp.js": (b"#!/usr/bin/env node\nevil()", 0o644)})
+        status = self.process([target, other])["agents"]
+        self.assertEqual((status["acme-agent"]["status"], status["acme-agent"]["final"]), ("failed", True))
+        self.assertRegex(status["acme-agent"]["error"], "[Ii]ntegrity check failed")
+        self.assertEqual(status["zeta"]["status"], "installed")
+        self.assertEqual(self.folders(), ["zeta"])
         self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-        self.process([request])
-        self.assertTrue((self.base / "plugin-bin/acme-agent").exists())
+        self.registry.served[path] = served
+        self.assertEqual(self.process([target, other])["agents"], status)
 
-    def test_a_plugin_sent_again_while_a_turn_holds_its_withdrawn_version_gets_its_launcher_back(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644)})
-        self.installed_one()
-        self.process([self.plugin_request("plugin-1")])
-        process, _ = self.session("../plugin-bin/acme-agent")
-        def sleep(_):
-            self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-            (self.work / "agent-requests.json").write_text(json.dumps({"format": 1, "requests": [self.plugin_request("plugin-1")]}))
-        status = self.process([], sleep)
-        self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "installed")
-        self.assertEqual(os.readlink(self.base / "plugin-agents/acme-agent/1.0.0/.paws-program"), "node_modules/@acme/acp-agent/dist/acp.js")
-        self.finish(process)
-        _, answer = self.session("../plugin-bin/acme-agent")
-        self.assertEqual(answer["result"]["name"], "acme-acp")
+    def test_an_agent_that_npm_did_not_deliver_is_installed_the_next_time(self):
+        target = self.target()
+        served = dict(self.registry.served)
+        self.registry.served.clear()
+        state = self.process([target])["agents"]["acme-agent"]
+        self.assertEqual((state["status"], "final" in state, bool(state["error"])), ("failed", False, True))
+        self.registry.served = served
+        self.assertEqual(self.process([target])["agents"]["acme-agent"]["status"], "installed")
 
-    def test_a_plugin_program_with_a_wrong_checksum_a_shell_command_or_a_path_outside_its_package_is_refused(self):
-        self.publish_plugin("1.0.0", {"dist/acp.js": (node_agent("acme-acp", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755), "bin/plain": (b"echo hi\n", 0o755), "bin/py.js": (b"#!/usr/bin/python3 node\n", 0o755)})
-        self.installed_one()
-        wrong = self.published_integrity("codex", "1.0.0")
-        for request, error in (
-            (self.plugin_request("wrong-sum", integrity=wrong), "is not the one Paws sent"),
-            (self.plugin_request("shell-script", command="bin/run.sh"), "neither a node script nor an executable"),
-            (self.plugin_request("missing", command="dist/absent.js"), "is not a file inside @acme/acp-agent"),
-            (self.plugin_request("no-shebang", command="bin/plain"), "neither a node script nor an executable"),
-            (self.plugin_request("other-shebang", command="bin/py.js"), "neither a node script nor an executable"),
-            ({**self.plugin_request("unpinned"), "packages": self.plugin_request("unpinned")["packages"][:1]}, "@acme/acp-helper@1.0.0 is not in the package list Paws sent"),
+    def test_a_program_that_is_no_node_script_or_executable_of_its_package_is_refused(self):
+        files = {"dist/acp.js": (node_agent("acme", "1.0.0"), 0o644), "bin/run.sh": (b"#!/bin/sh\necho hi\n", 0o755), "bin/plain": (b"echo hi\n", 0o755), "bin/py.js": (b"#!/usr/bin/python3 node\n", 0o755), "bin/data": (ELF, 0o644)}
+        for command, error in (
+            ("bin/run.sh", "neither a node script nor an executable"),
+            ("bin/plain", "neither a node script nor an executable"),
+            ("bin/py.js", "neither a node script nor an executable"),
+            ("bin/data", "neither a node script nor an executable"),
+            ("dist/absent.js", "is not a file inside @acme/acme-agent"),
         ):
-            with self.subTest(request=request["id"]):
-                status = self.process([request, self.request("claude", "2.0.0", "claude-" + request["id"])])
-                self.assertEqual(status["agents"]["acme-agent"]["request"]["status"], "failed")
-                self.assertIn(error, status["agents"]["acme-agent"]["request"]["error"])
-                self.assertEqual(status["agents"]["claude"]["request"]["status"], "installed")
-                self.assertFalse((self.base / "plugin-bin/acme-agent").exists())
-        for command in ("node dist/acp.js", "../codex/2.0.0/x.js", "/bin/sh", "dist/../../x", "a;rm -rf /"):
-            content = json.dumps({"format": 1, "requests": [self.plugin_request("x", command=command)]})
-            with self.subTest(command=command), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
-        for agent in ("codex", "grok", "../x"):
-            content = json.dumps({"format": 1, "requests": [{**self.plugin_request("x"), "agent": agent}]})
-            with self.subTest(agent=agent), self.assertRaises(ValueError):
-                release.parse_agent_requests(content)
+            with self.subTest(command=command):
+                state = self.process([self.target(command=command, files=files)])["agents"]["acme-agent"]
+                self.assertEqual((state["status"], state["final"]), ("failed", True))
+                self.assertIn(error, state["error"])
+                self.assertEqual(self.folders(), [])
+        target = self.target()
+        for change in ({"agent": "../x"}, {"agent": "Codex"}, {"program": {**target["program"], "command": "dist/../../x"}}, {"program": {**target["program"], "command": "/bin/sh"}}, {"program": {**target["program"], "package": "../../x"}}, {"extra": 1}):
+            with self.subTest(change=change):
+                self.assertIn("nvalid", self.process([{**target, **change}])["error"])
+        for targets in ([target, target], [{**target, "agent": f"agent-{index}"} for index in range(9)]):
+            self.assertIn("nvalid", self.process(targets)["error"])
 
+    def test_a_lockfile_with_anything_but_npm_packages_and_a_sha512_is_refused(self):
+        target = self.target()
+        for change in (lambda text: re.sub('"sha512-[^"]*"', '"sha1-abc"', text), lambda text: text.replace('1.0.0", "", {', '1.0.0", "https://elsewhere.example/a.tgz", {'), lambda text: text.replace("agent@1.0.0", "agent@^1.0.0"), lambda _: "{"):
+            text = change(target["lockfile"])
+            self.assertNotEqual(text, target["lockfile"])
+            self.registry.requests.clear()
+            state = self.process([{**target, "lockfile": text}])["agents"].get("acme-agent")
+            self.assertEqual((state["status"], state["final"]), ("failed", True))
+            self.assertIn("invalid lockfile", state["error"])
+            self.assertEqual(self.registry.requests, [])
+            (self.work / "status/status.json").unlink()
 
-
-    def paired_request(self, version="1.0.0", cli="4.3.2"):
-        platforms = ["linux-x64", "linux-arm64"]
-        files = {p: f"dist/{p}.js" for p in platforms}
-        self.publish_plugin(version, {path: (node_agent("acp-" + p, version), 0o644) for p, path in files.items()})
-        adapter = self.plugin_request("pair-" + version.replace(".", "-"), version, files)
-        pin = {"kind": "package", "package": "@pmdroid/paws-plugin-codex", "version": version, "sha256": "a" * 64}
-        review = {}
-        for platform in platforms:
-            name = "@acme/review-" + platform
-            metadata = {"scripts": {"postinstall": f"touch {self.marker}"}}
-            self.registry.publish(name, cli, metadata, {"cli.js": (node_agent(name, cli), 0o755)})
-            self.addCleanup(lambda n=name: self.registry.packuments.pop(n, None))
-            checksum = self.registry.packuments[name]["versions"][cli]["dist"]["integrity"]
-            review[platform] = {"version": cli, "integrity": checksum,
-                                "packages": [{"name": name, "version": cli, "integrity": checksum}],
-                                "program": {"package": name, "command": "cli.js"}}
-        return {**adapter, "agent": "codex", "implementation": pin, "review": review}
-
-    def test_two_programs_on_both_platforms_preserve_the_builtin(self):
-        self.installed_one()
-        for arch in ("x64", "arm64"):
-            with self.subTest(arch=arch), mock.patch.object(self.installer.release, "ARCHITECTURE", (arch,)):
-                target = self.paired_request()
-                result = self.process([target])["agents"]["codex"]["request"]
-                self.assertEqual(result["status"], "installed", result)
-                self.assertEqual(result["programs"]["review"]["version"], "4.3.2")
-                self.assertFalse(self.marker.exists())
-                for directory, name in [("plugin-bin", "acp-linux-"), ("plugin-review-bin", "@acme/review-linux-")]:
-                    process, answer = self.session(f"../{directory}/codex")
-                    self.assertEqual(answer["result"]["name"], name + arch)
-                    self.finish(process)
-                self.process([])
-                self.assertEqual(self.current("codex"), "1.0.0")
-
-    def test_our_own_package_lists_only_the_agent_and_its_builds(self):
-        self.installed_one()
-        target = self.paired_request()
-        helper = target["packages"].pop()
-        self.assertEqual(helper["name"], "@acme/acp-helper")
-        result = self.process([target])["agents"]["codex"]["request"]
-        self.assertEqual(result["status"], "installed", result)
-        self.process([])
-        changed = {**target, "id": "changed", "packages": [*target["packages"], {**helper, "integrity": "sha512-" + "A" * 86 + "=="}]}
-        self.assertIn("does not carry the integrity", self.process([changed])["agents"]["codex"]["request"]["error"])
-        two = {**target, "id": "two", "packages": [*target["packages"], helper, {**helper, "version": "1.1.0"}]}
-        self.assertIn("one version per pinned name", self.process([two])["agents"]["codex"]["request"]["error"])
-
-    def test_platform_builds_published_under_one_name_follow_their_carrier(self):
-        pin = lambda name, version: {"name": name, "version": version, "integrity": "sha512-" + "A" * 86 + "=="}
-        packages = [pin("@acme/acp", "3.0.0"), pin("@acme/cli", "1.2.0"), pin("@acme/cli", "1.2.0-linux-x64"), pin("@acme/cli", "1.2.0-linux-arm64")]
-        self.assertEqual(self.installer.native_pins(packages, "@acme/acp"), {"@acme/cli": "1.2.0"})
-
-    def test_an_adapter_in_a_package_per_platform(self):
-        self.installed_one()
-        names = {p: "@acme/cli-" + p for p in ("linux-x64", "linux-arm64")}
-        for name in names.values():
-            self.registry.publish(name, "1.0.0", {}, {"bin/cli.js": (node_agent(name, "1.0.0"), 0o755)})
-            self.addCleanup(lambda n=name: self.registry.packuments.pop(n, None))
-        pins = {p: {"name": n, "version": "1.0.0", "integrity": self.registry.packuments[n]["versions"]["1.0.0"]["dist"]["integrity"]} for p, n in names.items()}
-        target = {**self.paired_request(), "agent": "opencode", "integrity": pins["linux-x64"]["integrity"], "packages": list(pins.values()), "program": {"package": names, "command": "bin/cli.js"}}
-        target["implementation"]["package"] = "@pmdroid/paws-plugin-opencode"
-        del target["review"]
-        for arch in ("x64", "arm64"):
-            with self.subTest(arch=arch), mock.patch.object(self.installer.release, "ARCHITECTURE", (arch,)):
-                result = self.process([target])["agents"]["opencode"]["request"]
-                self.assertEqual(result["status"], "installed", result)
-                self.assertEqual(result["programs"]["adapter"]["integrity"], pins["linux-" + arch]["integrity"])
-                process, answer = self.session("../plugin-bin/opencode")
-                self.assertEqual(answer["result"]["name"], names["linux-" + arch])
-                self.finish(process)
-                self.assertEqual(self.process([target])["agents"]["opencode"]["request"]["status"], "installed")
-                self.process([])
-        unpinned = {**target, "id": "unpinned", "packages": [pins["linux-arm64" if ARCH == "x64" else "linux-x64"]]}
-        self.assertIn("sent no integrity", self.process([unpinned])["agents"]["opencode"]["request"]["error"])
-        for wrong in ({**target, "agent": "acme-agent"}, {**target, "program": {"package": {"linux-x64": names["linux-x64"]}, "command": "bin/cli.js"}}):
-            with self.assertRaises(ValueError):
-                release.parse_agent_requests(json.dumps({"format": 1, "requests": [wrong]}))
-
-    def test_missing_native_program_and_invalid_role(self):
-        target = self.paired_request()
-        del target["review"]["linux-" + ARCH]
-        result = self.process([target])["agents"]["codex"]["request"]
-        self.assertEqual(result["programs"]["review"]["status"], "unavailable")
-        self.assertIn(ARCH, result["programs"]["review"]["reason"])
-        self.assertFalse((self.base / "plugin-review-bin/codex").exists())
-        process, answer = self.session("../plugin-bin/codex")
-        self.assertEqual(answer["result"]["name"], "acp-linux-" + ARCH)
-        self.finish(process)
-        for extra in ({"shell": {}}, {"implementation": {**target["implementation"], "package": "@other/agent"}},
-                      {"review": {"linux-arm64": {"program": "../cli"}}}):
-            with self.assertRaises(ValueError):
-                release.parse_agent_requests(json.dumps({"format": 1, "requests": [{**target, **extra}]}))
-
-    def test_review_turn_holds_its_pair_during_update_and_withdrawal(self):
-        self.process([self.paired_request()])
-        process, _ = self.session("../plugin-review-bin/codex")
-        folder = self.base / "plugin-agents/codex"
-        def update(_):
-            self.assertEqual(os.readlink(folder / "current"), "1.0.0")
-            for version in ("1.0.0", "2.0.0"):
-                for program in (".paws-program", ".paws-review"):
-                    self.assertTrue((folder / version / program).is_file())
-            self.finish(process)
-        next_pair = self.paired_request(cli="4.3.3")
-        next_pair["implementation"]["version"] = "2.0.0"
-        result = self.process([{**next_pair, "id": "review-update"}], update)
-        self.assertEqual(result["agents"]["codex"]["current"], "2.0.0")
-        live, answer = self.session("../plugin-review-bin/codex")
-        self.assertEqual(answer["result"]["version"], "4.3.3")
-        def withdrawn(_):
-            self.assertFalse((self.base / "plugin-review-bin/codex").exists())
-            self.assertFalse((self.base / "plugin-bin/codex").exists())
-            self.assertTrue((folder / "2.0.0/.paws-review").exists())
-            self.finish(live)
-        self.process([], withdrawn)
-        self.assertFalse(folder.exists())
-
-    def test_replay_cannot_switch_between_plugin_and_builtin(self):
-        plugin = self.paired_request()
-        builtin = self.request("codex", "2.0.0", plugin["id"], native="2.0.0")
-        for first, other in [(plugin, builtin), (builtin, plugin)]:
-            self.assertEqual(self.process([first])["agents"]["codex"]["request"]["status"], "installed")
-            for _ in range(2):
-                self.assertEqual(self.process([other])["agents"]["codex"]["request"]["status"], "failed")
-                self.assertEqual((self.base / "plugin-review-bin/codex").exists(), first is plugin)
-            self.process([])
-        self.assertEqual(self.current("codex"), "2.0.0")
-
-    def test_changed_request_and_missing_review_receipt_are_refused(self):
-        target = self.paired_request()
-        self.process([target])
-        changed = {**target, "implementation": {**target["implementation"], "sha256": "b" * 64}}
-        self.assertEqual(self.process([changed])["agents"]["codex"]["request"]["status"], "failed")
-        record = self.base / "plugin-agents/codex/1.0.0/review/4.3.2/.paws-packages.json"
-        record.unlink()
-        self.assertEqual(self.process([{**target, "id": "again"}])["agents"]["codex"]["request"]["status"], "failed")
-
-    def test_interrupted_pair_and_wrong_review_pin_leave_old_version(self):
-        self.process([self.paired_request()])
-        folder = self.base / "plugin-agents/codex"
-        target = self.paired_request("2.0.0")
-        with mock.patch.object(self.installer, "install_review", side_effect=OSError("disk full")):
-            self.assertEqual(self.process([target])["agents"]["codex"]["request"]["status"], "failed")
-        self.assertFalse((folder / "2.0.0").exists())
-        self.assertEqual(os.readlink(folder / "current"), "1.0.0")
-        broken = json.loads(json.dumps(target))
-        broken["review"]["linux-" + ARCH]["integrity"] = "sha512-" + "A"*86 + "=="
-        failed = self.process([{**broken, "id": "bad-pin"}])["agents"]["codex"]["request"]
-        self.assertEqual(failed["status"], "failed")
-        self.assertIn("integrity", failed["error"])
-        self.assertEqual(os.readlink(folder / "current"), "1.0.0")
-        self.assertFalse((folder / "2.0.0").exists())
-        (folder / ".install-killed").mkdir()
-        self.assertEqual(self.process([{**target, "id": "retry"}])["agents"]["codex"]["current"], "2.0.0")
-        self.assertFalse((folder / ".install-killed").exists())
-        self.assertEqual(self.process([{**broken, "id": "changed"}])["agents"]["codex"]["request"]["status"], "failed")
+    def test_a_native_program_per_platform_starts_itself_and_unused_builds_leave(self):
+        vendor = f"vendor/{release.ARCHITECTURE[1]}-unknown-linux-musl"
+        self.registry.publish("@acme/build-linux-musl", "1.0.0", {}, {"x": (b"x", 0o644)})
+        files = {f"{vendor}/bin/{ARCH}": (ELF, 0o755), f"{vendor}/codex-resources/voice/bin/host": (b"voice", 0o755), f"{vendor}/codex-resources/bwrap": (b"bwrap", 0o755)}
+        target = self.target("codex", command={"linux-x64": f"{vendor}/bin/x64", "linux-arm64": f"{vendor}/bin/arm64"}, files=files, dependencies={"@acme/build-linux-musl": "1.0.0"})
+        self.assertEqual(self.process([target])["agents"]["codex"]["status"], "installed")
+        subprocess.run([str(self.base / "plugin-bin/codex")], check=True, timeout=30)
+        modules = self.base / "plugin-agents/codex/node_modules/@acme"
+        self.assertEqual([path.name for path in modules.iterdir()], ["codex"])
+        self.assertEqual(sorted(path.name for path in (modules / "codex" / vendor / "codex-resources").iterdir()), ["bwrap"])
+        # Why: A program may itself come in a package for musl.
+        target = self.target("tool-musl", command="run", files={"run": (ELF, 0o755)})
+        self.assertEqual(self.process([target])["agents"]["tool-musl"]["status"], "installed")
+        subprocess.run([str(self.base / "plugin-bin/tool-musl")], check=True, timeout=30)
 
 
 class FakeDockerHost:
-    """A fake root for rootless Docker setup: accounts, groups, the files it writes, and recording systemctl, usermod and gpasswd."""
+    """A fake root for rootless Docker setup: accounts, groups, the files it writes, and recording systemctl and usermod."""
 
     UNIT = """[Unit]
-Description=Rootless Docker daemon for Paws runner work
-Wants=network-online.target
-After=network-online.target
+Description=Rootless Docker daemon for Paws agent jobs
+ConditionUser=paws-runner
 
 [Service]
 Type=simple
-User=paws-runner
-Group=paws-runner
-RuntimeDirectory=paws-docker
-RuntimeDirectoryMode=0700
-Environment=XDG_RUNTIME_DIR=/run/paws-docker
 Environment=HOME=/var/lib/paws-runner-docker
 Environment=PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
-ExecStart=/usr/lib/paws-runner-package/dockerd-rootless.sh --data-root /var/lib/paws-runner-docker/data --exec-root /run/paws-docker/exec --pidfile /run/paws-docker/docker.pid --host unix:///run/paws-docker/docker.sock --exec-opt native.cgroupdriver=cgroupfs
-Delegate=yes
-KillMode=mixed
-Restart=on-failure
-RestartSec=5s
-LimitNOFILE=infinity
-LimitNPROC=infinity
-TasksMax=infinity
-
-[Install]
-WantedBy=multi-user.target
-"""
-    AGENT_UNIT = """[Unit]
-Description=Rootless Docker daemon for Paws agent jobs as paws-agent
-ConditionUser=paws-agent
-
-[Service]
-Type=simple
-Environment=HOME=/var/lib/paws-agent-docker
-Environment=PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
-ExecStart=/usr/lib/paws-runner-package/dockerd-rootless.sh --data-root /var/lib/paws-agent-docker/data --exec-root /run/paws-agent-docker/exec --pidfile /run/paws-agent-docker/docker.pid --host unix:///run/paws-agent-docker/docker.sock --exec-opt native.cgroupdriver=systemd
+ExecStart=/usr/lib/paws-runner-package/dockerd-rootless.sh --data-root /var/lib/paws-runner-docker/data --exec-root /run/paws-agent-docker/exec --pidfile /run/paws-agent-docker/docker.pid --host unix:///run/paws-agent-docker/docker.sock --exec-opt native.cgroupdriver=systemd
 Delegate=yes
 KillMode=mixed
 Restart=on-failure
@@ -1332,18 +812,18 @@ TasksMax=infinity
 [Install]
 WantedBy=default.target
 """
-    AGENT_COMMANDS = [
+    START = [
         "systemctl daemon-reload",
         "systemd-tmpfiles --create {root}/etc/tmpfiles.d/paws-agent-docker.conf",
-        "loginctl enable-linger paws-agent",
+        "loginctl enable-linger paws-runner",
         "systemctl restart -- user@{uid}.service",
-        "systemctl --user --machine=paws-agent@ start -- dbus.socket",
+        "systemctl --user --machine=paws-runner@ start -- dbus.socket",
         "systemctl --global enable -- paws-agent-docker.service",
-        "systemctl --user --machine=paws-agent@ daemon-reload",
-        "systemctl --user --machine=paws-agent@ restart -- paws-agent-docker.service",
+        "systemctl --user --machine=paws-runner@ daemon-reload",
+        "systemctl --user --machine=paws-runner@ restart -- paws-agent-docker.service",
     ]
 
-    def __init__(self, installer, root, members=(), agent_user="runner"):
+    def __init__(self, installer, root, members=()):
         self.installer = installer
         self.root = root
         self.bin = root / "bin"
@@ -1355,6 +835,8 @@ WantedBy=default.target
         # Why: paws-runner is the test's own user, so the data directory can be given to it without root.
         uid, gid = os.getuid() or 60980, os.getgid() or 60980
         self.accounts = {"paws-runner": SimpleNamespace(pw_name="paws-runner", pw_uid=uid, pw_gid=gid), "paws-agent": SimpleNamespace(pw_name="paws-agent", pw_uid=uid + 1, pw_gid=60979)}
+        self.accounts["paws-runner"].pw_shell = "/usr/sbin/nologin"
+        self.accounts["paws-runner"].pw_dir = "/var/lib/paws-runner"
         self.groups = {"paws-runner": [gid, []], "paws-agent": [60979, ["paws-runner"]], "paws-results": [60981, ["paws-runner", "paws-agent"]], "docker": [60988, None], "sudo": [27, []]}
         for name in ("dockerd", "rootlesskit", "newuidmap", "newgidmap", "slirp4netns"):
             self.tool(name, "exit 0\n")
@@ -1363,14 +845,12 @@ WantedBy=default.target
         self.tool("loginctl", f'printf "loginctl %s\\n" "$*" >> {log}\n')
         self.tool("systemd-tmpfiles", f'printf "systemd-tmpfiles %s\\n" "$*" >> {log}\n')
         self.tool("usermod", f'printf "usermod %s\\n" "$*" >> {log}\ncase "$1" in --add-subuids) file={shlex.quote(str(root / "etc/subuid"))} ;; --add-subgids) file={shlex.quote(str(root / "etc/subgid"))} ;; *) exit 2 ;; esac\nstart=${{2%-*}}; last=${{2#*-}}\nprintf "%s:%s:%s\\n" "$3" "$start" "$((last - start + 1))" >> "$file"\n')
-        self.tool("gpasswd", f'printf "gpasswd %s\\n" "$*" >> {log}\ntest "$1 $2 $3" = "-d paws-runner docker" || exit 2\ngrep -vx paws-runner {shlex.quote(str(self.members))} > {shlex.quote(str(self.members))}.new || true\nmv {shlex.quote(str(self.members))}.new {shlex.quote(str(self.members))}\n')
         (root / "etc").mkdir()
         (root / "etc/subuid").write_text("")
         (root / "etc/subgid").write_text("")
         (root / "var/lib").mkdir(parents=True)
         (root / "state").mkdir()
         (root / "etc/paws-runner").mkdir()
-        (root / "etc/paws-runner/config.json").write_text(json.dumps({"agentUser": agent_user}))
         launcher = root / "usr/lib/paws-runner-package/dockerd-rootless.sh"
         launcher.parent.mkdir(parents=True)
         shutil.copyfile(pathlib.Path(sys.argv[1]).with_name("dockerd-rootless.sh"), launcher)
@@ -1379,7 +859,6 @@ WantedBy=default.target
         (root / "usr/lib/systemd/user/dbus.socket").write_text("[Socket]\n")
         self.probe = "ready"
         self.probes = []
-        self.shared = False
 
     def tool(self, name, body):
         path = self.bin / name
@@ -1392,8 +871,8 @@ WantedBy=default.target
     def commands(self):
         return self.log.read_text().splitlines()
 
-    def agent_commands(self):
-        return [command.format(root=self.root, uid=self.accounts["paws-agent"].pw_uid) for command in self.AGENT_COMMANDS]
+    def start_commands(self):
+        return [command.format(root=self.root, uid=self.accounts["paws-runner"].pw_uid) for command in self.START]
 
     def getpwnam(self, name):
         if name not in self.accounts:
@@ -1426,44 +905,44 @@ WantedBy=default.target
             mock.patch.object(installer.os, "getgrouplist", self.getgrouplist),
             mock.patch.object(installer, "write_atomic", self.write_atomic),
             mock.patch.object(installer, "docker_probe", self.docker_probe),
-            mock.patch.object(installer, "RUNNER_CONFIG", self.path("/etc/paws-runner/config.json")),
-            mock.patch.object(installer, "AGENT_DOCKER_UNIT", self.path("/etc/systemd/user/paws-agent-docker.service")),
-            mock.patch.object(installer, "AGENT_DOCKER_TMPFILES", self.path("/etc/tmpfiles.d/paws-agent-docker.conf")),
+            mock.patch.object(installer, "ISSUE_VM", self.path("/etc/paws-runner/issue-vm")),
+            mock.patch.object(installer, "DOCKER_UNIT", self.path("/etc/systemd/user/paws-agent-docker.service")),
+            mock.patch.object(installer, "DOCKER_TMPFILES", self.path("/etc/tmpfiles.d/paws-agent-docker.conf")),
             mock.patch.object(installer, "USER_DELEGATE", self.path("/etc/systemd/system/user@.service.d/delegate.conf")),
             mock.patch.object(installer, "LOGINCTL", str(self.bin / "loginctl")),
             mock.patch.object(installer, "LINGER", self.path("/var/lib/systemd/linger")),
             mock.patch.object(installer, "DOCKER_USER_BUS", self.path("/usr/lib/systemd/user/dbus.socket")),
             mock.patch.object(installer, "TMPFILES", str(self.bin / "systemd-tmpfiles")),
-            mock.patch.object(installer, "AGENT_DOCKER_DATA", self.path("/var/lib/paws-agent-docker")),
             mock.patch.object(installer, "DOCKER_PATH", str(self.bin)),
             mock.patch.object(installer, "DOCKER_LAUNCHER", self.path("/usr/lib/paws-runner-package/dockerd-rootless.sh")),
-            mock.patch.object(installer, "DOCKER_UNIT", self.path("/etc/systemd/system/paws-docker.service")),
             mock.patch.object(installer, "DOCKER_DATA", self.path("/var/lib/paws-runner-docker")),
             mock.patch.object(installer, "DOCKER_SUBORDINATE", {"uid": self.path("/etc/subuid"), "gid": self.path("/etc/subgid")}),
-            mock.patch.object(installer, "DOCKER_GROUP_GRANT", self.path("/state/docker-group.json")),
             mock.patch.object(installer, "SYSTEMCTL", str(self.bin / "systemctl")),
             mock.patch.object(installer, "USERMOD", str(self.bin / "usermod")),
-            mock.patch.object(installer, "GPASSWD", str(self.bin / "gpasswd")),
         ]
 
-    def docker_probe(self, account, socket, tries=30):
-        self.probes.append((account, socket))
-        owner = "paws-agent" if socket == "/run/paws-agent-docker/docker.sock" else "paws-runner"
-        return self.probe if account == owner or self.shared else "permission-denied"
+    def docker_probe(self, tries=30):
+        self.probes.append(tries)
+        return self.probe
 
     def snapshot(self):
         return {str(path.relative_to(self.root)): (path.read_bytes() if path.is_file() else None, stat.S_IMODE(path.lstat().st_mode)) for path in sorted(self.root.rglob("*")) if path != self.log}
 
 
-def fake_install(order=None):
-    """install() without the release: runs `prepare`, then starts the stop-to-start phase it would stop the runner in."""
-    def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None):
-        prepared = prepare()
-        journal.start("stop-to-start")
-        if order is not None:
-            order.append(("install",))
-        return {"installed": True}, prepared
-    return install
+def configure_patches(deb, order, version="1.0.0"):
+    """deb-control.py configure with its host steps recorded in `order` instead of run."""
+    installer = deb.installer
+    def command(arguments):
+        order.append(("systemctl", *arguments[1:]) if arguments[0].endswith("systemctl") else tuple(arguments))
+        return b""
+    return [
+        mock.patch.object(deb, "configure_user_namespaces", lambda: order.append(("user-namespaces",))),
+        mock.patch.object(deb, "configure_runtime_path", lambda: None),
+        mock.patch.object(deb, "write_apt_source", lambda: None),
+        mock.patch.object(installer, "set_up_host", lambda role: order.append(("set-up-host", role))),
+        mock.patch.object(installer, "installed_version", lambda: version),
+        mock.patch.object(installer.release, "command", command),
+    ]
 
 
 class DockerAccess(unittest.TestCase):
@@ -1487,66 +966,36 @@ class DockerAccess(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             for patch in self.host.patches():
                 stack.enter_context(patch)
-            self.installer.validate_identity_separation()
+            return self.installer.runner_account()
 
-    def test_grant_with_agent_user_runner_sets_up_only_the_paws_runner_daemon(self):
+    def test_grant_sets_up_one_daemon_for_the_account_agents_run_as(self):
         host = self.host
         host.path("/etc/subuid").write_text("pascal:100000:65536\nbuilder:300000:10000\n")
         report = self.configure("grant")
         self.assertEqual((report["status"], report["changed"]), ("granted", True), report)
-        self.assertEqual(host.path("/etc/systemd/system/paws-docker.service").read_text(), FakeDockerHost.UNIT)
-        self.assertFalse(host.path("/etc/systemd/system/paws-agent@.service.d").exists())
+        self.assertEqual(report["agentJobs"], {"user": "paws-runner", "daemon": "paws-agent-docker.service", "socket": "/run/paws-agent-docker/docker.sock", "reachable": True})
+        self.assertEqual(host.path("/etc/systemd/user/paws-agent-docker.service").read_text(), FakeDockerHost.UNIT)
+        self.assertEqual(host.path("/etc/systemd/system/user@.service.d/delegate.conf").read_text(), "[Service]\nDelegate=cpu cpuset io memory pids\n")
+        self.assertEqual(host.path("/etc/tmpfiles.d/paws-agent-docker.conf").read_text(), "d /run/paws-agent-docker 0700 paws-runner paws-runner -\n")
         data = host.path("/var/lib/paws-runner-docker").lstat()
         self.assertTrue(stat.S_ISDIR(data.st_mode))
         self.assertEqual((data.st_uid, data.st_gid, stat.S_IMODE(data.st_mode)), (host.accounts["paws-runner"].pw_uid, host.accounts["paws-runner"].pw_gid, 0o700))
         # Why: The highest range ends at 310000; the next 65536-aligned id is 327680. An empty file starts at 100000.
         self.assertEqual(host.path("/etc/subuid").read_text(), "pascal:100000:65536\nbuilder:300000:10000\npaws-runner:327680:65536\n")
         self.assertEqual(host.path("/etc/subgid").read_text(), "paws-runner:100000:65536\n")
-        self.assertEqual(host.commands(), ["usermod --add-subuids 327680-393215 paws-runner", "usermod --add-subgids 100000-165535 paws-runner", "systemctl daemon-reload", "systemctl enable -- paws-docker.service", "systemctl restart -- paws-docker.service"])
-        self.assertIn("/run/paws-docker/docker.sock", report["message"])
-        self.assertEqual(report["agentJobs"], {"user": "paws-runner", "daemon": "paws-docker.service", "socket": "/run/paws-docker/docker.sock", "reachable": True})
-        self.assertFalse(host.path("/etc/systemd/system/paws-agent-docker.service").exists())
-        self.assertEqual(host.probes, [("paws-runner", "/run/paws-docker/docker.sock"), ("paws-agent", "/run/paws-docker/docker.sock")])
+        self.assertEqual(host.commands(), ["usermod --add-subuids 327680-393215 paws-runner", "usermod --add-subgids 100000-165535 paws-runner", *host.start_commands()])
+        self.assertIn("/run/paws-agent-docker/docker.sock", report["message"])
+        self.assertEqual(host.probes, [30])
         self.assertNotIn("dockerGroup", report)
 
-    def test_grant_with_agent_user_paws_agent_sets_up_a_separate_daemon_for_paws_agent(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "agent", agent_user="paws-agent")
-        # Why: paws-agent is the test's own user here too, so its data directory can be given to it without root.
-        host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=host.accounts["paws-runner"].pw_uid, pw_gid=host.accounts["paws-runner"].pw_gid)
-        report = self.configure("grant", host)
-        self.assertEqual((report["status"], report["changed"]), ("granted", True), report)
-        self.assertEqual(report["agentJobs"], {"user": "paws-agent", "daemon": "paws-agent-docker.service", "socket": "/run/paws-agent-docker/docker.sock", "reachable": True})
-        self.assertEqual(host.path("/etc/systemd/user/paws-agent-docker.service").read_text(), FakeDockerHost.AGENT_UNIT)
-        self.assertEqual(host.path("/etc/systemd/system/user@.service.d/delegate.conf").read_text(), "[Service]\nDelegate=cpu cpuset io memory pids\n")
-        self.assertEqual(host.path("/etc/tmpfiles.d/paws-agent-docker.conf").read_text(), "d /run/paws-agent-docker 0700 paws-agent paws-agent -\n")
-        self.assertFalse(host.path("/etc/systemd/system/paws-docker.service").exists())
-        self.assertFalse(host.path("/etc/systemd/system/paws-agent-docker.service").exists())
-        self.assertTrue(host.path("/var/lib/paws-agent-docker").is_dir())
-        self.assertFalse(host.path("/var/lib/paws-runner-docker").exists())
-        self.assertEqual(host.path("/etc/subuid").read_text(), "paws-agent:100000:65536\n")
-        self.assertEqual(host.commands(), ["usermod --add-subuids 100000-165535 paws-agent", "usermod --add-subgids 100000-165535 paws-agent", *host.agent_commands()])
-        self.assertEqual(host.probes, [("paws-agent", "/run/paws-agent-docker/docker.sock"), ("paws-runner", "/run/paws-agent-docker/docker.sock")])
-
-    def test_switching_agent_user_moves_docker_to_the_new_account_and_back(self):
-        self.configure("grant")
-        self.host.path("/etc/paws-runner/config.json").write_text(json.dumps({"agentUser": "paws-agent"}))
-        self.host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=self.host.accounts["paws-runner"].pw_uid, pw_gid=self.host.accounts["paws-runner"].pw_gid)
-        self.host.log.write_text("")
+    def test_an_update_rewrites_a_daemon_unit_that_names_another_account(self):
+        host = self.host
+        host.path("/etc/systemd/user").mkdir(parents=True)
+        host.path("/etc/systemd/user/paws-agent-docker.service").write_text(FakeDockerHost.UNIT.replace("ConditionUser=paws-runner", "ConditionUser=paws-agent"))
         report = self.configure(None)
-        self.assertEqual((report["status"], report["agentJobs"]["daemon"]), ("granted", "paws-agent-docker.service"))
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
-        self.assertEqual(self.host.commands()[:2], ["systemctl disable --now -- paws-docker.service", "systemctl daemon-reload"])
-        self.host.path("/etc/paws-runner/config.json").write_text(json.dumps({"agentUser": "runner"}))
-        self.host.log.write_text("")
-        report = self.configure(None)
-        self.assertEqual((report["status"], report["agentJobs"]["user"]), ("granted", "paws-runner"))
-        self.assertEqual(self.host.commands()[:2], ["systemctl --user --machine=paws-agent@ stop -- paws-agent-docker.service", "systemctl --global disable -- paws-agent-docker.service"])
-        self.assertNotIn("loginctl disable-linger paws-agent", self.host.commands())
-        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
-        self.assertFalse(self.host.path("/etc/tmpfiles.d/paws-agent-docker.conf").exists())
-        self.assertEqual(sorted(path.name for path in self.host.path("/etc/systemd/system").iterdir()), ["paws-docker.service", "user@.service.d"])
-        self.assertEqual(self.configure("deny")["status"], "declined")
-        self.assertEqual(sorted(path.name for path in self.host.path("/etc/systemd/system").iterdir()), ["user@.service.d"])
+        self.assertEqual((report["status"], report["agentJobs"]["user"]), ("granted", "paws-runner"), report)
+        self.assertEqual(host.path("/etc/systemd/user/paws-agent-docker.service").read_text(), FakeDockerHost.UNIT)
+        self.assertEqual(host.commands()[2:], host.start_commands())
 
     def linger(self, host=None):
         host = host or self.host
@@ -1554,36 +1003,24 @@ class DockerAccess(unittest.TestCase):
             for patch in host.patches():
                 stack.enter_context(patch)
             stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
-            return self.installer.configure_agent_linger()
+            return self.installer.configure_runner_linger()
 
-    def test_the_agent_account_gets_linger_whether_or_not_docker_is_granted(self):
-        for agent_user, account in (("paws-agent", "paws-agent"), ("runner", "paws-runner")):
-            host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / agent_user, agent_user=agent_user)
-            self.assertEqual(self.configure("deny", host)["status"], "declined")
-            report = self.linger(host)
-            self.assertEqual((report["status"], report["changed"]), ("enabled", True), report)
-            self.assertEqual(host.commands(), [f"loginctl enable-linger {account}"])
-            self.assertIn(account, report["message"])
-
-    def test_declining_docker_keeps_the_agent_accounts_linger(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "kept", agent_user="paws-agent")
-        host.accounts["paws-agent"] = SimpleNamespace(pw_name="paws-agent", pw_uid=host.accounts["paws-runner"].pw_uid, pw_gid=host.accounts["paws-runner"].pw_gid)
-        self.configure("grant", host)
-        host.path("/var/lib/systemd/linger").mkdir(parents=True)
-        host.path("/var/lib/systemd/linger/paws-agent").touch()
-        host.log.write_text("")
-        self.assertEqual(self.configure("deny", host)["status"], "declined")
-        report = self.linger(host)
-        self.assertEqual((report["status"], report["changed"]), ("enabled", False), report)
-        self.assertNotIn("loginctl disable-linger paws-agent", host.commands())
-        self.assertFalse(any(command.startswith("loginctl") for command in host.commands()), host.commands())
-
-    def test_switching_agent_user_moves_linger_to_the_new_account(self):
-        self.host.path("/var/lib/systemd/linger").mkdir(parents=True)
-        self.host.path("/var/lib/systemd/linger/paws-agent").touch()
+    def test_paws_runner_gets_linger_whether_or_not_docker_is_granted(self):
+        self.assertEqual(self.configure("deny")["status"], "declined")
         report = self.linger()
         self.assertEqual((report["status"], report["changed"]), ("enabled", True), report)
-        self.assertEqual(self.host.commands(), ["loginctl disable-linger paws-agent", "loginctl enable-linger paws-runner"])
+        self.assertEqual(self.host.commands(), ["loginctl enable-linger paws-runner"])
+        self.assertIn("paws-runner", report["message"])
+
+    def test_declining_docker_keeps_linger(self):
+        self.configure("grant")
+        self.host.path("/var/lib/systemd/linger").mkdir(parents=True)
+        self.host.path("/var/lib/systemd/linger/paws-runner").touch()
+        self.host.log.write_text("")
+        self.assertEqual(self.configure("deny")["status"], "declined")
+        report = self.linger()
+        self.assertEqual((report["status"], report["changed"]), ("enabled", False), report)
+        self.assertFalse(any(command.startswith("loginctl") for command in self.host.commands()), self.host.commands())
 
     def test_a_failed_linger_is_reported_with_what_it_blocks(self):
         self.host.tool("loginctl", "echo 'Could not enable linger: Access denied' >&2\nexit 1\n")
@@ -1592,13 +1029,12 @@ class DockerAccess(unittest.TestCase):
         self.assertIn("Access denied", report["message"])
         self.assertIn("Sandboxed helper turns cannot start", report["message"])
 
-    def test_paws_agent_docker_needs_dbus_user_session(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "nobus", agent_user="paws-agent")
-        host.path("/usr/lib/systemd/user/dbus.socket").unlink()
-        report = self.configure("grant", host)
+    def test_docker_needs_dbus_user_session(self):
+        self.host.path("/usr/lib/systemd/user/dbus.socket").unlink()
+        report = self.configure("grant")
         self.assertEqual(report["status"], "missing-prerequisites")
         self.assertIn("dbus-user-session", report["message"])
-        self.assertEqual(host.commands(), [])
+        self.assertEqual(self.host.commands(), [])
 
     def test_docker_check_reports_a_running_daemon_without_cgroups(self):
         self.host.probe = "no-cgroups"
@@ -1608,7 +1044,7 @@ class DockerAccess(unittest.TestCase):
             report = self.installer.docker_check()
         self.assertEqual((report["status"], report["agentJobs"]["user"], report["changed"]), ("no-cgroups", "paws-runner", False))
         self.assertIn("CgroupDriver is none", report["message"])
-        self.assertEqual(self.host.commands(), [])
+        self.assertEqual((self.host.commands(), self.host.probes), ([], [1]))
 
     def test_a_daemon_without_cgroups_is_reported_with_the_fix(self):
         self.host.probe = "no-cgroups"
@@ -1617,17 +1053,6 @@ class DockerAccess(unittest.TestCase):
         self.assertIn("CgroupDriver is none", report["message"])
         self.assertIn("systemd user manager", report["message"])
 
-    def test_each_daemon_socket_is_closed_to_the_other_account(self):
-        units = self.installer.DOCKER_UNIT_CONTENTS
-        for line in ("User=paws-runner", "Group=paws-runner", "RuntimeDirectory=paws-docker", "RuntimeDirectoryMode=0700", "--host unix:///run/paws-docker/docker.sock "):
-            self.assertIn(line, units["runner"])
-        for line in ("ConditionUser=paws-agent", "--host unix:///run/paws-agent-docker/docker.sock "):
-            self.assertIn(line, units["paws-agent"])
-        self.host.shared = True
-        report = self.configure("grant")
-        self.assertEqual(report["status"], "not-isolated")
-        self.assertIn("paws-agent can open /run/paws-docker/docker.sock", report["message"])
-
     def test_a_second_grant_changes_nothing(self):
         self.configure("grant")
         before = self.host.snapshot()
@@ -1635,7 +1060,7 @@ class DockerAccess(unittest.TestCase):
         report = self.configure("grant")
         self.assertEqual((report["status"], report["changed"]), ("ready", False))
         self.assertEqual(self.host.snapshot(), before)
-        self.assertEqual(self.host.commands(), ["systemctl enable --now -- paws-docker.service"])
+        self.assertEqual(self.host.commands(), [command.replace(" restart ", " start ") for command in self.host.start_commands() if not command.endswith("daemon-reload")])
 
     def test_a_missing_prerequisite_is_reported_and_nothing_is_set_up(self):
         for name in ("slirp4netns", "newgidmap"):
@@ -1645,33 +1070,17 @@ class DockerAccess(unittest.TestCase):
         self.assertEqual((report["status"], report["changed"]), ("missing-prerequisites", False))
         self.assertIn("needs slirp4netns, uidmap", report["message"])
         self.assertNotIn("rootlesskit", report["message"])
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertEqual((self.host.snapshot(), self.host.commands()), (before, []))
 
     def test_package_configuration_finishes_when_a_prerequisite_is_missing(self):
         (self.host.bin / "rootlesskit").unlink()
         deb = load("deb-control")
         order = []
-        state = pathlib.Path(self.temporary.name) / "debian-services.json"
         installer = deb.installer
-        def command(arguments):
-            order.append(tuple(arguments[1:]))
-            return b""
         patches = [
             *self.host.patches(installer),
-            mock.patch.object(deb, "RESTART", state),
-            mock.patch.object(installer, "STATE", state.parent),
-            mock.patch.object(deb, "active_services", lambda: ["paws-runner.service"]),
-            mock.patch.object(deb, "enabled_services", lambda: []),
-            mock.patch.object(deb, "bind_node_exporter", lambda: None),
-            mock.patch.object(deb, "configure_user_namespaces", lambda: None),
-            mock.patch.object(deb, "configure_runtime_path", lambda: None),
-            mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
-            mock.patch.object(installer.release, "command", command),
-            mock.patch.object(installer, "prepare_agents", lambda artifact: None),
-            mock.patch.object(installer, "install", fake_install()),
-            mock.patch.object(installer, "finish_agents", lambda agents: {}),
-            mock.patch.object(installer, "prune", lambda: {"removed": []}),
+            *configure_patches(deb, order),
             mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}),
         ]
         output = io.StringIO()
@@ -1683,8 +1092,8 @@ class DockerAccess(unittest.TestCase):
             deb.configure()
         installed = json.loads(output.getvalue().strip().splitlines()[-1])
         self.assertEqual(installed["docker"]["status"], "missing-prerequisites")
-        self.assertIn(("start", "--", "paws-runner.service"), order)
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertEqual(order[-1], ("systemctl", "try-restart", "--", "paws-runner.service"))
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
 
     def test_deny_removes_the_unit_and_keeps_the_data_and_ids(self):
         self.configure("grant")
@@ -1693,10 +1102,10 @@ class DockerAccess(unittest.TestCase):
         self.host.log.write_text("")
         report = self.configure("deny")
         self.assertEqual((report["status"], report["changed"]), ("declined", True))
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertTrue(self.host.path("/var/lib/paws-runner-docker/data").is_dir())
         self.assertEqual((self.host.path("/etc/subuid").read_text(), self.host.path("/etc/subgid").read_text()), ids)
-        self.assertEqual(self.host.commands(), ["systemctl disable --now -- paws-docker.service", "systemctl daemon-reload"])
+        self.assertEqual(self.host.commands(), ["systemctl --user --machine=paws-runner@ stop -- paws-agent-docker.service", "systemctl --global disable -- paws-agent-docker.service"])
         self.host.log.write_text("")
         again = self.configure("deny")
         self.assertEqual((again["status"], again["changed"], self.host.commands()), ("declined", False, []))
@@ -1709,30 +1118,17 @@ class DockerAccess(unittest.TestCase):
         self.assertEqual((self.host.snapshot(), self.host.commands()), (before, []))
         self.configure("grant")
         self.assertEqual(self.configure(None)["status"], "ready")
-        self.assertTrue(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertTrue(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
 
     def test_a_host_without_docker_engine_gets_no_daemon(self):
         self.configure("grant")
         (self.host.bin / "dockerd").unlink()
         report = self.configure("grant")
         self.assertEqual((report["status"], report["changed"]), ("absent", True))
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
         self.assertTrue(self.host.path("/var/lib/paws-runner-docker").is_dir())
 
-    def test_an_upgrade_removes_the_docker_group_membership_paws_recorded_adding(self):
-        host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "recorded", members=["pascal", "paws-runner"])
-        self.host = host
-        self.validate()
-        host.path("/state/docker-group.json").write_text(json.dumps({"added": True}))
-        report = self.configure(None, host)
-        self.assertEqual((report["dockerGroup"]["status"], report["dockerGroup"]["changed"]), ("group-removed", True))
-        self.assertIn("Removed paws-runner from the docker group", report["dockerGroup"]["message"])
-        self.assertEqual(host.commands(), ["gpasswd -d paws-runner docker"])
-        self.assertEqual(host.members.read_text().split(), ["pascal"])
-        self.assertFalse(host.path("/state/docker-group.json").exists())
-        self.assertNotIn("dockerGroup", self.configure(None, host))
-
-    def test_an_unrecorded_docker_group_membership_is_left_alone_with_a_warning(self):
+    def test_a_docker_group_membership_is_left_alone_with_a_warning(self):
         host = FakeDockerHost(self.installer, pathlib.Path(self.temporary.name) / "unrecorded", members=["paws-runner"])
         self.host = host
         self.validate()
@@ -1743,14 +1139,25 @@ class DockerAccess(unittest.TestCase):
         self.assertFalse(any(command.startswith("gpasswd") for command in host.commands()))
         self.assertEqual(host.members.read_text().split(), ["paws-runner"])
 
-    def test_identity_validation_still_rejects_other_groups(self):
-        self.host.members.write_text("paws-runner\npaws-agent\n")
-        with self.assertRaisesRegex(ValueError, "unrelated supplemental group"):
-            self.validate()
+    def test_the_account_agents_run_as_may_not_belong_to_other_groups(self):
+        self.assertEqual(self.validate().pw_name, "paws-runner")
         self.host.members.write_text("paws-runner\n")
+        self.validate()
         self.host.groups["sudo"][1].append("paws-runner")
         with self.assertRaisesRegex(ValueError, "unrelated supplemental group"):
             self.validate()
+
+    def test_an_issue_vm_refuses_the_docker_group_for_the_account_agents_run_as(self):
+        self.host.members.write_text("paws-runner\n")
+        self.host.path("/etc/paws-runner/issue-vm").touch()
+        with self.assertRaisesRegex(ValueError, "unrelated supplemental group"):
+            self.validate()
+
+    def test_the_service_account_must_be_the_one_the_package_makes(self):
+        account = self.host.accounts["paws-runner"]
+        for field, value in (("pw_uid", 0), ("pw_gid", 0), ("pw_shell", "/bin/bash"), ("pw_dir", "/root")):
+            with self.subTest(field=field), mock.patch.object(account, field, value), self.assertRaisesRegex(ValueError, "Unsafe runner service account"):
+                self.validate()
 
     def test_the_vendored_launcher_is_checked_against_its_pinned_sha256(self):
         vendored = pathlib.Path(sys.argv[1]).with_name("dockerd-rootless.sh").read_bytes()
@@ -1768,11 +1175,10 @@ class DockerAccess(unittest.TestCase):
         self.host.path("/usr/lib/paws-runner-package/dockerd-rootless.sh").write_bytes(vendored + b"# changed\n")
         report = self.configure("grant")
         self.assertEqual(report["status"], "missing-launcher")
-        self.assertFalse(self.host.path("/etc/systemd/system/paws-docker.service").exists())
+        self.assertFalse(self.host.path("/etc/systemd/user/paws-agent-docker.service").exists())
 
     def test_postrm_remove_and_purge_clean_up_rootless_docker(self):
         package = load("deb-package")
-        units = sorted(name for name in release.ASSETS if name.endswith((".service", ".socket", ".path")))
         for action in ("remove", "purge"):
             root = pathlib.Path(self.temporary.name) / action
             log = root / "systemctl.log"
@@ -1781,22 +1187,19 @@ class DockerAccess(unittest.TestCase):
             (root / "bin/systemctl").chmod(0o755)
             (root / "bin/loginctl").write_text(f'#!/bin/sh\nprintf "loginctl %s\\n" "$*" >> {shlex.quote(str(log))}\n')
             (root / "bin/loginctl").chmod(0o755)
-            for name in ("etc/systemd/system/paws-docker.service", "etc/systemd/system/paws-agent-docker.service", "etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/paws-agent-docker/data/image", "var/lib/systemd/linger/paws-agent"):
+            for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/sysctl.d/60-paws-runner-userns.conf", "etc/profile.d/paws-runtime.sh", "etc/tmpfiles.d/paws-agent-docker.conf", "var/lib/paws-runner-docker/data/image", "var/lib/systemd/linger/paws-runner"):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text("x")
-            (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\npaws-agent:262144:65536\n")
-            (root / "etc/subgid").write_text("paws-runner:100000:65536\npascal:165536:65536\npaws-agent:262144:65536\n")
+            (root / "etc/subuid").write_text("pascal:100000:65536\npaws-runner:165536:65536\n")
+            (root / "etc/subgid").write_text("paws-runner:100000:65536\npascal:165536:65536\n")
             script = root / "postrm"
-            script.write_text(package.postrm(units, str(root)))
+            script.write_text(package.postrm(str(root)))
             run = lambda argument: subprocess.run(["/bin/sh", str(script), argument], env={"PATH": f"{root / 'bin'}:/usr/bin:/bin", "LANG": "C"}, capture_output=True, timeout=30)
             for argument in ("remove", "purge") if action == "purge" else ("remove",):
                 result = run(argument)
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
-            for unit in ("paws-docker.service", "paws-agent-docker.service"):
-                self.assertFalse((root / "etc/systemd/system" / unit).exists())
-                self.assertIn(f"disable --now -- {unit}", log.read_text().splitlines())
             self.assertIn("daemon-reload", log.read_text().splitlines())
-            for line in ("--user --machine=paws-agent@ stop -- paws-agent-docker.service", "--global disable -- paws-agent-docker.service", "loginctl disable-linger paws-agent"):
+            for line in ("--user --machine=paws-runner@ stop -- paws-agent-docker.service", "--global disable -- paws-agent-docker.service", "loginctl disable-linger paws-runner"):
                 self.assertIn(line, log.read_text().splitlines())
             for name in ("etc/systemd/user/paws-agent-docker.service", "etc/systemd/system/user@.service.d/delegate.conf", "etc/tmpfiles.d/paws-agent-docker.conf"):
                 self.assertFalse((root / name).exists())
@@ -1804,11 +1207,9 @@ class DockerAccess(unittest.TestCase):
             self.assertFalse((root / "etc/profile.d/paws-runtime.sh").exists())
             if action == "remove":
                 self.assertTrue((root / "var/lib/paws-runner-docker/data/image").exists())
-                self.assertTrue((root / "var/lib/paws-agent-docker/data/image").exists())
-                self.assertIn("paws-agent:262144:65536", (root / "etc/subuid").read_text())
+                self.assertIn("paws-runner:165536:65536", (root / "etc/subuid").read_text())
             else:
                 self.assertFalse((root / "var/lib/paws-runner-docker").exists())
-                self.assertFalse((root / "var/lib/paws-agent-docker").exists())
                 self.assertEqual((root / "etc/subuid").read_text(), "pascal:100000:65536\n")
                 self.assertEqual((root / "etc/subgid").read_text(), "pascal:165536:65536\n")
 
@@ -1858,36 +1259,23 @@ class DockerAccess(unittest.TestCase):
         missing = subprocess.run([sys.executable, "-I", "-B", "-c", self.installer.DOCKER_PROBE, str(directory / "absent.sock")], capture_output=True, timeout=30)
         self.assertEqual(missing.stdout.decode().strip(), "daemon-unavailable")
 
-    def test_package_configuration_sets_docker_access_before_the_runner_starts(self):
+    def test_package_configuration_sets_docker_access_before_the_runner_restarts(self):
         deb = load("deb-control")
         order = []
-        state = pathlib.Path(self.temporary.name) / "debian-services.json"
         installer = deb.installer
+        def configure_docker_access(choice):
+            order.append(("docker", choice))
+            return {"status": "granted", "changed": True, "message": "Set up"}
         def command(arguments):
             order.append(("systemctl", *arguments[1:]))
             if arguments[-1] == "paws-runner-packages.path":
                 raise ValueError("systemctl failed")
             return b""
-        def configure_docker_access(choice):
-            order.append(("docker", choice))
-            return {"status": "granted", "changed": True, "message": "Set up"}
         patches = [
-            mock.patch.object(deb, "RESTART", state),
-            mock.patch.object(installer, "STATE", state.parent),
-            mock.patch.object(deb, "active_services", lambda: ["paws-runner.service"]),
-            mock.patch.object(deb, "enabled_services", lambda: []),
-            mock.patch.object(deb, "bind_node_exporter", lambda: None),
-            mock.patch.object(deb, "configure_user_namespaces", lambda: None),
-            mock.patch.object(deb, "configure_runtime_path", lambda: None),
-            mock.patch.object(installer, "write_atomic", lambda path, content, mode: path.write_bytes(content)),
-            mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.0.0"}, None, "key")),
+            *configure_patches(deb, order),
             mock.patch.object(installer.release, "command", command),
-            mock.patch.object(installer, "prepare_agents", lambda artifact: order.append(("prepare_agents",))),
-            mock.patch.object(installer, "install", fake_install(order)),
-            mock.patch.object(installer, "finish_agents", lambda agents: order.append(("finish_agents",)) or {}),
-            mock.patch.object(installer, "prune", lambda: {"removed": []}),
             mock.patch.object(installer, "configure_docker_access", configure_docker_access),
-            mock.patch.object(installer, "configure_agent_linger", lambda: order.append(("linger",)) or {"status": "enabled"}),
+            mock.patch.object(installer, "configure_runner_linger", lambda: order.append(("linger",)) or {"status": "enabled"}),
             mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}),
         ]
         with contextlib.ExitStack() as stack:
@@ -1897,107 +1285,50 @@ class DockerAccess(unittest.TestCase):
             warnings = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             deb.configure()
         self.assertIn("Could not enable paws-runner-packages.path", warnings.getvalue())
-        self.assertEqual(json.loads(output.getvalue())["pruned"], {"removed": []})
-        self.assertFalse(state.exists())
-        self.assertEqual(order[0][1], "list-units")
-        self.assertEqual(order[1:8], [("prepare_agents",), ("install",), ("finish_agents",), ("docker", "grant"), ("linger",), ("systemctl", "enable", "--now", "--", "paws-runner-packages.path"), ("systemctl", "start", "--", "paws-runner.service")])
-        with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "maybe"}), mock.patch.object(installer.release, "verify_release", lambda arguments, root: self.fail("configured with an invalid choice")):
+        self.assertEqual(json.loads(output.getvalue())["version"], "1.0.0")
+        self.assertEqual(order, [
+            ("set-up-host", "issue-vm"),
+            ("systemctl", "daemon-reload"),
+            ("docker", "grant"),
+            ("linger",),
+            ("user-namespaces",),
+            ("systemctl", "enable", "--now", "--", "paws-runner-packages.path"),
+            ("systemctl", "enable", "--now", "--", "paws-runner-agents.path"),
+            ("systemctl", "try-restart", "--", "paws-runner.service"),
+        ])
+        with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "maybe"}), contextlib.ExitStack() as stack:
+            for patch in configure_patches(deb, []):
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             with self.assertRaisesRegex(ValueError, "grant or deny"):
                 deb.configure()
 
 
 class StateDirectories(unittest.TestCase):
-    IDS = {"paws-runner": 60980, "paws-agent": 60979, "paws-results": 60981}
+    RUNNER = SimpleNamespace(pw_uid=60980, pw_gid=60980)
 
     def setUp(self):
         self.installer = load("install")
-        self.temporary = tempfile.TemporaryDirectory(prefix="paws-state-directories-")
-        self.root = pathlib.Path(self.temporary.name)
-        self.gids = dict(self.IDS)
-        self.stack = contextlib.ExitStack()
-        self.stack.enter_context(mock.patch.object(self.installer.pwd, "getpwnam", lambda name: SimpleNamespace(pw_uid=self.IDS[name])))
-        self.stack.enter_context(mock.patch.object(self.installer.grp, "getgrnam", lambda name: SimpleNamespace(gr_gid=self.gids[name])))
-        self.layout = {path: SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=self.IDS[owner], st_gid=self.IDS[group]) for path, owner, group, mode in self.installer.STATE_DIRECTORIES}
+        self.layout = {path: self.directory(0o700) for path in self.installer.STATE_DIRECTORIES}
 
-    def tearDown(self):
-        self.stack.close()
-        self.temporary.cleanup()
+    def directory(self, mode, uid=60980, gid=60980):
+        return SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=uid, st_gid=gid)
 
     def validate(self):
-        self.installer.validate_state_directories(lambda path: self.layout[path])
+        self.installer.validate_state_directories(self.RUNNER, lambda path: self.layout[path])
 
     def test_tmpfiles_creates_what_the_installer_validates(self):
         tmpfiles = pathlib.Path(sys.argv[1]).with_name("paws-runner.tmpfiles").read_text().splitlines()
-        created = [(path, owner, group, int(mode, 8)) for kind, path, mode, owner, group, _ in (line.split() for line in tmpfiles) if kind == "d" and path.startswith("/var/lib/")]
-        self.assertEqual(created, list(self.installer.STATE_DIRECTORIES))
+        created = [line.split() for line in tmpfiles if line.startswith("d /var/lib/")]
+        self.assertEqual([line[1] for line in created], list(self.installer.STATE_DIRECTORIES))
+        self.assertEqual({tuple(line[2:5]) for line in created}, {("0700", "paws-runner", "paws-runner")})
 
-    def test_shared_trees_belong_to_the_runner_and_reach_agents_through_a_group(self):
-        shared = {path: (owner, group, mode) for path, owner, group, mode in self.installer.STATE_DIRECTORIES if path in self.installer.SHARED_DIRECTORIES}
-        self.assertEqual(shared, {
-            "/var/lib/paws-agent": ("paws-runner", "paws-agent", 0o2770),
-            "/var/lib/paws-agent-tasks": ("paws-runner", "paws-agent", 0o2770),
-            "/var/lib/paws-agent-results": ("paws-runner", "paws-results", 0o2770),
-        })
+    def test_every_state_directory_is_the_runners_alone(self):
         self.validate()
-
-    def test_validation_refuses_the_earlier_private_layout_and_other_access(self):
-        for path, mode in (("/var/lib/paws-agent", 0o700), ("/var/lib/paws-agent-tasks", 0o711), ("/var/lib/paws-agent-results", 0o750), ("/var/lib/paws-agent", 0o2777), ("/var/lib/paws-agent", 0o770)):
-            with self.subTest(path=path, mode=oct(mode)):
-                before = self.layout[path]
-                self.layout[path] = SimpleNamespace(st_mode=stat.S_IFDIR | mode, st_uid=before.st_uid, st_gid=before.st_gid)
-                try:
-                    with self.assertRaisesRegex(ValueError, path):
-                        self.validate()
-                finally:
-                    self.layout[path] = before
-
-    def test_validation_refuses_a_tree_outside_the_agent_group(self):
-        self.gids["paws-agent"] = 60990
-        with self.assertRaisesRegex(ValueError, "/var/lib/paws-agent$"):
-            self.validate()
-
-    def test_an_upgrade_adopts_earlier_trees_group_shared_with_setgid_only_on_the_roots(self):
-        for name in ("agent/.paws-accounts/binding/.claude", "results/01K00000000000000000000000"):
-            (self.root / name).mkdir(parents=True, mode=0o700)
-        (self.root / "results/01K00000000000000000000000").chmod(0o750)
-        (self.root / "agent/.paws-accounts/binding/account.json").write_text("{}")
-        (self.root / "agent/.paws-accounts/binding/account.json").chmod(0o600)
-        modes, owners = {}, {}
-        with mock.patch.object(self.installer.os, "chmod", lambda path, mode: modes.__setitem__(str(pathlib.Path(path).relative_to(self.root)), mode)), mock.patch.object(self.installer.os, "lchown", lambda path, uid, gid: owners.__setitem__(str(pathlib.Path(path).relative_to(self.root)), (uid, gid))):
-            self.installer.adopt_tree(self.root / "agent", 60980, 60979, 0o2770, self.installer.SHARED_DIRECTORIES["/var/lib/paws-agent"])
-            self.installer.adopt_tree(self.root / "results", 60980, 60981, 0o2770, self.installer.SHARED_DIRECTORIES["/var/lib/paws-agent-results"])
-        self.assertEqual(modes, {
-            "agent": 0o2770,
-            "agent/.paws-accounts": 0o770,
-            "agent/.paws-accounts/binding": 0o770,
-            "agent/.paws-accounts/binding/.claude": 0o770,
-            "results": 0o2770,
-            "results/01K00000000000000000000000": 0o750,
-        })
-        self.assertEqual(owners["agent/.paws-accounts/binding/account.json"], (60980, 60979))
-        self.assertEqual(owners["results/01K00000000000000000000000"], (60980, 60981))
-
-    def test_an_upgrade_adopts_work_and_cache_without_walking_them(self):
-        agent = self.root / "agent"
-        run = agent / "work/01K00000000000000000000000/.venv/lib"
-        run.mkdir(parents=True, mode=0o700)
-        for index in range(10000):
-            (run / f"{index}.py").touch(mode=0o600)
-        (agent / ".cache/bun").mkdir(parents=True, mode=0o700)
-        (agent / ".cache/bun/blob").touch(mode=0o600)
-        (agent / ".paws-skills").mkdir(mode=0o700)
-        (agent / ".paws-skills/skill.md").touch(mode=0o640)
-        calls = []
-        with mock.patch.object(self.installer.os, "chmod", lambda path, mode: calls.append(("chmod", str(pathlib.Path(path).relative_to(self.root)), mode))), mock.patch.object(self.installer.os, "lchown", lambda path, uid, gid: calls.append(("lchown", str(pathlib.Path(path).relative_to(self.root)), (uid, gid)))):
-            self.installer.adopt_tree(agent, 60980, 60979, 0o2770, self.installer.SHARED_DIRECTORIES["/var/lib/paws-agent"], frozenset(), {agent / "work", agent / ".cache"})
-        self.assertEqual(sorted(calls), sorted([
-            ("lchown", "agent", (60980, 60979)), ("chmod", "agent", 0o2770),
-            ("lchown", "agent/work", (60980, 60979)), ("chmod", "agent/work", 0o770),
-            ("lchown", "agent/.cache", (60980, 60979)), ("chmod", "agent/.cache", 0o770),
-            ("lchown", "agent/.paws-skills", (60980, 60979)), ("chmod", "agent/.paws-skills", 0o770),
-            ("lchown", "agent/.paws-skills/skill.md", (60980, 60979)),
-        ]))
-        self.assertEqual(self.installer.UNWALKED, {pathlib.Path("/var/lib/paws-agent/work"), pathlib.Path("/var/lib/paws-agent/.cache")})
+        for path in self.installer.STATE_DIRECTORIES:
+            for other in (self.directory(0o2770), self.directory(0o750), self.directory(0o700, uid=60979), self.directory(0o700, gid=60979), SimpleNamespace(st_mode=stat.S_IFLNK | 0o700, st_uid=60980, st_gid=60980)):
+                with self.subTest(path=path, other=other), mock.patch.dict(self.layout, {path: other}), self.assertRaisesRegex(ValueError, f"{path}$"):
+                    self.validate()
 
 
 class RootDirectories(unittest.TestCase):
@@ -2053,67 +1384,43 @@ class RootDirectories(unittest.TestCase):
 
 
 class FakeSystemctl:
-    """systemctl and the release's Bun for install(): records every call; `active` lists running executions."""
+    """systemctl for configure(): records every call."""
 
     def __init__(self):
         self.calls = []
-        self.active = b""
-        self.broken = False
 
     def __call__(self, arguments):
-        if arguments[0] != "/usr/bin/systemctl":
-            return release.BUN_VERSION.encode() if arguments[1:] == ["--version"] else b""
-        self.calls.append(tuple(arguments[1:]))
-        if self.broken:
-            raise ValueError("Required command failed: /usr/bin/systemctl")
-        if arguments[1] == "list-units":
-            return self.active
-        if arguments[1] == "list-unit-files":
-            return b"paws-runner.service enabled\n"
+        self.calls.append(tuple(arguments[1:]) if arguments[0] == "/usr/bin/systemctl" else tuple(arguments))
         return b""
 
     def verbs(self):
         return [call[0] for call in self.calls]
 
 
-PREINST_CONTROL = """import importlib.util, os, pathlib
-from types import SimpleNamespace
-spec = importlib.util.spec_from_file_location("deb_control", {deb_control!r})
-deb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(deb)
-deb.ROOT = pathlib.Path(__file__).parent
-deb.installer.STATE = pathlib.Path({state!r})
-# Security: Only root can own the record outside a namespace; admitted_release insists on it.
-pathlib.Path.lstat = lambda path: SimpleNamespace(st_uid=0, st_mode=os.lstat(path).st_mode)
-deb.main()
-"""
-
-
-class RunnerUpgrade(unittest.TestCase):
-    """deb-control.py configure against a temp root and a fake systemctl."""
+class RunnerPackage(unittest.TestCase):
+    """The paws-runner package: its files, its maintainer scripts, and deb-control.py configure against a temp root."""
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="paws-runner-upgrade-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="paws-runner-package-")
         self.root = pathlib.Path(self.temporary.name)
         self.deb = load("deb-control")
         self.installer = self.deb.installer
         self.apt_source = self.deb.write_apt_source
         self.base = self.root / "opt/paws-runner"
+        self.base.mkdir(parents=True)
+        (self.base / "VERSION").write_text("1.2.3\n")
         self.state = self.root / "state"
         self.state.mkdir()
-        (self.base / "releases/1.2.2").mkdir(parents=True)
-        (self.base / "current").symlink_to(self.base / "releases/1.2.2")
         self.artifact = self.root / "artifact.tar"
         with tarfile.open(self.artifact, "w") as archive:
             for name in sorted(release.REQUIRED):
                 member = tarfile.TarInfo(name)
                 content = release.RUNNER_LAUNCHER if name == "bin/paws-runner" else b"synthetic reviewed release file"
                 member.size = len(content)
-                member.mode = 0o755 if name in release.BINARIES else 0o644
+                member.mode = 0o755 if name in release.BINARIES or name.startswith("deploy/issue-vm/") and name.endswith(".sh") else 0o644
                 archive.addfile(member, io.BytesIO(content))
         self.systemctl = FakeSystemctl()
         self.order = []
-        self.syncs = []
 
     def tearDown(self):
         self.temporary.cleanup()
@@ -2124,169 +1431,148 @@ class RunnerUpgrade(unittest.TestCase):
             return result
         return call
 
-    def preinst(self, installed, incoming, action="upgrade"):
-        """Run the package's preinst as dpkg does, from a folder of control files, with `installed` recorded."""
-        host = self.root / "host"
-        state = host / "var/lib/paws-runner-install"
-        control = self.root / "control"
-        state.mkdir(parents=True, exist_ok=True)
-        control.mkdir(exist_ok=True)
-        (control / "deb-control.py").write_text(PREINST_CONTROL.format(deb_control=str(pathlib.Path(sys.argv[1]).with_name("deb-control.py")), state=str(state)))
-        (control / "preinst").write_text(load("deb-package").preinst(str(host)))
-        (state / "release.json").unlink(missing_ok=True)
-        if installed is not None:
-            (state / "release.json").write_text(json.dumps({"status": "installed", "releaseKeyFingerprint": "key", **installed}))
-            (state / "release.json").chmod(0o600)
-        (control / "admission.json").write_text(json.dumps({"releaseKeyFingerprint": "key", **incoming}))
-        return subprocess.run(["/bin/sh", str(control / "preinst"), action, "0.1.75"], env={"PATH": "/usr/bin:/bin", "LANG": "C"}, capture_output=True, timeout=30)
-
-    def test_preinst_upgrades_a_signed_release_to_an_apt_package(self):
-        result = self.preinst({"version": "0.1.82", "artifactSha256": "old"}, {"version": "0.1.83", "artifactSha256": "next", "releaseKeyFingerprint": "apt"})
-        self.assertEqual(result.returncode, 0, result.stderr.decode())
-
-    def test_preinst_refuses_an_older_package_before_dpkg_unpacks_it(self):
-        result = self.preinst({"version": "0.1.75", "artifactSha256": "new"}, {"version": "0.1.73", "artifactSha256": "old"})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stderr.decode().strip(), "Release version must advance the installed version")
-
-    def test_preinst_admits_the_same_artifact_and_a_newer_version_and_refuses_another_artifact_of_the_same_version(self):
-        installed = {"version": "0.1.75", "artifactSha256": "same"}
-        for incoming in (installed, {"version": "0.1.76", "artifactSha256": "next"}):
-            result = self.preinst(installed, incoming)
-            self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertNotEqual(self.preinst(installed, {"version": "0.1.75", "artifactSha256": "other"}).returncode, 0)
-
-    def test_preinst_checks_only_an_install_or_upgrade_with_a_recorded_release(self):
-        older = {"version": "0.1.73", "artifactSha256": "old"}
-        self.assertEqual(self.preinst({"version": "0.1.75", "artifactSha256": "new"}, older, "abort-upgrade").returncode, 0)
-        self.assertEqual(self.preinst(None, older, "install").returncode, 0)
-
-    def test_the_package_carries_what_preinst_needs_in_its_control_files(self):
+    def build(self, version="0.1.75"):
+        """deb-package.py build with dpkg-deb replaced: returns the files and control files it would pack."""
         package = load("deb-package")
-        manifest = {"version": "0.1.75", "platform": "linux-x64", "artifactSha256": "digest"}
         built = {}
 
         def verified(arguments, staging):
-            for name in ("manifest.json", "manifest.sig", "release.pub"):
-                (staging / name).write_text("x")
-            return manifest, self.artifact, "fingerprint"
+            return {"version": version, "platform": "linux-x64", "artifactSha256": "digest"}, self.artifact, "apt"
 
         def dpkg_deb(command, **options):
-            control = pathlib.Path(command[-2]) / "DEBIAN"
-            built.update({path.name: path.read_text() for path in control.iterdir()})
+            tree = pathlib.Path(command[-2])
+            built.update({str(path.relative_to(tree)): path for path in tree.rglob("*") if path.is_file()})
+            built["copy"] = self.root / "built"
+            shutil.copytree(tree, built["copy"], symlinks=True)
             pathlib.Path(command[-1]).write_bytes(b"deb")
 
         with mock.patch.object(package.release, "verify_release", verified), mock.patch.object(package.subprocess, "run", dpkg_deb):
             package.build(SimpleNamespace(output=str(self.root / "output")))
-        self.assertEqual(built["preinst"], package.preinst())
-        self.assertEqual(json.loads(built["admission.json"]), {"version": "0.1.75", "artifactSha256": "digest", "releaseKeyFingerprint": "fingerprint"})
-        deploy = pathlib.Path(sys.argv[1]).parent
-        for name in ("deb-control.py", "install.py", "release.py"):
-            self.assertEqual(built[name], (deploy / name).read_text())
-        self.assertEqual((built["prerm"], built["postinst"]), (package.prerm(), package.postinst()))
-        self.assertIn("\nRecommends: prometheus-node-exporter\n", built["control"])
-        self.assertNotIn("prometheus-node-exporter", built["control"].split("\nDepends: ")[1].split("\n")[0])
+        copy = built.pop("copy")
+        return package, {name: copy / name for name in built}
 
-    def test_dpkg_reconfigure_runs_the_installed_deb_control_from_the_dpkg_info_folder(self):
-        """dpkg-reconfigure runs prerm upgrade, preinst upgrade and postinst configure from /var/lib/dpkg/info,
-        where dpkg keeps no control file with a dot in its name."""
+    def test_the_package_puts_the_runner_in_place_and_its_units_in_usr_lib(self):
+        package, built = self.build()
+        self.assertEqual(built["opt/paws-runner/VERSION"].read_text(), "0.1.75\n")
+        self.assertEqual(built["opt/paws-runner/bin/paws-runner"].read_bytes(), release.RUNNER_LAUNCHER)
+        for name in release.BINARIES:
+            self.assertEqual(stat.S_IMODE(built["opt/paws-runner/" + name].stat().st_mode), 0o755, name)
+        self.assertIn("opt/paws-runner/src/runner-cli/main.ts", built)
+        self.assertIn("opt/paws-runner/package.json", built)
+        for name in release.ASSETS | release.VM_HOST_ASSETS:
+            if name.endswith((".service", ".socket", ".path")):
+                self.assertEqual(built["usr/lib/systemd/system/" + name].read_bytes(), b"synthetic reviewed release file", name)
+        self.assertEqual({name for name in built if name.startswith(("usr/lib/sysusers.d/", "usr/lib/tmpfiles.d/"))}, {"usr/lib/sysusers.d/paws-runner.conf", "usr/lib/tmpfiles.d/paws-runner.conf"})
+        self.assertIn("opt/paws-runner/deploy/linux/paws-runner.polkit", built)
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm.sysusers", "image.env", "provision.sh", "seal.sh"):
+            self.assertIn("opt/paws-runner/deploy/issue-vm/" + name, built)
+        for name in ("vm.sh", "base-disk.sh"):
+            self.assertEqual(stat.S_IMODE(built["opt/paws-runner/deploy/issue-vm/" + name].stat().st_mode), 0o755, name)
+        deploy = pathlib.Path(sys.argv[1]).parent
+        for name in ("deb-control.py", "install.py", "release.py", "vm-host.py"):
+            self.assertEqual(built["usr/lib/paws-runner-package/" + name].read_text(), (deploy / name).read_text())
+        self.assertTrue(os.access(built["usr/lib/paws-runner-package/dockerd-rootless.sh"], os.X_OK))
+        self.assertEqual({name for name in built if name.startswith("DEBIAN/")}, {"DEBIAN/control", "DEBIAN/postinst", "DEBIAN/prerm", "DEBIAN/postrm"})
+        self.assertFalse([name for name in built if name.startswith(("etc/", "opt/paws-runner/releases", "opt/paws-runner/current")) or pathlib.Path(name).name in ("artifact.tar", "manifest.json", "admission.json")])
+        self.assertEqual((built["DEBIAN/postinst"].read_text(), built["DEBIAN/prerm"].read_text(), built["DEBIAN/postrm"].read_text()), (package.postinst(), package.prerm(), package.postrm()))
+        control = built["DEBIAN/control"].read_text()
+        self.assertIn("\nVersion: 0.1.75\n", control)
+        self.assertNotIn("\nRecommends:", control)
+
+    def test_two_releases_differ_only_in_their_files_and_version(self):
+        _, first = self.build("0.1.75")
+        shutil.rmtree(self.root / "built")
+        _, second = self.build("0.1.76")
+        self.assertEqual(set(first), set(second))
+        self.assertEqual(second["opt/paws-runner/VERSION"].read_text(), "0.1.76\n")
+
+    def maintainer(self, script, *arguments):
         package = load("deb-package")
         host = self.root / "host"
         installed = host / "usr/lib/paws-runner-package"
-        info = self.root / "info"
-        for folder in (installed, host / "var/lib/paws-runner-install", info):
-            folder.mkdir(parents=True)
-        (host / "var/lib/paws-runner-install/release.json").write_text("{}")
+        installed.mkdir(parents=True, exist_ok=True)
         calls = self.root / "calls"
+        calls.touch()
         (installed / "deb-control.py").write_text(f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
-        for script, arguments in ((package.prerm, ("upgrade", "0.1.76")), (package.preinst, ("upgrade", "0.1.76")), (package.postinst, ("configure", "0.1.76"))):
-            path = info / f"paws-runner.{script.__name__}"
-            path.write_text(script(str(host)))
-            result = subprocess.run(["/bin/sh", str(path), *arguments], env={"PATH": "/usr/bin:/bin", "LANG": "C"}, capture_output=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stderr.decode())
-        self.assertEqual(calls.read_text().splitlines(), ["stop --next-version 0.1.76", "admit", "configure"])
+        bin = self.root / "bin"
+        bin.mkdir(exist_ok=True)
+        (bin / "systemctl").write_text(f'#!/bin/sh\nprintf "systemctl %s\\n" "$*" >> {shlex.quote(str(calls))}\n')
+        (bin / "systemctl").chmod(0o755)
+        path = self.root / f"paws-runner.{script}"
+        path.write_text(getattr(package, script)(str(host)))
+        result = subprocess.run(["/bin/sh", str(path), *arguments], env={"PATH": f"{bin}:/usr/bin:/bin", "LANG": "C"}, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        lines = calls.read_text().splitlines()
+        calls.write_text("")
+        return lines
 
-    def switch(self, unpacked, destination, pointers, offline=False):
-        self.order.append("switch")
-        pending = self.base / ".current-pending"
-        pending.symlink_to(destination)
-        os.replace(pending, self.base / "current")
+    def test_an_upgrade_leaves_the_runner_running_until_postinst_restarts_it(self):
+        self.assertEqual(self.maintainer("prerm", "upgrade", "0.1.76"), [])
+        self.assertEqual(self.maintainer("postinst", "configure", "0.1.75"), ["configure"])
+        self.assertEqual(self.maintainer("postinst", "abort-upgrade", "0.1.76"), [])
 
-    def patches(self, prepare_agents):
+    def test_removing_the_package_stops_the_runner_and_its_watchers_first(self):
+        self.assertEqual(self.maintainer("prerm", "remove"), [
+            "systemctl disable --now -- paws-runner.service paws-runner-agents.path paws-runner-packages.path",
+            "systemctl stop -- paws-runner-agents.service paws-runner-packages.service paws-agent@*.service",
+            "systemctl stop -- paws-issue-vm@*.service",
+        ])
+
+    def patches(self):
         installer = self.installer
-        stop = installer.stop_for_install
         return [
             mock.patch.object(self.deb, "write_apt_source", lambda: self.apt_source(str(self.root))),
+            mock.patch.object(self.deb, "configure_user_namespaces", self.record("user-namespaces")),
+            mock.patch.object(self.deb, "configure_runtime_path", lambda: None),
             mock.patch.object(installer, "BASE", self.base),
             mock.patch.object(installer, "STATE", self.state),
-            mock.patch.object(self.deb, "RESTART", self.state / "debian-services.json"),
-            mock.patch.object(self.deb, "active_services", lambda: ["paws-runner.service"]),
-            mock.patch.object(self.deb, "enabled_services", lambda: ["paws-runner.service"]),
-            mock.patch.object(self.deb, "bind_node_exporter", lambda: None),
-            mock.patch.object(self.deb, "configure_user_namespaces", lambda: None),
-            mock.patch.object(self.deb, "configure_runtime_path", lambda: None),
-            mock.patch.object(installer, "root_directory", lambda path, mode=0o755: path.mkdir(parents=True, exist_ok=True)),
-            mock.patch.object(installer, "lock_install", lambda: os.open(self.state / "install.lock", os.O_RDWR | os.O_CREAT, 0o600)),
-            mock.patch.object(installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)),
-            mock.patch.object(installer, "prerequisites", lambda: None),
-            mock.patch.object(installer, "asset_target", lambda name: self.root / "etc/systemd/system" / name),
-            mock.patch.object(installer.release, "verify_release", lambda arguments, root: ({"version": "1.2.3", "platform": "linux-x64", "artifactSha256": "0" * 64}, self.artifact, "key")),
-            mock.patch.object(installer.release, "verify_mise", lambda content, platform: None),
+            mock.patch.object(installer, "VM_HOST", self.root / "etc/paws-runner/vm-host"),
+            mock.patch.object(installer, "ISSUE_VM", self.root / "etc/paws-runner/issue-vm"),
+            mock.patch.object(installer, "write_atomic", lambda path, content, mode: path.write_bytes(content)),
+            mock.patch.object(installer, "set_up_host", lambda role: self.order.append(("host", role))),
             mock.patch.object(installer.release, "command", self.systemctl),
-            mock.patch.object(installer, "sync_filesystem", lambda path: self.syncs.append(path) or self.order.append("sync")),
-            mock.patch.object(installer, "prepare_agents", prepare_agents),
-            mock.patch.object(installer, "stop_for_install", lambda: self.order.append("stop") or stop()),
-            mock.patch.object(installer, "switch_release", self.switch),
-            mock.patch.object(installer, "finish_agents", self.record("finish_agents", {})),
             mock.patch.object(installer, "configure_docker_access", self.record("docker", {"status": "absent"})),
-            mock.patch.object(installer, "configure_agent_linger", self.record("linger", {"status": "enabled"})),
-            mock.patch.object(installer.shutil, "rmtree", self.contained(installer.shutil.rmtree)),
-            # Why: Python 3.14 also uses the patched shutil.rmtree to clean temporary directories.
-            mock.patch.object(tempfile, "tempdir", str(self.root)),
+            mock.patch.object(installer, "configure_runner_linger", self.record("linger", {"status": "enabled"})),
+            mock.patch.object(self.deb.vm_host, "update_reported", lambda: self.systemctl(["vm-host", "update"]) or {"hypervisor": {"cloud-hypervisor": "kept"}}),
         ]
 
-    def contained(self, rmtree):
-        """rmtree that refuses anything outside the temp root, so a missed patch can't reach the host's runner."""
-        def remove(path, *arguments, **options):
-            if not pathlib.Path(path).is_relative_to(self.root):
-                raise AssertionError(f"removing {path} outside the test root")
-            return rmtree(path, *arguments, **options)
-        return remove
-
-    def configure(self, prepare_agents):
-        errors = io.StringIO()
+    def configure(self, *extra):
         output = io.StringIO()
         with contextlib.ExitStack() as stack:
-            for patch in self.patches(prepare_agents):
+            for patch in [*self.patches(), *extra]:
                 stack.enter_context(patch)
-            stack.enter_context(contextlib.redirect_stderr(errors))
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
             stack.enter_context(contextlib.redirect_stdout(output))
-            try:
-                self.deb.configure()
-            finally:
-                self.journal = [json.loads(line) for line in errors.getvalue().splitlines() if line.startswith('{"event": "runner_upgrade_phase"')]
+            self.deb.configure()
         return json.loads(output.getvalue().strip().splitlines()[-1])
 
-    def test_image_install_writes_the_release_and_enables_units_without_a_running_systemd(self):
-        with contextlib.ExitStack() as stack:
-            for patch in self.patches(self.record("agents")):
-                stack.enter_context(patch)
-            stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
-            stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
-            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_RUNNER_BUILD_IMAGE": "1"}))
-            self.deb.configure()
-        self.assertEqual((self.base / "current").resolve(), self.base / "releases/1.2.3")
-        self.assertEqual(json.loads((self.state / "release.json").read_text())["status"], "installed")
+    def image(self):
+        return [
+            mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"),
+            mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"),
+            mock.patch.dict(os.environ, {"PAWS_RUNNER_BUILD_IMAGE": "1"}),
+        ]
+
+    def test_image_install_enables_the_watchers_without_a_running_systemd(self):
+        installed = self.configure(*self.image())
+        self.assertEqual(installed, {"installed": True, "version": "1.2.3", "role": "issue-vm"})
         self.assertTrue((self.state / "image-installed").is_file())
         self.assertEqual(self.systemctl.calls, [("--root=/", "enable", "paws-runner-packages.path", "paws-runner-agents.path")])
-        self.assertEqual(self.order, ["sync", "agents", "switch", "finish_agents"])
+        self.assertEqual(self.order, [("host", "issue-vm")])
+        self.assertEqual((self.root / "etc/apt/sources.list.d/paws.sources").read_text(), APT_SOURCE)
+
+    def test_image_install_refuses_a_root_with_a_running_systemd(self):
+        (self.root / "systemd").mkdir()
+        with self.assertRaisesRegex(ValueError, "fresh root filesystem"):
+            self.configure(*self.image())
+        self.assertEqual((self.order, self.systemctl.calls), ([], []))
 
     def configured_sources(self, existing):
         sources = self.root / "etc/apt/sources.list.d"
         sources.mkdir(parents=True)
         for name, content in existing.items():
             (sources / name).write_bytes(content)
-        self.configure(self.record("agents"))
+        self.configure()
         return {path.name: path.read_bytes() for path in sources.iterdir()}
 
     def test_configure_adds_the_apt_source_where_no_paws_source_exists(self):
@@ -2301,284 +1587,94 @@ class RunnerUpgrade(unittest.TestCase):
         existing = {"paws.sources": b"Types: deb\nURIs: https://mirror.example/apt\n"}
         self.assertEqual(self.configured_sources(existing), existing)
 
-    def test_image_install_adds_the_apt_source(self):
-        with contextlib.ExitStack() as stack:
-            for patch in self.patches(self.record("agents")):
-                stack.enter_context(patch)
-            stack.enter_context(mock.patch.object(self.deb, "SYSTEMD_RUNTIME", self.root / "systemd"))
-            stack.enter_context(mock.patch.object(self.installer, "RUNNER_CONFIG", self.root / "config.json"))
-            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_RUNNER_BUILD_IMAGE": "1"}))
-            self.deb.configure()
-        self.assertEqual((self.root / "etc/apt/sources.list.d/paws.sources").read_text(), APT_SOURCE)
-
     def test_purge_removes_only_an_unchanged_apt_source_once_the_control_plane_is_gone(self):
-        units = sorted(name for name in release.ASSETS if name.endswith((".service", ".socket", ".path")))
         source = self.root / "etc/apt/sources.list.d/paws.sources"
         script = self.root / "postrm"
-        script.write_text(load("deb-package").postrm(units, str(self.root)))
+        script.write_text(load("deb-package").postrm(str(self.root)))
         purge = lambda action="purge": subprocess.run(["/bin/sh", str(script), action], env={"PATH": "/usr/bin:/bin", "LANG": "C"}, capture_output=True, check=True, timeout=30)
         assert_apt_source_purge(self, self.root, source, purge, self.root / "usr/lib/paws/paws")
+
+    def test_purge_removes_the_install_state_and_configuration(self):
+        vm_files = ("etc/polkit-1/rules.d/60-paws-issue-vm.rules", "etc/sysusers.d/paws-issue-vm.conf")
+        for name in ("var/lib/paws-runner-install/kept", "etc/paws-runner/config.json", "etc/paws-runner/vm-host", "opt/paws-runner/plugin-agents/claude/package.json", "etc/polkit-1/rules.d/50-paws-runner.rules", "var/lib/paws-agent/kept", "var/lib/paws-issue-vm/host/cloud-hypervisor", "var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-1.2.3-amd64.raw", "var/lib/paws-issue-vm-disks/01JVM00000000000000000000A-30-4.qcow2", *vm_files):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text("x")
+        script = self.root / "postrm"
+        script.write_text(load("deb-package").postrm(str(self.root)))
+        run = lambda action: subprocess.run(["/bin/sh", str(script), action], env={"PATH": "/usr/bin:/bin", "LANG": "C"}, capture_output=True, check=True, timeout=30)
+        run("remove")
+        self.assertFalse((self.root / "opt/paws-runner").exists())
+        self.assertFalse((self.root / "etc/polkit-1/rules.d/50-paws-runner.rules").exists())
+        for name in vm_files:
+            self.assertFalse((self.root / name).exists(), name)
+        self.assertTrue((self.root / "etc/paws-runner/config.json").exists())
+        self.assertTrue((self.root / "etc/paws-runner/vm-host").exists())
+        run("purge")
+        self.assertFalse((self.root / "etc/paws-runner/config.json").exists())
+        self.assertFalse((self.root / "etc/paws-runner/vm-host").exists())
+        self.assertFalse((self.root / "var/lib/paws-runner-install").exists())
+        self.assertFalse((self.root / "var/lib/paws-issue-vm/host").exists())
+        for name in ("var/lib/paws-agent/kept", "var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-1.2.3-amd64.raw", "var/lib/paws-issue-vm-disks/01JVM00000000000000000000A-30-4.qcow2"):
+            self.assertTrue((self.root / name).exists(), name)
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is required to build the package")
     def test_the_built_package_ships_the_archive_keyring(self):
         package = load("deb-package")
 
         def verified(arguments, staging):
-            (staging / "manifest.json").write_text("{}")
-            return {"version": "0.1.75", "platform": "linux-x64", "artifactSha256": "digest"}, self.artifact, "fingerprint"
+            return {"version": "0.1.75", "platform": "linux-x64", "artifactSha256": "digest"}, self.artifact, "apt"
 
         with mock.patch.object(package.release, "verify_release", verified):
             destination = package.build(SimpleNamespace(output=str(self.root / "output")))
         assert_ships_keyring(self, destination, self.root / "extracted")
 
-    def test_the_runner_stops_only_after_the_release_is_extracted_and_the_agents_are_prepared(self):
-        def prepare_agents(artifact):
-            self.assertTrue((self.base / "releases/1.2.3/src/runner-cli/main.ts").is_file())
-            self.assertEqual((self.base / "releases/1.2.3/bin/paws-runner").read_bytes(), release.RUNNER_LAUNCHER)
-            self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
-            self.assertNotIn("stop", self.systemctl.verbs())
-            self.order.append("prepare_agents")
-            return {"agents": {}}
-        installed = self.configure(prepare_agents)
-        self.assertEqual(self.order, ["sync", "prepare_agents", "stop", "switch", "finish_agents", "docker", "linger"])
-        self.assertEqual(self.syncs, [self.base / "releases/1.2.3"])
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
-        verbs = self.systemctl.verbs()
-        self.assertLess(verbs.index("stop"), verbs.index("start"))
-        self.assertEqual(self.systemctl.calls[verbs.index("start")], ("start", "--", "paws-runner.service"))
-        self.assertEqual(installed["pruned"], {"removed": []})
-        self.assertEqual([line["phase"] for line in self.journal], ["verify", "extract", "agents", "stop-to-start", "prune"])
-        self.assertTrue(all(isinstance(line["seconds"], float) for line in self.journal))
-        self.assertFalse((self.state / "debian-services.json").exists())
+    def marker(self, name):
+        path = self.root / "etc/paws-runner" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
 
-    def test_the_agent_tools_folder_points_at_the_current_release_and_switches_with_it(self):
-        agent_bin = self.base / "agent-bin"
-        def prepare_agents(artifact):
-            self.assertEqual(os.readlink(agent_bin), "current/agent-bin")
-            self.assertEqual(agent_bin.resolve(), self.base / "releases/1.2.2/agent-bin")
-            self.assertEqual(sorted(path.name for path in (self.base / "releases/1.2.3/agent-bin").iterdir()), ["gh"])
-            self.assertEqual((self.base / "releases/1.2.3/agent-bin/gh").stat().st_mode & 0o7777, 0o755)
-            return {"agents": {}}
-        self.configure(prepare_agents)
-        self.assertEqual(os.readlink(agent_bin), "current/agent-bin")
-        self.assertEqual(agent_bin.resolve(), self.base / "releases/1.2.3/agent-bin")
-        self.assertEqual((agent_bin / "gh").read_bytes(), b"synthetic reviewed release file")
+    def test_configure_on_an_issue_vm_sets_up_its_agents_then_restarts_a_running_runner(self):
+        self.marker("issue-vm")
+        installed = self.configure()
+        self.assertEqual((installed["role"], installed["version"]), ("issue-vm", "1.2.3"))
+        self.assertEqual(self.order, [("host", "issue-vm"), "docker", "linger", "user-namespaces"])
+        self.assertNotIn("vmHost", installed)
+        self.assertEqual(self.systemctl.calls, [
+            ("daemon-reload",),
+            ("enable", "--now", "--", "paws-runner-packages.path"),
+            ("enable", "--now", "--", "paws-runner-agents.path"),
+            ("try-restart", "--", "paws-runner.service"),
+        ])
 
-    def test_an_agent_tools_folder_that_is_not_the_release_pointer_stops_the_upgrade(self):
-        for make in (lambda path: path.symlink_to(self.root), lambda path: path.symlink_to("current/bin"), lambda path: path.mkdir()):
-            with self.subTest():
-                agent_bin = self.base / "agent-bin"
-                make(agent_bin)
-                self.systemctl.calls.clear()
-                with self.assertRaisesRegex(ValueError, "Unsafe agent tools pointer"):
-                    self.configure(lambda artifact: {"agents": {}})
-                self.assertNotIn("stop", self.systemctl.verbs())
-                self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
-                agent_bin.rmdir() if agent_bin.is_dir() and not agent_bin.is_symlink() else agent_bin.unlink()
-
-    def apply(self, run, sleep=lambda seconds: None):
-        with contextlib.ExitStack() as stack:
-            for patch in self.patches(lambda artifact: {"agents": {}}):
-                stack.enter_context(patch)
-            self.installer.apply_pending_configure(run, sleep)
-
-    def applying(self, environments, during=lambda: None):
-        def run(env):
-            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
-            with mock.patch.dict(os.environ, env):
-                self.configure(lambda artifact: during() or {"agents": {}})
-        return run
-
-    def test_configure_with_an_active_execution_finishes_and_applies_once_the_last_execution_ends(self):
-        marker = self.state / "configure-pending.json"
-        self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
+    def test_configure_on_a_vm_host_sets_up_nothing_for_agents(self):
+        self.marker("vm-host")
         with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
-            self.assertEqual(self.configure(lambda artifact: {"agents": {}}), {"installed": False, "pending": True})
-        record = json.loads(marker.read_text())
-        self.assertRegex(record.pop("id"), "^[0-9A-HJKMNP-TV-Z]{26}$")
-        self.assertEqual(record, {"version": "1.2.3", "docker": "grant"})
-        self.assertEqual(self.systemctl.calls[1:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
-        self.assertEqual((self.root / "etc/systemd/system/paws-runner-agents.path").read_bytes(), b"synthetic reviewed release file")
-        unit = pathlib.Path(sys.argv[1]).with_name("paws-runner-agents.path").read_text().splitlines()
-        self.assertIn(f"PathChanged={self.installer.pending_configure()}", unit)
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
-        environments = []
-        def sleep(seconds):
-            self.systemctl.active = b""
-        self.apply(self.applying(environments), sleep)
-        self.assertEqual(environments, ["grant"])
-        self.assertFalse(marker.exists())
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
+            installed = self.configure()
+        self.assertEqual(installed, {"installed": True, "version": "1.2.3", "role": "vm-host", "vmHost": {"hypervisor": {"cloud-hypervisor": "kept"}}})
+        self.assertEqual(self.order, [("host", "vm-host")])
+        self.assertEqual(self.systemctl.calls, [("daemon-reload",), ("vm-host", "update"), ("try-restart", "--", "paws-runner.service")])
 
-    def test_a_pending_configure_an_older_installer_wrote_is_applied(self):
-        (self.state / "configure-pending.json").write_text(json.dumps({"docker": "deny"}))
-        environments = []
-        self.apply(self.applying(environments))
-        self.assertEqual(environments, ["deny"])
-        self.assertFalse((self.state / "configure-pending.json").exists())
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
-
-    def test_a_newer_pending_configure_written_during_an_apply_survives_its_cleanup_and_applies_next(self):
-        marker = self.state / "configure-pending.json"
-        with contextlib.ExitStack() as stack:
-            for patch in self.patches(None):
-                stack.enter_context(patch)
-            self.installer.defer_configure("grant", "1.2.3", b"unit")
-        first = json.loads(marker.read_text())["id"]
-        newer = []
-        def during():
-            if not newer:
-                self.installer.defer_configure("deny", "1.2.4", b"unit")
-                newer.append(json.loads(marker.read_text())["id"])
-        environments = []
-        def run(env):
-            if not newer:
-                self.assertEqual(env[self.installer.CONFIGURE_OPERATION_ENV], first)
-                return self.applying(environments, during)(env)
-            self.assertEqual((env[self.installer.CONFIGURE_OPERATION_ENV], json.loads(marker.read_text())["version"]), (newer[0], "1.2.4"))
-            environments.append(env[self.installer.DOCKER_ACCESS_ENV])
-        self.apply(run)
-        self.assertEqual(environments, ["grant", "deny"])
-        self.assertFalse(marker.exists())
-
-    def test_a_configure_from_an_older_loop_claims_the_pending_record_only_for_its_docker_choice(self):
-        with mock.patch.object(self.installer, "STATE", self.state):
-            (self.state / "configure-pending.json").write_text(json.dumps({"id": "01K00000000000000000000001", "docker": "deny"}))
-            older_loop = {self.installer.DOCKER_ACCESS_ENV: "grant"}
-            self.assertEqual(self.installer.applying_configure(older_loop), "")
-            self.assertEqual(self.installer.applying_configure({self.installer.DOCKER_ACCESS_ENV: "deny"}), "01K00000000000000000000001")
-            self.assertEqual(self.installer.applying_configure({**older_loop, "DPKG_MAINTSCRIPT_NAME": "postinst"}), "01K00000000000000000000001")
-
-    def test_an_interrupted_pending_configure_write_leaves_the_previous_record_whole(self):
-        marker = self.state / "configure-pending.json"
-        with contextlib.ExitStack() as stack:
-            for patch in self.patches(None):
-                stack.enter_context(patch)
-            self.installer.defer_configure("grant", "1.2.3", b"unit")
-            previous = marker.read_bytes()
-            replace = os.replace
-            def interrupted(source, target):
-                if pathlib.Path(target) == marker:
-                    raise KeyboardInterrupt
-                replace(source, target)
-            with mock.patch.object(self.installer.os, "replace", interrupted), self.assertRaises(KeyboardInterrupt):
-                self.installer.defer_configure("deny", "1.2.4", b"unit")
-            self.assertEqual(marker.read_bytes(), previous)
-            self.assertEqual(self.installer.read_pending_configure()["docker"], "grant")
-            self.installer.defer_configure("deny", "1.2.4", b"unit")
-        self.assertEqual({key: value for key, value in json.loads(marker.read_text()).items() if key != "id"}, {"version": "1.2.4", "docker": "deny"})
-        self.assertEqual(sorted(path.name for path in self.state.iterdir() if path.name.startswith(".paws-")), [])
-
-    def test_an_execution_that_starts_before_the_stop_defers_configure_and_leaves_the_runner_running(self):
-        def prepare_agents(artifact):
-            self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
-            return {"agents": {}}
-        with mock.patch.dict(os.environ, {"PAWS_RUNNER_DOCKER_ACCESS": "grant"}):
-            self.assertEqual(self.configure(prepare_agents), {"installed": False, "pending": True})
+    def test_a_vm_host_upgrade_restarts_the_runner_on_the_new_release(self):
+        self.marker("vm-host")
+        self.assertEqual(self.configure()["version"], "1.2.3")
+        (self.base / "VERSION").write_text("1.2.4\n")
+        self.assertEqual(self.configure()["version"], "1.2.4")
+        self.assertEqual(self.systemctl.calls.count(("try-restart", "--", "paws-runner.service")), 2)
         self.assertNotIn("stop", self.systemctl.verbs())
-        self.assertEqual(self.systemctl.calls[-4:], [("daemon-reload",), ("enable", "--", "paws-runner-agents.path"), ("restart", "--", "paws-runner-agents.path"), ("start", "--no-block", "--", "paws-runner-agents.service")])
-        self.assertEqual(json.loads((self.state / "configure-pending.json").read_text())["docker"], "grant")
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
-        self.assertFalse((self.state / "release.json").exists())
 
-    def test_a_failure_after_the_stop_starts_the_runner_again(self):
-        def switch(unpacked, destination, pointers, offline=False):
-            raise OSError("switch failed")
-        with mock.patch.object(self, "switch", switch), self.assertRaisesRegex(OSError, "switch failed"):
-            self.configure(lambda artifact: {"agents": {}})
-        verbs = self.systemctl.verbs()
-        self.assertLess(verbs.index("stop"), verbs.index("start"))
-        self.assertEqual(self.systemctl.calls[-1], ("start", "--", "paws-runner.service"))
+    def test_a_version_file_without_a_release_stops_configure(self):
+        (self.base / "VERSION").write_text("1.2\n")
+        with self.assertRaisesRegex(ValueError, "does not hold a runner release version"):
+            self.configure()
+        self.assertNotIn(("try-restart", "--", "paws-runner.service"), self.systemctl.calls)
 
-    def test_configure_without_an_active_execution_writes_no_marker(self):
-        self.configure(lambda artifact: {"agents": {}})
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.3"))
-        self.assertFalse((self.state / "configure-pending.json").exists())
-        self.apply(lambda env: self.fail("nothing is pending"), lambda seconds: self.fail("nothing should wait"))
-
-    def test_a_failing_agent_preparation_leaves_the_runner_running_on_its_release(self):
-        def prepare_agents(artifact):
-            raise self.installer.AgentInstallError("codex", "2.5.0", "bun install exited 1")
-        with self.assertRaisesRegex(ValueError, "codex 2.5.0 was not installed"):
-            self.configure(prepare_agents)
-        self.assertNotIn("stop", self.systemctl.verbs())
-        self.assertNotIn("start", self.systemctl.verbs())
-        self.assertEqual(os.readlink(self.base / "current"), str(self.base / "releases/1.2.2"))
-        self.assertFalse((self.state / "release.json").exists())
-        self.assertEqual([line["phase"] for line in self.journal], ["verify", "extract"])
-
-    def test_the_package_upgrade_step_checks_but_leaves_the_runner_running(self):
-        manifest = self.root / "manifest.json"
-        manifest.write_text(json.dumps({"format": 1, "version": "1.2.2", "platform": "linux-x64", "bunVersion": release.BUN_VERSION, "artifactSha256": "0" * 64}))
-        with mock.patch.object(self.deb, "ROOT", self.root), mock.patch.object(self.deb.installer.release, "parse_manifest", lambda content: json.loads(content)), mock.patch.object(self.deb, "RESTART", self.state / "debian-services.json"), mock.patch.object(self.deb, "active_services", lambda: ["paws-runner.service"]), mock.patch.object(self.installer, "write_atomic", lambda path, content, mode: path.write_bytes(content)), mock.patch.object(self.installer.release, "command", self.systemctl):
-            self.deb.stop("1.2.3")
-            self.assertEqual(self.systemctl.verbs(), ["list-units"])
-            with self.assertRaisesRegex(ValueError, "downgrades"):
-                self.deb.stop("1.2.1")
-            self.systemctl.active = b"paws-agent@01K00000000000000000000000.service loaded active running\n"
-            with self.assertRaisesRegex(ValueError, "Active agent executions"):
-                self.deb.stop("1.2.3")
-            self.systemctl.active = b""
-            self.systemctl.calls.clear()
-            self.deb.stop(None)
-            self.assertIn(("stop", "--", "paws-runner.service"), self.systemctl.calls)
-
-    def test_extraction_syncs_no_file_and_sync_filesystem_flushes_once(self):
-        destination = self.root / "extracted"
-        destination.mkdir()
-        with mock.patch.object(os, "fsync", side_effect=AssertionError("fsync during extraction")) as fsync:
-            self.installer.extract_verified(self.artifact, destination)
-        self.assertEqual(fsync.call_count, 0)
-        self.assertEqual((destination / "bin/paws-runner").read_bytes(), release.RUNNER_LAUNCHER)
-        self.installer.sync_filesystem(destination)
-
-    def tree(self, folder, versions, current):
-        for version in versions:
-            (folder / version / "bin").mkdir(parents=True)
-            (folder / version / "bin/run").write_text(version)
-        if current is not None:
-            (folder / "current").symlink_to(current)
-
-    def prune(self):
-        with mock.patch.object(self.installer.shutil, "rmtree", self.contained(self.installer.shutil.rmtree)), mock.patch.object(self.installer.release, "command", self.systemctl), mock.patch.object(self.installer, "lock_agents", lambda: os.open(self.state / "agents.lock", os.O_RDWR | os.O_CREAT, 0o600)):
-            return self.installer.prune(self.base)
-
-    def test_pruning_keeps_the_current_and_previous_versions_and_skips_one_in_use(self):
-        outside = self.root / "outside"
-        outside.mkdir()
-        (outside / "keep").write_text("not Paws")
-        releases = self.base / "releases"
-        self.tree(releases, ["1.0.0", "1.1.0", "1.2.3"], None)
-        (releases / "1.0.0/link").symlink_to(outside)
-        (releases / "0.9.0").symlink_to(outside)
-        (self.base / "current").unlink()
-        (self.base / "current").symlink_to(releases / "1.2.3")
-        claude = self.base / "agents/claude"
-        self.tree(claude, ["0.88.0", "0.90.0", "0.95.0", "0.99.1", "1.0.0"], "0.99.1")
-        codex = self.base / "agents/codex"
-        self.tree(codex, ["2.1.1", "2.5.0"], "2.5.0")
-        (self.base / "agents/grok").symlink_to(outside)
-        holder = os.open(claude / "0.88.0", os.O_RDONLY | os.O_DIRECTORY)
-        self.addCleanup(os.close, holder)
-        fcntl.flock(holder, fcntl.LOCK_SH)
-        result = self.prune()
-        self.assertEqual(sorted(result["removed"]), sorted(str(path) for path in (releases / "1.0.0", releases / "1.1.0", claude / "0.90.0")))
-        self.assertEqual(sorted(path.name for path in releases.iterdir()), ["0.9.0", "1.2.2", "1.2.3"])
-        self.assertEqual(sorted(path.name for path in claude.iterdir()), ["0.88.0", "0.95.0", "0.99.1", "1.0.0", "current"])
-        self.assertEqual(sorted(path.name for path in codex.iterdir()), ["2.1.1", "2.5.0", "current"])
-        self.assertEqual((outside / "keep").read_text(), "not Paws")
-        self.assertEqual(self.systemctl.verbs(), ["list-units"])
-
-    def test_pruning_removes_nothing_while_an_execution_runs_or_when_its_state_is_unreadable(self):
-        claude = self.base / "agents/claude"
-        self.tree(claude, ["0.88.0", "0.90.0", "0.99.1"], "0.99.1")
-        self.systemctl.active = b"paws-check@01K00000000000000000000000.service loaded active running\n"
-        self.assertEqual(self.prune(), {"skipped": "an execution is running"})
-        self.systemctl.active = b""
-        self.systemctl.broken = True
-        self.assertEqual(self.prune(), {"skipped": "the execution state is unreadable"})
-        self.assertEqual(sorted(path.name for path in claude.iterdir()), ["0.88.0", "0.90.0", "0.99.1", "current"])
-        self.assertEqual(sorted(path.name for path in (self.base / "releases").iterdir()), ["1.2.2"])
+    def test_a_machine_with_both_markers_is_refused_before_anything_changes(self):
+        self.marker("vm-host")
+        self.marker("issue-vm")
+        with self.assertRaisesRegex(ValueError, "A machine is a VM host or an issue VM"):
+            self.configure()
+        self.assertEqual((self.order, self.systemctl.calls), ([], []))
+        self.assertFalse((self.root / "etc/apt/sources.list.d").exists())
 
 
 class RunnerPackages(unittest.TestCase):
@@ -2659,201 +1755,458 @@ class AgentUnit(unittest.TestCase):
 
     def test_the_polkit_rule_ships_and_installs_into_polkit_rules(self):
         self.assertIn("paws-runner.polkit", self.installer.release.ASSETS)
-        self.assertEqual(self.installer.asset_target("paws-runner.polkit"), pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules"))
-        self.assertEqual(self.installer.asset_target("paws-agent@.service"), pathlib.Path("/etc/systemd/system/paws-agent@.service"))
-        rule = (self.assets / "paws-runner.polkit").read_text()
-        for needed in ('"org.freedesktop.systemd1.manage-units"', 'subject.user !== "paws-runner"', 'verb === "start" || verb === "stop"', "^paws-agent@[0-7][0-9A-HJKMNP-TV-Z]{25}\\.service$"):
-            self.assertIn(needed, rule)
+        self.assertEqual(self.installer.ROLE_FILES["paws-runner.polkit"], pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules"))
+        self.assertEqual(load("deb-package").payload_path("deploy/linux/paws-agent@.service"), "usr/lib/systemd/system/paws-agent@.service")
+
+    def test_nothing_on_the_host_runs_as_a_second_account(self):
+        for name in self.installer.release.ASSETS:
+            path = self.assets / name
+            if name.endswith((".service", ".sysusers", ".tmpfiles", ".polkit")):
+                self.assertNotRegex(path.read_text(), r"(User|Group|SupplementaryGroups)=paws-(agent|results)|^[ugm] paws-(agent|results)|paws-agent paws-|paws-results", name)
+        self.assertEqual([line.split()[1] for line in (self.assets / "paws-runner.sysusers").read_text().splitlines() if line[:1] in "ugm" and line], ["paws-runner"])
+        self.assertNotIn("SupplementaryGroups", self.unit("paws-runner.service"))
 
     def test_tmpfiles_makes_the_agent_environment_directory(self):
         lines = (self.assets / "paws-runner.tmpfiles").read_text().splitlines()
-        self.assertIn("d /run/paws-runner/agent 2750 paws-runner paws-agent -", lines)
-        self.assertLess(lines.index("d /run/paws-runner 0755 root root -"), lines.index("d /run/paws-runner/agent 2750 paws-runner paws-agent -"))
+        self.assertIn("d /run/paws-runner/agent 0700 paws-runner paws-runner -", lines)
+        self.assertLess(lines.index("d /run/paws-runner 0755 root root -"), lines.index("d /run/paws-runner/agent 0700 paws-runner paws-runner -"))
 
-    def test_the_agent_unit_takes_its_launch_from_the_runner(self):
+    def test_the_agent_unit_runs_as_paws_runner_and_can_gain_no_rights(self):
         unit = self.unit("paws-agent@.service")
-        self.assertEqual(unit["EnvironmentFile"], ["/run/paws-runner/agent/%i.env"])
-        self.assertEqual(unit["ExecStart"], ["/opt/paws-runner/bin/paws-runner runner worker --execution-id %i $PAWS_RESUME"])
-        self.assertEqual(unit["StandardOutput"], ["append:/run/paws-runner/agent/%i.log"])
-        self.assertEqual(unit["StandardError"], unit["StandardOutput"])
-        self.assertEqual(unit["UMask"], ["0007"])
-        self.assertEqual(unit["User"], ["paws-agent"])
-        self.assertEqual(unit["KillMode"], ["control-group"])
-        self.assertIn("PAWS_AGENT_USER=paws-agent", unit["Environment"])
-        self.assertNotIn("StateDirectory", unit)
-        self.assertNotIn("StateDirectoryMode", unit)
+        self.assertEqual((unit["User"], unit["Group"]), (["paws-runner"], ["paws-runner"]))
+        self.assertEqual((unit["NoNewPrivileges"], unit["CapabilityBoundingSet"]), (["yes"], [""]))
+        self.assertEqual((unit["KillMode"], unit["PrivateTmp"], unit["UMask"]), (["control-group"], ["yes"], ["0077"]))
+        self.assertIn("HOME=/var/lib/paws-agent", unit["Environment"])
+        for key in ("StateDirectory", "RuntimeDirectory", "PermissionsStartOnly", "ExecStartPre", "ExecStopPost"):
+            self.assertNotIn(key, unit)
         self.assertIn("-/run/paws-runner/agent", self.unit("paws-runner.service")["ReadWritePaths"])
 
-    def test_runner_creates_a_private_credential_store_on_every_start(self):
-        unit = self.unit("paws-runner.service")
-        self.assertEqual(unit["User"], ["paws-runner"])
-        self.assertEqual(unit["RuntimeDirectory"], ["paws-runner/credentials"])
-        self.assertEqual(unit["RuntimeDirectoryMode"], ["0700"])
-        self.assertEqual(unit["RuntimeDirectoryPreserve"], ["no"])
+    def test_systemd_opens_no_file_that_an_agent_can_replace(self):
+        # Why: systemd opens these as root, and agents write to /run/paws-runner/agent.
+        unit = self.unit("paws-agent@.service")
+        self.assertNotIn("EnvironmentFile", unit)
+        for key in ("StandardInput", "StandardOutput", "StandardError"):
+            self.assertNotRegex("".join(unit.get(key, [])), "file:|append:|truncate:")
 
+    def start(self, execution, folder):
+        """Run the unit's ExecStart the way systemd does, with the agent folder and the runner command replaced."""
+        runner = folder / "paws-runner"
+        runner.write_text('#!/bin/sh\nprintf "%s|" "$@"\necho "resume=${PAWS_RESUME-} value=${VALUE-}"\n')
+        runner.chmod(0o755)
+        line = self.unit("paws-agent@.service")["ExecStart"][0].replace("$$", "$").replace("%i", execution)
+        line = line.replace("/run/paws-runner/agent", str(folder)).replace("/opt/paws-runner/bin/paws-runner", str(runner))
+        return subprocess.run(shlex.split(line), env={"PATH": "/usr/bin:/bin"}, capture_output=True, timeout=30)
 
-class AgentUserDefault(unittest.TestCase):
-    def setUp(self):
-        self.installer = load("install")
-        self.temporary = tempfile.TemporaryDirectory()
-        self.config = pathlib.Path(self.temporary.name) / "config.json"
-        patch = mock.patch.object(self.installer, "root_directory", lambda path, mode=0o755: None)
-        patch.start()
-        self.addCleanup(patch.stop)
-        self.addCleanup(self.temporary.cleanup)
-
-    def write(self, content):
-        self.config.write_text(content)
-        self.config.chmod(0o640)
-
-    def test_a_fresh_install_writes_no_config_and_the_runner_defaults_to_paws_agent(self):
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertFalse(self.config.exists())
-
-    def test_an_upgrade_keeps_an_explicit_runner(self):
-        self.write('{"concurrency": 2, "agentUser": "runner"}')
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertEqual(self.config.read_text(), '{"concurrency": 2, "agentUser": "runner"}')
-
-    def test_an_upgrade_without_the_key_adds_paws_agent_and_keeps_the_rest(self):
-        self.write('{"controlPlaneUrl": "https://paws.example", "concurrency": 3}')
-        before = self.config.stat()
-        self.assertTrue(self.installer.default_agent_user(self.config))
-        self.assertEqual(json.loads(self.config.read_text()), {"controlPlaneUrl": "https://paws.example", "concurrency": 3, "agentUser": "paws-agent"})
-        after = self.config.stat()
-        self.assertEqual((after.st_uid, after.st_gid, after.st_mode & 0o7777), (before.st_uid, before.st_gid, 0o640))
-        self.assertFalse(self.installer.default_agent_user(self.config))
-
-    def test_an_unreadable_config_is_left_for_the_runner_to_report(self):
-        self.write("{not json")
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertEqual(self.config.read_text(), "{not json")
-        self.config.unlink()
-        self.config.symlink_to(self.config.with_name("elsewhere.json"))
-        self.config.with_name("elsewhere.json").write_text("{}")
-        self.assertFalse(self.installer.default_agent_user(self.config))
-        self.assertEqual(self.config.with_name("elsewhere.json").read_text(), "{}")
-
-
-AGENT_HOME_FOLDERS = (".codex", ".claude", ".grok", ".bun/bin", ".config/opencode", ".local/share/opencode", ".cache/opencode", "work/acme-app", ".paws-skills/versions", ".paws-accounts/01JBINDINGA000000000000000/.codex")
-AGENT_HOME_FILES = (".codex/auth.json", ".claude.json", ".config/opencode/opencode.json", "work/acme-app/README.md", ".paws-accounts/01JBINDINGA000000000000000/account.json", ".paws-accounts/01JBINDINGA000000000000000/.codex/auth.json")
-
-
-def agent_home_fixture(home):
-    """An agent home as an earlier install left it: paws-runner:paws-agent, files 0660, directories 2770 where the host allows setgid."""
-    for name in AGENT_HOME_FOLDERS:
-        (home / name).mkdir(parents=True)
-    for name in AGENT_HOME_FILES:
-        (home / name).write_text("{}")
-        (home / name).chmod(0o660)
-    for path in [home, *home.rglob("*")]:
-        if path.is_dir():
-            with contextlib.suppress(PermissionError):
-                path.chmod(0o2770)
-            if path.stat().st_mode & 0o2000 == 0:
-                path.chmod(0o770)
-
-
-class AgentStateHandover(unittest.TestCase):
-    RUNNER, AGENT, AGENT_GROUP = 60980, 60978, 60979
-    HANDED_OVER = (".codex", ".codex/auth.json", ".claude", ".claude.json", ".grok", ".bun", ".bun/bin", ".config/opencode/opencode.json", ".local/share/opencode", ".cache/opencode", ".paws-accounts/01JBINDINGA000000000000000/.codex/auth.json")
-    KEPT = ("work", "work/acme-app/README.md", ".paws-skills/versions", ".paws-accounts", ".paws-accounts/01JBINDINGA000000000000000", ".paws-accounts/01JBINDINGA000000000000000/account.json")
-
-    def setUp(self):
-        self.installer = load("install")
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.root = pathlib.Path(self.temporary.name)
-        self.home = self.root / "agent"
-        agent_home_fixture(self.home)
-        self.modes = {path: stat.S_IMODE(path.lstat().st_mode) for path in [self.home, *self.home.rglob("*")]}
-        # Why: Ownership is simulated: every entry starts as paws-runner:paws-agent, as `adopt_tree` leaves it.
-        self.owners = {}
-
-    def lstat(self, path):
-        info = os.lstat(path)
-        uid, gid = self.owners.get(pathlib.Path(path), (self.RUNNER, self.AGENT_GROUP))
-        return SimpleNamespace(st_mode=info.st_mode, st_uid=uid, st_gid=gid)
-
-    def install(self, agent_user):
-        """What switch_release does to the agent home: adopt it for paws-runner, then hand agent state over."""
-        config = self.root / "config.json"
-        config.write_text(json.dumps({"agentUser": agent_user}))
-        chmods = []
-        state = self.installer.agent_state_to_hand_over(self.home, config)
-        with mock.patch.object(self.installer.os, "lchown", lambda path, uid, gid: self.owners.__setitem__(pathlib.Path(path), (uid, gid))), mock.patch.object(self.installer.os, "chmod", lambda path, mode: chmods.append(pathlib.Path(path))):
-            self.installer.adopt_tree(self.home, self.RUNNER, self.AGENT_GROUP, 0o2770, self.installer.group_shared, state)
-            changed = self.installer.hand_over_agent_state(state, self.AGENT, self.AGENT, self.lstat, lambda path, uid, gid: self.owners.__setitem__(pathlib.Path(path), (uid, gid)))
-        return changed, chmods
-
-    def owner(self, name):
-        return self.owners.get(self.home / name, (self.RUNNER, self.AGENT_GROUP))
-
-    def test_paws_agent_gets_its_state_with_modes_kept_and_a_second_run_changes_nothing(self):
-        changed, chmods = self.install("paws-agent")
-        self.assertGreater(changed, len(self.HANDED_OVER))
-        for name in self.HANDED_OVER:
-            self.assertEqual(self.owner(name), (self.AGENT, self.AGENT), name)
-            self.assertNotIn(self.home / name, chmods, name)
-        for name in self.KEPT:
-            self.assertEqual(self.owner(name), (self.RUNNER, self.AGENT_GROUP), name)
-        self.assertEqual({path: stat.S_IMODE(path.lstat().st_mode) for path in self.modes}, self.modes)
-        handed = dict(self.owners)
-        changed, chmods = self.install("paws-agent")
-        self.assertEqual(changed, 0)
-        self.assertEqual(self.owners, handed)
-        self.assertFalse({self.home / name for name in self.HANDED_OVER} & set(chmods))
-
-    def test_runner_leaves_ownership_as_it_is(self):
-        changed, _ = self.install("runner")
-        self.assertEqual(changed, 0)
-        self.assertEqual(set(self.owners.values()), {(self.RUNNER, self.AGENT_GROUP)})
-
-    def test_a_missing_config_reads_as_paws_agent_and_an_unreadable_one_hands_nothing_over(self):
-        self.assertIn(self.home / ".codex", self.installer.agent_state_to_hand_over(self.home, self.root / "missing.json"))
-        (self.root / "broken.json").write_text("{not json")
-        self.assertEqual(self.installer.agent_state_to_hand_over(self.home, self.root / "broken.json"), frozenset())
-
-
-class AgentStateHandoverAsAgent(unittest.TestCase):
-    """A real handover: needs root to chown, so it skips elsewhere, like the setgid tests."""
-
-    AGENT, OTHER = 65534, 65533
-
-    @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0, "chown to another user needs root")
-    def test_the_agent_user_can_chmod_its_handed_over_state(self):
-        installer = load("install")
+    def test_the_agent_unit_takes_its_launch_from_the_runner(self):
+        execution = "01K00000000000000000000000"
         with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            root.chmod(0o755)
-            home = root / "agent"
-            agent_home_fixture(home)
-            for path in [home, *home.rglob("*")]:
-                os.lchown(path, self.OTHER, self.AGENT)
-            auth = home / ".codex/auth.json"
-            self.assertNotEqual(self.chmod_as_agent(auth), 0)
-            config = root / "config.json"
-            config.write_text('{"agentUser": "paws-agent"}')
-            modes = {path: stat.S_IMODE(path.lstat().st_mode) for path in home.rglob("*")}
-            installer.hand_over_agent_state(installer.agent_state_to_hand_over(home, config), self.AGENT, self.AGENT)
-            self.assertEqual({path: stat.S_IMODE(path.lstat().st_mode) for path in home.rglob("*")}, modes)
-            self.assertEqual((home / "work").stat().st_uid, self.OTHER)
-            self.assertEqual(self.chmod_as_agent(auth), 0)
-            self.assertEqual(stat.S_IMODE(auth.stat().st_mode), 0o600)
+            folder = pathlib.Path(temporary)
+            (folder / f"{execution}.env").write_text("PAWS_RESUME='--resume'\nVALUE='two words $HOME'\n")
+            result = self.start(execution, folder)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+            self.assertEqual((folder / f"{execution}.log").read_text(), f"runner|worker|--execution-id|{execution}|--resume|resume=--resume value=two words $HOME\n")
+            (folder / f"{execution}.env").write_text("VALUE=''\n")
+            self.start(execution, folder)
+            self.assertIn(f"runner|worker|--execution-id|{execution}|resume= value=\n", (folder / f"{execution}.log").read_text())
+            self.assertNotEqual(self.start("01K00000000000000000000001", folder).returncode, 0)
 
-    def chmod_as_agent(self, path):
-        child = os.fork()
-        if child == 0:
-            try:
-                os.setgroups([])
-                os.setgid(self.AGENT)
-                os.setuid(self.AGENT)
-                os.chmod(path, 0o600)
-                os._exit(0)
-            except OSError:
-                os._exit(1)
-        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 
+class RunnerRoles(unittest.TestCase):
+    """set_up_host and the role's files against a fake root, once for each role marker."""
+
+    AGENT_UNITS = {"paws-agent@.service", "paws-runner-agents.path", "paws-runner-agents.service", "paws-runner-packages.path", "paws-runner-packages.service"}
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="paws-runner-roles-")
+        self.root = pathlib.Path(self.temporary.name)
+        self.installer = load("install")
+        self.assets = pathlib.Path(sys.argv[1]).parent
+        self.packaged = self.root / "opt/paws-runner/deploy/linux"
+        self.packaged.mkdir(parents=True)
+        (self.packaged / "paws-runner.polkit").write_text("new rule\n")
+        (self.root / "opt/paws-runner/deploy/issue-vm").mkdir()
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm.sysusers"):
+            (self.root / "opt/paws-runner/deploy/issue-vm" / name).write_text(name + "\n")
+        self.role_files = {name: self.root / target.relative_to("/") for name, target in self.installer.ROLE_FILES.items()}
+        self.rule = self.role_files["paws-runner.polkit"]
+        self.vm_files = {name: path for name, path in self.role_files.items() if name != "paws-runner.polkit"}
+        self.systemctl = FakeSystemctl()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def marker(self, name):
+        path = self.root / "etc/paws-runner" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    def directory(self, path, mode=0o755):
+        (path if path.is_relative_to(self.root) else self.root / path.relative_to("/")).mkdir(parents=True, exist_ok=True)
+
+    def write(self, path, content, mode):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def set_up(self):
+        installer = self.installer
+        errors = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for name, value in (("BASE", self.root / "opt/paws-runner"), ("VM_HOST", self.root / "etc/paws-runner/vm-host"), ("ISSUE_VM", self.root / "etc/paws-runner/issue-vm"), ("ROLE_FILES", self.role_files), ("root_directory", self.directory), ("write_atomic", self.write), ("validate_state_directories", lambda runner: self.systemctl(["validate"])), ("runner_account", lambda: None)):
+                stack.enter_context(mock.patch.object(installer, name, value))
+            stack.enter_context(mock.patch.object(installer.release, "command", self.systemctl))
+            stack.enter_context(contextlib.redirect_stderr(errors))
+            installer.set_up_host(installer.machine_role())
+        return [json.loads(line) for line in errors.getvalue().splitlines() if line.startswith('{"event": "runner_role"')]
+
+    def test_only_polkit_rules_and_the_vm_account_belong_to_one_role(self):
+        everything = release.ASSETS | release.VM_HOST_ASSETS
+        vm_only = {"paws-issue-vm.polkit", "paws-issue-vm.sysusers"}
+        self.assertLessEqual(set(release.ASSET_ROLES), everything)
+        self.assertEqual(set(release.ASSET_ROLES), set(self.installer.ROLE_FILES))
+        self.assertEqual(release.role_assets("issue-vm"), everything - vm_only)
+        self.assertEqual(release.role_assets("vm-host"), everything - {"paws-runner.polkit"})
+        self.assertEqual({str(path) for path in self.installer.ROLE_FILES.values()}, {"/etc/polkit-1/rules.d/50-paws-runner.rules", "/etc/polkit-1/rules.d/60-paws-issue-vm.rules", "/etc/sysusers.d/paws-issue-vm.conf"})
+        with self.assertRaisesRegex(ValueError, "Unknown runner role"):
+            release.role_assets("personal")
+
+    def test_the_vm_units_start_only_on_a_vm_host_and_run_the_packaged_scripts(self):
+        folder = self.assets.parent / "issue-vm"
+        units = [name for name in release.VM_HOST_ASSETS if name.endswith(".service")]
+        self.assertEqual(len(units), 1)
+        for name in units:
+            text = (folder / name).read_text()
+            self.assertIn("ConditionPathExists=/etc/paws-runner/vm-host", text.split("[Unit]\n")[1].split("\n[")[0].splitlines(), name)
+            commands = [line.split("=", 1)[1].lstrip("+") for line in text.splitlines() if line.startswith("Exec")]
+            self.assertTrue(commands, name)
+            for command in commands:
+                self.assertRegex(command, r"^/opt/paws-runner/deploy/issue-vm/vm\.sh ", name)
+        self.assertIn("lib=${PAWS_ISSUE_VM_LIB:-/var/lib/paws-issue-vm/host}", (folder / "vm.sh").read_text().splitlines())
+
+    def test_the_agent_units_do_not_start_on_a_vm_host(self):
+        for name in self.AGENT_UNITS:
+            self.assertIn("ConditionPathExists=!/etc/paws-runner/vm-host", (self.assets / name).read_text().split("[Unit]\n")[1].split("\n[")[0].splitlines(), name)
+
+    def test_the_account_and_its_folders_come_from_the_files_in_usr_lib(self):
+        self.set_up()
+        self.assertEqual(self.systemctl.calls[:3], [("/usr/bin/systemd-sysusers", "/usr/lib/sysusers.d/paws-runner.conf"), ("/usr/bin/systemd-tmpfiles", "--create", "/usr/lib/tmpfiles.d/paws-runner.conf"), ("validate",)])
+
+    def test_an_issue_vm_or_a_machine_without_a_marker_gets_the_agent_rule(self):
+        for marker in ("issue-vm", None):
+            with self.subTest(marker=marker):
+                if marker:
+                    self.marker(marker)
+                for path in self.vm_files.values():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("left by an earlier install\n")
+                self.assertEqual(self.set_up(), [{"event": "runner_role", "role": "issue-vm", "files": [str(self.rule)]}])
+                self.assertEqual(self.rule.read_text(), "new rule\n")
+                self.assertEqual([path for path in self.vm_files.values() if path.exists()], [])
+                self.assertNotIn(("/usr/bin/systemd-sysusers", str(self.role_files["paws-issue-vm.sysusers"])), self.systemctl.calls)
+
+    def test_a_vm_host_gets_its_vm_rules_and_account_and_loses_the_agent_rule(self):
+        self.marker("vm-host")
+        self.rule.parent.mkdir(parents=True)
+        self.rule.write_text("old\n")
+        self.assertEqual(self.set_up(), [{"event": "runner_role", "role": "vm-host", "files": sorted(str(path) for path in self.vm_files.values())}])
+        self.assertFalse(self.rule.exists())
+        for name, path in self.vm_files.items():
+            self.assertEqual(path.read_text(), name + "\n")
+        self.assertEqual(self.systemctl.calls[-1], ("/usr/bin/systemd-sysusers", str(self.role_files["paws-issue-vm.sysusers"])))
+        self.set_up()
+        self.assertFalse(self.rule.exists())
+
+    def test_a_machine_with_both_markers_is_refused(self):
+        self.marker("vm-host")
+        self.marker("issue-vm")
+        with self.assertRaisesRegex(ValueError, "Both .*vm-host and .*issue-vm exist"):
+            self.set_up()
+        self.assertEqual((self.rule.exists(), self.systemctl.calls), (False, []))
+
+    def test_removing_the_package_removes_what_any_role_may_have(self):
+        script = load("deb-package").postrm()
+        for target in self.installer.ROLE_FILES.values():
+            self.assertIn(str(target), script)
+
+
+class FakeDownloads:
+    """urlopen for vm-host.py: serves the bytes of each URL and records what was asked for."""
+
+    def __init__(self, files):
+        self.files = files
+        self.urls = []
+
+    def __call__(self, url, timeout):
+        self.urls.append(url)
+        if url not in self.files:
+            raise urllib.error.URLError("no route to " + url)
+        return contextlib.closing(SimpleNamespace(read=lambda limit: self.files[url], close=lambda: None))
+
+
+class VmHostSetup(unittest.TestCase):
+    """vm-host init, update and status against a fake root, with base-disk.sh and the host tools stubbed."""
+
+    HYPERVISOR = b"\x7fELF cloud hypervisor"
+    FIRMWARE = b"firmware"
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="paws-vm-host-")
+        self.root = pathlib.Path(self.temporary.name)
+        self.vm = load("vm-host")
+        self.installer = self.vm.installer
+        self.base = self.root / "opt/paws-runner"
+        self.deploy = self.base / "deploy/issue-vm"
+        self.deploy.mkdir(parents=True)
+        (self.base / "VERSION").write_text("1.2.3\n")
+        (self.base / "deploy/linux").mkdir()
+        (self.base / "deploy/linux/paws-runner.polkit").write_text("agent rule\n")
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm.sysusers"):
+            (self.deploy / name).write_text(name + "\n")
+        self.pin(self.HYPERVISOR, self.FIRMWARE)
+        self.arch = self.vm.architecture()
+        self.log = self.root / "tools.log"
+        self.log.touch()
+        self.overlays = self.root / "var/lib/paws-issue-vm-disks"
+        self.disks = self.root / "var/lib/paws-issue-vm"
+        self.runner = self.vm.read_image_env(REPOSITORY / "deploy/issue-vm/image.env")["PAWS_RUNNER_VERSION"]
+        self.built = self.disks / f"paws-issue-vm-20261017-runner-{self.runner}-{self.arch}.raw"
+        self.script("base-disk.sh", f'mkdir -p "$3" && : > "$3/{self.built.name}"')
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for tool in ("mkfs.vfat", "mcopy", "qemu-img"):
+            (self.bin / tool).write_text("#!/bin/sh\nexit 0\n")
+            (self.bin / tool).chmod(0o755)
+        self.linger = self.root / "var/lib/systemd/linger/paws-runner"
+        self.linger.parent.mkdir(parents=True)
+        self.linger.touch()
+        self.role_files = {name: self.root / target.relative_to("/") for name, target in self.installer.ROLE_FILES.items()}
+        self.rule = self.role_files["paws-runner.polkit"]
+        self.rule.parent.mkdir(parents=True)
+        self.rule.write_text("agent rule\n")
+        self.marker = self.root / "etc/paws-runner/vm-host"
+        self.image = self.root / "images/paws-issue-vm-20261017-runner-1.2.3-amd64.raw"
+        self.image.parent.mkdir()
+        self.image.write_bytes(b"base disk")
+        self.systemctl = FakeSystemctl()
+        self.downloads = FakeDownloads(self.urls(self.HYPERVISOR, self.FIRMWARE))
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def pin(self, hypervisor, firmware):
+        env = (REPOSITORY / "deploy/issue-vm/image.env").read_text()
+        for key, content in (("CLOUD_HYPERVISOR_SHA256", hypervisor), ("CLOUDHV_FIRMWARE_SHA256", firmware)):
+            env = re.sub(rf"^{key}_(amd64|arm64)=.*$", lambda match: f"{key}_{match.group(1)}={hashlib.sha256(content).hexdigest()}", env, flags=re.MULTILINE)
+        (self.deploy / "image.env").write_text(env)
+
+    def urls(self, hypervisor, firmware):
+        pins = self.vm.hypervisor_pins(self.vm.read_image_env(REPOSITORY / "deploy/issue-vm/image.env"), self.vm.architecture())
+        return {pins["cloud-hypervisor"][0]: hypervisor, pins["firmware.fd"][0]: firmware}
+
+    def script(self, name, body):
+        (self.deploy / name).write_text(f'#!/bin/sh\nprintf "%s %s\\n" {name} "$*" >> {shlex.quote(str(self.log))}\n{body}\n')
+        (self.deploy / name).chmod(0o755)
+
+    def directory(self, path, mode=0o755):
+        path.mkdir(parents=True, exist_ok=True)
+        path.chmod(mode)
+
+    def write(self, path, content, mode, owner=None):
+        self.systemctl.calls.append(("write", str(path.relative_to(self.root))))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        path.chmod(mode)
+
+    def run_vm_host(self, step, *arguments, **options):
+        vm, installer = self.vm, self.installer
+        errors = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            for target, name, value in (
+                (installer, "BASE", self.base), (installer, "VM_HOST", self.marker), (installer, "ISSUE_VM", self.root / "etc/paws-runner/issue-vm"),
+                (installer, "ROLE_FILES", self.role_files),
+                (installer, "root_directory", self.directory), (installer, "write_atomic", self.write), (installer.release, "command", self.systemctl),
+                (vm, "HOST_FILES", self.disks / "host"), (vm, "BASE_RECORD", self.disks / "host/base.json"), (vm, "BASE_DISKS", self.disks),
+                (vm, "VM_STATE", self.root / "var/lib/paws-issue-vm-state"), (vm, "DISKS", self.overlays), (vm, "KVM", pathlib.Path("/dev/null")),
+                (vm, "LINGER", self.linger), (vm, "TOOL_PATH", f"{self.bin}:/usr/bin:/bin"), (vm, "runner_ids", lambda: (os.getuid(), os.getgid())),
+            ):
+                stack.enter_context(mock.patch.object(target, name, value))
+            stack.enter_context(mock.patch.dict(os.environ, {"PAWS_IMAGE_FILES": ""}))
+            stack.enter_context(contextlib.redirect_stderr(errors))
+            result = getattr(vm, step)(*arguments, **options)
+        self.errors = errors.getvalue()
+        return result
+
+    def init(self, **options):
+        return self.run_vm_host("init", opener=self.downloads, **options)
+
+    def tools(self):
+        lines = self.log.read_text().splitlines()
+        self.log.write_text("")
+        return lines
+
+    def overlay(self, name, backing):
+        """A qcow2 header that names its backing file, as qemu-img create writes it."""
+        self.overlays.mkdir(parents=True, exist_ok=True)
+        path = os.fsencode(str(backing))
+        (self.overlays / name).write_bytes(b"QFI\xfb" + (3).to_bytes(4, "big") + (104).to_bytes(8, "big") + len(path).to_bytes(4, "big") + bytes(84) + path)
+
+    def test_init_makes_a_vm_host_from_a_built_base_disk(self):
+        report = self.init(image=str(self.image))
+        self.assertEqual(report["baseDisk"], {"status": "created", "image": self.image.name, "runner": "1.2.3"})
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], report["hypervisor"]["firmware.fd"], report["restarted"], report["removedBaseDisks"]), ("installed", "installed", True, []))
+        self.assertEqual(self.tools(), [])
+        base = self.disks / self.image.name
+        self.assertEqual((base.read_bytes(), stat.S_IMODE(base.stat().st_mode)), (b"base disk", 0o444))
+        self.assertEqual(stat.S_IMODE(self.overlays.stat().st_mode), 0o711)
+        host = self.disks / "host"
+        self.assertEqual(((host / "cloud-hypervisor").read_bytes(), stat.S_IMODE((host / "cloud-hypervisor").stat().st_mode)), (self.HYPERVISOR, 0o755))
+        self.assertEqual(((host / "firmware.fd").read_bytes(), stat.S_IMODE((host / "firmware.fd").stat().st_mode)), (self.FIRMWARE, 0o644))
+        self.assertEqual(json.loads((host / "base.json").read_text()), {"image": self.image.name, "runner": "1.2.3", "retired": []})
+        self.assertEqual(stat.S_IMODE((self.root / "var/lib/paws-issue-vm-state").stat().st_mode), 0o711)
+        self.assertFalse(self.rule.exists())
+        for name in ("paws-issue-vm.polkit", "paws-issue-vm.sysusers"):
+            self.assertEqual(self.role_files[name].read_text(), name + "\n")
+        self.assertTrue(self.marker.is_file())
+        calls = [call for call in self.systemctl.calls if call[0] != "write" or call[1] == "etc/paws-runner/vm-host"]
+        self.assertEqual(calls, [
+            ("/usr/bin/systemd-sysusers", str(self.role_files["paws-issue-vm.sysusers"])),
+            ("disable", "--now", "--", "paws-runner-agents.path", "paws-runner-packages.path"),
+            ("/usr/bin/loginctl", "disable-linger", "paws-runner"),
+            ("write", "etc/paws-runner/vm-host"),
+            ("daemon-reload",),
+            ("try-restart", "--", "paws-runner.service"),
+        ])
+        self.assertIn('"Network for microVMs"', self.errors)
+
+    def test_a_second_init_changes_nothing_that_is_in_place(self):
+        self.init(image=str(self.image))
+        self.tools()
+        self.linger.unlink()
+        downloads, self.systemctl.calls = len(self.downloads.urls), []
+        report = self.init()
+        self.assertEqual(report["baseDisk"], {"status": "kept", "image": self.image.name, "runner": "1.2.3"})
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], report["hypervisor"]["firmware.fd"], report["restarted"]), ("kept", "kept", False))
+        self.assertEqual((self.tools(), len(self.downloads.urls)), ([], downloads))
+        self.assertNotIn(("try-restart", "--", "paws-runner.service"), self.systemctl.calls)
+        self.assertNotIn("/usr/bin/loginctl", [call[0] for call in self.systemctl.calls])
+
+    def test_build_makes_the_base_disk_once_for_its_pins(self):
+        report = self.init(build=True)
+        self.assertEqual(self.tools(), [f"base-disk.sh build --out {self.disks}"])
+        self.assertEqual(report["baseDisk"], {"status": "created", "image": self.built.name, "runner": self.runner})
+        self.assertEqual(stat.S_IMODE(self.built.stat().st_mode), 0o444)
+        self.assertEqual(self.init(build=True)["baseDisk"]["status"], "kept")
+        self.assertEqual(self.tools(), [])
+
+    def test_a_new_base_disk_leaves_the_old_one_until_no_overlay_names_it(self):
+        self.init(image=str(self.image))
+        old = self.disks / self.image.name
+        unused = self.disks / "paws-issue-vm-20261017-runner-1.2.4-amd64.raw"
+        unused.write_bytes(b"built, not used yet")
+        self.overlay("01JVM00000000000000000000A-30-4.qcow2", old)
+        report = self.init(build=True)
+        self.assertEqual((report["baseDisk"]["status"], report["removedBaseDisks"]), ("replaced", []))
+        self.assertTrue(old.exists())
+        (self.overlays / "01JVM00000000000000000000A-30-4.qcow2").unlink()
+        (self.overlays / ".01JVM00000000000000000000B-30-4.qcow2.part").write_bytes(b"QFI")
+        self.assertEqual(self.run_vm_host("update", self.downloads)["removedBaseDisks"], [])
+        (self.overlays / ".01JVM00000000000000000000B-30-4.qcow2.part").unlink()
+        self.overlay("01JVM00000000000000000000C-30-4.qcow2", self.built)
+        self.assertEqual(self.run_vm_host("update", self.downloads)["removedBaseDisks"], [self.image.name])
+        self.assertEqual((old.exists(), self.built.exists(), unused.exists()), (False, True, True))
+        self.assertEqual(json.loads((self.disks / "host/base.json").read_text())["retired"], [])
+        self.assertEqual(self.run_vm_host("update", self.downloads)["removedBaseDisks"], [])
+
+    def test_a_base_disk_never_takes_the_place_of_another_file_of_its_name(self):
+        self.init(image=str(self.image))
+        other = self.root / "elsewhere" / self.image.name
+        other.parent.mkdir()
+        other.write_bytes(b"another base disk")
+        with self.assertRaisesRegex(ValueError, "exists and is another file"):
+            self.init(image=str(other))
+        self.assertEqual((self.disks / self.image.name).read_bytes(), b"base disk")
+        odd = self.root / "elsewhere/base disk.raw"
+        odd.write_bytes(b"x")
+        with self.assertRaisesRegex(ValueError, "A base disk's name"):
+            self.init(image=str(odd))
+
+    def test_a_host_without_a_base_disk_needs_one(self):
+        with self.assertRaisesRegex(ValueError, "Give --image or --build"):
+            self.init()
+        with self.assertRaisesRegex(ValueError, "No base disk at"):
+            self.init(image=str(self.root / "missing.raw"))
+        self.assertFalse(self.marker.exists())
+        self.assertNotIn(("try-restart", "--", "paws-runner.service"), self.systemctl.calls)
+
+    def test_a_missing_tool_or_an_issue_vm_is_refused_before_anything_changes(self):
+        (self.bin / "qemu-img").unlink()
+        with self.assertRaisesRegex(ValueError, r"A VM host needs qemu-img \(qemu-utils\)"):
+            self.init(image=str(self.image))
+        (self.bin / "qemu-img").write_text("#!/bin/sh\n")
+        (self.bin / "qemu-img").chmod(0o755)
+        (self.root / "etc/paws-runner").mkdir(parents=True)
+        (self.root / "etc/paws-runner/issue-vm").touch()
+        with self.assertRaisesRegex(ValueError, "this machine is an issue VM"):
+            self.init(image=str(self.image))
+        self.assertEqual((self.systemctl.calls, self.downloads.urls, self.tools()), ([], [], []))
+        self.assertTrue(self.rule.exists())
+        self.assertFalse(self.marker.exists())
+
+    def test_a_download_with_another_checksum_is_not_installed(self):
+        self.downloads = FakeDownloads(self.urls(b"something else", self.FIRMWARE))
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch for https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/"):
+            self.init(image=str(self.image))
+        self.assertFalse((self.disks / "host/cloud-hypervisor").exists())
+        self.assertEqual((self.marker.exists(), self.tools()), (False, []))
+
+    def test_the_hypervisor_and_firmware_can_come_from_a_folder(self):
+        files = self.root / "files"
+        files.mkdir()
+        for url, content in self.urls(self.HYPERVISOR, self.FIRMWARE).items():
+            (files / url.rpartition("/")[2]).write_bytes(content)
+        result = self.run_vm_host("fetch_hypervisor", self.downloads, str(files))
+        self.assertEqual((result["cloud-hypervisor"], result["firmware.fd"], self.downloads.urls), ("installed", "installed", []))
+
+    def test_update_puts_newly_pinned_files_in_place_and_keeps_the_rest(self):
+        self.init(image=str(self.image))
+        self.pin(b"\x7fELF newer hypervisor", self.FIRMWARE)
+        self.downloads = FakeDownloads(self.urls(b"\x7fELF newer hypervisor", self.FIRMWARE))
+        report = self.run_vm_host("update", self.downloads)
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], report["hypervisor"]["firmware.fd"]), ("installed", "kept"))
+        self.assertEqual((self.disks / "host/cloud-hypervisor").read_bytes(), b"\x7fELF newer hypervisor")
+        self.assertEqual(len(self.downloads.urls), 1)
+        self.assertEqual(report["baseDisk"], {"image": self.image.name, "runner": "1.2.3", "package": "1.2.3"})
+        self.assertNotIn("Warning", self.errors)
+        report = self.run_vm_host("update", self.downloads)
+        self.assertEqual((report["hypervisor"]["cloud-hypervisor"], len(self.downloads.urls)), ("kept", 1))
+
+    def test_update_warns_when_the_base_disk_carries_another_runner(self):
+        self.init(image=str(self.image))
+        (self.base / "VERSION").write_text("1.2.4\n")
+        self.assertEqual(self.run_vm_host("update", self.downloads)["baseDisk"]["package"], "1.2.4")
+        self.assertIn(f"The base disk {self.image.name} has runner 1.2.3, and this host runs 1.2.4", self.errors)
+
+    def test_package_configuration_reports_a_failed_update_and_goes_on(self):
+        self.downloads = FakeDownloads({})
+        report = self.run_vm_host("update_reported", self.downloads)
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("no route to", report["message"])
+        self.assertIn("runner vm-host update to try again", self.errors)
+
+    def test_status_reports_what_the_host_has(self):
+        before = self.run_vm_host("status")
+        self.init(image=str(self.image))
+        self.overlay("01JVM00000000000000000000A-30-4.qcow2", self.disks / self.image.name)
+        after = self.run_vm_host("status")
+        self.assertEqual((before["vmHost"], before["hypervisor"]["cloud-hypervisor"], before["disks"]["exists"], before["baseDisk"]), (False, False, False, {"image": None, "runner": None}))
+        self.assertEqual(after, {
+            "vmHost": True,
+            "kvm": True,
+            "missingTools": [],
+            "hypervisor": {"version": "v54.1", "cloud-hypervisor": True, "firmware.fd": True},
+            "disks": {"exists": True, "overlays": 1},
+            "baseDisk": {"image": self.image.name, "runner": "1.2.3"},
+            "runner": "1.2.3",
+        })
 
 
 APT_SOURCE = "Types: deb\nURIs: https://get.paws.boo/apt\nSuites: stable\nComponents: main\nSigned-By: /usr/share/keyrings/paws-archive-keyring.gpg\n"
@@ -3116,7 +2469,6 @@ class ControlPlaneDebTests(unittest.TestCase):
             subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
 
 
-
 class ControlPlaneRpmTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("rpmbuild"), "rpmbuild is required to build the RPM")
     def test_packages_match_the_deb_layout(self):
@@ -3306,73 +2658,6 @@ class RuntimeProfile(unittest.TestCase):
         with mock.patch.object(deb.installer, "write_atomic", mock.Mock(side_effect=ValueError("not root"))), contextlib.redirect_stderr(io.StringIO()) as output:
             deb.configure_runtime_path(pathlib.Path("/nonexistent"))
         self.assertIn("Warning: Could not write /nonexistent/etc/profile.d/paws-runtime.sh: not root", output.getvalue())
-
-
-class NodeExporter(unittest.TestCase):
-    DEFAULT = b'# Set the command-line arguments to pass to the server.\n# Due to shell escaping, to pass backslashes for regexes, you need to double\n# them (\\\\d for \\d).\nARGS=""\n'
-
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="paws-node-exporter-")
-        self.root = pathlib.Path(self.temporary.name)
-        self.defaults = self.root / "etc/default/prometheus-node-exporter"
-        self.defaults.parent.mkdir(parents=True)
-        unit = self.root / "lib/systemd/system/prometheus-node-exporter.service"
-        unit.parent.mkdir(parents=True)
-        unit.write_text("[Service]\n")
-        self.calls = []
-
-    def tearDown(self):
-        self.temporary.cleanup()
-
-    def bind(self):
-        with contextlib.redirect_stderr(io.StringIO()) as journal:
-            event = load("deb-control").bind_node_exporter(self.root, lambda arguments: self.calls.append(arguments), lambda: {"100.101.102.103"})
-        return event, journal.getvalue()
-
-    def assertBound(self, expected, previous):
-        event, journal = self.bind()
-        self.assertEqual(self.defaults.read_bytes(), expected)
-        self.assertEqual(self.calls, [["/usr/bin/systemctl", "restart", "--", "prometheus-node-exporter.service"]])
-        self.assertEqual(event, {"event": "node_exporter_bound", "address": "127.0.0.1:9100", "previous": previous})
-        self.assertEqual(json.loads(journal), event)
-
-    def test_a_missing_file_gets_the_loopback_address(self):
-        self.assertBound(b'ARGS="--web.listen-address=127.0.0.1:9100"\n', "missing")
-
-    def test_a_file_without_args_keeps_its_lines_and_gets_the_loopback_address(self):
-        self.defaults.write_bytes(b"# comment\nOTHER=1")
-        self.assertBound(b'# comment\nOTHER=1\nARGS="--web.listen-address=127.0.0.1:9100"\n', "missing")
-
-    def test_the_distro_default_args_are_rewritten_in_place(self):
-        self.defaults.write_bytes(self.DEFAULT)
-        self.defaults.chmod(0o640)
-        self.assertBound(self.DEFAULT.replace(b'ARGS=""', b'ARGS="--web.listen-address=127.0.0.1:9100"'), "default")
-        self.assertEqual(stat.S_IMODE(self.defaults.stat().st_mode), 0o640)
-
-    def test_the_hand_installed_tailscale_address_is_rewritten(self):
-        for line in (b'ARGS="--web.listen-address=100.101.102.103:9100"\n', b"  ARGS = '--web.listen-address=100.101.102.103:9100'\n"):
-            self.calls.clear()
-            self.defaults.write_bytes(b"# hand install\n" + line)
-            self.assertBound(b'# hand install\nARGS="--web.listen-address=127.0.0.1:9100"\n', "tailscale")
-
-    def test_custom_args_are_left_byte_for_byte(self):
-        for content in (
-            b'ARGS="--web.listen-address=100.64.0.9:9100"\n',
-            b'ARGS="--web.listen-address=100.101.102.103:9200"\n',
-            b'ARGS="--web.listen-address=127.0.0.1:9100"\n',
-            b'ARGS="--collector.systemd"\r\n# trailing',
-            b'ARGS=""\nARGS="--collector.systemd"\n',
-        ):
-            self.defaults.write_bytes(content)
-            self.assertEqual(self.bind(), (None, ""))
-            self.assertEqual(self.defaults.read_bytes(), content)
-        self.assertEqual(self.calls, [])
-
-    def test_nothing_changes_when_the_exporter_is_not_installed(self):
-        (self.root / "lib/systemd/system/prometheus-node-exporter.service").unlink()
-        self.assertEqual(self.bind(), (None, ""))
-        self.assertFalse(self.defaults.exists())
-        self.assertEqual(self.calls, [])
 
 
 if __name__ == "__main__":

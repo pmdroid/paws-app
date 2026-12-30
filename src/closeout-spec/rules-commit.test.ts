@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import {
   approvalRules,
   candidatePolicyDigests,
+  checksForChange,
   decision,
   mainFixBudget,
   mainNarrowAfterLines,
@@ -15,7 +16,6 @@ import {
   run,
   trustedMainFile,
   trustedPolicyFiles,
-  visualReviewRequirements,
 } from "./index";
 
 const roots: string[] = [];
@@ -76,8 +76,10 @@ test("every rule of the final checks comes from the base commit, and none from t
   expect(file.ok && new TextDecoder().decode(file.bytes!)).toContain("fix_rounds_per_item: 1");
   expect(await trustedPolicyFiles(repo, base)).toMatchObject({ ok: true, absent: false });
   expect(await reviewRequirements(repo, undefined, base)).toMatchObject({ ok: true });
-  const shots = await visualReviewRequirements(repo, base);
-  expect(shots.ok && shots.items.map((item) => item.id)).toEqual(["shot-owners"]);
+  const checks = await checksForChange({ repo, base, head, policyCommit: base });
+  expect(checks?.flatMap((item) => (item.kind === "evidence" ? [item.id] : []))).toEqual([
+    "shot-owners",
+  ]);
 
   const at = { repo, base, head, gate: "beforePR" as const, task: "item", policyCommit: base };
   const judged = await decision(at);

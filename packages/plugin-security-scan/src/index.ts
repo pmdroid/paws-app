@@ -1,5 +1,7 @@
+import { z } from "zod";
 import {
   definePlugin,
+  optionsSchema,
   PLUGIN_API_VERSION,
   type StagePlugin,
   type VerifyContext,
@@ -9,6 +11,18 @@ import {
 import { newFindings, packageFindings, secretFindings, type SecurityFinding } from "./reports";
 import { tools } from "./tools";
 
+const levels = ["critical", "high", "medium", "low"] as const;
+const options = z.strictObject({
+  osv: z.boolean().default(false).meta({
+    title: "OSV",
+    description: "Send dependency names and versions to osv.dev for vulnerability scanning.",
+  }),
+  minimumSeverity: z.enum(levels).default("high").meta({ title: "Minimum severity" }),
+  acceptedFindings: z
+    .array(z.string().regex(/^[a-f0-9]{64}$/))
+    .default([])
+    .meta({ title: "Accepted findings" }),
+});
 const definition = definePlugin({
   name: "security-scan",
   kind: "stage",
@@ -16,30 +30,9 @@ const definition = definePlugin({
   implementationVersion: "0.1.0",
   needs: ["runTool", "storeEvidence", "reportProgress"],
   tools,
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      osv: {
-        type: "boolean",
-        default: false,
-        description: "Send dependency names and versions to osv.dev for vulnerability scanning.",
-      },
-      minimumSeverity: {
-        type: "string",
-        enum: ["critical", "high", "medium", "low"],
-        default: "high",
-      },
-      acceptedFindings: {
-        type: "array",
-        items: { type: "string", pattern: "^[a-f0-9]{64}$" },
-        default: [],
-      },
-    },
-  },
+  configSchema: optionsSchema(options),
 });
 type Need = (typeof definition.needs)[number];
-const levels = ["critical", "high", "medium", "low"] as const;
 const sha = /^[a-f0-9]{40}$/;
 const toolDir = "${toolDir}";
 const secretArgs = (range?: string) => [

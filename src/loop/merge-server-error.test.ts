@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../../test/fixture-agents";
 import { type GitHubClient } from "../../test/github-fixture";
 import { CodeHostError } from "../plugins";
 import { expect, test } from "bun:test";
@@ -38,6 +39,7 @@ async function fixture(mergeable: boolean | null) {
   const lines: string[] = [];
   const jobs = new JobLoop(db, clock);
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     clock,
     jobs,

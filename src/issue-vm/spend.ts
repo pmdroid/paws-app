@@ -15,17 +15,12 @@ const MICRO = 1_000_000;
 
 export type IssueVmSpendLimit = {
   monthlyLimitUsd: number;
+  memberMonthlyLimitUsd: number;
 };
 
 export type IssueVmSpendCheck =
   | { ok: true }
-  | {
-      ok: false;
-      reason: "spend_limit";
-      spentUsd: number | null;
-      limitUsd: number;
-      message: string;
-    };
+  | { ok: false; reason: "spend_limit"; message: string };
 
 function monthBounds(at: number) {
   const date = new Date(at);
@@ -38,14 +33,17 @@ export function* issueVmSpendLimitSteps(q: Q, workspaceId: string) {
   const row = yield* issueVmSpendSettingsSteps(q, workspaceId);
   return {
     monthlyLimitUsd: row?.monthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
+    memberMonthlyLimitUsd: row?.memberMonthlyLimitUsd ?? DEFAULT_MONTHLY_LIMIT_USD,
   } satisfies IssueVmSpendLimit;
 }
 
-export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: string; at: number }) {
-  const limit = yield* issueVmSpendLimitSteps(q, workspaceId);
+function* spentSteps(
+  q: Q,
+  { at, ...scope }: { workspaceId: string; memberUserId?: string; at: number },
+) {
   const { month, from, to } = monthBounds(at);
   const until = Math.min(to, at);
-  const intervals = yield* issueVmAwakeIntervalsSteps(q, { workspaceId, from, to: until });
+  const intervals = yield* issueVmAwakeIntervalsSteps(q, { ...scope, from, to: until });
   let spentUsd = 0;
   let incomplete = false;
   for (const interval of intervals) {
@@ -58,7 +56,7 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
     if (price === null || price === "allocation") incomplete = true;
     else spentUsd += ((end - start) / HOUR) * price;
   }
-  const allocations = yield* vmAllocationIntervalsSteps(q, { workspaceId, from, to: until });
+  const allocations = yield* vmAllocationIntervalsSteps(q, { ...scope, from, to: until });
   for (const allocation of allocations) {
     if (allocation.cleanup === "not_allocated") continue;
     const start = Math.max(allocation.startedAt, from);
@@ -73,10 +71,13 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
         (Math.max(1, Math.ceil((end - start) / HOUR)) * allocation.hourlyUsdMicros) / MICRO;
     }
   }
+  return { month, spentUsd: incomplete ? null : Math.round(spentUsd * MICRO) / MICRO };
+}
+
+export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: string; at: number }) {
   return {
-    ...limit,
-    month,
-    spentUsd: incomplete ? null : Math.round(spentUsd * MICRO) / MICRO,
+    ...(yield* issueVmSpendLimitSteps(q, workspaceId)),
+    ...(yield* spentSteps(q, { workspaceId, at })),
     prices: Object.fromEntries(
       (q.vmProviders ?? [])
         .filter((p) => p.catalogue.billedWhile === "awake")
@@ -85,41 +86,44 @@ export function* issueVmSpendSteps(q: Q, { workspaceId, at }: { workspaceId: str
   };
 }
 
-const dollars = (value: number) => `$${value.toFixed(2)}`;
+export function* issueVmMemberSpendSteps(
+  q: Q,
+  { workspaceId, memberUserId, at }: { workspaceId: string; memberUserId: string; at: number },
+) {
+  return {
+    monthlyLimitUsd: (yield* issueVmSpendLimitSteps(q, workspaceId)).memberMonthlyLimitUsd,
+    ...(yield* spentSteps(q, { workspaceId, memberUserId, at })),
+  };
+}
 
 export type IssueVmSpendRequest = Pick<
   IssueVm,
-  "workspaceId" | "provider" | "spec" | "provisionedSize"
+  "workspaceId" | "memberUserId" | "provider" | "spec" | "provisionedSize"
 > & { at: number };
 
+const refused = (message: string) =>
+  ({ ok: false, reason: "spend_limit", message }) satisfies IssueVmSpendCheck;
+
+// Security: Everyone who can see the work reads these messages, so they name no amounts.
 export function* issueVmSpendCheckSteps(q: Q, input: IssueVmSpendRequest) {
   if (input.provider === "host") return { ok: true } satisfies IssueVmSpendCheck;
-  const spend = yield* issueVmSpendSteps(q, input);
-  if (spend.spentUsd === null)
-    return {
-      ok: false,
-      reason: "spend_limit",
-      spentUsd: null,
-      limitUsd: spend.monthlyLimitUsd,
-      message:
-        "Monthly issue VM spend is unknown. Use a VM host or ask the Paws operator to restore the missing provider price.",
-    } satisfies IssueVmSpendCheck;
+  const total = yield* issueVmSpendSteps(q, input);
+  if (total.spentUsd === null)
+    return refused(
+      "Monthly issue VM spend is unknown. Use a VM host or ask the Paws operator to restore the missing provider price.",
+    );
   if (issueVmAwakeRate({ ...input, hourlyUsd: null }, q.vmProviders) === null)
-    return {
-      ok: false,
-      reason: "spend_limit",
-      spentUsd: spend.spentUsd,
-      limitUsd: spend.monthlyLimitUsd,
-      message:
-        "The issue VM provider’s price is unknown. Check the provider before starting or waking a VM.",
-    } satisfies IssueVmSpendCheck;
-  if (spend.spentUsd >= spend.monthlyLimitUsd)
-    return {
-      ok: false,
-      reason: "spend_limit",
-      spentUsd: spend.spentUsd,
-      limitUsd: spend.monthlyLimitUsd,
-      message: `Monthly issue VM spend limit reached (${dollars(spend.spentUsd)} of ${dollars(spend.monthlyLimitUsd)})`,
-    } satisfies IssueVmSpendCheck;
+    return refused(
+      "The issue VM provider’s price is unknown. Check the provider before starting or waking a VM.",
+    );
+  const own = yield* issueVmMemberSpendSteps(q, input);
+  if (own.spentUsd === null || own.spentUsd >= own.monthlyLimitUsd)
+    return refused(
+      "The member this work runs for has reached their monthly cloud VM limit. An admin can change it in Workspace › Virtual machines.",
+    );
+  if (total.spentUsd >= total.monthlyLimitUsd)
+    return refused(
+      "The workspace has reached its monthly cloud VM limit. An admin can change it in Workspace › Virtual machines.",
+    );
   return { ok: true } satisfies IssueVmSpendCheck;
 }

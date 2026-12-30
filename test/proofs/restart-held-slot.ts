@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import { getWorkItem, insertRun, schedulerRunnerSlots } from "../../src/db";
 import { createRunnerPlacement } from "../../src/runner-placement";
-import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 
 export default {
@@ -12,7 +12,7 @@ export default {
   async run(proof) {
     const db = proof.store;
     const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-    const pinned = await pair("pinned", 1, [REPOSITORY]);
+    const pinned = await pair("pinned");
     await queue("a-unrelated");
     await queue("b-resume");
     const run = await insertRun(db, { itemId: "b-resume", now: NOW, status: "active" });

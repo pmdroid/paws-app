@@ -3,18 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ne } from "drizzle-orm";
-import {
-  migrateAgentCredentials,
-  readAgentCredentialSteps,
-  writeAgentCredentialSteps,
-} from "../src/credentials";
-import { sealSecret } from "../src/credentials/files";
+import { readAgentCredentialSteps, writeAgentCredentialSteps } from "../src/credentials";
 import {
   agentAccountRouteSteps,
   agentCredentialCiphertextSteps,
   centralAgentAccountsSteps,
   createAgentAccountSteps,
-  setAgentAccountModelSteps,
   signOutAgentAccountSteps,
   type Db,
 } from "../src/db";
@@ -48,19 +42,18 @@ async function setup(connect: () => Promise<PgliteTestDb>) {
   );
   await seedRunner(db, "R1");
   await seedRunner(db, "R2");
-  const account = (label: string) =>
+  const account = () =>
     db.transaction((q) =>
       createAgentAccountSteps(q, {
         ownerUserId: "owner",
         workspaceId: "acme",
         agent: "claude",
-        label,
         now: NOW,
       }),
     );
   const secrets = mkdtempSync(join(tmpdir(), "paws-agent-credential-"));
   dirs.push(secrets);
-  return { db, secrets, first: (await account("First")).id, second: (await account("Second")).id };
+  return { db, secrets, first: (await account()).id, second: (await account()).id };
 }
 
 const signIn = (db: Db, accountId: string, ciphertext = "sealed") =>
@@ -73,7 +66,7 @@ const signIn = (db: Db, accountId: string, ciphertext = "sealed") =>
     sealedCredentialSecret(accountId, NOW, ciphertext),
   );
 
-const legacy = (db: Db) =>
+const inAccountRows = (db: Db) =>
   db.run((q) =>
     q.all(
       q.orm
@@ -89,15 +82,10 @@ const candidates = (db: Db) =>
     .then((rows) => rows.map((row) => row.id));
 
 describePglite((connect) => {
-  test("two pins stay independent and only one edit can use each account revision", async () => {
+  test("each saved key gives its account a new revision, and a sign-out does too", async () => {
     const { db, secrets, first, second } = await setup(connect);
     const route = (id: string) => db.run((q) => agentAccountRouteSteps(q, id));
-    const save = (
-      accountId: string,
-      version: number,
-      modelPin?: string,
-      signInMethod = "openrouter",
-    ) =>
+    const save = (accountId: string, version: number, signInMethod: string) =>
       db.transaction((q) =>
         writeAgentCredentialSteps(q, secrets, {
           accountId,
@@ -107,39 +95,21 @@ describePglite((connect) => {
           now: NOW,
           auth: "api_key",
           signInMethod,
-          modelPin,
         }),
       );
-    const edit = (model: string, revision: number) =>
-      db.transaction((q) =>
-        setAgentAccountModelSteps(q, { accountId: first, model, revision, now: NOW + 1 }),
-      );
-    expect(await route(first)).toMatchObject({ model: null, revision: 0 });
-    await expect(save(first, 1)).rejects.toThrow("Invalid agent account route");
-    expect(await save(first, 1, "vendor/x:free")).toBe("written");
-    expect(await save(second, 1, "vendor/y:free")).toBe("written");
-    const before = await db.run((q) => agentCredentialCiphertextSteps(q, first));
-    const pins = ["vendor/a:free", "vendor/b:free"];
-    const results = await Promise.all(pins.map((model) => edit(model, 1)));
-    expect(results.filter(Boolean)).toHaveLength(1);
-    const model = pins[results.indexOf(true)];
-    expect(await route(first)).toMatchObject({ model, revision: 2 });
-    expect(await db.run((q) => agentCredentialCiphertextSteps(q, first))).toEqual(before);
-    expect(await save(first, 1, "vendor/z:free")).toBe("stale_version");
-    await expect(save(first, 2, "invalid pin")).rejects.toThrow();
-    expect(await db.run((q) => agentCredentialCiphertextSteps(q, first))).toEqual(before);
-    expect(await route(first)).toMatchObject({ model, revision: 2 });
-    expect(await save(first, 2)).toBe("written");
-    expect(await route(first)).toMatchObject({ model, method: "openrouter", revision: 3 });
-    expect(await edit("vendor/z:free", 2)).toBe(false);
-    expect(await save(first, 3, undefined, "api-key")).toBe("written");
-    expect(await route(first)).toMatchObject({ model: null, method: "api-key", revision: 4 });
-    expect(await edit("vendor/z:free", 4)).toBe(false);
-    expect(await route(second)).toMatchObject({ model: "vendor/y:free", revision: 1 });
+    expect(await route(first)).toMatchObject({ revision: 0 });
+    expect(await save(first, 1, "north")).toBe("written");
+    expect(await save(second, 1, "south")).toBe("written");
+    expect(await route(first)).toMatchObject({ method: "north", revision: 1 });
+    expect(await save(first, 1, "south")).toBe("stale_version");
+    expect(await route(first)).toMatchObject({ method: "north", revision: 1 });
+    expect(await save(first, 2, "north")).toBe("written");
+    expect(await route(first)).toMatchObject({ method: "north", revision: 2 });
+    expect(await route(second)).toMatchObject({ method: "south", revision: 1 });
     await db.transaction((q) =>
       signOutAgentAccountSteps(q, { workspaceId: "acme", accountId: second, now: NOW + 2 }),
     );
-    expect(await route(second)).toMatchObject({ model: null, method: null, revision: 2 });
+    expect(await route(second)).toMatchObject({ method: null, revision: 2 });
   });
 
   test("a sign-in round-trips encrypted and only the next version is written", async () => {
@@ -171,37 +141,7 @@ describePglite((connect) => {
       version: 3,
       runnerId: "R2",
     });
-    expect(await legacy(db)).toEqual([]);
-  });
-
-  test("a stored sign-in moves into the secret table and signs out there", async () => {
-    const { db, secrets, first, second } = await setup(connect);
-    const sealed = (accountId: string, blob: string) =>
-      sealSecret(secrets, `agent-account-credential:${accountId}`, blob);
-    const old = (accountId: string, ciphertext: string) =>
-      seed(db, (q) =>
-        q.orm
-          .insert(q.t.agentAccountCredential)
-          .values({ accountId, agent: "claude", ciphertext, version: 4, updatedAt: NOW }),
-      );
-    await old(first, sealed(first, "marker-moved"));
-    await old(second, "paws-envelope-v1\n{}");
-    expect(await migrateAgentCredentials(db, secrets)).toBe(1);
-    expect(await legacy(db)).toEqual([{ accountId: second }]);
-    expect(await db.run((q) => readAgentCredentialSteps(q, secrets, first))).toMatchObject({
-      blob: "marker-moved",
-      version: 4,
-    });
-    expect(await candidates(db)).toEqual([first]);
-    expect(await migrateAgentCredentials(db, secrets)).toBe(0);
-    await db.transaction((q) =>
-      signOutAgentAccountSteps(q, { workspaceId: "acme", accountId: first, now: NOW }),
-    );
-    expect(await db.run((q) => readAgentCredentialSteps(q, secrets, first))).toMatchObject({
-      blob: null,
-      version: 5,
-    });
-    expect(await candidates(db)).toEqual([]);
+    expect(await inAccountRows(db)).toEqual([]);
   });
 
   test("placement skips a Claude account with no stored credential or an empty one", async () => {
@@ -238,8 +178,7 @@ test("the account route and matching credential survive reopening the store", as
         blob: "fixture",
         now: NOW,
         auth: "api_key",
-        signInMethod: "openrouter",
-        modelPin: "vendor/x:free",
+        signInMethod: "north",
       }),
     );
   });
@@ -247,8 +186,7 @@ test("the account route and matching credential survive reopening the store", as
     expect(await db.run((q) => agentAccountRouteSteps(q, id))).toEqual({
       agent: "codex",
       auth: "api_key",
-      method: "openrouter",
-      model: "vendor/x:free",
+      method: "north",
       revision: 1,
     });
     expect(await db.run((q) => readAgentCredentialSteps(q, secrets, id))).toMatchObject({

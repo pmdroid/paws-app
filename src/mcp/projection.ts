@@ -1,3 +1,4 @@
+import { readHostAddress } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
   RUNTIME_LIMITS,
@@ -69,8 +70,8 @@ function olderThan(at: string | null, now: number, ms: number): boolean {
 
 export function repositoryOf(item: WorkFacts): string | null {
   if (item.mergeQueue?.repository) return item.mergeQueue.repository.toLowerCase();
-  const match = item.pr?.url.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/\d+/);
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+  const found = item.pr && readHostAddress("change", item.pr.url);
+  return found ? found.repository.toLowerCase() : null;
 }
 
 /* Why: What Paws can prove about execution. A live runner lease or a claimed job, as the dashboard's `doing` reports them, is the only proof of `executing`. An in-flight engine state without that proof is `unknown`, so a stale `running` row never reads as work in progress. */
@@ -184,6 +185,14 @@ export function waitOf(item: WorkFacts): Wait | null {
       blockers: [],
     };
   }
+  if (item.doing?.kind === "vm") {
+    return {
+      kind: "runner",
+      text: "Waits for its issue VM to start.",
+      until: null,
+      blockers: item.held?.blockers.slice(0, 20) ?? [],
+    };
+  }
   if (item.held !== undefined) {
     return {
       kind: HELD_WAIT[item.held.reason],
@@ -233,7 +242,7 @@ export function summaryOf(item: WorkFacts, now: number): WorkSummary {
   const repository = repositoryOf(item);
   const links: WorkSummary["links"] = [{ label: "Dashboard", href: dashboardIssuePath(item.id) }];
   if (item.pr) links.push({ label: "Pull request", href: item.pr.url });
-  if (item.session) links.push({ label: "Session", href: item.session.url });
+  if (item.session?.url) links.push({ label: "Session", href: item.session.url });
   return {
     id: item.id,
     title: clip(item.title),

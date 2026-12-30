@@ -1,6 +1,6 @@
 import type { CloseoutFocus, Finding } from "../closeout-spec";
 import type { IssueBrief } from "../core";
-import type { JsonValue, PluginDefinition } from "./api";
+import type { JsonValue, PluginActions, PluginDefinition } from "./api";
 
 export type EvidenceRef = Readonly<{ id: string; sha256: string }>;
 export type EvidenceDraft = Readonly<{ displayName: string; source: Blob }>;
@@ -43,6 +43,7 @@ export type CheckResults = Readonly<{
   base: string;
   head: string;
   blocked?: string;
+  rulecheck?: import("./rulecheck-api").RulecheckReceipt;
   items: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
 }>;
 
@@ -134,4 +135,4 @@ export type StagePlugin<N extends StageNeed> = {
   /* Invariant: Core refuses the stage when its agent uses the same model as one of these. */
   readonly independentOf?: readonly "implementer"[];
   run(input: VerifyInput, context: Pick<VerifyContext, N>): Promise<VerifyVerdict>;
-};
+} & Partial<PluginActions>;

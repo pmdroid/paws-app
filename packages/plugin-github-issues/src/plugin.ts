@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type IssueProvider,
   type IssueProviderInstance,
   type IssueRequestOptions,
@@ -9,17 +10,23 @@ import {
   type RepositoryTrackerOptions,
 } from "../../../src/plugins/api";
 
-const defaults = {
-  startLabel: "paws:start",
-  startedLabel: "paws:started",
-  reviewLabel: "paws:in-review",
-};
-const labelSetting = (title: string) => ({
-  type: "string",
-  title,
-  minLength: 1,
-  maxLength: 50,
-  pattern: "^\\S(?:[^\\r\\n]*\\S)?$",
+const labelSetting = (title: string) =>
+  z
+    .string()
+    .min(1)
+    .max(50)
+    .regex(/^\S(?:[^\r\n]*\S)?$/)
+    .meta({ title, scope: "repository", workspaceDefault: true });
+const values = z.strictObject({
+  takeIssues: z.boolean().default(false).meta({
+    title: "Take issues",
+    description:
+      "Work starts when a workspace member with write access adds the start label to an issue. Turning this on starts after a restart, turning it off stops at once.",
+    scope: "repository",
+  }),
+  startLabel: labelSetting("Label to request work").default("paws:start"),
+  startedLabel: labelSetting("Work started label").default("paws:started"),
+  reviewLabel: labelSetting("In review label").default("paws:in-review"),
 });
 
 export const githubIssuesDefinition = definePlugin({
@@ -29,19 +36,8 @@ export const githubIssuesDefinition = definePlugin({
   implementationVersion: "0.1.0",
   needs: [],
   settings: {
-    schemaVersion: 1,
-    scope: "workspace",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      required: Object.keys(defaults),
-      properties: {
-        startLabel: labelSetting("Label to request work"),
-        startedLabel: labelSetting("Work started label"),
-        reviewLabel: labelSetting("In review label"),
-      },
-    },
-    defaults,
+    ...pluginSettings({ schemaVersion: 1, scope: "workspace", values }),
+    restartRequired: true,
   },
 });
 
@@ -76,8 +72,8 @@ const comment = z.object({
 
 function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssueProviderInstance {
   const { instance, repository, repositoryId, installationId, appId } = options;
-  const labels = { ...defaults, ...options.labels };
-  const names = Object.values(labels);
+  const { takeIssues: _checkedByPaws, ...labels } = values.parse(options.values ?? {});
+  const names = Object.values(labels).map((name) => name.toLowerCase());
   if (
     !/^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repository) ||
     repository.endsWith("/.") ||
@@ -85,13 +81,7 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
     ![repositoryId, installationId, appId].every((v) => id.safeParse(v).success)
   )
     throw new Error("Invalid GitHub Issues binding");
-  if (
-    names.some(
-      (name) => !name.trim() || name !== name.trim() || name.length > 50 || /[\r\n]/.test(name),
-    ) ||
-    new Set(names.map((name) => name.toLowerCase())).size !== 3
-  )
-    throw new Error("Choose three distinct GitHub issue labels");
+  if (new Set(names).size !== names.length) throw new Error("Choose three different labels.");
   const root = "/repos/" + repository;
   const key = (n: number) => "GH-" + repositoryId + "-" + n;
   const external = (n: number) => repository + "#" + n;
@@ -316,6 +306,7 @@ function createGitHubIssuesProvider(options: RepositoryTrackerOptions): IssuePro
 
 export const githubIssuesTracker: RepositoryTracker = {
   definition: githubIssuesDefinition,
+  label: "GitHub Issues",
   codeHost: "github",
   create: createGitHubIssuesProvider,
 };

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   parseConfigToml,
@@ -11,9 +11,7 @@ import {
   type SettingSections,
 } from "../src/config";
 import type { Db } from "../src/db";
-import { snapshotImplementationSkills } from "../src/acp";
-import { handleSkillSettingsRequest, handleTimeLimitSettingsRequest } from "../src/settings";
-import { fakeSkillResolver } from "../src/skills";
+import { handleTimeLimitSettingsRequest } from "../src/settings";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 import { savedSettingsText, sectionSettings, seedSettings, readConfigText } from "./saved-settings";
@@ -111,21 +109,6 @@ test("a table-like line inside a multiline string is not read as a section", asy
   expect(text).toContain("[queue]\nmax_running_per_owner = 2");
 });
 
-test("triple quotes in a comment or a one-line string do not hide later sections", async () => {
-  for (const quote of ['"""', "'''"]) {
-    const a = await instance(await shared());
-    await seedSettings(
-      a.db,
-      `[merge]\norder = "ci-green" # see ${quote}\n\n[unknown]\nnote = "${quote === '"""' ? "'''" : '\\"\\"\\"'}"\n\n[queue]\nmax_running_per_owner = 2\n`,
-    );
-    await a.refresh();
-    const text = readConfigText(a.configPath);
-    expect(text).not.toContain("[unknown]");
-    expect(text).toContain('order = "ci-green"');
-    expect(text).toContain("max_running_per_owner = 2");
-  }
-});
-
 function gatedStore(initial: string) {
   let stored = settingsSectionsOf(initial);
   let gate: PromiseWithResolvers<void> | null = null;
@@ -179,70 +162,4 @@ test("a failed refresh keeps the last settings", async () => {
   gated.fail(new Error("database unavailable"));
   await expect(settings.refresh()).rejects.toThrow("database unavailable");
   expect(readMergeSettings(loadSettings(configPath)).default.order).toBe("ci-green");
-});
-
-test("project skill roots save to the database and the next turn's skill loading uses them", async () => {
-  const a = await instance(await shared());
-  const home = a.configPath;
-  const skills = (name: string) => {
-    const root = join(home, name);
-    mkdirSync(join(root, name), { recursive: true });
-    writeFileSync(join(root, name, "SKILL.md"), `# ${name}\n`);
-    return root;
-  };
-  const otherRoot = skills("other");
-  const savedRoot = skills("from-settings");
-  const worktree = join(home, "worktree");
-  mkdirSync(worktree);
-  const audit: string[] = [];
-  const request = (role: string, init?: RequestInit) =>
-    handleSkillSettingsRequest(new Request("http://127.0.0.1:8787/api/settings/skills", init), {
-      store: a.db,
-      home: a.configPath,
-      root: join(home, "skills"),
-      resolver: fakeSkillResolver(),
-      csrfToken: "csrf",
-      role,
-      audit: async (_action, subject) => {
-        audit.push(subject);
-      },
-    });
-  const put = (role: string, projectRoots: unknown) =>
-    request(role, {
-      method: "PUT",
-      headers: { "content-type": "application/json", "x-paws-csrf": "csrf" },
-      body: JSON.stringify({ projectRoots }),
-    });
-  const roots = async () =>
-    ((await (await request("admin"))!.json()) as { projectRoots: unknown }).projectRoots;
-  const loaded = async () =>
-    new TextDecoder().decode(
-      await snapshotImplementationSkills({ pawsRoot: home, worktree, repository: "acme/app" }),
-    );
-
-  expect(await roots()).toEqual({ projects: {} });
-  expect(await loaded()).not.toContain("from-settings");
-
-  expect((await put("member", { projects: { "acme/app": { root: savedRoot } } }))!.status).toBe(
-    403,
-  );
-  for (const root of [
-    "relative/skills",
-    join(home, "missing"),
-    join(otherRoot, "other", "SKILL.md"),
-  ]) {
-    const refused = await put("admin", { projects: { "acme/app": { root } } });
-    expect(refused!.status).toBe(400);
-    expect(((await refused!.json()) as { error: string }).error).toContain("acme/app root");
-  }
-  expect((await put("admin", { projects: { "not a repo": { root: savedRoot } } }))!.status).toBe(
-    400,
-  );
-  expect(await savedSettingsText(a.db)).toBe("");
-
-  expect((await put("admin", { projects: { "Acme/App": { root: savedRoot } } }))!.status).toBe(200);
-  expect(audit).toEqual([`Set project skill roots: acme/app ${savedRoot}`]);
-  expect(await savedSettingsText(a.db)).toContain(savedRoot);
-  expect(await roots()).toEqual({ projects: { "acme/app": { root: savedRoot } } });
-  expect(await loaded()).toContain("from-settings");
 });

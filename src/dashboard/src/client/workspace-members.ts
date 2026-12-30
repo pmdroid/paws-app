@@ -60,7 +60,7 @@ function count(value: number, noun: string): string {
 function statusCell(member: WorkspaceMemberRow): string {
   const status = memberStatus(member);
   if (status === "active") return settingsStatus("ok", "Active");
-  if (status === "inactive") return settingsStatus("attention", "Not in Linear");
+  if (status === "inactive") return settingsStatus("attention", "Inactive");
   return `${settingsStatus("off", "Revoked")}<span class="ds-hint">by ${esc(member.revokedByName ?? member.revokedBy ?? "an admin")}, ${settingsTime(member.revokedAt!)}</span>`;
 }
 

@@ -1,9 +1,10 @@
-import type { RepositoryAccess, RepositoryId, HostAnswer } from "../core";
+import type { HostAddresses, RepositoryAccess, RepositoryId, HostAnswer } from "../core";
 import type {
   IssueProviderHealthRow,
   IssueWebhookRequest,
   IssueWebhookResult,
   JsonValue,
+  PluginActions,
   PluginDefinition,
 } from "./api";
 
@@ -15,6 +16,7 @@ export type {
   MemberGitHubIdentity,
   CommitBot,
   GitAccess,
+  HostAddresses,
   HostAnswer,
   RepositoryId,
 } from "../core";
@@ -55,9 +57,96 @@ export type CodeHostContext = Readonly<{
 /* Security: Paws checked the sign-in, the admin role and the origin before it calls the plugin. */
 export type HostAdmin = Readonly<{ userId: string; workspaceId: string }>;
 
-export interface CodeHostPlugin {
+/* Invariant: The app that Paws uses at the host. On GitHub: the GitHub App. */
+export type CodeHostApp = {
+  appId: string;
+  clientId: string;
+  privateKeyPem: string;
+  installationId?: string | null;
+};
+
+type SetupStep = Readonly<{ title: string; hint: string }>;
+
+export type RepositoryWithoutAccess = Readonly<{
+  repository: string;
+  /* Invariant: As the host's own pages name them. Empty when the app isn't installed there. */
+  missingPermissions: readonly string[];
+}>;
+
+/* Invariant: How an admin offers the host's repositories to Paws. Paws draws the pages, checks the admin and saves the choice. */
+export interface HostRepositorySetup {
+  text: Readonly<{
+    /* Why: What the host calls its app, such as "GitHub App". */
+    app: string;
+    steps: Readonly<{ connect: SetupStep; repositories: SetupStep }>;
+    /* Security: Where an admin changes the app's permissions. Only on one of the plugin's `hosts`. */
+    permissionsUrl: string;
+  }>;
+  discover(
+    app: CodeHostApp,
+    repositories: readonly string[],
+    signal: AbortSignal,
+  ): Promise<{
+    installationId: string | null;
+    installationUrl: string;
+    installed: boolean;
+    withoutAccess: readonly RepositoryWithoutAccess[];
+  }>;
+  /* Invariant: Null when every repository passed, else the first one that didn't and why. */
+  verify(
+    app: CodeHostApp & { installationId: string },
+    repositories: readonly string[],
+    userToken: string | null,
+    signal: AbortSignal,
+  ): Promise<{ reason: "installation" | "read" | "token"; repository: string } | null>;
+  choices(
+    app: CodeHostApp,
+    userToken: string,
+    selected: string | null,
+    signal: AbortSignal,
+  ): Promise<{
+    installations: { id: string; account: string; missingPermissions: readonly string[] }[];
+    installationId: string | null;
+    repositories: { repository: string; private: boolean }[];
+    missingPermissions: readonly string[];
+  }>;
+}
+
+export type CodeHostAlertText = Readonly<{ title: string; detail: string }>;
+
+/* Invariant: What Health and the alerts say about this host. Paws checks and counts, the host only puts it in words. */
+export type CodeHostTexts = Readonly<{
+  health: Readonly<{
+    /* Why: What an admin does when the app's credentials are missing or refused. */
+    app: string;
+    /* Why: What an admin does when no signed event arrives. */
+    webhook: string;
+    /* Why: What a local Paws, which works without a public address, misses without events. */
+    withoutWebhook: string;
+  }>;
+  /* Invariant: The plugin counts `code_host.connection_missing` for an account that the host doesn't know any more. */
+  connectionMissing(connection: string): CodeHostAlertText;
+  /* Invariant: From the plugin's `code_host.rate_*` gauges and `code_host.call`. The callers come with the most calls first. */
+  callsLow(budget: CodeHostCallsLeft): CodeHostAlertText;
+}>;
+export type CodeHostCallsLeft = Readonly<{
+  connection: string;
+  resource: string;
+  left: number;
+  limit: number;
+  until: string | null;
+  callers: readonly Readonly<{ name: string; calls: number }>[];
+}>;
+
+/* Invariant: A host where people link their own account declares a "connect" and a "run" button with the scope "member", and the member's value `pullRequestsAsMember`. Paws answers them itself, because it keeps the authorization, so the plugin never sees one. */
+export interface CodeHostPlugin extends Partial<PluginActions> {
   definition: PluginDefinition & Readonly<{ kind: "code-host" }>;
   label: string;
+  /* Security: Each address is on one of the plugin's `hosts`. Paws keeps them, so its links also work while the plugin is off. */
+  addresses: HostAddresses;
+  texts: CodeHostTexts;
+  /* Why: Left out by a host whose repositories an admin can't choose in Paws. */
+  repositorySetup?: HostRepositorySetup;
   /* Invariant: Null means that the address isn't one of the host's own setup pages or callbacks. */
   connect(context: CodeHostContext, request: Request, admin: HostAdmin): Promise<Response | null>;
   disconnect(context: CodeHostContext, connection: HostConnection): Promise<void>;
@@ -121,7 +210,14 @@ export interface CodeHost extends RepositoryAccess {
     file: HostAttachment,
     call?: HostCall,
   ): Promise<HostAnswer<Readonly<{ url: string }>>>;
-  agentReadToken?(repository: RepositoryId, call?: HostCall): Promise<HostAnswer<AgentReadToken>>;
+  /* Security: One read that the agent's command line tool asked for. The host decides what counts as a
+   * read and refuses the rest, and its sign-in stays out of the answer.
+   */
+  agentRead?(
+    repository: RepositoryId,
+    request: HostReadRequest,
+    call?: HostCall,
+  ): Promise<HostAnswer<Response>>;
   health?(call?: HostCall): Promise<readonly IssueProviderHealthRow[]>;
 }
 
@@ -156,6 +252,7 @@ export type ChangeRef = Readonly<{ repository: RepositoryId; number: number }>;
 export type HostAccount = Readonly<{ login: string; bot: boolean }>;
 
 export type Change = Readonly<{
+  draft?: boolean;
   ref: ChangeRef;
   url: string;
   title: string;
@@ -176,6 +273,7 @@ export type MergedChange = Readonly<{
 }>;
 
 export type OpenChange = Readonly<{
+  draft?: boolean;
   repository: RepositoryId;
   branch: string;
   expectedHead: string;
@@ -206,6 +304,7 @@ export type ChangeComment = Readonly<{
 }>;
 
 export interface HostChanges {
+  markReady(change: ChangeRef, call?: HostCall): Promise<HostAnswer<"ready" | "closed">>;
   read(change: ChangeRef, call?: HostCall): Promise<HostAnswer<Change | null>>;
   find(
     repository: RepositoryId,
@@ -238,6 +337,7 @@ export type CheckRun = Readonly<{ runId: string; jobId?: string }>;
 
 export type HostCheck = Readonly<{
   name: string;
+  workflowEvent?: string;
   /* Invariant: `passed` is a real success only. GitHub's "neutral" is `skipped`, and a state that Paws doesn't know is `unknown`. */
   state: "passed" | "failed" | "queued" | "running" | "skipped" | "unknown";
   /* Why: `thirdParty` is a check from someone else than the host's own CI. Paws may treat a stuck one as optional. */
@@ -409,8 +509,12 @@ export type HostThread = Readonly<{
 
 export type HostAttachment = Readonly<{ name: string; contentType: string; bytes: Uint8Array }>;
 
-/* Security: For the host's command line tool inside the VM. Read only, and short-lived. */
-export type AgentReadToken = Readonly<{ hostname: string; token: string; expiresAt: number }>;
+export type HostReadRequest = Readonly<{
+  method: string;
+  path: string;
+  headers: Headers;
+  body: Uint8Array | null;
+}>;
 
 /* Security: A webhook only says what to read again. Its content never decides a merge. */
 export type CodeHostEvent =

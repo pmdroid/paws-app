@@ -1,17 +1,23 @@
 import { checkoutInputs, targetEnvironments } from "./secrets";
 import { AgentExitUnconfirmed } from "../process";
 import { accountSafeEvent } from "./account-events";
-import { sessionFor, type AgentSessionSupport } from "../plugins";
 import {
-  FULL,
-  prepareOpenCodeExecution,
+  agentRunner,
+  runnerAgents,
+  type AgentLimit,
+  type AgentRunnerSide,
+  type AgentSessionSupport,
+} from "../plugins";
+import {
+  fullMessage,
+  prepareTurnStorage,
   SessionStorageFull,
   storageFull,
-  type OpenCodeExecution,
-} from "./opencode-execution";
+  type TurnStorage,
+} from "./turn-storage";
 import { exportSession, importSession } from "./session-commands";
 import { describeRunnerFailure } from "../runner-failure";
-import { agentProgramReady, RUNNER_AGENTS_BASE } from "../runner-runtime";
+import { installedAgent, RUNNER_AGENTS_BASE, type AgentHost } from "../runner-runtime";
 import { RUNTIME_FILES } from "../runtimes";
 import { journal as writeJournal, journalCaught, startPhaseClock } from "../journal";
 import {
@@ -22,31 +28,27 @@ import {
   type NetworkLoader,
 } from "../live-preview";
 import {
-  commandAgentPackage,
+  commandAgent,
   externalProvider,
   redactAgentText,
   RunnerResultSchema,
-  RunnerTestPermitAnswerSchema,
-  testLaneWaitReason,
   redactGitHubTokens,
   redactedJson,
-  legacyAgent,
-  requireRunnerAgent,
-  isRunnerToken,
-  agentCredentialReturnContext,
-  sealForRunner,
   type RunnerResult,
   type RunnerPluginAgentTarget,
-  type OpenRouterRoute,
+  type InferenceRoute,
 } from "../runner-protocol";
 import { checkoutPatterns, exclusionPatterns } from "../worktree-checkout";
 import {
   checkoutPolicyFiles,
+  checksForChange,
   anyPathMatches,
   createCloseoutSession,
   createReviewCommandRunner,
   type CloseoutSessionEvent,
   type EarlierFinding,
+  type ReviewCommandOptions,
+  type ReviewAgent,
   reviewInstructions,
   runReviewCommand,
 } from "../closeout-spec";
@@ -60,7 +62,6 @@ import {
   readFileSync,
   constants,
   fchmodSync,
-  fchownSync,
   fstatSync,
   fsyncSync,
   mkdirSync,
@@ -72,21 +73,9 @@ import {
   rmdirSync,
   unlinkSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import { dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { missingToolchainQuestion } from "./toolchain";
-import {
-  refreshOpenCodeReturn,
-  collectOpenCodeCredential,
-  followOpenCodeRenewals,
-  googleAiPlanAllowance,
-  googleAiPlanModel,
-  migrateOpenCodeDatabase,
-  placeOpenCodeCredential,
-  readOpenCodeVersion,
-  usesGoogleAiPlan,
-} from "./opencode-credential";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   createUpdateLimiter,
@@ -106,7 +95,7 @@ import {
   FOLLOW_UP_INTERRUPTION,
   createAcpPromptLifecycle,
   git,
-  installCodexRunHome,
+  prepareAgentTurn,
   runAgent,
   runWithShellRecovery,
   accountHomeEnv,
@@ -131,11 +120,10 @@ import {
   providerCliPath,
   type PolicyFilesLoad,
   withoutGitHubReadPrompt,
-  resolveOpencodeCommand,
+  resolveAdapter,
 } from "../acp";
 import {
-  shareAgentConfigFolders,
-  shareRunnerWorkRoot,
+  openRunnerWorkRoot,
   createRunnerResultDirectory,
   openRunnerAccountHome,
   executionAccount,
@@ -143,25 +131,17 @@ import {
   runnerAccountHome,
   ISSUE_VM_MARKER,
   RUNNER_ACCOUNT_HOMES,
-  returnRunnerAgentCredentials,
+  removeRunnerSignIn,
   runnerAccountCache,
-  runnerAgentCredentials,
-  codexAccountTurn,
-  onTmpfs,
-  writeReturnedCredentials,
-  openRunnerCheckoutToGroup,
-  openRunnerRunStatesToGroup,
+  agentAccountTurn,
   readRunnerJob,
   readRunnerJobInputs,
   type RunnerJobInputs,
   runnerRepositoryBlobsPath,
   runnerRepositoryBundlePath,
   runnerSessionBundlePath,
-  runnerTaskRepositoryPath,
   runnerHelperRepositories,
   RunnerJobSchema,
-  sharedDirectoryAllowed,
-  type RunnerAccountOwners,
   type RunnerJob,
   type RunnerResults,
   type RunnerSpool,
@@ -174,11 +154,9 @@ import {
   runnerCheckpointRequestId,
   runnerCheckpointPublishedId,
   RUNNER_CODE_ADDRESS_ID,
-  runnerGitHubReadId,
-  runnerGitHubReadFailedId,
-  GITHUB_READ_TOKENS_PER_TURN,
+  RUNNER_CODE_HOST_SOCKET_ID,
 } from "../runner-answers";
-import { openGitHubReadConfig, type GitHubReadConfig, type GitHubReadSource } from "./github-read";
+import { openGitHubReadConfig, type GitHubReadConfig } from "./github-read";
 import {
   installRuntimes,
   prependRuntimePath,
@@ -189,12 +167,7 @@ import {
 } from "../runner-mise";
 import {
   checkDeveloperLogin,
-  claudeLimits,
-  claudeUsageLimits,
-  codexLimits,
-  readClaudeRateLimits,
-  readCodexRateLimits,
-  type AgentLimit,
+  readRateLimits,
   type RateLimitReader,
   type LoginCommandRunner,
 } from "../install";
@@ -207,15 +180,12 @@ import {
   RunnerHelperResultSchema,
   RUNNER_PROBE_DIRECTORY,
   type RunnerProbeResult,
-  RUNNER_SKILL_FOLDERS,
   AGENT_SIGNED_OUT,
-  GITHUB_READ_CONFIRM_MS,
-  GITHUB_READ_FAILURES,
+  agentNotReadyMessage,
   HOST_TOOL_LIMITS,
   HostToolArgumentsSchema,
   RUNNER_HELPER_REPOSITORIES,
   RunnerRepositoryNameSchema,
-  type GitHubReadFailure,
   type HostToolDefinitions,
   type RunnerArtifact,
   type RunnerCommand,
@@ -262,15 +232,12 @@ export interface RunnerWorkerOptions {
   job: RunnerJob;
   repositoryBundle?: string;
   repositoryBlobs?: string;
-  repositorySnapshot?: string;
   sessionBundle?: string;
-  openCodeExecution?: OpenCodeExecution;
+  turnStorage?: TurnStorage;
   inputs?: RunnerJobInputs;
   outputDirectory: string;
   workRoot: string;
   home: string;
-  resultsGid: number;
-  owners?: RunnerAccountOwners;
   signal?: AbortSignal;
   runAgent?: (options: RunAgentOptions) => Promise<RunAgentResult>;
   launch?: Pick<RunAgentOptions, "command" | "args" | "env">;
@@ -278,16 +245,16 @@ export interface RunnerWorkerOptions {
   helperRepositories?: () => readonly HelperRepository[];
   followUp?: (sequence: number, signal: AbortSignal) => Promise<string>;
   loginCommand?: LoginCommandRunner;
-  codexRateLimits?: RateLimitReader;
-  claudeRateLimits?: RateLimitReader;
+  rateLimits?: RateLimitReader;
   resume?: boolean;
   preserveStalled?: boolean;
-  skills?: string;
   mise?: { path?: string; timeoutMs?: number };
-  providerCli?: (cli: "claude" | "codex") => string;
+  providerCli?: (cli: string) => string;
   /* Invariant: Session rules from the runner installation, never from the server. */
   sessionSupport?: (agent: string) => AgentSessionSupport | undefined;
   sessionProgram?: string;
+  // Invariant: What this runner installed for the agent. A job never supplies it.
+  installed?: RunnerPluginAgentTarget;
   sessionCommandMs?: number;
   sessionSnapshotMaxBytes?: number;
   /* Invariant: Resolves once Paws asks for the `sequence`th handover of this run, with the time
@@ -301,9 +268,7 @@ export interface RunnerWorkerOptions {
   livePreviewSystem?: LivePreviewSystem;
   loadNetwork?: NetworkLoader;
   codeAddress?: () => string | undefined;
-  githubRead?: GitHubReadSource;
-  githubReadFailures?: () => readonly GitHubReadFailure[];
-  githubReadConfirmMs?: number;
+  codeHostSocket?: () => string | undefined;
   toolTransport?: ToolTransport;
 }
 
@@ -396,7 +361,6 @@ export function remoteCloseoutPolicy(
     requestId: string;
     offset?: number;
     hash?: string;
-    includeRulecheckMode: true;
   }) => void,
   answer: (requestId: string, signal: AbortSignal) => Promise<{ answer: string }>,
   signal: AbortSignal,
@@ -436,7 +400,6 @@ export function remoteCloseoutPolicy(
           type: "closeout_policy",
           requestId,
           offset: content.length,
-          includeRulecheckMode: true,
           ...(hash ? { hash } : {}),
         });
         const response = (await answer(requestId, signal)).answer;
@@ -476,77 +439,6 @@ export function remoteCloseoutPolicy(
 const REMOTE_POLICY_REUSE_MS = 5 * 60_000;
 
 export type RemoteCloseoutPolicy = (() => Promise<PolicyFilesLoad>) & { invalidate(): void };
-
-export function remoteTestPermit(
-  emit: (event: RunnerWorkerEvent) => void,
-  answer: NonNullable<RunnerWorkerOptions["answer"]>,
-  beginWait: ReturnType<typeof agentWaitTracker>["begin"],
-  recordCloseout: (event: CloseoutSessionEvent, testPermit?: boolean) => void,
-  retry: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) =>
-    delay(ms, undefined, { signal }),
-): NonNullable<RunAgentOptions["withTestPermit"]> {
-  let tail = Promise.resolve();
-  return (check, resources, signal, run) => {
-    const next = tail.then(async () => {
-      signal.throwIfAborted();
-      let finished = false;
-      try {
-        const runner = hostname();
-        const endWait = beginWait({
-          kind: "test_permit",
-          title: testLaneWaitReason(runner).slice(0, 256),
-        });
-        try {
-          let shown: string | undefined;
-          for (;;) {
-            signal.throwIfAborted();
-            const requestId = randomUUID();
-            emit({ type: "test_permit", requestId, checkId: check.id, ...resources });
-            const permit = RunnerTestPermitAnswerSchema.parse(
-              JSON.parse((await answer(requestId, signal)).answer),
-            );
-            if (permit.granted) break;
-            const reason = testLaneWaitReason(runner, null, permit.holder);
-            if (shown !== reason) {
-              emit({ type: "progress", text: `${check.id}: ${reason}`, notice: true });
-              shown = reason;
-            }
-            await retry(permit.retryAfterMs, signal);
-          }
-        } finally {
-          endWait();
-        }
-        signal.throwIfAborted();
-        return await run((event) => {
-          const release = event.type === "finished";
-          recordCloseout(event, release);
-          finished ||= release;
-        });
-      } finally {
-        if (!finished)
-          recordCloseout(
-            {
-              ...check,
-              type: "finished",
-              state: "cancelled",
-              exitCode: null,
-              timedOut: false,
-              durationMs: 0,
-              stdout: "",
-              stderr: "",
-              truncated: false,
-            },
-            true,
-          );
-      }
-    });
-    tail = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
-  };
-}
 
 export function remoteCiRerun(
   emit: (event: { type: "ci_rerun"; requestId: string; reason: string }) => void,
@@ -598,12 +490,7 @@ export function commandTools(
   answer: Parameters<typeof remoteTools>[2] | undefined,
   signal: AbortSignal | undefined,
 ): Pick<RunAgentOptions, "hostTools"> {
-  if (
-    (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
-    !command.tools ||
-    !answer
-  )
-    return {};
+  if ((command.type !== "run" && command.type !== "review") || !command.tools || !answer) return {};
   return {
     hostTools: remoteTools(
       command.tools,
@@ -768,9 +655,7 @@ export type RunnerWorkerEvent =
       requestId: string;
       offset?: number;
       hash?: string;
-      includeRulecheckMode?: true;
     }
-  | { type: "test_permit"; requestId: string; checkId: string; cpus: number; memory_gb: number }
   | { type: "ci_rerun"; requestId: string; reason: string }
   | { type: "remember"; requestId: string; operations: readonly RunnerRememberOperation[] }
   | ({ type: "recall"; requestId: string } & RunnerRecallRequest)
@@ -796,7 +681,6 @@ export type RunnerWorkerEvent =
           | "reply"
           | "closeout"
           | "hook_failed"
-          | "github_read_failed"
           | "session_restore"
           | "handover"
           | "handover_interrupted"
@@ -852,15 +736,14 @@ function reportedUsage(
 
 const ACTIVITY_JOURNAL_LIMIT = 15 * 1024 * 1024;
 
-function outputFile(directory: string, name: string, resultsGid: number): number {
+function outputFile(directory: string, name: string): number {
   const fd = openSync(
     join(directory, name),
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o640,
+    0o600,
   );
   try {
-    fchownSync(fd, process.getuid!(), resultsGid);
-    fchmodSync(fd, 0o640);
+    fchmodSync(fd, 0o600);
     return fd;
   } catch (error) {
     closeSync(fd);
@@ -869,14 +752,14 @@ function outputFile(directory: string, name: string, resultsGid: number): number
 }
 
 function replaceOutputFile(
-  options: { outputDirectory: string; resultsGid: number },
+  options: { outputDirectory: string },
   name: string,
   contents: string,
 ): void {
   const stagingName = `.${name}-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
-    const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
+    const fd = outputFile(options.outputDirectory, stagingName);
     try {
       writeFileSync(fd, contents);
       fsyncSync(fd);
@@ -889,22 +772,12 @@ function replaceOutputFile(
   }
 }
 
-function returnSealed(
-  options: { outputDirectory: string; resultsGid: number },
-  home: string,
-  executionId: string,
-  sealed: string,
-): void {
-  if (onTmpfs(home)) writeReturnedCredentials(home, executionId, sealed);
-  else replaceOutputFile(options, "credentials.json", sealed);
-}
-
-function createJournal(options: { outputDirectory: string; resultsGid: number }): number {
+function createJournal(options: { outputDirectory: string }): number {
   const journalName = `.events-${randomUUID()}.tmp`;
   const journalPath = join(options.outputDirectory, journalName);
   let journal: number | undefined;
   try {
-    journal = outputFile(options.outputDirectory, journalName, options.resultsGid);
+    journal = outputFile(options.outputDirectory, journalName);
     fsyncSync(journal);
     renameSync(journalPath, join(options.outputDirectory, "events.jsonl"));
     const directory = openSync(options.outputDirectory, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -1005,14 +878,16 @@ async function snapshotAgentSession(
   emit: (event: RunnerWorkerEvent) => void,
   redact?: (text: string) => string,
 ): Promise<void> {
-  const support = (options.sessionSupport ?? sessionFor)(agent);
+  const support = options.sessionSupport
+    ? options.sessionSupport(agent)
+    : agentRunner(agent)?.session;
   if (!support) return;
   const stagingName = `.session-${randomUUID()}.tmp`;
   const stagingPath = join(options.outputDirectory, stagingName);
   try {
     if (redact && redact(session.sessionId) !== session.sessionId) return;
-    options.openCodeExecution?.clean();
-    const fd = outputFile(options.outputDirectory, stagingName, options.resultsGid);
+    options.turnStorage?.clean();
+    const fd = outputFile(options.outputDirectory, stagingName);
     let bundle: Awaited<ReturnType<typeof writeFileSessionBundle>>;
     try {
       const target = {
@@ -1095,28 +970,27 @@ function resumedSession(directory: string): string | undefined {
 }
 
 export function reviewCommandEnv(
-  agent: "claude" | "codex",
+  agent: string,
   env: NodeJS.ProcessEnv,
-  route?: OpenRouterRoute,
+  route?: InferenceRoute,
 ): NodeJS.ProcessEnv {
-  if (
-    route &&
-    (!env.HOME || agent !== "codex" || !env.CODEX_HOME || env.MODEL_PROVIDER !== "openrouter")
-  )
-    throw new Error("OpenRouter review requires an isolated Codex account");
+  if (route && (!env.HOME || !agentRunner(agent)?.review?.routed?.(env)))
+    throw new Error("A review with a provider key requires an isolated account");
   return env.HOME ? { ...env, ...accountAgentEnv(agent, env.HOME, route) } : env;
 }
 
 async function reviewCommandTurn(input: {
-  route?: OpenRouterRoute;
+  route?: InferenceRoute;
   redaction: AccountRedaction;
-  agent: "claude" | "codex";
+  agent: string;
+  side: AgentRunnerSide & ReviewAgent;
   model: string;
   effort?: string;
   base: string;
   head: string;
   brief?: string;
   earlier?: readonly EarlierFinding[];
+  acceptance?: ReviewCommandOptions["acceptance"];
   worktree: string;
   executable: string;
   env: NodeJS.ProcessEnv;
@@ -1126,25 +1000,26 @@ async function reviewCommandTurn(input: {
   onCost: (cost: NonNullable<NonNullable<RunnerResult["usage"]>["cost"]>) => void;
 }): Promise<RunAgentResult> {
   let env: NodeJS.ProcessEnv;
-  try {
-    if (input.route) checkRoutedWorkspace(input.agent, input.worktree);
-    env = reviewCommandEnv(input.agent, input.env, input.route);
-    input.redaction.remember([
-      env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
-      env.ANTHROPIC_API_KEY ?? "",
-      env.OPENAI_API_KEY ?? "",
-    ]);
-  } catch (error) {
+  const notStarted = (error: unknown, errorMessage: string, authRequired: boolean) => {
     journalCaught(error, "runner-worker.reviewCommandTurn.token", null);
     return {
-      role: "reviewer",
-      stopReason: "error",
-      errorMessage: error instanceof Error ? error.message : "The agent sign-in is unreadable",
-      timedOut: false,
-      cancelled: false,
-      authRequired: true,
-      agentExited: true,
+      ...({ role: "reviewer", stopReason: "error", errorMessage, authRequired } as const),
+      ...{ timedOut: false, cancelled: false, agentExited: true },
     };
+  };
+  if (input.route)
+    try {
+      checkRoutedWorkspace(input.agent, input.worktree);
+    } catch (error) {
+      // Why: The repository's own settings stop this review, and the key is fine.
+      return notStarted(error, (error as Error).message, false);
+    }
+  try {
+    env = reviewCommandEnv(input.agent, input.env, input.route);
+    input.redaction.remember(input.side.access.secretVariables.map((name) => env[name] ?? ""));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The agent sign-in is unreadable";
+    return notStarted(error, message, true);
   }
   const outcome = await runReviewCommand(
     createReviewCommandRunner({
@@ -1155,14 +1030,16 @@ async function reviewCommandTurn(input: {
     {
       redact: (text) => input.redaction.text(text),
       refresh: () => input.redaction.refresh?.(),
-      agent: input.agent,
+      agent: input.side,
       model: input.model,
       ...(input.effort !== undefined ? { effort: input.effort } : {}),
       command: input.executable,
       base: input.base,
       head: input.head,
       cwd: input.worktree,
+      acceptance: input.acceptance,
       instructions: reviewInstructions({
+        acceptance: input.acceptance,
         ...(input.brief ? { brief: input.brief } : {}),
         ...(input.earlier ? { earlier: input.earlier } : {}),
       }),
@@ -1173,7 +1050,7 @@ async function reviewCommandTurn(input: {
   const ended = {
     role: "reviewer" as const,
     identity: input.route
-      ? { ...outcome.producer, provider: input.route.method, model: input.route.model }
+      ? { ...outcome.producer, provider: input.route.provider, model: input.route.model }
       : outcome.producer,
     ...(outcome.usage?.tokens ? { usage: outcome.usage.tokens } : {}),
     ...(outcome.producer.session ? { sessionId: outcome.producer.session } : {}),
@@ -1188,7 +1065,14 @@ async function reviewCommandTurn(input: {
     ...input.redaction.record(finding, true),
     severity: finding.severity,
   }));
-  input.onText(JSON.stringify(findings));
+  input.onText(
+    JSON.stringify({
+      findings,
+      ...(outcome.issueMatch
+        ? { issueMatch: input.redaction.record(outcome.issueMatch, "schema") }
+        : {}),
+    }),
+  );
   return { ...ended, stopReason: "end_turn" };
 }
 
@@ -1230,7 +1114,7 @@ async function partialSnapshotClone(
 }
 
 function refuseSignIn(
-  options: Pick<RunnerWorkerOptions, "outputDirectory" | "resultsGid" | "resume">,
+  options: Pick<RunnerWorkerOptions, "outputDirectory" | "resume">,
   executionId: string,
   command: Exclude<RunnerJob["command"], { type: "checks" }>,
   errorMessage?: string,
@@ -1263,11 +1147,10 @@ export async function executeRunnerCommand(
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
-  const agentPackage = commandAgentPackage(command);
-  // Invariant: A package's own program also reads and writes its sessions and database.
-  const packageProgram = agentPackage && options.launch?.command;
-  if (packageProgram) options = { ...options, sessionProgram: packageProgram };
-  const openCodeProgram = () => packageProgram || resolveOpencodeCommand().command;
+  const declared = options.installed;
+  // Invariant: The program that runs the turn also reads and writes its sessions and database.
+  const program = declared && options.launch?.command;
+  if (program) options = { ...options, sessionProgram: program };
   const checks = command.type === "checks";
   if (checks) {
     const expiry = AbortSignal.timeout(
@@ -1279,12 +1162,11 @@ export async function executeRunnerCommand(
     };
   }
   const repository = command.type === "run" || command.type === "review" || checks;
-  const task = command.type === "task";
   const talk = command.type === "helper" ? command.conversation : undefined;
   const probeWrite = command.type === "helper" ? command.probe : undefined;
   let probeMain: string | undefined;
   const phase =
-    (repository || task) && options.resume !== true
+    repository && options.resume !== true
       ? startPhaseClock({
           ids: {
             item: command.itemId,
@@ -1303,34 +1185,25 @@ export async function executeRunnerCommand(
   };
   if (
     ![options.outputDirectory, options.workRoot, options.home].every(isAbsolute) ||
-    (options.skills !== undefined && !isAbsolute(options.skills)) ||
-    !Number.isSafeInteger(options.resultsGid) ||
-    options.resultsGid < 0 ||
     (repository || probeWrite !== undefined) !== (options.repositoryBundle !== undefined) ||
-    (options.repositoryBlobs !== undefined && !repository) ||
-    (task && command.repository !== undefined) !== (options.repositorySnapshot !== undefined)
+    (options.repositoryBlobs !== undefined && !repository)
   )
     throw new Error("Invalid runner worker configuration");
   const provider = externalProvider(command);
   if (!checks && !provider) {
     const id = command.type === "login_check" ? command.agent : command.profile.agent;
-    if (!legacyAgent(id))
+    if (!agentRunner(id))
       return refuseSignIn(options, job.executionId, command, "Unknown agent on this runner: " + id);
   }
   const binding = executionAccount(command);
   const route = binding?.account.route;
-  if (route && (!job.credentials || options.resume || options.preserveStalled))
-    throw new Error("OpenRouter requires a fresh managed credential");
+  const side = binding && agentRunner(binding.agent);
+  const agentProgram = () => program || resolveAdapter(binding!.agent, {}).command;
   if (
-    !checks &&
-    (command.type === "login_check" ? command.agent : command.profile.agent) === "grok"
+    route &&
+    (!job.managedSignIn || (!side?.route.full && (options.resume || options.preserveStalled)))
   )
-    return refuseSignIn(
-      options,
-      job.executionId,
-      command,
-      "Grok is no longer supported by this runner.",
-    );
+    throw new Error("A provider key requires a fresh managed credential");
   if (!binding && !checks) return refuseSignIn(options, job.executionId, command);
   if (
     binding &&
@@ -1339,87 +1212,56 @@ export async function executeRunnerCommand(
   )
     return refuseSignIn(options, job.executionId, command);
   const home = binding
-    ? openRunnerAccountHome(options.home, binding.account, binding.agent, {
-        provider,
-        ...(options.owners ? { owners: options.owners } : {}),
-      })
+    ? openRunnerAccountHome(options.home, binding.account, binding.agent, { provider })
     : options.workRoot;
-  let temporary = options.openCodeExecution;
+  let temporary = options.turnStorage;
   const issueVm = existsSync(ISSUE_VM_MARKER);
-  const issueOpenCode = !!temporary || (issueVm && binding?.agent === "opencode");
-  let credentialsReturned = false;
+  const ownStorage = !!temporary || (issueVm && !!side?.database);
+  let signInRemoved = false;
   let exitPending = false;
-  let codexTurn: ReturnType<typeof codexAccountTurn> | undefined;
-  const codexFailure = new Error("Codex sign-in return or cleanup could not be verified");
-  const handoffFailure = new Error("OpenCode sign-in return or cleanup could not be verified");
-
-  let placedOpenCode: string | null = null;
+  let accountTurn: ReturnType<typeof agentAccountTurn> | undefined;
+  const cleanupFailure = new Error(`${side?.label} sign-in cleanup could not be verified`);
   let stopFollowing: (() => void) | undefined;
-  const googlePlan = !!binding && usesGoogleAiPlan(home, binding.agent);
-  const returnCredentials = () => {
+  const databaseTurn = side?.database?.turn(home);
+  const removeSignIn = () => {
     stopFollowing?.();
     stopFollowing = undefined;
-    const recipient = job.credentials?.certificate;
-    if (exitPending || credentialsReturned || !recipient || !binding) return;
-    credentialsReturned = true;
+    if (exitPending || signInRemoved || !job.managedSignIn || !binding) return;
+    signInRemoved = true;
+    const verify = !!accountTurn || ownStorage;
     try {
-      temporary?.clean();
-      if (!temporary && placedOpenCode !== null) collectOpenCodeCredential(home, placedOpenCode);
-      returnRunnerAgentCredentials(home, binding.agent, job.executionId, (files) => {
-        codexTurn?.renew(files);
-        if (temporary && placedOpenCode !== null)
-          refreshOpenCodeReturn(files, temporary.directory, placedOpenCode);
-        const sealed = sealForRunner(
-          recipient,
-          JSON.stringify(files),
-          agentCredentialReturnContext(job.executionId),
-        );
-        if (issueOpenCode) {
-          if (!onTmpfs(home)) throw handoffFailure;
-          writeReturnedCredentials(home, job.executionId, sealed, true);
-        } else returnSealed(options, home, job.executionId, sealed);
-      });
-      temporary?.finish();
-      codexTurn?.close();
-      codexTurn = undefined;
-    } catch (error) {
-      if (codexTurn) throw codexFailure;
-      if (issueOpenCode) {
-        throw handoffFailure;
+      try {
+        removeRunnerSignIn(home, binding.agent, job.executionId);
+      } finally {
+        accountTurn?.close();
+        accountTurn = undefined;
+        temporary?.finish();
       }
+    } catch (error) {
+      if (verify) throw cleanupFailure;
       journalCaught(
         error,
-        "runner-worker.returnCredentials",
+        "runner-worker.removeSignIn",
         "itemId" in command ? command.itemId : null,
       );
     }
   };
-  for (const agentFolder of checks ? [] : [".codex", ".claude", ".grok"]) {
-    const folder = join(home, agentFolder);
+  const access = checks ? [] : runnerAgents.map((agent) => agentRunner(agent).access);
+  for (const { homeVariable } of access) {
+    if (!homeVariable) continue;
+    const folder = join(home, homeVariable.folder);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const info = lstatSync(folder);
-    const self = process.getuid?.();
-    if (info.uid === self && options.owners && self !== options.owners.runnerUid) {
-      if (info.mode & 0o007) chmodSync(folder, 0o770);
-    } else if (info.uid === self) chmodSync(folder, 0o700);
-    else if (
-      !info.isDirectory() ||
-      !options.owners ||
-      !sharedDirectoryAllowed(info, {
-        owners: [options.owners.runnerUid],
-        gid: options.owners.agentGid,
-        mode: 0o770,
-      })
-    )
-      throw new Error("Agent provider folder is not shared with the agent group");
+    if (!info.isDirectory() || info.uid !== process.getuid?.())
+      throw new Error("Agent provider folder is not a private directory");
+    chmodSync(folder, 0o700);
   }
-  /* Invariant: A run's Codex home links each entry of `.codex`; a missing `sessions` folder would
-   * leave the rollout in that run's own folder, where the turn-end snapshot can't find it.
+  /* Invariant: A turn's own home links each entry of the account's folder; a missing sessions folder
+   * would leave the rollout in that turn's home, where the turn-end snapshot can't find it.
    */
-  if (!checks) {
-    mkdirSync(join(home, ".codex", "sessions"), { recursive: true, mode: 0o700 });
-    options.signal?.throwIfAborted();
-  }
+  for (const { turnHome, sessions } of access)
+    if (turnHome && sessions) mkdirSync(join(home, sessions), { recursive: true, mode: 0o700 });
+  if (!checks) options.signal?.throwIfAborted();
   for (const [name, kind] of [
     ...(options.resume ? [] : [["events.jsonl", "journal"] as const]),
     ["result.json", "result"] as const,
@@ -1440,7 +1282,7 @@ export async function executeRunnerCommand(
   const resumed = options.resume === true;
   const resumedId = resumed && !checks ? resumedSession(options.outputDirectory) : undefined;
   if (!resumed) {
-    const claim = outputFile(options.outputDirectory, ".worker-claim", options.resultsGid);
+    const claim = outputFile(options.outputDirectory, ".worker-claim");
     try {
       fsyncSync(claim);
     } finally {
@@ -1448,20 +1290,13 @@ export async function executeRunnerCommand(
     }
   }
   if (!checks) replaceOutputFile(options, "agent-state.txt", "starting");
-  // Invariant: Even a failed checkout returns credentials. Recover and verify any pending rotation first.
-  if (job.credentials && binding?.agent === "codex" && !provider) {
-    // Invariant: A retry can restore the original sign-in after a newer return was already sealed.
-    if (
-      runnerAgentCredentials(options.home).readReturned?.(binding.account, job.executionId) ||
-      lstatSync(join(options.outputDirectory, "credentials.json"), { throwIfNoEntry: false })
-    )
-      throw codexFailure;
-    codexTurn = codexAccountTurn(
+  if (job.managedSignIn && binding && side?.access.turnHome && !provider)
+    accountTurn = agentAccountTurn(
       home,
+      binding.agent,
       job.executionId,
       !!(options.preserveStalled || options.resume),
     );
-  }
   const eventJournal = resumed ? appendJournal(options.outputDirectory) : createJournal(options);
   let journalSize = fstatSync(eventJournal).size;
   let activityOmitted = false;
@@ -1471,7 +1306,6 @@ export async function executeRunnerCommand(
   let startWorkPlan: string | undefined;
   const workStart = new AbortController();
   let githubRead: GitHubReadConfig | undefined;
-  let checkout: string | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
   const envByTarget = targetEnvironments(command, options.inputs?.inputFiles ?? []);
@@ -1480,16 +1314,16 @@ export async function executeRunnerCommand(
   redaction.resetOnTool = !!talk;
   // Security: A short account value must not obscure a longer GitHub token prefix.
   if (command.type === "run" && command.githubRead)
-    redaction.beforeText = (text) => redactGitHubTokens(text, githubRead?.tokens());
+    redaction.beforeText = (text) => redactGitHubTokens(text);
   const sessionRedactor = () =>
     command.type === "run" && command.githubRead
-      ? (text: string) => redactGitHubTokens(redaction.bytes(text), githubRead?.tokens())
+      ? (text: string) => redactGitHubTokens(redaction.bytes(text))
       : redaction.active
         ? (text: string) => redaction.bytes(text)
         : undefined;
   function emit(event: RunnerWorkerEvent): void {
     const stamped = { ...accountSafeEvent(event, redaction), t: new Date().toISOString() };
-    const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped, githubRead?.tokens()) : JSON.stringify(stamped)}\n`;
+    const line = `${command.type === "run" && command.githubRead ? redactedJson(stamped) : JSON.stringify(stamped)}\n`;
     const length = Buffer.byteLength(line);
     if (event.type === "acp" && journalSize + length > ACTIVITY_JOURNAL_LIMIT) {
       if (activityOmitted) return;
@@ -1506,15 +1340,12 @@ export async function executeRunnerCommand(
     fsyncSync(eventJournal);
     journalSize += length;
   }
-  function recordCloseout(progress: CloseoutSessionEvent, testPermit = false): void {
-    if (journalSize > 8_388_608 && !testPermit) return;
-    const parsed = RunnerEventSchema.safeParse({
-      type: "closeout",
-      progress: testPermit && progress.type === "finished" ? { ...progress, testPermit } : progress,
-    });
+  function recordCloseout(progress: CloseoutSessionEvent): void {
+    if (journalSize > 8_388_608) return;
+    const parsed = RunnerEventSchema.safeParse({ type: "closeout", progress });
     if (!parsed.success || parsed.data.type !== "closeout") return;
     if (parsed.data.progress.type !== "output") return emit(parsed.data);
-    const snapshot = redactedJson(accountSafeEvent(parsed.data, redaction), githubRead?.tokens());
+    const snapshot = redactedJson(accountSafeEvent(parsed.data, redaction));
     replaceOutputFile(options, "closeout-output.json", snapshot);
     emit({ type: "closeout_output", sha256: createHash("sha256").update(snapshot).digest("hex") });
   }
@@ -1545,11 +1376,9 @@ export async function executeRunnerCommand(
     redaction.remember(secrets);
     const message = redactGitHubTokens(
       redaction.text(error instanceof Error ? error.message : String(error)),
-      githubRead?.tokens(),
     );
-    const cause = describeRunnerFailure(new Error(message), githubRead?.tokens() ?? [], true);
-    const exact = [...(githubRead?.tokens() ?? []), ...secrets];
-    const redacted = redactAgentText(message, exact).trim();
+    const cause = describeRunnerFailure(new Error(message), [], true);
+    const redacted = redactAgentText(message, secrets).trim();
     if (cause === "Error." && ended === undefined && redacted) {
       const nameFromError =
         error instanceof Error
@@ -1558,7 +1387,7 @@ export async function executeRunnerCommand(
             : error.name
           : "";
       const errorClass =
-        redactAgentText(redaction.text(nameFromError), exact).replace(/\s+/g, " ").trim() ||
+        redactAgentText(redaction.text(nameFromError), secrets).replace(/\s+/g, " ").trim() ||
         "Error";
       const detail = `${errorClass}: ${redacted}`;
       writeJournal(`runner failure unclassified ${detail.replace(/\s+/g, " ")}`);
@@ -1584,7 +1413,7 @@ export async function executeRunnerCommand(
       .filter(Boolean)
       .join(" ")}`;
   };
-  const agentKeys = (keysHome: string, agents = ["claude", "codex", "opencode"]) => {
+  const agentKeys = (keysHome: string, agents: readonly string[] = runnerAgents) => {
     try {
       if (!binding) return [];
       return [
@@ -1612,69 +1441,23 @@ export async function executeRunnerCommand(
         assertIsolatedCheckGuest(ISSUE_VM_MARKER);
       }
     }
-    if (
-      issueVm &&
-      (issueOpenCode ||
-        (process.getuid?.() === options.owners?.agentUid &&
-          options.owners?.agentUid !== options.owners?.runnerUid &&
-          existsSync(join(options.home, RUNNER_ACCOUNT_HOMES))))
-    ) {
-      if (issueOpenCode && !job.credentials?.certificate)
-        throw new Error("Missing OpenCode sign-in recipient");
-      temporary = await prepareOpenCodeExecution(
-        options.home,
-        options.owners,
-        job.executionId,
-        issueOpenCode,
-      );
-      if (temporary) options = { ...options, openCodeExecution: temporary };
+    if (issueVm && (ownStorage || existsSync(join(options.home, RUNNER_ACCOUNT_HOMES)))) {
+      if (ownStorage && !job.managedSignIn) throw new Error(`Missing ${side?.label} sign-in`);
+      for (const agent of runnerAgents) {
+        if (!agentRunner(agent).database) continue;
+        const create = ownStorage && agent === binding?.agent;
+        const storage = await prepareTurnStorage(options.home, agent, job.executionId, create);
+        if (storage) temporary = storage;
+      }
+      if (temporary) options = { ...options, turnStorage: temporary };
     }
     options.signal?.throwIfAborted();
-    if (!task) {
-      shareRunnerWorkRoot(options.workRoot, options.owners);
-      if (!checks && options.owners && process.env.HOME)
-        shareAgentConfigFolders(process.env.HOME, options.owners, { report: false });
-    }
+    openRunnerWorkRoot(options.workRoot);
     const worktree = join(
       options.workRoot,
       command.type === "run" ? command.runId : (talk?.runId ?? job.executionId),
     );
     if (checks || (command.type === "run" && !resumed)) removeLeftoverCheckout(worktree);
-    if (!task) checkout = worktree;
-    if (task) {
-      const directory = openSync(
-        worktree,
-        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-      );
-      try {
-        const owners = options.owners ?? {
-          runnerUid: process.getuid!(),
-          agentGid: process.getgid!(),
-        };
-        const rule = { owners: [owners.runnerUid], gid: owners.agentGid, mode: 0o770 };
-        if (!sharedDirectoryAllowed(fstatSync(directory), rule))
-          throw new Error("Unsafe runner task workspace");
-      } finally {
-        closeSync(directory);
-      }
-      if (options.repositorySnapshot && !resumed) {
-        const repositoryPath = join(worktree, "repository");
-        cpSync(options.repositorySnapshot, repositoryPath, {
-          recursive: true,
-          force: false,
-          errorOnExist: true,
-        });
-        function makeWritable(path: string): void {
-          const info = lstatSync(path);
-          if (info.isDirectory()) {
-            chmodSync(path, 0o700);
-            for (const name of readdirSync(path)) makeWritable(join(path, name));
-          } else if (info.isFile()) chmodSync(path, 0o600 | (info.mode & 0o111));
-          else throw new Error("Invalid runner repository entry");
-        }
-        makeWritable(repositoryPath);
-      }
-    }
     const env = {
       PATH: "/usr/bin:/bin",
       HOME: home,
@@ -1787,7 +1570,7 @@ export async function executeRunnerCommand(
         throw new Error("The item's checkout is not on this runner", { cause: error });
       }
       if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Unsafe runner workspace");
-    } else if (!task) {
+    } else {
       mkdirSync(worktree, { mode: 0o700 });
     }
     if (repository) await excludeInputs(worktree, INPUT_DIRECTORY);
@@ -1805,7 +1588,7 @@ export async function executeRunnerCommand(
       journalCaught(error, "runner-worker.preload", null);
     }
     let inputFiles = options.inputs?.inputFiles ?? [];
-    if (command.type === "run" || command.type === "review" || command.type === "task") {
+    if (command.type === "run" || command.type === "review") {
       const descriptors = command.inputFiles ?? [];
       const preparedPrompt = options.inputs?.prompt ?? command.prompt;
       const promptBytes = Buffer.from(preparedPrompt);
@@ -2006,11 +1789,7 @@ export async function executeRunnerCommand(
         sha256: createHash("sha256").update(bytes).digest("hex"),
         attachToIssue: false,
       });
-      const file = outputFile(
-        options.outputDirectory,
-        `artifact-${output.id}.bytes`,
-        options.resultsGid,
-      );
+      const file = outputFile(options.outputDirectory, `artifact-${output.id}.bytes`);
       try {
         writeFileSync(file, bytes);
         fsyncSync(file);
@@ -2048,9 +1827,7 @@ export async function executeRunnerCommand(
         fromCi: command.fromCi,
         carried: command.carried,
         focus: command.closeoutFocus,
-        ...(command.closeoutRoute
-          ? { route: { ...command.closeoutRoute, review: "security" } }
-          : {}),
+        ...(command.closeoutRoute ? { route: command.closeoutRoute } : {}),
         pullRequest: async () => command.pullRequestDraft,
         basePath: withAgentBin("/usr/local/bin:/usr/bin:/bin"),
         rulecheckFallbackPath: RUNNER_BIN_DIR,
@@ -2081,7 +1858,7 @@ export async function executeRunnerCommand(
     if (!binding) throw new Error("Runner agent account is missing");
     const homeEnv = accountHomeEnv(
       home,
-      runnerAccountCache(options.home, home, issueVm || issueOpenCode, job.executionId),
+      runnerAccountCache(options.home, home, issueVm || ownStorage, job.executionId),
     );
     let reviewText = "";
     let agentLimits: AgentLimit[] = [];
@@ -2094,10 +1871,8 @@ export async function executeRunnerCommand(
         ? remoteCloseoutPolicy(emit, options.answer, options.signal ?? new AbortController().signal)
         : undefined;
     const mise = runnerMiseDirectories(options.home);
-    // Invariant: A package never borrows the runner's own review tool.
-    const providerCli =
-      options.providerCli ??
-      (agentPackage ? undefined : (cli: "claude" | "codex") => providerCliPath(cli));
+    // Invariant: An agent without a review program of its own never borrows another one.
+    const providerCli = options.providerCli ?? (declared ? undefined : providerCliPath);
     /* Security: The runner's own bin folder (its Bun, mise, launchers) never reaches the task.
      * Paws starts those by absolute path; a repo that needs Bun declares it in mise.toml.
      */
@@ -2110,37 +1885,29 @@ export async function executeRunnerCommand(
       MISE_CACHE_DIR: mise.cacheDir,
     });
     agentEnv.PATH = withoutRunnerBin(agentEnv.PATH);
-    runTemp = join(task ? worktree : options.workRoot, ".paws", "runs", job.executionId, "tmp");
+    runTemp = join(options.workRoot, ".paws", "runs", job.executionId, "tmp");
     mkdirSync(runTemp, { recursive: true, mode: 0o700 });
     Object.assign(agentEnv, { TMPDIR: runTemp, TMP: runTemp, TEMP: runTemp }, temporary?.env);
-    if (codexTurn && command.type === "review" && command.reviewCommand)
+    if (accountTurn && command.type === "review" && command.reviewCommand)
       Object.assign(
         agentEnv,
-        await installCodexRunHome({
-          runDirectory: runTemp,
-          sourceEnv: agentEnv,
-          codexTurnHome: codexTurn.directory,
-          openRouterModel: route?.model,
-        }),
+        (
+          await prepareAgentTurn({
+            agent: binding.agent,
+            runDirectory: runTemp,
+            sourceEnv: agentEnv,
+            turnHome: accountTurn.directory,
+            route,
+          })
+        ).env,
       );
-    if (command.type === "run" && command.githubRead && options.githubRead)
+    const codeHostSocket =
+      command.type === "run" && command.githubRead ? options.codeHostSocket?.() : undefined;
+    if (command.type === "run" && codeHostSocket)
       githubRead = openGitHubReadConfig(
         join(options.workRoot, `.gh-${command.runId}`),
-        options.githubRead,
-        undefined,
-        GITHUB_READ_TOKENS_PER_TURN,
-        {
-          read: () => options.githubReadFailures?.() ?? [],
-          report: (reason) => emit({ type: "github_read_failed", reason }),
-        },
+        codeHostSocket,
       );
-    const readDelivered =
-      command.type === "run" && command.githubRead && !resumed
-        ? ((await githubRead?.delivered(
-            options.githubReadConfirmMs ?? GITHUB_READ_CONFIRM_MS,
-            options.signal,
-          )) ?? false)
-        : true;
     /* Invariant: The runner's agent tools (its `gh`) go last, after the runtime bin folders
      * Closeout prepends. The worker may inherit unrelated runtimes; session resumes must use the
      * same explicit base as a fresh agent turn.
@@ -2154,10 +1921,10 @@ export async function executeRunnerCommand(
         ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "")
         : undefined;
     const given =
-      repository || task || command.type === "helper"
+      repository || command.type === "helper"
         ? (options.inputs?.prompt ?? command.prompt)
         : "Check agent connection.";
-    const prompt = readDelivered ? given : withoutGitHubReadPrompt(given);
+    const prompt = githubRead ? given : withoutGitHubReadPrompt(given);
     const conversationPrompt = talk ? `${CONVERSATION_PREAMBLE}\n\n${prompt}` : undefined;
     if (resumed && !options.preserveStalled)
       emit({ type: "progress", text: "The agent restarted after a crash." });
@@ -2185,14 +1952,17 @@ export async function executeRunnerCommand(
       emit({ type: "session_restore", ...outcome });
     };
     if (restoreRequest) {
-      const support = (options.sessionSupport ?? sessionFor)(restoreRequest.agent);
+      const support = options.sessionSupport
+        ? options.sessionSupport(restoreRequest.agent)
+        : agentRunner(restoreRequest.agent)?.session;
       if (!support) reportRestore({ restored: false, reason: "unpack" });
       else if (
-        support.kind === "commands" &&
-        agentPackage &&
-        ![agentPackage.version, ...(agentPackage.program.sessionVersions ?? [])].includes(
-          restoreRequest.agentVersion,
-        )
+        declared &&
+        (!declared.program.restoresSessions ||
+          (support.kind === "commands" &&
+            ![declared.version, ...(declared.program.sessionVersions ?? [])].includes(
+              restoreRequest.agentVersion,
+            )))
       )
         reportRestore({ restored: false, reason: "load" });
       else if (!options.sessionBundle) reportRestore({ restored: false, reason: "download" });
@@ -2224,7 +1994,7 @@ export async function executeRunnerCommand(
             emit({
               type: "progress",
               notice: true,
-              text: "The saved OpenCode session exceeded the remaining temporary storage on the VM.",
+              text: `The saved ${side?.label} session exceeded the remaining temporary storage on the VM.`,
             });
           reportRestore({
             restored: false,
@@ -2233,26 +2003,24 @@ export async function executeRunnerCommand(
         }
       phase("session_restore");
     }
-    if (temporary && !temporary.hasRoom()) throw new Error(FULL);
-    if (!options.preserveStalled)
-      placedOpenCode = await placeOpenCodeCredential(
+    if (temporary && !temporary.hasRoom()) throw new Error(fullMessage(side!.label));
+    if (!options.preserveStalled && side?.database) {
+      const { database } = side;
+      const databaseHome = temporary?.directory ?? home;
+      const placed = await database.place(
         home,
-        binding.agent,
-        () => migrateOpenCodeDatabase(openCodeProgram(), home, agentEnv),
-        () => readOpenCodeVersion(openCodeProgram(), temporary ? agentEnv : undefined),
-        temporary?.directory,
+        () => database.migrate(agentProgram(), home, agentEnv),
+        () => database.readVersion(agentProgram(), temporary ? agentEnv : undefined),
+        databaseHome,
       );
-    if (placedOpenCode !== null || (googlePlan && !options.preserveStalled))
-      stopFollowing = followOpenCodeRenewals(home, temporary?.directory ?? home, (error) =>
-        journalCaught(error, "runner-worker.followOpenCodeRenewals", null),
-      );
+      if (placed)
+        stopFollowing = database.followRenewals(home, databaseHome, (error) =>
+          journalCaught(error, "runner-worker.followRenewals", null),
+        );
+    }
 
     const toolCalls = new Map<string, { askTeam: boolean }>();
     const waits = agentWaitTracker(emit);
-    const withTestPermit =
-      options.answer && command.type === "run"
-        ? remoteTestPermit(emit, options.answer, waits.begin, recordCloseout)
-        : undefined;
     let waitingForAnswer = 0;
     const safePoint = () =>
       [...toolCalls.values()].every((call) => call.askTeam && waitingForAnswer > 0);
@@ -2280,7 +2048,9 @@ export async function executeRunnerCommand(
           ? restored && restoreRequest.sessionId
           : temporary
             ? undefined
-            : command.resumeSessionId
+            : declared?.program.restoresSessions === false
+              ? undefined
+              : command.resumeSessionId
         : temporary
           ? undefined
           : talk?.resumeSessionId;
@@ -2290,7 +2060,7 @@ export async function executeRunnerCommand(
       requireProviderSession: !!provider,
       ...(temporary
         ? {
-            openCodeHome: temporary.directory,
+            turnHome: temporary.directory,
             onSessionLoaded() {
               loadConfirmed = true;
             },
@@ -2300,28 +2070,18 @@ export async function executeRunnerCommand(
         !provider &&
         !(
           command.type === "helper" &&
-          ["repository_summary", "probe_distill", "probe_write", "consult"].includes(
-            command.purpose,
-          )
+          ["probe_distill", "probe_write", "consult"].includes(command.purpose)
         ),
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
-      ...(options.skills && (repository || task)
-        ? {
-            agentSkills: {
-              claude: options.skills,
-              codex: join(options.skills, RUNNER_SKILL_FOLDERS.codex),
-            },
-          }
-        : {}),
       ...(command.type === "run" && command.hooks?.length ? { workspaceHooks: command.hooks } : {}),
       env: agentEnv,
       agentSecretEnv: envByTarget.agent,
       accountRedaction: redaction,
-      ...(codexTurn ? { codexTurnHome: codexTurn.directory } : {}),
+      ...(accountTurn ? { turnHome: accountTurn.directory } : {}),
       ...(command.type === "run" && command.githubRead
-        ? { serializeTranscript: (record: unknown) => redactedJson(record, githubRead?.tokens()) }
+        ? { serializeTranscript: (record: unknown) => redactedJson(record) }
         : {}),
       ...(githubRead ? { ghConfigDir: githubRead.directory } : {}),
       ...(installed.binPaths.length ? { runtimeBinPaths: installed.binPaths } : {}),
@@ -2337,22 +2097,14 @@ export async function executeRunnerCommand(
       checkpointExcludePaths: inputFiles.map((file) => file.path),
       profile:
         command.type === "login_check"
-          ? { agent: requireRunnerAgent(command.agent), model: null }
-          : googlePlan
-            ? {
-                ...command.profile,
-                agent: requireRunnerAgent(command.profile.agent),
-                model: googleAiPlanModel(command.profile.model),
-              }
-            : {
-                ...command.profile,
-                agent: provider ? "codex" : requireRunnerAgent(command.profile.agent),
-              },
+          ? { agent: command.agent, model: null }
+          : {
+              ...command.profile,
+              ...(provider ? { agent: binding.agent } : {}),
+              ...(databaseTurn ? { model: databaseTurn.model(command.profile.model) } : {}),
+            },
       role: command.type === "review" ? "reviewer" : "implementer",
-      readOnly:
-        command.type === "task"
-          ? command.purpose !== "artifact"
-          : command.type !== "run" && !probeWrite,
+      readOnly: command.type !== "run" && !probeWrite,
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutCheckResults
@@ -2405,8 +2157,8 @@ export async function executeRunnerCommand(
       ...commandTools(command, emit, options.answer, options.signal),
       ...(repositories.addRepository ? { addRepository: repositories.addRepository } : {}),
       captureReply: command.type === "review" || command.type === "helper",
-      prepareOnly: !repository && command.type !== "helper" && !task,
-      itemId: repository || task ? command.itemId : (talk?.itemId ?? job.executionId),
+      prepareOnly: !repository && command.type !== "helper",
+      itemId: repository ? command.itemId : (talk?.itemId ?? job.executionId),
       runId: job.executionId,
       prompt:
         resumed && !temporary
@@ -2436,7 +2188,7 @@ export async function executeRunnerCommand(
         : {}),
       inputFiles: inputFiles.map((file) => ({ ...file, path: join(worktree, file.path) })),
       worktreePath: worktree,
-      pawsRoot: join(task ? worktree : options.workRoot, ".paws"),
+      pawsRoot: join(options.workRoot, ".paws"),
       home,
       signal: options.signal,
       onEvent(event) {
@@ -2478,12 +2230,12 @@ export async function executeRunnerCommand(
               throw new Error("Runner response exceeds size limit");
           }
           if (event.type === "session_update" && event.update.sessionUpdate === "usage_update") {
-            const limits = claudeLimits(event.update["_meta"]?.["_claude/rateLimit"]);
-            if (limits.length) agentLimits = limits;
+            const limits = side?.limits?.live(event.update["_meta"] ?? {});
+            if (limits?.length) agentLimits = limits;
             tokens = Math.max(tokens, event.update.used ?? 0);
             const cost = event.update.cost;
-            if (cost != null)
-              sessionCost = route?.agent === "claude" && cost.amount > 0 ? undefined : cost;
+            // Why: An agent only knows its own maker's prices, not what this provider charges.
+            if (cost != null && !route) sessionCost = cost;
           }
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
@@ -2491,7 +2243,7 @@ export async function executeRunnerCommand(
             const parsed = RunnerEventSchema.safeParse(event);
             if (parsed.success && parsed.data.type === "hook_failed") emit(parsed.data);
           }
-          if (event.type === "progress" && !event.messageChunk) {
+          if (event.type === "progress") {
             const parsed = RunnerEventSchema.safeParse({ type: "progress", text: event.text });
             if (
               parsed.success &&
@@ -2505,9 +2257,7 @@ export async function executeRunnerCommand(
           throw error;
         }
       },
-      publishArtifact: (
-        task ? command.purpose === "artifact" || command.publishArtifacts === true : repository
-      )
+      publishArtifact: repository
         ? {
             async publish(snapshot, context) {
               if (!options.answer) throw new Error("Runner artifact publication is unavailable");
@@ -2533,11 +2283,7 @@ export async function executeRunnerCommand(
                 createHash("sha256").update(bytes).digest("hex") !== artifact.sha256
               )
                 throw new Error("Runner artifact snapshot changed");
-              const file = outputFile(
-                options.outputDirectory,
-                `artifact-${artifact.id}.bytes`,
-                options.resultsGid,
-              );
+              const file = outputFile(options.outputDirectory, `artifact-${artifact.id}.bytes`);
               try {
                 writeFileSync(file, bytes);
                 fsyncSync(file);
@@ -2567,7 +2313,7 @@ export async function executeRunnerCommand(
           }
         : undefined,
       updatePlan:
-        command.type === "run" || command.type === "task"
+        command.type === "run"
           ? {
               async update(steps) {
                 const parsed = RunnerEventSchema.safeParse({ type: "plan", steps });
@@ -2577,7 +2323,6 @@ export async function executeRunnerCommand(
               },
             }
           : undefined,
-      ...(withTestPermit ? { withTestPermit } : {}),
       closeoutProgress: command.type === "run" ? { record: recordCloseout } : undefined,
       pullRequest:
         command.type === "run"
@@ -2594,7 +2339,7 @@ export async function executeRunnerCommand(
             }
           : undefined,
       postUpdate:
-        command.type === "run" || command.type === "task"
+        command.type === "run"
           ? {
               async post(text) {
                 const parsed = RunnerEventSchema.safeParse({ type: "progress", text });
@@ -2670,11 +2415,11 @@ export async function executeRunnerCommand(
     };
     const launch = options.runAgent ?? runAgent;
     const checkedLaunch = async (input: RunAgentOptions) => {
-      if (!codexTurn) return launch(input);
-      if (route) checkRoutedWorkspace(route.agent, input.worktreePath);
+      if (!accountTurn) return launch(input);
+      if (route && !side?.route.full) checkRoutedWorkspace(route.agent, input.worktreePath);
       exitPending = true;
       const result = await launch(input);
-      if (!result.agentExited) throw codexFailure;
+      if (!result.agentExited) throw cleanupFailure;
       exitPending = false;
       return result;
     };
@@ -2698,7 +2443,7 @@ export async function executeRunnerCommand(
             )
         : command.type === "review" && command.reviewCommand
           ? async (input: RunAgentOptions): Promise<RunAgentResult> => {
-              const { base, brief, earlier } = command.reviewCommand!;
+              const { base, brief, earlier, acceptance } = command.reviewCommand!;
               const known = await invokeGit([
                 "-C",
                 worktree,
@@ -2722,12 +2467,13 @@ export async function executeRunnerCommand(
                   authRequired: false,
                   agentExited: true,
                 };
-              const agentName = command.profile.agent === "codex" ? "codex" : "claude";
-              if (!providerCli)
+              const reviewer = command.profile.agent;
+              const review = side?.review;
+              if (!providerCli || !review)
                 return {
                   role: "reviewer",
                   stopReason: "error",
-                  errorMessage: `The installed ${agentName} package has no review tool for this machine`,
+                  errorMessage: `The installed ${reviewer} package has no review tool for this machine`,
                   timedOut: false,
                   cancelled: false,
                   authRequired: false,
@@ -2735,23 +2481,22 @@ export async function executeRunnerCommand(
                 };
               emit({
                 type: "progress",
-                text:
-                  agentName === "codex"
-                    ? `Running codex exec review of ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`
-                    : `Running Claude /code-review ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`,
+                text: `Running ${review.name} ${base.slice(0, 7)}..${command.repository.baseSha.slice(0, 7)}.`,
               });
               return reviewCommandTurn({
                 route,
                 redaction,
-                agent: agentName,
+                agent: reviewer,
+                side: { ...side, review },
                 model: command.profile.model!,
                 ...(command.profile.effort !== undefined ? { effort: command.profile.effort } : {}),
                 base,
                 head: command.repository.baseSha,
                 ...(brief ? { brief } : {}),
                 ...(earlier ? { earlier } : {}),
+                acceptance,
                 worktree,
-                executable: providerCli(agentName),
+                executable: providerCli(reviewer),
                 env: input.env ?? agentEnv,
                 timeoutMs: input.signal
                   ? 2_147_483_647
@@ -2928,7 +2673,7 @@ export async function executeRunnerCommand(
         if (!existsSync(path)) {
           await invokeGit(["-C", worktree, "update-ref", ref, saved.sha]);
           try {
-            closeSync(outputFile(options.outputDirectory, name, options.resultsGid));
+            closeSync(outputFile(options.outputDirectory, name));
             const bases = [
               run.repository.baseSha,
               ...(run.repository.mainSha ? [run.repository.mainSha] : []),
@@ -2955,8 +2700,7 @@ export async function executeRunnerCommand(
               const info = fstatSync(bundle);
               if (!info.isFile() || info.size > 536_870_912)
                 throw new Error("Runner checkpoint exceeds size limit");
-              fchownSync(bundle, process.getuid!(), options.resultsGid);
-              fchmodSync(bundle, 0o640);
+              fchmodSync(bundle, 0o600);
               fsyncSync(bundle);
             } finally {
               closeSync(bundle);
@@ -3096,7 +2840,9 @@ export async function executeRunnerCommand(
     }
     enterPhase("agent");
     const rememberAccount = () => {
-      codexTurn?.remember((folder) => redaction.remember(nativeAccountValues(folder, "codex")));
+      accountTurn?.remember((folder) =>
+        redaction.remember(nativeAccountValues(folder, binding.agent)),
+      );
       const keysHome = agentEnv.HOME ?? home;
       const values = agentKeys(keysHome, [binding.agent]);
       if (values) redaction.remember(values);
@@ -3128,7 +2874,7 @@ export async function executeRunnerCommand(
             authRequired: false,
             agentExited: false,
           }
-        : (runCommand || task) && (options.followUp || runCommand?.closeoutCheckResults)
+        : runCommand && (options.followUp || runCommand.closeoutCheckResults)
           ? await runWithFollowUps(current, options.followUp ?? noFollowUp, runner).finally(endTurn)
           : await runner(current).finally(endTurn);
     rememberAccount();
@@ -3141,7 +2887,7 @@ export async function executeRunnerCommand(
       (storageFull(new Error(run.errorMessage)) ||
         (run.stopReason === "error" && !temporary.hasRoom()))
     )
-      run.errorMessage = FULL;
+      run.errorMessage = fullMessage(side!.label);
     endTurn();
     turnFinished = true;
     waits.stop();
@@ -3240,12 +2986,7 @@ export async function executeRunnerCommand(
     ) {
       run.errorMessage = workerFailure(
         "agent",
-        new Error(
-          pluginStopMessage(
-            run.errorMessage ?? "",
-            command.type === "run" ? command.provider?.program?.program.limitPhrases : undefined,
-          ),
-        ),
+        new Error(pluginStopMessage(run.errorMessage ?? "", declared?.program.limitPhrases)),
         turnEnded(run, lifetime.signal.aborted && !options.signal?.aborted),
         agentKeys(agentEnv.HOME ?? home),
       );
@@ -3288,15 +3029,17 @@ export async function executeRunnerCommand(
     if (sentReplies.length) result.replies = sentReplies.map((text) => redaction.text(text));
     if (startWorkPlan) result.startWork = redaction.text(startWorkPlan);
     if (command.type === "login_check") {
+      const cliLogin = side?.cliLogin;
+      const ownHome = side?.access.homeVariable;
       const loginEnv = {
         ...agentEnv,
-        ...(codexTurn
-          ? { ...accountAgentEnv("codex", home), CODEX_HOME: codexTurn.directory }
+        ...(cliLogin && (accountTurn || !side.access.turnHome)
+          ? accountAgentEnv(command.agent, home)
           : {}),
-        ...(command.agent === "claude" ? accountAgentEnv("claude", home) : {}),
+        ...(accountTurn && ownHome ? { [ownHome.name]: accountTurn.directory } : {}),
       };
       const checked =
-        providerCli && (command.agent === "claude" || command.agent === "codex")
+        providerCli && cliLogin
           ? await checkDeveloperLogin({
               cli: command.agent,
               executable: providerCli(command.agent),
@@ -3304,47 +3047,31 @@ export async function executeRunnerCommand(
               run: options.loginCommand,
             })
           : null;
-      if (codexTurn) rememberAccount();
+      if (accountTurn) rememberAccount();
       const authenticated =
         run.stopReason === "end_turn" &&
         !run.authRequired &&
         !run.errorMessage &&
         (checked?.loggedIn ?? Boolean(run.identity));
-      if (authenticated && providerCli && command.agent === "codex")
-        agentLimits = codexLimits(
-          await (options.codexRateLimits ?? readCodexRateLimits)(
+      const limits = side?.limits;
+      if (authenticated && providerCli && limits)
+        agentLimits = limits.read(
+          await (options.rateLimits ?? ((from, cli) => readRateLimits(limits, from, cli)))(
             loginEnv,
-            providerCli("codex"),
-          ).catch((caughtError2) => {
-            if (caughtError2 instanceof AgentExitUnconfirmed) throw caughtError2;
-            journalCaught(caughtError2, "runner-worker.executeRunnerCommand.providerCli", null);
-            return null;
-          }),
-        );
-      if (authenticated && providerCli && command.agent === "claude")
-        agentLimits = claudeUsageLimits(
-          await (options.claudeRateLimits ?? readClaudeRateLimits)(
-            loginEnv,
-            providerCli("claude"),
-          ).catch((caughtError2) => {
-            if (caughtError2 instanceof AgentExitUnconfirmed) throw caughtError2;
-            journalCaught(caughtError2, "runner-worker.executeRunnerCommand.claudeUsage", null);
+            providerCli(command.agent),
+          ).catch((error) => {
+            if (error instanceof AgentExitUnconfirmed) throw error;
+            journalCaught(error, "runner-worker.executeRunnerCommand.rateLimits", null);
             return null;
           }),
         );
       result.login = {
         agent: command.agent,
         authenticated,
-        method: !authenticated
-          ? "none"
-          : checked?.authMethod === "api_key" || checked?.authMethod === "api_key_helper"
-            ? "api_key"
-            : checked?.authMethod === "claude.ai" || checked?.authMethod === "oauth_token"
-              ? "subscription"
-              : "other",
+        method: !authenticated ? "none" : (cliLogin?.methods[checked?.authMethod ?? ""] ?? "other"),
       };
     }
-    const allowance = googlePlan ? googleAiPlanAllowance(run.errorMessage, Date.now()) : null;
+    const allowance = databaseTurn?.spentLimit(run.errorMessage, Date.now());
     if (allowance) agentLimits = [allowance];
     if (agentLimits.length) result.run = { ...result.run, agentLimits };
     if (tokens > 0) result.run = { ...result.run, tokens };
@@ -3376,7 +3103,7 @@ export async function executeRunnerCommand(
         if (sha !== command.repository.baseSha) {
           const candidatePath = join(options.outputDirectory, "candidate.bundle");
           if (options.preserveStalled) rmSync(candidatePath, { force: true });
-          const fd = outputFile(options.outputDirectory, "candidate.bundle", options.resultsGid);
+          const fd = outputFile(options.outputDirectory, "candidate.bundle");
           closeSync(fd);
           const excluded = bases.filter((base) => base !== sha);
           await fillMissingObjects({
@@ -3401,8 +3128,7 @@ export async function executeRunnerCommand(
             const info = fstatSync(candidate);
             if (!info.isFile() || info.size > 536_870_912)
               throw new Error("Runner candidate exceeds size limit");
-            fchownSync(candidate, process.getuid!(), options.resultsGid);
-            fchmodSync(candidate, 0o640);
+            fchmodSync(candidate, 0o600);
             fsyncSync(candidate);
           } finally {
             closeSync(candidate);
@@ -3458,20 +3184,19 @@ export async function executeRunnerCommand(
     ) {
       const live = await preview;
       const head = result.candidateSha;
-      const changed = (
-        await invokeGit([
-          "-C",
-          worktree,
-          "diff",
-          "--name-only",
-          "-z",
-          command.repository.mainSha ?? command.repository.baseSha,
-          head,
-        ])
-      )
+      const base = command.repository.mainSha ?? command.repository.baseSha;
+      const changed = (await invokeGit(["-C", worktree, "diff", "--name-only", "-z", base, head]))
         .split("\0")
         .filter(Boolean);
+      const applied = await checksForChange({
+        repo: worktree,
+        base,
+        head,
+        policyCommit: base,
+        route: command.closeoutRoute,
+      });
       const ids = command.livePreview.checks
+        .flatMap((c) => (applied ? (applied.find((item) => item.id === c.id) ?? []) : c))
         .filter((c) => !c.paths?.length || anyPathMatches(c.paths, changed, c.except))
         .map((c) => c.id);
       if (live && ids.length) {
@@ -3550,12 +3275,10 @@ export async function executeRunnerCommand(
         : result,
     );
     const redacted =
-      command.type === "run" && command.githubRead
-        ? redactGitHubTokens(serialized, githubRead?.tokens())
-        : serialized;
+      command.type === "run" && command.githubRead ? redactGitHubTokens(serialized) : serialized;
     if (Buffer.byteLength(redacted) > 1_048_576)
       throw new Error("Runner result exceeds size limit");
-    returnCredentials();
+    removeSignIn();
     finishResult(redacted);
     return result;
   } catch (error) {
@@ -3563,19 +3286,18 @@ export async function executeRunnerCommand(
       exitPending = true;
       throw error;
     }
-    if (exitPending || error === codexFailure) throw codexFailure;
-    if (error === handoffFailure) throw handoffFailure;
+    if (exitPending || error === cleanupFailure) throw cleanupFailure;
     const full =
-      issueOpenCode &&
+      ownStorage &&
       (storageFull(error) ||
-        (error instanceof Error && error.message === FULL) ||
+        (error instanceof Error && error.message === fullMessage(side!.label)) ||
         temporary?.hasRoom() === false);
     const installFailure = error instanceof RuntimeInstallFailure;
     if (
       !checks &&
       !full &&
       !installFailure &&
-      ((!repository && !task) || failurePhase === "checkout" || failurePhase === "mise")
+      (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
     const result: RunnerWorkerResult = {
@@ -3585,7 +3307,7 @@ export async function executeRunnerCommand(
         role: command.type === "review" ? "reviewer" : "implementer",
         stopReason: "error",
         errorMessage: full
-          ? FULL
+          ? fullMessage(side!.label)
           : installFailure
             ? error.message
             : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
@@ -3598,11 +3320,11 @@ export async function executeRunnerCommand(
         agentExited: true,
       },
     };
-    returnCredentials();
+    removeSignIn();
     finishResult(JSON.stringify(result));
     return result;
   } finally {
-    returnCredentials();
+    removeSignIn();
     githubRead?.close();
     previewStart.abort();
     await (await preview)?.stop("run_ended");
@@ -3616,10 +3338,6 @@ export async function executeRunnerCommand(
       } catch (error) {
         journalCaught(error, "runner-worker.removeAddedRepositories", command.itemId);
       }
-    if (options.owners && process.getuid?.() !== options.owners.runnerUid) {
-      if (checkout) openRunnerCheckoutToGroup(checkout);
-      openRunnerRunStatesToGroup(options.workRoot);
-    }
     closeSync(eventJournal);
   }
 }
@@ -3633,10 +3351,7 @@ async function installCommandRuntimes(
   emit: (event: RunnerWorkerEvent) => void,
 ): Promise<{ failure?: string; binPaths: string[] }> {
   const runtimes =
-    command.type === "run" ||
-    command.type === "review" ||
-    command.type === "task" ||
-    command.type === "checks"
+    command.type === "run" || command.type === "review" || command.type === "checks"
       ? (command.runtimes ?? [])
       : [];
   if (!runtimes.length) return { binPaths: [] };
@@ -3705,27 +3420,25 @@ export function pluginStopMessage(message: string, phrases: readonly string[] = 
     : message;
 }
 
-function installedProgram(
-  program: RunnerPluginAgentTarget | undefined,
-  host: { base: string; status: string } | undefined,
-) {
-  if (!program || !agentProgramReady(program, host)) return;
-  // Security: A package for a built-in agent starts with that agent's fixed arguments only.
-  const access = agentAccessProfile(program.agent);
-  if (access && !Bun.deepEquals([...access.args], program.program.args)) return;
+function installedProgram(agent: string | null, host: AgentHost | undefined) {
+  const declared = agent === null ? null : installedAgent(agent, host);
+  if (!declared) return;
+  // Security: An agent that ships with the runner starts with its fixed arguments only.
+  const access = agentAccessProfile(declared.agent);
+  if (access && !Bun.deepEquals([...access.args], declared.program.args)) return;
   const base = host?.base ?? RUNNER_AGENTS_BASE;
-  const review = join(base, "plugin-review-bin", program.agent);
   return {
-    command: join(base, "plugin-bin", program.agent),
-    args: program.program.args,
+    declared,
+    command: join(base, "plugin-bin", declared.agent),
+    args: declared.program.args,
     auth: undefined,
-    ...(program.review && existsSync(review) ? { review } : {}),
+    ...(declared.review ? { review: join(base, "plugin-review-bin", declared.agent) } : {}),
   };
 }
 
 export async function runRunnerWorker(options: {
   loadNetwork?: NetworkLoader;
-  pluginInstallation?: { base: string; status: string };
+  pluginInstallation?: AgentHost;
   // Security: Only the local installation can supply the executable and its sign-in mode.
   providerIntegration?: {
     provider: ProviderCapability;
@@ -3740,60 +3453,52 @@ export async function runRunnerWorker(options: {
   home: string;
   signal?: AbortSignal;
   resume?: boolean;
-  skills?: string;
 }): Promise<RunnerWorkerResult> {
-  if (process.getuid?.() === 0 || process.getuid?.() !== options.results.agentUid)
+  if (process.getuid?.() === 0 || process.getuid?.() !== options.results.runnerUid)
     throw new Error("Runner worker identity is invalid");
   const spool = options.spool;
-  const owners = {
-    runnerUid: spool.runnerUid,
-    agentGid: spool.agentGid,
-    agentUid: options.results.agentUid,
-  };
   const job = readRunnerJob(spool, options.executionId);
   const outputDirectory = createRunnerResultDirectory(options.results, options.executionId);
   const binding = executionAccount(job.command);
   const provider = externalProvider(job.command);
-  const packaged =
-    commandAgentPackage(job.command) ??
-    (provider?.runnerIntegrationId === "plugin" ? provider.program : undefined);
-  const program = packaged && installedProgram(packaged, options.pluginInstallation);
-  const plugin = provider?.runnerIntegrationId === "plugin";
-  const installed = plugin || !provider ? program : options.providerIntegration;
+  const plugin = !provider || provider.runnerIntegrationId === "plugin";
+  const agent = commandAgent(job.command);
+  const program = plugin ? installedProgram(agent, options.pluginInstallation) : undefined;
+  const installed = plugin ? program : options.providerIntegration;
   const missingSignIn = `No sign-in for ${binding?.agent} account ${binding?.account.accountId}: sign in under Settings › Agent accounts in Paws`;
-  // Why: An update can replace the program between placing a turn and starting it. That is no missing sign-in, so Paws starts the turn again.
-  const programMissing = (packaged || plugin) && !program;
+  // Why: A damaged or missing program is no missing sign-in, so Paws starts the turn again.
+  const programMissing = plugin && agent !== null && !program;
   let signInError: string | undefined;
-  if (programMissing)
-    signInError = `The installed ${packaged?.agent ?? provider?.providerId} program is not ready, or asks for more than Paws allows.`;
+  if (programMissing) signInError = agentNotReadyMessage(agent);
   else if (provider) {
-    const { program: _program, settingsSnapshotId: _settings, ...identity } = provider;
-    const held = plugin ? identity : options.providerIntegration?.provider;
+    const { settingsSnapshotId: _settings, ...identity } = provider;
+    const held =
+      provider.runnerIntegrationId === "plugin" ? identity : options.providerIntegration?.provider;
     if (
       !installed ||
       !held ||
       !sameProvider(provider, held) ||
       !isAbsolute(installed.command) ||
-      job.credentials
+      job.managedSignIn
     )
       signInError = "This runner cannot receive sign-in credentials for plugin agents yet.";
     else if (
       !binding ||
       !(installed.auth ? [installed.auth] : (["api-key", "access-only"] as const)).some((auth) =>
-        providerSignInReady(options.home, binding.account, owners, {
+        providerSignInReady(options.home, binding.account, {
           provider: held,
           auth,
           publicFields: {},
         }),
       )
     )
-      signInError = "Plugin agent sign-in unavailable. Sign in again.";
-  } else if (binding && !job.credentials) {
+      signInError = "Agent sign-in unavailable. Sign in again.";
+  } else if (binding && !job.managedSignIn) {
     signInError = missingSignIn;
   }
   if (signInError && job.command.type !== "checks")
     return refuseSignIn(
-      { outputDirectory, resultsGid: options.results.resultsGid, resume: options.resume },
+      { outputDirectory, resume: options.resume },
       job.executionId,
       job.command,
       signInError,
@@ -3803,9 +3508,8 @@ export async function runRunnerWorker(options: {
     job,
     loadNetwork: options.loadNetwork,
     ...(installed ? { launch: { command: installed.command, args: installed.args } } : {}),
-    ...(packaged && program && "review" in program && program.review
-      ? { providerCli: () => program.review! }
-      : {}),
+    ...(program ? { installed: program.declared } : {}),
+    ...(program?.review ? { providerCli: () => program.review! } : {}),
     inputs: readRunnerJobInputs(spool, options.executionId),
     ...(job.command.type === "run" || job.command.type === "review" || job.command.type === "checks"
       ? {
@@ -3818,25 +3522,20 @@ export async function runRunnerWorker(options: {
             ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
             : {}),
         }
-      : job.command.type === "task" && job.command.repository
-        ? { repositorySnapshot: runnerTaskRepositoryPath(spool, options.executionId) }
-        : job.command.type === "helper" && job.command.repositories
-          ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
-          : job.command.type === "helper" && job.command.purpose === "probe_write"
-            ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
-            : {}),
+      : job.command.type === "helper" && job.command.repositories
+        ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
+        : job.command.type === "helper" && job.command.purpose === "probe_write"
+          ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
+          : {}),
     outputDirectory,
-    workRoot: job.command.type === "task" ? "/var/lib/paws-agent-tasks" : options.workRoot,
+    workRoot: options.workRoot,
     home: options.home,
-    resultsGid: options.results.resultsGid,
-    owners,
     signal: options.signal,
     resume: options.resume,
     preserveStalled:
       options.resume &&
       job.command.type === "run" &&
       readRunnerAnswer(spool, options.executionId, RUNNER_PRESERVE_STALLED_ID)?.answer === "yes",
-    ...(options.skills ? { skills: options.skills } : {}),
     async answer(requestId, signal) {
       while (true) {
         signal.throwIfAborted();
@@ -3857,23 +3556,8 @@ export async function runRunnerWorker(options: {
           },
           codeAddress: () =>
             readRunnerAnswer(spool, options.executionId, RUNNER_CODE_ADDRESS_ID)?.answer,
-          githubRead(sequence: number) {
-            const published = readRunnerAnswer(
-              spool,
-              options.executionId,
-              runnerGitHubReadId(sequence),
-              { logMissing: false },
-            );
-            if (!published) return null;
-            const value = JSON.parse(published.answer) as { token?: unknown; expiresAt?: unknown };
-            if (!isRunnerToken(value.token)) throw new Error("Runner GitHub read token is invalid");
-            return { token: value.token, expiresAt: Number(value.expiresAt) };
-          },
-          githubReadFailures() {
-            return GITHUB_READ_FAILURES.filter((_, index) =>
-              readRunnerAnswer(spool, options.executionId, runnerGitHubReadFailedId(index + 1)),
-            );
-          },
+          codeHostSocket: () =>
+            readRunnerAnswer(spool, options.executionId, RUNNER_CODE_HOST_SOCKET_ID)?.answer,
           checkpointPublished(sequence: number) {
             return (
               readRunnerAnswer(spool, options.executionId, runnerCheckpointPublishedId(sequence))

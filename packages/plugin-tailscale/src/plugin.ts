@@ -1,51 +1,53 @@
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type NetworkPlugin,
   type PluginHost,
-  type PluginSettingsDeclaration,
 } from "../../../src/plugins/api";
 import { tailscaleCredentialKind, type TailscaleFetch } from "./api";
 import { createTailnetKeys } from "./keys";
 import { checkTailnetSetup } from "./check";
+import { tailscaleComputer } from "./computer";
 import { networkJoin } from "./join";
 import { tailscalePreview } from "./preview";
 
-export const tailscaleSettings = {
+const values = z.strictObject({
+  tag: z
+    .string()
+    .regex(/^tag:[a-z0-9-]+$/)
+    .default("tag:paws-runner")
+    .meta({ title: "Tag for runner VMs" }),
+  keyExpirySeconds: z.int().min(120).max(3600).default(600).meta({ title: "Key life in seconds" }),
+  ephemeral: z.boolean().default(false).meta({ title: "Join as ephemeral devices" }),
+});
+const secrets = z.strictObject({
+  credential: z.string().meta({
+    title: "OAuth client secret or auth key",
+    description:
+      "An OAuth client for the tag with auth_keys and devices:core, plus policy_file:read and dns:read for the full check. A reusable, pre-approved auth key also works.",
+    credentialKind: "tailscale",
+  }),
+});
+const settingsForm = pluginSettings({
   schemaVersion: 1,
   scope: "installation",
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      tag: { type: "string", pattern: "^tag:[a-z0-9-]+$" },
-      keyExpirySeconds: { type: "integer", minimum: 120, maximum: 3600 },
-      ephemeral: { type: "boolean" },
-    },
-  },
-  defaults: { tag: "tag:paws-runner", keyExpirySeconds: 600, ephemeral: false },
-  secrets: [
-    {
-      id: "credential",
-      credentialKind: "tailscale",
-      label: "OAuth client secret or auth key",
-      help: "An OAuth client for the tag with auth_keys and devices:core, plus policy_file:read and dns:read for the full check. A reusable, pre-approved auth key also works.",
-    },
+  values,
+  secrets,
+  links: [
+    { label: "Create an OAuth client", url: "https://login.tailscale.com/admin/settings/oauth" },
   ],
-  fields: [
-    { id: "tag", label: "Tag for runner VMs" },
-    { id: "keyExpirySeconds", label: "Key life in seconds" },
-    { id: "ephemeral", label: "Join as ephemeral devices" },
-  ],
-} as const satisfies PluginSettingsDeclaration;
+});
 
 export const tailscaleDefinition = definePlugin({
   kind: "network",
   name: "tailscale",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.1.2",
   needs: [],
-  settings: tailscaleSettings,
+  hosts: ["login.tailscale.com"],
+  settings: settingsForm,
 });
 
 export function createTailscalePackage(
@@ -57,7 +59,10 @@ export function createTailscalePackage(
   let previous: string | null = null;
   async function keys() {
     const value = await network!.readSecret("credential");
-    const settings = { ...tailscaleSettings.defaults, ...(await network!.settings()) };
+    const settings = {
+      ...settingsForm.defaults,
+      ...(await network!.settings()),
+    } as z.output<typeof values>;
     const identity = JSON.stringify([value, settings]);
     if (!current || identity !== previous) {
       previous = identity;
@@ -90,6 +95,7 @@ export function createTailscalePackage(
       ranges: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"],
       label: "your tailnet",
     },
+    computer: tailscaleComputer,
     preview: tailscalePreview,
   };
 }

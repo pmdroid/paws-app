@@ -10,7 +10,7 @@ import {
   type ExportedAlertRow,
 } from "../db";
 import type { Telemetry } from "../telemetry";
-import { readAlerts, type AlertSeverity } from "./alerts";
+import { readAlerts, type AlertCodeHost, type AlertSeverity } from "./alerts";
 
 export const ALERTS_EXPORT_JOB = "alerts.export";
 export const ALERTS_EXPORT_EVERY_MS = 60_000;
@@ -56,11 +56,11 @@ export async function exportAlerts(
   db: Db,
   telemetry: Telemetry,
   now = Date.now(),
-  options?: { workspaceId?: string; agents?: Parameters<typeof readAlerts>[3] },
+  options?: { workspaceId?: string; codeHost?: AlertCodeHost },
 ): Promise<void> {
   const open = new Map<string, ExportedAlertRow>();
   const workspaceId = options?.workspaceId;
-  for (const alert of await readAlerts(db, now, undefined, options?.agents, workspaceId)) {
+  for (const alert of await readAlerts(db, now, undefined, workspaceId, options?.codeHost)) {
     // Security: Only workspace admins may see the budget, and the export has no workspace role.
     if (alert.id.startsWith("cost_budget:")) continue;
     open.set(alert.id, {

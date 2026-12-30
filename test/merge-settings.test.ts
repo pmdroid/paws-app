@@ -13,11 +13,9 @@ import {
 import { createFakeRepositoryConfigReader } from "../src/repository-config";
 import { readConfigText } from "./saved-settings";
 import { handleMergeSettingsRequest, type MergeSettingsOptions } from "../src/settings";
-import { tempStore } from "./pglite";
 import { tempHome } from "./helpers";
 
 const PAWS = "843abf82-7a05-4340-b47b-2c81fe6e6e16";
-const PAYMENTS = "4179d503-3ec3-4be7-a8ef-4415a2d9b5e9";
 
 describe("config.toml [merge]", () => {
   test("[merge] parallel reads from 1 to 5", () => {
@@ -34,9 +32,7 @@ describe("config.toml [merge]", () => {
       mainMoved: "ci",
     });
     for (const value of MAIN_MOVED) {
-      const config = parseConfigToml(
-        `[merge]\nmain_moved = "${value}"\n\n[merge.projects."${PAWS}"]\nmain_moved = "${value}"\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "${value}"\n`,
-      );
+      const config = parseConfigToml(`[merge]\nmain_moved = "${value}"\n`);
       const settings = readMergeSettings(config);
       expect(settings.default.mainMoved).toBe(value);
       const path = tempHome();
@@ -45,7 +41,7 @@ describe("config.toml [merge]", () => {
     }
   });
 
-  test("lanes always split by project and person, and an item without a project merges on its own", async () => {
+  test("lanes always split by project and person, and an item without a project merges on its own", () => {
     const item = (id: string, project: string | null, owner: string | null) => ({
       id,
       project,
@@ -55,18 +51,6 @@ describe("config.toml [merge]", () => {
     expect(mergeLaneKey(item("B", PAWS, "bob"))).toBe(`${PAWS}:bob`);
     expect(mergeLaneKey(item("C", null, "ann"))).toBe("C");
     expect(mergeLaneKey(item("D", PAWS, null))).toBe(`${PAWS}:`);
-
-    const config = parseConfigToml(
-      `[merge]\nlanes = ["person"]\nlane = "label"\nno_project = "lane"\ncomment_quiet_seconds = 120\ncomment_max_wait_seconds = 600\nreview_wait_max_seconds = 1200\n`,
-    );
-    const settings = readMergeSettings(config);
-    expect(settings).toEqual(readMergeSettings(parseConfigToml("")));
-    const path = tempHome();
-    await writeMergePolicy(path, { default: settings.default }, storedMerge(config));
-    const text = readConfigText(path);
-    expect(text).not.toMatch(
-      /^(lanes|lane|no_project|comment_quiet_seconds|comment_max_wait_seconds) =/m,
-    );
     expect(REVIEW_WAIT_MAX_SECONDS).toBe(900);
   });
 
@@ -109,52 +93,13 @@ describe("Merging settings API", () => {
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      sessionDone: "pull_request",
-      sessionQuietMinutes: 10,
     });
   });
 
-  test("a standalone workspace only sees session timing while Linear is connected", async () => {
-    const { db, close } = await tempStore();
-    try {
-      const options = { ...fixture().options, store: db, workspaceId: "workspace" };
-      const view = async (method = "GET") =>
-        (await handleMergeSettingsRequest(
-          request(
-            method,
-            method === "PUT" ? { default: { order: "queue", mainMoved: "ci" } } : undefined,
-          ),
-          options,
-        ))!.json();
-      await db.run((q) =>
-        q.exec(
-          q.orm
-            .insert(q.t.workspace)
-            .values({ id: "workspace", name: "Acme", linearOrganizationId: null, createdAt: 1 }),
-        ),
-      );
-      expect(await view()).not.toHaveProperty("sessionDone");
-      expect(await view("PUT")).not.toHaveProperty("sessionDone");
-      await db.run((q) =>
-        q.exec(
-          q.orm.insert(q.t.issueSourceInstall).values({
-            id: "ls",
-            source: "linear",
-            instance: "linear",
-            workspaceId: "workspace",
-            accountId: "org",
-            state: "connected",
-            createdAt: 1,
-            updatedAt: 1,
-          }),
-        ),
-      );
-      expect(await view()).toHaveProperty("sessionDone", "pull_request");
-      await db.run((q) => q.exec(q.orm.update(q.t.issueSourceInstall).set({ revokedAt: 2 })));
-      expect(await view()).not.toHaveProperty("sessionDone");
-    } finally {
-      await close();
-    }
+  test("when Paws finishes a tracker's session is not a merging setting", async () => {
+    const { options } = fixture();
+    const body = { default: { order: "queue", mainMoved: "ci" }, sessionDone: "settled" };
+    expect((await handleMergeSettingsRequest(request("PUT", body), options))?.status).toBe(400);
   });
 
   test("each main_moved value saves and reads back, and saving the unchanged page succeeds", async () => {
@@ -240,7 +185,7 @@ describe("Merging settings API", () => {
     const { options, audits } = fixture();
     useMemorySettings(
       options.home,
-      `[merge]\nmain_moved = "closeout"\nci_fix_attempts = 5\n\n[merge.projects."${PAYMENTS}"]\norder = "github-queue"\n\n[[merge.rules]]\nlabel = "Bug"\nmain_moved = "overlap"\n\n[merge.repositories."acme/platform"]\npackages = ["apps/*"]\n\n[queue]\nstart_timeout_hours = 12\n`,
+      `[merge]\nmain_moved = "closeout"\n\n[queue]\nstart_timeout_hours = 12\n`,
     );
     const stored = (await (await handleMergeSettingsRequest(request(), options))!.json()) as {
       default: unknown;
@@ -267,13 +212,9 @@ describe("Merging settings API", () => {
       parallel: 1,
       conflictProneAfter: 2,
       conflictProneDays: 7,
-      sessionDone: "pull_request",
-      sessionQuietMinutes: 10,
     });
     const text = readConfigText(options.home);
     expect(text).toContain("[queue]\nstart_timeout_hours = 12");
-    expect(text).not.toContain("[merge.projects.");
-    expect(text).not.toContain("[[merge.rules]]");
     const config = loadSettings(options.home);
     expect(readMergeSettings(config)).toEqual({
       default: { order: "queue", mainMoved: "ci" },
@@ -290,7 +231,6 @@ describe("Merging settings API", () => {
         "Workspace default when main moved: Always update the branch and run Closeout again → Always update the branch and wait for CI",
       ],
     ]);
-    expect(text).not.toContain("ci_fix_attempts");
 
     await handleMergeSettingsRequest(request("PUT", body), options);
     expect(audits).toHaveLength(1);

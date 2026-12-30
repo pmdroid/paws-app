@@ -186,7 +186,10 @@ export default [
     api: reviewApi(),
     async act(page: Page) {
       await showIssueView(page, "detailed");
-      await page.locator(".issue-actions-menu summary").click();
+      if (await page.locator(".work-details-open").isVisible())
+        await page.locator(".work-details-open").click();
+      const menu = page.locator(".issue-actions-menu summary");
+      if (await menu.isVisible()) await menu.click();
       await page.getByRole("button", { name: "Run history" }).click();
       await page.locator("section.review-findings").scrollIntoViewIfNeeded();
     },

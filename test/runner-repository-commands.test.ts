@@ -1,15 +1,15 @@
+import { openStoreWithAgents } from "./agent-facts";
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { generateKeyPairSync } from "node:crypto";
 import {
   bindWorkItemRepository,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
-import { MINIMUM_RUNNER_VERSION, verifyRunnerCommand } from "../src/runner-protocol";
+import { checkRunnerCommand } from "../src/runner-protocol";
 import {
   createRepositoryCommandsHttp,
   enqueueRepositoryCommand,
@@ -21,7 +21,7 @@ import {
 } from "../src/runner-repository-commands";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import { workspaceId } from "../src/workspace";
-import { seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { pgliteServer, tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 
@@ -89,7 +89,7 @@ async function fixture(store?: Db) {
       (q) =>
         q.orm
           .insert(q.t.runnerHostStatus)
-          .values({ runnerId, runnerVersion: MINIMUM_RUNNER_VERSION.join("."), reportedAt: now }),
+          .values({ runnerId, runnerVersion: CURRENT_RUNNER_RELEASE, reportedAt: now }),
     );
   const item = await insertQueuedItem(db, { id: "item-1", now, branchName: "paws/item-1" });
   await bindWorkItemRepository(
@@ -97,11 +97,8 @@ async function fixture(store?: Db) {
     item.id,
     repositoryBinding({ id: repository, baseSha: "a".repeat(40) }),
   );
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -136,8 +133,8 @@ async function fixture(store?: Db) {
     const response = await workHttp(new Request("https://paws.invalid/v1/commands"), runnerId);
     const { commands } = (await response!.json()) as { commands: unknown[] };
     return commands.map((envelope) => {
-      const verified = verifyRunnerCommand(envelope, {
-        trustedKeys: new Map([["fixture", publicKey]]),
+      const verified = checkRunnerCommand(envelope, {
+        agentRules: runnerAgentRules,
         runnerId,
         workspaceId: workspace,
         now,
@@ -373,7 +370,7 @@ test("a runner rebase resolves with the runner's result, and as failed on a time
 
 test("a rebase whose result arrives on another instance resolves within a second", async () => {
   const server = await pgliteServer();
-  const other = await openPawsStore({ url: server.url, pgliteDir: "" });
+  const other = await openStoreWithAgents({ url: server.url, pgliteDir: "" });
   const stop = new AbortController();
   let rebased: Promise<unknown> = Promise.resolve();
   try {

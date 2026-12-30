@@ -1,17 +1,16 @@
 export {
   EnrollmentTokenSchema,
-  GitHubReadExpiryError,
-  githubReadExpiryAllowed,
   openRunnerDaemon,
   type RunnerDaemon,
   type RunnerDaemonOptions,
 } from "./daemon";
 export { RunnerRequestError, RunnerTransportError, transportFailure } from "./transport";
-export { isIdentityRejected } from "./transport";
+export { isIdentityRejected, isTemporaryFailure } from "./transport";
 export {
   createFakeIssueVmDiskHelper,
+  fileIssueVmDiskHelper,
+  ISSUE_VM_DISK_DIR,
   issueVmDisks,
-  systemdIssueVmDiskHelper,
   type IssueVmClone,
   type IssueVmDisk,
   type IssueVmDiskHelper,
@@ -29,15 +28,14 @@ export {
   type IssueVmMachine,
   type IssueVmMachineSize,
   type IssueVmReconcile,
-  type IssueVmSleepRefusal,
+  type IssueVmPackageFailure,
   type IssueVmStopReason,
   type IssueVmUnits,
 } from "./issue-vm-machines";
+export { createCodeHostRelay, type CodeHostRelay } from "./code-host-relay";
 export { createGitRelay, type GitRelay } from "./git-relay";
-export { heldCredentialsLeft } from "./credential-store";
 export { createRunnerHostSampler, type RunnerHostSamplerOptions } from "./host";
 export { sampleRunnerFilesystems } from "./host";
-export { createRunnerHostMetricsReporter } from "./node-exporter";
 export type { RunnerGrantRequest, RunnerGrant, RunnerEventDelivery } from "./work";
 
 export type { RunnerDownloadedInputs } from "./inputs";

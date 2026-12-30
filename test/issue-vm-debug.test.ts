@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createLinearProjectIssues, type LinearClient } from "../packages/plugin-linear/src/linear";
+import { linearSourceDefinition as linearDefinition } from "../packages/plugin-linear/src/linear/source";
 import {
   createIssueVmDebug,
   ISSUE_VM_DEBUG_PATH,
@@ -99,12 +100,14 @@ test("debug checks the GitHub admin's current tracker link and fresh team member
       install,
       provider: install,
       source: {
+        definition: linearDefinition,
+        label: "Linear",
         member: (_workspaceId: string, ...args: Parameters<typeof install.member>) =>
           install.member(...args),
         testIssues: install.projectIssues.status,
       },
     };
-    const debug = createIssueVmDebug({ store: db, scope, install: () => active });
+    const debug = createIssueVmDebug({ store: db, scope, installs: () => [active] });
     const origin = "https://paws.test";
     const check = async () =>
       (
@@ -221,6 +224,8 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
         install,
         provider: install,
         source: {
+          definition: linearDefinition,
+          label: "Linear",
           member: install.member,
           testIssues: (_workspaceId: string, ...args: Parameters<typeof tracker.status>) =>
             tracker.status(...args),
@@ -228,7 +233,7 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
       };
       return createIssueVmDebug({
         store,
-        install: (id) => (installed && id === install.workspaceId ? active : null),
+        installs: (id) => (installed && id === install.workspaceId ? [active] : []),
         get scope() {
           return { ...fixtureScope, workspaceId };
         },
@@ -266,10 +271,15 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
     );
     expect((await get()).status).toBe(401);
     expect((await get(fixture.cookie)).status).toBe(403);
+    const asMember = { cookie: fixture.cookie, "x-paws-csrf": fixture.csrfToken };
+    expect((await post({ identifier: "PAS-1" }, asMember)).status).toBe(403);
     workspaceId = "another-workspace";
     expect((await get(fixture.adminCookie)).status).toBe(404);
     workspaceId = "workspace";
-    expect(await (await get(fixture.adminCookie)).json()).toEqual({ enabled: true });
+    expect(await (await get(fixture.adminCookie)).json()).toEqual({
+      enabled: true,
+      tracker: "Linear",
+    });
     expect((await post({ identifier: "PAS-1" }, { "x-paws-csrf": "wrong" })).status).toBe(403);
     expect((await post({ identifier: "PAS-1" }, { origin: "https://other.test" })).status).toBe(
       403,
@@ -291,7 +301,10 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
     );
     replaceDuringCheck = true;
     expect((await post({ identifier: "PAS-1" })).status).toBe(404);
-    expect((await get(fixture.adminCookie)).status).toBe(404);
+    expect(await (await get(fixture.adminCookie)).json()).toEqual({
+      enabled: false,
+      missing: expect.stringContaining("No connected tracker has test issues"),
+    });
     replaceDuringCheck = false;
     installed = true;
     allow = false;
@@ -303,7 +316,8 @@ test("debug preflight uses an authenticated, exact scoped Linear read and report
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({
       identifier: "PAS-1",
-      linearUrl: "https://linear.app/smoke/issue/PAS-1",
+      url: "https://linear.app/smoke/issue/PAS-1/smoke-test?ignore=true",
+      tracker: "Linear",
       delegated: true,
       pawsUrl: null,
       phase: null,

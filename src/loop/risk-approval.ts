@@ -11,9 +11,12 @@ import {
   getCandidateRiskSteps,
   getRiskFixSteps,
   getWorkItemSteps,
+  itemOwnerScopeRowSteps,
   listLinkAsksSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
+  pawsWorkInWorkspaceSteps,
   openLinkAsksSteps,
+  recordWaitSteps,
   saveCheckpointSteps,
   saveRiskFixSteps,
   workspaceMemberSteps,
@@ -22,7 +25,7 @@ import {
   type CandidateRisk,
   type Db,
   type LinkAsk,
-  type McpWorkOrigin,
+  type OutsideOrigin,
   type Q,
   type RiskFix,
   type Steps,
@@ -44,7 +47,7 @@ export function riskGateOn(publicUrl: string | null | undefined): boolean {
 
 export type FixRisk = { changed: string[]; paths: string[] };
 
-/* Invariant: Whether head S may merge as far as its risk goes. A normal-tier head, or any head on a Paws whose risk gate is off, needs nothing. A high-risk or unclassified head needs a person's approval of S in Paws, or of an earlier head with the same patch against main (`samePatch`), as after a rebase. With automatic approval enabled, clean stored reviews of this exact head and policy can also satisfy the gate. That evidence never carries over to another head. A Linear reply never approves, so only `approve` decisions count for manual approvals. Work an external agent added through MCP has no such shortcuts: whatever its tier and whether or not the gate is on, S merges only once a person approved S itself. No automatic approval, same patch or fix carries over to it. A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when none of the files the fix itself changed since the approved head is a high-risk path. A fix is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The comparison is recorded for S either way: it names the approved head and why the approval carried over, or the high-risk paths the next ask lists. */
+/* Invariant: Whether head S may merge as far as its risk goes. A normal-tier head, or any head on a Paws whose risk gate is off, needs nothing. A high-risk or unclassified head needs a person's approval of S in Paws, or of an earlier head with the same patch against main (`samePatch`), as after a rebase. With automatic approval enabled, clean stored reviews of this exact head and policy can also satisfy the gate. That evidence never carries over to another head. A Linear reply never approves, so only `approve` decisions count for manual approvals. Work an external agent added through MCP, work Paws made from it, and work whose source Paws can't tell have no such shortcuts: whatever its tier and whether or not the gate is on, S merges only once a person approved S itself. No automatic approval, same patch or fix carries over to it. A fix Paws made after the latest approval (CI, a review, a comment) keeps that approval when none of the files the fix itself changed since the approved head is a high-risk path. A fix is commits on top of the approved patch; a rebase that changed the patch is not one and asks. The comparison is recorded for S either way: it names the approved head and why the approval carried over, or the high-risk paths the next ask lists. */
 export async function riskApprovalFor(
   store: Db,
   input: {
@@ -74,7 +77,7 @@ export async function riskApprovalFor(
       );
     }
   };
-  if ((await store.run((q) => mcpWorkOriginSteps(q, input.itemId))) !== null) {
+  if ((await store.run((q) => outsideOriginSteps(q, input.itemId))) !== null) {
     const approvals = await store.run((q) => riskApprovalsSteps(q, input.itemId));
     if (!approvals.some((ask) => ask.headCommit === input.head)) return "missing";
     humanApproved(input.head, "exact");
@@ -189,28 +192,47 @@ export function riskAskDetail(risk: CandidateRisk | null, fix: RiskFix | null = 
     : `High-risk paths changed: ${line.replace(/^Risk: high — /, "")}.`;
 }
 
-/* Security: The ask for work an external agent added through MCP. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
-export function mcpRiskAskDetail(clientName: string | null, head: string): string {
-  const name = (clientName ?? "")
+/* Security: The ask for work an external agent added through MCP, or for work Paws made from it. The client name is the connection's own untrusted text: one line, without the quotes it is shown in, and never longer than 80 characters. */
+export function outsideRiskAskDetail(origin: OutsideOrigin, itemId: string, head: string): string {
+  const name = (origin === "unknown" ? "" : (origin.clientName ?? ""))
     .replace(/[\p{Cc}\p{Cf}\u201c\u201d]/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80)
     .trim();
   const through = name === "" ? "" : ` through “${name}”`;
-  return `This work was added by an external agent${through}. A person has to approve commit ${shortCommit(head)} before it merges.`;
+  const why =
+    origin === "unknown"
+      ? "Paws can't tell where this work comes from."
+      : origin.itemId === itemId
+        ? `This work was added by an external agent${through}.`
+        : `This work comes from work that an external agent added${through}.`;
+  return `${why} A person has to approve commit ${shortCommit(head)} before it merges.`;
 }
 
+export function outsideWorkReason(origin: OutsideOrigin, itemId: string): string {
+  if (origin === "unknown") return "Paws can't tell where this work comes from";
+  return origin.itemId === itemId
+    ? "an external agent added this work"
+    : "this work comes from work an external agent added";
+}
+
+/* Security: Who may decide the ask for outside work: a workspace admin, or the member who started this item. Starting the work it comes from is not enough. */
 export function* mayDecideMcpRiskSteps(
   q: Q,
-  origin: McpWorkOrigin,
+  itemId: string,
   actor: { workspaceId: string; userId: string },
 ): Steps<boolean> {
-  if (actor.workspaceId !== origin.workspaceId) return false;
-  const member = yield* workspaceMemberSteps(q, origin.workspaceId, actor.userId);
+  const { workspaceId } = actor;
+  const scope = yield* itemOwnerScopeRowSteps(q, itemId);
+  const own = scope?.workspaceId
+    ? scope.workspaceId === workspaceId
+    : yield* pawsWorkInWorkspaceSteps(q, itemId, workspaceId);
+  if (!scope || !own) return false;
+  const member = yield* workspaceMemberSteps(q, workspaceId, actor.userId);
   if (!workspaceMemberUsable(member)) return false;
   if (isWorkspaceAdmin(member.role)) return true;
-  const start = yield* workStartSteps(q, origin.itemId);
+  const start = yield* workStartSteps(q, itemId);
   return start?.startedBy != null && start.startedBy === actor.userId;
 }
 
@@ -226,8 +248,8 @@ export async function askRiskApproval(
 ): Promise<"asked" | "unavailable"> {
   const item = await store.run((q) => getWorkItemSteps(q, input.item.id));
   if (item === null || item.cancelRequested || item.state !== "merge_queue") return "unavailable";
-  const origin = await store.run((q) => mcpWorkOriginSteps(q, item.id));
-  if (origin === null && !riskGateOn(input.publicUrl)) return "unavailable";
+  const outside = await store.run((q) => outsideOriginSteps(q, item.id));
+  if (outside === null && !riskGateOn(input.publicUrl)) return "unavailable";
   await closeLinkAsksOnHead(store, item.id, input.head, input.now);
   if ((await openRiskAsk(store, item.id)) !== null) return "asked";
   const risk = await store.run((q) => getCandidateRiskSteps(q, item.id, input.head));
@@ -236,37 +258,44 @@ export async function askRiskApproval(
   const why = broken
     ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
     : riskAskDetail(risk, fix);
-  await store.transaction((q) =>
-    askWithLinkSteps(q, {
+  await store.transaction(function* (q) {
+    const { question } = yield* askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,
       kind: "risk",
       head: input.head,
-      detail: origin
+      detail: outside
         ? [
-            mcpRiskAskDetail(origin.clientName, input.head),
+            outsideRiskAskDetail(outside, item.id, input.head),
             ...(risk?.tier === "normal" ? [] : [why]),
           ].join("\n\n")
         : why,
       publicUrl: input.publicUrl,
-      ...(origin
+      ...(outside
         ? {
             title: `Commit ${shortCommit(input.head)} needs a person's approval before it merges.`,
             linkOptional: true,
           }
         : {}),
       now: input.now,
-    }),
-  );
+    });
+    if (question.status === "open")
+      yield* recordWaitSteps(
+        q,
+        { itemId: item.id, reason: "head_approval", questionId: question.id, lookAt: null },
+        question.createdAt,
+      );
+  });
   emitJobReady(store);
   return "asked";
 }
 
-export function* approveRiskSteps(
+export function* reverifyRiskSteps(
   q: Q,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
   now: number,
+  movedHead?: string,
 ): Steps<{ applied: boolean; jobReady: boolean }> {
   if (item.state !== "awaiting_input") return { applied: false, jobReady: false };
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
@@ -274,12 +303,14 @@ export function* approveRiskSteps(
     yield* saveCheckpointSteps(q, item.id, {
       ...item.checkpoint,
       phase: "verifying",
-      wipCommit: linkAsk.headCommit,
+      wipCommit: movedHead ?? linkAsk.headCommit,
     });
   const job = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
-    jobKey: `risk-approved:${linkAsk.questionId}`,
-    payload: { itemId: item.id, decide: true },
+    jobKey: movedHead ? `risk-moved:${linkAsk.questionId}` : `risk-approved:${linkAsk.questionId}`,
+    payload: movedHead
+      ? { itemId: item.id, runId: item.currentRunId, recheckHead: true, failClosed: true }
+      : { itemId: item.id, decide: true },
     now,
   });
   return { applied: true, jobReady: job.inserted };

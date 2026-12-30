@@ -1,112 +1,82 @@
 import type { InstalledAgent } from "../agents";
-import { addAgentNotice, agentName, installedName, loadAgents } from "./agents";
+import { addAgentNotice, loadAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import {
+  accountPlugins,
+  providerKeyInput,
+  providerKeyRow,
+  type ProviderKey,
+} from "./provider-keys";
 import { routeHref } from "./route";
 import { settingsStatus } from "./settings-markup";
-import { settingsAreEditable } from "./settings-pages";
+import { setPersonalAgents, settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
 
-const states = {
-  ready: ["ok", "Ready"],
-  missing: ["attention", "Missing"],
-  refused: ["bad", "Refused"],
-  "used-up": ["bad", "No credit left"],
-} as const;
-const hints = {
-  ready: "Paws never shows a saved key.",
-  missing: "Paste an API key from the provider. Paws checks it before saving.",
-  refused: "The provider refused this key. Replace it to resume the waiting work.",
-  "used-up": "Add credit with the provider and save the key again, or replace it.",
-};
 const BEFORE_SWITCHING =
   "All members' new work will use the workspace's keys. Work that already started keeps its account. Set a spending limit with each provider first.";
+
+const BEFORE_LETTING_MEMBERS_PAY =
+  "If you let members pay, work that already started keeps the workspace's keys. If a key stops working, that work goes on with the member's own account once they sign in.";
+
+const SIGN_INS_REMOVED =
+  "Members' own agent sign-ins are removed once their running work ends. If you switch back, they sign in again.";
+
+const NO_PROVIDER = `<p class="settings-empty">No provider is installed. <a href="${routeHref({ view: "workspace", page: "plugins" })}">Add a provider</a>.</p>`;
 
 type View = {
   payer: "member" | "workspace";
   machines: boolean;
   agents: readonly InstalledAgent[] | null;
-  keys: { agent: string; required: boolean; state: keyof typeof states }[];
+  keys: ProviderKey[];
 };
 
-const isRemoved = (view: View, id: string) =>
-  view.agents !== null && !view.agents.some((agent) => agent.id === id);
-
-function keyRow(view: View, { agent, state }: View["keys"][number], editing: boolean) {
-  const name = agentName(view.agents ?? [], agent);
-  const removed = isRemoved(view, agent);
-  const [tone, label] = states[state];
-  const id = "workspace-key-" + agent;
-  const button = (action: string, text: string) =>
-    `<button type="button" class="btn compact" data-action="${action}" data-agent="${esc(agent)}" aria-label="${text} the ${esc(name)} key">${text}</button>`;
-  if (removed)
-    return settingsRow(
-      {
-        label: installedName(view.agents, agent) + " API key",
-        hint:
-          state === "missing"
-            ? "Add this agent again or choose another one for the work."
-            : state === "ready"
-              ? "The saved key is kept and works again when the agent is added."
-              : "The saved key no longer works. Remove it, or replace it once the agent is added again.",
-      },
-      settingsStatus("attention", "Not installed") +
-        (state === "missing" ? "" : ` ${button("remove", "Remove")}`),
-    );
-  const controls =
-    state === "missing" || editing
-      ? `<form data-agent="${esc(agent)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" required> <button type="submit" class="btn compact">Save key</button>${editing ? " " + button("cancel", "Cancel") : ""}</form>`
-      : `<div class="settings-buttons">${button("replace", "Replace")}${button("remove", "Remove")}</div>`;
-  return settingsRow(
-    {
-      label: name + " API key",
-      hint: hints[state],
-      ...(state === "missing" || editing ? { controlId: id } : {}),
-    },
-    settingsStatus(tone, label) + " " + controls,
-  );
-}
-
 function missingLine(view: View) {
-  const missing = view.keys
-    .filter((key) => key.required && (key.state !== "ready" || isRemoved(view, key.agent)))
-    .map((key) => {
-      const name = agentName(view.agents ?? [], key.agent);
-      return isRemoved(view, key.agent) ? `the ${name} agent` : `a working ${name} key`;
-    });
-  if (!view.keys.some((key) => key.required)) missing.push("an agent chosen for work");
+  const missing: string[] = [];
+  if (!view.keys.some((key) => key.state === "ready")) missing.push("a working provider key");
   if (!view.machines) missing.push("a VM host or a cloud provider");
-  return missing.length ? `Still needed: ${missing.join(", ")}.` : "";
+  return missing.length ? `Still needed: ${missing.join(" and ")}.` : "";
 }
 
-function markup(view: View, editing: string | null) {
+function confirmation() {
+  return `<div role="alert">${settingsRow(
+    { label: "Let the workspace pay?", hint: SIGN_INS_REMOVED },
+    `<div class="acct-buttons"><button type="button" class="btn compact primary" data-action="confirm">Let the workspace pay</button><button type="button" class="btn compact" data-action="cancel">Cancel</button></div>`,
+  )}</div>`;
+}
+
+function markup(view: View, editing: string | null, confirming: boolean) {
   const workspace = view.payer === "workspace";
   const missing = missingLine(view);
-  const note = missing || (workspace ? "" : BEFORE_SWITCHING);
+  const note = missing || (workspace ? BEFORE_LETTING_MEMBERS_PAY : BEFORE_SWITCHING);
   const action = workspace
     ? `<button type="button" class="btn compact" data-action="member">Let members pay</button>`
     : `<button type="button" class="btn compact" data-action="workspace" ${missing ? "disabled" : ""}>Let the workspace pay</button>`;
   return `<fieldset class="settings-agents">
   ${settingsSection("Who pays")}
-  ${settingsRow(
-    {
-      label: workspace ? "The workspace pays" : "Each member pays",
-      hint: workspace
-        ? "New work uses the workspace's keys. Members need no agent account."
-        : "Work runs on the agent account of the person who asked for it.",
-    },
-    action + (note ? `<p class="ds-hint">${esc(note)}</p>` : ""),
-  )}
+  ${
+    confirming
+      ? confirmation()
+      : settingsRow(
+          {
+            label: workspace ? "The workspace pays" : "Each member pays",
+            help: workspace
+              ? "New work uses the workspace's keys. Members need no agent account."
+              : "Work runs on the agent account of the person who asked for it.",
+          },
+          action + (note ? `<p class="ds-hint">${esc(note)}</p>` : ""),
+        )
+  }
   ${settingsRow(
     { label: "Machines", hint: "Work the workspace pays for runs only in issue VMs." },
     view.machines
       ? settingsStatus("ok", "Ready")
-      : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "issue-vms" })}">Set up VMs</a>`,
+      : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Set up VMs</a>`,
   )}
-  ${settingsSection("Workspace keys")}
-  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => keyRow(view, key, key.agent === editing)).join("")}
+  ${settingsSection("Providers")}
+  ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}${accountPlugins(view.agents, view.keys)}
   </fieldset>`;
 }
 
@@ -125,13 +95,20 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
   let view: View | undefined;
   let busy = false;
   let known: View["agents"] = null;
-  const nameOf = (agent: string) => agentName(view?.agents ?? [], agent);
-  const paint = (message = "", failed = false, editing: string | null = null) => {
+  const nameOf = (name: string) => view?.keys.find((key) => key.name === name)?.label ?? name;
+  const keyPath = (name: string) =>
+    `/api/runners/agent-accounts/workspace/provider-keys/${encodeURIComponent(name)}`;
+  const paint = (
+    message = "",
+    failed = false,
+    editing: string | null = null,
+    confirming = false,
+  ) => {
     if (!current()) return;
     renderMarkup(
       root,
       (view
-        ? markup(view, editing)
+        ? markup(view, editing, confirming)
         : '<button type="button" class="btn" data-action="retry">Retry loading who pays</button>') +
         `<p role="${failed ? "alert" : "status"}">${esc(message)}</p>`,
       { preserveEdits: false },
@@ -162,6 +139,8 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     ]);
     known = listed?.agents ?? known;
     view = ok ? { ...(data as View), agents: known } : undefined;
+    if (current() && view)
+      setPersonalAgents(view.payer === "member", known?.length ? true : undefined);
     paint(ok ? message : (data.error ?? "Could not load who pays."), failed || !ok, editing);
   }
   async function run(work: () => Promise<void>) {
@@ -191,46 +170,58 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
       return load(data.error ?? "Could not save. Try again.", true, editing);
     });
   root.onclick = (event) => {
-    const button = (event.target as Element).closest<HTMLElement>("[data-action]");
+    const button = (event.target as Element).closest<HTMLElement>(
+      "[data-action], [data-key-action]",
+    );
     const action = button?.dataset.action;
-    const agent = button?.dataset.agent;
+    const keyAction = button?.dataset.keyAction;
+    const name = button?.dataset.provider;
     if (action === "retry") void run(() => load());
-    if (action === "cancel") paint();
-    if (action === "replace" && agent) {
-      paint("", false, agent);
-      root.querySelector<HTMLInputElement>("#workspace-key-" + agent)?.focus();
+    if (keyAction === "check" && name)
+      void change(
+        () => call(keyPath(name) + "/check", "POST"),
+        `${nameOf(name)} accepted the saved key.`,
+      );
+    if (keyAction === "cancel") paint();
+    if ((keyAction === "replace" || keyAction === "add") && name) {
+      paint("", false, name);
+      root.querySelector<HTMLInputElement>(`#${CSS.escape(providerKeyInput(name))}`)?.focus();
     }
     if (
-      action === "remove" &&
-      agent &&
+      keyAction === "remove" &&
+      name &&
       confirm(
-        `Remove the workspace's ${nameOf(agent)} key? Work that the workspace pays for waits until you add another.`,
+        `Remove the workspace's ${nameOf(name)} key? ${
+          view?.payer === "member"
+            ? "Work that still uses it goes on with the member's own account once they sign in."
+            : "Work that uses it waits until you save another."
+        }`,
       )
     )
-      void change(
-        () => call(`/api/runners/agent-accounts/workspace-keys/${agent}`, "DELETE"),
-        `${nameOf(agent)} key removed.`,
-      );
-    if (action !== "workspace" && action !== "member") return;
-    if (action === "workspace" && !confirm(BEFORE_SWITCHING)) return;
+      void change(() => call(keyPath(name), "DELETE"), `${nameOf(name)} key removed.`);
+    if (action === "workspace" || action === "cancel") {
+      paint("", false, null, action === "workspace");
+      const next = action === "workspace" ? "cancel" : "workspace";
+      root.querySelector<HTMLElement>(`[data-action="${next}"]`)?.focus();
+      return;
+    }
+    if (action !== "confirm" && action !== "member") return;
+    const payer = action === "confirm" ? "workspace" : "member";
     void change(
-      () => call("/api/runners/agent-accounts/payer", "PUT", { payer: action, from: view?.payer }),
-      action === "workspace"
+      () => call("/api/runners/agent-accounts/payer", "PUT", { payer, from: view?.payer }),
+      payer === "workspace"
         ? "The workspace pays for new work."
         : "Members pay for new work with their own accounts.",
     );
   };
   root.onsubmit = (event) => {
     event.preventDefault();
-    const agent = (event.target as HTMLElement).dataset.agent!;
-    const input = root.querySelector<HTMLInputElement>("#workspace-key-" + agent)!;
+    const form = event.target as HTMLFormElement;
+    const name = form.dataset.providerKey!;
+    const input = form.querySelector<HTMLInputElement>("input")!;
     const key = input.value.trim();
     input.value = "";
-    void change(
-      () => call(`/api/runners/agent-accounts/workspace-keys/${agent}`, "PUT", { key }),
-      `${nameOf(agent)} key saved.`,
-      agent,
-    );
+    void change(() => call(keyPath(name), "PUT", { key }), `${nameOf(name)} key saved.`, name);
   };
   void run(() => load());
 }

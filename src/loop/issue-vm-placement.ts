@@ -1,17 +1,17 @@
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
-import { isResponseTaskMode, type RepositoryBinding } from "../core";
+import type { AgentSignInNeed, RepositoryBinding } from "../core";
 import {
-  getTaskModeSteps,
   getWorkItemSteps,
   hasLiveIssueVm,
   itemQuestionStatusSteps,
   latestItemIssueVmSteps,
   missingModelOptions,
   modelsNotProbedReason,
-  pluginAgentLabel,
+  needsProviderRoute,
   runnerVerdictsMissing,
   runnerVerdictsOnly,
+  setIssueVmProbesSteps,
   type ItemRunnerVerdicts,
   type ItemRunnerVerdictsOutcome,
   type ProbeProfile,
@@ -19,15 +19,19 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { replaceOldIssueVmSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
-import { missingAgentAccountSteps, type MissingAgentAccount } from "./item-reads";
+import { missingAgentAccountSteps } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
 import { settleItemAwake, type RunnerWaitState } from "./runner-waits";
 
 type Settings = ReturnType<typeof loadSettings>;
 type Options = RunnerWaitState["options"];
+
+// Why: Paws can't use a routing rule's agent before the VM's runner has checked it, so the VM checks it too.
+export type AdmissionProfiles = AgentProfiles & { refusedRoute?: AgentProfile };
 
 export type IssueVmPlacementState = {
   readonly store: RunnerWaitState["store"];
@@ -46,11 +50,11 @@ export type IssueVmPlacementState = {
     q: Q,
     item: WorkItemRecord,
     onBlocked?: (reason: string) => void,
-  ) => Steps<AgentProfiles | undefined>;
+  ) => Steps<AdmissionProfiles | undefined>;
   readonly readRepositoryAdmission: (item: WorkItemRecord) => Promise<void>;
   readonly noteRunnerSetup: (
     itemIds: readonly string[],
-    missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
+    missingAccounts: ReadonlyMap<string, AgentSignInNeed>,
     handoff?: string,
   ) => Promise<void>;
 };
@@ -60,10 +64,7 @@ export async function prepareIssueVm(
   item: WorkItemRecord,
   issueVm: NonNullable<Options["issueVm"]>,
 ) {
-  if (
-    (state.options.readRepositoryConfig || item.brief?.issueVmIntake) &&
-    state.repositoryAdmissions.get(item.id)?.version !== item.version
-  )
+  if (state.repositoryAdmissions.get(item.id)?.version !== item.version)
     await state.readRepositoryAdmission(item);
   const now = state.now();
   const prepared = await state.store.transaction(function* (q: Q) {
@@ -85,29 +86,11 @@ export async function prepareIssueVm(
 async function noteMissingAccount(
   state: IssueVmPlacementState,
   itemId: string,
-  missing: MissingAgentAccount,
+  missing: AgentSignInNeed,
   handoff?: string,
 ) {
   await settleItemAwake(state, itemId);
   await state.noteRunnerSetup([itemId], new Map([[itemId, missing]]), handoff);
-}
-
-/* Why: A question starts with only its implementer signed in, and its live VM skips the usual
- * account check. Work that turns into code is therefore checked here.
- */
-export async function heldForCodeAccounts(
-  state: IssueVmPlacementState,
-  item: WorkItemRecord,
-  handoff?: string,
-): Promise<boolean> {
-  const missing = await state.store.transaction(function* (q: Q) {
-    if (yield* itemAgentWaitSteps(q, item.id)) return "unavailable";
-    const profiles = yield* state.admissionProfilesSteps(q, item);
-    return profiles ? yield* missingAgentAccountSteps(q, item.id, profiles) : null;
-  });
-  if (missing === "unavailable") return true;
-  if (missing) await noteMissingAccount(state, item.id, missing, handoff);
-  return missing !== null;
 }
 
 export function* placeAndReportIssueVmSteps(
@@ -119,19 +102,27 @@ export function* placeAndReportIssueVmSteps(
   const now = state.now();
   const item = yield* getWorkItemSteps(q, itemId);
   if (yield* itemAgentWaitSteps(q, itemId)) return null;
-  let profiles: AgentProfiles | undefined;
-  if (
-    item &&
-    options?.create !== false &&
-    !hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId))
-  ) {
+  let profiles: AdmissionProfiles | undefined;
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  if (item && options?.create !== false && !hasLiveIssueVm(vm)) {
     profiles = yield* state.admissionProfilesSteps(q, item);
     // Why: Work that has no agent can't use a VM, and a new one can cost money.
     if (!profiles) return null;
+  } else if (item && options?.create !== false && ["queued", "running"].includes(item.state)) {
+    const next = yield* state.admissionProfilesSteps(q, item);
+    if (next && vm) {
+      yield* setIssueVmProbesSteps(q, { id: vm.id, ...issueVmProbes(q, next) });
+      yield* replaceOldIssueVmSteps(q, {
+        itemId,
+        runId: item.currentRunId,
+        agents: [next.implementer.agent, next.reviewer.agent],
+        runner: state.options.issueVmRunner?.() ?? null,
+        now,
+      });
+    }
   }
   const placement = yield* state.options.issueVm!(q, itemId, now, {
-    probeAgent: profiles?.implementer.agent,
-    probeProfiles: profiles && [profiles.implementer, profiles.reviewer].map(probeProfile),
+    ...(profiles && issueVmProbes(q, profiles)),
     ...options,
     ...(item?.brief?.issueVmIntake
       ? { repository: state.repositoryAdmissions.get(itemId)?.repository ?? null }
@@ -146,6 +137,14 @@ const probeProfile = ({ agent, model, effort }: AgentProfile): ProbeProfile => (
   agent,
   model,
   ...(effort === undefined ? {} : { effort }),
+});
+
+const issueVmProbes = (q: Q, { implementer, reviewer, refusedRoute }: AdmissionProfiles) => ({
+  probeAgent: implementer.agent,
+  // Why: A runner lists only the agent's own models, so a probe has nothing to say about a provider's.
+  probeProfiles: [implementer, reviewer, ...(refusedRoute ? [refusedRoute] : [])]
+    .filter((profile) => !needsProviderRoute(q, profile))
+    .map(probeProfile),
 });
 
 export function* itemRunnersSteps(
@@ -178,12 +177,16 @@ export function* itemRunnersSteps(
   const outcome = yield* itemRunners(q, itemId, profile, now, repository);
   const verdicts = runnerVerdictsOnly(outcome);
   if (!verdicts) return runnerVerdictsMissing(outcome)!;
-  if (item.state === "queued" && reviewer && reviewer.agent !== profile.agent) {
+  if (
+    item.state === "queued" &&
+    reviewer &&
+    !needsProviderRoute(q, reviewer) &&
+    (reviewer.agent !== profile.agent || needsProviderRoute(q, profile))
+  ) {
     const vm = yield* latestItemIssueVmSteps(q, itemId);
     if (
       vm?.state === "awake" &&
-      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null) &&
-      !isResponseTaskMode(yield* getTaskModeSteps(q, itemId))
+      verdicts.runners.some((r) => r.id === vm.runnerId && r.rejection === null)
     ) {
       const review = runnerVerdictsOnly(
         yield* itemRunners(q, itemId, { ...reviewer, role: "reviewer" }, now, repository),
@@ -193,17 +196,13 @@ export function* itemRunnersSteps(
         return { ...review, runners: [own] };
     }
   }
-  const agentLabel = pluginAgentLabel(q, verdicts.agent);
-  if (agentLabel !== undefined) verdicts.agentLabel = agentLabel;
   if (profile.model) {
     const status = yield* itemQuestionStatusSteps(
       q,
       item.id,
       missingModelReason("implementer", profile.agent, profile.model),
     );
-    if (status === "open" || status === "queued") verdicts.awaitingModelAnswer = true;
-    if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
-      modelVerdicts.set(itemId, verdicts);
+    if (!status && missingModelOptions(verdicts.runners)) modelVerdicts.set(itemId, verdicts);
   }
   return verdicts;
 }
@@ -212,13 +211,13 @@ export function* ownerHasRunnerSteps(
   state: IssueVmPlacementState,
   q: Q,
   itemId: string,
-): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
+): Steps<boolean | "no-agent-account" | AgentSignInNeed | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item) return null;
   if (yield* itemAgentWaitSteps(q, itemId)) {
     const choice = yield* itemAgentSteps(q, itemId);
-    return choice && choice.reason !== null && choice.retired
-      ? { reason: "no-agent-account", agent: "grok" }
+    return choice?.reason && choice.gone
+      ? { reason: "no-agent-account", agent: choice.gone.agent }
       : null;
   }
   if (state.options.issueVm && hasLiveIssueVm(yield* latestItemIssueVmSteps(q, itemId)))
@@ -229,11 +228,6 @@ export function* ownerHasRunnerSteps(
     const missing = yield* missingAgentAccountSteps(q, itemId, profiles);
     if (missing) return missing;
   }
-  const readiness = state.options.ownerHasRunner?.(
-    q,
-    itemId,
-    profiles.implementer.agent,
-    state.now(),
-  );
+  const readiness = state.options.ownerHasRunner?.(q, itemId, profiles.implementer, state.now());
   return readiness ? yield* readiness : null;
 }

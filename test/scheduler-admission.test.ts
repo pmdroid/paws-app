@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import {
@@ -11,14 +12,17 @@ import {
   insertQueuedItem,
   insertRun,
   listQueuePositions,
+  listWaitsSteps,
   putWorkspaceUser,
   type Db,
 } from "../src/db";
 import { asc, sql, type SQL } from "drizzle-orm";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { JOB_KIND } from "../src/core";
 import { confirmFakeMergePg, workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { saveSchedulingContext } from "./scheduling-context";
 import { postedTexts, startTestWork, testIssue } from "./start-work";
 
@@ -65,8 +69,70 @@ test("while no code host runs, only work without a GitHub repository is admitted
     const missing = { now: 1000, codeHostMissing: true };
     assert.deepEqual(await workspaceDispatch(db, missing), ["folder", "question"]);
     assert.equal((await getWorkItem(db, "github"))?.state, "queued");
+    const waits = () => db.run((q) => listWaitsSteps(q, ["github"]));
+    assert.equal((await waits())[0]?.reason, "code_host_missing");
     // Invariant: It starts by itself once a code host runs.
     assert.deepEqual(await workspaceDispatch(db, { now: 2000 }), ["github"]);
+    assert.deepEqual(await waits(), []);
+  } finally {
+    await close();
+  }
+});
+
+test.each([
+  [
+    "a code host that has not answered",
+    "no-answer",
+    "owner/repo's Closeout policy read is waiting for Example Host (Example Host has not answered for 30 min (HTTP 500)).",
+  ],
+  [
+    "a folder that can't be read",
+    "folder",
+    "owner/repo's Closeout policy can't be read (Paws could not read its copy of the folder for 30 min (HTTP 500)); Paws starts it once it can read the folder",
+  ],
+  [
+    "a broken file",
+    "unreadable",
+    "owner/repo has no usable Closeout policy on main (HTTP 500); Paws starts it once main has one",
+  ],
+  [
+    "an outage saved without a reason",
+    undefined,
+    "owner/repo has no usable Closeout policy on main (HTTP 500); Paws starts it once main has one",
+  ],
+] as const)("%s holds queued work and says why", async (_, reason, why) => {
+  const { db, close } = await tempStore();
+  try {
+    await insertQueuedItem(db, { id: "held", now: 0 });
+    await bindWorkItemRepository(db, "held", repository);
+    await seed(db, (q) =>
+      q.orm.insert(q.t.closeoutPolicyOutage).values({
+        ...{ repository: "owner/repo", startedAt: 0, error: "HTTP 500", reason },
+        ...{ policyPath: ".agents/closeout.yaml", mainSha: "" },
+      }),
+    );
+    const lines: string[] = [];
+    const options = {
+      now: 1000,
+      codeHostLabel: "Example Host",
+      log: (line: string) => lines.push(line),
+    };
+    assert.deepEqual(await workspaceDispatch(db, options), []);
+    assert.deepEqual(lines, [`item held held: ${why}`]);
+    const [wait] = await db.run((q) => listWaitsSteps(q, ["held"]));
+    assert.equal(wait?.reason, "policy_outage");
+    assert.equal(wait?.deadlineAt, 86_400_000);
+    const phases = await db.run((q) =>
+      currentPhasesForItemsSteps(q, ["held"], 1000, {
+        kind: "dashboard",
+        workspaceId: null,
+        runnerNames: "all",
+        issues: "all",
+        accessDetail: true,
+      }),
+    );
+    assert.equal(phases.get("held")?.currentPhase.text, why);
+    assert.equal((await getWorkItem(db, "held"))?.state, "queued");
   } finally {
     await close();
   }
@@ -179,7 +245,7 @@ test("blocker depth stays on the active item when a merged row shares its issue"
   }
 });
 
-async function runnerWithSlots(db: Db, capacity: number): Promise<void> {
+async function runners(db: Db, ids: string[]): Promise<void> {
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -194,19 +260,19 @@ async function runnerWithSlots(db: Db, capacity: number): Promise<void> {
     tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", 0)),
     now: 0,
   });
-  await exec(
-    db,
-    sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES('runner',${workspace.id},${userId},'runner','active',0,1000)`,
-  );
-  await exec(db, sql`INSERT INTO runner_capacity(runner_id,capacity) VALUES('runner',${capacity})`);
+  for (const id of ids)
+    await exec(
+      db,
+      sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES(${id},${workspace.id},${userId},${id},'active',0,1000)`,
+    );
 }
 
-async function placeOnRunner(db: Db, itemId: string): Promise<void> {
+async function placeOnRunner(db: Db, itemId: string, runnerId: string): Promise<void> {
   const run = await insertRun(db, { itemId, now: 0, status: "active" });
   await exec(
     db,
     sql`INSERT INTO runner_work(run_id,runner_id,workspace_id,generation,runner_fence,command_id,lease_until)
-    SELECT ${run.id},id,workspace_id,1,0,${`cmd-${itemId}`},${60_000} FROM runner WHERE id='runner'`,
+    SELECT ${run.id},id,workspace_id,1,0,${`cmd-${itemId}`},${60_000} FROM runner WHERE id=${runnerId}`,
   );
 }
 
@@ -221,11 +287,14 @@ async function leaveRunner(db: Db, itemId: string): Promise<void> {
 test("a waiting item's place in line moves up as items ahead start or leave", async () => {
   const { db, close } = await tempStore();
   try {
-    await runnerWithSlots(db, 2);
-    for (const id of ["busy-1", "busy-2"]) {
+    await runners(db, ["runner-1", "runner-2"]);
+    for (const [id, runnerId] of [
+      ["busy-1", "runner-1"],
+      ["busy-2", "runner-2"],
+    ] as const) {
       await insertQueuedItem(db, { id, now: 0 });
       await applyWorkItemEvent(db, id, "dispatched");
-      await placeOnRunner(db, id);
+      await placeOnRunner(db, id, runnerId);
     }
     const ready = ["a", "b", "c", "d"];
     for (const [index, id] of ready.entries()) await insertQueuedItem(db, { id, now: index + 1 });
@@ -280,10 +349,10 @@ test("a waiting item's place in line moves up as items ahead start or leave", as
 test("queued items wait for a free runner slot, and work in flight keeps its slot", async () => {
   const { db, close } = await tempStore();
   try {
-    await runnerWithSlots(db, 2);
+    await runners(db, ["runner-1", "runner-2"]);
     await insertQueuedItem(db, { id: "busy", now: 0 });
     await applyWorkItemEvent(db, "busy", "dispatched");
-    await placeOnRunner(db, "busy");
+    await placeOnRunner(db, "busy", "runner-1");
     for (const [index, id] of ["a", "b", "c"].entries())
       await insertQueuedItem(db, { id, now: index + 1 });
     assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ["a"]);
@@ -333,6 +402,9 @@ test("work stuck in flight with no job is queued again and doesn't block other s
     await insertQueuedItem(db, { id: "next", now: 1 });
     await bindWorkItemRepository(db, "next", repository);
     const now = 10 * 60_000;
+    await pickUpWork(db, now);
+    const tick = await claimNextJob(db, { now, queues: [JOB_KIND.schedulerTick] });
+    assert.equal(tick?.queue, JOB_KIND.schedulerTick);
     assert.deepEqual(await workspaceDispatch(db, { now }), ["next"]);
     const claimed = [await claimNextJob(db, { now }), await claimNextJob(db, { now })].map(
       (job) => `${job?.queue}:${(job?.payload as { itemId?: string } | undefined)?.itemId}`,
@@ -364,6 +436,7 @@ test("an item in merge_queue whose merge job is gone fails closed into a re-veri
     });
     await exec(db, sql`UPDATE job SET status='dead', finished_at=0 WHERE id=${finished}`);
     const now = 10 * 60_000;
+    await pickUpWork(db, now);
     await workspaceDispatch(db, { now });
     assert.equal((await getWorkItem(db, merging))?.state, "verifying");
     const job = await claimNextJob(db, { now });
@@ -396,6 +469,7 @@ test("an item in merge_queue with a parked merge job is left in the queue", asyn
       now: 0,
     });
     await exec(db, sql`UPDATE job SET status='done', finished_at=0 WHERE id=${older}`);
+    await pickUpWork(db, 10 * 60_000);
     await workspaceDispatch(db, { now: 10 * 60_000 });
     assert.equal((await getWorkItem(db, waiting))?.state, "merge_queue");
     const pending = await db.run((q) =>

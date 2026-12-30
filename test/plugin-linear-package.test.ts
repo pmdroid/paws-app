@@ -13,7 +13,12 @@ test("the built Linear package returns the source directly through the public AP
   expect(source).not.toHaveProperty("engine");
   expect(source).not.toHaveProperty("engineVersion");
   expect(await source.webhookReady!()).toBe(false);
-  for (const method of [source.startSession, source.member, source.testIssues, source.receive])
+  for (const method of [
+    source.sessionStart?.start,
+    source.member,
+    source.testIssues,
+    source.receive,
+  ])
     expect(typeof method).toBe("function");
 });
 

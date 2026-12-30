@@ -61,6 +61,15 @@ const commentSeconds = z
   .max(MAX_COMMENT_WAIT_SECONDS, `must be at most ${MAX_COMMENT_WAIT_SECONDS} seconds`);
 
 export const repositoryMergeSchema = z.strictObject({
+  ready_for_review: z
+    .discriminatedUnion("mode", [
+      z.strictObject({
+        mode: z.literal("green_and_quiet"),
+        quiet_minutes: z.number().int().min(1).max(120).optional(),
+      }),
+      z.strictObject({ mode: z.enum(["checks_passed", "never"]) }),
+    ])
+    .optional(),
   packages: z
     .array(
       z

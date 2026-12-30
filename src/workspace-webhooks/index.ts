@@ -8,3 +8,4 @@ export {
   WEBHOOK_SETUP_REDEEM_PATH,
   WEBHOOK_SETUP_SETTINGS_PATH,
 } from "./setup";
+export { HTTP_CONTRACTS, webhookContracts } from "./http-contracts";

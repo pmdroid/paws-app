@@ -130,10 +130,10 @@ export function groupingRun(data: FindingGroupsResponse): string {
       ? "Daily grouping is off. Turn it on under Change."
       : "Daily grouping is off. A workspace admin can turn it on.";
   const run = data.lastRun;
-  if (!run) return "No grouping run yet. Daily grouping requires a workspace helper key.";
+  if (!run) return "No grouping run yet. Daily grouping needs background helpers.";
   const when = `${utcDate(run.startedAt)} UTC`;
   if (run.status === "failed")
-    return `The run on ${when} failed. Check the workspace helper key and try again tomorrow.`;
+    return `The run on ${when} failed. ${data.canChange ? "Check" : "An admin can check"} Workspace › Background helpers. The next run is tomorrow.`;
   if (run.finishedAt === null) return `Grouping has been running since ${when}.`;
   if (run.skipReason) return `Last run ${when}. Skipped: ${run.skipReason}`;
   const seconds = ((run.finishedAt - run.startedAt) / 1000).toFixed(1);

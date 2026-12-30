@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { consumeWorkspaceBootstrap, putWorkspaceUser, runnerNamedBindings } from "../../src/db";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../../src/runner-coordinator";
+import { openRunnerCoordinator } from "../../src/runner-coordinator";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import type { RunnerHealthResult } from "../../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
@@ -15,7 +15,6 @@ export async function probeRunnerDaemonHealth(
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const identity = join(root, "identity");
-  await initializeRunnerCoordinator(identity);
   const keyPath = join(root, "server.key");
   const certPath = join(root, "server.pem");
   const generated = Bun.spawnSync(
@@ -72,39 +71,33 @@ export async function probeRunnerDaemonHealth(
   const errors: unknown[] = [];
   const options = {
     root: identity,
-    tls,
-    hostname: "127.0.0.1",
     onError: (error: unknown) => errors.push(error),
   };
+  const enrollment = (port: number) => ({
+    url: "https://localhost",
+    listener: { tls, hostname: "127.0.0.1", port },
+  });
   let coordinator = await openRunnerCoordinator({
     eventKey: Buffer.alloc(32, 7),
     ...options,
     db,
-    port: 0,
+    enrollment: enrollment(0),
   });
-  const runnerPort = coordinator.port;
-  const browser = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    tls,
-    fetch: (input) => coordinator.hostEnrollment(input),
-  });
+  const runnerPort = coordinator.enrollmentPort!;
   const daemonOptions = {
     root: join(root, "daemon"),
-    controlPlaneUrl: `https://127.0.0.1:${browser.port}`,
-    runnerApiUrl: `https://127.0.0.1:${runnerPort}`,
+    controlPlaneUrl: `https://127.0.0.1:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
-    allowedRepositories: [],
     accountBindings: () => held,
   };
   let held: { bindingId: string; agent: "codex" }[] = [];
   let daemon = openRunnerDaemon(daemonOptions);
   try {
-    const enrollment = await coordinator.control.createEnrollment(principal, {
+    const pending = await coordinator.control.createEnrollment(principal, {
       name: "Health runner",
     });
 
-    const paired = await daemon.enroll("Health runner", enrollment.token);
+    const paired = await daemon.enroll("Health runner", pending.token);
     if (paired.phase !== "paired") throw new Error("Runner enrollment failed");
     await coordinator.control.setStatus(principal, paired.runnerId, "active");
     assert.equal(paired.phase, "paired");
@@ -137,16 +130,12 @@ export async function probeRunnerDaemonHealth(
     assert.deepEqual(await daemon.postHealth(result), { duplicate: false });
     assert.deepEqual(await daemon.postHealth(result), { duplicate: true });
     assert.deepEqual(await coordinator.health.read(paired.runnerId, command.commandId), result);
-    observe(
-      "daemon validates signed health commands and delivers immutable results over real mTLS",
-      true,
-      {
-        signedCommandVerified: true,
-        firstDuplicate: false,
-        retryDuplicate: true,
-        persisted: true,
-      },
-    );
+    observe("daemon validates health commands and delivers immutable results", true, {
+      signedCommandVerified: true,
+      firstDuplicate: false,
+      retryDuplicate: true,
+      persisted: true,
+    });
     await assert.rejects(daemon.postHealth({ ...result, agentExited: false }), RunnerRequestError);
     const login = await coordinator.health.request(principal, paired.runnerId, {
       type: "login_check",
@@ -200,7 +189,7 @@ export async function probeRunnerDaemonHealth(
       eventKey: Buffer.alloc(32, 7),
       ...options,
       db,
-      port: runnerPort,
+      enrollment: enrollment(runnerPort),
     });
     daemon = openRunnerDaemon(daemonOptions);
     assert.deepEqual(await daemon.postHealth(result), { duplicate: true });
@@ -219,7 +208,6 @@ export async function probeRunnerDaemonHealth(
     );
   } finally {
     daemon.close();
-    await browser.stop(true);
     await coordinator.stop();
     await close();
   }

@@ -9,7 +9,6 @@ import {
   noteRunnerSeenSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerHostStatusSteps,
-  recordRunnerRepositoriesSteps,
   setAgentAccountEnabledSteps,
   signOutAgentAccountSteps,
   type Db,
@@ -20,15 +19,16 @@ import {
   createRunnerPlacement,
   type PlacementRefusal,
 } from "../src/runner-placement";
-import {
-  MINIMUM_RUNNER_VERSION,
-  RUNNER_ACCOUNT_PROTOCOL,
-  RUNNER_MEMORY_ACCOUNT_PROTOCOL,
-} from "../src/runner-protocol";
+import { RUNNER_ACCOUNT_PROTOCOL, RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
-import { offerFixtureModels, sealedCredentialSecret, seed } from "./pglite-fixtures";
+import {
+  CURRENT_RUNNER_RELEASE,
+  offerFixtureModels,
+  sealedCredentialSecret,
+  seed,
+} from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -39,7 +39,7 @@ async function seedAccount(
   db: Db,
   workspaceIdValue: string,
   ownerUserId: string,
-  agent: "claude" | "codex" | "grok",
+  agent: "claude" | "codex" | "opencode",
   signedIn: boolean,
 ) {
   const created = await db.transaction((q) =>
@@ -47,7 +47,6 @@ async function seedAccount(
       workspaceId: workspaceIdValue,
       ownerUserId,
       agent,
-      label: `${agent}-${ownerUserId}`,
       now: NOW,
     }),
   );
@@ -84,11 +83,11 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       now: NOW,
     }),
   );
-  const grokSignedOut = await seedAccount(db, workspace.id, userId, "grok", true);
+  const opencodeSignedOut = await seedAccount(db, workspace.id, userId, "opencode", true);
   await db.transaction((q) =>
     signOutAgentAccountSteps(q, {
       workspaceId: workspace.id,
-      accountId: grokSignedOut,
+      accountId: opencodeSignedOut,
       now: NOW + 1,
     }),
   );
@@ -122,13 +121,7 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       tokenHash: workspaceTokenHash(token),
       runnerId,
       name: `paws-vm-${vmId.toLowerCase()}`,
-      certificate: {
-        fingerprint: "issue-vm-fp",
-        serial: "1",
-        pem: "pem",
-        notBefore: NOW,
-        notAfter: NOW + 86_400_000,
-      },
+      runnerTokenHash: "issue-vm-fp",
       now: NOW + 1,
     }),
   );
@@ -165,10 +158,9 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
     yield* recordRunnerHostStatusSteps(
       q,
       runnerId,
-      { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
+      { runnerVersion: CURRENT_RUNNER_RELEASE },
       NOW + 4,
     );
-    yield* recordRunnerRepositoriesSteps(q, runnerId, [REPOSITORY], NOW + 4);
     yield* recordRunnerAccountCapabilitySteps(
       q,
       runnerId,
@@ -286,13 +278,7 @@ test("first-boot enrollment is one-use, deadline-bound and fenced on firewall-co
         tokenHash,
         runnerId: workspaceId(NOW + 1),
         name: runnerName,
-        certificate: {
-          fingerprint: "first-boot-fp",
-          serial: "42",
-          pem: "fixture",
-          notBefore: NOW,
-          notAfter: NOW + 86_400_000,
-        },
+        runnerTokenHash: "first-boot-fp",
         now: NOW + 1,
       }),
     );

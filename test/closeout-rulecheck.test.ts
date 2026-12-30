@@ -145,6 +145,17 @@ function commitChange(git: (...args: string[]) => string, repo: string) {
   return [git("rev-parse", "origin/main"), git("rev-parse", "HEAD")] as const;
 }
 
+test("a cancelled Rulecheck run cannot return a clean receipt", async () => {
+  const { repo, git, bin, order } = setup("base-rule");
+  const [base, head] = commitChange(git, repo);
+  const env = {
+    PATH: [bin("system", "0.4.0"), dirname(Bun.which("git")!), "/bin"].join(delimiter),
+  };
+  const result = await runRulecheck({ repo, base, head, env, signal: AbortSignal.abort() });
+  expect(result?.outcome).not.toBe("clean");
+  expect(order()).toEqual([]);
+});
+
 test("Rulecheck skips the base before spawning and runs once the head changes", async () => {
   const { root, repo, git, bin } = setup("base-rule");
   const base = git("rev-parse", "HEAD");
@@ -485,7 +496,6 @@ test('a runner work turn with closeoutChecks "full" keeps the Stop hook and tool
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: {
       command: process.execPath,
       args: [
@@ -607,7 +617,6 @@ test.each([
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     mise: { path: mise },
     async runAgent() {
       throw new Error("Checks started an agent");

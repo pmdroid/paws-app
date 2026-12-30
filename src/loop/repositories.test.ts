@@ -1,12 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
-import {
-  getWorkItemSteps,
-  insertRunSteps,
-  syncWorkspaceMemberSteps,
-  writeRepositoryDescriptionSteps,
-  type Db,
-} from "../db";
+import { getWorkItemSteps, insertRunSteps, syncWorkspaceMemberSteps, type Db } from "../db";
 import { createFakeRepositoryConfigReader } from "../repository-config";
 import { listedRepository, repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
 import {
@@ -23,7 +17,7 @@ afterAll(() => Promise.all(stores.map((store) => store.close())));
 
 const SHA = "a".repeat(40);
 
-async function setup(options: { mode?: string; repositories?: string[] } = {}) {
+async function setup(options: { repositories?: string[] } = {}) {
   const handle = await tempStore();
   stores.push(handle);
   const db: Db = handle.db;
@@ -36,9 +30,6 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
         .values({ id: "ws", linearOrganizationId: null, name: "ws", createdAt: 0 }),
     );
     yield* insertWorkItemSteps(q, "item");
-    yield* q.exec(
-      q.orm.insert(q.t.workItemTask).values({ itemId: "item", mode: options.mode ?? "code" }),
-    );
     yield* q.exec(
       q.orm
         .insert(q.t.workItemRepository)
@@ -65,10 +56,6 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
         .insert(q.t.workspaceRepository)
         .values({ workspaceId: "ws", repository: "other/secret", teamId: "ops" }),
     );
-    yield* writeRepositoryDescriptionSteps(q, {
-      ...{ workspaceId: "ws", repository: "acme/web", text: "The website." },
-      ...{ source: "admin", contentHash: null, now: 1 },
-    });
   });
   const run = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 0 }));
   const item = (await db.run((q) => getWorkItemSteps(q, "item")))!;
@@ -88,22 +75,20 @@ async function setup(options: { mode?: string; repositories?: string[] } = {}) {
 
 test("a code-mode item's brief lists the delegator's other repositories with descriptions", async () => {
   const { db, item } = await setup();
-  const note = (await repositoryNote(db, item))!;
-  expect(note.split("\n").slice(1, 4)).toEqual([
-    "acme/docs",
-    "acme/web: The website.",
-    "ops/infra",
-  ]);
   const { read } = createFakeRepositoryConfigReader({
     "acme/web": "version: 1\ndescription: Site.",
   });
-  expect(await repositoryNote(db, item, read)).toContain("acme/web: Site.");
+  const note = (await repositoryNote(db, item, read))!;
+  expect(note.split("\n").slice(1, 4)).toEqual(["acme/docs", "acme/web: Site.", "ops/infra"]);
   expect(note).not.toContain("acme/app");
   expect(note).not.toContain("other/secret");
   expect(note).toContain("add_repository, at most 5 per run");
   expect(note).toContain("needs its own issue");
-  const tools = (await repositoryTools(db, item))!;
+  const tools = (await repositoryTools(db, item, read))!;
   expect(tools.definitions.map((tool) => tool.name)).toEqual(["list_repositories"]);
+  expect((await tools.call("list_repositories", {})).text).toBe(
+    "acme/docs\nacme/web: Site.\nops/infra",
+  );
   expect((await tools.call("list_repositories", { after: "acme/web" })).text).toBe("ops/infra");
 });
 
@@ -122,10 +107,7 @@ test("list_repositories and its parameter are described, within the host tool li
   });
 });
 
-test("an item that is not in code mode or has no other repository gets no list", async () => {
-  const answer = await setup({ mode: "answer" });
-  expect(await repositoryNote(answer.db, answer.item)).toBeNull();
-  expect(await repositoryTools(answer.db, answer.item)).toBeUndefined();
+test("an item that has no other repository gets no list", async () => {
   const alone = await setup({ repositories: ["acme/app"] });
   expect(await repositoryNote(alone.db, alone.item)).toBeNull();
   expect(await repositoryTools(alone.db, alone.item)).toBeUndefined();
@@ -161,7 +143,7 @@ test("a listed repository is found by the run's list alone", async () => {
   expect(await listed("missing", "acme/web")).toBeNull();
 });
 
-test("granted refuses an unlisted repository, another mode, a removed one and an error", async () => {
+test("granted refuses an unlisted repository, a removed one and an error", async () => {
   const { db, granted, runId, host, lines } = await setup();
   expect(await granted(runId, "other/secret")).toBeNull();
   expect(await granted(runId, "acme/app")).toBeNull();
@@ -180,16 +162,6 @@ test("granted refuses an unlisted repository, another mode, a removed one and an
   );
   expect(await granted(runId, "acme/docs")).toBeNull();
   host.files.resolve = async () => ({ state: "unavailable", message: "The host is down." });
-  expect(await granted(runId, "acme/web")).toBeNull();
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.workItemTask)
-        .set({ mode: "answer" })
-        .where(eq(q.t.workItemTask.itemId, "item")),
-    ),
-  );
-  host.files.resolve = () => Promise.reject(new Error("must not be called"));
   expect(await granted(runId, "acme/web")).toBeNull();
   expect(lines.filter((line) => line.startsWith("run repository-grant"))).toEqual([]);
 });

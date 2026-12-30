@@ -1,3 +1,4 @@
+import { createFakeCodeHost } from "../plugins";
 import { expect, test } from "bun:test";
 import type { Db } from "../db";
 import { ALERT_KINDS, alertKind, createDeployLagCheck, readAlerts, type Alert } from "./index";
@@ -59,24 +60,20 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
             label: "Team",
             resetsAt: now + minute,
           })),
-    accounts: count === 2 ? [{ id: "ac" }] : [],
+    accounts: count === 2 ? [{ id: "ac", agent: "codex" }] : [],
   };
   const facts = [
     [{ minute: recent, labels: { route: "/v1/heartbeat", status_class: "4xx" }, count: 30 }],
     [
-      { name: "github.rate_remaining", gauge: 1, minute: recent, labels },
-      { name: "github.rate_limit", gauge: 100, minute: recent, labels },
+      { name: "code_host.rate_remaining", gauge: 1, minute: recent, labels },
+      { name: "code_host.rate_limit", gauge: 100, minute: recent, labels },
     ],
     {
       jobs: [{ itemId: "a", status: "failed", attempts: 5, lastError: "failed", at }],
       testTimeouts: [at, at, at],
       deadOutbox: [{ id: 1, op: "plan", error: "failed", at }],
-      queuedNow: false,
-      lastQueuedAt: null,
-      freeSlots: 2,
       capacity: 0,
     },
-    [{ blocker: "A", blocked: "B", state: "cancelled", endedAt: since, heldSince: since }],
     {
       accounts: [{ agent: "codex", accountId: "ac", label: "Team", resetsAt: now + minute, since }],
       paused: [],
@@ -107,8 +104,22 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     {
       oversize,
       holds,
+      drivers: [{ itemId: "stranded", key: "PAS-12", driver: "none", since }],
       keys: [{ agent: "claude", reason: "refused", since }],
       budget: [{ month: "2026-12", level: 80, raisedAt: since, detail: "Paid costs are $80.00." }],
+      stuckDeletes: [
+        {
+          id: "vm-0",
+          itemId: "PAS-1",
+          memberUserId: "ada",
+          provider: "boat",
+          failure: "The provider refused the delete",
+          deleteFailures: 3,
+          releasedAt: recent,
+          stateAt: old,
+          retryAt: now + 60 * minute,
+        },
+      ],
     },
     failures,
     causes,
@@ -146,6 +157,12 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       })),
       { identifier: "PAS-11", reason: "out_of_memory", body: "Out of memory", createdAt: recent },
     ],
+    new Map([
+      [
+        "question",
+        { provider: "tracker", undeliveredTo: "Tracker", error: "Unavailable", at: recent },
+      ],
+    ]),
     [{ repository: "paws/app", since, error: "Missing policy", waiting: 2 }],
     episodes,
     [
@@ -166,9 +183,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     latestRelease: async () => ({ version: "2.0.0", publishedAt: old }),
   };
   const deployLag = createDeployLagCheck(db, source, () => now);
-  const alerts = await readAlerts(db, now, deployLag, {
-    implementer: { agent: "codex" },
-  });
+  const alerts = await readAlerts(db, now, deployLag, undefined, createFakeCodeHost().plugin);
   expect(alerts.find(({ id }) => id === "issue_vm_setup_failing:boat")).toMatchObject({
     severity: critical ? "critical" : "warning",
     count: critical ? 2 : 1,

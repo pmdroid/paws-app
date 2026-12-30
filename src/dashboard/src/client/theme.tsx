@@ -11,6 +11,7 @@ import parse, {
 import { buttonVariants } from "./ui/button";
 import { focusFilterOnSlash } from "./shortcuts";
 import { FilterField, GridRow, StatusGlyph } from "./ui/design";
+import { SettingsHelp } from "./ui/settings-help";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -265,6 +266,12 @@ function replace(node: DOMNode): ReactElement | undefined {
   const has = (...names: string[]) => names.some((value) => classes.has(value));
   const props = attributesToProps(attribs);
   delete props.style;
+  if (name === "button" && "popovertarget" in attribs) {
+    props.popoverTarget = attribs.popovertarget;
+    if ("popovertargetaction" in attribs) props.popoverTargetAction = attribs.popovertargetaction;
+    delete props.popovertarget;
+    delete props.popovertargetaction;
+  }
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
@@ -407,7 +414,7 @@ function replace(node: DOMNode): ReactElement | undefined {
         stateColor((...names) => names.includes(attribs["data-state"] ?? "")),
       ),
     );
-  if (has("acct-heading", "acct-lede", "acct-item", "acct-add", "ds-hint")) return styled("");
+  if (has("acct-heading", "acct-lede", "acct-item", "ds-hint")) return styled("");
   if (/^h[1-6]$/.test(name))
     return styled(
       name === "h1"
@@ -624,10 +631,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled("flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 break-all");
   if (has("failed-test-line")) return styled("min-w-0 truncate text-sm text-muted-foreground");
   if (has("acct-panel")) return styled("flex min-w-0 flex-col gap-3");
-  if (has("acct-add-form"))
-    return styled(
-      "grid min-w-0 grid-cols-1 items-end gap-3 sm:grid-cols-[12rem_12rem_minmax(0,1fr)_auto] [&>button]:justify-self-start",
-    );
   if (has("settings-account")) return styled("flex min-w-0 flex-col items-start gap-4");
   if (has("settings-section")) return styled(SETTINGS_SECTION_LAYOUT);
   if (has("overview-section"))
@@ -778,6 +781,20 @@ const options: HTMLReactParserOptions = { replace };
 const designOptions: HTMLReactParserOptions = {
   replace(node) {
     if (!(node instanceof Element)) return;
+    if ("data-settings-help" in node.attribs) {
+      const tip = node.children.find(
+        (child) => child instanceof Element && child.attribs.role === "tooltip",
+      );
+      const text = tip instanceof Element && tip.children[0];
+      if (text && text.type === "text")
+        return (
+          <SettingsHelp
+            label={node.attribs["data-settings-help"]!}
+            text={text.data}
+            descriptionId={node.attribs["data-help-id"]}
+          />
+        );
+    }
     if (node.attribs.class === "ds-markup-slot")
       return <>{domToReact(node.children as DOMNode[], options)}</>;
     if (node.attribs.class === "ds-filter-field") {

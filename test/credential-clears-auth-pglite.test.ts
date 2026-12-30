@@ -11,7 +11,7 @@ import {
 import { bindingReadinessSteps } from "../src/runner-placement";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -24,13 +24,12 @@ test("a new credential clears the account's stale sign-in failures on every bind
   const secrets = mkdtempSync(join(tmpdir(), "paws-credential-auth-"));
   cleanup.push(() => rmSync(secrets, { recursive: true, force: true }));
   const { pair, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("auth-runner", 1, [REPOSITORY]);
+  const runnerId = await pair("auth-runner");
   const account = await db.transaction((q) =>
     createAgentAccountSteps(q, {
       ownerUserId: userId,
       workspaceId: workspace.id,
       agent: "claude",
-      label: "Ultra",
       now: NOW,
     }),
   );

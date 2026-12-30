@@ -1,5 +1,6 @@
+import { runnerAgentRules } from "../src/plugins";
 import { afterEach, expect, test } from "bun:test";
-import { createPublicKey, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -25,14 +26,12 @@ import {
   recordLinearInstallation,
   secretRowsSteps,
 } from "../src/db";
+import { openRunnerServices, startRunnerHttp, type RunnerHttp } from "../src/runner-coordinator";
 import {
-  ensureRunnerCoordinator,
-  openRunnerServices,
-  startRunnerHttp,
-  type RunnerHttp,
-} from "../src/runner-coordinator";
-import { createRunnerKey } from "../src/runner-identity";
-import { verifyRunnerCommand, type SignedRunnerCommand } from "../src/runner-protocol";
+  checkRunnerCommand,
+  RUNNER_TOKEN_HEADER,
+  type RunnerCommandEnvelope,
+} from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -119,7 +118,7 @@ async function serverTls(dir: string) {
   return { key: readFileSync(key, "utf8"), cert: readFileSync(cert, "utf8") };
 }
 
-test("a worker dispatches through web without a listener or a second authority", async () => {
+test("a worker dispatches through web without a listener", async () => {
   withSecretKey(randomBytes(32).toString("base64"));
   const { db, close } = await tempStore();
   cleanup.push(close);
@@ -129,11 +128,13 @@ test("a worker dispatches through web without a listener or a second authority",
 
   const web = home("runner-web");
   const webSecrets = await useDatabaseSecrets(db, web.secrets);
-  const ensured = await ensureRunnerCoordinator(web.root);
-  expect(ensured.created).toBe(true);
   const rowsBefore = (await db.run(secretRowsSteps)).map((row) => row.name).sort();
 
   const tls = await serverTls(web.dir);
+  const enrollment = {
+    url: "https://localhost",
+    listener: { hostname: "127.0.0.1", port: 0, tls },
+  };
   const webServices = await openRunnerServices({ db, root: web.root, eventKey, onError });
   cleanup.push(() => webServices.stop());
   const gitHost = Bun.serve({
@@ -147,8 +148,7 @@ test("a worker dispatches through web without a listener or a second authority",
   cleanup.push(() => gitHost.stop(true));
   let http: RunnerHttp | undefined = await startRunnerHttp(webServices, {
     root: web.root,
-    tls,
-    port: 0,
+    enrollment,
     repositoryAccess: {
       source: repositorySourceFor({
         gitAccess: async (name) => ({
@@ -167,10 +167,7 @@ test("a worker dispatches through web without a listener or a second authority",
   const dispatch = await openRunnerServices({ db, root: worker.root, eventKey, onError });
   cleanup.push(() => dispatch.stop());
   expect(listeningSockets()).toEqual(socketsBefore);
-  expect("port" in dispatch).toBe(false);
-  expect(dispatch.signingKeys).toEqual(ensured.signingKeys);
   expect((await db.run(secretRowsSteps)).map((row) => row.name).sort()).toEqual(rowsBefore);
-  expect(existsSync(join(worker.root, "runner-authority.json"))).toBe(false);
 
   const now = Date.now();
   const userId = await putWorkspaceUser(db, {
@@ -195,21 +192,18 @@ test("a worker dispatches through web without a listener or a second authority",
     authenticatedAt: now,
     teamIds: [],
   };
-  const clientDir = mkdtempSync(join(tmpdir(), "paws-runner-client-"));
-  cleanup.push(() => rmSync(clientDir, { recursive: true, force: true }));
-  const client = await createRunnerKey(join(clientDir, "client"));
-  const enrollment = await http.control.createEnrollment(principal, { name: "Fixture VM" });
+  const pending = await http.control.createEnrollment(principal, { name: "Fixture VM" });
   const enrolled = await http.hostEnrollment(
     new Request("https://localhost/api/runner-enrollments", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token: enrollment.token, name: enrollment.name, csr: client.csr }),
+      body: JSON.stringify({ token: pending.token, name: pending.name }),
     }),
   );
   expect(enrolled.status).toBe(200);
-  const identity = (await enrolled.json()) as { certificate: string; runnerId: string };
+  const identity = (await enrolled.json()) as { runnerToken: string; runnerId: string };
   await http.control.setStatus(principal, identity.runnerId, "active");
-  const peer = { cert: identity.certificate, key: readFileSync(client.keyPath, "utf8") };
+  const { runnerToken } = identity;
 
   const item = await insertQueuedItem(db, {
     id: "dispatch-item",
@@ -251,35 +245,32 @@ test("a worker dispatches through web without a listener or a second authority",
   });
 
   await expect(
-    exchange(http.port, "/v1/commands", tls.cert, undefined, { cert: tls.cert, key: tls.key }),
-  ).rejects.toThrow();
-  const delivered = await exchange<{ commands: SignedRunnerCommand[] }>(
-    http.port,
+    exchange(http.enrollmentPort, "/v1/commands", tls.cert, undefined, "a".repeat(43)),
+  ).rejects.toThrow(/HTTP 403/);
+  const delivered = await exchange<{ commands: RunnerCommandEnvelope[] }>(
+    http.enrollmentPort,
     "/v1/commands",
     tls.cert,
     undefined,
-    peer,
+    runnerToken,
   );
   expect(delivered.commands).toHaveLength(1);
-  const verified = verifyRunnerCommand(delivered.commands[0], {
-    trustedKeys: new Map([
-      [ensured.signingKeys[0].keyId, createPublicKey(ensured.signingKeys[0].publicKeyPem)],
-    ]),
+  const verified = checkRunnerCommand(delivered.commands[0], {
+    agentRules: runnerAgentRules,
     runnerId: identity.runnerId,
     workspaceId: workspace.id,
     now: Date.now(),
-    allowedRepositories: ["fixture/repository"],
     claimCommand: () => true,
   });
-  if (!verified.ok) throw new Error("The worker's command did not verify with web's key.");
+  if (!verified.ok) throw new Error("The worker's command was refused.");
   const command = verified.command;
 
   const grant = await exchange<{ token: string }>(
-    http.port,
+    http.enrollmentPort,
     `/v1/runs/${run.id}/grant`,
     tls.cert,
     { commandId: command.id, generation: 1 },
-    peer,
+    runnerToken,
   );
   const result = {
     executionId: workspaceId(),
@@ -295,7 +286,7 @@ test("a worker dispatches through web without a listener or a second authority",
   const gitPath = (generation: number, name = "repository") =>
     `/v1/runs/${run.id}/git/${generation}/fixture%2F${name}/info/refs?service=git-upload-pack`;
   const clone = (path: string, token = grant.token) =>
-    exchange<string>(http!.port, path, tls.cert, undefined, peer, token);
+    exchange<string>(http!.enrollmentPort, path, tls.cert, undefined, runnerToken, token);
   expect(await clone(gitPath(1))).toBe("/fixture/repository.git/info/refs");
   await expect(clone(gitPath(1), "x".repeat(43))).rejects.toThrow(/HTTP 403/);
   await expect(clone(gitPath(1, "other"))).rejects.toThrow(/HTTP 403/);
@@ -303,18 +294,32 @@ test("a worker dispatches through web without a listener or a second authority",
   await answeredCandidate(db, { runId: run.id, generation: 1 }, result.candidateSha);
   const resultPath = `/v1/runs/${run.id}/result`;
   await expect(
-    exchange(http.port, resultPath, tls.cert, { generation: 1, result }, peer, "x".repeat(43)),
+    exchange(
+      http.enrollmentPort,
+      resultPath,
+      tls.cert,
+      { generation: 1, result },
+      runnerToken,
+      "x".repeat(43),
+    ),
   ).rejects.toThrow(/HTTP 403/);
   await expect(
-    exchange(http.port, resultPath, tls.cert, { generation: 2, result }, peer, grant.token),
+    exchange(
+      http.enrollmentPort,
+      resultPath,
+      tls.cert,
+      { generation: 2, result },
+      runnerToken,
+      grant.token,
+    ),
   ).rejects.toThrow(/HTTP 409/);
   expect(await dispatch.results.read(run.id, 1, command.id)).toBeNull();
   const accepted = await exchange<{ duplicate: boolean }>(
-    http.port,
+    http.enrollmentPort,
     resultPath,
     tls.cert,
     { generation: 1, result },
-    peer,
+    runnerToken,
     grant.token,
   );
   expect(accepted.duplicate).toBe(false);
@@ -330,19 +335,19 @@ test("a worker dispatches through web without a listener or a second authority",
   const replacement = home("runner-web-replacement");
   const replacementSecrets = await useDatabaseSecrets(db, replacement.secrets);
   cleanup.push(() => replacementSecrets.close());
-  http = await startRunnerHttp(webServices, { root: replacement.root, tls, port: 0 });
+  http = await startRunnerHttp(webServices, { root: replacement.root, enrollment });
   const heartbeat = await exchange<{ leases: { runId: string }[] }>(
-    http.port,
+    http.enrollmentPort,
     "/v1/heartbeat",
     tls.cert,
     {},
-    peer,
+    runnerToken,
   );
   expect(heartbeat.leases.map((lease) => lease.runId)).toEqual([run.id]);
   expect(errors).toEqual([]);
 }, 30_000);
 
-test("a worker dispatches to runners without runner listener settings", () => {
+test("a worker dispatches to runners without serving them", () => {
   const dir = home("runner-roles").dir;
   const env = loadEnv({ PAWS_HOME: dir });
   const root = join(dir, "secrets", "runner-identity");
@@ -351,26 +356,27 @@ test("a worker dispatches to runners without runner listener settings", () => {
     dispatch: { root },
   });
   expect(loadRunnerRoles({}, env, "worker", undefined)).toEqual({ listener: null, dispatch: null });
-  const listening = { PAWS_RUNNER_HOST: "runner.example.invalid", PAWS_RUNNER_PORT: "9443" };
-  expect(loadRunnerRoles(listening, env, "worker", undefined)).toEqual({
+  const publicEnv = loadEnv({ PAWS_HOME: dir, PAWS_PUBLIC_URL: "https://paws.example.invalid" });
+  const served = { PAWS_PUBLIC_DASHBOARD: "1" };
+  expect(loadRunnerRoles(served, publicEnv, "worker", undefined)).toEqual({
     listener: null,
     dispatch: { root },
   });
   for (const role of ["all", "web"] as const) {
-    const roles = loadRunnerRoles(listening, env, role, "remote");
-    expect(roles.listener).toEqual(expect.objectContaining({ port: 9443, root }));
+    const roles = loadRunnerRoles(served, publicEnv, role, "remote");
+    expect(roles.listener).toEqual({ enrollment: null, caPath: null, root });
     expect(roles.dispatch).toEqual({ root });
   }
   expect(loadRunnerRoles({}, env, "all", "remote")).toEqual({ listener: null, dispatch: null });
 });
 
 function exchange<T = Record<string, unknown>>(
-  port: number,
+  port: number | null,
   path: string,
   ca: string,
   body?: unknown,
-  peer?: { cert: string; key: string },
-  token?: string,
+  runnerToken?: string,
+  grant?: string,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const bytes = body === undefined ? undefined : JSON.stringify(body);
@@ -380,7 +386,6 @@ function exchange<T = Record<string, unknown>>(
         port,
         path,
         ca,
-        ...peer,
         agent: false,
         minVersion: "TLSv1.3",
         method: bytes ? "POST" : "GET",
@@ -391,7 +396,8 @@ function exchange<T = Record<string, unknown>>(
                 "content-length": String(Buffer.byteLength(bytes)),
               }
             : {}),
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
+          ...(runnerToken ? { [RUNNER_TOKEN_HEADER]: runnerToken } : {}),
+          ...(grant ? { authorization: `Bearer ${grant}` } : {}),
         },
       },
       (response) => {

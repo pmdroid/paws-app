@@ -1,3 +1,5 @@
+import { fakeAgent, withUsage } from "./plugin-sources";
+import { factsOf, TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,7 +7,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createAccountUsage } from "../src/agent-auth";
 import { readAlerts } from "../src/alerts";
-import { loadSettings, useMemorySettings, type ImplementerName } from "../src/config";
+import { loadSettings, useMemorySettings } from "../src/config";
 import { JOB_KIND } from "../src/core";
 import { createCostsHandler } from "../src/costs";
 import { writeAgentCredentialSteps } from "../src/credentials";
@@ -23,14 +25,13 @@ import {
   providerUsageSteps,
   recordAgentUsageSteps,
   recordRunnerAgentsSteps,
-  usageLimitLine,
   type RunnerAgentLimit,
 } from "../src/db";
 import { itemRunnersSteps } from "../src/loop/issue-vm-placement";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
 import { noteQueued, type WaitNoteState } from "../src/loop/wait-notes";
 import { createMetricsRecorder, recordQueueDepths } from "../src/metrics";
-import { createFakeAgentProvider, type AgentUsageResult } from "../src/plugins";
+import { type AgentUsageResult } from "../src/plugins";
 import { bindingReadinessSteps, itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { RunnerResultSchema } from "../src/runner-protocol";
 import { providerProgramPin } from "../src/runner-work";
@@ -39,6 +40,7 @@ import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 import { workspaceSettings } from "./plugin-values";
+import { declaredProgram } from "./agent-package";
 
 const AGENT = "sample-agent";
 const LABEL = "Sample agent";
@@ -58,35 +60,16 @@ async function fixture() {
   const { db: plain, close } = await tempStore();
   const secretsDir = mkdtempSync(join(tmpdir(), "plugin-usage-"));
   cleanup.push(close, () => rmSync(secretsDir, { recursive: true, force: true }));
-  const provider = createFakeAgentProvider(AGENT, "plugin");
-  const pin = {
-    name: "sample-program",
-    version: "2.0.0",
-    integrity: "sha512-" + "a".repeat(86) + "==",
-  };
+  const provider = fakeAgent(AGENT, "plugin");
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings(),
   };
-  provider.program = {
-    agent: AGENT,
-    id: "sample",
-    version: pin.version,
-    integrity: pin.integrity,
-    nativeVersion: null,
-    packages: [pin],
-    program: {
-      package: pin.name,
-      command: "agent",
-      args: [],
-      limitPhrases: [],
-      restoresSessions: true,
-    },
-  };
+  provider.program = declaredProgram(AGENT, "2.0.0", true);
   const { program } = providerProgramPin(provider);
   const db = postgresDb(
     plain.orm,
-    () => new Map([[AGENT, provider.label]]),
+    () => new Map([...TEST_AGENTS(), ...factsOf(provider)]),
     undefined,
     undefined,
     () => [{ id: AGENT, label: provider.label, version: "1.0.0", program }],
@@ -102,29 +85,25 @@ async function fixture() {
     now: () => at,
     provider: (agent) =>
       agent === AGENT
-        ? {
-            ...provider,
-            usage: async ({ files }) => {
-              seen.push(...files.map(({ path }) => path));
-              return result;
-            },
-          }
+        ? withUsage(provider, async ({ files }) => {
+            seen.push(...files.map(({ path }) => path));
+            return result;
+          })
         : undefined,
   });
   const add = async (name: string, extraUsage = 0) => {
-    const runnerId = await pair(name, 1, null);
+    const runnerId = await pair(name);
     const bindingId = await db.transaction(function* (q) {
       const account = yield* createAgentAccountSteps(q, {
         ownerUserId: userId,
         workspaceId,
         agent: AGENT,
-        label: name,
         now: NOW,
       });
       yield* q.exec(
         q.orm
           .update(q.t.agentAccount)
-          .set({ auth: "subscription", signInMethod: "plan", extraUsage })
+          .set({ auth: "subscription", extraUsage })
           .where(eq(q.t.agentAccount.id, account.id)),
       );
       yield* writeAgentCredentialSteps(q, secretsDir, {
@@ -133,6 +112,7 @@ async function fixture() {
         version: 1,
         blob: JSON.stringify([{ path: `${name}.json`, data: "e30=" }]),
         now: NOW,
+        signInMethod: "plan",
       });
       const { id } = yield* bindAgentAccountSteps(q, {
         userId,
@@ -144,7 +124,7 @@ async function fixture() {
       yield* recordRunnerAgentsSteps(
         q,
         runnerId,
-        [{ agent: AGENT, status: "current", version: pin.version, target: program!.id }],
+        [{ agent: AGENT, status: "current", version: program!.version, target: program!.id }],
         NOW,
       );
       return { id, accountId: account.id };
@@ -208,11 +188,10 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
     [AGENT, accountId, "Weekly", 40],
   ]);
 
-  const roles = { implementer: { agent: AGENT }, reviewer: { agent: "claude" } };
-  const alerts = await readAlerts(s.db, NOW + 1, undefined, roles, s.workspaceId);
+  const alerts = await readAlerts(s.db, NOW + 1, undefined, s.workspaceId);
   const titles = alerts.filter(({ id }) => id.startsWith("agent_quota_")).map(({ title }) => title);
   expect(titles.toSorted()).toEqual([
-    `All ${LABEL} implementer accounts are paused by quota`,
+    `All ${LABEL} accounts are paused by quota`,
     `${LABEL} usage limit reached until Fri 15 Jan 09:00 UTC`,
   ]);
 
@@ -234,7 +213,7 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
         *admissionProfilesSteps() {
           yield* [];
           return {
-            implementer: { agent: AGENT as ImplementerName, model: null },
+            implementer: { agent: AGENT, model: null },
             reviewer: { agent: "claude", model: null },
           };
         },
@@ -265,9 +244,7 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
     undefined,
     new Map([["item", wait]]),
   );
-  await noteQueued({ store: s.db, now, queueStartTimeoutHours: () => 24 } as WaitNoteState, [
-    "item",
-  ]);
+  await noteQueued({ store: s.db, now } as WaitNoteState, ["item"]);
   const notes = (await listOutbox(s.db)).map(({ payload }) => (payload as { body?: string }).body);
   expect(notes).toContainEqual(
     expect.stringContaining(`Queued. ${LABEL} usage limit reached until`),
@@ -284,11 +261,6 @@ test("a plugin agent's own reader feeds meters, metrics, alerts and placement, a
   await s.poll(accountId, freed, [window("5-hour", 0), window("Weekly", 40)]);
   expect(await runAt()).toBe(freed);
   expect(await s.ready(bindingId, freed + 1)).toMatchObject({ ready: true });
-});
-
-test("the usage limit line keeps a built-in agent's name and takes a plugin agent's label", () => {
-  expect(usageLimitLine("codex", null)).toBe("Codex usage limit reached");
-  expect(usageLimitLine(AGENT, null, LABEL)).toBe("Sample agent usage limit reached");
 });
 
 test.each(["Hourly", "5-hour", "Daily", "Weekly", "Monthly"])(
@@ -409,7 +381,7 @@ test("the alert about repeated limits names a plugin agent, also after its plugi
     ),
   );
   const title = async (db: Db) =>
-    (await readAlerts(db, NOW + 1, undefined, undefined, s.workspaceId)).find(
+    (await readAlerts(db, NOW + 1, undefined, s.workspaceId)).find(
       ({ id }) => id === `agent_quota_stops:${AGENT}`,
     )?.title;
   expect(await title(s.db)).toStartWith(LABEL);

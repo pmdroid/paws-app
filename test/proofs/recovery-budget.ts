@@ -13,13 +13,14 @@ export default {
     syncSteps(() => ({
       repository: "acme/widgets",
       agent,
+      agentLabel: agent,
       runners:
         agent === "codex" || agent === "claude"
           ? [{ id: runnerId, name: "Fixture", rejection: null, hostConfig: null }]
           : [],
     })),
   agent(input) {
-    if (input.purpose === "answer")
+    if (input.purpose === "implement")
       throw new RecoveryBudgetExhausted(
         3,
         [
@@ -34,12 +35,9 @@ export default {
   },
   async run(proof) {
     const { pair, workspace, userId } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("Fixture", 2, null);
+    runnerId = await pair("Fixture");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
-    await proof.start(
-      { ...ACME, mode: "answer" },
-      { actor: { workspaceId: workspace.id, userId } },
-    );
+    await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const waiting = await proof.waitFor(
       "the recovery question",
       async () =>
@@ -64,7 +62,7 @@ export default {
       retried &&
         (await proof.itemRunId()) !== firstRun &&
         proof.launches.some(
-          (launch) => launch.purpose === "answer" && launch.profile?.agent === "codex",
+          (launch) => launch.purpose === "implement" && launch.profile?.agent === "codex",
         ),
     );
     const alternateRun = await proof.itemRunId();

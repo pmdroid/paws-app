@@ -4,14 +4,16 @@ import {
   type NewSessionResponse,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
-import type { OpenRouterRoute } from "../runner-protocol";
-import type { AgentProfile, ImplementerName } from "../config";
+import { agentRunner, runnerAgents } from "../plugins";
+import type { InferenceRoute } from "../runner-protocol";
+import type { TurnProfile } from "./types";
 
 export type SessionModelChoice = { id: string; name: string; description?: string };
+
 type ModelSelection = { model: string | null; models: SessionModelChoice[] };
 
 function concreteModel(model: string): boolean {
-  return !["default", "auto", "claude", "codex", "grok", "opencode"].includes(model.toLowerCase());
+  return !["default", "auto", ...runnerAgents].includes(model.toLowerCase());
 }
 
 function modelOption(options: SessionConfigOption[] | null | undefined) {
@@ -82,8 +84,8 @@ async function turnFastOff(
 export async function selectSessionProfile(
   ctx: ClientContext,
   session: NewSessionResponse,
-  profile: AgentProfile,
-  route?: OpenRouterRoute,
+  profile: TurnProfile,
+  route?: InferenceRoute,
 ): Promise<
   ModelSelection & {
     effort: string | null;
@@ -93,8 +95,14 @@ export async function selectSessionProfile(
   }
 > {
   if (route) {
-    if (route.agent === "codex")
+    const support = agentRunner(route.agent)?.route;
+    if (support?.atStart === "set-title")
       await ctx.request("session/set_title", { sessionId: session.sessionId, title: "Paws" });
+    if (support?.atStart === "select-model")
+      await selectSessionProfile(ctx, session, {
+        agent: route.agent,
+        model: support.modelName(route),
+      });
     return {
       model: route.model,
       models: [{ id: route.model, name: route.model }],
@@ -193,12 +201,10 @@ export async function selectSessionProfile(
   };
 }
 
-export function standardWindowNotice(name: string): string {
-  return `${name} ran with the standard window: this runner's Claude account doesn't offer 1M.`;
+export function standardWindowNotice(name: string, agent: string): string {
+  return `${name} ran with the standard window: this runner's ${agentRunner(agent)?.label ?? agent} account doesn't offer 1M.`;
 }
 
-export function providerFor(agent: ImplementerName): string {
-  return { claude: "anthropic", codex: "openai", grok: "xai", opencode: "opencode" }[
-    agent
-  ] as string;
+export function providerFor(agent: string): string {
+  return agentRunner(agent)?.maker ?? agent;
 }

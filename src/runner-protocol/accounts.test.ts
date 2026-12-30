@@ -1,20 +1,18 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import {
   RunnerAccountCapabilitySchema,
   RunnerCommandSchema,
   RunnerHealthResultSchema,
   RunnerHelperResultSchema,
   RunnerResultSchema,
-  runnerAccountAgentUnsupported,
   runnerAccountEchoed,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerCommand,
+  type RunnerAgentRules,
   type RunnerCommandVerifier,
 } from "./index";
 
-const keys = generateKeyPairSync("ed25519");
 const account = {
   accountId: "01JACCOUNT0000000000000000",
   bindingId: "01JBINDING0000000000000000",
@@ -29,10 +27,30 @@ const probe: RunnerCommand = {
   profile: { agent: "claude", model: null },
 };
 
+const RULES = new Map<string, RunnerAgentRules>([
+  [
+    "claude",
+    { protocols: ["anthropic-messages"], fullRoute: false, reviews: true, routedReviews: false },
+  ],
+  [
+    "codex",
+    { protocols: ["openai-responses"], fullRoute: false, reviews: true, routedReviews: true },
+  ],
+  [
+    "opencode",
+    {
+      protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
+      fullRoute: true,
+      reviews: false,
+      routedReviews: false,
+    },
+  ],
+]);
+
 function context(overrides: Partial<RunnerCommandVerifier> = {}) {
   let claims = 0;
   const verifier: RunnerCommandVerifier = {
-    trustedKeys: new Map([["key", keys.publicKey]]),
+    agentRules: (agent) => RULES.get(agent),
     runnerId: "runner-1",
     workspaceId: "workspace-1",
     now: 1500,
@@ -42,30 +60,33 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}) {
   return { verifier, claims: () => claims };
 }
 
-const signed = (command: RunnerCommand) =>
-  signRunnerCommand({ keyId: "key", privateKey: keys.privateKey, command });
-
 test("a command without an account verifies", () => {
   const { verifier } = context();
-  expect(verifyRunnerCommand(signed(probe), verifier)).toEqual({ ok: true, command: probe });
+  expect(checkRunnerCommand(runnerCommandEnvelope(probe), verifier)).toEqual({
+    ok: true,
+    command: probe,
+  });
 });
 
 test("a runner refuses a named account it does not hold, before claiming the command", () => {
   const named = { ...probe, account };
   const missing = context();
-  expect(verifyRunnerCommand(signed(named), missing.verifier)).toEqual({
+  expect(checkRunnerCommand(runnerCommandEnvelope(named), missing.verifier)).toEqual({
     ok: false,
     reason: "account_unavailable",
   });
   expect(missing.claims()).toBe(0);
   const other = context({ accountBindings: new Set(["01JOTHER00000000000000000"]) });
-  expect(verifyRunnerCommand(signed(named), other.verifier).ok).toBe(false);
+  expect(checkRunnerCommand(runnerCommandEnvelope(named), other.verifier).ok).toBe(false);
   const held = context({ accountBindings: new Set([account.bindingId]) });
-  expect(verifyRunnerCommand(signed(named), held.verifier)).toEqual({ ok: true, command: named });
+  expect(checkRunnerCommand(runnerCommandEnvelope(named), held.verifier)).toEqual({
+    ok: true,
+    command: named,
+  });
 });
 
-test.each<RunnerCommand["type"]>(["run", "review", "task", "helper", "probe", "login_check"])(
-  "%s commands carry an optional signed account",
+test.each<RunnerCommand["type"]>(["run", "review", "helper", "probe", "login_check"])(
+  "%s commands carry an optional account",
   (type) => {
     const shape = RunnerCommandSchema.options.find((option) => option.shape.type.value === type);
     expect(shape?.shape).toHaveProperty("account");
@@ -126,18 +147,12 @@ test("results echo the command's account exactly", () => {
   );
 });
 
-test("every runner agent declares whether it can run as a named account", () => {
-  for (const agent of ["claude", "codex", "grok", "opencode"] as const)
-    expect(runnerAccountAgentUnsupported(agent)).toBeNull();
-  expect(runnerAccountAgentUnsupported("other" as "claude")).toMatch(/no isolated account/);
-});
-
 test("wire round trips provider IDs but the runner rejects unsupported agents before claiming", () => {
-  for (const agent of ["sample-agent", "unknown"]) {
+  for (const agent of ["sample-agent", "unknown", "grok"]) {
     const input = { ...probe, profile: { agent, model: null } };
     expect(RunnerCommandSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
     const { verifier, claims } = context();
-    expect(verifyRunnerCommand(signed(input), verifier)).toEqual({
+    expect(checkRunnerCommand(runnerCommandEnvelope(input), verifier)).toEqual({
       ok: false,
       reason: "unknown_agent",
     });
@@ -149,8 +164,8 @@ test("wire round trips provider IDs but the runner rejects unsupported agents be
     ).toBe(false);
 });
 
-test("legacy reports round trip between old and new endpoints, including retired Grok", () => {
-  const oldAgents = ["claude", "codex", "grok", "opencode"];
+test("legacy reports round trip between old and new endpoints", () => {
+  const oldAgents = ["claude", "codex", "opencode"];
   const oldReport = {
     protocol: 1,
     bindings: oldAgents.map((agent) => ({ bindingId: "binding-" + agent, agent })),
@@ -160,11 +175,10 @@ test("legacy reports round trip between old and new endpoints, including retired
   expect(newReport.bindings.every(({ agent }) => oldAgents.includes(agent))).toBe(true);
   const { verifier } = context();
   for (const agent of oldAgents) {
-    const result = verifyRunnerCommand(
-      signed({ ...probe, profile: { agent, model: null } }),
+    const result = checkRunnerCommand(
+      runnerCommandEnvelope({ ...probe, profile: { agent, model: null } }),
       verifier,
     );
-    if (agent === "grok") expect(result).toEqual({ ok: false, reason: "grok_no_longer_supported" });
-    else expect(result.ok).toBe(true);
+    expect(result.ok).toBe(true);
   }
 });

@@ -17,8 +17,12 @@ const PHRASES: ReadonlyArray<[ToolGroup, (count: number) => string]> = [
 type ToolCall = { toolCallId?: unknown; kind?: unknown; title?: unknown; _meta?: unknown };
 
 function toolGroup(call: ToolCall): ToolGroup | null {
-  const meta = call["_meta"] as { claudeCode?: { toolName?: unknown } } | undefined;
-  const name = typeof meta?.claudeCode?.toolName === "string" ? meta.claudeCode.toolName : "";
+  // Why: An agent puts the tool's own name in its `_meta`, under a key with the agent's name.
+  const meta = Object.values((call["_meta"] ?? {}) as Record<string, unknown>);
+  const name =
+    (meta
+      .map((own) => (own as { toolName?: unknown } | null)?.toolName)
+      .find((tool) => typeof tool === "string") as string | undefined) ?? "";
   const title = typeof call.title === "string" ? call.title : "";
   if (name.startsWith("mcp__") || title.startsWith("mcp__")) return "mcp";
   switch (call.kind) {

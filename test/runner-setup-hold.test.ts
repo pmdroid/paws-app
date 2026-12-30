@@ -10,7 +10,6 @@ import { boundHeartbeat, boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,21 +38,19 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement, itemOwnerEligibleRunnerSteps } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceId } from "../src/workspace";
-import { seed, seedCredential } from "./pglite-fixtures";
+import { seed, seedCredential, shareIssueVmRunners } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const OWNER = "owner";
-const RUNNERS_URL = "https://paws.example/dashboard/runners";
 const DAY_MS = 24 * 60 * 60_000;
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
 const previousGitConfig = gitConfig.map((key) => process.env[key]);
@@ -128,16 +125,13 @@ async function holdFixture(starterRunner: StarterRunner) {
       teamId: standaloneTeamId(TEST_WORKSPACE),
     }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const pair = async (name: string, userId: string, ready: number) => {
     const enrollment = {
       name,
-      csr: (await createRunnerKey(join(root, name))).csr,
     };
     const { runnerId } = await control.enroll({
       ...enrollment,
@@ -165,7 +159,6 @@ async function holdFixture(starterRunner: StarterRunner) {
         ownerUserId: userId,
         ...common,
         agent: "claude",
-        label: name,
       });
       await seedCredential(db, id, "claude", now);
       await bindAgentAccount(db, { userId: userId, ...common, accountId: id, runnerId });
@@ -191,13 +184,11 @@ async function holdFixture(starterRunner: StarterRunner) {
   };
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
   const freeRunner = await pair("owner-runner", OWNER, 1);
-  await work.heartbeat(freeRunner, 8);
+  await work.heartbeat(freeRunner);
   let memberRunner: string | null = null;
   if (starterRunner !== "none") {
     const ready = ["busy", "reviewer-signed-out", "expired"].includes(starterRunner);
@@ -208,7 +199,8 @@ async function holdFixture(starterRunner: StarterRunner) {
       );
     if (starterRunner === "offline")
       await exec(sql`UPDATE runner SET last_seen_at=${now - 10 * 60_000} WHERE id=${memberRunner}`);
-    else await work.heartbeat(memberRunner, 1);
+    else await work.heartbeat(memberRunner);
+    await shareIssueVmRunners(db);
   }
   if (starterRunner === "busy") {
     const other = await insertQueuedItem(db, { id: "other", now });
@@ -254,7 +246,6 @@ async function holdFixture(starterRunner: StarterRunner) {
     issues,
     repositories: [REPOSITORY],
     scheduling: async () => ({}),
-    runnersUrl: RUNNERS_URL,
     ...(starterRunner === "reviewer-signed-out"
       ? {
           reviewRequirements: async () => ({
@@ -271,8 +262,8 @@ async function holdFixture(starterRunner: StarterRunner) {
           }),
         }
       : {}),
-    eligibleRunner: async (itemId, agent, at) =>
-      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, agent, now: at })),
+    eligibleRunner: async (itemId, use, at) =>
+      db.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now: at })),
     launch() {
       return { command: "/forbidden-local-agent", args: [] };
     },
@@ -290,13 +281,11 @@ async function holdFixture(starterRunner: StarterRunner) {
   const answered = new Set<string>();
   const heartbeats = (async () => {
     while (!sim.stopped) {
-      await work.heartbeat(freeRunner, 8);
-      if (memberRunner && starterRunner !== "offline") await work.heartbeat(memberRunner, 1);
+      await work.heartbeat(freeRunner);
+      if (memberRunner && starterRunner !== "offline") await work.heartbeat(memberRunner);
       if (memberRunner && starterRunner === "reviewer-signed-out")
         for (const envelope of await work.commands(memberRunner)) {
-          const command = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString(),
-          ) as RunnerCommand;
+          const command = envelope.payload as RunnerCommand;
           if (command.type !== "probe" || answered.has(command.id)) continue;
           answered.add(command.id);
           await work.acknowledge(memberRunner, command.id);
@@ -374,7 +363,7 @@ test("a starter without a runner gets one thought and a quiet hold that takes no
       notifiedAt: expect.any(Number),
     });
     expect(await fixture.thoughts(), detail).toEqual([
-      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in to Claude in Paws yet. Sign in, or add your Anthropic API key, under Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
     expect(
       await rows(
@@ -428,7 +417,7 @@ test("a starter with a disabled account hears that they need to sign in", async 
       agent: "claude",
     });
     expect(await fixture.thoughts()).toEqual([
-      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in to Claude in Paws yet. Sign in, or add your Anthropic API key, under Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
   } finally {
     await fixture.close();
@@ -447,7 +436,7 @@ test("a reviewer preflight on a runner whose reviewer agent is signed out holds 
     });
     expect(await rows(db, sql`SELECT 1 FROM question WHERE item_id=${itemId}`)).toEqual([]);
     expect(await fixture.thoughts()).toEqual([
-      "You haven't signed in a Codex account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in to Codex in Paws yet. Sign in, or add your OpenAI API key, under Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
     ]);
   } finally {
     await fixture.close();
@@ -566,7 +555,7 @@ test("re-enabling an account resumes the held item in the same run and session",
       await rows(db, sql`SELECT CAST(count(*) AS integer) AS n FROM run WHERE item_id=${itemId}`),
     ).toEqual([{ n: 1 }]);
     expect((await fixture.thoughts()).slice(0, 2)).toEqual([
-      "You haven't signed in a Claude account in Paws yet. Add one in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
+      "You haven't signed in to Claude in Paws yet. Sign in, or add your Anthropic API key, under Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it's signed in.",
       "Starting ENG-1 on member-vm.",
     ]);
     expect((await fixture.thoughts()).filter((body) => body.startsWith("Starting "))).toHaveLength(
@@ -588,9 +577,14 @@ test("an expired sign-in holds the item with one line until a new sign-in starts
       agent: "claude",
     });
     expect(await fixture.thoughts()).toEqual([
-      'Your Claude sign-in "member-vm" was rejected by the provider. Sign in again in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I\'ll start as soon as it works.',
+      "Your Claude sign-in was rejected by the provider. Sign in again in Settings › Agent accounts: http://127.0.0.1:8787/dashboard/settings/agent-accounts. I'll start as soon as it works.",
     ]);
-    const account = (await rows(db, sql`SELECT id FROM agent_account WHERE label='member-vm'`))[0]!;
+    const account = (
+      await rows(
+        db,
+        sql`SELECT id FROM agent_account WHERE owner_user_id=${TEST_STARTER} AND agent='claude'`,
+      )
+    )[0]!;
     await db.transaction((q) =>
       writeAgentCredentialCiphertextSteps(q, {
         accountId: String(account.id),

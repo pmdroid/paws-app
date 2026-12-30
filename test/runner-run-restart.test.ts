@@ -1,0 +1,613 @@
+import { openStoreWithAgents } from "./agent-facts";
+import { boundResultSubmissions } from "./bound-runner-account";
+import { boundHeartbeat } from "./bound-runner-account";
+import { boundPlacementAccounts } from "./bound-runner-account";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "bun:test";
+import { count, eq, sql } from "drizzle-orm";
+import { git, type AcpEvent } from "../src/acp";
+import { PawsShutdown, RunnerCapacityWait } from "../src/core";
+import {
+  beginImplementRun,
+  bindLinearSessionTask,
+  bindWorkItemRepository,
+  consumeWorkspaceBootstrap,
+  getRun,
+  getWorkItem,
+  insertQueuedItem,
+  insertRun,
+  listJobs,
+  prepareShutdown,
+  putWorkspaceUser,
+  recordLinearInstallation,
+  recoverOnStartup,
+  stopInstance,
+  type Db,
+} from "../src/db";
+import { createRemoteAgentRunner } from "../src/runner-backend";
+import { createRunnerControl } from "../src/runner-control";
+import { createRunnerHealth } from "../src/runner-health";
+import { createRunnerPlacement, type RunnerPlacement } from "../src/runner-placement";
+import { type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import { createRunnerResults } from "../src/runner-results";
+import { createRunnerWork } from "../src/runner-work";
+import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { seedCandidate } from "./helpers";
+import { sourceRepository } from "./local/source-repository";
+import { runnerFixtureInstance } from "./runner-instance-fixture";
+import { seed } from "./pglite-fixtures";
+import { copyMigratedPglite } from "./pglite";
+import { waitFor } from "./wait-for";
+
+const ANSWER = "Before the restart. After the restart.";
+const TRANSCRIPT_TIME = "2026-11-03T18:09:14.123Z";
+const TRANSCRIPT = Buffer.from(
+  `${JSON.stringify({
+    type: "acp",
+    t: TRANSCRIPT_TIME,
+    event: {
+      type: "session_update",
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: ANSWER } },
+    },
+  })}\n`,
+);
+
+const REPOSITORY = { owner: "acme", repo: "paws", remoteUrl: "https://github.com/acme/paws.git" };
+
+async function fixture(
+  pollIntervalMs: number | null = 5,
+  filled?: (db: Db, runnerId: string, workspace: string) => Promise<void>,
+) {
+  const root = mkdtempSync(join(tmpdir(), "paws-run-restart-"));
+  const path = join(root, "pglite");
+  await copyMigratedPglite(path);
+  let store = await openStoreWithAgents({ url: null, pgliteDir: path });
+  let db = store.store;
+  const now = Date.now();
+  const userId = await putWorkspaceUser(db, {
+    id: workspaceId(),
+    linearUserId: "owner",
+    name: "Owner",
+    email: "owner@example.invalid",
+  });
+  const workspace = await consumeWorkspaceBootstrap(db, {
+    id: workspaceId(),
+    organizationId: "org",
+    name: "Fixture",
+    userId,
+    tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", now)),
+    now,
+  });
+  const control = createRunnerControl({
+    store: db,
+    disconnect() {},
+  });
+  const enrollment = { name: "fixture" };
+  const { runnerId } = await control.enroll({
+    ...enrollment,
+    token: (
+      await control.createEnrollment(
+        { workspaceId: workspace.id, userId, role: "admin", authenticatedAt: now, teamIds: [] },
+        enrollment,
+      )
+    ).token,
+  });
+  await seed(
+    db,
+    (q) => q.orm.update(q.t.runner).set({ status: "active" }).where(eq(q.t.runner.id, runnerId)),
+    (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent: "claude" }),
+  );
+  const item = await insertQueuedItem(db, { id: "item", now, sessionKey: "session" });
+  const { run } = await beginImplementRun(db, item.id, now);
+  await recordLinearInstallation(db, {
+    organizationId: "org",
+    oauthClientId: "app",
+    appUserId: "app-user",
+    sessionId: "session",
+    teamId: "team",
+    observedAtMs: now,
+  });
+  await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
+  await seed(db, (q) =>
+    q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, item.id)),
+  );
+  await bindWorkItemRepository(db, item.id, REPOSITORY);
+  await seed(db, (q) =>
+    q.orm
+      .insert(q.t.workspaceRepository)
+      .values({ workspaceId: workspace.id, repository: "acme/paws", teamId: "team" }),
+  );
+  const source = sourceRepository(root, { "app.txt": "one\n" });
+  seedCandidate(root, item.id, source.path, REPOSITORY);
+
+  const networkGit = async (args: string[]) => {
+    const target = args.at(-1)!;
+    if (args.includes("fetch"))
+      return git([
+        "--git-dir",
+        args[1]!,
+        "update-ref",
+        target.slice(target.indexOf(":") + 1),
+        source.repository.baseSha,
+      ]);
+    return "";
+  };
+
+  let downloads = 0;
+  let reads = 0;
+  await boundPlacementAccounts(db);
+  let admissions = 0;
+  const admitted = (placement: RunnerPlacement): RunnerPlacement => ({
+    ...placement,
+    async candidates(request) {
+      const chosen = await placement.candidates(request);
+      if (filled && request.purpose === "work" && chosen.length && ++admissions === 2)
+        await filled(db, runnerId, workspace.id);
+      return chosen;
+    },
+  });
+  async function open() {
+    const instanceId = await runnerFixtureInstance(db);
+    const work = createRunnerWork({
+      store: db,
+      eventKey: Buffer.alloc(32, 7),
+    });
+    boundHeartbeat(db, work);
+    const results = createRunnerResults({ store: db, work });
+    const read = results.read.bind(results);
+    results.read = (...args) => (reads++, read(...args));
+    const health = createRunnerHealth({ store: db, work });
+    boundResultSubmissions(db, results, health);
+    const backend = createRemoteAgentRunner({
+      store: db,
+      instanceId,
+      work,
+      results,
+      health,
+      placement: admitted(createRunnerPlacement({ store: db })),
+      pollIntervalMs: pollIntervalMs ?? undefined,
+      async fetchCandidate() {},
+      transcripts: {
+        async download() {
+          downloads++;
+          return TRANSCRIPT;
+        },
+      },
+    });
+    return { work, results, backend, instanceId };
+  }
+  let services = await open();
+
+  const placed: Extract<RunnerCommand, { type: "run" }>[] = [];
+  const sim = { stopped: false, paused: false };
+  const handled = new Set<string>();
+  const beat = async () => {
+    const { work } = services;
+    await work.heartbeat(runnerId);
+    for (const envelope of await work.commands(runnerId)) {
+      const command = envelope.payload as RunnerCommand;
+      if (handled.has(command.id)) continue;
+      handled.add(command.id);
+      await work.acknowledge(runnerId, command.id);
+      if (command.type === "run") placed.push(command);
+    }
+  };
+  let beating: Promise<void> = Promise.resolve();
+  const runner = waitFor(
+    async () => {
+      if (!sim.stopped && !sim.paused) {
+        beating = beat();
+        await beating;
+      }
+      return sim.stopped;
+    },
+    { timeoutMs: 120_000, what: "the runner to be stopped" },
+  );
+
+  const events: AcpEvent[] = [];
+  const options = (signal: AbortSignal) => ({
+    role: "implementer" as const,
+    itemId: item.id,
+    runId: run.id,
+    prompt: "Implement the request",
+    worktreePath: source.path,
+    pawsRoot: root,
+    profile: { agent: "claude" as const, model: null },
+    networkGit,
+    signal,
+    onEvent(event: AcpEvent) {
+      events.push(event);
+    },
+  });
+  const until = async (ready: () => boolean | Promise<boolean>) => {
+    await waitFor(ready, { timeoutMs: 10_000 });
+  };
+  const commandCount = async (kind?: string) =>
+    (
+      await db.run((q) =>
+        q.one(
+          q.orm
+            .select({ count: count() })
+            .from(q.t.runnerCommand)
+            .where(kind === undefined ? undefined : eq(q.t.runnerCommand.kind, kind)),
+        ),
+      )
+    )?.count ?? 0;
+  const runnerWork = async () =>
+    await db.run((q) =>
+      q.one(q.orm.select().from(q.t.runnerWork).where(eq(q.t.runnerWork.runId, run.id))),
+    );
+  const consumed = async () => (await runnerWork())?.consumedSequence ?? 0;
+
+  return {
+    root,
+    baseSha: source.repository.baseSha,
+    runnerId,
+    item,
+    run,
+    placed,
+    sim,
+    events,
+    options,
+    until,
+    commandCount,
+    runnerWork,
+    open,
+    consumed,
+    downloads: () => downloads,
+    reads: () => reads,
+    get db() {
+      return db;
+    },
+    get services() {
+      return services;
+    },
+    async say(
+      command: Extract<RunnerCommand, { type: "run" }>,
+      sequence: number,
+      text: string,
+      t?: string,
+    ) {
+      return services.work.event({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: (
+          await services.work.issueGrant({
+            runnerId,
+            runId: command.runId,
+            commandId: command.id,
+            generation: command.generation,
+          })
+        ).token,
+        sequence,
+        event: {
+          type: "activity",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+          ...(t === undefined ? {} : { t }),
+        } as RunnerEvent,
+      });
+    },
+    async finish(command: Extract<RunnerCommand, { type: "run" }>) {
+      return services.results.submit({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: (
+          await services.work.issueGrant({
+            runnerId,
+            runId: command.runId,
+            commandId: command.id,
+            generation: command.generation,
+          })
+        ).token,
+        result: {
+          executionId: workspaceId(),
+          commandId: command.id,
+          role: "implementer",
+          stopReason: "end_turn",
+          timedOut: false,
+          cancelled: false,
+          authRequired: false,
+          agentExited: true,
+          candidateSha: source.repository.baseSha,
+          identity: { session: `session-${command.id}`, model: "fixture", provider: "fixture" },
+        },
+      });
+    },
+    async restart() {
+      sim.paused = true;
+      await beating;
+      await store.close();
+      store = await openStoreWithAgents({ url: null, pgliteDir: path });
+      db = store.store;
+      services = await open();
+      sim.paused = false;
+    },
+    async close() {
+      sim.stopped = true;
+      await runner;
+      await store.close();
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+const messages = (events: AcpEvent[]) =>
+  events.flatMap((event) =>
+    event.type === "session_update" &&
+    event.update.sessionUpdate === "agent_message_chunk" &&
+    event.update.content.type === "text"
+      ? [event.update.content.text]
+      : [],
+  );
+
+test("an implement turn keeps running through a Paws restart and finishes once", async () => {
+  const f = await fixture();
+  try {
+    const shutdown = new AbortController();
+    const first = f.services.backend
+      .forItem(f.item.id)(f.options(shutdown.signal))
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    await f.until(() => f.placed.length === 1);
+    const command = f.placed[0]!;
+    await f.say(command, 1, "Before the restart.");
+    await f.until(async () => (await f.consumed()) === 1);
+    expect(await f.say(command, 1, "Before the restart.", "2026-11-03T18:09:13.000Z")).toEqual({
+      duplicate: true,
+    });
+    shutdown.abort(new PawsShutdown());
+    expect(await first).not.toBeNull();
+    expect(await f.commandCount("cancel")).toBe(0);
+
+    await prepareShutdown(f.db);
+    expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
+      state: "running",
+      recoveryAttempts: 0,
+    });
+    expect((await getRun(f.db, f.run.id))?.status).toBe("active");
+    await f.restart();
+    expect(await recoverOnStartup(f.db)).toEqual([
+      {
+        type: "resume",
+        freshSession: true,
+        checkpoint: { phase: "running", baseSha: f.baseSha, wipCommit: f.baseSha },
+        reattach: true,
+      },
+    ]);
+    expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
+      state: "running",
+      recoveryAttempts: 0,
+    });
+    expect(
+      (await listJobs(f.db)).filter(
+        (job) => job.queue === "run.resume" && job.status === "pending",
+      ),
+    ).toHaveLength(1);
+
+    const commands = await f.commandCount();
+    f.events.length = 0;
+    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    await f.say(command, 2, "After the restart.");
+    expect(await f.finish(command)).toEqual({ duplicate: false });
+    const result = await resumed;
+
+    expect(result).toMatchObject({ stopReason: "end_turn", agentExited: true });
+    expect(f.placed).toHaveLength(1);
+    expect(await f.commandCount()).toBe(commands);
+    expect(messages(f.events)).toEqual(["After the restart."]);
+    expect(f.events.filter((event) => event.type === "prompt_complete")).toHaveLength(1);
+    expect(f.downloads()).toBe(1);
+    const transcript = readFileSync(join(f.root, "runs", f.run.id, "acp.jsonl"), "utf8");
+    expect(transcript).toContain(TRANSCRIPT.toString());
+    expect(
+      transcript
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .find((line) => line.type === "acp").t,
+    ).toBe(TRANSCRIPT_TIME);
+    expect((await f.runnerWork())?.endedAt).not.toBeNull();
+    expect(
+      await f.db.run((q) =>
+        q.all(q.orm.select().from(q.t.runnerResult).where(eq(q.t.runnerResult.runId, f.run.id))),
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a stopped reader cannot cancel, finish or publish after a successor attaches", async () => {
+  const f = await fixture();
+  const gate = Promise.withResolvers<void>();
+  const reading = Promise.withResolvers<void>();
+  const attached = Promise.withResolvers<void>();
+  const publish = Promise.withResolvers<void>();
+  const abort = new AbortController();
+  const stop = new AbortController();
+  const { backend, results, instanceId } = f.services;
+  const read = results.read;
+  results.read = async (...args) => {
+    reading.resolve();
+    await gate.promise;
+    return read(...args);
+  };
+  const old = backend
+    .forItem(f.item.id)(f.options(abort.signal))
+    .catch((error: unknown) => error);
+  let successor: ReturnType<ReturnType<typeof backend.forItem>> | undefined;
+  try {
+    await reading.promise;
+    await f.until(() => f.placed.length === 1);
+    const candidate = await f.open();
+    const run = candidate.backend.forItem(f.item.id);
+    await expect(run(f.options(abort.signal))).rejects.toBeInstanceOf(RunnerCapacityWait);
+    await stopInstance(f.db, instanceId, Date.now());
+    const successorRead = candidate.results.read;
+    candidate.results.read = async (...args) => {
+      attached.resolve();
+      await publish.promise;
+      return successorRead(...args);
+    };
+    successor = run(f.options(stop.signal));
+    await attached.promise;
+    await f.say(f.placed[0]!, 1, "After takeover.");
+    await f.finish(f.placed[0]!);
+    abort.abort();
+    gate.resolve();
+    expect(await old).toBeInstanceOf(RunnerCapacityWait);
+    expect(await f.commandCount("cancel")).toBe(0);
+    expect(await f.commandCount("checkpoint")).toBe(0);
+    expect((await f.runnerWork())?.endedAt).toBeNull();
+    expect(messages(f.events)).toEqual([]);
+    publish.resolve();
+    expect((await successor).stopReason).toBe("end_turn");
+    expect(messages(f.events)).toEqual(["After takeover."]);
+    expect(f.placed).toHaveLength(1);
+  } finally {
+    abort.abort();
+    gate.resolve();
+    stop.abort();
+    publish.resolve();
+    await Promise.allSettled([old, successor]);
+    await f.close();
+  }
+}, 60_000);
+
+async function started(f: Awaited<ReturnType<typeof fixture>>) {
+  const run = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+  await f.until(() => f.placed.length === 1);
+  return { run, command: f.placed[0]! };
+}
+
+test("a notified run reads on each committed event and result, not every 250 ms", async () => {
+  const f = await fixture(null);
+  try {
+    const { run, command } = await started(f);
+    await f.say(command, 1, "Woken.");
+    await f.until(async () => (await f.consumed()) === 1);
+    await f.finish(command);
+    expect(await run).toMatchObject({ stopReason: "end_turn" });
+    expect(messages(f.events)).toEqual(["Woken."]);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a run whose notification is missed completes on the 5 s check with few reads", async () => {
+  const f = await fixture(null);
+  try {
+    const { run, command } = await started(f);
+    await f.db.orm.execute(sql`ALTER TABLE runner_result DISABLE TRIGGER runner_result_notifies`);
+    const before = f.reads();
+    await f.finish(command);
+    expect(await run).toMatchObject({ stopReason: "end_turn" });
+    expect(f.reads() - before).toBeLessThanOrEqual(4);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a result committed while Paws is down completes the reattached run", async () => {
+  const f = await fixture(null);
+  try {
+    const shutdown = new AbortController();
+    const first = f.services.backend
+      .forItem(f.item.id)(f.options(shutdown.signal))
+      .catch((error: unknown) => error);
+    await f.until(() => f.placed.length === 1);
+    shutdown.abort(new PawsShutdown());
+    await first;
+    await prepareShutdown(f.db);
+    await f.finish(f.placed[0]!);
+    await f.restart();
+    await recoverOnStartup(f.db);
+    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    expect(await resumed).toMatchObject({ stopReason: "end_turn" });
+    expect(f.placed).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+test("a result committed before the deadline completes a turn reattached after it", async () => {
+  const f = await fixture(null);
+  try {
+    const shutdown = new AbortController();
+    const first = f.services.backend
+      .forItem(f.item.id)(f.options(shutdown.signal))
+      .catch((error: unknown) => error);
+    await f.until(() => f.placed.length === 1);
+    shutdown.abort(new PawsShutdown());
+    await first;
+    await prepareShutdown(f.db);
+    await f.finish(f.placed[0]!);
+    await f.restart();
+    await recoverOnStartup(f.db);
+    const wait = (await listJobs(f.db)).find(
+      (job) => job.queue === "runner.turn" && job.status === "pending",
+    )!;
+    const past = Date.now() - 1_000;
+    await seed(f.db, (q) =>
+      q.orm
+        .update(q.t.job)
+        .set({ payload: { ...(wait.payload as object), deadline: past } })
+        .where(eq(q.t.job.id, wait.id)),
+    );
+    const resumed = f.services.backend.forItem(f.item.id)(f.options(new AbortController().signal));
+    expect(await resumed).toMatchObject({ stopReason: "end_turn" });
+    expect(f.placed).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+}, 60_000);
+
+const occupy = async (db: Db, runnerId: string, workspace: string) => {
+  const item = await insertQueuedItem(db, { id: "occupant" });
+  const run = await insertRun(db, { itemId: item.id, now: Date.now(), status: "active" });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerWork).values({
+      runId: run.id,
+      runnerId,
+      workspaceId: workspace,
+      generation: 1,
+      runnerFence: 0,
+      commandId: "occupant",
+      leaseUntil: Date.now() + 600_000,
+    }),
+  );
+};
+
+const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
+  f.db.run((q) =>
+    q.all(
+      q.orm
+        .select({ failure: q.t.runFallbackAttempt.failure })
+        .from(q.t.runFallbackAttempt)
+        .where(eq(q.t.runFallbackAttempt.runId, f.run.id)),
+    ),
+  );
+
+test("an implement turn on a runner whose slot filled before assignment is still refused as busy", async () => {
+  const f = await fixture(5, occupy);
+  try {
+    const error = await f.services.backend
+      .forItem(f.item.id)(f.options(new AbortController().signal))
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RunnerCapacityWait);
+    expect(f.placed).toEqual([]);
+    expect(await refusals(f)).toEqual([
+      {
+        failure: expect.objectContaining({ reason: "Runner became busy before assignment" }),
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+}, 60_000);

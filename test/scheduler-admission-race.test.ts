@@ -28,13 +28,14 @@ test.skipIf(!base).each([{ items: ["first", "second"] }, { items: ["first"] }])(
     const passes: Promise<string[]>[] = [];
     try {
       const { pair, queue } = await workspaceWithRunners(first);
-      const runnerId = await pair("owner", 1, null);
+      const runnerId = await pair("owner");
       for (const id of items) await queue(id);
       for (const id of items) await workspaceAdmission(first).canStart(id);
 
       const verdicts: ItemRunnerVerdicts = {
         repository: REPOSITORY,
         agent: "claude",
+        agentLabel: "Claude",
         runners: [{ id: runnerId, name: "owner", rejection: null, hostConfig: null }],
       };
       const run = (db: Db, itemRunners: SchedulerOptions["itemRunners"]) => {

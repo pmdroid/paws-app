@@ -1,6 +1,10 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { FakeClock } from "../src/core";
+import { askSteps, questionEffects } from "../src/loop";
+import { answerPg } from "./questions";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { useSettingsStore, vmProviderTokenPath } from "../src/config";
@@ -11,6 +15,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { alertKind, readAlerts } from "../src/alerts";
 import {
+  insertQueuedItem,
   insertPluginPackageSteps,
   clearSyncCursorSteps,
   postgresDb,
@@ -27,6 +32,7 @@ import {
   type Db,
   type IssueVm,
   type Q,
+  recordRunnerSignInsSteps,
 } from "../src/db";
 import {
   canCreateIssueVmSteps,
@@ -47,12 +53,13 @@ import {
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
   issueVmSizes,
+  ISSUE_VM_DELETE_SLOW_RETRY_MS,
   type IssueVmDrivers,
 } from "../src/issue-vm";
-import { movePluginSettingsSteps, startupPluginSettingsSteps } from "../src/plugin-settings";
+import { startupPluginSettingsSteps } from "../src/plugin-settings";
 import { fakeVmProvider } from "./fake-vm-provider";
 import { createExeDevVmPlugin, exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
-import { TEST_VMS, testOwnVms } from "./vm-providers";
+import { boatVmDefinition, TEST_VMS, testOwnVms } from "./vm-providers";
 import { boatCatalogue } from "../packages/plugin-boat/src/catalogue";
 import { type PluginSettingsDeclaration, type VmProviderPlugin } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
@@ -68,7 +75,8 @@ import type { RepositoryVm } from "../src/repository-config";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { saveOldSnapshots, savePluginValues } from "./plugin-values";
+import { issueVmRunnersSignedOut } from "./issue-vm-sign-ins";
+import { savePluginValues } from "./plugin-values";
 import { sectionSettings } from "./saved-settings";
 
 const GIB = 1024 ** 3;
@@ -87,6 +95,7 @@ const runner = (id: string) => (q: Q) =>
     status: "active",
     createdAt: 0,
     lastSeenAt: Date.now(),
+    tokenHash: `${id}-token-hash`,
   });
 
 async function world() {
@@ -99,7 +108,6 @@ async function world() {
 }
 
 function vmHost(db: Db, cpuCount = 16) {
-  const size = { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 };
   return seed(
     db,
     runner("host"),
@@ -107,10 +115,7 @@ function vmHost(db: Db, cpuCount = 16) {
       q.orm
         .insert(q.t.runnerHostStatus)
         .values({ runnerId: "host", cpuCount, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
-    (q) =>
-      q.orm
-        .insert(q.t.vmHost)
-        .values({ runnerId: "host", ...size, slotCap: null, updatedAt: 0, updatedBy: "owner" }),
+    (q) => q.orm.insert(q.t.vmHost).values({ runnerId: "host", updatedAt: 0, updatedBy: "owner" }),
   );
 }
 
@@ -187,7 +192,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   const db = await world();
   await member(db);
   const { plugin } = fakeVmProvider();
-  const adapter = { ...plugin.adapter, async verifyInbound() {} };
+  const adapter = { ...plugin.adapter };
   const vm = { label: "Test", namePrefix: "demo-" };
   const provider = {
     ...plugin,
@@ -202,10 +207,11 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
       ...setup,
       installed: { providers: [p], bootstrap: async () => bootstrap },
     });
-  const unverified = createExeDevVmPlugin(setup.exeDev, () => false);
-  expect(issueVmDriverProblem(unverified)).toContain("inbound");
-  const unsafe = { ...provider, adapter: plugin.adapter };
-  expect(issueVmDriverProblem(unsafe)).toContain("inbound");
+  const unsafe = {
+    ...provider,
+    adapter: { ...plugin.adapter, verifyNetwork: undefined },
+  } as unknown as VmProviderPlugin;
+  expect(issueVmDriverProblem(unsafe)).toContain("firewall");
   expect(drivers(unsafe).fake).toBeUndefined();
   const driver = drivers(provider).fake!;
   const id = await db.transaction((q) =>
@@ -233,7 +239,7 @@ test("plugin drivers verify inbound access and memory-only homes before reusing 
   expect(await driver.reconcile(id, call)).toBe("awake");
   adapter.exec = async () => ({ exitCode: 1, stdout: "", stderr: "" });
   await expect(driver.recheckWake!(id)).rejects.toBeInstanceOf(WakeCheckError);
-  adapter.verifyInbound = async () => {
+  adapter.verifyNetwork = async () => {
     throw new Error("no readback");
   };
   await expect(driver.wake(id, call)).rejects.toBeInstanceOf(WakeCheckError);
@@ -283,6 +289,7 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
 
+  await issueVmRunnersSignedOut(db, Date.now());
   await setState(db, "awaiting_input");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
@@ -291,6 +298,55 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   await setState(db, "running");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+});
+
+test("a queued question releases admission, sleeps its VM after five minutes and wakes it on Retry", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  await withoutForeignKeys(db);
+  const item = await insertQueuedItem(db, { id: "PAS-1", sessionKey: "before-work" });
+  await vmHost(db);
+  const driver = createFakeIssueVmDriver();
+  const drivers = { host: driver };
+  await tick(db, drivers);
+  const clock = new FakeClock(Date.now());
+  const sweep = () => createIssueVmSweep(db, { drivers, now: () => clock.now() })();
+  await sweep();
+  const [vm] = await vms(db);
+  await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(db, clock.now());
+  const sessionId = item.sessionId;
+  await db.transaction((q) =>
+    askSteps(q, { itemId: item.id, sessionId, runId: null }, "agent", "Which color?", {
+      reason: "agent_question",
+      options: ["Retry", "Stop"],
+      now: clock.now(),
+    }),
+  );
+  expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("awaiting_input");
+  await insertQueuedItem(db, { id: "PAS-2", sessionKey: "other-work" });
+  expect(await workspaceDispatchPg(db, { now: clock.now(), ownerCap: 1 })).toEqual(["PAS-2"]);
+  clock.advance(299_999);
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("awake");
+  clock.advance(1);
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("asleep");
+  const now = clock.now();
+  expect(
+    (
+      await answerPg(
+        db,
+        { sessionId, deliveryId: "reply", body: "Retry", answeredBy: "owner", now },
+        questionEffects(db, { now }),
+      )
+    ).status,
+  ).toBe("answered");
+  expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("queued");
+  await tick(db, drivers);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ id: vm!.id, state: "awake" });
+  expect(driver.calls.map((call) => call.op)).toEqual(["create", "sleep", "wake"]);
 });
 
 test("an item that waits for an answer keeps its VM awake for five minutes", async () => {
@@ -305,6 +361,7 @@ test("an item that waits for an answer keeps its VM awake for five minutes", asy
   const [vm] = await vms(db);
   await sweep();
   await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(db, now);
   let version = 100;
   const moved = async (fromState: string, toState: string) => {
     await seed(db, (q) =>
@@ -363,7 +420,7 @@ test("a question asked before the item's VM was made starts no VM", async () => 
   expect(driver.calls).toEqual([]);
 });
 
-test("Stop keeps the guest available for checkpoint and confirmed teardown", async () => {
+test("Stop keeps the guest available for checkpoint and confirmed teardown, and it sleeps on a heartbeat from after both", async () => {
   const db = await world();
   await vmHost(db);
   const drivers = { host: createFakeIssueVmDriver() };
@@ -383,13 +440,27 @@ test("Stop keeps the guest available for checkpoint and confirmed teardown", asy
       leaseUntil: Date.now() + 60_000,
     }),
   );
+  const ended = Date.now();
+  const beat = (at: number, left: string[] = []) =>
+    db.run((q) => recordRunnerSignInsSteps(q, "runner", left, at));
+  await beat(ended - 1);
   await setState(db, "cancelled");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
-  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: Date.now() }));
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ endedAt: ended }));
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
-  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ teardownConfirmedAt: Date.now() }));
+  await seed(db, (q) => q.orm.update(q.t.runnerWork).set({ teardownConfirmedAt: ended }));
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep", operation: null });
+  await beat(ended, ["binding-1/.claude/.credentials.json"]);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep", operation: null });
+  await beat(ended + 1, ["binding-1/.claude/.credentials.json"]);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep", operation: null });
+  expect(drivers.host.calls.map((call) => call.op)).toEqual(["create"]);
+  await beat(ended + 2);
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "asleep", want: "asleep" });
 });
@@ -565,7 +636,7 @@ test("exe.dev plugin refusal holds the provider", async () => {
   await tick(db, drivers);
   await createIssueVmSweep(db, { drivers })();
   expect((await vms(db))[0]?.state).toBe("failed");
-  expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
+  expect(await readAlerts(db, Date.now(), undefined, "ws")).toContainEqual(
     expect.objectContaining({
       id: "issue_vm_provider_refused:exe-dev",
       title: "exe-dev refused to create issue VMs with HTTP 401",
@@ -639,9 +710,8 @@ test.each([
   async (_, boatSnapshot) => {
     const db = await world();
     await member(db);
-    // Why: An admin saved this one before Boat had settings of its own.
-    if (boatSnapshot) await saveOldSnapshots(db, "ws", { boat: boatSnapshot });
-    await db.transaction((q) => movePluginSettingsSteps(q));
+    if (boatSnapshot)
+      await savePluginValues(db, boatVmDefinition, "ws", { snapshot: boatSnapshot });
     const options = cloud();
     const drivers = { boat: createIssueVmDrivers(db, undefined, options).boat! };
     const sweep = createIssueVmSweep(db, { drivers });
@@ -729,7 +799,7 @@ test("after a failed issue VM setup, an item with no usable VM provider waits wi
   expect(await tick(db, {})).toEqual([]);
   expect(await listItemHolds(db)).toEqual(
     hold(
-      "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Issue VMs",
+      "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
     ),
   );
   expect(await vms(db)).toHaveLength(1);
@@ -825,34 +895,37 @@ test.each(["boat"] as const)(
   },
 );
 
-test("an awake issue VM that never enrolled a runner is failed after the create deadline", async () => {
-  const db = await world();
-  await member(db);
-  const clock = { at: Date.now() };
-  const id = await db.transaction(function* (q) {
-    const vm = yield* recordIssueVmSteps(q, {
-      workspaceId: "ws",
-      itemId: "PAS-1",
-      memberUserId: "owner",
-      provider: "boat",
-      now: clock.at,
+test.each(["boat", "host"])(
+  "an awake %s issue VM that never enrolled a runner is failed after the create deadline",
+  async (provider) => {
+    const db = await world();
+    await member(db);
+    const clock = { at: Date.now() };
+    const id = await db.transaction(function* (q) {
+      const vm = yield* recordIssueVmSteps(q, {
+        workspaceId: "ws",
+        itemId: "PAS-1",
+        memberUserId: "owner",
+        provider: provider,
+        now: clock.at,
+      });
+      yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+      return vm;
     });
-    yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
-    return vm;
-  });
-  const drivers = createIssueVmDrivers(db, undefined, cloud());
-  const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
-  clock.at += 15 * 60_000;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
-  clock.at += 1;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({
-    id,
-    state: "failed",
-    failure: "The VM did not enroll a runner before its deadline",
-  });
-});
+    const drivers = createIssueVmDrivers(db, undefined, cloud());
+    const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
+    clock.at += 15 * 60_000;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
+    clock.at += 1;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({
+      id,
+      state: "failed",
+      failure: "The VM did not enroll a runner before its deadline",
+    });
+  },
+);
 
 const oversize = (db: Db) => db.run((q) => listIssueVmOversizeSteps(q, "ws"));
 
@@ -887,7 +960,6 @@ test("an empty host's fit separates oversize from a full host", async () => {
   await tick(db, drivers, repository(24, 32));
   expect(await oversize(db)).toHaveLength(1);
   expect(await vms(db)).toEqual([]);
-  await seed(db, (q) => q.orm.update(q.t.vmHost).set({ slotCap: 1 }));
   await db.run((q) =>
     recordIssueVmSteps(q, {
       workspaceId: "ws",
@@ -895,11 +967,12 @@ test("an empty host's fit separates oversize from a full host", async () => {
       memberUserId: "owner",
       provider: "host",
       hostRunnerId: "host",
+      spec: { vcpus: 8, memoryGb: 16, diskGb: null, packages: [] },
       now: Date.now(),
     }),
   );
   await tick(db, drivers, repository(8, 16));
-  expect(await listItemHolds(db)).toEqual(hold("Waiting for a free slot on a VM host"));
+  expect(await listItemHolds(db)).toEqual(hold("Waiting for room on a VM host"));
   await tick(db, drivers, repository(24, 32));
   await tick(db, { ...drivers, boat: createFakeIssueVmDriver() }, repository(8, 16));
   expect((await vms(db)).find((vm) => vm.itemId === "PAS-1")?.provider).toBe("boat");
@@ -939,7 +1012,7 @@ test.each([402, 500])(
       });
     const created = { wait: "Waiting for its issue VM to be created" };
     const refused = async (at: number) =>
-      (await readAlerts(db, at, undefined, undefined, "ws")).filter(
+      (await readAlerts(db, at, undefined, "ws")).filter(
         ({ id }) => alertKind(id) === "issue_vm_provider_refused",
       );
 
@@ -960,7 +1033,7 @@ test.each([402, 500])(
     for (const minutes of [0, 10, 29]) {
       clock = start + 20_000 + minutes * 60_000;
       expect(await place()).toEqual({
-        wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+        wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
       });
       await sweep();
     }
@@ -1019,7 +1092,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   expect(
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
   ).toEqual({
-    wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+    wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
   });
 });
 
@@ -1040,7 +1113,7 @@ test("a boat network refusal fails only the VM, not the provider", async () => {
   expect(await vms(db)).toEqual([expect.objectContaining({ state: "failed" })]);
   expect(options.boat.calls.map(({ operation }) => operation)).toContain("closeInbound");
   expect(
-    (await readAlerts(db, Date.now(), undefined, undefined, "ws")).filter(
+    (await readAlerts(db, Date.now(), undefined, "ws")).filter(
       ({ id }) => alertKind(id) === "issue_vm_provider_refused",
     ),
   ).toEqual([]);
@@ -1166,7 +1239,7 @@ function orderRequest(
   );
 }
 
-test("only workspace admins can change the order and each accepted change is audited", async () => {
+test("only workspace admins can read and change the order and each accepted change is audited", async () => {
   const db = await world();
   expect(await (await orderRequest(db))!.json()).toEqual(defaultOrder);
   expect((await orderRequest(db, boatFirst, "member"))!.status).toBe(403);
@@ -1179,10 +1252,9 @@ test("only workspace admins can change the order and each accepted change is aud
   ])
     expect((await orderRequest(db, invalid))!.status).toBe(400);
   expect((await orderRequest(db, boatFirst))!.status).toBe(200);
-  expect(await (await orderRequest(db, undefined, "member"))!.json()).toEqual(boatFirst);
-  expect(await (await orderRequest(db, undefined, "member", "other"))!.json()).toEqual(
-    defaultOrder,
-  );
+  expect(await (await orderRequest(db))!.json()).toEqual(boatFirst);
+  expect(await (await orderRequest(db, undefined, "admin", "other"))!.json()).toEqual(defaultOrder);
+  expect((await orderRequest(db, undefined, "member"))!.status).toBe(403);
   const audits = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
   expect(audits).toEqual([
     expect.objectContaining({
@@ -1308,7 +1380,6 @@ async function installFake(db: Db, folder: string, small = false) {
             return chosen?.cpu === 2 ? chosen : null;
           },
         },
-        adapter: { ...plugin.adapter, async verifyInbound() {} },
       };
     };`;
   const manifest = {
@@ -1356,7 +1427,7 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
     configurations.push(spec.options);
     return create(name, spec, ...rest);
   };
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   const bootstrap = createFakeBootstrap();
   const drivers = createIssueVmDrivers(db, undefined, {
@@ -1418,6 +1489,9 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   expect(turn.stopReason).toBe("end_turn");
   await setState(db, "awaiting_input");
   await sweep();
+  expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "asleep" });
+  await issueVmRunnersSignedOut(db, now);
+  await sweep();
   expect((await vms(db))[0]?.state).toBe("asleep");
   await setState(db, "running");
   await sweep();
@@ -1436,14 +1510,16 @@ test("a packaged VM provider runs a fake turn, sleeps, wakes and deletes only af
   expect(await providers[0]!.adapter.status(name)).toBe("missing");
 });
 
-test("only bundled exe.dev stays eligible without an inbound check", async () => {
+test("an installed plugin without a network check takes no work", async () => {
   const home = tempHome();
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home);
   const plugin = providers[0]!;
-  const unsafe = [{ ...plugin, adapter: { ...plugin.adapter, verifyInbound: undefined } }];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(unsafe));
+  const unsafe = [
+    { ...plugin, adapter: { ...plugin.adapter, verifyNetwork: undefined } },
+  ] as unknown as VmProviderPlugin[];
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(unsafe));
   const options = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
     ...options,
@@ -1453,7 +1529,7 @@ test("only bundled exe.dev stays eligible without an inbound check", async () =>
   writeSecretFile(vmProviderTokenPath(home, "fake"), "fake-key");
   expect(enabledIssueVmProviders(drivers, home)).toEqual(["host", "exe-dev"]);
   expect(drivers.fake).toBeUndefined();
-  const ready = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const ready = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   const verified = createIssueVmDrivers(ready, undefined, {
     ...options,
     installed: { providers, bootstrap: options.bootstrap },
@@ -1475,7 +1551,7 @@ test("a packaged provider quota refusal holds only that provider", async () => {
   const original = await world();
   const providers = await installFake(original, home);
   const catalogues = [...TEST_VMS, ...buildIssueVmProviders(providers)];
-  const db = postgresDb(original.orm, undefined, catalogues);
+  const db = postgresDb(original.orm, TEST_AGENTS, catalogues);
   await member(db);
   providers[0]!.adapter.create = async () => {
     throw Object.assign(new Error("quota"), { status: 402 });
@@ -1488,7 +1564,7 @@ test("a packaged provider quota refusal holds only that provider", async () => {
   expect((await orderRequest(db, ["fake", ...defaultOrder]))?.status).toBe(200);
   await tick(db, { fake: drivers.fake, boat: drivers.boat });
   await createIssueVmSweep(db, { drivers })();
-  expect(await readAlerts(db, Date.now(), undefined, undefined, "ws")).toContainEqual(
+  expect(await readAlerts(db, Date.now(), undefined, "ws")).toContainEqual(
     expect.objectContaining({ id: "issue_vm_provider_refused:fake" }),
   );
   await tick(db, { fake: drivers.fake, boat: drivers.boat });
@@ -1498,11 +1574,11 @@ test("a packaged provider quota refusal holds only that provider", async () => {
 test("a provider billed until deletion keeps its cleanup driver but cannot take work", async () => {
   const original = await world();
   const { plugin } = fakeVmProvider();
-  const adapter = { ...plugin.adapter, async verifyInbound() {} };
+  const adapter = { ...plugin.adapter };
   const providers = [
     { ...plugin, adapter, catalogue: { ...boatCatalogue, billedWhile: "exists" as const } },
   ];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   const setup = cloud();
   const drivers = createIssueVmDrivers(db, undefined, {
     ...setup,
@@ -1529,7 +1605,7 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
   closers.push(async () => rmSync(home, { recursive: true, force: true }));
   const original = await world();
   const providers = await installFake(original, home);
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   const bootstrap = createFakeBootstrap();
   const drivers = () =>
@@ -1558,7 +1634,7 @@ test.each([true, false])("billing upgrade retires old VMs, lost reply %s", async
     deleteOwned: async () => [],
   };
   if (!lost) {
-    const upgraded = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+    const upgraded = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
     const at = Date.now() + 3_600_000;
     const spend = (store: Db) => store.run((q) => issueVmSpendSteps(q, { workspaceId: "ws", at }));
     const before = (await spend(db)).spentUsd;
@@ -1603,7 +1679,7 @@ test("first boot receives only options from the workspace that claimed the VM", 
     },
   };
   const providers = [plugin];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   const setup = cloud();
   await savePluginValues(original, plugin.definition, "ws", { zone: "zone-3" });
@@ -1658,7 +1734,6 @@ async function snapshotProvider() {
     capabilities: { ...plugin.capabilities, snapshot: true },
     adapter: {
       ...plugin.adapter,
-      async verifyInbound() {},
       async create(name, spec, key) {
         creates.push({ name, snapshot: spec.snapshot, ttlSeconds: spec.ttlSeconds });
         return plugin.adapter.create(name, spec, key);
@@ -1703,7 +1778,7 @@ async function snapshotProvider() {
     bootstrap: load,
     readToken: () => "fake",
     enabled: () => true,
-    controlPlaneUrl: "https://one.example",
+    controlPlaneUrl: () => "https://one.example",
     clock,
   };
   const job = createVmSnapshots(options)!;
@@ -1936,7 +2011,7 @@ async function lifetimeVm(listsSizes = true) {
     },
   };
   const providers = [plugin];
-  const db = postgresDb(original.orm, undefined, buildIssueVmProviders(providers));
+  const db = postgresDb(original.orm, TEST_AGENTS, buildIssueVmProviders(providers));
   await member(db);
   let now = Date.now();
   const setup = cloud(bootstrap);
@@ -1955,7 +2030,17 @@ async function lifetimeVm(listsSizes = true) {
     bootstrap.installed.add(name);
     return name;
   };
-  return { db, billing, plugin, seen, rows, queue, sweep, create, advance: () => (now += 61_000) };
+  return {
+    db,
+    billing,
+    plugin,
+    seen,
+    rows,
+    queue,
+    sweep,
+    create,
+    advance: (ms = 61_000) => (now += ms),
+  };
 }
 
 test("a plugin billed for VM lifetime reserves before create and only closes on exact deletion", async () => {
@@ -2021,7 +2106,8 @@ test("a lost create keeps the slot until inventory proves all charges were remov
     expect(seen.deleted).toEqual([]);
   }
   billing.listOwned = async () => [name, "ip", "volume"];
-  advance();
+  // Why: The three failed deletes reached the limit, so the next retry waits the longer interval.
+  advance(ISSUE_VM_DELETE_SLOW_RETRY_MS);
   await sweep();
   expect(seen.deleted).toEqual([[name, "ip", "volume"]]);
   expect((await rows())[0]?.cleanup).toBe("deleted");

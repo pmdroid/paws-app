@@ -1,5 +1,5 @@
 import type { StatusSessionTimeline } from "../contract";
-import { esc, plainTask } from "./format";
+import { esc, plainTask, decisionNote } from "./format";
 import { sessionMessageForm } from "./session-message";
 
 /* Invariant: The Session section shows at most this many entries, newest last. */
@@ -38,18 +38,18 @@ function questionEntry(question: StatusSessionTimeline["questions"][number]): st
       ? `<p class="issue-meta mt-1">${esc(question.answeredByName ?? "Someone")} answered${question.answeredAt ? ` ${time(question.answeredAt)}` : ""}</p><p class="whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(plainTask(question.answer))}</p>`
       : "";
   return entry(
-    QUESTION_LABELS[question.status],
+    QUESTION_LABELS[question.status] +
+      (question.undeliveredTo ? ` · Not delivered to ${question.undeliveredTo}` : ""),
     question.askedAt,
     esc(plainTask(question.body)),
   ).replace(/<\/li>$/, `${answer}</li>`);
 }
 
 function mirrorNote(session: StatusSessionTimeline): string {
-  if (session.pawsOnly)
-    return "This work has no Linear issue, so its questions and answers stay in Paws.";
-  if (!session.mirrorQuestions)
-    return "Questions stay in Paws and are not posted to the Linear agent session.";
-  return "";
+  if (session.mirrorQuestions) return "";
+  return session.tracker
+    ? `Questions stay in Paws and are not posted to ${session.tracker}.`
+    : "This work has no issue, so its questions and answers stay in Paws.";
 }
 
 export function sessionSection(
@@ -64,7 +64,13 @@ export function sessionSection(
         ...activities.map((activity, index) => ({
           at: activity.at,
           order: index,
-          html: entry(ACTIVITY_LABELS[activity.kind], activity.at, esc(plainTask(activity.body))),
+          html: entry(
+            ACTIVITY_LABELS[activity.kind],
+            activity.at,
+            (activity.kind === "thought" && !activity.personMessage
+              ? decisionNote(activity.body)
+              : null) ?? esc(plainTask(activity.body)),
+          ),
         })),
         ...session.questions.map((question, index) => ({
           at: question.askedAt,
@@ -76,7 +82,7 @@ export function sessionSection(
   const form =
     withForm && session.messageItemId
       ? sessionMessageForm(session.messageItemId, session.startFresh === true, {
-          send: !(session.pawsOnly && session.startFresh === true),
+          send: session.startFresh !== true,
         })
       : "";
   if (!entries.length && !note && !form) return "";

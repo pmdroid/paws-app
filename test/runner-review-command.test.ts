@@ -1,11 +1,10 @@
-import { serverIdentity } from "./local/runner-daemon";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/acp";
 import { REVIEW_COMMAND_RULE } from "../src/closeout-spec";
-import type { OpenRouterRoute } from "../src/runner-protocol";
+import type { InferenceRoute } from "../src/runner-protocol";
 import type { RunnerJob } from "../src/runner-execution";
 import { RUNNER_BIN_DIR, runnerMiseDirectories } from "../src/runner-mise";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -29,6 +28,7 @@ async function reviewOnRunner(input: {
   base?: string;
   effort?: string;
   brief?: string;
+  acceptance?: { hash: string; scenarios: { id: string; text: string }[] };
   firstRound?: boolean;
   oauthToken?: string;
   apiKey?: string;
@@ -36,7 +36,7 @@ async function reviewOnRunner(input: {
   failWithToken?: boolean;
   withRuntime?: boolean;
   managed?: boolean;
-  route?: OpenRouterRoute;
+  route?: InferenceRoute;
 }) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-review-"));
   roots.push(root);
@@ -73,7 +73,7 @@ async function reviewOnRunner(input: {
         kind: "api_key",
         agent: input.agent,
         key: input.apiKey,
-        route: input.route,
+        provider: input.route?.provider,
       }),
     );
   }
@@ -142,9 +142,7 @@ esac
   chmodSync(cli, 0o755);
   const job: RunnerJob = {
     executionId: "01J00000000000000000000009",
-    ...(input.managed
-      ? { credentials: { certificate: (await serverIdentity(join(root, "keys"))).cert } }
-      : {}),
+    ...(input.managed ? { managedSignIn: true as const } : {}),
     command: {
       type: "review",
       id: "review-cmd",
@@ -166,6 +164,7 @@ esac
       ...(input.withRuntime ? { runtimes: [{ tool: "bun", version: "1.4.4" }] } : {}),
       reviewCommand: {
         base: input.base ?? base,
+        acceptance: input.acceptance,
         ...(input.brief ? { brief: input.brief } : {}),
         ...(input.firstRound
           ? {
@@ -189,7 +188,6 @@ esac
     outputDirectory,
     workRoot,
     home,
-    resultsGid: process.getgid!(),
     launch: { command: "/forbidden-acp-agent", env: { PATH: `${RUNNER_BIN_DIR}:/usr/bin:/bin` } },
     ...(input.withRuntime ? { mise: { path: mise } } : {}),
     providerCli: () => cli,
@@ -279,7 +277,7 @@ test("a Codex review command runs codex exec review of base..head in the run's c
     sessionId: "thread-1",
     identity: { session: "thread-1", model: "review-model", provider: "openai" },
   });
-  expect(JSON.parse(result.reviewText!)).toEqual([finding]);
+  expect(JSON.parse(result.reviewText!)).toEqual({ findings: [finding] });
   expect(result.run.usage).toEqual({
     tokens: { input: 36, cachedRead: 64, output: 16, thought: 8, total: 116 },
     sessionId: "thread-1",
@@ -332,7 +330,7 @@ test("a Claude review command runs /code-review at the profile's level with five
     model: "claude-review",
     provider: "anthropic",
   });
-  expect(result.reviewText).toBe("[]");
+  expect(JSON.parse(result.reviewText!)).toEqual({ findings: [] });
   expect(result.run.usage).toEqual({
     tokens: { input: 8, cachedRead: 32, cachedWrite: 0, output: 4, total: 44 },
     cost: { amount: 0.0125, currency: "USD" },
@@ -388,7 +386,7 @@ test("a second-round Codex review receives the brief, the rule and the first rou
     `- open, P1 at app.txt:1 (head ${base.slice(0, 12)}): wrong constant: the head changed the value.`,
   );
   expect(result.run.stopReason).toBe("end_turn");
-  expect(result.reviewText).toBe("[]");
+  expect(JSON.parse(result.reviewText!)).toEqual({ findings: [] });
 }, 20_000);
 
 test("a second-round Claude review appends the first round's findings to its system prompt", async () => {
@@ -413,7 +411,7 @@ test("a Claude review on a central account with a setup token runs signed in wit
   expect(ran?.home).toBe(join(home, ".paws-accounts", "01J00000000000000000000002"));
   expect(ran?.token).toBe("sk-ant-oat01-fixture");
   expect(result.run).toMatchObject({ stopReason: "end_turn", authRequired: false });
-  expect(result.reviewText).toBe("[]");
+  expect(JSON.parse(result.reviewText!)).toEqual({ findings: [] });
 }, 20_000);
 
 test("a Claude review with a corrupt token file names the file and reports that it needs sign-in", async () => {
@@ -456,10 +454,12 @@ test("a managed native Codex review uses a private turn home", async () => {
   expect(ran?.codexHome).toContain("/.paws-codex-");
 });
 
-test("a managed OpenRouter Codex review uses the selected model and isolated provider", async () => {
+test("a managed Codex review with a provider key uses the selected model and isolated provider", async () => {
   const route = {
     accountId: RUNNER_ACCOUNT.accountId,
-    method: "openrouter",
+    provider: "acme",
+    protocol: "openai-responses",
+    baseUrl: "https://acme.example/v1",
     agent: "codex",
     revision: 1,
     model: "example/one:free",
@@ -478,16 +478,54 @@ test("a managed OpenRouter Codex review uses the selected model and isolated pro
   });
   expect(result.run).toMatchObject({
     stopReason: "end_turn",
-    identity: { session: "thread-1", provider: "openrouter", model: route.model },
+    identity: { session: "thread-1", provider: "acme", model: route.model },
   });
   expect(ran?.argv.slice(0, 4)).toEqual(["exec", "review", "--model", route.model]);
   expect(ran?.codexHome).not.toBe(join(accountHome, ".codex"));
   expect(ran?.routedKey).toBe(true);
-  expect(ran?.provider).toBe("openrouter");
+  expect(ran?.provider).toBe("paws");
   expect(Bun.TOML.parse(ran!.config!)).toMatchObject({
-    model_provider: "openrouter",
+    model_provider: "paws",
     review_model: route.model,
     model: route.model,
   });
   expect(JSON.stringify({ ran, result })).not.toContain(apiKey);
+}, 20_000);
+
+test("a runner passes frozen issue points to the reviewer and redacts the answer", async () => {
+  const acceptance = {
+    hash: "c".repeat(64),
+    scenarios: [{ id: "scenario-1", text: "Retry a busy server" }],
+  };
+  const report = {
+    findings: [finding],
+    issueMatch: {
+      hash: acceptance.hash,
+      points: [
+        {
+          id: "scenario-1",
+          verdict: "met",
+          proof: "src/app.ts:8",
+          reason: "Retry used synthetic-token-4922",
+        },
+      ],
+      notChecked: 0,
+      notAskedFor: [{ location: "src/app.ts:10", what: "Also changed synthetic-token-4922" }],
+    },
+  };
+  const { result, ran } = await reviewOnRunner({
+    agent: "codex",
+    acceptance,
+    apiKey: "synthetic-token-4922",
+    events: [
+      { type: "thread.started", thread_id: "thread-1" },
+      { type: "item.completed", item: { type: "agent_message", text: JSON.stringify(report) } },
+      { type: "turn.completed" },
+    ],
+  });
+  expect(ran?.argv.at(-1)).toContain(JSON.stringify(acceptance));
+  expect(result.reviewText).not.toContain("synthetic-token-4922");
+  expect(JSON.parse(result.reviewText!)).toEqual(
+    JSON.parse(JSON.stringify(report).replaceAll("synthetic-token-4922", "[redacted]")),
+  );
 }, 20_000);

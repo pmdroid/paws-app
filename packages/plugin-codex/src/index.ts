@@ -1,43 +1,34 @@
-import type { AgentProvider } from "../../../src/plugins/api";
+import { lockedVersion, type AgentProvider } from "../../../src/plugins/api";
 import { createCodexProvider } from "./plugin";
 import { version } from "../package.json";
-import pins from "./pins.json";
+import lockfile from "./agent.lock" with { type: "text" };
 
-// Why: Codex publishes the build for each platform as another version of the same package.
-const review = (platform: string, folder: string) => {
-  const { name, ...build } = pins.packages.find((pin) => pin.version.endsWith(`-${platform}`))!;
-  return {
-    ...build,
-    packages: [{ name, ...build }],
-    program: { package: name, command: `vendor/${folder}/bin/codex` },
-  };
-};
-
+const adapter = "@agentclientprotocol/codex-acp";
 const program = {
-  id: "codex",
   agent: "codex",
-  version: pins.version,
-  integrity: pins.packages.find(({ name }) => name === pins.adapter)!.integrity,
-  nativeVersion: null,
-  packages: pins.packages,
+  version: lockedVersion(lockfile, adapter),
   program: {
-    package: pins.adapter,
+    package: adapter,
     command: "dist/index.js",
     args: [],
     limitPhrases: [],
     restoresSessions: true,
   },
   review: {
-    "linux-x64": review("linux-x64", "x86_64-unknown-linux-musl"),
-    "linux-arm64": review("linux-arm64", "aarch64-unknown-linux-musl"),
+    package: {
+      "linux-x64": "@openai/codex-linux-x64",
+      "linux-arm64": "@openai/codex-linux-arm64",
+    },
+    command: {
+      "linux-x64": "vendor/x86_64-unknown-linux-musl/bin/codex",
+      "linux-arm64": "vendor/aarch64-unknown-linux-musl/bin/codex",
+    },
   },
+  lockfile,
 } satisfies AgentProvider["program"];
 
-export default function plugin(
-  _host?: unknown,
-  ...options: Parameters<typeof createCodexProvider>
-): AgentProvider {
-  const codex = createCodexProvider(...options);
+export default function plugin(): AgentProvider {
+  const codex = createCodexProvider();
   return {
     ...codex,
     definition: { ...codex.definition, implementationVersion: version },

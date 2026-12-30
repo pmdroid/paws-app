@@ -1,56 +1,28 @@
 import axeSource from "axe-core/axe.min.js" with { type: "text" };
 import {
-  definePlugin,
+  optionsSchema,
   PLUGIN_API_VERSION,
-  type EvidenceRef,
-  type StagePlugin,
-  type VerifyVerdict,
+  type CheckExtension,
+  type CheckFinding,
+  type FileRef,
+  type Side,
 } from "../../../src/plugins/api";
 import { z } from "zod";
 import { comparePages } from "./results";
 
-const PagePath = z
-  .string()
-  .min(1)
-  .max(512)
-  .refine(
-    (path) =>
-      path.startsWith("/") &&
-      !path.startsWith("//") &&
-      !path.includes("\\") &&
-      !Array.from(path).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127),
-  );
-const Config = z.object({
-  pages: z
-    .array(PagePath)
-    .min(1)
-    .max(20)
-    .refine((pages) => new Set(pages).size === pages.length),
-  colorSchemes: z.enum(["both", "light", "dark"]).default("both"),
+const options = z.strictObject({
+  pages: z.array(z.string().max(512)).min(1).max(20).meta({ title: "Pages", uniqueItems: true }),
+  colorSchemes: z.enum(["both", "light", "dark"]).default("both").meta({ title: "Color schemes" }),
 });
-
-const definition = definePlugin({
-  kind: "stage",
-  name: "accessibility",
-  apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
-  needs: ["launchTrustedCandidate", "visitPages", "storeEvidence"],
-  configSchema: {
-    type: "object",
-    additionalProperties: false,
-    required: ["pages"],
-    properties: {
-      pages: {
-        type: "array",
-        minItems: 1,
-        maxItems: 20,
-        uniqueItems: true,
-        items: { type: "string", maxLength: 512 },
-      },
-      colorSchemes: { enum: ["both", "light", "dark"], default: "both" },
-    },
-  },
-});
+const isPagePath = (path: string) =>
+  path.startsWith("/") &&
+  !path.startsWith("//") &&
+  !path.includes("\\") &&
+  !Array.from(path).some((char) => char.charCodeAt(0) <= 32 || char.charCodeAt(0) === 127);
+// Why: A schema for Paws can't say these rules, so the check looks at them when it runs.
+const Config = options.refine(
+  ({ pages }) => pages.every(isPagePath) && new Set(pages).size === pages.length,
+);
 
 // Security: Return selectors and remediation, not candidate HTML or arbitrary DOM text.
 const script = `(async () => {
@@ -64,10 +36,19 @@ const script = `(async () => {
   })));
 })()`;
 
-const accessibility = {
-  definition,
-  phase: "verify",
-  async run(input, context): Promise<VerifyVerdict> {
+type Accessibility = CheckExtension<["browser", "evidence"]>;
+
+const definition: Accessibility["definition"] = {
+  kind: "extension",
+  name: "accessibility",
+  apiVersion: PLUGIN_API_VERSION,
+  implementationVersion: "0.2.0",
+  needs: ["browser", "evidence"],
+  configSchema: optionsSchema(options),
+};
+
+const check: Accessibility["check"] = {
+  async run(paws, input) {
     const parsed = Config.safeParse(input.config);
     if (!parsed.success)
       return { kind: "blocked", reason: "Configure accessibility.pages on main." };
@@ -78,11 +59,11 @@ const accessibility = {
       { colorScheme, viewport: { width: 390, height: 844 } },
     ]);
     try {
-      const scan = async (on: "base" | "head") => {
-        const handle = await context.launchTrustedCandidate(on);
+      const scan = async (side: Side) => {
+        const site = await paws.browser.open(side);
         const output = [];
         for (const variant of variants) {
-          const entries = await context.visitPages({ handle, paths: pages, script, ...variant });
+          const entries = await paws.browser.visit(site, { paths: pages, script, ...variant });
           if (
             entries.length !== pages.length ||
             new Set(entries.map((entry) => entry.path)).size !== pages.length ||
@@ -95,8 +76,8 @@ const accessibility = {
       };
       const base = await scan("base");
       const head = await scan("head");
-      const evidence: EvidenceRef[] = [];
-      const findings: Extract<VerifyVerdict, { kind: "send_back" }>["findings"][number][] = [];
+      const evidence: FileRef[] = [];
+      const findings: CheckFinding[] = [];
       const report: unknown[] = [];
       let checked = 0;
       let totalNew = 0;
@@ -105,14 +86,11 @@ const accessibility = {
         const result = comparePages(base[i]!, head[i]!);
         checked += result.checked;
         totalNew += result.findings.length;
-        const screenshots = new Map<string, EvidenceRef>();
+        const screenshots = new Map<string, FileRef>();
         for (const { screenshot, ...finding } of result.findings) {
           let image = screenshots.get(finding.page);
           if (!image) {
-            image = await context.storeEvidence({
-              displayName: `accessibility-${++index}.png`,
-              source: screenshot,
-            });
+            image = await paws.evidence.store(`accessibility-${++index}.png`, screenshot);
             screenshots.set(finding.page, image);
             evidence.push(image);
           }
@@ -134,9 +112,9 @@ const accessibility = {
         });
       }
       evidence.push(
-        await context.storeEvidence({
-          displayName: "accessibility-report.json",
-          source: new Blob(
+        await paws.evidence.store(
+          "accessibility-report.json",
+          new Blob(
             [
               JSON.stringify(
                 {
@@ -152,7 +130,7 @@ const accessibility = {
             ],
             { type: "application/json" },
           ),
-        }),
+        ),
       );
       if (!checked)
         return {
@@ -170,6 +148,6 @@ const accessibility = {
       };
     }
   },
-} satisfies StagePlugin<(typeof definition.needs)[number]>;
+};
 
-export default () => accessibility;
+export default (): Accessibility => ({ definition, check });

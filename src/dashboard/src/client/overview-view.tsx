@@ -35,14 +35,16 @@ function questionNeed(question: OverviewQuestion, title: string): NeedsYou {
   return {
     itemId,
     title,
-    reason,
+    reason: question.undeliveredTo
+      ? `Not delivered to ${question.undeliveredTo} · ${reason}`
+      : reason,
     searchDetail: linkAsk?.detail,
     action: linkAsk ? LINK_ASK_ACTIONS[linkAsk.kind] : "Answer question",
     href: `${routeHref({ view: "issues", id: itemId })}#${anchor}`,
   };
 }
 
-function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
+export function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   const attention = overview.issues.flatMap((item): NeedsYou[] => {
     const run = item.run;
     const question = overview.questions.find((entry) => entry.itemId === item.id);
@@ -118,8 +120,8 @@ function needsYou(overview: OverviewResponse): Map<string, NeedsYou> {
   return needs;
 }
 
-const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
-function statusDetail(item: OverviewIssue): string {
+export const DONE_STATES: readonly string[] = ["merged", "completed", "stopped"];
+export function statusDetail(item: OverviewIssue): string {
   const pr = item.pr ? `#${item.pr.number}` : "";
   if (item.state === "merged") return pr ? `Merged ${pr}` : "Merged";
   if (item.state === "merge_queue") {
@@ -145,7 +147,7 @@ function statusDetail(item: OverviewIssue): string {
   return waitReason(item) ?? doingLabel(item) ?? itemLabel(item.state);
 }
 
-function finishedAt(item: OverviewIssue): string {
+export function finishedAt(item: OverviewIssue): string {
   return (
     item.timeline?.findLast((event) => event.to === item.state || event.to === "cancelled")?.at ??
     item.stateTimes?.until ??
@@ -159,18 +161,16 @@ export function viewOverview(
   markup: (html: string) => ReactNode,
   selection?: string,
   tools?: OverviewTools,
+  guide?: ReactNode,
 ) {
-  const helperNotice =
-    setup?.role === "admin" && setup.helperKey === false && !setup.local
-      ? '<p class="muted">New requests default to code. Choose a mode in New work or <a href="/workspace/helpers">add a helper key</a> for automatic selection.</p>'
-      : "";
-  const warnings = `${renderSetupChecklist(setup)}${helperNotice}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
+  const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   return (
     <div className="overview-home">
       <Toolbar
         title="Overview"
         filters={
           <>
+            {guide}
             <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
               All issues
               <ArrowRight size={14} />
@@ -190,12 +190,7 @@ export function viewOverview(
         }
       />
       {warnings && <div className="overview-warnings">{markup(warnings)}</div>}
-      <OverviewWork
-        overview={overview}
-        selection={selection}
-        tools={tools}
-        linear={setup?.linear}
-      />
+      <OverviewWork overview={overview} selection={selection} tools={tools} />
       {markup(mergedTimesSection(overview.mergedTimes ?? undefined))}
     </div>
   );
@@ -205,12 +200,10 @@ function OverviewWork({
   overview,
   selection,
   tools,
-  linear,
 }: {
   overview: OverviewResponse;
   selection?: string;
   tools?: OverviewTools;
-  linear?: boolean;
 }) {
   const [pending, setPending] = useState("");
   const [notice, notify] = useState("");
@@ -271,7 +264,6 @@ function OverviewWork({
       item?.title,
       item?.project?.name,
       item?.repository,
-      item?.mode,
       item?.currentPhase?.text,
       need?.title,
       need?.reason,
@@ -380,11 +372,7 @@ function OverviewWork({
       <div className="overview-layout">
         <div className="overview-work">
           {empty ? (
-            <div className="empty">
-              {linear === false
-                ? "No issues yet. Use New work to start a task or save it for later."
-                : EMPTY_ISSUES}
-            </div>
+            <div className="empty">{EMPTY_ISSUES}</div>
           ) : !visible.length ? (
             <div className="empty">
               No matching work.
@@ -456,7 +444,7 @@ function specificPhase(item: OverviewIssue): string | null {
   return !phase || phase.code === item.state || item.state === "merged" ? null : phase.text;
 }
 
-function overviewRow(
+export function overviewRow(
   id: string,
   item: OverviewIssue | undefined,
   need: NeedsYou | undefined,
@@ -568,4 +556,4 @@ function overviewRow(
   );
 }
 
-export const EMPTY_ISSUES = "No issues yet. Delegate an issue to Paws in Linear.";
+export const EMPTY_ISSUES = "No issues yet. Use New work to start a task or save it for later.";

@@ -76,6 +76,7 @@ items:
   - id: proof
     kind: command
     gate: beforePR
+    after: [test]
     exec: ["bun", "run", "verify:proof", "--changed", "origin/main"]
     timeoutSeconds: 900
     paths:
@@ -146,10 +147,12 @@ items:
       - "src/questions/**"
       - "src/runner-control/**"
       - "src/runner-execution/**"
-      - "src/runner-identity/**"
       - "src/runner-repository-access/**"
       - "src/server/**"
       - "src/source-wiring/linear-sign-in-auth.ts"
       - "src/dashboard/src/server/**"
       - "src/workspace/**"
       - "src/worktree-checkout/**"
+profiles:
+  docs:
+    skip: [lint, typecheck, build-dashboard, knip]

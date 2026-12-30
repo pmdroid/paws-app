@@ -14,3 +14,6 @@ export {
   type RepositorySource,
   type ReturnedChange,
 } from "./types";
+export { HTTP_CONTRACTS, localRepositoryContracts } from "./http-contracts";
+
+export { inspectProjectPolicy, createPolicyCommit, type PolicyResult } from "./setup-policy";

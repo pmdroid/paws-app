@@ -24,7 +24,10 @@ try {
     });
     await page.goto(site.origin + "/dashboard/workspace/plugins/vm-provider/fake");
     const form = page.locator("#plugin-page");
+    const status = page.locator("#plugin-status");
     const button = (name: string) => form.getByRole("button", { name, exact: true });
+    const credential = form.getByRole("form", { name: "Secret: Access key", exact: true });
+    const keyAction = (name: string) => credential.getByRole("button", { name, exact: true });
     const count = form.getByLabel("Count", { exact: true });
     const toggle = form.locator("input[type=checkbox]");
     await count.fill("0");
@@ -38,18 +41,27 @@ try {
     await expect(toggle).toBeChecked({ checked: width !== 1440 });
     await expect(count).toHaveValue("3");
     await expect(page.locator("#plugin-repository")).toHaveCount(0);
-    await expect(form.getByText(/A repository can set its own value/)).toHaveCount(1);
-    for (const label of ["Connect", "Replace"]) {
-      await form.getByLabel("access", { exact: true }).fill("private-marker");
-      await button(label).click();
+    const note = form.getByText(/A repository can set its own value/);
+    await expect(note).toHaveCount(1);
+    await expect(note).toBeHidden();
+    await note.locator("..").getByRole("button").hover();
+    await expect(note).toBeVisible();
+    await page.locator(".settings-scroll").first().dispatchEvent("scroll");
+    await expect(note).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(note).toBeHidden();
+    for (const label of ["Save", "Replace"]) {
+      await form.getByLabel("Access key", { exact: true }).fill("private-marker");
+      await keyAction(label).click();
       await expect(form.getByText("Credential saved.")).toBeVisible();
-      await expect(form.getByLabel("access", { exact: true })).toHaveValue("");
+      await expect(form.getByLabel("Access key", { exact: true })).toHaveValue("");
     }
-    await button("Check now").click();
-    await expect(form.getByText(/echo · \[redacted\]/)).toBeVisible();
+    await status.getByRole("button", { name: "Check now", exact: true }).click();
+    await expect(status.getByText(/echo · \[redacted\]/)).toBeVisible();
+    await expect(status).not.toContainText("private-marker");
     await expect(form).not.toContainText("private-marker");
-    await button("Remove").click();
-    await expect(button("Connect")).toBeVisible();
+    await keyAction("Remove").click();
+    await expect(keyAction("Save")).toBeVisible();
     await page.reload();
     await count.fill("5");
     const url = site.origin + "/api/settings/plugins";
@@ -75,9 +87,13 @@ try {
     ).toBe(true);
     await button("Save settings").click();
     await expect(form.getByText(/Settings changed/)).toBeVisible();
+    await page.reload();
+    await expect(count).toHaveValue("7");
     await context.setExtraHTTPHeaders({ cookie: site.cookie });
     await page.reload();
-    await expect(count).toBeDisabled();
+    await expect(page).toHaveURL(site.origin + "/dashboard/settings/account");
+    await expect(form).toHaveCount(0);
+    await expect(count).toHaveCount(0);
     await expect(form.locator('input[type="password"]')).toHaveCount(0);
     expect(errors).toEqual([]);
     await context.close();

@@ -29,7 +29,6 @@ import {
   requestIssueVmAsleepSteps,
   requestIssueVmAwakeSteps,
 } from "../../../src/issue-vm";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../../../src/runner-protocol";
 import { eligibleRunnersSteps } from "../../../src/runner-placement";
 import { ulid } from "../../../src/core";
 
@@ -41,7 +40,7 @@ const image = resolve(process.env.PAWS_TEST_VM_IMAGE);
 assert(/^[A-Za-z0-9_.-]+\.raw$/.test(basename(image)) && !image.includes(","));
 const memoryGb = Number(process.env.PAWS_TEST_VM_MEMORY_GB ?? 8);
 assert(memoryGb === 4 || memoryGb === 8, "Choose a 4 or 8 GiB guest");
-const lib = "/usr/local/lib/paws-issue-vm";
+const lib = "/var/lib/paws-issue-vm/host";
 const entry = import.meta.dir;
 const evidence =
   process.argv[2] === "--drive" ? process.argv[3]! : mkdtempSync(join(tmpdir(), "paws-provider-"));
@@ -50,7 +49,6 @@ const receipt: Record<string, unknown> = {
   phases,
   memoryGb,
   image: basename(image),
-  minimum: MINIMUM_RUNNER_VERSION.join("."),
 };
 function record(phase: string) {
   phases.push(phase);
@@ -67,14 +65,11 @@ async function drive(root: string) {
     writeFileSync(join(seed, file), data, { mode: 0o600 });
   record("prepare");
   exec("tar", "--sparse", "-cf", "guest.tar", "-C", dirname(image), "--", basename(image));
-  for (const dir of ["deploy/issue-vm", "deploy/linux"]) {
-    for (const file of new Bun.Glob("paws-issue-vm*").scanSync(dir))
-      copyFileSync(join(dir, file), join(seed, file));
-  }
+  for (const file of new Bun.Glob("paws-issue-vm*").scanSync("deploy/issue-vm"))
+    copyFileSync(join("deploy/issue-vm", file), join(seed, file));
   for (const path of [
     "deploy/issue-vm/disk.sh",
     "deploy/issue-vm/vm.sh",
-    "deploy/linux/issue-vm-network.py",
     join(entry, "provider-host.sh"),
     lib + "/cloud-hypervisor",
     lib + "/firmware.fd",
@@ -96,17 +91,16 @@ async function drive(root: string) {
   );
   exec("qemu-img", "create", "-q", "-f", "qcow2", "-F", "raw", "-b", image, "host.qcow2", "96G");
   const env = machineEnv(root, await homeWithClaude(root), process.env.PATH!);
-  const ca = createRunnerCaFixture(join(root, "provider-ca"), "DNS:paws.test");
+  const ca = createRunnerCaFixture(join(root, "provider-ca"), "IP:10.0.2.100");
   const server = ca.issue("server");
-  const ports = [env.PAWS_RUNNER_PORT, env.PAWS_RUNNER_ENROLLMENT_PORT];
+  const ports = [env.PAWS_RUNNER_ENROLLMENT_PORT];
   const app = await openPaws({
     ...env,
     PAWS_ROLE: "web",
-    PAWS_RUNNER_TLS_KEY_PATH: server.keyPath,
-    PAWS_RUNNER_TLS_CERT_PATH: server.certPath,
+    PAWS_TLS_KEY_PATH: server.keyPath,
+    PAWS_TLS_CERT_PATH: server.certPath,
     PAWS_RUNNER_CA_PATH: ca.caPath,
-    PAWS_RUNNER_URL: "https://paws.test:" + ports[0],
-    PAWS_RUNNER_ENROLLMENT_URL: "https://paws.test:" + ports[1],
+    PAWS_RUNNER_ENROLLMENT_URL: "https://10.0.2.100:" + ports[0],
   });
   const store = app.paws.store;
   const drivers = { host: createHostIssueVmDriver({ store }) };
@@ -291,8 +285,8 @@ async function drive(root: string) {
     receipt.diskRemoved = true;
     record("runner compatibility");
     assert(
-      runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION),
-      "Guest runner " + version + " requires " + MINIMUM_RUNNER_VERSION.join(".") + " or newer",
+      basename(image).includes("-runner-" + version + "-"),
+      "Guest runner " + version + " is not the runner in the image name",
     );
     assert.equal(initial, "issue-vm");
     assert.equal(resumed, "issue-vm");

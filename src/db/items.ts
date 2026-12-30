@@ -1,6 +1,9 @@
+import { pauseCiSteps } from "./merge-waits";
+import { clearWaitSteps } from "./wait-record";
+import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
-import { type RunnerAccountLimit, repositoryIdOf } from "../core";
+import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
 import { pendingRestartHandoffSteps } from "./restart";
 import { supersedeCloseoutProgressSteps } from "./closeout-progress";
 import { finishItemCommandDeliveriesSteps } from "./command-delivery";
@@ -305,7 +308,9 @@ export function* applyWorkItemEventSteps(
       .set({
         state: result.to,
         version: sql`${workItem.version} + 1`,
-        ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
+        ...(event === "turn_ended"
+          ? { turnCount: sql`${workItem.turnCount} + 1`, recoveryAttempts: 0 }
+          : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
       .where(
@@ -328,7 +333,16 @@ export function* applyWorkItemEventSteps(
   ) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
+  if (current.state !== result.to) {
+    const now = record.now ?? Date.now();
+    const rechecking =
+      (current.state === "merge_queue" && result.to === "verifying") ||
+      (current.state === "verifying" && result.to === "merge_queue");
+    if (rechecking) yield* pauseCiSteps(q, id, now);
+    const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
+    if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
+    yield* wakeMergesBehindSteps(q, now);
+  }
   if (result.to === "cancelled")
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
@@ -613,25 +627,39 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const kept = checkpoint ? (yield* getWorkItemSteps(q, id))?.checkpoint : undefined;
+  const kept = checkpoint ? (yield* getWorkItemSteps(q, id, true))?.checkpoint : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
-  // Security: A checkpoint from a worker cannot grant permission to overwrite or delete a branch.
   const saved = checkpoint && {
     ...checkpoint,
     adoptedPatchIds,
     localTestHead,
-    ciPublication: kept?.ciPublication,
+    closeoutWaitMs: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutWaitMs : undefined,
+    closeoutResultAt: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutResultAt : undefined,
   };
   yield* setItemSteps(q, id, { checkpoint: saved });
 }
 
-export function* recordCiPublicationSteps(
-  q: Q,
-  id: string,
-  ciPublication: NonNullable<Checkpoint["ciPublication"]>,
-) {
-  const checkpoint = (yield* getWorkItemSteps(q, id, true))?.checkpoint;
-  if (checkpoint) yield* setItemSteps(q, id, { checkpoint: { ...checkpoint, ciPublication } });
+export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: number, now: number) {
+  const saved = item.checkpoint;
+  if (item.state !== "verifying" || !saved) return;
+  const spent = Math.max(0, now - Math.max(since, saved.closeoutResultAt ?? 0));
+  if (spent)
+    yield* setItemSteps(q, item.id, {
+      checkpoint: { ...saved, closeoutWaitMs: (saved.closeoutWaitMs ?? 0) + spent },
+    });
+}
+
+export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
+  const saved = item.checkpoint;
+  if (
+    item.state !== "verifying" ||
+    saved?.wipCommit !== head ||
+    (saved.closeoutResultAt ?? 0) >= at
+  )
+    return;
+  yield* setItemSteps(q, item.id, {
+    checkpoint: { ...saved, closeoutResultAt: at, closeoutWaitMs: undefined },
+  });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -1474,13 +1502,16 @@ export function* completeMergedItemSteps(
   const remaining = (yield* getPullRequestDraftSteps(q, current.id))?.remaining;
   const pullUrl =
     fact.pullUrl ??
-    `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`;
+    hostAddress("change", {
+      repository: `${fact.repositoryOwner}/${fact.repositoryName}`,
+      number: fact.pullNumber,
+    });
   if (remaining?.length) {
     if (input.keepLeftForLater)
       yield* input.keepLeftForLater(
         q,
         current,
-        remainingPartDrafts(remaining, current.key, pullUrl),
+        remainingPartDrafts(remaining, current.key, pullUrl ?? `#${fact.pullNumber}`),
       );
     else
       journal(
@@ -1497,9 +1528,7 @@ export function* completeMergedItemSteps(
     type: "pull_request.merged",
     itemId: current.id,
     pullNumber: fact.pullNumber,
-    url:
-      fact.pullUrl ??
-      `https://github.com/${fact.repositoryOwner}/${fact.repositoryName}/pull/${fact.pullNumber}`,
+    url: pullUrl,
     mergeSha: fact.mergeSha,
     now: input.now,
   });
@@ -1774,7 +1803,6 @@ export type RunnerCapacityWaitState = {
   holdMs?: number;
   modelProbe?: RunnerCapacityWait["modelProbe"];
   reason?: string;
-  upgrade?: boolean;
   runnerFault?: boolean;
 };
 
@@ -1795,7 +1823,6 @@ export function runnerCapacityWait(payload: unknown): RunnerCapacityWaitState | 
         ...(Array.isArray(wait.online) ? { online: wait.online } : {}),
         ...(typeof wait.holdMs === "number" ? { holdMs: wait.holdMs } : {}),
         ...(typeof wait.reason === "string" ? { reason: wait.reason } : {}),
-        ...(wait.upgrade === true ? { upgrade: true } : {}),
         ...(wait.runnerFault === true ? { runnerFault: true } : {}),
       }
     : null;
@@ -1874,7 +1901,6 @@ function failureEvent(state: WorkItemState): WorkItemEvent | null {
     case "recovering":
       return "crash_budget_used";
     case "queued":
-      return "start_timed_out";
     case "merge_queue":
       return "work_failed";
     default:

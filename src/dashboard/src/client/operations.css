@@ -998,3 +998,18 @@
 .op-page .op-machine summary {
   font-weight: 400;
 }
+
+.op-runners .op-search:has([data-machine-search]) {
+  flex-wrap: nowrap;
+}
+.op-runners .op-search [data-machine-search] {
+  min-width: 0;
+  flex: 1;
+  width: auto;
+}
+@media (max-width: 600px) {
+  .op-runners .op-search:has([data-machine-search]) {
+    width: 100%;
+    max-width: none;
+  }
+}

@@ -111,7 +111,7 @@ describe("follow-ups on the issue page", () => {
     expect(lines[0]).toContain(">Running<");
     expect(lines[1]).toContain('href="https://linear.app/acme/issue/ENG-9"');
     expect(lines[1]).toContain("Document the flag");
-    expect(lines[1]).toContain("In Linear, not handed to Paws");
+    expect(lines[1]).toContain("Not handed to Paws");
   });
 
   test("a follow-up's page names the work it was filed from", async () => {

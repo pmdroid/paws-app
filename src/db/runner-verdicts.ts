@@ -5,12 +5,10 @@ export type PlacementRefusalCode =
   | "account_concurrency_limit"
   | "quota_cooldown"
   | "model_not_offered"
-  | "not_yours"
   | "not_signed_in"
   | "auth_expired"
   | "offline"
   | "paused"
-  | "upgrading"
   | "runner_fault"
   | "other";
 
@@ -19,7 +17,7 @@ export type ItemRunnerVerdict = {
   name: string;
   rejection: string | null;
   code?: PlacementRefusalCode;
-  hostConfig: "repository" | "sign-in" | null;
+  hostConfig: "sign-in" | null;
   models?: string[];
   cooldown?: { account: string; until: number | null };
 };
@@ -29,19 +27,16 @@ export type QueueWaitingFor = {
   text: string;
   until?: number;
   agent?: string;
-  /* Invariant: Set only for a plugin agent. */
   agentLabel?: string;
 };
 
 export type ItemRunnerVerdicts = {
   repository: string | null;
   agent: string;
-  /* Invariant: Set only for a plugin agent. */
-  agentLabel?: string;
+  agentLabel: string;
   model?: string | null;
   runners: ItemRunnerVerdict[];
   sessionWaitRunnerId?: string;
-  awaitingModelAnswer?: true;
   runnerHold?: { text: string; reminderKey?: string };
 };
 
@@ -134,7 +129,6 @@ export type RunnerHostRefusal = {
   runnerId: string;
   runnerName: string;
   repository: string;
-  kind: "repository" | "sign-in";
   agent: string;
 };
 
@@ -167,11 +161,10 @@ export function quotaCooldownLine(verdicts: ItemRunnerVerdicts): string | null {
   const cooling = verdicts.runners
     .flatMap((runner) => (runner.cooldown ? [runner.cooldown] : []))
     .sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))[0];
-  return cooling ? usageLimitLine(verdicts.agent, cooling.until, verdicts.agentLabel) : null;
+  return cooling ? usageLimitLine(verdicts.agentLabel, cooling.until) : null;
 }
 
-export function usageLimitLine(agent: string, until: number | null, label?: string): string {
-  const name = label ?? `${agent.charAt(0).toUpperCase()}${agent.slice(1)}`;
+export function usageLimitLine(name: string, until: number | null): string {
   if (until === null) return `${name} usage limit reached`;
   const at = new Date(until);
   const time = at.toISOString().slice(11, 16);

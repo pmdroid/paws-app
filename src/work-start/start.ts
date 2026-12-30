@@ -4,13 +4,11 @@ import {
   isTerminalWorkItemState,
   PROPOSED_PRIORITIES,
   repositoryIdOf,
-  TASK_MODES,
   ulid,
   type BlockerHold,
   type IssueRef,
   type ProposedPriority,
   type RepositoryBinding,
-  type TaskMode,
   type WorkBrief,
 } from "../core";
 import {
@@ -24,7 +22,6 @@ import {
   listLocalRepositoriesSteps,
   markWorkStartedSteps,
   reviseProposedWorkSteps,
-  saveTaskModeSteps,
   storedWorkspaceModeSteps,
   workspaceMemberSteps,
   claimProposedWorkSteps,
@@ -32,6 +29,7 @@ import {
   resolveMcpStartRequestSteps,
   workStartForKeySteps,
   workStartSteps,
+  trackerLabel,
   WorkStartKeyTakenError,
   issuesClosedSinceSteps,
   listItemBlockerNodesSteps,
@@ -67,7 +65,6 @@ export type SaveWorkInput = {
   brief: string;
   acceptanceCriteria?: string | null;
   repository?: string | null;
-  mode: TaskMode;
   source?: IssueRef | null;
   closingLine?: string;
 
@@ -103,6 +100,9 @@ export type StartWorkResult =
   | ({ ok: true; started: boolean } & SavedWork)
   | { ok: false; refusal: StartRefusal };
 
+/* Security: The kinds of saved work that a member's Start in the dashboard approves: a person's proposal, a scheduled run and an event source's report. Any other kind, such as work added through MCP, needs its own approval first. */
+const START_APPROVES = ["proposal:", "schedule:", "event-source:"];
+
 const MAX_TITLE = 200;
 const MAX_KEY = 200;
 const REPOSITORY = /^(?:[a-z0-9_.-]+\/[a-z0-9_.-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/i;
@@ -116,8 +116,8 @@ export function* actorRefusalSteps(q: Q, actor: StartActor): Steps<StartRefusal 
   return eligibility.allowed ? null : { reason: "actor", message: eligibility.reason };
 }
 
-/* Why: A connected Paws asks for the repository after the start. A local one with no repository has none to offer, so its code work could never go on. */
-export function* codeWorkRefusalSteps(q: Q, workspaceId: string): Steps<string | null> {
+/* Why: A connected Paws asks for the repository after the start. A local one with no repository has none to offer, so its work could never go on. */
+export function* missingRepositorySteps(q: Q, workspaceId: string): Steps<string | null> {
   if ((yield* storedWorkspaceModeSteps(q)) !== "local") return null;
   const repositories = yield* connectedRepositoriesSteps(q, workspaceId);
   if (repositories.length > 0) return null;
@@ -129,10 +129,9 @@ function* repositoryCheckSteps(
   q: Q,
   workspaceId: string,
   repository: string | null,
-  mode: TaskMode,
 ): Steps<{ ok: true; binding: RepositoryBinding | null } | { ok: false; refusal: StartRefusal }> {
   if (repository === null) {
-    const refusal = mode === "code" ? yield* codeWorkRefusalSteps(q, workspaceId) : null;
+    const refusal = yield* missingRepositorySteps(q, workspaceId);
     return refusal === null ? { ok: true, binding: null } : refuse("repository", refusal);
   }
   const binding = yield* connectedRepositorySteps(q, workspaceId, repository);
@@ -147,11 +146,17 @@ function* repositoryCheckSteps(
 
 export function workBrief(
   itemId: string,
-  input: Pick<SaveWorkInput, "title" | "brief" | "acceptanceCriteria" | "source" | "closingLine">,
+  input: Pick<
+    SaveWorkInput,
+    "title" | "brief" | "acceptanceCriteria" | "source" | "closingLine"
+  > & {
+    sourceName?: string | null;
+  },
 ): WorkBrief {
   return {
     issue: {
       source: input.source?.provider ?? null,
+      ...(input.sourceName ? { sourceName: input.sourceName } : {}),
       issueId: input.source?.externalId ?? itemId,
       identifier: input.source?.key ?? itemId,
       title: input.title.trim(),
@@ -171,8 +176,6 @@ function invalidSave(input: SaveWorkInput): StartRefusal | null {
     return { reason: "invalid", message: "Describe the work in the brief." };
   if (input.idempotencyKey.length === 0 || input.idempotencyKey.length > MAX_KEY)
     return { reason: "invalid", message: "The request has no usable idempotency key." };
-  if (!(TASK_MODES as readonly string[]).includes(input.mode))
-    return { reason: "invalid", message: `Paws has no ${input.mode} mode.` };
   if (
     input.proposedPriority !== undefined &&
     input.proposedPriority !== null &&
@@ -200,7 +203,7 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     if (item) return { ok: true, created: false, item, start: existing };
   }
   const repository = input.repository ?? null;
-  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, repository, input.mode);
+  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, repository);
   if (!checked.ok) return checked;
   const now = input.now ?? Date.now();
   const itemId = ulid(now);
@@ -209,8 +212,10 @@ export function* saveWorkSteps(q: Q, input: SaveWorkInput): Steps<SaveWorkResult
     workspaceId: input.actor.workspaceId,
     idempotencyKey: input.idempotencyKey,
     title: input.title.trim(),
-    brief: workBrief(itemId, input),
-    mode: input.mode,
+    brief: workBrief(itemId, {
+      ...input,
+      sourceName: trackerLabel(q, { issue: input.source ?? null }),
+    }),
     repository: checked.binding ? repositoryIdOf(checked.binding) : null,
     issue: input.source ?? null,
     issueInstance: input.sourceInstance ?? null,
@@ -340,12 +345,7 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
   const { start } = saved;
   if (input.expectedVersion !== undefined && input.expectedVersion !== start.version)
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
-  const checked = yield* repositoryCheckSteps(
-    q,
-    input.actor.workspaceId,
-    start.repository,
-    start.mode,
-  );
+  const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, start.repository);
   if (!checked.ok) return checked;
   const now = input.now ?? Date.now();
   if (start.needsApproval && start.approvedVersion !== start.version) {
@@ -353,7 +353,7 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
       return refuse("changed", "The work changed after it was approved. It needs a new approval.");
     if (
       input.fromDashboardProposals &&
-      (start.idempotencyKey.startsWith("proposal:") || start.idempotencyKey.startsWith("schedule:"))
+      START_APPROVES.some((kind) => start.idempotencyKey.startsWith(kind))
     ) {
       const approved = yield* approveProposedWorkSteps(q, {
         itemId: start.itemId,
@@ -381,7 +381,6 @@ export function* startWorkSteps(q: Q, input: StartWorkInput): Steps<StartWorkRes
     return refuse("changed", "The work changed while it was being started. Check it again.");
   }
   if (checked.binding) yield* bindWorkItemRepositorySteps(q, start.itemId, checked.binding);
-  yield* saveTaskModeSteps(q, start.itemId, start.mode, 0, checked.binding !== null);
   const item = yield* applyWorkItemEventSteps(q, start.itemId, "work_started", { now });
   if (input.fromDashboardProposals)
     yield* resolveSupersededStartRequestSteps(q, {
@@ -429,7 +428,6 @@ export type ReviseWorkInput = {
   brief?: string;
   acceptanceCriteria?: string | null;
   repository?: string | null;
-  mode?: TaskMode;
   proposedPriority?: ProposedPriority | null;
   now?: number;
 };
@@ -456,12 +454,12 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
         ? input.acceptanceCriteria
         : (current?.acceptanceCriteria ?? null),
     repository: input.repository !== undefined ? input.repository : saved.start.repository,
-    mode: input.mode ?? saved.start.mode,
     proposedPriority:
       input.proposedPriority !== undefined
         ? input.proposedPriority
         : (saved.item.proposedPriority ?? null),
     source: saved.item.issue,
+    sourceName: trackerLabel(q, saved.item),
     ...(saved.item.brief?.closingLine ? { closingLine: saved.item.brief.closingLine } : {}),
     idempotencyKey: saved.start.idempotencyKey,
     actor: input.actor,
@@ -469,16 +467,8 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   const invalid = invalidSave(next);
   if (invalid) return { ok: false, refusal: invalid };
   let repository = saved.start.repository;
-  if (
-    next.repository !== saved.start.repository ||
-    (next.repository === null && next.mode !== saved.start.mode)
-  ) {
-    const checked = yield* repositoryCheckSteps(
-      q,
-      input.actor.workspaceId,
-      next.repository,
-      next.mode,
-    );
+  if (next.repository !== saved.start.repository) {
+    const checked = yield* repositoryCheckSteps(q, input.actor.workspaceId, next.repository);
     if (!checked.ok) return checked;
     repository = checked.binding ? repositoryIdOf(checked.binding) : null;
   }
@@ -491,7 +481,6 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
       title: next.title.trim(),
       brief: workBrief(input.itemId, next),
       repository,
-      mode: next.mode,
       ...(input.proposedPriority !== undefined ? { proposedPriority: input.proposedPriority } : {}),
       actorId: input.actor.userId,
     },

@@ -7,14 +7,6 @@ test("a repository without an agents section has no repository reviewer", () => 
   expect(resolveRepositorySettings(file).agents).toEqual({ reviewer: null });
 });
 
-test("agents.google_ai_plan accepts only a boolean", () => {
-  const file = parseRepositoryConfig("version: 1\nagents: { google_ai_plan: false }");
-  expect(file).toEqual({ vm: { packages: [] }, agents: { google_ai_plan: false } });
-  expect(parseRepositoryConfig("version: 1\nagents: { google_ai_plan: no }").error).toBe(
-    "`.agents/paws.yaml` is invalid: /agents/google_ai_plan must be boolean",
-  );
-});
-
 const rule = (extra = "") =>
   `    - { name: config-only, preset: small, paths: ["**/*.yaml"], max_files: 3, max_lines: 40${extra} }`;
 
@@ -31,10 +23,10 @@ const routing = (...rules: string[]) =>
     ].join("\n"),
   );
 
-test("agents.routing parses with camelCased keys and review defaulting to full", () => {
+test("agents.routing parses with camelCased keys and an optional checks profile", () => {
   const file = routing(
     rule(),
-    `    - { name: infra, preset: Small Model, paths: ["terraform/**/*.tfvars"], max_files: 1, max_lines: 2000, review: security }`,
+    `    - { name: infra, preset: Small Model, paths: ["terraform/**/*.tfvars"], max_files: 1, max_lines: 2000, checks: light }`,
   );
   expect(file).toMatchObject({
     vm: { packages: [] },
@@ -52,7 +44,6 @@ test("agents.routing parses with camelCased keys and review defaulting to full",
           paths: ["**/*.yaml"],
           maxFiles: 3,
           maxLines: 40,
-          review: "full",
         },
         {
           name: "infra",
@@ -60,15 +51,14 @@ test("agents.routing parses with camelCased keys and review defaulting to full",
           paths: ["terraform/**/*.tfvars"],
           maxFiles: 1,
           maxLines: 2000,
-          review: "security",
+          checks: "light",
         },
       ],
     },
   });
-  expect(routing(rule(", review: none")).agents?.routing?.[0]?.review).toBe("none");
-  expect(parseRepositoryConfig("version: 1\nagents: { google_ai_plan: true }").agents).toEqual({
-    google_ai_plan: true,
-  });
+  expect(file.agents?.routing?.[0]).not.toHaveProperty("checks");
+  expect(routing(rule(", checks: Light")).error).toContain("/agents/routing/0/checks ");
+  expect(routing(rule(", review: none")).error).toContain("review");
 });
 
 test("an invalid agents.routing rule invalidates the file with its path", () => {
@@ -86,7 +76,7 @@ test("an invalid agents.routing rule invalidates the file with its path", () => 
   expect(invalid(routing(rule().replace(", max_lines: 40", "")))).toStartWith(
     "/agents/routing/0/max_lines ",
   );
-  expect(invalid(routing(rule(", review: skip")))).toStartWith("/agents/routing/0/review ");
+  expect(invalid(routing(rule(", checks: a b")))).toStartWith("/agents/routing/0/checks ");
   const many = Array.from({ length: 21 }, (_, index) =>
     rule().replace("config-only", `rule-${index}`),
   );

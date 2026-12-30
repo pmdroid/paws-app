@@ -1262,13 +1262,20 @@ test("ACP review timeout rejects a partial clean array", async () => {
     steps: [
       {
         type: "update",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[]" } },
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: JSON.stringify({ findings: [] }) },
+        },
       },
       { type: "hang" },
     ],
   };
   writeFileSync(scriptPath, JSON.stringify(script));
   const reviewer = createAcpReviewer({
+    profiles: async () => ({
+      implementer: { agent: "claude", model: null },
+      reviewer: { agent: "codex", model: null },
+    }),
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     timeoutMs: 500,

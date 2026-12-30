@@ -1,25 +1,21 @@
 import { journalCaught } from "../journal";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
-import type { RunFileObjects } from "../run-files";
-import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
+  ProviderRefreshUnavailable,
   ProviderSignInRefused,
-  PLUGIN_SIGN_IN,
+  SIGN_IN_REFUSED,
+  SIGN_IN_RETRY,
   RunnerAccountCapabilitySchema,
-  RunnerAgentCredentialUploadSchema,
   RunnerCredentialRefreshRequestSchema,
-  RunnerCredentialRefreshReturnSchema,
   RunnerHostStatusSchema,
   RunnerFilesystemsSchema,
-  RunnerReleaseVersionSchema,
   RunnerTerminationSchema,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
   RunnerPackageStatusSchema,
-  RunnerInstalledSkillsSchema,
-  RunnerSkillSchema,
+  RunnerSignInsSchema,
   withRejectedFields,
   withoutJournalTime,
 } from "../runner-protocol";
@@ -32,13 +28,9 @@ const empty = z.object({});
 const WORK_BODY_LIMIT = 73_728;
 const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
-  upgradingTo: RunnerReleaseVersionSchema.optional(),
   filesystems: RunnerFilesystemsSchema.optional(),
   terminated: z.array(RunnerTerminationSchema).max(64).optional(),
-  capacity: z.number().int().min(1).max(16).optional(),
-  ceiling: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).optional(),
-  skills: RunnerInstalledSkillsSchema.optional(),
   runtimes: RunnerInstalledRuntimesSchema.optional(),
   agents: RunnerInstalledAgentsSchema.optional(),
   packages: RunnerPackageStatusSchema.optional(),
@@ -48,11 +40,7 @@ const heartbeat = RunnerHostStatusSchema.extend({
     .optional(),
   liveAfter: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   accounts: RunnerAccountCapabilitySchema.optional(),
-  repositories: z
-    .array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/))
-    .max(256)
-    .nullable()
-    .optional(),
+  signIns: RunnerSignInsSchema.optional(),
 });
 const grant = z.object({ commandId: id, generation });
 const event = z.object({
@@ -75,8 +63,6 @@ function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<
 export function createRunnerWorkHttp(
   work: RunnerWork,
   options: {
-    skillsRoot?: string;
-    skillObjects?: RunFileObjects;
     log?: (line: string) => void;
   } = {},
 ) {
@@ -88,7 +74,6 @@ export function createRunnerWorkHttp(
       if (path === "/v1/commands" && request.method === "GET")
         return jsonResponse({
           commands: await work.commands(runnerId, {
-            pluginPrograms: searchParams.get("pluginPrograms") === "1",
             providerLaunch: searchParams.get("providerLaunch") === "1",
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             testRetries: searchParams.get("testRetries") === "1",
@@ -98,17 +83,14 @@ export function createRunnerWorkHttp(
         const raw = await readBoundedJson(request, WORK_BODY_LIMIT);
         const parsed = heartbeat.parse(raw);
         const {
-          capacity,
-          ceiling,
-          skills,
           runtimes,
           agents,
           live,
-          repositories,
           terminated,
           liveAfter,
           accounts,
           conversationConcurrency,
+          signIns,
           packages: _packages,
           ...host
         } = parsed;
@@ -122,59 +104,23 @@ export function createRunnerWorkHttp(
         return jsonResponse(
           await work.heartbeat(
             runnerId,
-            capacity ?? 1,
             host,
-            ceiling,
-            skills,
             runtimes,
             agents,
             live,
-            repositories,
             terminated,
             liveAfter,
             accounts,
             conversationConcurrency,
-            searchParams.get("pluginPrograms") === "1",
+            signIns,
           ),
         );
-      }
-      if (path === "/v1/agent-credentials/current" && request.method === "POST") {
-        const input = RunnerAgentCredentialUploadSchema.pick({ accountId: true }).parse(
-          await readBoundedJson(request, WORK_BODY_LIMIT),
-        );
-        return jsonResponse(await work.currentCredential(runnerId, input.accountId));
       }
       if (path === "/v1/agent-credentials/refresh" && request.method === "POST") {
         const input = RunnerCredentialRefreshRequestSchema.parse(
           await readBoundedJson(request, WORK_BODY_LIMIT),
         );
         return jsonResponse(await work.refreshCredential(runnerId, input));
-      }
-      if (path === "/v1/agent-credentials/refresh-result" && request.method === "POST") {
-        const input = RunnerCredentialRefreshReturnSchema.parse(
-          await readBoundedJson(request, 1_310_720),
-        );
-        return jsonResponse({ result: await work.finishCredentialRefresh(runnerId, input) });
-      }
-      if (path === "/v1/agent-credentials" && request.method === "POST") {
-        const upload = RunnerAgentCredentialUploadSchema.parse(
-          await readBoundedJson(request, 1_310_720),
-        );
-        return jsonResponse({ result: await work.storeCredential(runnerId, upload) });
-      }
-      const download = /^\/v1\/skills\/([^/]+)\/([^/]+)$/.exec(path);
-      if (download && request.method === "GET" && options.skillsRoot) {
-        const skill = await work.skillBundle(
-          runnerId,
-          RunnerSkillSchema.shape.name.parse(decodeURIComponent(download[1]!)),
-          RunnerSkillSchema.shape.version.parse(decodeURIComponent(download[2]!)),
-          options.skillObjects !== undefined,
-        );
-        const file = await readSkillBundle(options.skillsRoot, skill, options.skillObjects);
-        if (file === null) return jsonResponse({ error: "Skill bundle is missing." }, 404);
-        return new Response(file, {
-          headers: { "content-type": "application/gzip", "cache-control": "no-store" },
-        });
       }
       const acknowledgment = /^\/v1\/commands\/([^/]+)\/ack$/.exec(path);
       if (acknowledgment && request.method === "POST") {
@@ -206,7 +152,9 @@ export function createRunnerWorkHttp(
     } catch (error) {
       journalCaught(error, "http.createRunnerWorkHttp.json", null);
       if (error instanceof ProviderSignInRefused)
-        return jsonResponse({ error: PLUGIN_SIGN_IN }, 409);
+        return jsonResponse({ error: SIGN_IN_REFUSED }, 409);
+      if (error instanceof ProviderRefreshUnavailable)
+        return jsonResponse({ error: SIGN_IN_RETRY }, 503);
       const status = runnerFailureStatus(error);
       if (status === 409)
         return jsonResponse({ error: "Runner work is fenced.", code: "fenced" }, 409);

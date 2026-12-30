@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { definePlugin } from "../src/plugins";
+import { pluginHealth } from "../src/settings/plugin-list";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const id = "vm-provider:fake";
@@ -22,22 +23,13 @@ test("installed provider settings validate on save and never echo repository val
       body: JSON.stringify(body),
     });
   try {
-    const data = await (await request("GET", undefined, true)).json();
-    expect(data).toMatchObject({
-      admin: false,
+    // Security: A plugin without a personal setting has nothing for a member.
+    expect(await (await request("GET", undefined, true)).json()).toEqual({ entries: [] });
+    expect(await (await request("GET")).json()).toMatchObject({
       entries: [
         { id, revision: 0, defaults: { allow: true, count: 2 }, repositoryKeys: ["count"] },
       ],
     });
-    expect(data).not.toHaveProperty("repositories");
-    const change = { repository: "acme/web", githubIssues: true };
-    expect((await request("POST", change, true)).status).toBe(403);
-    expect((await request("POST", change, false, "wrong")).status).toBe(403);
-    expect((await request("POST", { ...change, repository: "other/app" })).status).toBe(403);
-    expect(await (await request("GET")).json()).toMatchObject({ githubIssues: [] });
-    expect((await request("POST", change)).status).toBe(200);
-    expect(await (await request("GET")).json()).toMatchObject({ githubIssues: ["acme/web"] });
-    expect((await request("POST", { ...change, githubIssues: false })).status).toBe(200);
     const save = { id, expectedRevision: 0, values: { allow: false, count: 3 } };
     expect((await request("PUT", save, true)).status).toBe(403);
     expect((await request("PUT", save, false, "wrong")).status).toBe(403);
@@ -73,7 +65,7 @@ test("installed provider settings validate on save and never echo repository val
     expect(await (await request("GET")).text()).not.toContain("private-marker");
     expect((await request("DELETE", { id, slot: "access", version: 2 })).status).toBe(200);
     expect(await (await request("GET")).json()).toMatchObject({
-      entries: [{ bindings: [{ id: "access", version: 0 }] }],
+      entries: [{ bindings: [{ id: "token" }, { id: "access", version: 0 }] }],
     });
     expect(site.driver.vms.size).toBe(0);
   } finally {
@@ -200,3 +192,68 @@ test("unconfigured agent forms remain editable and removed settings survive unre
     await site.close();
   }
 }, 30000);
+
+test("a plugin that can't start is listed with its reason and log for admins only", async () => {
+  const exporter = definePlugin({
+    kind: "exporter",
+    name: "files",
+    apiVersion: 1,
+    implementationVersion: "1.2.0",
+    needs: [],
+  });
+  const stopped = {
+    id: "exporter:files",
+    package: "@acme/paws-files",
+    label: "Files",
+    version: "1.2.0",
+    state: "failed" as const,
+    problem: "The plugin failed to start.",
+    runningVersion: null,
+    definition: exporter,
+    ownSettings: false,
+  };
+  const site = await pluginFixture(async () => ({ plugins: [stopped], removed: [id] }));
+  const read = async (query: string, member = false) => {
+    const response = await fetch(site.origin + "/api/settings/plugins" + query, {
+      headers: { cookie: member ? site.cookie : site.adminCookie },
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  try {
+    // Why: The fake VM provider is gone from the packages, so it no longer has a page.
+    const { entries } = (await read("")).body as { entries: object[] };
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      id: "exporter:files",
+      label: "Files",
+      package: "@acme/paws-files",
+      state: "failed",
+      reason: "The plugin failed to start.",
+    });
+    expect(await read("", true)).toEqual({ status: 200, body: { entries: [] } });
+    expect(await read("?log=exporter:files")).toEqual({ status: 200, body: { log: [] } });
+    expect((await read("?log=exporter:files", true)).status).toBe(403);
+    expect((await read("?health=1")).body).toEqual({ health: {} });
+    expect((await read("?health=1", true)).status).toBe(403);
+  } finally {
+    await site.close();
+  }
+}, 30000);
+
+test("a plugin's health is its worst check", () => {
+  const about = { id: "vm-provider:harbor", checkedAt: 5 };
+  const checks = [
+    { ok: true, detail: "Version 1.0.0 is running.", plugin: about },
+    { ok: false, detail: "The key was refused.", fix: "Save a new key.", plugin: about },
+    { ok: true, warn: true, detail: "Little space.", plugin: about },
+    { ok: false, detail: "No plugin." },
+  ];
+  expect(pluginHealth(checks)).toEqual({
+    "vm-provider:harbor": {
+      state: "failing",
+      checkedAt: 5,
+      text: "The key was refused.",
+      fix: "Save a new key.",
+    },
+  });
+});

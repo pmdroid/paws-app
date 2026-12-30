@@ -16,15 +16,13 @@ import {
   type VmPluginSetupHost,
   type VmProviderPlugin,
 } from "../plugins";
-import { latestRunnerRelease, runnerPackageSha256 } from "../provisioning";
-import { MINIMUM_RUNNER_VERSION, runnerReleaseAtLeast } from "../runner-protocol";
+import { runnerPackageSha256 } from "../provisioning";
+import type { NewVmRunnerRelease } from "./runner-release";
 
 export type VmPluginHostOptions = Pick<VmPluginSetupHost, "publicUrl" | "serverCa"> & {
   store: Db;
   home: string;
-  source: Readonly<Record<string, string | undefined>>;
-  runnerAddress: VmPluginSetupHost["runner"]["address"];
-  runnerVersion: string | null;
+  runnerRelease: NewVmRunnerRelease;
   vmId(provider: string, name: string): Promise<string | null>;
 };
 
@@ -43,30 +41,37 @@ export function* vmSetupCurrentSteps(q: Q, { definition, setup }: VmProviderPlug
 }
 
 function setupHost(provider: string, options: VmPluginHostOptions): VmPluginSetupHost {
-  const { store, home, source, runnerAddress, runnerVersion } = options;
-  const variable = `PAWS_${provider.toUpperCase().replaceAll("-", "_")}_ISSUE_VM`;
+  const { store, home, runnerRelease } = options;
   return {
-    operatorProfile: source[variable],
     isPrivateAddress: (host) => isPrivateAddress(host, networkFor(store)?.addresses),
     publicUrl: options.publicUrl,
     serverCa: options.serverCa,
     runner: {
-      address: runnerAddress && { url: runnerAddress.url, port: runnerAddress.port },
-      accepts: (version) => runnerReleaseAtLeast(version, MINIMUM_RUNNER_VERSION),
-      latest: async () => runnerVersion ?? (await latestRunnerRelease()),
+      // Why: Paws replaces a VM whose runner is another release than its own at the next turn.
+      accepts: (version) => {
+        const current = runnerRelease.current();
+        return current === null || version === current.version;
+      },
+      latest: () => runnerRelease.resolve(),
       sha256: (version, architecture) => runnerPackageSha256(version, architecture),
     },
     report: (error) => journalCaught(error, `issueVm.setup.${provider}`, null),
     keyReadable() {
       try {
-        return readVmProviderToken(home, provider, false) !== null;
+        return readVmProviderToken(home, provider) !== null;
       } catch {
         return false;
       }
     },
-    saveKey: (key, { first = false } = {}) => saveVmProviderToken(home, provider, key, first),
-    hasOpenVms: async () =>
-      (await store.run((q) => openVmAllocationsSteps(q, provider))).length > 0,
+    saveKey: (key) => saveVmProviderToken(home, provider, key),
+    openVms: async () =>
+      (await store.run((q) => openVmAllocationsSteps(q, provider))).map(
+        ({ installation, serverType, location }) => ({
+          installationId: installation,
+          serverType,
+          location,
+        }),
+      ),
     read: (name) => store.run((q) => readSettingSteps(q, vmSetupKey(provider, name))),
     replace: (name, from, to, { onlyWithoutVms = false } = {}) =>
       store.transaction(function* (q) {
@@ -86,7 +91,7 @@ export function createVmPluginHost(options: VmPluginHostOptions) {
   return (provider: string): VmPluginHost => ({
     readKey: async () => readVmProviderToken(options.home, provider),
     vmId: (name) => options.vmId(provider, name),
-    // Security: Only a provider that Paws knows to keep its own settings gets to them.
-    ...(knownVm(provider)?.ownSettings ? { setup: setupHost(provider, options) } : {}),
+    // Security: Only a provider whose servers Paws books keeps its own settings, as those servers depend on them.
+    ...(knownVm(provider)?.allocationLedger ? { setup: setupHost(provider, options) } : {}),
   });
 }

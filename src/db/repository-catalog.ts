@@ -1,5 +1,5 @@
 import { journalCaught } from "../journal";
-import { repositoryIdOf } from "../core";
+import { hostedRepository, repositoryIdOf } from "../core";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 import type { RepositoryBinding } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -147,9 +147,9 @@ export function* listRepositoryCandidatesSteps(
   const candidates = [
     ...configured,
     ...(yield* listRepositoryCatalogSteps(q)),
-    ...teamLinks.map((name) => {
+    ...teamLinks.flatMap((name) => {
       const [owner, repo] = name.split("/");
-      return { owner: owner!, repo: repo!, remoteUrl: `https://github.com/${name}.git` };
+      return hostedRepository(owner!, repo!) ?? [];
     }),
     ...(source.id ? yield* itemLocalRepositoriesSteps(q, source.id) : []),
   ];

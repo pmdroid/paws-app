@@ -14,9 +14,12 @@ import {
   sortPolicyFiles,
 } from "./canonical";
 import { decodeUtf8, isRecord, parsePolicy, parseProbe } from "./document";
-import { checkPathPatterns, isSlug, repoPath } from "./paths";
+import { checkAfter, earlyCommands } from "./after";
+import { checkProfiles } from "./profiles";
+import { checkPathPatterns, insideDir, isSlug, patternCovers, repoPath } from "./paths";
 import type {
   PolicyFile,
+  PolicyProfiles,
   PolicyRule,
   ResolvedCommand,
   ResolvedEvidence,
@@ -79,6 +82,8 @@ export type TreePolicy = {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
+  importFiles?: Record<string, string>;
   unknownKeys: string[];
 };
 
@@ -124,6 +129,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     retry: undefined,
     rerun: undefined,
     reviewFirst: undefined,
+    profiles: undefined,
     setup: [],
     items: [],
     rules: [],
@@ -132,6 +138,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     skillFiles: new Map(),
     probeFiles: new Map(),
     ids: new Set<string>(),
+    importFiles: {},
     unknownKeys: [],
   };
   const walked = walk(state, PUBLIC_POLICY_PATH, "", []);
@@ -144,8 +151,23 @@ function loadTree(tree: PolicyTree): TreeLoad {
     if (typeof rule === "string") return { ok: false, message: rule, probes: true };
     state.rules.push(rule);
   }
-  const rerun = checkRerun(state) ?? checkReviewFirst(state);
-  if (rerun !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${rerun}` };
+  const reviews = state.items.filter(
+    (item): item is ResolvedReview => item.kind === "review" && !("supported" in item),
+  );
+  const selected = reviews.filter((item) => item.issueMatch && item.issueMatch !== "off");
+  if (selected.length > 1)
+    return {
+      ok: false,
+      message: `Only one review can judge issueMatch. Both ${selected.map(({ id }) => id).join(" and ")} enable it.`,
+    };
+  const judge = selected[0] ?? reviews[0];
+  for (const review of reviews) review.issueMatch ??= review === judge ? "inform" : "off";
+  const crossed =
+    checkAfter(state.items, new Set(state.setup.map((step) => step.id))) ??
+    checkRerun(state) ??
+    checkReviewFirst(state) ??
+    checkProfiles(state.items, state.profiles);
+  if (crossed !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${crossed}` };
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
   if (
@@ -166,6 +188,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     ...(state.retry !== undefined ? { retry: state.retry } : {}),
     ...(state.rerun !== undefined ? { rerun: state.rerun } : {}),
     ...(state.reviewFirst !== undefined ? { review_first: state.reviewFirst } : {}),
+    ...(state.profiles !== undefined ? { profiles: state.profiles } : {}),
   });
   const policy: TreePolicy = {
     skillFiles: state.skillFiles,
@@ -181,6 +204,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
   if (state.retry !== undefined) policy.retry = state.retry;
   if (state.rerun !== undefined) policy.rerun = state.rerun;
   if (state.reviewFirst !== undefined) policy.review_first = state.reviewFirst;
+  if (state.profiles !== undefined) policy.profiles = state.profiles;
+  if (Object.keys(state.importFiles).length > 0) policy.importFiles = state.importFiles;
   if (state.unknownKeys.length > 0 && !journaledUnknownKeys.has(policy.digest)) {
     journaledUnknownKeys.add(policy.digest);
     journal(
@@ -197,12 +222,14 @@ type WalkState = {
   retry: RetryPolicy | undefined;
   rerun: RerunPolicy | undefined;
   reviewFirst: ReviewFirstPolicy | undefined;
+  profiles: PolicyProfiles | undefined;
   setup: ResolvedSetup[];
   items: ResolvedRequirement[];
   rules: ResolvedRule[];
   files: PolicyFile[];
   seenFiles: Set<string>;
   ids: Set<string>;
+  importFiles: Record<string, string>;
   unknownKeys: string[];
 };
 
@@ -211,6 +238,7 @@ function walk(
   path: string,
   prefix: string,
   stack: readonly string[],
+  scope: ImportScope = {},
 ): string | undefined {
   const safe = repoPath(path);
   if (safe === undefined) return `import path is not repository-relative: ${path}`;
@@ -236,6 +264,10 @@ function walk(
     return "review_first is only allowed on the entry policy";
   }
   if (prefix.length === 0) state.reviewFirst = document.review_first;
+  if (prefix.length > 0 && document.profiles !== undefined) {
+    return "profiles is only allowed on the entry policy";
+  }
+  if (prefix.length === 0) state.profiles = document.profiles;
   if (prefix.length > 0 && document.setup !== undefined && document.setup.length > 0) {
     return "setup is only allowed on the entry policy";
   }
@@ -249,8 +281,20 @@ function walk(
     if (names.has(entry.as)) return `duplicate import name ${entry.as} in ${safe}`;
     names.add(entry.as);
     const childPrefix = prefix.length === 0 ? entry.as : `${prefix}/${entry.as}`;
-    const nested = walk(state, entry.path, childPrefix, childStack);
+    // Why: A trailing slash matches as plain text, so with a wildcard it would match no file and every check in the import would be skipped.
+    const dead = [...(entry.paths ?? []), ...(entry.except ?? [])].find((pattern) =>
+      /[*?].*\/$/.test(pattern),
+    );
+    if (dead !== undefined)
+      return `import ${childPrefix}: ${dead} has a wildcard and ends in /, so it matches nothing; write ${dead}**`;
+    const inner = narrowScope(scope, `import ${childPrefix}`, entry);
+    if (typeof inner === "string") return inner;
+    const nested = walk(state, entry.path, childPrefix, childStack, {
+      ...inner,
+      from: entry.paths === undefined ? scope.from : childPrefix,
+    });
     if (nested !== undefined) return nested;
+    state.importFiles[childPrefix] = repoPath(entry.path) ?? entry.path;
   }
   if (prefix.length === 0) {
     for (const step of document.setup ?? []) {
@@ -278,11 +322,15 @@ function walk(
     const id = prefix.length === 0 ? raw.id : `${prefix}/${raw.id}`;
     if (state.ids.has(id)) return `duplicate requirement id ${id}`;
     state.ids.add(id);
+    const scoped = narrowScope(scope, `item ${id}`, raw);
+    if (typeof scoped === "string") return scoped;
+    const add = (item: ResolvedRequirement) => {
+      if (raw.after !== undefined)
+        item.after = raw.after.map((name) => (prefix.length === 0 ? name : `${prefix}/${name}`));
+      if (raw.optional === true) item.optional = true;
+      state.items.push(item);
+    };
     if (raw.kind === "command") {
-      const paths = checkPathPatterns(raw.paths ?? []);
-      const except = checkPathPatterns(raw.except ?? []);
-      if (!except.ok) return except.message;
-      if (!paths.ok) return paths.message;
       const item: ResolvedCommand = {
         id,
         kind: "command",
@@ -290,9 +338,13 @@ function walk(
         exec: raw.exec,
         timeoutSeconds: raw.timeoutSeconds,
       };
-      if (paths.paths.length > 0) item.paths = paths.paths;
-      if (except.paths.length > 0) item.except = except.paths;
+      if (scoped.paths !== undefined) item.paths = scoped.paths;
+      if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.ci !== undefined) item.ci = raw.ci;
+      if (raw.run_in === "ci") {
+        if (!raw.ci?.trim()) return `Check ${id} needs a ci job pattern for run_in: ci.`;
+        item.run_in = "ci";
+      }
       if (raw.recheck === true) item.recheck = true;
       if (raw.since !== undefined) item.since = raw.since;
       if (raw.parallel !== undefined) item.parallel = raw.parallel;
@@ -303,17 +355,17 @@ function walk(
         if (!fullOn.ok) return fullOn.message;
         const ciOnly = checkPathPatterns(raw.select.ci_only ?? []);
         if (!ciOnly.ok) return `select.ci_only: ${ciOnly.message}`;
+        const { dir } = scoped;
+        const outside = dir && raw.select.package_roots?.find((root) => !insideDir(dir, root));
+        if (outside)
+          return `${safe}: item ${raw.id}: select.package_roots entry ${outside} is outside dir ${dir}`;
         item.select = raw.select;
       }
-      if (raw.dir !== undefined) item.dir = raw.dir;
-      state.items.push(item);
+      if (scoped.dir !== undefined) item.dir = scoped.dir;
+      add(item);
       continue;
     }
     if (raw.kind === "evidence") {
-      const paths = checkPathPatterns(raw.paths ?? []);
-      const except = checkPathPatterns(raw.except ?? []);
-      if (!except.ok) return except.message;
-      if (!paths.ok) return paths.message;
       const item: ResolvedEvidence = {
         id,
         kind: "evidence",
@@ -323,17 +375,13 @@ function walk(
       };
       if (raw.hint !== undefined) item.hint = raw.hint;
       if (raw.approval !== undefined) item.approval = raw.approval;
-      if (paths.paths.length > 0) item.paths = paths.paths;
-      if (except.paths.length > 0) item.except = except.paths;
+      if (scoped.paths !== undefined) item.paths = scoped.paths;
+      if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;
-      state.items.push(item);
+      add(item);
       continue;
     }
     if (raw.kind === "preview") {
-      const paths = checkPathPatterns(raw.paths ?? []);
-      const except = checkPathPatterns(raw.except ?? []);
-      if (!except.ok) return except.message;
-      if (!paths.ok) return paths.message;
       const item: ResolvedPreview = {
         id,
         kind: "preview",
@@ -341,17 +389,13 @@ function walk(
         approval: raw.approval,
       };
       if (raw.hint !== undefined) item.hint = raw.hint;
-      if (paths.paths.length > 0) item.paths = paths.paths;
-      if (except.paths.length > 0) item.except = except.paths;
+      if (scoped.paths !== undefined) item.paths = scoped.paths;
+      if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;
-      state.items.push(item);
+      add(item);
       continue;
     }
     if (raw.kind === "verify") {
-      const paths = checkPathPatterns(raw.paths ?? []);
-      const except = checkPathPatterns(raw.except ?? []);
-      if (!paths.ok) return paths.message;
-      if (!except.ok) return except.message;
       const item: ResolvedVerify = {
         id,
         kind: "verify",
@@ -359,10 +403,10 @@ function walk(
         config: raw.config,
         gate: "beforePR",
       };
-      if (paths.paths.length > 0) item.paths = paths.paths;
-      if (except.paths.length > 0) item.except = except.paths;
+      if (scoped.paths !== undefined) item.paths = scoped.paths;
+      if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.recheck === true) item.recheck = true;
-      state.items.push(item);
+      add(item);
       continue;
     }
     const skill = repoPath(raw.skill);
@@ -371,10 +415,6 @@ function walk(
     }
     const skillFile = state.tree.read(skill);
     if (skillFile.status !== "file") return `skill is missing: ${skill}`;
-    const paths = checkPathPatterns(raw.paths ?? []);
-    const except = checkPathPatterns(raw.except ?? []);
-    if (!except.ok) return except.message;
-    if (!paths.ok) return paths.message;
     const item: ResolvedReview = {
       id,
       kind: "review",
@@ -386,15 +426,44 @@ function walk(
       },
       failOn: raw.failOn,
     };
+    if (raw.issueMatch !== undefined) item.issueMatch = raw.issueMatch;
     if (raw.scope !== undefined) item.scope = raw.scope;
     if (raw.parallel !== undefined) item.parallel = raw.parallel;
     if (raw.minChangedLines !== undefined) item.minChangedLines = raw.minChangedLines;
-    if (paths.paths.length > 0) item.paths = paths.paths;
-    if (except.paths.length > 0) item.except = except.paths;
+    if (scoped.paths !== undefined) item.paths = scoped.paths;
+    if (scoped.except !== undefined) item.except = scoped.except;
     if (raw.recheck === true) item.recheck = true;
-    state.items.push(item);
+    add(item);
   }
   return undefined;
+}
+
+type ImportScope = { from?: string; paths?: string[]; except?: string[]; dir?: string };
+
+/* Invariant: What an import or item declares only ever narrows the scope around it. */
+function narrowScope(
+  outer: ImportScope,
+  owner: string,
+  declared: { paths?: string[]; except?: string[]; dir?: string },
+): ImportScope | string {
+  const paths = checkPathPatterns(declared.paths ?? []);
+  const except = checkPathPatterns(declared.except ?? []);
+  if (!except.ok) return except.message;
+  if (!paths.ok) return paths.message;
+  const { paths: allowed } = outer;
+  const outside =
+    allowed &&
+    paths.paths.find((inner) => !allowed.some((pattern) => patternCovers(pattern, inner)));
+  if (outside !== undefined)
+    return `${owner}: path ${outside} is outside the paths of import ${outer.from}: ${allowed?.join(", ")}`;
+  const scope: ImportScope = {};
+  const narrowed = paths.paths.length > 0 ? paths.paths : allowed;
+  if (narrowed !== undefined) scope.paths = narrowed;
+  const excluded = [...(outer.except ?? []), ...except.paths];
+  if (excluded.length > 0) scope.except = excluded;
+  const dir = [outer.dir, declared.dir].filter((part) => part !== undefined).join("/");
+  if (dir !== "") scope.dir = dir;
+  return scope;
 }
 
 function checkRerun(state: WalkState): string | undefined {
@@ -410,9 +479,8 @@ function checkRerun(state: WalkState): string | undefined {
 
 function checkReviewFirst(state: WalkState): string | undefined {
   if (state.reviewFirst === undefined) return undefined;
-  const fast = state.items.filter(
-    (item) => item.kind === "command" && "fast" in item && item.fast === true,
-  );
+  const early = earlyCommands(state.items);
+  const fast = state.items.filter((item) => early.has(item.id) && item.optional !== true);
   if (fast.length === 0) return "review_first needs at least one fast command";
   if (fast.every((item) => item.paths !== undefined || item.except !== undefined))
     return "review_first needs at least one fast command without paths or except";

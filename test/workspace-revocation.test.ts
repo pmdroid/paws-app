@@ -74,6 +74,7 @@ function insertRunner(db: Db, id: string, name: string, now: number) {
       name,
       status: "active",
       createdAt: now,
+      tokenHash: `${id}-token-hash`,
     }),
   );
 }
@@ -82,23 +83,15 @@ function runnerRow(db: Db, id: string) {
   return db.run((q) =>
     q.one(
       q.orm
-        .select({ status: q.t.runner.status, fence: q.t.runner.fence })
+        .select({
+          status: q.t.runner.status,
+          fence: q.t.runner.fence,
+          tokenHash: q.t.runner.tokenHash,
+        })
         .from(q.t.runner)
         .where(eq(q.t.runner.id, id)),
     ),
   );
-}
-
-function certificateRevokedAt(db: Db) {
-  return db.run(function* (q) {
-    const row = yield* q.one(
-      q.orm
-        .select({ revokedAt: q.t.runnerCertificate.revokedAt })
-        .from(q.t.runnerCertificate)
-        .where(eq(q.t.runnerCertificate.fingerprint, "cert")),
-    );
-    return row?.revokedAt;
-  });
 }
 
 function memberSession(db: Db) {
@@ -141,17 +134,7 @@ test("revocation ends sessions, runners and work atomically and blocks promotion
     });
     await setCreator(db, "session-controlled", "member");
     await insertRunner(db, "box", "Box", now);
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerCertificate).values({
-        fingerprint: "cert",
-        runnerId: "box",
-        serial: "serial",
-        pem: "pem",
-        notBefore: now,
-        notAfter: now + 100_000,
-        acceptedUntil: now + 100_000,
-      }),
-    );
+    expect(await runnerRow(db, "box")).toMatchObject({ tokenHash: "box-token-hash" });
     const members = async () =>
       (
         (await (
@@ -182,8 +165,11 @@ test("revocation ends sessions, runners and work atomically and blocks promotion
     expect(member.revokedAt).not.toBeNull();
     expect(member.revokedBy).toBe("admin");
     expect(await memberSession(db)).toBeUndefined();
-    expect(await runnerRow(db, "box")).toEqual({ status: "revoked", fence: 1 });
-    expect(await certificateRevokedAt(db)).toBe(member.revokedAt!);
+    expect(await runnerRow(db, "box")).toEqual({
+      status: "revoked",
+      fence: 1,
+      tokenHash: null,
+    });
     for (const id of ["controlled", "other", "unmapped"])
       expect((await getWorkItem(db, id))?.state).toBe("cancelled");
     expect((await getWorkItem(db, "foreign"))?.state).toBe("queued");
@@ -230,8 +216,11 @@ test("revocation ends sessions, runners and work atomically and blocks promotion
         })
       ).token,
     ).toBeTruthy();
-    expect(await runnerRow(db, "box")).toEqual({ status: "revoked", fence: 1 });
-    expect(await certificateRevokedAt(db)).toBe(member.revokedAt);
+    expect(await runnerRow(db, "box")).toEqual({
+      status: "revoked",
+      fence: 1,
+      tokenHash: null,
+    });
   });
 });
 
@@ -546,4 +535,26 @@ test("revoking an idle member revokes their runner and notifies the connection o
       },
     },
   );
+});
+
+test("member updates require exactly one role or revocation change", async () => {
+  await fixtureTest(async (f) => {
+    const invalidRole = "Choose a workspace member and role.";
+    const invalidAccess = "Choose a workspace member and set revoked to true or false.";
+    for (const [body, error] of [
+      [null, "Invalid workspace settings."],
+      [{ userId: "outside" }, invalidRole],
+      [{ userId: "outside", role: "owner" }, invalidRole],
+      [{ userId: "outside", role: "admin", revoked: false }, invalidAccess],
+      [{ userId: "outside", revoked: true, extra: 1 }, invalidAccess],
+    ] as const) {
+      const response = await fetch(f.origin + "/api/workspaces/members", {
+        method: "PUT",
+        headers: f.headers("admin"),
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+  });
 });

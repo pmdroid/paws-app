@@ -275,7 +275,6 @@ export function issuesApi(issues: IssueListItem[] = ISSUES): Record<string, unkn
       canStart: true,
       reason: null,
       repositories: ["acme/platform", "acme/web"],
-      modes: ["code", "plan"],
     },
   };
 }
@@ -293,7 +292,7 @@ const press = async (page: Page, keys: string) => {
 };
 
 export default [
-  { name: "issues", path: "/issues", api },
+  { name: "issues", path: "/issues?view=list", api },
   {
     name: "issues-filter",
     path: "/issues?state=needs&project=project-export",
@@ -301,13 +300,13 @@ export default [
   },
   {
     name: "issues-selected",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => await press(page, "jxjjxjxj"),
   },
   {
     name: "issues-bulk-archive",
-    path: "/issues",
+    path: "/issues?view=list",
     api: archivable,
     widths: [1440, 1024, 390],
     act: async (page) => {
@@ -315,5 +314,5 @@ export default [
         await page.getByRole("checkbox", { name: `Select ${id}`, exact: true }).check();
     },
   },
-  { name: "issues-empty", path: "/issues", api: issuesApi([]) },
+  { name: "issues-empty", path: "/issues?view=list", api: issuesApi([]) },
 ] satisfies Screen[];

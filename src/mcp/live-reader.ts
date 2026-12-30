@@ -1,4 +1,10 @@
-import { WORK_ITEM_STATES, type RepositoryBinding, repositoryIdOf } from "../core";
+import {
+  WORK_ITEM_STATES,
+  hostAddress,
+  readHostAddress,
+  type RepositoryBinding,
+  repositoryIdOf,
+} from "../core";
 import { createLiveStatusProvider, type LiveStatusOptions } from "../dashboard";
 import {
   agentAccountOverviewSteps,
@@ -38,8 +44,9 @@ function repositoryName(binding: RepositoryBinding): string {
 }
 
 function pullUrl(binding: RepositoryBinding, number: number): string | null {
-  const match = binding.remoteUrl.match(/^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
-  return match ? `https://github.com/${match[1]}/${match[2]}/pull/${number}` : null;
+  const found =
+    readHostAddress("clone", binding.remoteUrl) ?? readHostAddress("repository", binding.remoteUrl);
+  return found && hostAddress("change", { ...found, number });
 }
 
 function publicId(record: { id: string; key: string }): string {
@@ -212,10 +219,10 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
     workspaceId: scope.workspaceId,
     requesterId: scope.userId,
   });
-  const usable = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
-    (runner) => policy.runnerRefusal(runner) === null,
+  const vms = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
+    (runner) => runner.isolation === "issue_vm",
   );
-  const online = usable.filter(
+  const online = vms.filter(
     (runner) => runner.status === "active" && (runner.lastSeenAt ?? 0) > at - RUNNER_ONLINE_MS,
   );
   const fleet = yield* runnerFleetOccupancySteps(
@@ -250,7 +257,7 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
   return {
     observedAt: new Date(newestSeen > 0 ? newestSeen : at).toISOString(),
     slots: { used, total },
-    runners: { online: online.length, total: usable.length },
+    runners: { online: online.length, total: vms.length },
     accounts,
   };
 }

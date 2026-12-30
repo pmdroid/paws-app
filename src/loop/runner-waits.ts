@@ -5,9 +5,7 @@ import { runDir } from "../acp";
 import {
   JOB_KIND,
   RUNNER_CAPACITY_WAIT_MS,
-  RUNNER_UPGRADE_WAIT_MS,
   RunnerCapacityWait,
-  RunnerUpgradeWait,
   placementWaitMs,
   resumeRetrySpreadMs,
   systemClock,
@@ -38,23 +36,24 @@ export async function nextRunnerWait(
   state: RunnerWaitState,
   job: Job,
   caught: unknown,
+  queued = false,
 ): Promise<RunnerCapacityWaitState | null> {
   const error = capacityWaitIn(caught);
   if (!error) return null;
   const busy = error.runnerIds.length > 0;
   const previous = runnerCapacityWait(job.payload);
-  const upgrade = error instanceof RunnerUpgradeWait;
   const kept =
     previous &&
     previous.runnerIds.length > 0 === busy &&
     Boolean(previous.runnerFault) === error.runnerFault;
-  const waited = kept && (!upgrade || previous.reason === error.message) ? previous : null;
+  const waited = kept ? previous : null;
   if (
+    !queued &&
     !busy &&
     !error.modelWait &&
     !error.runnerFault &&
     waited &&
-    state.now() - waited.since >= waitLimitMs(upgrade)
+    state.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS
   )
     return null;
   return {
@@ -65,14 +64,10 @@ export async function nextRunnerWait(
     ...(error.accountLimits.length ? { accountLimits: error.accountLimits } : {}),
     online: waited?.online ?? (await state.store.run((q) => activeRunnerIdsSteps(q, state.now()))),
     ...(error.holdMs === undefined ? {} : { holdMs: error.holdMs }),
-    ...(error.modelWait || upgrade || error.runnerFault ? { reason: error.message } : {}),
-    ...(upgrade ? { upgrade } : {}),
+    ...(error.modelWait || error.runnerFault ? { reason: error.message } : {}),
     ...(error.runnerFault ? { runnerFault: true } : {}),
   };
 }
-
-const waitLimitMs = (upgrade?: boolean) =>
-  upgrade ? RUNNER_UPGRADE_WAIT_MS : RUNNER_CAPACITY_WAIT_MS;
 
 export function runnerWaitMs(
   state: RunnerWaitState,
@@ -97,19 +92,16 @@ export async function waitingForRunnerSlot(
     item.cancelRequested ||
     !["queued", "running", "recovering", "verifying", "merge_queue"].includes(item.state) ||
     state.shuttingDown() ||
-    (waited.runnerIds.length === 0 &&
+    (item.state !== "queued" &&
+      waited.runnerIds.length === 0 &&
       !waited.runnerFault &&
-      state.now() - waited.since >= waitLimitMs(waited.upgrade)) ||
+      state.now() - waited.since >= RUNNER_CAPACITY_WAIT_MS) ||
     state.now() - waited.since >= (waited.holdMs ?? Infinity)
   )
     return false;
   const runId = item.currentRunId ?? "";
   const now = state.now();
-  if (
-    await state.store.run((q) =>
-      capacityWaitReadySteps(q, runId, waited, now, state.options.accountChecks),
-    )
-  )
+  if (await state.store.run((q) => capacityWaitReadySteps(q, runId, waited, now, item.id)))
     return false;
   const next = { ...waited, attempt: waited.attempt + 1 };
   job = (await beforePark?.()) ?? job;

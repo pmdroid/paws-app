@@ -1,23 +1,37 @@
 export { wakeMergesBehind } from "../db";
-import { enqueueWorkspaceWebhookSteps, parkLeasedJobSteps, type Db, type Job } from "../db";
+import { MERGE_WAITS, type MergeReason } from "../core";
+import {
+  getWorkItemSteps,
+  recordSessionActivitySteps,
+  recordMergeWaitMarkSteps,
+  isJobCurrentSteps,
+  mergeClockSteps,
+  saveMergeWaitSteps,
+  enqueueWorkspaceWebhookSteps,
+  parkLeasedJobSteps,
+  type Db,
+  type Q,
+  type WaitRecord,
+  type WorkItemRecord,
+  type Steps,
+  type Job,
+} from "../db";
+
 import type { WaitingCiCheck } from "./readiness";
 
+const MISSING_CI_NOTE_MS = 30 * 60_000;
 const MERGE_RETRY_POLL_MS = 10_000;
 const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;
 export const MERGE_BACKSTOP_POLL_MS = 15 * 60_000;
-export const MERGE_CI_WAIT_MS = 2_690_000;
-export const MERGE_CI_ASK_AFTER_MS = 6 * 60 * 60_000;
-export const GITHUB_QUEUE_WAIT_MS = 24 * 60 * 60 * 1000;
+export const MERGE_CI_ASK_AFTER_MS = MERGE_WAITS.ci.deadlineAfter!;
+export const GITHUB_QUEUE_WAIT_MS = MERGE_WAITS.github_queue.deadlineAfter!;
 export const GITHUB_REVIEW_POLL_MS = 15 * 60_000;
-export const GITHUB_REVIEW_ASK_AFTER_MS = 24 * 60 * 60_000;
 export const UNREADABLE_REVIEW = "Could not read the pull request's reviews.";
 export type GitHubQueueWatch = {
   queued: boolean;
   position?: number | null;
   state?: string;
   line?: string;
-  reviewSince?: number;
-  reviewAsked?: boolean;
 };
 
 export type CiWaitVerification = {
@@ -39,6 +53,9 @@ export type MergeWait = {
   head?: string;
   summary?: string;
   checks?: WaitingCiCheck[];
+  missingChecks?: string[];
+  waitReason?: MergeReason;
+  githubReview?: { link: string; said: string };
   queued?: boolean;
   reason: MergeWaitReason;
   githubQueue?: GitHubQueueWatch;
@@ -46,7 +63,7 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
-  manualReview?: { pullNumber: number; url: string; head: string };
+  manualReview?: { pullNumber: number; url: string | null; head: string };
 };
 
 export async function parkMerge(
@@ -54,145 +71,123 @@ export async function parkMerge(
   job: Job,
   now: number,
   wait: Partial<MergeWait> = {},
+  actions?: {
+    blockers: (q: Q, id: string) => Steps<{ line: string; stopped: string[] } | null>;
+    deadline: (q: Q, item: WorkItemRecord, wait: WaitRecord, now: number) => Steps<void>;
+  },
 ): Promise<"parked" | "expired" | "ask" | "lost"> {
   const payload = payloadRecord(job.payload);
   if (wait.debounceUntil !== undefined)
-    return park(store, job, wait.debounceUntil, payload, now, true);
+    return (await store.run((q) =>
+      parkLeasedJobSteps(q, job, { runAt: wait.debounceUntil!, payload, attempts: 0, now }),
+    ))
+      ? "parked"
+      : "lost";
   payload.ciWaitReread = wait.reread;
   if (wait.reread || wait.githubQueue?.queued) delete payload.ciWaitReadHead;
   delete payload.mergeFailure;
   delete payload.ciWaitChecks;
-  if (wait.reason)
-    payload.mergeWait = {
-      reason: wait.reason,
-      ...(wait.message ? { message: wait.message } : {}),
-      ...(wait.manualReview ? { manualReview: wait.manualReview } : {}),
-      at: now,
-    };
-  if (wait.reason === "merge_outcome") {
-    const previous = payload.mergeOutcomeRetries;
+  const itemId = payload.itemId;
+  if (typeof itemId !== "string") return "lost";
+  const requested =
+    wait.waitReason ??
+    (wait.githubQueue?.queued
+      ? "github_queue"
+      : wait.reason === "review" && wait.githubQueue
+        ? "github_review"
+        : (wait.reason ?? "ci"));
+  if (wait.githubQueue) payload.githubQueue = wait.githubQueue;
+  else delete payload.githubQueue;
+  if (wait.base !== undefined) payload.ciWaitBase = wait.base;
+  if (wait.head !== undefined) payload.ciWaitHead = wait.head;
+  if (wait.summary !== undefined) payload.ciWaitSummary = wait.summary;
+  if (requested === "ci" && wait.checks)
+    payload.ciWaitChecks = wait.checks
+      .toSorted((a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name))
+      .slice(0, 60)
+      .map(({ name, state, required, url, startedAt, completedAt }) => ({
+        name,
+        state,
+        required,
+        url,
+        startedAt,
+        completedAt,
+      }));
+  let delay = wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS;
+  if (requested === "merge_outcome") {
     const retries =
-      typeof previous === "number" && Number.isFinite(previous)
-        ? Math.min(Math.max(previous, 0), 5)
+      typeof payload.mergeOutcomeRetries === "number"
+        ? Math.max(0, Math.min(5, payload.mergeOutcomeRetries))
         : 0;
-    const delayMs = Math.min(MERGE_RETRY_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
+    delay = Math.min(MERGE_RETRY_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
     payload.mergeOutcomeRetries = retries + 1;
-    return park(store, job, now + delayMs, payload, now);
-  }
-  delete payload.mergeOutcomeRetries;
-  if (wait.ask) return "ask";
-  if (wait.reason === "review" && wait.githubQueue?.reviewSince !== undefined) {
-    delete payload.ciWaitDeadline;
-    delete payload.ciWaitStartedAt;
-    return park(
-      store,
-      job,
-      now + GITHUB_REVIEW_POLL_MS,
-      { ...payload, githubQueue: wait.githubQueue },
-      now,
-    );
-  }
-  if (wait.queued) {
-    delete payload.ciWaitDeadline;
-    if (wait.githubQueue !== undefined) payload.githubQueue = wait.githubQueue;
-    const review =
-      wait.reason === "review" && wait.manualReview?.head === wait.head
-        ? wait.manualReview
-        : undefined;
-    if (review && typeof payload.itemId === "string") {
-      const itemId = payload.itemId;
-      const runAt = now + MERGE_BACKSTOP_POLL_MS;
-      payload.ciWaitNextReadAt = runAt;
-      /* Invariant: An expired merge job must not announce a PR. Store the receipt and event
-       * together.
-       */
-      return store.transaction(function* (q) {
-        const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
-        if (!parked) return "lost";
-        yield* enqueueWorkspaceWebhookSteps(q, {
-          type: "pull_request.ready",
-          itemId,
-          ...review,
-          now,
-        });
-        return "parked";
-      });
-    }
-    return park(store, job, now + MERGE_BACKSTOP_POLL_MS, payload, now);
-  }
-  const head = wait.head;
-  const saved = payload.ciWaitDeadline;
-  const sameHead = head === undefined || payload.ciWaitHead === head;
-  const resumed = sameHead && typeof saved === "number" && Number.isFinite(saved);
-  const deadline = resumed
-    ? saved
-    : now + (wait.githubQueue ? GITHUB_QUEUE_WAIT_MS : MERGE_CI_WAIT_MS);
-  let started: number | undefined;
-  let dueAt = deadline;
-  if (wait.githubQueue) {
-    if (sameHead && now >= deadline) return "expired";
-  } else {
-    const savedStart = payload.ciWaitStartedAt;
-    started =
-      resumed && typeof savedStart === "number" && Number.isFinite(savedStart)
-        ? savedStart
-        : resumed
-          ? deadline - MERGE_CI_WAIT_MS
-          : now;
-    dueAt = started + MERGE_CI_ASK_AFTER_MS;
-    if (now >= dueAt) return "ask";
-  }
-  return park(
-    store,
-    job,
-    Math.min(
-      now + (wait.reread ? MERGE_RETRY_POLL_MS : MERGE_BACKSTOP_POLL_MS),
-      dueAt,
+  } else delete payload.mergeOutcomeRetries;
+  return store.transaction(function* (q) {
+    const item = yield* getWorkItemSteps(q, itemId, true);
+    if (!item || item.cancelRequested || !(yield* isJobCurrentSteps(q, job, now))) return "lost";
+    const dependencies =
+      requested === "dependencies" && actions ? yield* actions.blockers(q, itemId) : null;
+    const reason = dependencies?.stopped.length ? "stopped_dependency" : requested;
+    const since = yield* mergeClockSteps(q, itemId, reason, wait.head, now);
+    if (wait.ask || (reason === "ci" && now >= since + MERGE_CI_ASK_AFTER_MS)) return "ask";
+    if (reason === "github_queue" && now >= since + GITHUB_QUEUE_WAIT_MS) return "expired";
+    const duration = MERGE_WAITS[reason].deadlineAfter;
+    const missing = reason === "ci" && wait.missingChecks?.length ? wait.missingChecks : null;
+    const runAt = Math.min(
+      missing && since + MISSING_CI_NOTE_MS > now ? since + MISSING_CI_NOTE_MS : Infinity,
+      now + delay,
       wait.recheckAt ?? Infinity,
-    ),
-    {
-      ...payload,
-      ciWaitDeadline: deadline,
-      ...(started === undefined ? {} : { ciWaitStartedAt: started }),
-      ...(wait.base === undefined ? {} : { ciWaitBase: wait.base }),
-      ...(wait.head === undefined ? {} : { ciWaitHead: wait.head }),
-      ...(wait.summary === undefined ? {} : { ciWaitSummary: wait.summary }),
-      ...(wait.reason === "ci" && wait.checks
-        ? {
-            ciWaitChecks: wait.checks
-              .toSorted(
-                (a, b) => Number(b.required) - Number(a.required) || a.name.localeCompare(b.name),
-              )
-              .slice(0, 60)
-              .map(({ name, state, required, url, startedAt, completedAt }) => ({
-                name,
-                state,
-                required,
-                url,
-                startedAt,
-                completedAt,
-              })),
-          }
-        : {}),
-      ...(wait.githubQueue === undefined ? {} : { githubQueue: wait.githubQueue }),
-    },
-    now,
-  );
-}
-
-async function park(
-  store: Db,
-  job: Job,
-  runAt: number,
-  payload: Record<string, unknown>,
-  now: number,
-  debounced = false,
-): Promise<"parked" | "lost"> {
-  if (!debounced) payload.ciWaitNextReadAt = runAt;
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now }),
-  );
-  return parked ? "parked" : "lost";
+      duration !== null && since + duration > now ? since + duration : Infinity,
+    );
+    payload.ciWaitNextReadAt = runAt;
+    const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
+    if (!parked) return "lost";
+    const review = wait.manualReview;
+    const record = yield* saveMergeWaitSteps(
+      q,
+      itemId,
+      reason,
+      dependencies?.line ?? wait.message ?? MERGE_WAITS[reason].line,
+      now,
+      runAt,
+      {
+        head: wait.head,
+        manualReview: review,
+        blockers: dependencies?.stopped,
+        ...wait.githubReview,
+        missingChecks: wait.missingChecks,
+      },
+      since,
+    );
+    if (reason === "github_review" && wait.head)
+      yield* recordMergeWaitMarkSteps(q, {
+        itemId,
+        head: wait.head,
+        kind: "review_started",
+        at: record.since,
+      });
+    if (actions) yield* actions.deadline(q, item, record, now);
+    if (missing && now >= since + MISSING_CI_NOTE_MS)
+      yield* recordSessionActivitySteps(q, {
+        itemId,
+        sessionId: item.sessionId,
+        kind: "thought",
+        now,
+        sourceKey: "missing-ci:" + itemId + ":" + record.detail.firstStartedAt,
+        body:
+          "After 30 minutes, GitHub still has no result for " +
+          missing.join(", ") +
+          ". The workflow or app responsible may be missing.",
+      });
+    if (reason === "review" && review && review.head === wait.head)
+      yield* enqueueWorkspaceWebhookSteps(q, {
+        type: "pull_request.ready",
+        itemId,
+        ...review,
+        now,
+      });
+    return "parked";
+  });
 }
 
 export function ciWaitVerification(payload: unknown): CiWaitVerification | undefined {
@@ -217,8 +212,6 @@ export function githubQueueWatch(payload: unknown): GitHubQueueWatch | undefined
       : {}),
     ...(typeof record.state === "string" ? { state: record.state } : {}),
     ...(typeof record.line === "string" ? { line: record.line } : {}),
-    ...(typeof record.reviewSince === "number" ? { reviewSince: record.reviewSince } : {}),
-    ...(record.reviewAsked === true ? { reviewAsked: true } : {}),
   };
 }
 

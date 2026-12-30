@@ -22,7 +22,6 @@ import {
   addVmHost,
   machineEnv,
   reachable,
-  say,
 } from "../../../test/proofs/fixtures/standalone-paws";
 import { refuseNetwork } from "../../../test/proofs/fixtures/refused-network";
 import { getWorkItem } from "../../../src/db";
@@ -75,7 +74,7 @@ async function drive(
   const { path, head } = await ownersFolder(join(root, "owner", "math"), {
     ...fixture,
     ".agents/paws.yaml":
-      agentsYaml({ reviewer: { agent: "codex", model: reviewerModel } }) +
+      agentsYaml({ reviewer: { agent: "codex", provider: "openai", model: reviewerModel } }) +
       (image || boatKey ? "vm:\n  resources: {cpus: 2, memory_gb: 4}\n" : ""),
   });
   const state = async () => [
@@ -89,10 +88,6 @@ async function drive(
   const check = (cwd: string) => Bun.spawnSync(["python3", "-B", "check.py"], { cwd }).exitCode;
   assert.equal(check(path), 1);
   const close: Array<() => Promise<unknown>> = [];
-  if (relay) {
-    installAgent(root, "claude");
-    installAgent(root, "codex");
-  }
   const nativeFetch = globalThis.fetch;
   const network = refuseNetwork(root, (address) =>
     address.href === "https://api.openai.com/v1/models"
@@ -101,7 +96,10 @@ async function drive(
   );
   try {
     const home = await homeWithClaude(root);
-    await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+    await withHomeStore(home, async (db) => {
+      await installPackagedPlugin(db, "codex");
+      await installPackagedPlugin(db, "openai");
+    });
     const drivers: IssueVmDrivers = {};
     if (boatKey) await withHomeStore(home, (db) => installPackagedPlugin(db, "boat"));
     const machine = machineEnv(root, home, network.path);
@@ -110,8 +108,7 @@ async function drive(
     close.push(() => app.paws.stop());
     assert.equal(app.session.mode, "local");
     const accounts = "/api/runners/agent-accounts";
-    const a = await send(accounts, { agent: "codex", label: "Codex" });
-    await send(accounts + "/" + a.id + "/api-key", { key: "synthetic-codex-key-only" }, "PUT");
+    await send(accounts + "/provider-keys/openai", { key: "synthetic-codex-key-only" }, "PUT");
     const review = join(root, "review-fixture");
     if (!relay)
       writeFileSync(
@@ -156,12 +153,7 @@ async function drive(
           signIn: "sk-ant-oat01-local",
           limit: 1,
           machines: guest?.machines,
-          steps: (command) =>
-            lifecycle && command.type === "task"
-              ? [say("Delivery confirmed.")]
-              : !relay && command.type === "run"
-                ? repair
-                : [],
+          steps: (command) => (!relay && command.type === "run" ? repair : []),
           ...(guest
             ? {}
             : relay
@@ -198,7 +190,6 @@ async function drive(
         "Implementer: First Read add.py in the current working directory. Next use Edit on that same file to change the subtraction operator to addition. Only edit add.py. Then list_checks and run_check with id 'arithmetic' once. Finish with one sentence. Paws commits and requests review. Reviewer: inspect the Git diff and read add.py and check.py in one read-only command, then report findings.",
       );
     await page.locator("#new-work-acceptanceCriteria").fill("Both assertions pass.");
-    await page.locator("#new-work-mode").selectOption("code");
     const start = post("/api/work");
     await page.getByRole("button", { name: "Start work", exact: true }).click();
     const { itemId, key } = z
@@ -206,7 +197,7 @@ async function drive(
       .parse(await (await start).json());
     console.log("Work", itemId);
     const follow =
-      lifecycle && localHost ? await followLocalChange(app, localHost, itemId, key) : undefined;
+      lifecycle && localHost ? await followLocalChange(app, localHost, itemId, key, id) : undefined;
     await page.goto(origin() + "/dashboard/issues/" + key);
     await page.getByText("Fix integer addition", { exact: true }).first().waitFor();
     await page.screenshot({ path: join(evidence, "submitted.png") });
@@ -415,6 +406,8 @@ if (process.argv[2] === "--scripted" || process.argv[2] === "--live") {
       assert.equal(executable.exitCode, 0);
       driverCommand.push("--drive", realpathSync(executable.stdout.toString().trim()), evidence);
       assert(!process.stdin.isTTY, "Supply the trial key on standard input");
+      installAgent(root, "claude", env);
+      installAgent(root, "codex", env);
       const [key, boatToken] = (await Bun.stdin.text()).trim().split(/\s+/);
       if (boat) {
         assert(boatToken?.startsWith("boat_"));

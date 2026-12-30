@@ -11,12 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
-import {
-  createDirectWorkerSupervisor,
-  publishRunnerJob,
-  type RunnerJob,
-} from "../src/runner-execution";
+import { createWorkerSupervisor, publishRunnerJob, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
+import { installPackage, packaged } from "./agent-package";
+import { agentSystemctl } from "./agent-systemctl";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const roots: string[] = [];
@@ -50,7 +48,6 @@ async function execute(command: RunnerJob["command"]) {
     outputDirectory,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: { command: "/forbidden-acp-agent" },
     providerCli: () => "/forbidden-provider-cli",
     loginCommand: async () => {
@@ -85,7 +82,7 @@ test("a sign-in check without an account reports no sign-in and starts nothing",
   expect(loginChecked).toBe(false);
   expect(JSON.parse(readFileSync(join(outputDirectory, "result.json"), "utf8"))).toEqual(result);
   expect(readFileSync(join(outputDirectory, "events.jsonl"), "utf8")).toBe("");
-  for (const folder of [".codex", ".claude", ".grok", ".paws-accounts"])
+  for (const folder of [".codex", ".claude", ".paws-accounts"])
     expect(existsSync(join(home, folder))).toBe(false);
 });
 
@@ -98,11 +95,10 @@ test("a helper without an account fails as signed out before its agent starts", 
     issuedAt: Date.now(),
     expiresAt: Date.now() + 60_000,
     profile: { agent: "claude", model: "fixture-model" },
-    sessionId: "summary-request",
+    sessionId: "classify-request",
     sessionGeneration: 0,
-    purpose: "repository_summary",
-    prompt: "Summarise this README.",
-    summary: { repository: "acme/web" },
+    purpose: "classify",
+    prompt: "Choose the kind of work.",
   });
   expect(result.run).toMatchObject({
     role: "implementer",
@@ -118,17 +114,17 @@ test("the worker refuses a missing delivered login and preserves a leftover Clau
   const root = tempRoot();
   const home = join(root, "home");
   const uid = process.getuid!();
-  const gid = process.getgid!();
-  const spool = { root: join(root, "spool"), runnerUid: uid, agentGid: gid };
-  const results = { root: join(root, "results"), agentUid: uid, resultsGid: gid };
+  const spool = { root: join(root, "spool"), runnerUid: uid };
+  const results = { root: join(root, "results"), runnerUid: uid };
   for (const [path, mode] of [
     [home, 0o700],
-    [spool.root, 0o750],
-    [results.root, 0o770],
+    [spool.root, 0o700],
+    [results.root, 0o700],
   ] as const) {
     mkdirSync(path, { mode });
     chmodSync(path, mode);
   }
+  installPackage(root, packaged("claude"));
   const accountHome = signInRunnerAccount(home, "claude");
   const leftover = join(accountHome, ".claude/.credentials.json");
   const login = '{"claudeAiOauth":{"accessToken":"fixture"}}';
@@ -153,6 +149,7 @@ test("the worker refuses a missing delivered login and preserves a leftover Clau
     results,
     home,
     workRoot: join(root, "work"),
+    pluginInstallation: { base: join(root, "opt"), status: join(root, "status.json") },
   });
   expect(result).toMatchObject({
     run: {
@@ -170,12 +167,12 @@ test("the worker refuses a missing delivered login and preserves a leftover Clau
 test("the supervisor prepares no home for a job without an account", async () => {
   const root = tempRoot();
   const spoolRoot = join(root, "spool");
-  mkdirSync(spoolRoot, { mode: 0o750 });
-  chmodSync(spoolRoot, 0o750);
+  mkdirSync(spoolRoot, { mode: 0o700 });
+  chmodSync(spoolRoot, 0o700);
   const resultsRoot = join(root, "results");
-  mkdirSync(resultsRoot, { mode: 0o770 });
-  chmodSync(resultsRoot, 0o770);
-  const spool = { root: spoolRoot, runnerUid: process.getuid!(), agentGid: process.getgid!() };
+  mkdirSync(resultsRoot, { mode: 0o700 });
+  chmodSync(resultsRoot, 0o700);
+  const spool = { root: spoolRoot, runnerUid: process.getuid!() };
   const executionId = "01K00000000000000000000004";
   publishRunnerJob(spool, {
     executionId,
@@ -191,36 +188,25 @@ test("the supervisor prepares no home for a job without an account", async () =>
   });
   const agentHome = join(root, "agent");
   mkdirSync(agentHome, { mode: 0o700 });
-  const preparedHomes: string[] = [];
-  const heldHomes: string[] = [];
-  const launched: { home: string; skills?: string }[] = [];
-  const supervisor = createDirectWorkerSupervisor({
+  const launched: Record<string, string>[] = [];
+  const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
-    results: { root: resultsRoot, agentUid: process.getuid!(), resultsGid: process.getgid!() },
+    results: { root: resultsRoot, runnerUid: process.getuid!() },
     agentHome,
-    skills: {
-      prepareHome: (home) => preparedHomes.push(home),
-      hold: (home) => {
-        heldHomes.push(home);
-        return join(root, "skills");
-      },
-      release: () => {},
-    },
-    launch(_executionId, home, _log, _resume, _tag, skills) {
-      launched.push({ home, ...(skills ? { skills } : {}) });
+    agentEnvRoot: root,
+    systemctl: agentSystemctl(root, (_executionId, env) => {
+      launched.push(env);
       const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
         detached: true,
         stdio: "ignore",
       });
       if (child.pid !== undefined) pids.push(child.pid);
       return child;
-    },
+    }),
   });
   await supervisor.start(executionId);
-  expect(launched).toEqual([{ home: agentHome }]);
-  expect(preparedHomes).toEqual([]);
-  expect(heldHomes).toEqual([]);
+  expect(launched).toHaveLength(1);
   expect(existsSync(join(agentHome, ".paws-active"))).toBe(false);
   await supervisor.stop(executionId);
 });

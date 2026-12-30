@@ -1,3 +1,5 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import { CI_FIX_ATTEMPTS_NOT_SAVED, ciFixSettingsView } from "./handler";
 import { isWorkspaceAdmin } from "../workspace";
 import { journalCaught } from "../journal";
@@ -19,27 +21,15 @@ import {
   type MergeSettings,
   type StoredMerge,
 } from "../config";
-import {
-  DEFAULT_SESSION_DONE,
-  getWorkspaceSteps,
-  issueSourceInstallSteps,
-  parseSessionDone,
-  readSessionDone,
-  saveSessionDone,
-  type Db,
-  type SessionDoneSettings,
-} from "../db";
 import { resolveRepositoryMergeSettings, type RepositoryConfigReader } from "../repository-config";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export type MergeSettingsOptions = {
   trustedOrigin?: string;
-  workspaceId?: string;
   role?: string;
   changed?: () => void;
   home: string;
   csrfToken: string;
-  store?: Db;
   audit?: (action: string, subject: string) => Promise<void>;
   upToDateRules?: (signal: AbortSignal) => Promise<string[]>;
   riskGate?: { on: boolean; reason?: string };
@@ -74,23 +64,17 @@ const MAIN_MOVED_NAMES: Record<MergeChoice["mainMoved"], string> = {
   closeout: "Always update the branch and run Closeout again",
 };
 
-async function hasLinearSessions({ store, workspaceId }: MergeSettingsOptions) {
-  if (!store || !workspaceId) return true;
-  return store.run(function* (q) {
-    if ((yield* getWorkspaceSteps(q, workspaceId))?.organizationId) return true;
-    const install = yield* issueSourceInstallSteps(q, workspaceId, "linear");
-    return install?.state === "connected" && install.revokedAt === null;
-  });
-}
-
 export async function handleMergeSettingsRequest(
   request: Request,
   options: MergeSettingsOptions,
 ): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname !== MERGE_SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveMerging : routes.merging;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Merging settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, {
+      error: "Merging settings are only available on the local Paws origin",
+    });
   if (request.method === "GET") {
     let policy: MergeSettings;
     let env = {};
@@ -100,20 +84,11 @@ export async function handleMergeSettingsRequest(
       env = config.deploymentDefaults.env ?? {};
     } catch (caughtError1) {
       journalCaught(caughtError1, "merging.handleMergeSettingsRequest.readMergeSettings", null);
-      return json({ error: "Merging settings could not be read" }, 503);
+      return send(op, 503, { error: "Merging settings could not be read" });
     }
-    let session: SessionDoneSettings | undefined;
-    try {
-      if (await hasLinearSessions(options))
-        session = options.store ? await readSessionDone(options.store) : DEFAULT_SESSION_DONE;
-    } catch (caughtError2) {
-      journalCaught(caughtError2, "merging.handleMergeSettingsRequest.readSessionDone", null);
-      return json({ error: "Merging settings could not be read" }, 503);
-    }
-    return json({
+    return send(op, 200, {
       default: policy.default,
       ...ciFixSettingsView(policy.ciFixAttempts, env),
-      ...session,
       autoApproveHighRisk: policy.autoApproveHighRisk,
       overlapHold: policy.overlapHold,
       parallel: policy.parallel,
@@ -134,30 +109,27 @@ export async function handleMergeSettingsRequest(
         : {}),
     });
   }
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change merging settings." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change merging settings." });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   let body: unknown;
   try {
-    body = await readJson(request);
+    body = await readBody(routes.saveMerging, request, 128 * 1024);
   } catch (caughtError3) {
-    journalCaught(caughtError3, "merging.handleMergeSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    if (caughtError3 instanceof ContractBodyError && caughtError3.issues.length) body = null;
+    else {
+      journalCaught(caughtError3, "merging.handleMergeSettingsRequest.readJson", null);
+      return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
+    }
   }
   let policy: MergePolicy;
   let autoApproveHighRisk: boolean | undefined;
   let overlapHold: boolean | undefined;
   let parallel: number | undefined;
   const conflictProne: { conflictProneAfter?: number; conflictProneDays?: number } = {};
-  let session: Partial<Record<keyof SessionDoneSettings, unknown>> | undefined;
   try {
-    if (isRecord(body) && ("sessionDone" in body || "sessionQuietMinutes" in body)) {
-      const { sessionDone, sessionQuietMinutes, ...rest } = body;
-      session = { sessionDone, sessionQuietMinutes };
-      body = rest;
-    }
     if (isRecord(body) && "parallel" in body) {
       const { parallel: count, ...rest } = body;
       if (
@@ -177,7 +149,10 @@ export async function handleMergeSettingsRequest(
       if (isRecord(body) && field in body) {
         const { [field]: count, ...rest } = body;
         if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > max)
-          return json({ error: `${field} must be a whole number from 1 to ${max}`, field }, 400);
+          return send(op, 400, {
+            error: `${field} must be a whole number from 1 to ${max}`,
+            field,
+          });
         conflictProne[field] = count;
         body = rest;
       }
@@ -202,10 +177,9 @@ export async function handleMergeSettingsRequest(
     policy = parseMergePolicy(body);
   } catch (error) {
     journalCaught(error, "merging.handleMergeSettingsRequest.parseMergePolicy", null);
-    return json(
-      { error: error instanceof Error ? error.message : "Invalid merging settings" },
-      400,
-    );
+    return send(op, 400, {
+      error: error instanceof Error ? error.message : "Invalid merging settings",
+    });
   }
   let current: StoredMerge = {};
   let before: MergeSettings | null = null;
@@ -217,23 +191,10 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError4) {
     journalCaught(caughtError4, "merging.handleMergeSettingsRequest.loadSettings", null);
   }
-  let showSession: boolean;
-  let sessionBefore = DEFAULT_SESSION_DONE;
-  let sessionAfter = DEFAULT_SESSION_DONE;
-  try {
-    showSession = await hasLinearSessions(options);
-    if (options.store) sessionBefore = await readSessionDone(options.store);
-    sessionAfter = session ? parseSessionDone(session, sessionBefore) : sessionBefore;
-  } catch (error) {
-    journalCaught(error, "merging.handleMergeSettingsRequest.parseSessionDone", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid session setting" }, 400);
-  }
-  if (session && !options.store) return json({ error: "Merging settings could not be saved" }, 503);
   if (autoApproveHighRisk === true && !before?.autoApproveHighRisk && !options.riskGate?.on)
-    return json(
-      { error: "Turn on the risk gate before enabling automatic high-risk approval." },
-      400,
-    );
+    return send(op, 400, {
+      error: "Turn on the risk gate before enabling automatic high-risk approval.",
+    });
   try {
     await writeMergePolicy(options.home, policy, {
       ...current,
@@ -244,22 +205,8 @@ export async function handleMergeSettingsRequest(
     });
   } catch (caughtError6) {
     journalCaught(caughtError6, "merging.handleMergeSettingsRequest.writeMergePolicy", null);
-    return json({ error: "Merging settings could not be saved" }, 503);
+    return send(op, 503, { error: "Merging settings could not be saved" });
   }
-  try {
-    if (session && options.store) await saveSessionDone(options.store, sessionAfter);
-  } catch (caughtError7) {
-    journalCaught(caughtError7, "merging.handleMergeSettingsRequest.saveSessionDone", null);
-    return json({ error: "Merging settings could not be saved" }, 503);
-  }
-  if (
-    sessionAfter.sessionDone !== sessionBefore.sessionDone ||
-    sessionAfter.sessionQuietMinutes !== sessionBefore.sessionQuietMinutes
-  )
-    await options.audit?.(
-      "settings.merging",
-      `Linear session finishes: ${sessionBefore.sessionDone}, ${sessionBefore.sessionQuietMinutes} quiet minutes → ${sessionAfter.sessionDone}, ${sessionAfter.sessionQuietMinutes} quiet minutes`,
-    );
   try {
     options.changed?.();
   } catch (error) {
@@ -309,10 +256,9 @@ export async function handleMergeSettingsRequest(
   } catch (caughtError) {
     journalCaught(caughtError, "merging.handleMergeSettingsRequest.readSaved", null);
   }
-  return json({
+  return send(op, 200, {
     default: policy.default,
     ...ciFixSettingsView(deployment.ciFixAttempts, deployment.env ?? {}),
-    ...(showSession ? sessionAfter : {}),
     autoApproveHighRisk: autoApproveHighRisk ?? before?.autoApproveHighRisk ?? false,
     overlapHold: after?.overlapHold ?? overlapHold ?? before?.overlapHold ?? true,
     parallel: after?.parallel ?? parallel,

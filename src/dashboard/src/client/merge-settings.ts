@@ -16,6 +16,8 @@ import { esc } from "./format";
 import { environmentHint } from "./env-source";
 import { readCsrfToken } from "./csrf";
 import { routeHref } from "./route";
+import { codeHostMissingRow } from "./plugin-requests";
+import { codeHostLabel } from "./running-code-host";
 import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
 
 const ORDERS: Record<MergeOrder, string> = {
@@ -32,12 +34,15 @@ const ORDER_HELP: Record<MergeOrder, string> = {
   queue: "Pull requests in the same repository merge in the order they became ready.",
   "ci-green": "Each pull request merges on its own once its CI is green.",
 };
-const MAIN_MOVED_HELP: Record<MainMoved, string> = {
-  overlap: "Needs GitHub's “Require branches to be up to date” rule off for this repository.",
-  green:
-    "Main's new commits are not tested with this change before it merges. Needs GitHub's “Require branches to be up to date” rule off.",
-  ci: "Closeout does not run again after the branch update.",
-  closeout: "A Closeout re-check starts with a fresh retry budget.",
+/* Why: Without a running code host the text names none. */
+const branchRule = () =>
+  `Needs ${codeHostLabel() ?? "the code host"}'s “Require branches to be up to date” rule off`;
+const MAIN_MOVED_HELP: Record<MainMoved, () => string> = {
+  overlap: () => `${branchRule()} for this repository.`,
+  green: () =>
+    `Main's new commits are not tested with this change before it merges. ${branchRule()}.`,
+  ci: () => "Closeout does not run again after the branch update.",
+  closeout: () => "A Closeout re-check starts with a fresh retry budget.",
 };
 
 type View = {
@@ -72,19 +77,13 @@ function lanePreview(queue: readonly LaneItem[] | undefined): string {
 }
 
 function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | undefined): string {
-  const parts = [
-    "Repository",
-    data.sessionDone ? "Linear project" : "Project",
-    "Person who delegated the issue",
-  ];
+  const parts = ["Repository", "Project", "Person who delegated the issue"];
   const parallel = data.parallel ?? 1;
   const counts = [...new Set([...PARALLEL, parallel])].sort((a, b) => a - b);
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
       label: "Each lane has its own",
-      hint:
-        "Pull requests in one lane merge in order. Lanes don't wait for each other." +
-        (data.sessionDone ? " GitHub issues do not use Linear project lanes." : ""),
+      help: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
     },
     `<div data-design-primitive><ul class="settings-options">${parts.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
   )}${settingsRow(
@@ -94,7 +93,7 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
     {
       label: "Merges at once in a lane",
       controlId: "merge-parallel",
-      hint: "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
+      help: "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
     },
     `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint">${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
   )}</section>`;
@@ -110,12 +109,13 @@ function options<T extends string>(names: Partial<Record<T, string>>, selected: 
 }
 
 function orderHelp(order: MergeOrder): string {
-  return `${ORDER_HELP[order]} A base branch with a GitHub merge queue always merges through it.`;
+  const host = codeHostLabel();
+  return `${ORDER_HELP[order]} A base branch with a merge queue${host === null ? "" : ` on ${host}`} always merges through it.`;
 }
 
 function mainMovedHelp(choice: MainMoved, upToDate: readonly string[]): string {
-  if (choice !== "overlap" || upToDate.length === 0) return MAIN_MOVED_HELP[choice];
-  return `GitHub requires branches to be up to date in ${upToDate.join(", ")}, so merges there always update the branch and wait for CI. Turn that rule off to merge without an update.`;
+  if (choice !== "overlap" || upToDate.length === 0) return MAIN_MOVED_HELP[choice]();
+  return `${codeHostLabel() ?? "The code host"} requires branches to be up to date in ${upToDate.join(", ")}, so merges there always update the branch and wait for CI. Turn that rule off to merge without an update.`;
 }
 
 function choiceFields(
@@ -130,7 +130,7 @@ function choiceFields(
       {
         label: "Merge order",
         controlId: order,
-        hint: `Used by every project. ${orderHelp(choice.order)}`,
+        help: `Used by every project. ${orderHelp(choice.order)}`,
       },
       `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(ORDERS, choice.order)}</select>`,
     ) +
@@ -138,7 +138,7 @@ function choiceFields(
       {
         label: "When main moved before the merge",
         controlId: main,
-        hint: "What Paws does if main has moved since Closeout accepted the work.",
+        help: "What Paws does if main has moved since Closeout accepted the work.",
       },
       `<select id="${main}" name="${main}" aria-describedby="${main}-hint ${main}-help">${options(MAIN_MOVED, choice.mainMoved)}</select><small class="ds-hint" id="${main}-help">${esc(mainMovedHelp(choice.mainMoved, repos.upToDate))}</small>`,
     )
@@ -164,7 +164,6 @@ export function renderMergeSettings(view: View): string {
   const repos = { upToDate: data.upToDateRule ?? [] };
   const more = [
     checksSection(data),
-    sessionSection(data, view),
     data.hotFiles ||
     data.overlapHold !== undefined ||
     data.conflictProneAfter !== undefined ||
@@ -174,22 +173,12 @@ export function renderMergeSettings(view: View): string {
   ].join("\n      ");
   return `<form id="merge-settings-form">
     <fieldset class="settings-merging" ${view.busy ? "disabled" : ""}>
+      ${codeHostLabel() === null ? codeHostMissingRow("Paws merges nothing until one runs.") : ""}
       ${settingsSection("Merge order")}${choiceFields("default", data.default, repos)}
       ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}
       ${more.trim() ? `${settingsSection("More")}\n      ${more}` : ""}
-    </fieldset></form>
-    <fieldset id="rule-suggestions">${settingsSection("Closeout rules")}${settingsRow(
-      {
-        label: "Repository",
-        controlId: "rule-repository",
-        hint: "Suggesting rules from reviews and docs needs a workspace helper key. Start one code task for the rules you select.",
-      },
-      `<div class="settings-stack"><input id="rule-repository" placeholder="owner/repo" autocomplete="off">
-      <div><button type="button" class="btn" data-rules="collect">Suggest rules</button>
-      <button type="button" class="btn" data-rules="read">Show saved</button></div>
-      <small class="ds-hint" role="status"></small><div data-suggestions></div></div>`,
-    )}</fieldset>`;
+    </fieldset></form>`;
 }
 
 export function mergeSaveBar(view: View): SaveBarState | null {
@@ -336,14 +325,14 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
     `<div id="merge-hot-files">${hold}${conflictProneFields(data, view)}${settingsRow(
       {
         label: "Files now",
-        hint: `These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.`,
+        help: `These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.`,
       },
       files,
     )}</div>`,
   );
 }
 
-function checksSection({ ciFixAttempts, source, sessionDone }: MergeSettingsView): string {
+function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
   if (ciFixAttempts === undefined) return "";
   return settingsFold(
     {
@@ -354,66 +343,12 @@ function checksSection({ ciFixAttempts, source, sessionDone }: MergeSettingsView
     `<div id="merge-pull-request-checks">${settingsRow(
       {
         label: "CI fix attempts",
-        hint:
-          "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. " +
-          (sessionDone
-            ? "After the last attempt, Paws asks in the issue's Linear session."
-            : "After the last attempt, Paws asks what to do in the Paws session."),
+        help: "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks what to do in the Paws session.",
       },
       `<div data-design-primitive><span>${ciFixAttempts}</span></div>${source ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}</div>` : ""}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in a repository's <code>.agents/paws.yaml</code> overrides it.</p>`,
     )}</div>`,
   );
 }
-
-function sessionSection(data: MergeSettingsView, view: View): string {
-  if (!data.sessionDone) return "";
-  const choices = {
-    pull_request: "When the pull request opens",
-    ci_green: "When CI is green",
-    settled: "When CI is green and the pull request has been quiet",
-  };
-  const settled = data.sessionDone === "settled";
-  const quiet = data.sessionQuietMinutes ?? 10;
-  const radios = Object.entries(choices).map(([value, label]) =>
-    settingsChoice({
-      kind: "radio",
-      name: "session-done",
-      value,
-      defaultChecked: data.sessionDone === value,
-      label,
-    }),
-  );
-  return settingsFold(
-    {
-      id: "merge-session-group",
-      headingId: "merge-session-title",
-      open: Boolean(view.error && settled && !validQuiet(quiet)),
-      label: "When Paws finishes the Linear session",
-      value:
-        settled && Number.isFinite(quiet)
-          ? `${choices.settled} for ${tally(quiet, "minute", "minutes")}`
-          : choices[data.sessionDone],
-    },
-    `<div id="merge-session">${settingsRow(
-      { label: "Finish the session" },
-      `<div class="settings-options" role="radiogroup" aria-labelledby="merge-session-title" aria-describedby="merge-session-help">${radios.join("")}</div><small class="ds-hint" id="merge-session-help">Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.</small>`,
-    )}${
-      settled
-        ? numberRow({
-            id: "merge-session-quiet",
-            name: "session-quiet",
-            label: "Quiet for",
-            hint: "From 1 to 120.",
-            unit: "minutes",
-            max: 120,
-            value: quiet,
-          })
-        : ""
-    }</div>`,
-  );
-}
-
-const validQuiet = (minutes: number) => Number.isInteger(minutes) && minutes >= 1 && minutes <= 120;
 
 function riskApprovalSection(data: MergeSettingsView): string {
   const { riskGate: gate, autoApproveHighRisk: auto } = data;
@@ -443,10 +378,6 @@ export function mergeSettingsBody(data: MergeSettingsView): MergeSettings {
       ? {}
       : { autoApproveHighRisk: data.autoApproveHighRisk }),
     default: data.default,
-    ...(data.sessionDone ? { sessionDone: data.sessionDone } : {}),
-    ...(data.sessionDone === "settled"
-      ? { sessionQuietMinutes: data.sessionQuietMinutes ?? 10 }
-      : {}),
     ...(data.parallel === undefined ? {} : { parallel: data.parallel }),
     ...(data.overlapHold === undefined ? {} : { overlapHold: data.overlapHold }),
     ...(data.conflictProneAfter === undefined
@@ -546,13 +477,6 @@ export function createMergeSettings(invalidate: () => void): {
     });
     const data = view.data;
     data.default = read("default", data.default);
-    if (data.sessionDone) {
-      data.sessionDone =
-        (form.querySelector<HTMLInputElement>('[name="session-done"]:checked')
-          ?.value as MergeSettingsView["sessionDone"]) ?? data.sessionDone;
-      const quiet = value("session-quiet");
-      if (quiet !== undefined) data.sessionQuietMinutes = quiet === "" ? NaN : Number(quiet);
-    }
     if (data.parallel !== undefined)
       data.parallel = Number(value("merge-parallel") ?? data.parallel);
     if (data.autoApproveHighRisk !== undefined)
@@ -621,9 +545,6 @@ export function createMergeSettings(invalidate: () => void): {
       }
     });
   const click = (event: Event) => {
-    const rules = (event.target as Element).closest<HTMLButtonElement>("[data-rules]");
-    if (rules && engine)
-      void requestRules(rules.closest("fieldset")!, engine, rules.dataset.rules!);
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
     if (button.dataset.merge === "reload") void load();
@@ -632,11 +553,6 @@ export function createMergeSettings(invalidate: () => void): {
     event.preventDefault();
     if (view.busy || !view.data || !engine) return;
     draft();
-    if (view.data.sessionDone === "settled" && !validQuiet(view.data.sessionQuietMinutes ?? 10)) {
-      view.error = "Quiet for must be a whole number of minutes from 1 to 120.";
-      paint();
-      return;
-    }
     const rule = conflictProneProblem(view.data);
     if (rule) {
       view.error = rule.error;
@@ -709,50 +625,4 @@ export function createMergeSettings(invalidate: () => void): {
       else paint();
     },
   };
-}
-
-type Rule = { id: string; summary: string; sources: { quote: string }[] };
-async function requestRules(root: HTMLFieldSetElement, engine: string, action: string) {
-  const status = root.querySelector<HTMLElement>('[role="status"]')!;
-  const list = root.querySelector<HTMLElement>("[data-suggestions]")!;
-  const repository = root.querySelector<HTMLInputElement>("#rule-repository")!.value.trim();
-  const keep = [...list.querySelectorAll<HTMLInputElement>("input:checked")].map(
-    (box) => box.value,
-  );
-  root.disabled = true;
-  status.textContent = "Loading…";
-  try {
-    const response = await fetch(new URL("/api/settings/probes/collect", engine), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-      body: JSON.stringify({ repository, action, keep, id: list.dataset.id }),
-    });
-    const { collection, message, error } = await response.json();
-    status.textContent = error ?? message;
-    if (action === "keep") return;
-    list.dataset.id = collection?.id ?? "";
-    const rules: Rule[] = collection?.candidates ?? [];
-    const choices = rules
-      .map((rule) =>
-        settingsChoice({
-          kind: "checkbox",
-          value: rule.id,
-          label: rule.summary,
-          hint: rule.sources.map((s) => s.quote).join(" · "),
-        }),
-      )
-      .join("");
-    renderMarkup(
-      list,
-      rules.length
-        ? `<div class="settings-options">${choices}</div><button class="btn primary" type="button" data-rules="keep">Start selected checks</button>`
-        : "",
-      { preserveEdits: false },
-    );
-  } catch (error) {
-    journalCaught(error, "merge-settings.rules", null);
-    status.textContent = "Could not load rules. Try again.";
-  } finally {
-    root.disabled = false;
-  }
 }

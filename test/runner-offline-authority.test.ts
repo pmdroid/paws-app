@@ -1,6 +1,6 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { acceptedBundles } from "./run-bundle-fake";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +15,6 @@ import {
   getWorkItem,
   heartbeatInstance,
   insertQueuedItem,
-  openPawsStore,
   prepareShutdown,
   putWorkspaceUser,
   recordLinearInstallation,
@@ -27,7 +26,6 @@ import {
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { RunnerRequestError } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   RUNNER_AUTHORITY_STOP_MS,
   RUNNER_LEASE_GRACE_MS,
@@ -39,6 +37,7 @@ import { createRunnerResults } from "../src/runner-results";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { createRunnerWork, runnerFailureStatus } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { sourceRepository } from "./local/source-repository";
 import { seed } from "./pglite-fixtures";
 import { copyMigratedPglite } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
@@ -48,15 +47,15 @@ const STEP = 15_000;
 const linuxUser =
   process.platform === "linux" && process.getuid!() !== 0 && process.getgid!() !== 0;
 
-const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
-
 async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "paws-offline-authority-"));
+  const source = sourceRepository(root);
+  const repository = { ...source.repository, id: "fixture/repository" };
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
   const clock = { at: Date.now(), monotonic: 0 };
   const pawsNow = () => clock.at;
-  let { store: db, close } = await openPawsStore({ url: null, pgliteDir });
+  let { store: db, close } = await openStoreWithAgents({ url: null, pgliteDir });
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -76,14 +75,12 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now: pawsNow,
   });
-  const pending = { name: "Runner", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const pending = { name: "Runner" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (
@@ -128,12 +125,9 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     });
   let instance = await start();
   await claimRun(db, run.id, instance.id);
-  const keys = generateKeyPairSync("ed25519");
   const open = () => {
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: pawsNow,
     });
@@ -179,29 +173,24 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const resultsDir = {
     root: join(root, "results"),
-    agentUid: process.getuid!(),
-    resultsGid: process.getgid!(),
+    runnerUid: process.getuid!(),
   };
   for (const directory of [spool.root, resultsDir.root]) {
     mkdirSync(directory);
-    chmodSync(directory, directory === resultsDir.root ? 0o770 : 0o750);
+    chmodSync(directory, 0o700);
   }
   const task: RunnerCommand = {
     id: first.id,
-    type: "task",
+    type: "run",
     runnerId,
     workspaceId: workspace.id,
     runId: run.id,
     itemId: item.id,
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository: repository,
     issuedAt: first.issuedAt,
     expiresAt: first.expiresAt,
     profile: { agent: "claude", model: null },
@@ -228,6 +217,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     results: resultsDir,
     repositoryRoot: join(root, "repositories"),
     home: root,
+    networkGit: source.networkGit,
     now: () => clock.at + (options.skewMs ?? 0),
     monotonic: () => clock.monotonic,
     onError: (error) => errors.push(error.message),
@@ -236,9 +226,9 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
         execution = id;
         const directory = join(resultsDir.root, id);
         mkdirSync(directory);
-        chmodSync(directory, 0o750);
+        chmodSync(directory, 0o700);
         writeFileSync(join(directory, "events.jsonl"), "");
-        chmodSync(join(directory, "events.jsonl"), 0o640);
+        chmodSync(join(directory, "events.jsonl"), 0o600);
         return { alreadyAdmitted: false };
       },
       async stop() {
@@ -249,24 +239,20 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+      async heartbeat(_runtimes, _agents, live, terminated) {
         return remote("/v1/heartbeat", () =>
           paws.work.heartbeat(
             runnerId,
-            1,
             { runnerVersion: "0.1.84" },
             undefined,
             undefined,
-            undefined,
-            undefined,
             live,
-            undefined,
             terminated,
           ),
         );
       },
       async pollCommands() {
-        return remote("/v1/commands", () => ({ commands, rejected: [], deniedRepositories: [] }));
+        return remote("/v1/commands", () => ({ commands, rejected: [] }));
       },
       pendingCommands: () => commands,
       async acknowledgeCommand(id) {
@@ -302,9 +288,6 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
           }
           throw error;
         }
-      },
-      async renewCertificate() {
-        return paired;
       },
       async uploadArtifact() {
         return { ok: true };
@@ -393,7 +376,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
           },
         }),
       );
-      chmodSync(join(resultsDir.root, execution, "result.json"), 0o640);
+      chmodSync(join(resultsDir.root, execution, "result.json"), 0o600);
       finished = true;
     },
     async pawsOutage(ms: number) {
@@ -402,7 +385,7 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
       await stopInstance(db, instance.id, clock.at);
       await close();
       await this.advance(ms, false);
-      ({ store: db, close } = await openPawsStore({ url: null, pgliteDir }));
+      ({ store: db, close } = await openStoreWithAgents({ url: null, pgliteDir }));
       instance = await start();
       paws = open();
       link = "up";

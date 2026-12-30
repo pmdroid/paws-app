@@ -16,12 +16,14 @@ export type PushOutage = {
   questionId: string | null;
 };
 
-export function* getPushOutageSteps(q: Q, repository: string): Steps<PushOutage | null> {
+export function* getPushOutageSteps(
+  q: Q,
+  repository: string,
+  lock = false,
+): Steps<PushOutage | null> {
   const { pushOutage } = q.t;
-  return (
-    (yield* q.one(q.orm.select().from(pushOutage).where(eq(pushOutage.repository, repository)))) ??
-    null
-  );
+  const select = q.orm.select().from(pushOutage).where(eq(pushOutage.repository, repository));
+  return (yield* q.one(lock ? select.for("update") : select)) ?? null;
 }
 
 export async function getPushOutage(store: Db, repository: string): Promise<PushOutage | null> {
@@ -99,13 +101,14 @@ export function* setPushOutageQuestionSteps(q: Q, repository: string, questionId
 
 export function* endPushOutageSteps(q: Q, repository: string): Steps<PushOutage | null> {
   const { pushOutage } = q.t;
-  const current = yield* getPushOutageSteps(q, repository);
-  if (current) yield* q.exec(q.orm.delete(pushOutage).where(eq(pushOutage.repository, repository)));
-  return current;
+  const [current] = yield* q.all(
+    q.orm.delete(pushOutage).where(eq(pushOutage.repository, repository)).returning(),
+  );
+  return current ?? null;
 }
 
 export function* releasePushOutageJobsSteps(q: Q, repository: string, now: number): Steps<void> {
-  const { job } = q.t;
+  const { job, waitRecord } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
@@ -115,6 +118,16 @@ export function* releasePushOutageJobsSteps(q: Q, repository: string, now: numbe
           eq(job.queue, JOB_KIND.merge),
           eq(job.status, "pending"),
           eq(jsonField(job.payload, "pushOutage"), repository),
+        ),
+      ),
+  );
+  yield* q.exec(
+    q.orm
+      .delete(waitRecord)
+      .where(
+        and(
+          eq(waitRecord.reason, "push_outage"),
+          eq(jsonField(waitRecord.detail, "repository"), repository),
         ),
       ),
   );

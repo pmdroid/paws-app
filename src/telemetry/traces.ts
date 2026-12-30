@@ -7,12 +7,12 @@ import {
   updateSetting,
   type Db,
 } from "../db";
-import type { ItemTrace, TraceSpan } from "../plugins";
-import { TRACES_SINCE_KEY, type TelemetrySettings } from "./settings";
+import type { ItemTrace, MonitoringSettings, TraceSpan } from "../plugins";
 import type { Telemetry } from "./telemetry";
 
 export const TRACES_EXPORT_JOB = "traces.export";
 export const TRACES_EXPORT_EVERY_MS = 60_000;
+const TRACES_SINCE_KEY = "telemetry.traces.since";
 const BATCH = 50;
 const MAX_SPANS = 500;
 const HOUR_MS = 3_600_000;
@@ -25,7 +25,7 @@ const STAGE_SPANS: Record<string, string> = {
 type Item = { id: string; identifier: string; state: string; createdAt: number; endedAt: number };
 type Rows = ReturnType<typeof itemTraceRowsSteps> extends Generator<unknown, infer R> ? R : never;
 
-function wanted(settings: TelemetrySettings["traces"], item: Item, hash: string): boolean {
+function wanted(settings: MonitoringSettings["traces"], item: Item, hash: string): boolean {
   if (settings.which === "all") return true;
   if (settings.which === "sample_25") return Number.parseInt(hash.slice(32, 40), 16) % 4 === 0;
   if (item.state === "failed" || item.state === "cancelled") return true;
@@ -87,6 +87,20 @@ const rootOf = (item: Item): ItemTrace["root"] => ({
   },
 });
 
+/* Invariant: Items that end while traces are off are never sent, also not after an admin turns traces on again. */
+export async function markTracesSince(
+  store: Db,
+  { enabled, traces }: MonitoringSettings,
+  now: number,
+): Promise<string> {
+  const on = enabled && traces.enabled;
+  const stored = (await readSetting(store, TRACES_SINCE_KEY)) ?? "";
+  if (on === (stored !== "")) return stored;
+  const next = on ? String(now) : "";
+  await updateSetting(store, TRACES_SINCE_KEY, () => next);
+  return next;
+}
+
 export async function exportItemTraces(
   store: Db,
   telemetry: Telemetry,
@@ -94,9 +108,7 @@ export async function exportItemTraces(
 ): Promise<number> {
   const settings = telemetry.settings();
   if (!settings.enabled || !settings.traces.enabled || telemetry.status().error !== null) return 0;
-  const stored = await readSetting(store, TRACES_SINCE_KEY);
-  const since = stored ? Number(stored) : now;
-  if (!stored) await updateSetting(store, TRACES_SINCE_KEY, () => String(now));
+  const since = Number(await markTracesSince(store, settings, now));
   const items = await store.run((q) => itemsToTraceSteps(q, { since, limit: BATCH }));
   let sent = 0;
   for (const item of items) {

@@ -1,5 +1,5 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { writeAgentCredentialSteps } from "../src/credentials";
@@ -11,11 +11,12 @@ import {
   saveRunProfileSteps,
   writeAgentAuthSteps,
 } from "../src/db";
-import { createRunnerWork } from "../src/runner-work";
-import { SignedRunnerCommandSchema } from "../src/runner-protocol";
+import { createRunnerWork, RunnerWorkFencedError } from "../src/runner-work";
+import { RunnerCommandEnvelopeSchema } from "../src/runner-protocol";
 import { tempHome } from "./helpers";
+import { inferenceModels, TEST_INFERENCE } from "./inference-catalogue";
 import { ownAgents } from "./plugin-sources";
-import { seed, signInFixtureRunner, CURRENT_RUNNER_RELEASE } from "./pglite-fixtures";
+import { seed, signInFixtureRunner } from "./pglite-fixtures";
 import { runnerWorkFixture } from "./runner-work-fixture";
 
 test("assignment and redelivery recheck the admitted program, workspace and account", async () => {
@@ -32,6 +33,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     command.account = { accountId, bindingId: binding.id };
     const secretsDir = join(tempHome(), "secrets");
     const now = () => f.clock.at;
+    const lasting = Buffer.from(JSON.stringify({ exp: now() / 1000 + 3600 })).toString("base64url");
     const rotate = (version: number) =>
       db.transaction((q) =>
         writeAgentCredentialSteps(q, secretsDir, {
@@ -39,27 +41,25 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
           runnerId: null,
           version,
           now: now(),
+          signInMethod: "device",
           blob: JSON.stringify([
             {
               path: ".codex/auth.json",
               data: Buffer.from(
-                JSON.stringify({ tokens: { access_token: String(version) } }),
+                JSON.stringify({ tokens: { access_token: `e30.${lasting}.${version}` } }),
               ).toString("base64"),
             },
           ]),
         }),
       );
     await rotate(2);
-    const keys = generateKeyPairSync("ed25519");
     const row = { id: agent, version: "1.0.0", label: "Codex" };
     let agents: (typeof row)[] = [];
     const restart = () =>
       createRunnerWork({
-        store: postgresDb(db.orm, undefined, undefined, undefined, (id) =>
+        store: postgresDb(db.orm, TEST_AGENTS, undefined, undefined, (id) =>
           id === workspaceId ? agents : [],
         ),
-        keyId: "fixture",
-        privateKey: keys.privateKey,
         eventKey: Buffer.alloc(32, 7),
         now,
         secretsDir,
@@ -88,7 +88,7 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     const { envelope } = await work.assign(command);
     const receive = () => restart().commands(runnerId);
     const [sent] = await receive();
-    expect(SignedRunnerCommandSchema.safeParse(sent).success).toBe(true);
+    expect(RunnerCommandEnvelopeSchema.safeParse(sent).success).toBe(true);
     expect(sent?.credential?.version).toBe(2);
     expect(await f.work.commands(runnerId)).toEqual([]);
     await save("claude");
@@ -97,22 +97,9 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
     agents = [];
     expect(await receive()).toEqual([]);
     expect(await restart().attachCredentials(runnerId, [envelope])).toEqual([]);
+    // Why: A job names the agent and no version, so an update of the plugin changes nothing.
     agents = [{ ...row, version: "1.1.0" }];
-    expect(await receive()).toEqual([]);
-    agents = [row];
-    await report("2.1.0");
-    expect(await receive()).toEqual([]);
-    await report("2.0.0");
-    const host = (runnerVersion: string) =>
-      seed(db, (q) =>
-        q.orm
-          .update(q.t.runnerHostStatus)
-          .set({ runnerVersion })
-          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
-      );
-    await host("0.0.1");
-    expect(await receive()).toEqual([]);
-    await host(CURRENT_RUNNER_RELEASE);
+    expect(await receive()).toHaveLength(1);
     const enable = (enabled: number) =>
       seed(db, (q) =>
         q.orm.update(q.t.agentAccount).set({ enabled }).where(eq(q.t.agentAccount.id, accountId)),
@@ -164,8 +151,118 @@ test("assignment and redelivery recheck the admitted program, workspace and acco
       }),
     );
     expect((await receive())[0]?.credential?.version).toBe(2);
+    // Why: Paws renews a sign-in while its work waits, and the work then gets the new one.
     await rotate(3);
+    expect((await receive())[0]?.credential?.version).toBe(3);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a provider's key goes out with the signed route until the key or the provider changes", async () => {
+  const f = await runnerWorkFixture();
+  try {
+    const { db, runnerId, workspaceId } = f;
+    const command = f.runCommand(1);
+    const agent = "codex";
+    const model = "maker/one";
+    await signInFixtureRunner(db, runnerId, agent);
+    const binding = (await listAgentBindings(db, workspaceId)).find(
+      (row) => row.runnerId === runnerId && row.agent === agent,
+    )!;
+    const { accountId } = binding;
+    const account = (values: { signInMethod?: string; routeRevision?: number }) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.agentAccount)
+          .set({ auth: "api_key", ...values })
+          .where(eq(q.t.agentAccount.id, accountId)),
+      );
+    await seed(db, inferenceModels("north", { model }));
+    const secretsDir = join(tempHome(), "secrets");
+    const now = () => f.clock.at;
+    const key = { kind: "api_key", agent, key: "example-key" };
+    await db.transaction((q) =>
+      writeAgentCredentialSteps(q, secretsDir, {
+        accountId,
+        runnerId: null,
+        version: 2,
+        now: now(),
+        blob: JSON.stringify([
+          {
+            path: ".paws/api-key.json",
+            data: Buffer.from(JSON.stringify(key)).toString("base64"),
+          },
+        ]),
+      }),
+    );
+    await db.transaction((q) =>
+      recordRunnerAgentsSteps(q, runnerId, [{ agent, version: "2.0.0", status: "current" }], now()),
+    );
+    await db.transaction((q) =>
+      saveRunProfileSteps(q, command.runId, { profiles: { implementer: { agent } } }, now()),
+    );
+    await account({ signInMethod: "north", routeRevision: 1 });
+    let providers = TEST_INFERENCE.providers;
+    const open = () =>
+      createRunnerWork({
+        store: postgresDb(
+          db.orm,
+          TEST_AGENTS,
+          undefined,
+          undefined,
+          () => [{ id: agent, version: "1.0.0", label: "Codex" }],
+          { ...TEST_INFERENCE, providers },
+        ),
+        eventKey: Buffer.alloc(32, 7),
+        now,
+        secretsDir,
+        agents: ownAgents(),
+      });
+    command.profile = { agent, model };
+    command.account = {
+      accountId,
+      bindingId: binding.id,
+      route: {
+        accountId,
+        agent,
+        provider: "north",
+        protocol: "openai-responses",
+        baseUrl: "https://north.example/api/v1",
+        model,
+        revision: 1,
+      },
+    };
+    await open().assign(command);
+    const receive = () => open().commands(runnerId);
+
+    const [sent] = await receive();
+    expect(sent?.credential?.version).toBe(2);
+    expect(sent!.payload).toMatchObject({ account: command.account });
+    const file = sent!.credential!.files![0]!;
+    expect(JSON.parse(Buffer.from(file.data, "base64").toString())).toEqual({
+      ...key,
+      provider: "north",
+    });
+    // Why: A runner that restarted asks again for the key of the command that it holds.
+    const again = () => open().refreshCredential(runnerId, { accountId, commandId: command.id });
+    expect(await again()).toEqual({ state: "ready", version: 2, files: [file] });
+
+    await account({ routeRevision: 2 });
     expect(await receive()).toEqual([]);
+    await expect(again()).rejects.toThrow(RunnerWorkFencedError);
+    await account({ routeRevision: 1 });
+    await account({ signInMethod: "south" });
+    expect(await receive()).toEqual([]);
+    await account({ signInMethod: "north" });
+    providers = providers.map((row) =>
+      row.name === "north"
+        ? { ...row, endpoints: { "openai-responses": "https://moved.example/v1" } }
+        : row,
+    );
+    expect(await receive()).toEqual([]);
+    providers = TEST_INFERENCE.providers;
+    expect(await receive()).toHaveLength(1);
   } finally {
     await f.close();
   }

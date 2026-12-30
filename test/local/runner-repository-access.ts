@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { request } from "node:https";
 import { join } from "node:path";
@@ -13,12 +12,7 @@ import {
   recordLinearInstallation,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-} from "../../src/runner-identity";
-import type { RunnerCommand } from "../../src/runner-protocol";
+import { RUNNER_TOKEN_HEADER, type RunnerCommand } from "../../src/runner-protocol";
 import { createRunnerRepositoryAccess } from "../../src/runner-repository-access";
 import { createRunnerWork } from "../../src/runner-work";
 import {
@@ -30,6 +24,7 @@ import {
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
+import { serveRunners, storedRunners } from "../runner-address";
 import { repositoryBinding } from "../repository-binding";
 
 export async function probeRunnerRepositoryAccess(
@@ -74,16 +69,12 @@ export async function probeRunnerRepositoryAccess(
     teamIds: [],
   };
   await addRepository("fixture/repository");
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(authorityRoot);
-  const client = await createRunnerKey(join(root, "client"));
   const control = createRunnerControl({
     store: db,
-    authority,
     now: () => now,
     disconnect() {},
   });
-  const pending = { name: "Repository VM", csr: client.csr };
+  const pending = { name: "Repository VM" };
   const identity = await control.enroll({
     ...pending,
     token: (await control.createEnrollment(principal, pending)).token,
@@ -93,9 +84,7 @@ export async function probeRunnerRepositoryAccess(
   now = Date.now();
 
   assert.equal(identity.status, "approved");
-  if (identity.status !== "approved") throw new Error("Enrollment was not approved");
-  const certificate = identity.certificate;
-  const reviewRequest = { name: "Review VM", csr: client.csr };
+  const reviewRequest = { name: "Review VM" };
   const reviewIdentity = await control.enroll({
     ...reviewRequest,
     token: (await control.createEnrollment(principal, reviewRequest)).token,
@@ -104,12 +93,8 @@ export async function probeRunnerRepositoryAccess(
   await activate(reviewRunnerId);
   now = Date.now();
   assert.equal(reviewIdentity.status, "approved");
-  if (reviewIdentity.status !== "approved") throw new Error("Review enrollment was not approved");
-  const reviewCertificate = reviewIdentity.certificate;
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -171,35 +156,22 @@ export async function probeRunnerRepositoryAccess(
     return { item, command, grant };
   }
   const tls = await serverIdentity(root);
-  let listener: Awaited<ReturnType<typeof startRunnerListener>> | undefined;
+  let listener: Awaited<ReturnType<typeof serveRunners>> | undefined;
   try {
-    listener = await startRunnerListener({
-      tls: { ...tls, ca: authority.certificate },
-      async authorize(peer) {
-        try {
-          await control.authenticate(peer);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      async fetch(input, peer) {
-        return (
-          (await endpoint(input, (await control.authenticate(peer)).id)) ??
-          new Response(null, { status: 404 })
-        );
-      },
+    listener = await serveRunners({
+      tls,
+      ...storedRunners(db),
+      route: async (input, runner) =>
+        (await endpoint(input, runner.id)) ?? new Response(null, { status: 404 }),
     });
     async function exchange(
       assignment: Awaited<ReturnType<typeof assigned>>,
-      options: { token?: string; body?: unknown; certificate?: boolean } = {},
+      options: { token?: string; body?: unknown; runnerToken?: string } = {},
     ) {
       const { command, grant } = assignment;
-      const own = command.runnerId === reviewRunnerId ? reviewCertificate : certificate;
-      const shown = options.certificate !== false;
+      const joined = command.runnerId === reviewRunnerId ? reviewIdentity : identity;
       return send(listener!.port, tls.cert, `/v1/runs/${command.runId}/repository`, {
-        key: shown ? readFileSync(client.keyPath, "utf8") : undefined,
-        cert: shown ? own : undefined,
+        runnerToken: options.runnerToken ?? joined.runnerToken,
         body: options.body ?? { generation: 1, repository: added },
         token: options.token ?? grant.token,
       });
@@ -217,8 +189,7 @@ export async function probeRunnerRepositoryAccess(
     for (const access of ["read", "write"]) {
       const old = `/v1/runs/${first.command.runId}/repository-credential`;
       const response = await send(listener.port, tls.cert, old, {
-        key: readFileSync(client.keyPath, "utf8"),
-        cert: certificate,
+        runnerToken: identity.runnerToken,
         body: { generation: 1, access },
         token: first.grant.token,
       });
@@ -236,14 +207,16 @@ export async function probeRunnerRepositoryAccess(
       [403, { generation: 1, repository: added, padding: "x".repeat(4096) }],
     ] as const)
       assert.equal((await exchange(first, { body })).status, status, JSON.stringify(body));
-    await assert.rejects(exchange(first, { certificate: false }));
+    assert.equal((await exchange(first, { runnerToken: "" })).status, 403);
+    const asOther = await exchange(first, { runnerToken: reviewIdentity.runnerToken });
+    assert.equal(asOther.status, 409);
     assert.equal(asked.length, 1);
     allowed = false;
     assert.equal((await exchange(first)).status, 403);
     allowed = true;
     await work.finish(review.command.runId, review.command.generation);
     observe(
-      "certificate, grant, generation and strict body are checked before the lookup, and a review gets nothing",
+      "runner token, grant, generation and strict body are checked before the lookup, and a review gets nothing",
       true,
       { lookups: asked.length },
     );
@@ -392,7 +365,7 @@ async function send(
   port: number,
   ca: string,
   path: string,
-  input: { key?: string; cert?: string; body: unknown; token: string },
+  input: { runnerToken: string; body: unknown; token: string },
 ) {
   return new Promise<{ status: number; body: string; cacheControl: string | undefined }>(
     (resolve, reject) => {
@@ -403,14 +376,13 @@ async function send(
           port,
           path,
           ca,
-          key: input.key,
-          cert: input.cert,
           agent: false,
           timeout: 3000,
           method: "POST",
           headers: {
             "content-type": "application/json",
             "content-length": String(Buffer.byteLength(body)),
+            [RUNNER_TOKEN_HEADER]: input.runnerToken,
             authorization: `Bearer ${input.token}`,
           },
         },

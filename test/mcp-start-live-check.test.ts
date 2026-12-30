@@ -123,7 +123,6 @@ const work = {
   title: "Fix the widget count",
   brief: "The count is off by one.",
   repository: REPO,
-  mode: "code" as const,
   idempotencyKey: "client-key-1",
 };
 
@@ -513,7 +512,6 @@ test("a dashboard proposal requested through MCP waits for approval before it st
         brief: "Add a colour sort to the widget list.",
         acceptanceCriteria: "",
         repository: REPO,
-        mode: "code",
       }),
     }),
     { store, principal },

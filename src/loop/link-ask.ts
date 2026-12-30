@@ -18,7 +18,7 @@ import {
   itemWorkspaceIdsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   openFixRecordsSteps,
@@ -55,7 +55,7 @@ import {
 import type { VisualReviewBinding } from "../evidence";
 import { worktreeBranch } from "./sources";
 import {
-  approveRiskSteps,
+  reverifyRiskSteps,
   mayDecideMcpRiskSteps,
   postRiskActivitySteps,
   riskDecidedNote,
@@ -193,13 +193,13 @@ export async function decideLinkAsk(
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
     if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    const origin =
-      linkAsk.kind === "risk" && input.eventKey === undefined
-        ? yield* mcpWorkOriginSteps(q, item.id)
-        : null;
+    const trackerStop = input.eventKey !== undefined && input.decision === "stop";
+    const outside =
+      linkAsk.kind === "risk" && !trackerStop ? yield* outsideOriginSteps(q, item.id) : null;
     const boundNativeReview = input.binding !== undefined && item.issue === null;
-    const allowed = origin
-      ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
+    // Security: Only a decision in Paws counts for outside work, never a reply in a tracker.
+    const allowed = outside
+      ? input.eventKey === undefined && (yield* mayDecideMcpRiskSteps(q, item.id, input.actor))
       : boundNativeReview
         ? yield* sourcelessItemDeciderSteps(q, {
             itemId: item.id,
@@ -232,8 +232,7 @@ export async function decideLinkAsk(
       )
         return "rejected";
     }
-    const linearStop = input.eventKey !== undefined && input.decision === "stop";
-    if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
+    if (!trackerStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
     if (input.decision === "split" && !(linkAsk.rounds?.split || linkAsk.spend?.split))
@@ -331,7 +330,7 @@ export async function decideLinkAsk(
     const current = (yield* getWorkItemSteps(q, item.id))!;
     // Security: The approval binds to the ask's head; it never goes to the agent.
     if (input.decision === "approve" && linkAsk.kind === "risk") {
-      jobReady = (yield* approveRiskSteps(q, linkAsk, current, now)).jobReady;
+      jobReady = (yield* reverifyRiskSteps(q, linkAsk, current, now)).jobReady;
       return "answered";
     }
     const effect = input.decision === "approve" ? effects[linkAsk.kind] : undefined;
@@ -502,6 +501,30 @@ export function* reverifyBypassedSteps(
   return { applied: true, jobReady: inserted };
 }
 
+export function* closeMovedLinkAskSteps(
+  q: Q,
+  item: WorkItemRecord | null,
+  linkAsk: LinkAsk,
+  head: string,
+  now: number,
+) {
+  if (!(yield* closeLinkAskSteps(q, linkAsk.questionId, { reason: "head_moved", now })))
+    return false;
+  const question = yield* getQuestionSteps(q, linkAsk.questionId);
+  if (question?.status === "open" || question?.status === "queued")
+    yield* cancelQuestionSteps(q, linkAsk.questionId, now);
+  if (item !== null && question !== null && question.status === "open")
+    yield* postNoteSteps(
+      q,
+      question.sessionId,
+      item,
+      `The decision on ${shortCommit(linkAsk.headCommit)} is closed: the branch moved to ${shortCommit(head)}.`,
+      `link-ask-moved:${linkAsk.questionId}`,
+      now,
+    );
+  return true;
+}
+
 export async function closeLinkAsksOnHead(
   store: Db,
   itemId: string,
@@ -514,21 +537,7 @@ export async function closeLinkAsksOnHead(
       (entry) => entry.headCommit !== head && !keep.includes(entry.questionId),
     );
     const item = yield* getWorkItemSteps(q, itemId);
-    for (const linkAsk of moved) {
-      yield* closeLinkAskSteps(q, linkAsk.questionId, { reason: "head_moved", now });
-      const question = yield* getQuestionSteps(q, linkAsk.questionId);
-      if (question?.status === "open" || question?.status === "queued")
-        yield* cancelQuestionSteps(q, linkAsk.questionId, now);
-      if (item !== null && question !== null && question.status === "open")
-        yield* postNoteSteps(
-          q,
-          question.sessionId,
-          item,
-          `The decision on ${shortCommit(linkAsk.headCommit)} is closed: the branch moved to ${shortCommit(head)}.`,
-          `link-ask-moved:${linkAsk.questionId}`,
-          now,
-        );
-    }
+    for (const linkAsk of moved) yield* closeMovedLinkAskSteps(q, item, linkAsk, head, now);
     return moved.length;
   });
 }

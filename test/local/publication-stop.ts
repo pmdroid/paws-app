@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { and, eq, or, sql, type SQL } from "drizzle-orm";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ import {
   applyWorkCommand,
   applyWorkItemEvent,
   applyWorkCommandSteps,
+  saveRunProfileSteps,
   type Q,
 } from "../../src/db";
 import { boundGitHubHost } from "../../packages/plugin-github/src/host";
@@ -24,7 +26,7 @@ import { closeStoppedChange } from "../../src/loop/close-change";
 import { Orchestrator, type OrchestratorOptions } from "../../src/loop";
 import { createAdmission } from "../../src/scheduler";
 import { confirmFakeMergePg } from "../fake-workspace";
-import { candidateRef, git, mirrorPath, runDir } from "../../src/acp";
+import { candidateRef, git, mirrorPath } from "../../src/acp";
 import { guardedGitHub } from "../../packages/plugin-github/src/host";
 import { publicationGuard } from "../../src/loop/publication";
 import { tempStore } from "../pglite";
@@ -138,6 +140,7 @@ export async function probePublicationStop(
   const create = (scheduling?: OrchestratorOptions["scheduling"]) => {
     const jobs = new JobLoop(db, clock);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       outbox: new OutboxDispatcher(db, clock),
@@ -397,14 +400,11 @@ export async function probePublicationStop(
       wipCommit: head,
       baseSha: base,
     });
-    mkdirSync(runDir(root, ownedRun.id), { recursive: true });
-    writeFileSync(
-      join(runDir(root, ownedRun.id), "agent-profile.json"),
-      JSON.stringify({
-        candidate: { session: "producer", model: "scripted", provider: "fake" },
-        profiles: { implementer: { agent: "codex" }, reviewer: { agent: "codex" } },
-      }),
-    );
+    const snapshot = {
+      candidate: { session: "producer", model: "scripted", provider: "fake" },
+      profiles: { implementer: { agent: "codex" }, reviewer: { agent: "codex" } },
+    };
+    await db.run((q) => saveRunProfileSteps(q, ownedRun.id, snapshot, clock.now()));
     onToken = () => {
       onToken = undefined;
       waiting.add(owned.id);

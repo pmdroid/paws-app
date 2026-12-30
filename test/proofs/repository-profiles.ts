@@ -29,11 +29,11 @@ export default {
   covers: ["src/repository-config/**", "src/runner-models/index.ts", "src/loop/orchestrator.ts"],
   summary:
     "The agents of a trusted paws.yaml survive a retry, and the next issue takes those of the updated file.",
-  agents: { implementer: { agent: "opencode", model: null } },
   itemRunners: (_q, _id, profile) =>
     syncSteps(() => ({
       repository: ACME.repository,
       agent: profile.agent,
+      agentLabel: profile.agent,
       model: profile.model ?? null,
       runners: [{ id: runnerId, name: "test", rejection: null, hostConfig: null }],
     })),
@@ -49,7 +49,7 @@ export default {
   },
   async run(proof) {
     const { pair } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     const snapshot = async (issue: TestIssue) => {
       const runId = (await proof.item(issue))?.currentRunId;
@@ -83,11 +83,6 @@ export default {
         Bun.deepEquals(second?.sources, fromRepository) &&
         second?.mainCommit === updated,
       { reads, second },
-    );
-    proof.expect(
-      "the installation's own agents are never used for work in a repository",
-      proof.launches.every(({ profile }) => profile?.agent !== "opencode"),
-      proof.launches.map(({ profile }) => profile),
     );
   },
 } satisfies Proof;

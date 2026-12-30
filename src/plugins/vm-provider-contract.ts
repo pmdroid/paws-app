@@ -22,11 +22,9 @@ export function vmCapabilityProblem(plugin: VmContractPlugin): string | null {
     "create",
     "status",
     "delete",
+    "verifyNetwork",
     ...(capabilities.sleep ? (["sleep", "wake"] as const) : []),
     ...(capabilities.exec || runnerBootstrap?.kind === "remote-exec" ? (["exec"] as const) : []),
-    ...("closeInbound" in capabilities && capabilities.closeInbound
-      ? (["closeInbound"] as const)
-      : []),
   ];
   const missing = required.find((method) => typeof adapter[method] !== "function");
   if (missing) return `${definition.name} lacks ${missing}() for its declared capabilities`;
@@ -41,8 +39,8 @@ export function vmCapabilityProblem(plugin: VmContractPlugin): string | null {
     for (const method of methods)
       if (typeof plugin.snapshots?.[method] !== "function")
         return `${definition.name} lacks snapshots.${method}() for its declared capabilities`;
-    if (runnerBootstrap?.kind !== "remote-exec" || typeof adapter.verifyInbound !== "function")
-      return `${definition.name} needs remote installation and inbound verification to prepare snapshots`;
+    if (runnerBootstrap?.kind !== "remote-exec")
+      return `${definition.name} needs remote installation to prepare snapshots`;
   }
   if (capabilities.snapshot && !settingNames(definition.settings).includes("snapshot"))
     return `${definition.name} has no snapshot setting for its declared capabilities`;
@@ -99,6 +97,18 @@ export async function runVmProviderContract(
     if ((await adapter.delete(name)) !== "missing") return "a second delete found the VM again";
     const claimed = stages.find((stage) => ["ready", "asleep", "removed"].includes(stage));
     return claimed ? `it reported ${claimed}, which only Paws decides` : null;
+  });
+
+  await check("its network check confirms that inbound traffic is closed", async () => {
+    const { plugin, name, spec = {}, remember } = await fixture();
+    const ref = await plugin.adapter.create(name, spec, "stable-create");
+    remember?.(ref.id);
+    const network: { inbound?: unknown; outbound?: unknown } | null =
+      await plugin.adapter.verifyNetwork(name);
+    if (network?.inbound !== "closed") return `it reported inbound ${String(network?.inbound)}`;
+    return network.outbound === "open" || network.outbound === "internet"
+      ? null
+      : `it reported outbound ${String(network.outbound)}`;
   });
 
   await check("the runner setup finishes, and stops at its deadline", async () => {

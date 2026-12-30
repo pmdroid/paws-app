@@ -7,7 +7,6 @@ type Observe = (name: string, passed: boolean, observed: unknown) => void;
 export const runnerControlStartupModes = [
   "enabled",
   "disabled",
-  "missing",
   "invalid",
   "remote",
   "invalid-execution",

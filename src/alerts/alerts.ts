@@ -18,11 +18,13 @@ import {
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
   metricMinutesSteps,
-  orphanedBlockerFactsSteps,
   listStartupPausesSteps,
+  stuckIssueVmDeletesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
+  questionDeliverySteps,
+  oneLine,
   policyOutageAlertFactsSteps,
   runningAlertFactsSteps,
   type AlertJobRow,
@@ -33,36 +35,32 @@ import {
   type FailureOccurrence,
   type MergedPaths,
   type MetricMinuteRow,
-  type OrphanedBlockerRow,
   type StartupPause,
   type QuotaExhaustionFacts,
   type FailedWorkspaceKey,
+  type PolicyOutage,
   type Steps,
-  runnerAgentName,
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
-import { formatBytes, JOB_KIND, normalizeFailure } from "../core";
+import { itemDriversSteps } from "../liveness";
+import type { CodeHostPlugin, PluginId } from "../plugins";
+import { formatBytes, JOB_KIND, normalizeFailure, policyOutageCause } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
 
-export const ALERTS_PATH = "/api/alerts";
-
 const MINUTE_MS = 60_000;
 const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
-const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];
+const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_quiet"];
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
-const GITHUB_INSTALLATION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
+const CONNECTION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
 export const REPEATED_FAILURE_ATTEMPTS = 5;
 export const REPEATED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const TEST_TIMEOUT_THRESHOLD = 3;
 export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
-export const IDLE_FREE_SLOTS = 2;
-export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
-export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -70,7 +68,7 @@ export const MERGE_STALL_CRITICAL_MS = 2 * 60 * MINUTE_MS;
 export const SHARED_CAUSE_WINDOW_MS = 10 * MINUTE_MS;
 export const SHARED_CAUSE_QUIET_MS = 30 * MINUTE_MS;
 const QUOTA_CRITICAL_MS = 24 * 60 * MINUTE_MS;
-export const GITHUB_BUDGET_LOW_FRACTION = 0.1;
+export const CALLS_LOW_FRACTION = 0.1;
 
 export type AlertSeverity = "critical" | "warning" | "info";
 
@@ -81,7 +79,15 @@ export type Alert = {
   detail: string;
   since: number;
   count?: number;
+  /* Invariant: The plugin whose page helps with this alert. */
+  plugin?: PluginId;
 };
+
+/* Invariant: The running code host, which puts its own alerts in words. */
+export type AlertCodeHost = Pick<CodeHostPlugin, "definition" | "label" | "texts">;
+
+const pluginOf = ({ definition }: AlertCodeHost): PluginId =>
+  `${definition.kind}:${definition.name}`;
 
 function runnerHttp4xx(
   rows: readonly { minute: number; labels: Record<string, string>; count: number }[],
@@ -105,30 +111,33 @@ function runnerHttp4xx(
     }));
 }
 
-function githubInstallationMissing(rows: readonly MetricMinuteRow[], now: number): Alert[] {
-  const installations = new Map<string, { count: number; since: number }>();
+function connectionMissing(
+  host: AlertCodeHost,
+  rows: readonly MetricMinuteRow[],
+  now: number,
+): Alert[] {
+  const connections = new Map<string, { count: number; since: number }>();
   for (const { name, labels, minute, count } of rows) {
-    const installation = labels.installation;
+    const connection = labels.connection;
     if (
-      name !== "github.installation_missing" ||
-      !installation ||
-      minute < now - GITHUB_INSTALLATION_MISSING_WINDOW_MS
+      name !== "code_host.connection_missing" ||
+      !connection ||
+      minute < now - CONNECTION_MISSING_WINDOW_MS
     )
       continue;
-    const found = installations.get(installation) ?? { count: 0, since: minute };
-    installations.set(installation, {
+    const found = connections.get(connection) ?? { count: 0, since: minute };
+    connections.set(connection, {
       count: found.count + count,
       since: Math.min(found.since, minute),
     });
   }
-  return [...installations].map(([installation, { count, since }]) => ({
-    id: `github_installation_missing:${installation}`,
+  return [...connections].map(([connection, { count, since }]) => ({
+    ...host.texts.connectionMissing(connection),
+    id: `code_host_connection_missing:${connection}`,
     severity: "critical",
-    title: `The GitHub App installation ${installation} no longer exists`,
-    detail:
-      "Every GitHub call for this workspace fails with 404. Reinstall the GitHub App or reconnect it under Workspace › Integrations › GitHub.",
     since,
     count,
+    plugin: pluginOf(host),
   }));
 }
 
@@ -194,47 +203,6 @@ function deadOutbox(
   }));
 }
 
-function idleCapacity(
-  facts: { queuedNow: boolean; lastQueuedAt: number | null; freeSlots: number },
-  now: number,
-): Alert[] {
-  if (facts.freeSlots < IDLE_FREE_SLOTS || facts.queuedNow) return [];
-  if (facts.lastQueuedAt !== null && facts.lastQueuedAt > now - IDLE_WINDOW_MS) return [];
-  return [
-    {
-      id: "idle_capacity",
-      severity: "info",
-      title: `${facts.freeSlots} runner slots are free and nothing is queued`,
-      detail: `No item has been queued for ${IDLE_WINDOW_MS / MINUTE_MS} minutes.`,
-      since: facts.lastQueuedAt ?? now - IDLE_WINDOW_MS,
-      count: facts.freeSlots,
-    },
-  ];
-}
-
-export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: number): Alert[] {
-  const groups = new Map<string, { row: OrphanedBlockerRow; blocked: string[]; since: number }>();
-  for (const row of rows) {
-    const since = Math.max(row.heldSince, row.endedAt);
-    if (now - since < ORPHANED_BLOCKER_MS) continue;
-    const found = groups.get(row.blocker) ?? { row, blocked: [], since };
-    if (!found.blocked.includes(row.blocked)) found.blocked.push(row.blocked);
-    groups.set(row.blocker, { ...found, since: Math.min(found.since, since) });
-  }
-  return [...groups.values()].map(({ row, blocked, since }) => {
-    const listed = [...blocked].sort().slice(0, 5).join(", ");
-    const more = blocked.length - 5;
-    return {
-      id: `orphaned_blocker:${row.blocker}`,
-      severity: "warning",
-      title: `${row.blocker} has no live Paws item (${row.state} ${new Date(row.endedAt).toISOString().slice(11, 16)}) and blocks ${listed}${more > 0 ? ` and ${more} more` : ""}`,
-      detail: `${blocked.length === 1 ? "1 queued item waits" : `${blocked.length} queued items wait`} on ${row.blocker}, whose latest Paws item is ${row.state}. Delegate ${row.blocker} again or remove the blocking relation.`,
-      since,
-      count: blocked.length,
-    };
-  });
-}
-
 function duration(ms: number): string {
   const minutes = Math.floor(ms / MINUTE_MS);
   const hours = Math.floor(minutes / 60);
@@ -290,12 +258,16 @@ function utcWhen(at: number): string {
   return `${day!.slice(0, 3)} ${Number(date)} ${month} ${time!.slice(0, 5)} UTC`;
 }
 
-export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): Alert[] {
+export function codeHostCallsLow(
+  host: AlertCodeHost,
+  rows: readonly MetricMinuteRow[],
+  now: number,
+): Alert[] {
   const budgets = new Map<string, Record<string, number> & { labels: Record<string, string> }>();
   const callers = new Map<string, Map<string, number>>();
   for (const row of rows) {
-    const key = JSON.stringify([row.labels.installation ?? "app", row.labels.resource ?? "core"]);
-    if (row.name === "github.call") {
+    const key = JSON.stringify([row.labels.connection ?? "app", row.labels.resource ?? "core"]);
+    if (row.name === "code_host.call") {
       const counts = callers.get(key) ?? new Map<string, number>();
       const caller = row.labels.caller ?? "other";
       callers.set(key, counts.set(caller, (counts.get(caller) ?? 0) + row.count));
@@ -305,32 +277,34 @@ export function githubBudgetLow(rows: readonly MetricMinuteRow[], now: number): 
     }
   }
   return [...budgets.values()].flatMap((budget) => {
-    const remaining = budget["github.rate_remaining"];
-    const limit = budget["github.rate_limit"];
-    const reset = budget["github.rate_reset"];
-    if (remaining === undefined || !limit || remaining >= limit * GITHUB_BUDGET_LOW_FRACTION)
-      return [];
+    const left = budget["code_host.rate_remaining"];
+    const limit = budget["code_host.rate_limit"];
+    const reset = budget["code_host.rate_reset"];
+    if (left === undefined || !limit || left >= limit * CALLS_LOW_FRACTION) return [];
     if (reset !== undefined && reset <= now) return [];
-    const installation = budget.labels.installation ?? "app";
+    const connection = budget.labels.connection ?? "app";
     const resource = budget.labels.resource ?? "core";
-    const top = [...(callers.get(JSON.stringify([installation, resource])) ?? [])]
-      .sort(([a, left], [b, right]) => right - left || a.localeCompare(b))
-      .slice(0, 3)
-      .map(([caller, count]) => `${caller} (${count})`);
     return [
       {
-        id: `github_budget_low:${installation}:${resource}`,
-        severity: remaining === 0 ? "critical" : "warning",
-        title: `GitHub ${resource} budget for installation ${installation} is at ${remaining} of ${limit}${reset === undefined ? "" : ` until ${utcWhen(reset)}`}`,
-        detail: `Top GitHub callers in the last hour: ${top.length > 0 ? top.join(", ") : "none recorded"}.`,
+        ...host.texts.callsLow({
+          connection,
+          resource,
+          left,
+          limit,
+          until: reset === undefined ? null : utcWhen(reset),
+          callers: [...(callers.get(JSON.stringify([connection, resource])) ?? [])]
+            .map(([name, calls]) => ({ name, calls }))
+            .sort((a, b) => b.calls - a.calls || a.name.localeCompare(b.name)),
+        }),
+        id: `code_host_budget_low:${connection}:${resource}`,
+        severity: left === 0 ? "critical" : "warning",
         since: budget.minute ?? now,
-        count: remaining,
+        count: left,
+        plugin: pluginOf(host),
       },
     ];
   });
 }
-
-type AgentRoles = { implementer?: { agent: string } };
 
 export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): Alert[] {
   return facts.accounts.map((account) => {
@@ -342,9 +316,7 @@ export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): A
           .map((item) => item.identifier),
       ]),
     ].sort();
-    const name =
-      account.agentLabel ??
-      runnerAgentName(account.agent).replace(/^./, (letter) => letter.toUpperCase());
+    const name = account.agentLabel;
     const until =
       account.resetsAt === null ? ", reset time unknown" : ` until ${utcWhen(account.resetsAt)}`;
     const more = waiting.length - 5;
@@ -367,17 +339,20 @@ export function agentQuotaExhausted(facts: QuotaExhaustionFacts, now: number): A
 }
 
 export function workspaceKeyAlerts(keys: readonly FailedWorkspaceKey[]): Alert[] {
-  return keys.map(({ agent, reason, since }) => {
-    const name = runnerAgentName(agent);
+  // Why: Every agent holds its own copy of a provider's key, and an admin replaces them together.
+  return [...Map.groupBy(keys, ({ provider }) => provider)].map(([provider, rows]) => {
+    const name = rows[0]!.label;
+    const reason = rows.some((row) => row.reason === "used-up") ? "used-up" : "refused";
+    const since = Math.min(...rows.map((row) => row.since));
     return {
-      id: `workspace_key_failed:${agent}`,
+      id: `workspace_key_failed:${provider}`,
       severity: "critical",
       title: `The workspace's ${name} key ${reason === "used-up" ? "has no credit left" : "was refused"}`,
-      detail: `${name} work that the workspace pays for waits. ${
+      detail: `Work that the workspace pays for with it waits. ${
         reason === "used-up"
-          ? "Add credit with the provider and save the key again, or save another key."
-          : "Save a new key. Paws also checks this key again every 10 minutes."
-      }`,
+          ? "Add credit with the provider, or save another key."
+          : "Save a new key."
+      } Paws checks this key again every 10 minutes, and the work goes on once it passes.`,
       since,
     };
   });
@@ -726,7 +701,6 @@ async function setupAndQuotaAlerts(
   db: Db,
   now: number,
   quota: QuotaExhaustionFacts["accounts"],
-  implementer?: string,
   workspaceId?: string,
 ) {
   const hourAgo = now - 60 * MINUTE_MS;
@@ -737,15 +711,9 @@ async function setupAndQuotaAlerts(
     const vms = yield* issueVmSetupFactsSteps(q, id, hourAgo, stalled);
     const stops = yield* agentQuotaStopsSteps(q, id, now - 15 * MINUTE_MS, now);
     const { paysAs } = yield* workAccountPolicySteps(q, { workspaceId: id, requesterId: null });
-    const accounts = implementer
-      ? (yield* listAgentAccountsSteps(q, id)).filter(
-          (account) =>
-            account.agent === implementer &&
-            paysAs(account) &&
-            account.enabled &&
-            account.removedAt === null,
-        )
-      : [];
+    const accounts = (yield* listAgentAccountsSteps(q, id)).filter(
+      (account) => paysAs(account) && account.enabled && account.removedAt === null,
+    );
     return { vms, stops, accounts };
   });
   if (!facts) return [];
@@ -782,15 +750,16 @@ async function setupAndQuotaAlerts(
     ({ accountId, resetsAt }) =>
       (resetsAt === null || resetsAt > now) && facts.accounts.some(({ id }) => id === accountId),
   );
-  const blocked =
-    paused.length > 0 && paused.length === facts.accounts.length ? paused[0]!.agent : null;
   const groups = Map.groupBy(facts.stops, (stop) => stop.agent);
-  if (blocked && !groups.has(blocked)) groups.set(blocked, []);
+  for (const { agent } of paused) if (!groups.has(agent)) groups.set(agent, []);
   for (const [agent, stops] of groups) {
-    if (!agent || (agent !== blocked && stops.length < 2)) continue;
-    const critical = agent === blocked;
-    const name = (critical ? paused : stops)[0]?.agentLabel ?? agent;
-    const accounts = (critical ? paused : stops).map(
+    const out = paused.filter((account) => account.agent === agent);
+    const critical =
+      out.length > 0 &&
+      out.length === facts.accounts.filter((account) => account.agent === agent).length;
+    if (!agent || (!critical && stops.length < 2)) continue;
+    const name = (critical ? out : stops)[0]?.agentLabel ?? agent;
+    const accounts = (critical ? out : stops).map(
       ({ label, resetsAt }) =>
         `${label ?? "Unknown account"}${resetsAt === null ? "" : ` resets ${utcWhen(resetsAt)}`}`,
     );
@@ -798,11 +767,11 @@ async function setupAndQuotaAlerts(
       id: `agent_quota_stops:${agent}`,
       severity: critical ? "critical" : "warning",
       title: critical
-        ? `All ${name} implementer accounts are paused by quota`
+        ? `All ${name} accounts are paused by quota`
         : `${name} stopped repeatedly at its usage limit`,
       detail: [...new Set(accounts)].join(", "),
       since: critical
-        ? Math.min(...paused.map((account) => account.since))
+        ? Math.min(...out.map((account) => account.since))
         : (stops.at(-1)!.at ?? now),
       count: stops.length,
     });
@@ -810,24 +779,53 @@ async function setupAndQuotaAlerts(
   return alerts;
 }
 
+function policyOutageAlert(
+  outage: Pick<PolicyOutage, "repository" | "error" | "reason" | "path"> & {
+    since: number;
+    waiting: number;
+  },
+  codeHost?: string,
+): Alert {
+  const { repository, since, reason, path, waiting } = outage;
+  const policy = path === ".agents/closeout.yaml";
+  const name = policy ? "Closeout policy" : path;
+  const until =
+    reason === "unreadable" ? `main has a valid ${path}` : `Paws can read ${path} again`;
+  return {
+    id: `closeout_policy_missing:${repository}`,
+    severity: "critical",
+    title:
+      reason === "unreadable"
+        ? `${repository} has no usable ${name} on main`
+        : `Paws can't read the ${name} of ${repository}`,
+    detail: `${policyOutageCause(outage, codeHost)}. ${policy ? `${waiting} items wait and` : "Queued items"} start once ${until}.`,
+    since,
+  };
+}
+
 export async function readAlerts(
   db: Db,
   now = Date.now(),
   deployLag?: DeployLagCheck,
-  agents?: AgentRoles,
   workspaceId?: string,
+  codeHost?: AlertCodeHost,
 ): Promise<Alert[]> {
   const from = Math.floor((now - RUNNER_4XX_WINDOW_MS) / MINUTE_MS) * MINUTE_MS;
   const metrics = await db.run((q) =>
     metricMinutesSteps(q, {
-      names: ["http.request", "github.installation_missing"],
+      names: ["http.request", "code_host.connection_missing"],
       from,
       to: now + MINUTE_MS,
     }),
   );
-  const github = await db.run((q) =>
+  const hostCalls = await db.run((q) =>
     metricMinutesSteps(q, {
-      names: ["github.call", "github.rate_remaining", "github.rate_limit", "github.rate_reset"],
+      names: [
+        "code_host.call",
+        "code_host.rate_remaining",
+        "code_host.rate_limit",
+        "code_host.rate_reset",
+      ],
       from: Math.floor((now - 60 * MINUTE_MS) / MINUTE_MS) * MINUTE_MS,
       to: now + MINUTE_MS,
     }),
@@ -839,8 +837,6 @@ export async function readAlerts(
       deadOutbox: now - DEAD_OUTBOX_WINDOW_MS,
     }),
   );
-  const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
-  const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;
@@ -848,14 +844,18 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys, budget } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget, stuckDeletes, drivers } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [], budget: [] };
+    if (id === null)
+      return { oversize: [], holds: [], keys: [], budget: [], stuckDeletes: [], drivers: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
       budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
+      stuckDeletes: yield* stuckIssueVmDeletesSteps(q, id),
+      drivers: (yield* itemDriversSteps(q, now, { workspaceId: id, codeHostMissing: !codeHost }))
+        .items,
     };
   });
   const failures = await db.run((q) =>
@@ -882,16 +882,12 @@ export async function readAlerts(
     }),
   );
   const running = await db.run((q) => runningAlertFactsSteps(q, now));
-  const setup = await setupAndQuotaAlerts(
-    db,
-    now,
-    quota.accounts,
-    agents?.implementer?.agent,
-    workspaceId,
-  );
+  const setup = await setupAndQuotaAlerts(db, now, quota.accounts, workspaceId);
   const questions = await db.run((q) =>
     questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
   );
+  const failed = [...(await db.run(questionDeliverySteps)).values()];
+  const last = failed.at(0);
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...workspaceKeyAlerts(keys),
@@ -903,27 +899,47 @@ export async function readAlerts(
       since: raisedAt,
     })),
     ...setup,
-    ...outages.map(({ repository, since, error, path, waiting }): Alert => ({
-      id: `closeout_policy_missing:${repository}`,
-      severity: "critical",
-      title: `${repository} has no usable ${path === ".agents/closeout.yaml" ? "Closeout policy" : path} on main`,
-      detail:
-        path === ".agents/closeout.yaml"
-          ? `${error}. ${waiting} items wait and start once main has a valid ${path}.`
-          : `${error}. Queued items start once main has a valid ${path}.`,
-      since,
-    })),
+    ...outages.map((outage) => policyOutageAlert(outage, codeHost?.label)),
     ...questionAlerts(questions),
+    ...(last
+      ? [
+          {
+            id: "question_not_delivered",
+            severity: "warning",
+            count: failed.length,
+            title: `${failed.length} open ${failed.length === 1 ? "question" : "questions"} could not reach the issue tracker`,
+            detail: `${last.undeliveredTo}: ${oneLine(last.error)}`,
+            since: failed.at(-1)!.at,
+          } satisfies Alert,
+        ]
+      : []),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
+    ...drivers.flatMap((item): Alert[] => {
+      if (item.driver !== "none") return [];
+      const since = Math.max(item.since, item.lastProgressAt ?? item.since);
+      if (now - since < MINUTE_MS) return [];
+      return [
+        {
+          id: `work_without_driver:${item.itemId}`,
+          severity: "warning",
+          title: `${item.key} has nothing scheduled to move it forward`,
+          detail:
+            "Paws has no active job, runner, open question or recorded wait for this item. Check its activity.",
+          since,
+        },
+      ];
+    }),
     ...runnerHttp4xx(metrics),
-    ...githubInstallationMissing(metrics, now),
-    ...githubBudgetLow(github, now),
+    ...(codeHost
+      ? [
+          ...connectionMissing(codeHost, metrics, now),
+          ...codeHostCallsLow(codeHost, hostCalls, now),
+        ]
+      : []),
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
-    ...idleCapacity(facts, now),
-    ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now),
     ...mergeStalled(merges, now),
     ...stuck
@@ -950,11 +966,20 @@ export async function readAlerts(
       severity: "critical",
       title:
         status === ISSUE_VM_NETWORK_HOLD_STATUS
-          ? `The network refused the credential for ${provider} issue VMs`
+          ? `VMs at ${provider} can't reach this Paws`
           : `${provider} refused to create issue VMs with HTTP ${status}`,
-      detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
+      detail: `${status === ISSUE_VM_NETWORK_HOLD_STATUS ? "" : `${provider} said: `}${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,
     })),
+    ...stuckDeletes.map(
+      ({ id, itemId, provider, failure, deleteFailures, releasedAt, stateAt }): Alert => ({
+        id: `issue_vm_delete_failing:${id}`,
+        severity: "warning",
+        title: `${provider} issue VM ${id} could not be deleted and may still cost money`,
+        detail: `The VM for ${itemId}: Paws released its item and budget place after the delete failed ${deleteFailures} times, and keeps retrying. The VM may still exist at ${provider} and cost money.${failure ? ` Last error: ${failure}` : ""}`,
+        since: releasedAt ?? stateAt,
+      }),
+    ),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...reviews.map(({ agent, model, message, since, count }): Alert => ({

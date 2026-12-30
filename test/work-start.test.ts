@@ -1,3 +1,4 @@
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
 import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
@@ -22,7 +23,6 @@ import {
   approvePreview,
   claimNextJob,
   acceptanceSnapshotSteps,
-  getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
   itemOwnerUserIdSteps,
@@ -63,10 +63,16 @@ test("repository access lists names without resolving them and requests secrets 
   const dir = scratchDirectory("paws-provider-");
   try {
     const calls: string[] = [];
-    const provider = createProvider(async (_, args) => {
-      calls.push(args.at(-1)!);
-      return "synthetic-value";
-    });
+    const provider = createProvider(async () => ({
+      secrets: {
+        async resolveAll(refs) {
+          calls.push(...refs);
+          const content = { secret: "synthetic-value", itemId: "demo", vaultId: "ci" };
+          return { individualResponses: Object.fromEntries(refs.map((ref) => [ref, { content }])) };
+        },
+      },
+      vaults: { list: async () => [] },
+    }));
     const settings = pluginSettings(db, async () => "workspace", { installations: [provider] });
     const id = "secrets-provider:1password" as const;
     await settings.update("admin", id, 0, {
@@ -402,7 +408,6 @@ function request(overrides: Partial<SaveWorkInput> = {}): SaveWorkInput {
     brief: "Add a colour sort to the widget list.",
     acceptanceCriteria: "Grey sorts last.",
     repository: "acme/widgets",
-    mode: "code",
     idempotencyKey: "form-token-1",
     now: 1_000,
     ...overrides,
@@ -434,10 +439,8 @@ test("save stores a proposed item with its key and brief, and no session or queu
   expect(start).toMatchObject({
     proposedBy: "ada",
     repository: "acme/widgets",
-    mode: "code",
     startedAt: null,
   });
-  expect(await db.run((q) => getTaskModeSteps(q, item.id))).toBeNull();
   expect(await db.run((q) => getWorkItemRepositorySteps(q, item.id))).toBeNull();
   const jobs = await db.run((q) => q.all(q.orm.select().from(q.t.job)));
   expect(jobs).toEqual([]);
@@ -494,7 +497,6 @@ test("a saved item started twice at the same moment gets one session and one que
   expect(second.item.sessionId).toBe(item.sessionId);
   const events = await db.run((q) => listWorkItemEventRowsSteps(q, item.id));
   expect(events.filter((event) => event.event === "work_started")).toHaveLength(1);
-  expect(await db.run((q) => getTaskModeSteps(q, item.id))).toBe("code");
   expect(await db.run((q) => getWorkItemRepositorySteps(q, item.id))).toEqual({
     owner: "acme",
     repo: "widgets",
@@ -640,7 +642,6 @@ test("save then revise and start once", async () => {
     brief: "Add a colour sort.",
     acceptanceCriteria: "Grey sorts last.",
     repository: "acme/widgets",
-    mode: "code",
   };
   const saved = await post(bo, draft);
   expect(saved!.status).toBe(201);
@@ -654,7 +655,7 @@ test("save then revise and start once", async () => {
     itemId: created.itemId,
     version: 0,
     action: "revise",
-    fields: { ...draft, title: "Sort widgets by hue", repository: "acme/gadgets", mode: "plan" },
+    fields: { ...draft, title: "Sort widgets by hue", repository: "acme/gadgets" },
   });
   expect(revised!.status).toBe(200);
   expect(await revised!.json()).toMatchObject({
@@ -788,6 +789,24 @@ async function scheduleFor(
   if (!result.ok) throw new Error(result.refusal.message);
   return result.schedule;
 }
+
+test("saved work and a scheduled proposal still wait silently after a week", async () => {
+  const db = await openStore();
+  const clock = new FakeClock(Date.UTC(2026, 9, 31, 12));
+  const saved = await saveWork(db, request({ actor: ADA, now: clock.now() }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { now: clock.now() });
+  clock.advance(schedule.nextOccurrence! - clock.now());
+  await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: clock.now() });
+  await subscribeToReminders(db, ADA.workspaceId);
+  clock.advance(7 * DAY);
+  const report = await sweepLiveness(db, clock.now());
+  expect(report.items.map((row) => [row.state, row.driver])).toEqual([
+    ["proposed", "person"],
+    ["proposed", "person"],
+  ]);
+  expect(await reminders(db)).toEqual({ notes: [], events: [] });
+});
 
 test("one proposal per local occurrence", async () => {
   const db = await openStore();

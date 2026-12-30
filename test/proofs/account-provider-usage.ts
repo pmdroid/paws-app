@@ -6,7 +6,7 @@ import {
   createAgentAccountSteps,
   saveProviderUsageSteps,
 } from "../../src/db";
-import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import { seed, seedCredential } from "../pglite-fixtures";
 import type { Proof } from "./harness";
 export default {
@@ -21,14 +21,13 @@ export default {
   async run(proof) {
     const db = proof.store;
     const { pair, workspace, userId } = await workspaceWithRunners(db);
-    const runnerId = await pair("usage-runner", 1, [REPOSITORY]);
+    const runnerId = await pair("usage-runner");
     await seed(db, (q) => q.orm.update(q.t.agentAccount).set({ enabled: 0 }));
     const account = await db.transaction((q) =>
       createAgentAccountSteps(q, {
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Usage",
         now: NOW,
       }),
     );
@@ -71,7 +70,6 @@ export default {
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Extra",
         now: NOW,
       }),
     );
@@ -125,7 +123,6 @@ export default {
         ownerUserId: userId,
         workspaceId: workspace.id,
         agent: "claude",
-        label: "Spent",
         now: NOW + 60004,
       }),
     );

@@ -12,8 +12,8 @@ import { NEEDS_INPUT_ROUTES } from "./dashboard-routes/needs-input";
 import { MERGE_QUEUE_ROUTES } from "./dashboard-routes/merge-queue";
 import { EVIDENCE_ROUTES } from "./dashboard-routes/evidence";
 import { NOTEBOOKS_ROUTES } from "./dashboard-routes/notebooks";
-import { ALIASES_ROUTES } from "./dashboard-routes/aliases";
 import { STATUS_ROUTES } from "./dashboard-routes/status";
+import { STUCK_WORK_ROUTES } from "./dashboard-routes/stuck-work";
 import { CLOSEOUT_ARTIFACT_ROUTES } from "./dashboard-routes/closeout-artifact";
 import { RUNS_ROUTES } from "./dashboard-routes/runs";
 import { LINEAR_ROUTES } from "./dashboard-routes/linear";
@@ -28,6 +28,7 @@ import { VISUAL_REVIEW_CHANGES_ROUTES } from "./dashboard-routes/visual-review-c
 import { SETTINGS_ROUTES } from "./dashboard-routes/settings";
 import { METRICS_ROUTES } from "./dashboard-routes/metrics";
 import { COSTS_ROUTES } from "./dashboard-routes/costs";
+import { REPOSITORIES_ROUTES } from "./dashboard-routes/repositories";
 import { AGENTS_ROUTES } from "./dashboard-routes/agents";
 import { ALERTS_ROUTES } from "./dashboard-routes/alerts";
 import { RUNNERS_ROUTES } from "./dashboard-routes/runners";
@@ -53,8 +54,8 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...MERGE_QUEUE_ROUTES,
   ...EVIDENCE_ROUTES,
   ...NOTEBOOKS_ROUTES,
-  ...ALIASES_ROUTES,
   ...STATUS_ROUTES,
+  ...STUCK_WORK_ROUTES,
   ...CLOSEOUT_ARTIFACT_ROUTES,
   ...RUNS_ROUTES,
   ...LINEAR_ROUTES,
@@ -69,6 +70,7 @@ export const DASHBOARD_ROUTES: RouteEntry[] = [
   ...SETTINGS_ROUTES,
   ...METRICS_ROUTES,
   ...COSTS_ROUTES,
+  ...REPOSITORIES_ROUTES,
   ...AGENTS_ROUTES,
   ...ALERTS_ROUTES,
   ...RUNNERS_ROUTES,

@@ -1,22 +1,13 @@
-import { z } from "zod";
+import { readBody, send } from "../http-contract";
+import { packageContracts as routes } from "./http-contracts";
 import type { Db } from "../db";
 import { workspaceMemberSteps, workspaceMemberUsable } from "../db";
-import { json, localRequest, readJson, sameToken } from "../settings";
+import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
 import { pluginsNeedRestart, pluginState, type InstalledPlugins } from "./startup";
-
-const install = z.union([
-  z.strictObject({ package: z.string().max(214), source: z.literal("clone") }),
-  z.strictObject({
-    package: z.string().max(214),
-    version: z.string().max(64),
-    preview: z.literal(true).optional(),
-  }),
-]);
-const remove = z.strictObject({ package: z.string().max(214) });
 
 const readFile = createBodyReader({ slots: 2 });
 const shown = ({ package: name, version, id, kind, label, needs }: PluginManifest) => ({
@@ -29,21 +20,25 @@ const shown = ({ package: name, version, id, kind, label, needs }: PluginManifes
 });
 
 async function installFromFile(request: Request, packages: PluginPackages, actor: PluginActor) {
+  const op = routes.install;
   const file = await readFile(request, MAX_PLUGIN_BYTES, 60_000);
   if (file instanceof Response)
-    return json(
-      {
-        error:
-          file.status === 413
-            ? "The file is larger than 10 MB."
-            : "Paws could not read the file. Try again.",
-      },
-      file.status,
-    );
-  if (new URL(request.url).searchParams.get("preview") === "1")
-    return json({ preview: shown(await packages.previewFile(actor, file)) });
-  const { package: name, version } = await packages.installFile(actor, file);
-  return json({ installed: { package: name, version } });
+    return send(op, file.status, {
+      error:
+        file.status === 413
+          ? "The file is larger than 10 MB."
+          : "Paws could not read the file. Try again.",
+    });
+  const query = new URL(request.url).searchParams;
+  if (query.get("preview") === "1") {
+    const manifest = await packages.previewFile(actor, file);
+    return send(op, 200, {
+      preview: { ...shown(manifest), ...(await packages.providers(manifest)) },
+    });
+  }
+  const provider = query.get("provider") ?? undefined;
+  const { package: name, version } = await packages.installFile(actor, file, provider);
+  return send(op, 200, { installed: { package: name, version } });
 }
 
 export async function handlePluginPackages(
@@ -59,21 +54,35 @@ export async function handlePluginPackages(
 ): Promise<Response> {
   const { packages, principal } = options;
   const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
-  const denied = (error = "Workspace access denied.") => json({ error }, 403);
+  const op =
+    request.method === "GET"
+      ? routes.list
+      : request.method === "POST"
+        ? routes.install
+        : request.method === "PUT"
+          ? routes.provider
+          : routes.remove;
+  const denied = (error = "Workspace access denied.") => send(op, 403, { error });
   if (!localRequest(request, options.trustedOrigin)) return denied();
   const member = await options.store.run((q) =>
     workspaceMemberSteps(q, actor.workspaceId, actor.userId),
   );
-  if (!workspaceMemberUsable(member)) return denied();
+  if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) return denied();
   if (request.method === "GET") {
-    const admin = isWorkspaceAdmin(member.role);
     const plugins = await packages.list();
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
-    return json({
-      moved: moved.inUse.map(({ vms: _vms, ...plugin }) => plugin),
-      available: moved.available,
-      canInstall: admin && (await packages.mayInstall(actor)),
+    const withProviders = (list: typeof moved.available) =>
+      Promise.all(
+        list.map(async ({ vms: _vms, ...plugin }) => ({
+          ...plugin,
+          ...(await packages.providers(plugin)),
+        })),
+      );
+    return send(op, 200, {
+      moved: await withProviders(moved.inUse),
+      available: await withProviders(moved.available),
+      canInstall: await packages.mayInstall(actor),
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
@@ -83,46 +92,79 @@ export async function handlePluginPackages(
         kind: manifest.kind,
         label: manifest.label,
         needs: manifest.needs,
+        sha256: manifest.sha256,
         source,
         rebuildable: source === "clone" && rebuildable.has(manifest.package),
         installedAt,
         ...pluginState(options.installed, manifest.package, manifest.version, manifest.sha256),
-        // Security: The reason can quote a plugin's own text, so only admins get it.
-        ...(admin ? {} : { problem: null }),
       })),
     });
   }
-  if (!isWorkspaceAdmin(member.role)) return denied();
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken)) return denied();
-  if (request.method !== "POST" && request.method !== "DELETE")
-    return json({ error: "Method not allowed." }, 405);
+  if (!["POST", "PUT", "DELETE"].includes(request.method))
+    return send(op, 405, { error: "Method not allowed." });
   try {
-    if (request.method === "POST" && request.headers.get("content-type") === "application/gzip")
-      return await installFromFile(request, packages, actor);
-    const body = await readJson(request).catch(() => null);
-    if (request.method === "POST") {
-      const input = install.safeParse(body);
-      if (!input.success) return json({ error: "Enter a package name and an exact version." }, 400);
-      if ("source" in input.data) {
-        const { manifest, unchanged } = await packages.installClone(actor, input.data.package);
-        const { package: name, version } = manifest;
-        return json({ installed: { package: name, version }, unchanged });
-      }
-      const { preview, ...wanted } = input.data;
-      if (preview) {
-        return json({ preview: shown(await packages.preview(actor, wanted)) });
-      }
-      const manifest = await packages.install(actor, wanted);
-      return json({ installed: { package: manifest.package, version: manifest.version } });
+    const answer = await change(request, packages, actor);
+    if (answer instanceof Response) {
+      // Why: The page that asked shows the plugins as they run after its change.
+      if (answer.ok) await options.installed.sync("failed");
+      return answer;
     }
-    const input = remove.safeParse(body);
-    if (!input.success) return json({ error: "Name the package to remove." }, 400);
-    return (await packages.remove(actor, input.data.package))
-      ? json({ removed: true })
-      : json({ error: "This plugin isn't installed." }, 404);
+    await options.installed.sync("failed");
+    return send(op, 200, { removed: true, stops: removalEnds(options.installed, answer.removed) });
   } catch (error) {
     if (error instanceof PluginInstallDenied) return denied(error.message);
-    if (error instanceof PluginPackageError) return json({ error: error.message }, 400);
+    if (error instanceof PluginPackageError) return send(op, 400, { error: error.message });
     throw error;
   }
+}
+
+/* Why: The page says whether a removed plugin is gone, finishes its work first or runs until a restart. */
+function removalEnds({ starts, leaving }: InstalledPlugins, name: string) {
+  const running = starts.get(name)?.find(({ problem }) => problem === null);
+  if (!running) return "now";
+  return leaving.has(`${running.kind}:${running.pluginId}`) ? "after_work" : "at_restart";
+}
+
+async function change(
+  request: Request,
+  packages: PluginPackages,
+  actor: PluginActor,
+): Promise<Response | { removed: string }> {
+  if (request.method === "POST" && request.headers.get("content-type") === "application/gzip")
+    return installFromFile(request, packages, actor);
+
+  if (request.method === "PUT") {
+    const input = await readBody(routes.provider, request, 128 * 1024).catch(() => null);
+    if (!input) return send(routes.provider, 400, { error: "Name the agent and its provider." });
+    await packages.setDefaultProvider(actor, input.agent, input.provider);
+    return send(routes.provider, 200, { saved: true });
+  }
+  if (request.method === "POST") {
+    const input = await readBody(routes.install, request, 128 * 1024).catch(() => null);
+    if (!input)
+      return send(routes.install, 400, { error: "Enter a package name and an exact version." });
+    if ("source" in input) {
+      const { package: wanted, provider } = input;
+      const { manifest, unchanged } = await packages.installClone(actor, wanted, provider);
+      const { package: name, version } = manifest;
+      return send(routes.install, 200, { installed: { package: name, version }, unchanged });
+    }
+    const { preview, ...wanted } = input;
+    if (preview) {
+      const manifest = await packages.preview(actor, wanted);
+      return send(routes.install, 200, {
+        preview: { ...shown(manifest), ...(await packages.providers(manifest)) },
+      });
+    }
+    const manifest = await packages.install(actor, wanted);
+    return send(routes.install, 200, {
+      installed: { package: manifest.package, version: manifest.version },
+    });
+  }
+  const input = await readBody(routes.remove, request, 128 * 1024).catch(() => null);
+  if (!input) return send(routes.remove, 400, { error: "Name the package to remove." });
+  return (await packages.remove(actor, input.package))
+    ? { removed: input.package }
+    : send(routes.remove, 404, { error: "This plugin isn't installed." });
 }

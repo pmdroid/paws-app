@@ -1,10 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  agentLabel,
+  agentListSteps,
   issueVmByIdSteps,
   lockIssueVmSteps,
-  runnerAgentName,
   runnerAgentReportSteps,
-  workspaceAgent,
   type Db,
   type IssueVm,
   type Q,
@@ -15,23 +15,23 @@ import { followIssueVmSpendSteps } from "./records";
 
 const POLL_MS = 2_000;
 
-/* Invariant: The program the VM's own item needs, by the same identity that placement checks. Null
- * for the agents that come with the runner, so a new VM starts that work without installing anything.
- */
-export function* issueVmAgentSteps(q: Q, vm: Pick<IssueVm, "workspaceId" | "runnerId" | "spec">) {
+/* Invariant: The program the VM's own item needs, as the VM's saved list has it. A plugin update while the VM starts changes nothing. Null when the item's agent declares no program. */
+export function* issueVmAgentSteps(
+  q: Q,
+  vm: Pick<IssueVm, "workspaceId" | "runnerId" | "spec" | "agentsSha256">,
+) {
   const agent = vm.spec?.probeAgent;
-  const found = agent && workspaceAgent(q, vm.workspaceId, agent);
-  const program = found ? found.program : null;
-  if (!agent || !program) return null;
+  if (!agent || !vm.agentsSha256) return null;
+  const program = (yield* agentListSteps(q, vm.agentsSha256)).find((a) => a.agent === agent);
+  if (!program) return null;
   const report = vm.runnerId
     ? yield* runnerAgentReportSteps(q, vm.runnerId, agent, program.id)
     : null;
-  const name = `${runnerAgentName(agent)} ${program.version}`;
-  const error =
-    report?.status === "failed" ? (report.error ?? "the installer gave no reason") : null;
+  const name = `${agentLabel(q, agent)} ${program.version}`;
+  const error = report?.error ?? null;
   return {
     name,
-    ready: report?.status === "current" && report.version === program.version,
+    ready: report?.status === "current",
     error,
     line: error
       ? redactAgentText(`could not install ${name}, trying again: ${error}`)
@@ -49,7 +49,7 @@ function* meterWaitSteps(q: Q, vm: IssueVm, at: number) {
 
 export class IssueVmAgentError extends Error {}
 
-/* Invariant: A new VM counts as started only once its runner reports the item's agent. A download
+/* Invariant: A new VM counts as started only once its runner reports the item's agent. An install
  * that fails is tried again on that VM until the start deadline, and its reason fails the VM then.
  * A VM that is no longer wanted awake still finishes this, because nothing repairs its agent later.
  */

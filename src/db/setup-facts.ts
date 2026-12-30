@@ -1,14 +1,10 @@
 import { and, eq, isNotNull } from "drizzle-orm";
-import {
-  listAgentAccountsSteps,
-  listAgentBindingsSteps,
-  holderSignInsSteps,
-} from "./agent-accounts";
-import { bindingAccountHealthSteps } from "./agent-account-health";
+import { itemVisibleSql } from "./visible-items";
+import { holderSignInsSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { workAccountPolicySteps } from "./work-account-policy";
 
-function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
+function* codeHostSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
   const c = q.t.workspaceGithubConnection;
   const connections = yield* q.all(
     q.orm
@@ -25,13 +21,18 @@ function* githubSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
   return connections.some((row) => listsRepository(row.repositories));
 }
 
-function* delegatedSetupSteps(q: Q, userId?: string): Steps<boolean> {
+function* delegatedSetupSteps(q: Q, userId?: string, visible?: readonly string[]): Steps<boolean> {
   const w = q.t.workItem;
   const item = yield* q.one(
     q.orm
       .select({ id: w.id })
       .from(w)
-      .where(userId === undefined ? undefined : eq(w.ownerUserId, userId))
+      .where(
+        and(
+          userId === undefined ? undefined : eq(w.ownerUserId, userId),
+          visible ? itemVisibleSql(w, visible) : undefined,
+        ),
+      )
       .limit(1),
   );
   return item !== undefined;
@@ -42,25 +43,23 @@ export function* hasRunWorkSteps(q: Q): Steps<boolean> {
   return (yield* q.one(q.orm.select({ id: q.t.run.id }).from(q.t.run).limit(1))) !== undefined;
 }
 
-function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string, agent?: string) {
+function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string) {
   const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
-  return (yield* holderSignInsSteps(q, payer, agent)).length > 0;
+  return (yield* holderSignInsSteps(q, payer)).length > 0;
 }
 
-export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
+export function* viewerSetupFactsSteps(
+  q: Q,
+  workspaceId: string,
+  userId: string,
+  admin: boolean,
+  visible?: readonly string[],
+) {
   const signedIn = yield* payerSignedInSteps(q, workspaceId, userId);
-  const workspace = yield* q.one(
-    q.orm
-      .select({ organization: q.t.workspace.linearOrganizationId, name: q.t.workspace.name })
-      .from(q.t.workspace)
-      .where(eq(q.t.workspace.id, workspaceId)),
-  );
   return {
-    linear: (workspace?.organization ?? null) !== null,
-    ...(workspace ? { workspace: workspace.name } : {}),
-    github: yield* githubSetupSteps(q, workspaceId),
+    codeHost: yield* codeHostSetupSteps(q, workspaceId),
     agent: signedIn,
-    delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
+    delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId, visible),
   };
 }
 
@@ -71,43 +70,4 @@ function listsRepository(repositories: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function* signedInAgentsSteps(
-  q: Q,
-  workspaceId: string,
-  requesterId: string,
-  agents: readonly string[],
-) {
-  const signedIn = new Set<string>();
-  for (const agent of agents)
-    if (yield* payerSignedInSteps(q, workspaceId, requesterId, agent)) signedIn.add(agent);
-  return signedIn;
-}
-
-export function* onboardingAccountStatesSteps(q: Q, workspaceId: string, requesterId: string) {
-  const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId });
-  const accounts = (yield* listAgentAccountsSteps(q, workspaceId)).filter(
-    (row) =>
-      row.enabled &&
-      row.removedAt === null &&
-      row.ownerUserId === payer.ownerUserId &&
-      (row.ownerUserId !== null || payer.workspace),
-  );
-  const bindings = yield* listAgentBindingsSteps(q, workspaceId);
-  const states = new Map<string, Record<string, "connected" | "expired" | "waiting">>();
-  for (const binding of bindings) {
-    if (binding.removedAt !== null || !accounts.some((row) => row.id === binding.accountId))
-      continue;
-    const health = yield* bindingAccountHealthSteps(q, binding.id);
-    const auth = health.find((row) => row.kind === "auth");
-    const state =
-      auth?.state === "ok" ? "connected" : auth?.state === "auth_required" ? "expired" : "waiting";
-    const runner = states.get(binding.runnerId) ?? {};
-    const previous = runner[binding.agent];
-    if (previous !== "connected" && (previous !== "expired" || state === "connected"))
-      runner[binding.agent] = state;
-    states.set(binding.runnerId, runner);
-  }
-  return states;
 }

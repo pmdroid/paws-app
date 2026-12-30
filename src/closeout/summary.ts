@@ -1,3 +1,4 @@
+import { PROFILE_KEPT_ALL_CODE } from "../closeout-spec";
 import { dashboardIssuePath } from "../dashboard-links";
 import type { DecisionDocument, GateResult, ReviewFindings, RulecheckEvaluation } from "./types";
 
@@ -44,6 +45,7 @@ export function formatEvidenceSummary(
     `Exit: ${result.exitCode ?? "none"}`,
   ];
   if (result.decision?.message) lines.push(`Message: ${result.decision.message}`);
+  lines.push(...profileNotes(result.decision));
   if (result.decision) {
     lines.push("Items:");
     if (result.decision.items.length === 0) lines.push("- (none)");
@@ -70,7 +72,11 @@ type SummaryItem = Omit<DecisionDocument["items"][number], "state"> & { state: s
 type SummaryInput = Parameters<typeof formatEvidenceSummary>[0];
 type PullRequestSummary = Omit<SummaryInput, "decision" | "taskId" | "exitCode"> &
   Partial<Pick<SummaryInput, "taskId" | "exitCode">> & {
-    decision: { items: readonly SummaryItem[]; message?: string } | null;
+    decision: {
+      items: readonly SummaryItem[];
+      message?: string;
+      warnings?: DecisionDocument["warnings"];
+    } | null;
   };
 
 export function formatStoredPullRequestCloseout(summary: string, riskLine: string): string {
@@ -122,10 +128,9 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
   const visible: string[] = [];
   const passed: string[] = [];
   const skipped = new Map<string, string[]>();
-  const routed = routeSkipLines(result.decision?.items ?? []);
   let skippedCount = 0;
   for (const { id, kind, state, attempt, message } of result.decision?.items ?? []) {
-    if (kind === "review" && state === "skipped" && ROUTE_SKIP.test(message)) continue;
+    if (state === "skipped" && PROFILE_SKIP.test(message)) continue;
     if (kind === "rulecheck" && message.includes("\n")) {
       visible.push(message.replaceAll("<", "&lt;").replaceAll("\n", "  \n"));
     } else if (state === "passed") {
@@ -148,7 +153,11 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
     sections.push(
       `<details><summary>${passed.length} checks passed</summary>\n\n| Check | Result |\n| --- | --- |\n${passed.join("\n")}\n\n</details>`,
     );
-  if (routed.length) sections.push(routed.join("\n"));
+  const profile = [
+    ...profileSkipLines(result.decision?.items ?? []),
+    ...profileNotes(result.decision),
+  ];
+  if (profile.length) sections.push(profile.join("\n"));
   if (skippedCount) {
     const groups = Array.from(skipped, ([message, ids]) => {
       const label = message.charAt(0).toUpperCase() + message.slice(1);
@@ -161,17 +170,27 @@ export function formatPullRequestCloseout(result: PullRequestSummary, riskLine: 
   return sections.join("\n\n");
 }
 
-const ROUTE_SKIP = /^skipped by route `?([^`\s]+)`?( \(review: none\))?$/;
+const PROFILE_SKIP = /^skipped by profile (\S+) of route (.+)$/;
 
-export function routeSkipLines(
-  items: readonly { id: string; kind: string; state: string; message: string }[],
+export function profileSkipLines(
+  items: readonly { id: string; state: string; message: string }[],
 ): string[] {
-  return items.flatMap(({ id, kind, state, message }) => {
-    const match = kind === "review" && state === "skipped" ? ROUTE_SKIP.exec(message) : null;
-    if (!match) return [];
-    const review = id === "independent-review" ? "Independent review" : `Review \`${id}\``;
-    return [`${review} skipped by route \`${match[1]}\`${match[2] ?? ""}.`];
-  });
+  const groups = new Map<string, string[]>();
+  for (const { id, state, message } of items) {
+    const match = state === "skipped" ? PROFILE_SKIP.exec(message) : null;
+    if (!match) continue;
+    const by = `Skipped by profile \`${match[1]}\` of route \`${match[2]}\``;
+    groups.set(by, [...(groups.get(by) ?? []), `\`${id}\``]);
+  }
+  return Array.from(groups, ([by, ids]) => `${by}: ${ids.join(", ")}.`);
+}
+
+export function profileNotes(
+  decision: { warnings?: DecisionDocument["warnings"] } | null | undefined,
+): string[] {
+  return (decision?.warnings ?? [])
+    .filter((warning) => warning.code === PROFILE_KEPT_ALL_CODE)
+    .map((warning) => warning.message);
 }
 
 function tableCell(text: string): string {

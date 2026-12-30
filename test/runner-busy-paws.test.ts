@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +13,6 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { RUNNER_LEASE_GRACE_MS, RUNNER_LEASE_MS, type RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, createRunnerWorkHttp, type RunnerWork } from "../src/runner-work";
@@ -50,14 +48,12 @@ async function fixture(checks = false) {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: "fixture/repository", teamId: "team" }),
   );
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now,
   });
-  const pending = { name: "Runner", csr: (await createRunnerKey(join(root, "client"))).csr };
+  const pending = { name: "Runner" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (
@@ -82,11 +78,8 @@ async function fixture(checks = false) {
   });
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
   await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
-  const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now,
   });
@@ -167,7 +160,7 @@ test("checks renew after the old turn is fenced and are fenced when they disappe
     const { runId, generation } = f.command;
     const named = [{ runId, generation }];
     const beat = (live: typeof named) =>
-      f.work.heartbeat(f.runnerId, 1, {}, undefined, undefined, undefined, undefined, live);
+      f.work.heartbeat(f.runnerId, {}, undefined, undefined, live);
     await expect(f.work.currentAsync(runId, generation - 1)).rejects.toThrow("fenced");
     for (let period = 0; period < 3; period++) {
       f.clock.at += RUNNER_LEASE_MS;
@@ -188,18 +181,7 @@ test("a heartbeat 70 s late for a run the runner reports, on a full runner, rene
   const f = await fixture();
   try {
     expect(
-      (
-        await f.work.heartbeat(
-          f.runnerId,
-          1,
-          {},
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          running(f.run.id),
-        )
-      ).fenced,
+      (await f.work.heartbeat(f.runnerId, {}, undefined, undefined, running(f.run.id))).fenced,
     ).toEqual([]);
     f.clock.at += 60_000 + 70_000;
     const renewed = await f.work.issueGrant({
@@ -210,16 +192,7 @@ test("a heartbeat 70 s late for a run the runner reports, on a full runner, rene
     });
     expect(renewed.expiresAt).toBeGreaterThan(f.clock.at);
     f.clock.at += 5_000;
-    const reply = await f.work.heartbeat(
-      f.runnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      running(f.run.id),
-    );
+    const reply = await f.work.heartbeat(f.runnerId, {}, undefined, undefined, running(f.run.id));
     expect(reply.fenced).toEqual([]);
     expect(reply.leases).toEqual([
       { runId: f.run.id, generation: 1, expiresAt: f.clock.at + 60_000 },
@@ -243,16 +216,7 @@ test("the same late run on a full runner is fenced when the runner does not repo
   const f = await fixture();
   try {
     f.clock.at += 60_000 + 70_000;
-    const reply = await f.work.heartbeat(
-      f.runnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-    );
+    const reply = await f.work.heartbeat(f.runnerId, {}, undefined, undefined, []);
     expect(reply.fenced).toEqual(running(f.run.id));
     expect(reply.leases).toEqual([]);
     expect(await f.grants()).toBe(0);
@@ -276,16 +240,7 @@ test("a runner that does not report its work keeps today's rule: a full runner i
 test("a run reported earlier but left out of the latest report gets no grace on a full runner", async () => {
   const f = await fixture();
   try {
-    await f.work.heartbeat(
-      f.runnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      running(f.run.id),
-    );
+    await f.work.heartbeat(f.runnerId, {}, undefined, undefined, running(f.run.id));
     await seed(f.db, (q) =>
       q.orm
         .update(q.t.runner)

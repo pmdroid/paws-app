@@ -1,5 +1,6 @@
 import { OUT_OF_MEMORY_REASON, RETRY_NEW_VM } from "../src/core";
 import {
+  applyWorkItemEventSteps,
   beginImplementRun,
   getWorkItem,
   latestItemIssueVmSteps,
@@ -16,14 +17,15 @@ import {
 } from "../src/issue-vm";
 import { askSteps } from "../src/loop/operations";
 import { questionEffects } from "../src/loop/question-effects";
+import { runnerWaitQuestionSteps } from "../src/loop/runner-wait";
 import { vmRetryQuestionSteps } from "../src/loop/vm-retry";
 import { answerSteps } from "../src/questions";
 import { seedWork } from "./runner-rows";
 import { workspaceWithRunners, REPOSITORY, NOW } from "./runner-slot-fixture";
 
-export async function vmRetry(db: Db, legacy = false) {
+export async function vmRetry(db: Db, legacy = false, closeout = false) {
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("Old", 1, [REPOSITORY]);
+  const runnerId = await pair("Old");
   const itemId = "oom";
   const sessionId = "session-oom";
   await queue(itemId);
@@ -42,6 +44,14 @@ export async function vmRetry(db: Db, legacy = false) {
     });
     yield* setIssueVmRunnerSteps(q, { id, runnerId });
     yield* markIssueVmAwakeSteps(q, { id, now: NOW });
+    if (closeout) {
+      yield* applyWorkItemEventSteps(q, itemId, "turn_ended", { now });
+      const { body, options } = yield* runnerWaitQuestionSteps(q, itemId, runId, 30);
+      return (yield* askSteps(q, { itemId, sessionId, runId }, "runner-wait", body, {
+        options,
+        now,
+      })).question;
+    }
     const { body, options } = yield* vmRetryQuestionSteps(q, itemId);
     if (legacy) options[1] = "Retry on another runner";
     return (yield* askSteps(q, { itemId, sessionId, runId }, "runner-wait", body, {

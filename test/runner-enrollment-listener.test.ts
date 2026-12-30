@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 import { consumeWorkspaceBootstrap, putWorkspaceUser, type Db } from "../src/db";
-import { initializeRunnerCoordinator, openRunnerCoordinator } from "../src/runner-coordinator";
+import { openRunnerCoordinator } from "../src/runner-coordinator";
 import { startEnrollmentListener } from "../src/runner-coordinator/enrollment-listener";
 import { openRunnerDaemon } from "../src/runner-daemon";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
@@ -31,8 +31,10 @@ const open = (overrides: Partial<Parameters<typeof openRunnerCoordinator>[0]> = 
     db,
     eventKey: Buffer.alloc(32, 7),
     root: join(root, "identity"),
-    tls: server.tls,
-    port: 0,
+    enrollment: {
+      url: "https://localhost",
+      listener: { tls: server.tls, hostname: "127.0.0.1", port: 0 },
+    },
     onError: () => {},
     publicUrl: DASHBOARD,
     ...overrides,
@@ -67,7 +69,6 @@ beforeAll(async () => {
     authenticatedAt: now,
     teamIds: [],
   };
-  await initializeRunnerCoordinator(join(root, "identity"));
   const reserved = await withListener("https://localhost:1");
   const port = reserved.enrollmentPort!;
   await reserved.stop();
@@ -82,7 +83,7 @@ afterAll(async () => {
 
 type Offer = {
   token: string;
-  config: { controlPlaneUrl: string; runnerApiUrl: string; serverCa?: string };
+  config: { controlPlaneUrl: string; serverCa?: string };
 };
 
 async function offer(from: Coordinator, name: string): Promise<Offer> {
@@ -103,7 +104,6 @@ function daemon(name: string, config: Offer["config"]) {
   return openRunnerDaemon({
     root: join(root, name),
     ...config,
-    allowedRepositories: ["local/fixture"],
   });
 }
 
@@ -128,7 +128,6 @@ test("a runner joins over the listener with only the settings Paws gives it", as
   const { token, config } = await offer(coordinator, "Joins");
   expect(config).toEqual({
     controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort}`,
-    runnerApiUrl: `https://localhost:${coordinator.port}`,
     serverCa: fixture.ca,
   });
   const runner = daemon("joins", config);
@@ -174,13 +173,21 @@ test("every other path and method answers 404", async () => {
     ["GET", "/api/runners"],
     ["POST", "/api/runners/enrollments"],
     ["POST", "/webhooks/linear"],
-    ["POST", "/v1/heartbeat"],
     ["GET", "/api/runner-enrollments"],
     ["PUT", "/api/runner-enrollments"],
     ["POST", "/api/runner-enrollments/"],
     ["POST", "/api/runner-enrollments/../runners"],
   ] as const)
     expect([path, (await ask(port, method, path)).status]).toEqual([path, 404]);
+  for (const [method, path] of [
+    ["GET", "/"],
+    ["GET", "/api/runners"],
+  ] as const)
+    expect(JSON.parse((await ask(port, method, path)).body)).toEqual({
+      service: "paws",
+      error: "Not found.",
+    });
+  expect((await ask(port, "GET", "/v1/commands")).status).toBe(403);
   expect((await ask(port, "POST", "/api/runner-enrollments", "{}")).status).toBe(400);
   expect((await ask(port, "POST", "/api/runner-enrollments?a=1", "{}")).status).toBe(400);
 });
@@ -197,7 +204,7 @@ test("an enrollment over plain HTTP gets no answer and leaves the token unused",
   const answer = await new Promise<string>((resolve) => {
     let text = "";
     const socket = connect(port, "127.0.0.1", () => {
-      const body = JSON.stringify({ token, name: "plain", csr: "csr" });
+      const body = JSON.stringify({ token, name: "plain" });
       socket.write(
         `POST /api/runner-enrollments HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
       );
@@ -208,14 +215,63 @@ test("an enrollment over plain HTTP gets no answer and leaves the token unused",
   });
   expect(answer).not.toContain("HTTP/1.1 2");
   expect(() => daemon("plain-origin", { ...config, controlPlaneUrl: "http://localhost" })).toThrow(
-    "HTTPS origin",
+    "serverCa needs an https controlPlaneUrl",
+  );
+  expect(() => daemon("ftp-origin", { ...config, controlPlaneUrl: "ftp://localhost" })).toThrow(
+    "HTTP or HTTPS origin",
   );
   const runner = daemon("plain", config);
   expect((await runner.enroll("plain", token)).phase).toBe("paired");
   runner.close();
 });
 
-test("a reload serves the new certificate on both runner addresses", async () => {
+test("a plain http address lets a runner join and work without TLS", async () => {
+  const reserved = await open({
+    enrollment: {
+      url: "http://localhost:1",
+      listener: { hostname: "127.0.0.1", port: 0, tls: null },
+    },
+  });
+  const port = reserved.enrollmentPort!;
+  await reserved.stop();
+  const plain = await open({
+    enrollment: {
+      url: `http://localhost:${port}`,
+      listener: { hostname: "127.0.0.1", port, tls: null },
+    },
+  });
+  try {
+    const { token, config } = await offer(plain, "Plain HTTP");
+    expect(config).toEqual({ controlPlaneUrl: `http://localhost:${port}` });
+    const runner = daemon("plain-http", config);
+    try {
+      expect((await runner.enroll("plain-http", token)).phase).toBe("paired");
+      await runner.heartbeat();
+      expect(runner.status().phase).toBe("paired");
+    } finally {
+      runner.close();
+    }
+    const dashboard = new URL(DASHBOARD).hostname;
+    expect(JSON.stringify(config)).not.toContain(dashboard);
+    const origin = `http://127.0.0.1:${port}`;
+    for (const path of ["/", "/api/runners"])
+      expect((await fetch(`${origin}${path}`)).status).toBe(404);
+    expect((await fetch(`${origin}/v1/commands`)).status).toBe(403);
+    const refused = await plain.http.api(new Request(`http://localhost:${port}/v1/commands`));
+    expect(refused.status).toBe(400);
+    const enrollment = new Request(`http://localhost:${port}/api/runner-enrollments`, {
+      method: "POST",
+      body: "{}",
+    });
+    expect(await (await plain.http.hostEnrollment(enrollment)).json()).toEqual({
+      error: "HTTPS is required.",
+    });
+  } finally {
+    await plain.stop();
+  }
+});
+
+test("a reload serves the new certificate", async () => {
   const renewed = fixture.issue("renewed");
   const served = () =>
     new Promise<string>((resolve, reject) => {
@@ -237,43 +293,33 @@ test("a reload serves the new certificate on both runner addresses", async () =>
   runner.close();
 });
 
-test("a failed enrollment answers 500 without the reason", async () => {
+test("a failed request answers 500 without the reason", async () => {
   const listener = await startEnrollmentListener(
     { hostname: "127.0.0.1", port: 0, tls: server.tls },
-    () => Promise.reject(new Error("private detail")),
+    {
+      enroll: () => Promise.reject(new Error("private detail")),
+      api: () => Promise.reject(new Error("private detail")),
+    },
   );
   try {
     const answer = await ask(listener.port, "POST", "/api/runner-enrollments", "{}");
-    expect(answer).toEqual({ status: 500, body: '{"error":"Enrollment failed."}' });
+    expect(answer).toEqual({ status: 500, body: '{"error":"The request failed."}' });
+    expect(await ask(listener.port, "GET", "/v1/commands")).toEqual(answer);
   } finally {
     await listener.stop();
   }
 });
 
-test("a taken enrollment port stops the coordinator and frees the runner port", async () => {
-  const taken = coordinator.enrollmentPort!;
-  const blocker = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const free = blocker.port!;
-  await blocker.stop(true);
-  const start = (port: number) =>
-    open({
-      port: free,
-      enrollment: {
-        url: "https://localhost:1",
-        listener: { hostname: "127.0.0.1", port, tls: server.tls },
-      },
-    });
-  await expect(start(taken)).rejects.toThrow();
-  await (await start(0)).stop();
+test("a taken port stops the coordinator", async () => {
+  await expect(withListener("https://localhost:1", coordinator.enrollmentPort!)).rejects.toThrow();
 });
 
 test("without the listener a public Paws names its own address and adds no CA", async () => {
-  const plain = await open();
+  const plain = await open({ enrollment: null });
   try {
     expect(plain.enrollmentPort).toBeNull();
     expect((await offer(plain, "Public")).config).toEqual({
       controlPlaneUrl: DASHBOARD,
-      runnerApiUrl: `${DASHBOARD}:${plain.port}`,
     });
   } finally {
     await plain.stop();

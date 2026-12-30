@@ -1,17 +1,4 @@
-import {
-  and,
-  asc,
-  count,
-  notInArray,
-  eq,
-  gt,
-  isNull,
-  lt,
-  lte,
-  notExists,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, count, notInArray, eq, gt, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import {
   lockLinearOrganizationSteps,
   linearTrackerWorkspaceSteps,
@@ -31,7 +18,6 @@ export type IssueSourceInstallRecord = {
   source: string;
   instance: string;
   state: IssueSourceInstallState;
-  config: unknown;
   account: { id: string; name: string | null } | null;
   connectedBy: string | null;
   connectedAt: number | null;
@@ -49,7 +35,6 @@ function installOf(row: typeof issueSourceInstall.$inferSelect): IssueSourceInst
     source: row.source,
     instance: row.instance,
     state: row.state as IssueSourceInstallState,
-    config: row.config ?? null,
     account: row.accountId === null ? null : { id: row.accountId, name: row.accountName },
     connectedBy: row.connectedBy,
     connectedAt: row.connectedAt,
@@ -155,24 +140,19 @@ export function* sourceSiteUsageSteps(q: Q, instance: string) {
   return { work: work?.n ?? 0, updates: updates?.n ?? 0 };
 }
 
-export function* setIssueSourceConfigSteps(
+/* Security: The tracker's site changes. Retires both the webhook address and the plugin storage key. Cached contexts keep the old ID. */
+export function* moveIssueSourceInstallSteps(
   q: Q,
-  installId: string,
-  config: unknown,
+  { id: installId, source }: Pick<IssueSourceInstallRecord, "id" | "source">,
   now: number,
-  rotateSource?: string,
 ): Steps<void> {
   const table = q.t.issueSourceInstall;
-  // Security: Retire both the webhook address and the plugin storage key. Cached contexts keep the old ID.
   const id = ulid(now);
-  const replacement = rotateSource
-    ? { id, instance: `${rotateSource}-${id.slice(-12).toLowerCase()}` }
-    : {};
-  if (rotateSource) yield* disconnectIssueSourceSteps(q, installId, now);
+  yield* disconnectIssueSourceSteps(q, installId, now);
   yield* q.exec(
     q.orm
       .update(table)
-      .set({ config, updatedAt: now, ...replacement })
+      .set({ id, instance: `${source}-${id.slice(-12).toLowerCase()}`, updatedAt: now })
       .where(eq(table.id, installId)),
   );
 }
@@ -285,29 +265,6 @@ export function* revokeIssueSourceInstallSteps(
         ),
       ),
   );
-}
-
-/* Invariant: A new grant ends an earlier removal. A removal after the grant started stays, and false tells the caller. */
-export function* restoreIssueSourceInstallSteps(
-  q: Q,
-  installId: string,
-  input: { grantStartedAt: number; now: number },
-): Steps<boolean> {
-  const table = q.t.issueSourceInstall;
-  const rows = yield* q.all(
-    q.orm
-      .update(table)
-      .set({ revokedAt: null, connectedAt: input.grantStartedAt, updatedAt: input.now })
-      .where(
-        and(
-          eq(table.id, installId),
-          eq(table.state, "connected"),
-          or(isNull(table.revokedAt), lt(table.revokedAt, input.grantStartedAt)),
-        ),
-      )
-      .returning({ id: table.id }),
-  );
-  return rows.length > 0;
 }
 
 export function* disconnectIssueSourceSteps(

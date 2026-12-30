@@ -69,10 +69,11 @@ async function flip(root: HTMLElement, id: string, done: string) {
   return requests.at(-1);
 }
 
-test("the page is last in the workspace list", () => {
+test("experimental settings keep an accessible heading and omit the page description", () => {
   setSettingsAdmin(true);
   expect(renderSettingsPage("experimental")).toContain('id="experimental-settings"');
-  expect(renderSettingsPage("experimental")).toContain(
+  expect(renderSettingsPage("experimental")).toContain('<h1 class="sr-only">Experimental</h1>');
+  expect(renderSettingsPage("experimental")).not.toContain(
     "Features that are still being tried out. Each is off until an admin turns it on.",
   );
 });
@@ -125,25 +126,11 @@ test("settings that could not load offer another try", async () => {
   expect(root.querySelector('[role="alert"]')).toBeNull();
 });
 
-test("a member sees the switches disabled with the admin hint and sends no PUT", async () => {
-  const root = await mounted();
-  const shown = SWITCHES.flatMap((id) => toggle(root, id) ?? []);
-  expect(shown.length).toBe(SWITCHES.length);
-  expect(shown.every((input) => input.disabled)).toBe(true);
-  expect(root.querySelector("#experimental-admin")?.textContent).toBe(
-    "Only a workspace admin can change this.",
-  );
-  expect(requests.map(({ method, path }) => `${method} ${path}`).sort()).toEqual([
-    "GET /api/settings/experimental",
-  ]);
-});
-
-test("Connections is absent from Experimental settings and search", async () => {
+test("Connections is absent from Experimental settings", async () => {
   setSettingsAdmin(true);
   const root = await mounted();
   expect(toggle(root, "connections")).toBeNull();
   expect(searchSettings("connections")).toEqual([
-    { id: "account", name: "Your account", section: "MCP connections" },
-    { id: "integrations", name: "Integrations", section: null },
+    { id: "connections", name: "Connections", section: null },
   ]);
 });

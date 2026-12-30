@@ -3,7 +3,7 @@ import {
   aggregateInfraCostsSteps,
   type CostQuery,
   type Db,
-  pluginAgentLabel,
+  agentLabel,
   type Q,
 } from "../db";
 
@@ -83,45 +83,20 @@ function* aggregate(q: Q, query: CostQuery) {
       .map(([key, totals]) => ({
         key,
         ...totals,
-        label:
-          query.group === "agent" && key !== null
-            ? (pluginAgentLabel(q, key) ?? totals.label)
-            : totals.label,
+        label: query.group === "agent" && key !== null ? agentLabel(q, key) : totals.label,
       })),
   };
 }
 
 export async function readCosts(db: Db, query: CostQuery, memberId?: string) {
-  return db.run(function* (q) {
-    const ownQuery =
-      memberId === undefined
-        ? query
-        : { ...query, excludeSystem: true, filters: { ...query.filters, member: memberId } };
-    const result = yield* aggregate(q, ownQuery);
-    if (memberId === undefined || query.group !== "project") return result;
-
-    const { project } = query.filters;
-    const eligible = yield* aggregate(q, {
-      ...ownQuery,
-      billing: "all",
-      itemIds: undefined,
-      filters: project === undefined ? { member: memberId } : { project, member: memberId },
-    });
-    const projects = eligible.entries.flatMap(({ key }) => (key === null ? [] : [key]));
-    if (projects.length === 0) return result;
-    const shared = yield* aggregate(q, {
-      ...query,
-      filters: {},
-      itemIds: undefined,
-      projects,
-      excludeSystem: true,
-    });
-    return {
-      total: result.total,
-      entries: [
-        ...result.entries,
-        ...shared.entries.map((entry) => ({ ...entry, scope: "project" as const })),
-      ],
-    };
-  });
+  const scoped: CostQuery =
+    memberId === undefined
+      ? query
+      : {
+          ...query,
+          billing: "paid",
+          excludeSystem: true,
+          filters: { ...query.filters, member: memberId },
+        };
+  return db.run((q) => aggregate(q, scoped));
 }

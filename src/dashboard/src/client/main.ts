@@ -1,16 +1,22 @@
+import { showsBoard } from "./board-view";
+import { viewBoard } from "./issues-board";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
 import { renderMarkup, themedMarkup } from "./theme";
+import { installSettingsHelp } from "./settings-help-events";
 import { mountShell } from "./shell";
 
 import {
+  SESSION_VISIBILITY_PATH,
+  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
   WORK_ARCHIVE_PATH,
   issueCheckLogPath,
   parseIssueCheckLogResponse,
+  questionPath,
   type IssueCheckLogResponse,
   type StatusItem,
 } from "../contract";
@@ -33,7 +39,7 @@ import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
-import { createIssueCosts } from "./costs";
+import { createIssueCosts } from "./issue-costs";
 import { createLocalChange } from "./local-change";
 import { createWorkFiles } from "./work-files";
 import { createIssueRelations } from "./issue-relations-submit";
@@ -47,32 +53,25 @@ import {
   type IssueListFilter,
 } from "./issue-filter";
 import { openDetail, renderBanner, renderPending, type RenderModel } from "./render-model";
-import { viewOverview } from "./overview-view";
+import { Inbox } from "./inbox";
+import { listBacklog } from "./backlog";
 import { focusFilterOnSlash, selectedOverviewRow } from "./shortcuts";
 import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
-import {
-  issueListRedirect,
-  routePath,
-  matchRoute,
-  parseRoute,
-  routerBase,
-  routeResource,
-  type Route,
-} from "./route";
+import { routePath, matchRoute, parseRoute, routerBase, routeResource, type Route } from "./route";
 import { livePoll, PAGE_POLL_MS } from "./poll";
 import { createPageLoader, errorText } from "./page-loader";
 import {
   settingsAreEditable,
   settingsQuery,
   settingsRedirect,
+  setInstalledAgents,
   shownSettingsPage,
 } from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
-import { checkTelemetryPage } from "./telemetry-settings";
 
-import { createSessionStart } from "./session-start";
-import { standaloneWorkspace } from "./workspace-identity";
+import { createIssueStart } from "./issue-start";
+import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
@@ -111,10 +110,11 @@ import {
   workspaceName,
   workspaceReader,
 } from "./workspace";
-import { issueAliasPath, issueAliasTarget } from "./issue-alias";
+import { questionTarget } from "./question-link";
 
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
+installSettingsHelp();
 const shell = mountShell((key) =>
   currentRoute().view === "findings"
     ? (findingsPage.value?.key(key) ?? false)
@@ -129,14 +129,12 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
-const sessionStart = createSessionStart(reload);
-function updateRunnerSummary() {
-  const label = document.querySelector("#workspace-summary [data-online]");
-  if (label)
-    label.textContent = overviewRunners
-      ? `${overviewRunners.online} of ${overviewRunners.total} online`
-      : "View runner status";
-}
+const onboardingPage = lazyPage(async () => (await import("./setup-checks")).Onboarding);
+const projectsPage = lazyPage(async () => import("./projects-page"));
+const repositoriesPage = lazyPage(
+  async () => (await import("./repositories-page")).RepositoriesPage,
+);
+const issueStart = createIssueStart(reload);
 const wideIssue = matchMedia("(min-width: 1051px)");
 function railDefault() {
   return wideIssue.matches;
@@ -150,11 +148,14 @@ const newWork = createNewWork(
     await router.navigate(routePath({ view: "issues", id: key }));
   },
   () => {
-    if (workspaceReady && currentRoute().view === "issues" && page.issues) paint();
+    if (workspaceReady && currentRoute().view === "issues" && (page.issues || page.overview))
+      paint();
     else refreshOverview();
   },
 );
-const findingsPage = lazyPage(async () => (await import("./findings")).createFindings(newWork));
+const findingsPage = lazyPage(async () =>
+  (await import("./findings")).createFindings(newWork, shell.setSummary),
+);
 const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
   if (currentRoute().view === "issues") paint();
@@ -163,11 +164,10 @@ let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
   shell.setRunners(presence);
-  updateRunnerSummary();
   refreshOverview();
 });
 livePoll(() => {
-  if (workspaceReady) void runnerPresence.refresh();
+  if (workspaceReady && settingsAreEditable()) void runnerPresence.refresh();
 }, RUNNER_PRESENCE_POLL_MS);
 const executionControls = createExecutionControls(reload);
 const mcpStartRequest = createMcpStartRequest(reload);
@@ -175,12 +175,18 @@ const deadDeliveryRetry = createDeadDeliveryRetry(reload);
 const reviewDraw = createReviewDraw(reload);
 const issueBrowser = lazyPage(() => import("./issue-browser"));
 const pageRenderer = lazyPage(() => import("./render"));
-const runnerPage = lazyPage(async () => (await import("./runners")).createRunners());
+const runnerPage = lazyPage(async () =>
+  (await import("./runners")).createRunners(shell.setSummary),
+);
 const evidencePage = lazyPage(async () =>
   (await import("./evidence-media")).createEvidenceMedia(paint),
 );
 const settingsPage = lazyPage(async () =>
-  (await import("./settings-mounts")).createSettingsMounts(paint),
+  (await import("./settings-mounts")).createSettingsMounts(
+    paint,
+    (path) => void router.navigate(path, { replace: true }),
+    shell.setSummary,
+  ),
 );
 
 const loader = createPageLoader({ reader: workspaceReader, signedIn });
@@ -255,7 +261,13 @@ document.addEventListener("change", (event) => rememberLinkAskDraft(event.target
 router.subscribe((state) => {
   if (state.location.pathname === shownPath) {
     if (state.location.search === shownSearch) return;
+    const swapped =
+      showsBoard(currentRoute(), shownSearch) !== showsBoard(currentRoute(), state.location.search);
     shownSearch = state.location.search;
+    if (swapped) {
+      routeChanged();
+      return;
+    }
     paint();
     return;
   }
@@ -290,7 +302,10 @@ document.addEventListener("change", (event) => {
 void boot();
 
 async function boot(): Promise<void> {
-  const ready = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  const ready = await initializeWorkspaceAccess(
+    () => shownSettingsPage(currentRoute()),
+    shell.setSummary,
+  );
   workspaceReady = ready;
   shell.setAuthenticated(workspaceReady, workspaceName());
   shownReader = workspaceReader();
@@ -298,8 +313,8 @@ async function boot(): Promise<void> {
   try {
     const destination = sessionStorage.getItem("paws.settingsReturn");
     sessionStorage.removeItem("paws.settingsReturn");
-    if (["/workspace/integrations", "/settings/account"].includes(destination ?? ""))
-      await router.navigate(destination!, { replace: true });
+    if (destination?.startsWith("/workspace/"))
+      await router.navigate(destination, { replace: true });
     else {
       const back = signInReturn();
       if (back !== null) await router.navigate(back, { replace: true });
@@ -309,23 +324,29 @@ async function boot(): Promise<void> {
   }
   booted = true;
   phase = "loading";
-  void runnerPresence.refresh();
+  if (settingsAreEditable()) void runnerPresence.refresh();
+  const reader = workspaceReader();
   void loadAgents(currentEngine()).then((listed) => {
-    if (listed) paint();
+    if (listed && workspaceReader() === reader) {
+      setInstalledAgents(listed.agents.length > 0);
+      if (!followSettingsRedirect()) paint();
+    }
   });
-  if (settingsAreEditable()) void checkTelemetryPage(currentEngine());
-  if (followIssueRedirect()) return;
+  if (followSettingsRedirect()) return;
   paint();
   await reload();
 }
 
 function routeChanged(): void {
   loader.navigate();
-  if (workspaceReady && followIssueRedirect()) return;
+  if (workspaceReady && followSettingsRedirect()) return;
   const route = currentRoute();
-  const resource = routeResource(route);
+  shell.setSummary(null);
+  const resource = showsBoard(route, router.state.location.search)
+    ? "overview"
+    : routeResource(route);
   const shown =
-    route.view === "alias"
+    route.view === "question"
       ? false
       : resource === "issue"
         ? openDetail({ route, issue: page.issue })
@@ -354,9 +375,9 @@ async function reload(): Promise<void> {
 
 async function refresh(): Promise<boolean> {
   const route = currentRoute();
-  if (route.view === "alias") {
+  if (route.view === "question") {
     schedule();
-    await followAlias(route);
+    await followQuestion(route.id);
     return false;
   }
   if (routeResource(route) === null) {
@@ -364,7 +385,9 @@ async function refresh(): Promise<boolean> {
     return false;
   }
   void needsInput.refresh(currentEngine());
-  const loaded = await loader.load(route);
+  const loaded = await loader.load(
+    showsBoard(route, router.state.location.search) ? { view: "overview" } : route,
+  );
   if (loaded === "stale" || loaded === "signed-out") return false;
   if (loaded === "applied") {
     phase = "ready";
@@ -388,7 +411,10 @@ function openIssue(route: Route): string | null {
 
 async function signedIn(response: Response): Promise<boolean> {
   if (response.status !== 401) return true;
-  workspaceReady = await initializeWorkspaceAccess(() => shownSettingsPage(currentRoute()));
+  workspaceReady = await initializeWorkspaceAccess(
+    () => shownSettingsPage(currentRoute()),
+    shell.setSummary,
+  );
   shell.setAuthenticated(workspaceReady, workspaceName());
   readerChanged();
   return workspaceReady;
@@ -409,9 +435,9 @@ function readerChanged(): void {
   runnerPresence.reset();
   phase = "loading";
   error = null;
-  if (!workspaceReady) return;
+  if (!workspaceReady || followSettingsRedirect()) return;
   paint();
-  void runnerPresence.refresh();
+  if (settingsAreEditable()) void runnerPresence.refresh();
   void reload();
 }
 
@@ -422,37 +448,32 @@ function pageData(): (RunEvidenceSource & { items: StatusItem[] }) | null {
   return null;
 }
 
-async function followAlias(route: Extract<Route, { view: "alias" }>): Promise<void> {
+async function followQuestion(id: string): Promise<void> {
   const shown = router.state.location.pathname;
   const reader = workspaceReader();
   const stale = () => router.state.location.pathname !== shown || workspaceReader() !== reader;
   try {
-    const response = await fetch(issueAliasPath(route), {
+    const response = await fetch(questionPath(id), {
       headers: { Accept: "application/json" },
       cache: "no-store",
     });
     if (!(await signedIn(response))) return;
     if (stale()) return;
     if (response.status === 404) {
-      if (route.kind === "questions") {
-        void router.navigate("/issues", { replace: true });
-        return;
-      }
-      phase = "ready";
-      error = null;
-    } else {
-      if (!response.ok) throw new Error(await errorText(response));
-      const target = issueAliasTarget(route, await response.json());
-      if (stale()) return;
-      const { search } = router.state.location;
-      void router.navigate(
-        `${routePath({ view: "issues", id: target.issueId })}${search}${target.hash ?? location.hash}`,
-        { replace: true },
-      );
+      void router.navigate("/issues", { replace: true });
       return;
     }
+    if (!response.ok) throw new Error(await errorText(response));
+    const target = questionTarget(id, await response.json());
+    if (stale()) return;
+    const { search } = router.state.location;
+    void router.navigate(
+      `${routePath({ view: "issues", id: target.issueId })}${search}${target.hash}`,
+      { replace: true },
+    );
+    return;
   } catch (caught) {
-    journalCaught(caught, "main.followAlias.fetch", null);
+    journalCaught(caught, "main.followQuestion.fetch", null);
     if (stale()) return;
     error = caught instanceof Error ? caught.message : "Could not open the link";
     phase = "error";
@@ -460,21 +481,19 @@ async function followAlias(route: Extract<Route, { view: "alias" }>): Promise<vo
   paint();
 }
 
-function followIssueRedirect(): boolean {
+function followSettingsRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
-  const settingsPath = settingsRedirect(path);
-  if (settingsPath !== null) {
-    void router.navigate(settingsPath.replace(/(?=#|$)/, router.state.location.search), {
-      replace: true,
-    });
-    return true;
-  }
-  const target = issueListRedirect(path);
+  const { search } = router.state.location;
+  const route = currentRoute();
+  const target =
+    (route.view === "projects" &&
+      (!settingsAreEditable() || (route.id !== null && !hasProjects()))) ||
+    (currentRoute().view === "runners" && !settingsAreEditable())
+      ? "/"
+      : settingsRedirect(path);
   if (target === null) return false;
-  void router.navigate(`${target}${router.state.location.search}${location.hash}`, {
-    replace: true,
-  });
+  void router.navigate(`${target}${search}`, { replace: true });
   return true;
 }
 
@@ -571,6 +590,30 @@ async function fileFindingIssue(
     };
   }
   paint();
+}
+
+async function saveWorkChoice(
+  button: HTMLButtonElement,
+  path: string,
+  body: object,
+): Promise<void> {
+  button.disabled = true;
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok && response.status !== 409)
+      throw new Error("Could not save. Check your access and try again.");
+    await reload();
+  } catch {
+    button.disabled = false;
+    const notice = document.createElement("span");
+    notice.setAttribute("role", "alert");
+    notice.textContent = "Could not save. Check your access and try again.";
+    button.after(notice);
+  }
 }
 
 async function decideFollowUp(button: HTMLButtonElement, start: boolean): Promise<void> {
@@ -777,8 +820,10 @@ function paint(): void {
   if (!workspaceReady) return;
   const route = currentRoute();
   const shownPage = shownSettingsPage(route);
-  const lazy =
-    shownPage !== null || route.view === "notebooks"
+  const onboarding = route.view === "onboarding" || shownPage === "onboarding";
+  const lazy = onboarding
+    ? onboardingPage
+    : shownPage !== null || route.view === "notebooks"
       ? settingsPage
       : route.view === "runners"
         ? runnerPage
@@ -788,17 +833,27 @@ function paint(): void {
             ? findingsPage
             : route.view === "costs"
               ? costsPage
-              : null;
+              : route.view === "projects"
+                ? projectsPage
+                : route.view === "repositories"
+                  ? repositoriesPage
+                  : null;
   lazy?.load();
-  const browserList = route.view === "issues" && route.id === null && standaloneWorkspace();
+  const board = showsBoard(route, router.state.location.search);
+  const browserList =
+    !board && route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
-  if (route.view !== "overview" && route.view !== "costs") pageRenderer.load();
+  const ownPage =
+    onboarding ||
+    board ||
+    route.view === "projects" ||
+    route.view === "costs" ||
+    route.view === "repositories";
+  if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
   const chunkFailed =
-    lazy?.failed ||
-    (browserList && issueBrowser.failed) ||
-    (route.view !== "overview" && route.view !== "costs" && pageRenderer.failed);
+    lazy?.failed || (browserList && issueBrowser.failed) || (!ownPage && pageRenderer.failed);
   const model: RenderModel = {
     route,
     phase: chunkFailed ? "error" : phase,
@@ -816,36 +871,77 @@ function paint(): void {
     missingEvidence: page.missingEvidence,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout,
+    closeout: { ...closeout, linkedChecks: location.hash === "#issue-closeout" },
     issueViewMode: issueMode(),
     issueFullTranscript: fullTranscript(),
     issueRailDefault: railDefault(),
     mediaInfo: evidence?.info,
   };
   const CostsPage = costsPage.value;
-  const view =
-    route.view === "overview"
+  const RepositoriesPage = repositoriesPage.value;
+  const Onboarding = onboardingPage.value;
+  const ProjectsPage = projectsPage.value?.ProjectsPage;
+  const ProjectControls = projectsPage.value?.ProjectControls;
+  const view = board
+    ? {
+        top: "",
+        banner: renderBanner(model),
+        title: "Paws status · Issues",
+        content: model.overview
+          ? viewBoard(model.overview, model.setup, themedMarkup, model.overviewSelection, {
+              runners: overviewRunners,
+              control: drawsLocally()
+                ? async (action, workItemId, version) => {
+                    const queued = await sendExecutionControl(workItemId, action, {
+                      workItemId,
+                      version,
+                    });
+                    await reload();
+                    return queued;
+                  }
+                : undefined,
+              focusSearch: focusFilterOnSlash,
+              newWork,
+              search: router.state.location.search,
+              update: (search) =>
+                void router.navigate(routePath({ view: "issues", id: null }) + search, {
+                  replace: true,
+                }),
+              summary: (total, needs) =>
+                shell.setSummary(
+                  needs
+                    ? {
+                        tone: "warn",
+                        label: needs + (needs === 1 ? " needs you" : " need you"),
+                        detail: total + (total === 1 ? " issue" : " issues") + " shown",
+                      }
+                    : {
+                        tone: "accent",
+                        label: total + (total === 1 ? " issue" : " issues") + " shown",
+                      },
+                ),
+            })
+          : renderPending(model),
+      }
+    : route.view === "overview"
       ? {
           top: "",
           banner: renderBanner(model),
           title: "Paws status · Overview",
-          content: model.overview
-            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection, {
-                runners: overviewRunners,
-                control: drawsLocally()
-                  ? async (action, workItemId, version) => {
-                      const queued = await sendExecutionControl(workItemId, action, {
-                        workItemId,
-                        version,
-                      });
-                      await reload();
-                      return queued;
-                    }
-                  : undefined,
-                focusSearch: focusFilterOnSlash,
-                newWork,
-              })
-            : renderPending(model),
+          content:
+            model.overview && pageRenderer.value
+              ? createElement(Inbox, {
+                  key: workspaceReader(),
+                  overview: model.overview,
+                  setup: model.setup,
+                  search: router.state.location.search,
+                  navigate: (url, replace = false) => void router.navigate(url, { replace }),
+                  renderConversation: (detail) =>
+                    pageRenderer.value!.inboxConversation(detail, closeout),
+                  summary: shell.setSummary,
+                  seen: (id) => void needsInput.seen(currentEngine(), id, readCsrfToken(document)),
+                })
+              : renderPending(model),
         }
       : route.view === "issues" &&
           route.id === null &&
@@ -874,7 +970,7 @@ function paint(): void {
               updateSearch: (search: string, owner: "all" | "mine") => {
                 if (savedIssueOwner() !== owner) {
                   try {
-                    localStorage.setItem(ISSUE_OWNER_STORAGE, owner);
+                    localStorage.setItem(issueOwnerStorage(), owner);
                   } catch (caught) {
                     journalCaught(caught, "main.setIssueFilter.owner", null);
                   }
@@ -888,47 +984,85 @@ function paint(): void {
               describe: pageRenderer.value.issueStatusText,
             }),
           }
-        : route.view === "costs" && CostsPage
+        : onboarding && Onboarding
           ? {
               top: "",
               banner: "",
-              title: "Paws status · Costs",
-              content: createElement(CostsPage, {
+              title: "Paws status · Onboarding",
+              content: createElement(Onboarding, {
                 key: workspaceReader(),
-                admin: settingsAreEditable(),
+                summary: shell.setSummary,
               }),
             }
-          : ((route.view === "costs" || browserList ? null : pageRenderer.value?.render(model)) ?? {
-              top: "",
-              banner: renderBanner(model),
-              title: "Paws status",
-              content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-            });
+          : route.view === "costs" && CostsPage
+            ? {
+                top: "",
+                banner: "",
+                title: "Paws status · Costs",
+                content: createElement(CostsPage, {
+                  key: workspaceReader(),
+                  admin: settingsAreEditable(),
+                }),
+              }
+            : route.view === "projects" && ProjectsPage
+              ? {
+                  top: "",
+                  banner: "",
+                  title: "Paws status · Projects",
+                  content:
+                    ProjectControls &&
+                    settingsAreEditable() &&
+                    hasProjects() &&
+                    new URLSearchParams(router.state.location.search).get("view") !== "setup"
+                      ? createElement(ProjectControls, {
+                          key: workspaceReader(),
+                          id: route.id,
+                          summary: shell.setSummary,
+                          select: (id: string) =>
+                            void router.navigate(routePath({ view: "projects", id })),
+                        })
+                      : createElement(ProjectsPage, {
+                          key: workspaceReader(),
+                          admin: settingsAreEditable(),
+                        }),
+                }
+              : route.view === "repositories" && RepositoriesPage
+                ? {
+                    top: "",
+                    banner: "",
+                    title: `Paws status · ${route.id ?? "Repositories"}`,
+                    content: createElement(RepositoriesPage, {
+                      key: workspaceReader(),
+                      repository: route.id,
+                      summary: shell.setSummary,
+                      local: localWorkspace(),
+                      admin: settingsAreEditable(),
+                    }),
+                  }
+                : ((ownPage || browserList
+                    ? null
+                    : pageRenderer.value?.render({
+                        ...model,
+                        backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
+                      })) ?? {
+                    top: "",
+                    banner: renderBanner(model),
+                    title: "Paws status",
+                    content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+                  });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id
       ? page.evidence.evidence
       : null;
 
-  if (route.view === "settings") {
-    const toggle = document.getElementById("issue-details-preference");
-    if (toggle) {
-      const key = "section\nissue-rail";
-      const open = () => closeout.open[key] ?? railDefault();
-      const sync = () => toggle.setAttribute("aria-checked", String(open()));
-      sync();
-      toggle.onclick = () => {
-        closeout.open[key] = !open();
-        sync();
-      };
-    }
-  }
   if (route.view === "overview" && page.overview !== null)
     shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
   else if (route.view === "mergeQueue" && page.mergeQueue !== null)
     shell.setCounts({
       mergeQueue: page.mergeQueue.entries.filter((entry) => entry.waitingFor !== "closeout").length,
     });
+  const issueId = model.route.view === "issues" ? model.route.id : null;
   shell.setBreadcrumb(
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
@@ -936,8 +1070,20 @@ function paint(): void {
         ? {
             issueId: null,
             entityId: model.route.id,
+            ...(issueId &&
+            model.phase === "ready" &&
+            !openDetail(model) &&
+            model.issues &&
+            !model.issues.issues.some((item) => item.id === issueId)
+              ? { status: { tone: "mute" as const, label: "Unavailable" } }
+              : {}),
             ...(openDetail(model) && model.issueViewMode
-              ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
+              ? {
+                  view: viewToggle(model.issueViewMode, model.issueFullTranscript),
+                  ...(model.issue && pageRenderer.value
+                    ? { status: pageRenderer.value.issueHeader(model.issue) }
+                    : {}),
+                }
               : {}),
           }
         : null,
@@ -982,16 +1128,15 @@ function paint(): void {
   scrollToLinkedCard();
 
   settings?.mount(currentEngine());
-  if (route.view === "workspace") updateRunnerSummary();
   scrollToSettingsMatch(
     document.querySelector<HTMLElement>("#content"),
     `${location.pathname}${location.search}`,
     shownPage === null ? "" : settingsQuery(location.search),
   );
-  const sessionRoot = document.querySelector<HTMLElement>("#linear-session-start");
-  if (sessionRoot)
-    sessionStart.mount(
-      sessionRoot,
+  const issueStartRoot = document.querySelector<HTMLElement>("#issue-start");
+  if (issueStartRoot)
+    issueStart.mount(
+      issueStartRoot,
       currentEngine(),
       source(),
       model.route.view === "issues" && model.route.id === null,
@@ -1002,9 +1147,7 @@ function paint(): void {
       newWorkRoot,
       currentEngine(),
       source(),
-      model.route.view === "overview" ||
-        model.route.view === "findings" ||
-        (model.route.view === "issues" && model.route.id === null),
+      model.route.view === "findings" || (model.route.view === "issues" && model.route.id === null),
     );
   const executionRoot = document.querySelector<HTMLElement>("#execution-controls");
   if (executionRoot) {
@@ -1346,9 +1489,15 @@ function onClick(event: MouseEvent): void {
     void reload();
     if (currentRoute().view === "runners") void runnerPage.value?.refresh();
   }
+  if (action === "backlog-start" || action === "backlog-edit") {
+    const id = target.closest("[data-item]")?.getAttribute("data-item");
+    if (id) newWork.openProposal(id, action === "backlog-edit" ? "edit" : "start");
+    return;
+  }
   if (action === "issue-filter") {
     const filter = target.closest("[data-issue-filter]")?.getAttribute("data-issue-filter");
     if (
+      filter === "backlog" ||
       filter === "all" ||
       filter === "active" ||
       filter === "needs" ||
@@ -1409,6 +1558,23 @@ function onClick(event: MouseEvent): void {
     void bulkArchive.retry();
     return;
   }
+  if (action === "session-visibility") {
+    const button = target.closest<HTMLButtonElement>("button[data-hidden]");
+    if (button && !button.disabled)
+      void saveWorkChoice(button, SESSION_VISIBILITY_PATH, {
+        itemId: button.dataset.work,
+        hidden: button.dataset.hidden === "true",
+      });
+    return;
+  }
+  if (action === "acceptance") {
+    const button = target.closest<HTMLButtonElement>("button[data-decision]");
+    if (button && !button.disabled) {
+      const { work, review, point, decision } = button.dataset;
+      void saveWorkChoice(button, ACCEPTANCE_PATH, { itemId: work, review, point, decision });
+    }
+    return;
+  }
   if (action === "work-archive") {
     const button = target.closest<HTMLButtonElement>("button[data-work-archive]");
     if (button && !button.disabled)
@@ -1423,7 +1589,7 @@ function onClick(event: MouseEvent): void {
   if (action === "section-toggle") {
     // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
     if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
-    if (itemId.startsWith("time-cost:")) holder?.closest("dialog")?.close();
+
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }
@@ -1710,7 +1876,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   currentIssueId = id;
   if (event.key === "x") {
-    if (event.repeat) return;
+    if (event.repeat || row.dataset.issueState === "backlog") return;
     if (selectedIssueIds.has(id)) selectedIssueIds.delete(id);
     else selectedIssueIds.add(id);
     markIssueSelection(row);
@@ -1732,11 +1898,11 @@ function markIssueSelection(row: HTMLElement): void {
   if (box) box.checked = selected;
 }
 
-const ISSUE_OWNER_STORAGE = "paws.issues.owner";
+const issueOwnerStorage = () => "paws.issues.owner." + workspaceReader();
 
 function savedIssueOwner(): IssueListFilter["owner"] {
   try {
-    return localStorage.getItem(ISSUE_OWNER_STORAGE) === "mine" ? "mine" : "all";
+    return localStorage.getItem(issueOwnerStorage()) === "mine" ? "mine" : "all";
   } catch (caught) {
     journalCaught(caught, "main.savedIssueOwner", null);
     return "all";
@@ -1747,7 +1913,7 @@ function setIssueFilter(change: Partial<IssueListFilter>): void {
   const search = router.state.location.search;
   if (change.owner !== undefined) {
     try {
-      localStorage.setItem(ISSUE_OWNER_STORAGE, change.owner);
+      localStorage.setItem(issueOwnerStorage(), change.owner);
     } catch (caught) {
       journalCaught(caught, "main.setIssueFilter.owner", null);
     }
@@ -1794,7 +1960,7 @@ function applyIssueFilter(search = router.state.location.search): void {
   const field = root.querySelector<HTMLInputElement>("[data-issue-search-field]");
   if (field && field.value !== filter.query) field.value = filter.query;
 
-  const counts = { all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
+  const counts = { backlog: 0, all: 0, active: 0, needs: 0, done: 0, ci: 0, archived: 0 };
   let visible = 0;
   for (const group of root.querySelectorAll<HTMLElement>("[data-issue-group]")) {
     let count = 0;
@@ -1815,7 +1981,8 @@ function applyIssueFilter(search = router.state.location.search): void {
         else {
           counts.all += 1;
           if (groupKey === "ci") counts.ci += 1;
-          if (state === "active" || state === "needs" || state === "done") counts[state] += 1;
+          if (state === "backlog" || state === "active" || state === "needs" || state === "done")
+            counts[state] += 1;
         }
       }
       const show = issueRowMatches(entry, filter, viewerId);
@@ -1836,7 +2003,14 @@ function applyIssueFilter(search = router.state.location.search): void {
     }
   }
   const empty = root.querySelector<HTMLElement>(".issue-filter-empty");
-  if (empty) empty.hidden = visible > 0;
+  if (empty) {
+    empty.hidden = visible > 0;
+    if (empty.tagName === "P")
+      empty.textContent =
+        filter.state === "backlog" && !root.querySelector("[data-issue-group=backlog]")
+          ? "No backlog items. Choose New work and select Add to backlog."
+          : "No issues match this filter.";
+  }
   for (const button of root.querySelectorAll<HTMLButtonElement>("[data-issue-filter]")) {
     const state = button.dataset.issueFilter as IssueListFilter["state"];
     button.setAttribute("aria-pressed", String(state === filter.state));

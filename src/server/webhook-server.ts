@@ -1,3 +1,4 @@
+import { SETUP_PROVIDERS } from "../plugins";
 import { issueWebhookInstance, type IssueIntake } from "../issue-intake";
 import { journalCaught } from "../journal";
 import { handleCodeHostWebhook, type ServerCodeHost } from "./code-host-webhook";
@@ -41,15 +42,39 @@ export async function answerWebhook(
 }
 
 /* Security: A local Paws has no sign-in, so its dashboard must stay closed from outside. A public address leads to this port instead. It has the signed webhooks and nothing else, whatever a request's headers say. */
-export function startWebhookServer(port: number, receivers: WebhookReceivers): WebhookServer {
+export function startWebhookServer(
+  port: number,
+  receivers: WebhookReceivers,
+  policy?: {
+    permits: (path: string) => boolean;
+    received: (path: string, receivedAt: number, deliveryId: string | null) => Promise<void>;
+  },
+): WebhookServer {
   const requests = new Set<Promise<Response>>();
   const server = Bun.serve({
     hostname: LOOPBACK,
     port,
     maxRequestBodySize: MAX_BODY_BYTES,
     fetch(request) {
-      const answer = answerWebhook(request, new URL(request.url).pathname, receivers)
-        .then((response) => response ?? notFound())
+      const path = new URL(request.url).pathname;
+      if (policy && !policy.permits(path)) return notFound();
+      const receivedAt = Date.now();
+      const answer = answerWebhook(request, path, receivers)
+        .then(async (response) => {
+          if (policy && response?.ok)
+            await policy
+              .received(
+                path,
+                receivedAt,
+                request.headers.get(
+                  path === "/webhooks/github"
+                    ? "x-github-delivery"
+                    : SETUP_PROVIDERS.tracker.name + "-delivery",
+                ),
+              )
+              .catch((error: unknown) => journalCaught(error, "webhookServer.evidence", null));
+          return response ?? notFound();
+        })
         .finally(() => requests.delete(answer));
       requests.add(answer);
       return answer;

@@ -9,9 +9,9 @@ import {
   type IssueRef,
   type ProposedPriority,
   type RepositoryBinding,
-  type TaskMode,
   type WorkBrief,
   type WorkItemProject,
+  hostedRepository,
 } from "../core";
 import { type Q, type Steps } from "./db";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
@@ -21,6 +21,7 @@ import {
   localRepositoryBinding,
   localRepositorySteps,
 } from "./local-repositories";
+import { CODE } from "./tasks";
 import { nativeWorkItemKeySteps } from "./paws-keys";
 import { resolveMcpStartRequestSteps } from "./mcp-start-requests";
 import type { workStart as workStartTable } from "./schema-pg";
@@ -31,7 +32,6 @@ export type WorkStartRecord = {
   itemId: string;
   workspaceId: string;
   idempotencyKey: string;
-  mode: TaskMode;
   repository: string | null;
   version: number;
   needsApproval: boolean;
@@ -55,7 +55,6 @@ function startRecordOf(row: typeof workStartTable.$inferSelect): WorkStartRecord
     itemId: row.itemId,
     workspaceId: row.workspaceId,
     idempotencyKey: row.idempotencyKey,
-    mode: row.mode as TaskMode,
     repository: row.repository,
     version: row.version,
     needsApproval: row.needsApproval === 1,
@@ -132,6 +131,13 @@ export function* workStartForKeySteps(
   return row ? startRecordOf(row) : null;
 }
 
+/* Why: The key of work that a person started again in Paws, from finished work. */
+export const FRESH_START_KEY = "session.start_fresh:";
+
+export function* startedFreshSteps(q: Q, itemId: string): Steps<boolean> {
+  return (yield* workStartSteps(q, itemId))?.idempotencyKey.startsWith(FRESH_START_KEY) === true;
+}
+
 export function* workStartsForKeyPrefixSteps(
   q: Q,
   workspaceId: string,
@@ -161,7 +167,6 @@ export type ProposedWorkInsert = {
   idempotencyKey: string;
   title: string;
   brief: WorkBrief;
-  mode: TaskMode;
   repository: string | null;
   issue: IssueRef | null;
   issueInstance?: string | null;
@@ -224,7 +229,7 @@ export function* insertProposedWorkSteps(
         itemId: input.itemId,
         workspaceId: input.workspaceId,
         idempotencyKey: input.idempotencyKey,
-        mode: input.mode,
+        mode: CODE,
         repository: input.repository,
         needsApproval: input.needsApproval ? 1 : 0,
         proposedBy: input.proposedBy,
@@ -248,7 +253,6 @@ export function* reviseProposedWorkSteps(
     title?: string;
     brief?: WorkBrief;
     repository?: string | null;
-    mode?: TaskMode;
     proposedPriority?: ProposedPriority | null;
     actorId?: string;
   },
@@ -278,7 +282,6 @@ export function* reviseProposedWorkSteps(
       .set({
         version: sql`${workStart.version} + 1`,
         ...(patch.repository !== undefined ? { repository: patch.repository } : {}),
-        ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
       })
       .where(
         and(
@@ -433,7 +436,6 @@ export function* proposedWorkSteps(q: Q, workspaceId: string) {
         acceptanceCriteria: brief?.acceptanceCriteria ?? null,
         version: start.version,
         repository: start.repository,
-        mode: start.mode as TaskMode,
         proposedPriority,
         proposedBy: start.proposedBy,
         proposedAt: start.proposedAt,
@@ -497,7 +499,7 @@ export function* connectedRepositorySteps(
   if (!mapped) return null;
   const [owner, repo] = mapped.repository.split("/");
   if (!owner || !repo) return null;
-  return { owner, repo, remoteUrl: `https://github.com/${owner}/${repo}.git` };
+  return hostedRepository(owner, repo);
 }
 
 /* Why: Work that already has its repository goes on after the owner removed the folder. */

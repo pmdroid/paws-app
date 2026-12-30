@@ -1,39 +1,23 @@
 import { journalCaught } from "../journal";
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { z } from "zod";
 import { isAbsolute, join } from "node:path";
 import { createRunnerInputStore } from "../runner-inputs";
 import { createRunnerModels, type createRunnerModelCatalog } from "../runner-models";
-import type { AgentProfiles } from "../config";
 import {
-  readSecretFile,
-  removeSecret,
-  saveSecret,
-  secretFileExists,
-  uncopiedSecretFile,
-} from "../credentials";
-import { createRunnerControl, createRunnerHttp } from "../runner-control";
-import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
-import {
-  initializeRunnerAuthority,
-  openRunnerAuthority,
-  startRunnerListener,
-  type RunnerListener,
+  createRunnerApi,
+  createRunnerControl,
+  createRunnerHttp,
+  type RunnerApi,
   type RunnerRequestLabels,
-} from "../runner-identity";
+} from "../runner-control";
+import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
 import { createRunnerResults } from "../runner-results";
 import { createRunnerHelpers } from "../runner-helpers";
-import { takeRejectedFields, type SignedRunnerCommand } from "../runner-protocol";
+import { takeRejectedFields, type RunnerCommandEnvelope } from "../runner-protocol";
 import { createRunnerHealth } from "../runner-health";
 import type { WorkspacePrincipal } from "../workspace";
-import { createRunnerWork, createRunnerWorkHttp, runnerFailureStatus } from "../runner-work";
+import { createRunnerWork, createRunnerWorkHttp } from "../runner-work";
 import { createGitProxyHttp, type FindRepositorySource } from "../git-proxy";
-import {
-  createAgentReadAccess,
-  createAgentReadTokens,
-  createRunnerRepositoryAccess,
-} from "../runner-repository-access";
+import { createCodeHostReadHttp, createRunnerRepositoryAccess } from "../runner-repository-access";
 import { createRepositoryCommandsHttp } from "../runner-repository-commands";
 import type { CodeHost } from "../plugins";
 import { createRunnerArtifactStore } from "../runner-artifacts";
@@ -44,7 +28,13 @@ import {
 } from "../runner-transcripts";
 import { createSealedRunnerFiles, type RunFileObjects } from "../run-files";
 import { createRunBundles, createRunBundlesHttp, type RunBundleObjects } from "../runner-bundles";
-import { runnerCommandRuns, type Db } from "../db";
+import {
+  connectableRunnersSteps,
+  runnerCommandRuns,
+  runnerForTokenSteps,
+  type Db,
+  type RunnerRecord,
+} from "../db";
 import {
   createAgentSessions,
   createAgentSessionsHttp,
@@ -53,59 +43,11 @@ import {
 
 export type RunnerRepositoryAccessOptions = {
   /* Invariant: Absent when the code host has no command line tool for the agent. */
-  agentReadToken?: CodeHost["agentReadToken"];
-  revokeToken?: (token: string) => Promise<void>;
+  agentRead?: CodeHost["agentRead"];
   granted?: (runId: string, repository: string) => Promise<{ commit: string } | null>;
   listed?: (runId: string, repository: string) => Promise<string | null>;
   source?: FindRepositorySource;
 };
-
-const SIGNING_FILE = "runner-command-key.pem";
-const AUTHORITY_FILE = "runner-authority.json";
-
-export async function initializeRunnerCoordinator(root: string) {
-  const ensured = await ensureRunnerCoordinator(root);
-  if (!ensured.created) throw new Error("Runner authority already exists");
-  return ensured.signingKeys;
-}
-
-export async function ensureRunnerCoordinator(
-  root: string,
-  createCommandKey: () => string = newCommandKey,
-) {
-  if (!isAbsolute(root)) throw new Error("Runner identity path must be absolute.");
-  const authorityPath = join(root, AUTHORITY_FILE);
-  const keyPath = rootKey(root);
-  const hasAuthority = secretFileExists(authorityPath);
-  const hasKey = secretFileExists(keyPath);
-  if (hasAuthority && hasKey)
-    return { created: false, signingKeys: signingIdentity(root).signingKeys };
-  if (uncopiedSecretFile(authorityPath) || uncopiedSecretFile(keyPath))
-    throw new Error(
-      "Runner identity files are not in the database secret table. Paws will not replace them with a new authority.",
-    );
-  if (hasAuthority || hasKey)
-    throw new Error(
-      `Runner identity is incomplete: ${hasAuthority ? SIGNING_FILE : AUTHORITY_FILE} is missing. Restore it from backup.`,
-    );
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  const written: string[] = [];
-  try {
-    await initializeRunnerAuthority(root);
-    written.push(authorityPath);
-    await saveSecret(keyPath, createCommandKey(), true);
-    written.push(keyPath);
-    return { created: true, signingKeys: signingIdentity(root).signingKeys };
-  } catch (error) {
-    for (const path of written.reverse()) await removeSecret(path);
-    throw error;
-  }
-}
-
-function newCommandKey() {
-  const { privateKey } = generateKeyPairSync("ed25519");
-  return privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-}
 
 export type { RunnerEnrollmentListener } from "./enrollment-listener";
 
@@ -124,24 +66,18 @@ export type RunnerServiceOptions = {
   eventKey: Buffer;
   secretsDir?: string;
   discoverModels?: boolean;
-  defaultProfiles?: () => AgentProfiles | undefined;
   modelCatalog?: ReturnType<typeof createRunnerModelCatalog>;
   checkSignIn?: boolean;
   providerPilot?: Parameters<typeof createRunnerWork>[0]["providerPilot"];
   agents?: Parameters<typeof createRunnerWork>[0]["agents"];
+  renewSignIn?: Parameters<typeof createRunnerWork>[0]["renewSignIn"];
 };
 
 export type RunnerHttpOptions = {
   root: string;
-  tls: { key: string; cert: string };
-  hostname?: string;
-  port: number;
   now?: () => number;
   repositoryAccess?: RunnerRepositoryAccessOptions;
-  skillsRoot?: string;
-  skillObjects?: RunFileObjects;
   publicUrl?: string | null;
-  runnerUrl?: string | null;
   enrollment?: { url: string; listener: RunnerEnrollmentListener } | null;
   serverCa?: string | null;
   storageReports?: RunnerRoute;
@@ -152,16 +88,15 @@ export type RunnerHttpOptions = {
 };
 
 export async function openRunnerServices(options: RunnerServiceOptions) {
-  if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
-  const signing = signingIdentity(options.root);
+  if (!isAbsolute(options.root)) throw new Error("The runner folder must be an absolute path.");
   const work = createRunnerWork({
     store: options.db,
-    keyId: signing.signingKeys[0].keyId,
-    privateKey: signing.privateKey,
     eventKey: options.eventKey,
     providerPilot: options.providerPilot,
     agents: options.agents,
+    renewSignIn: options.renewSignIn,
     onFirstHeartbeat: (runnerId) => models.refresh(runnerId),
+    onAgentsInstalled: (runnerId) => models.refresh(runnerId),
     ...(options.secretsDir ? { secretsDir: options.secretsDir } : {}),
     now: options.now,
   });
@@ -181,18 +116,19 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
   const helpers = createRunnerHelpers({
     store: options.db,
     credentials: (runnerId, envelopes) => work.attachCredentials(runnerId, envelopes),
-    keyId: signing.signingKeys[0].keyId,
-    privateKey: signing.privateKey,
     now: options.now,
   });
   const results = createRunnerResults({ store: options.db, work, now: options.now });
-  const health = createRunnerHealth({ store: options.db, work, now: options.now });
+  const health = createRunnerHealth({
+    store: options.db,
+    work,
+    now: options.now,
+    onResult: (runnerId) => models.refresh(runnerId),
+  });
   const models = createRunnerModels({
     store: options.db,
     work,
     now: options.now,
-    defaultProfiles: options.defaultProfiles,
-    secretsDir: options.secretsDir,
     catalog: options.modelCatalog,
   });
   const artifacts = createRunnerArtifactStore({
@@ -269,7 +205,6 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
   pruneRunBundles();
   return {
     db: options.db,
-    signingKeys: signing.signingKeys,
     work,
     results,
     health,
@@ -281,7 +216,7 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     agentSessions,
     runnerFiles,
     runBundles,
-    attachCredentials: (runnerId: string, envelopes: SignedRunnerCommand[]) =>
+    attachCredentials: (runnerId: string, envelopes: RunnerCommandEnvelope[]) =>
       work.attachCredentials(runnerId, envelopes),
     async stop() {
       clearInterval(modelTimer);
@@ -296,32 +231,24 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
 export type RunnerServices = Awaited<ReturnType<typeof openRunnerServices>>;
 
 export async function startRunnerHttp(services: RunnerServices, options: RunnerHttpOptions) {
-  if (!isAbsolute(options.root)) throw new Error("Runner identity path must be absolute.");
-  const authority = openRunnerAuthority(options.root);
-  const { work, results, helpers, health, artifacts, inputs, signingKeys } = services;
+  if (!isAbsolute(options.root)) throw new Error("The runner folder must be an absolute path.");
+  const { work, results, helpers, health, artifacts, inputs } = services;
   const db = services.db;
-  let listener: RunnerListener | undefined;
+  let api: RunnerApi | undefined;
   const control = createRunnerControl({
     store: db,
-    authority,
-    disconnect: (fingerprint) => listener?.revoke(fingerprint),
+    disconnect: (runnerId) => api?.disconnect(runnerId),
     now: options.now,
   });
-  const workHttp = createRunnerWorkHttp(work, {
-    skillsRoot: options.skillsRoot,
-    skillObjects: options.skillObjects,
-  });
+  const workHttp = createRunnerWorkHttp(work);
   const http = createRunnerHttp(control, {
     ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
     ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),
     hostConfig: async () => {
       const enrollmentUrl = options.enrollment?.url ?? options.publicUrl;
-      if (!enrollmentUrl || !listener) return null;
-      const runnerApi = new URL(options.runnerUrl ?? enrollmentUrl);
-      if (!options.runnerUrl) runnerApi.port = String(listener.port);
+      if (!enrollmentUrl) return null;
       return {
         controlPlaneUrl: new URL(enrollmentUrl).origin,
-        runnerApiUrl: runnerApi.origin,
         ...(options.serverCa ? { serverCa: options.serverCa } : {}),
       };
     },
@@ -340,18 +267,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       listed: options.repositoryAccess?.listed,
       now: options.now,
     });
-  const { agentReadToken, revokeToken } = options.repositoryAccess ?? {};
-  const agentRead =
-    agentReadToken && revokeToken
-      ? createAgentReadTokens({
-          tokenFor: agentReadToken,
-          revoke: revokeToken,
-          store: secretList(join(options.root, AGENT_READ_FILE)),
-          now: options.now,
-        })
-      : undefined;
-  void agentRead?.recover();
-  const agentReadAccess = agentRead ? createAgentReadAccess({ work, agentRead }) : undefined;
+  const codeHostRead = createCodeHostReadHttp({ work, read: options.repositoryAccess?.agentRead });
   const repositoryCommands = createRepositoryCommandsHttp({ store: db, now: options.now });
   const transcriptsHttp = services.transcripts
     ? createRunnerTranscriptsHttp(services.transcripts)
@@ -360,69 +276,54 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     ? createAgentSessionsHttp(services.agentSessions)
     : undefined;
   const runBundlesHttp = services.runBundles && createRunBundlesHttp(services.runBundles);
-  listener = await startRunnerListener({
-    tls: { ...options.tls, ca: authority.certificate },
-    hostname: options.hostname,
-    port: options.port,
+  const runnerApi = createRunnerApi<RunnerRecord>({
     now: options.now,
     takeLogDetail: takeRejectedFields,
     ...(options.observeRequest ? { observe: options.observeRequest } : {}),
-    async authorize(peer) {
-      try {
-        return await control.authenticate(peer);
-      } catch (caughtError1) {
-        journalCaught(caughtError1, "runner-coordinator.authorize.authenticate", null);
-        if (runnerFailureStatus(caughtError1) === 503) throw caughtError1;
-        return false;
-      }
-    },
-    revoked: (peer) => control.revoked(peer),
-    async fetch(request, peer, { id: runnerId, name }) {
-      const renewal = await http.runner(request, peer);
-      if (renewal) return withSigningKeys(renewal, signingKeys);
+    authorize: (tokenHash) => db.run((q) => runnerForTokenSteps(q, tokenHash)),
+    connectable: (runnerIds) => db.run((q) => connectableRunnersSteps(q, runnerIds)),
+    async route(request, { id: runnerId, name }) {
+      // Why: A runner asks this before it takes a new join code, to see whether its token still works.
+      if (request.method === "GET" && new URL(request.url).pathname === "/v1/identity")
+        return Response.json({ runnerId }, { headers: { "cache-control": "no-store" } });
       return (
         (await gitProxy?.(request, runnerId)) ??
+        (await codeHostRead(request, runnerId)) ??
         (await workHttp(request, runnerId, name)) ??
         (await results.fetch(request, runnerId)) ??
         (await helpers.fetch(request, runnerId)) ??
         (await health.fetch(request, runnerId)) ??
         (await repository?.(request, runnerId)) ??
-        (await agentReadAccess?.(request, runnerId)) ??
         (await repositoryCommands(request, runnerId)) ??
         (await artifacts.fetch(request, runnerId)) ??
         (await inputs.fetch(request, runnerId)) ??
         (await transcriptsHttp?.(request, runnerId)) ??
         (await agentSessionsHttp?.(request, runnerId)) ??
         (await runBundlesHttp?.(request, runnerId)) ??
-        retiredRetroCommands(request) ??
         (await options.storageReports?.(request, runnerId)) ??
         (await options.issueVms?.(request, runnerId)) ??
         new Response(null, { status: 404 })
       );
     },
   });
-  const hostEnrollment = async (request: Request) =>
-    withSigningKeys(await http.hostEnrollment(request), signingKeys);
+  api = runnerApi;
   const enrollment =
     options.enrollment &&
-    (await startEnrollmentListener(options.enrollment.listener, hostEnrollment).catch(
-      async (error: unknown) => {
-        await listener?.stop();
-        throw error;
-      },
-    ));
-  const timer = setInterval(() => {
-    control.expireConnections().catch((error: unknown) => {
-      journalCaught(error, "runner-coordinator.startRunnerHttp.expireConnections", null);
-    });
-  }, 1000);
-  timer.unref();
+    (await startEnrollmentListener(options.enrollment.listener, {
+      enroll: http.hostEnrollment,
+      api: runnerApi.fetch,
+    }).catch(async (error: unknown) => {
+      await runnerApi.stop();
+      throw error;
+    }));
+  const networkListeners = new Set<Awaited<ReturnType<typeof startEnrollmentListener>>>();
   return {
-    port: listener.port,
     control,
-    agentRead,
+    agentRead: options.repositoryAccess?.agentRead !== undefined,
+    /* Security: The dashboard's own address hands every `/v1/` request to this before it looks at a session. */
+    api: runnerApi.fetch,
+    endRevokedRequests: runnerApi.endRevoked,
     async reloadTls(tls: { key: string; cert: string }) {
-      await listener.reload({ ...tls, ca: authority.certificate });
       await enrollment?.reload(tls);
     },
     async browser(request: Request, principal: WorkspacePrincipal, sessionIds: readonly string[]) {
@@ -431,11 +332,25 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
       );
     },
     enrollmentPort: enrollment?.port ?? null,
-    hostEnrollment,
+    hostEnrollment: http.hostEnrollment,
+    /* Security: Plain HTTP, so `hostname` must be this computer's address in a network that encrypts its own traffic. */
+    async openNetworkListener(address: { hostname: string; port: number }) {
+      const listener = await startEnrollmentListener(
+        { ...address, tls: null },
+        { enroll: http.hostEnrollment, api: runnerApi.fetch },
+      );
+      networkListeners.add(listener);
+      return {
+        port: listener.port,
+        async stop() {
+          networkListeners.delete(listener);
+          await listener.stop();
+        },
+      };
+    },
     async stop() {
-      clearInterval(timer);
-      await enrollment?.stop();
-      await listener?.stop();
+      await runnerApi.stop();
+      await Promise.all([enrollment, ...networkListeners].map((listener) => listener?.stop()));
     },
   };
 }
@@ -450,10 +365,10 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
   });
   return {
     ...services,
-    port: http.port,
     enrollmentPort: http.enrollmentPort,
     control: http.control,
     agentRead: http.agentRead,
+    api: http.api,
     reloadTls: http.reloadTls,
     browser: http.browser,
     hostEnrollment: http.hostEnrollment,
@@ -463,59 +378,4 @@ export async function openRunnerCoordinator(options: RunnerServiceOptions & Runn
       await services.stop();
     },
   };
-}
-
-const AGENT_READ_FILE = "agent-read-tokens.json";
-
-function secretList(path: string) {
-  return {
-    read: () => z.array(z.string()).parse(JSON.parse(readSecretFile(path) ?? "[]")),
-    async write(tokens: readonly string[]) {
-      if (tokens.length) await saveSecret(path, JSON.stringify(tokens));
-      else await removeSecret(path);
-    },
-  };
-}
-
-function rootKey(root: string) {
-  return join(root, SIGNING_FILE);
-}
-
-function signingIdentity(root: string) {
-  const pem = readSecretFile(rootKey(root));
-  if (!pem) throw new Error("Runner command signing key is missing.");
-  const privateKey = createPrivateKey(pem);
-  if (privateKey.asymmetricKeyType !== "ed25519")
-    throw new Error("Runner command signing requires Ed25519.");
-  const publicKeyPem = createPublicKey(privateKey)
-    .export({ type: "spki", format: "pem" })
-    .toString();
-  const keyId = createHash("sha256").update(publicKeyPem).digest("hex");
-  return { privateKey, signingKeys: [{ keyId, publicKeyPem }] as const };
-}
-
-async function withSigningKeys(
-  response: Response,
-  signingKeys: readonly { keyId: string; publicKeyPem: string }[],
-) {
-  if (!response.ok) return response;
-  const body: unknown = await response.json();
-  if (body === null || typeof body !== "object")
-    throw new Error("Invalid runner identity response.");
-  return Response.json("certificate" in body ? { ...body, signingKeys } : body, {
-    status: response.status,
-    headers: response.headers,
-  });
-}
-
-/* Invariant: Retros are gone from Paws, but runners released before that still poll for retro commands. They get an empty list, and a retro they still hold is released and refused, so it ends. */
-export function retiredRetroCommands(request: Request): Response | null {
-  const path = new URL(request.url).pathname;
-  const json = (value: unknown, status = 200) =>
-    Response.json(value, { status, headers: { "cache-control": "no-store" } });
-  if (path === "/v1/retro-commands" && request.method === "GET") return json({ commands: [] });
-  const match = /^\/v1\/retro-commands\/[^/]+\/(ack|input|result|released)$/.exec(path);
-  if (!match || request.method !== "POST") return null;
-  if (match[1] === "released") return json({ ok: true });
-  return json({ error: "Retro command is fenced.", code: "fenced" }, 409);
 }

@@ -17,6 +17,8 @@ export function doingLabel(item: Pick<StatusItem, "doing" | "state">): string | 
       return on ? `Running on ${on}` : item.state === "verifying" ? "Running Closeout" : "Running";
     case "slot":
       return "Waiting for a free runner";
+    case "vm":
+      return "Starting its issue VM";
     case "paused":
       return `Paused: ${pastAgentName(doing.agent ?? "agent")} usage limit until ${utcClock(doing.until ?? "")} UTC`;
     case "person":

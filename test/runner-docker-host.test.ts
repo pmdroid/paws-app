@@ -1,15 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  AGENT_DOCKER_SOCKET,
-  agentDockerEnv,
-  RUNNER_DOCKER_SOCKET,
-  runnerDockerEnv,
-  type RunnerJob,
-} from "../src/runner-execution";
+import { AGENT_DOCKER_SOCKET, agentDockerEnv, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand } from "../src/runner-worker";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
@@ -26,24 +19,7 @@ function temporary(prefix: string) {
   return root;
 }
 
-test("workers get DOCKER_HOST only when the rootless Docker socket exists", async () => {
-  expect(RUNNER_DOCKER_SOCKET).toBe("/run/paws-docker/docker.sock");
-  const root = temporary("paws-docker-socket-");
-  const socket = join(root, "docker.sock");
-  expect(runnerDockerEnv(socket)).toEqual({});
-  writeFileSync(socket, "not a socket");
-  expect(runnerDockerEnv(socket)).toEqual({});
-  rmSync(socket);
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(socket, resolve));
-  try {
-    expect(runnerDockerEnv(socket)).toEqual({ DOCKER_HOST: `unix://${socket}` });
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("paws-agent executions get their own daemon's socket while its runtime directory exists", () => {
+test("turns get the Docker daemon's socket while its runtime directory exists", () => {
   expect(AGENT_DOCKER_SOCKET).toBe("/run/paws-agent-docker/docker.sock");
   const root = temporary("paws-agent-docker-");
   const socket = join(root, "paws-agent-docker", "docker.sock");
@@ -57,7 +33,10 @@ test("paws-agent executions get their own daemon's socket while its runtime dire
 
 test("the agent inherits the worker's local DOCKER_HOST and never a remote one", async () => {
   const seen: (string | undefined)[] = [];
-  for (const value of ["unix:///run/paws-docker/docker.sock", "tcp://docker.example.test:2376"]) {
+  for (const value of [
+    "unix:///run/paws-agent-docker/docker.sock",
+    "tcp://docker.example.test:2376",
+  ]) {
     process.env.DOCKER_HOST = value;
     const root = temporary("paws-docker-worker-");
     const outputDirectory = join(root, "output");
@@ -86,14 +65,13 @@ test("the agent inherits the worker's local DOCKER_HOST and never a remote one",
       outputDirectory,
       workRoot: work,
       home: root,
-      resultsGid: process.getgid!(),
       launch: { command: process.execPath, args: [fake, join(root, "trace.json"), script] },
       loginCommand: async (_command, _args, env) => {
         seen.push(env.DOCKER_HOST);
         return { exitCode: 0, stdout: "Logged in", stderr: "" };
       },
-      codexRateLimits: async () => ({ rateLimits: {} }),
+      rateLimits: async () => ({ rateLimits: {} }),
     });
   }
-  expect(seen).toEqual(["unix:///run/paws-docker/docker.sock", undefined]);
+  expect(seen).toEqual(["unix:///run/paws-agent-docker/docker.sock", undefined]);
 }, 30_000);

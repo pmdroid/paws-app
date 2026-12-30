@@ -7,32 +7,31 @@ import { tmpdir } from "node:os";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import { readRunnerJobInputs } from "../src/runner-execution";
 import type { RunnerCommand } from "../src/runner-protocol";
+import { sourceRepository } from "./local/source-repository";
+import { waitFor } from "./wait-for";
 
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-async function fixture(purpose: "answer" | "artifact", context: boolean) {
+async function fixture(type: "run" | "review", context: boolean) {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-inputs-"));
+  const source = sourceRepository(root);
   let now = Date.now();
   const spool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   mkdirSync(spool.root);
-  chmodSync(spool.root, 0o750);
+  chmodSync(spool.root, 0o700);
   const bytes = Buffer.from([0, 255, 20, 40]);
   const prompt = Buffer.from("restored Unicode context 🐕".repeat(4000));
-  const command: Extract<RunnerCommand, { type: "task" }> = {
+  const command: Extract<RunnerCommand, { type: "run" | "review" }> = {
     id: "command",
-    type: "task",
+    type,
     runnerId: "runner",
     workspaceId: "workspace",
     runId: "run",
     itemId: "item",
     generation: 1,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose,
+    repository: source.repository,
     issuedAt: now,
     expiresAt: now + 60_000,
     profile: { agent: "claude", model: null },
@@ -66,7 +65,7 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
       return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };
     },
     async pollCommands() {
-      return { commands, rejected: [], deniedRepositories: [] };
+      return { commands, rejected: [] };
     },
     pendingCommands: () => commands,
     async acknowledgeCommand() {},
@@ -74,7 +73,8 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
       grants++;
       return { token: String(grants), expiresAt: now + 6000 };
     },
-    async sendEvent() {
+    async sendEvent({ event }) {
+      if (event.type === "progress" && event.preparation) return { duplicate: false };
       throw new Error("No worker result");
     },
     async answers() {
@@ -82,9 +82,6 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
     },
     async postResult() {
       throw new Error("No worker result");
-    },
-    async renewCertificate() {
-      return paired;
     },
     async uploadArtifact() {
       throw new Error("No worker result");
@@ -103,11 +100,11 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
       spool,
       results: {
         root: join(root, "results"),
-        agentUid: process.getuid!(),
-        resultsGid: process.getgid!(),
+        runnerUid: process.getuid!(),
       },
       repositoryRoot: join(root, "repositories"),
       home: root,
+      networkGit: source.networkGit,
       now: () => now,
       broker: {
         async start(id) {
@@ -137,10 +134,10 @@ async function fixture(purpose: "answer" | "artifact", context: boolean) {
   };
 }
 
-for (const purpose of ["answer", "artifact"] as const)
+for (const type of ["run", "review"] as const)
   for (const context of [false, true])
-    test(`runtime downloads ${purpose} signed inputs${context ? " and context" : ""} before publication`, async () => {
-      const f = await fixture(purpose, context);
+    test(`runtime downloads signed ${type} inputs${context ? " and context" : ""} before publication`, async () => {
+      const f = await fixture(type, context);
       let runtime: Awaited<ReturnType<typeof openRunnerRuntime>> | undefined;
       try {
         const tokens: string[] = [];
@@ -155,7 +152,7 @@ for (const purpose of ["answer", "artifact"] as const)
         };
         runtime = await f.open();
         await runtime.tick();
-        for (let i = 0; i < 100 && !f.starts.length; i++) await Bun.sleep(1);
+        await waitFor(() => f.starts.length > 0);
         expect(f.starts.length).toBe(1);
         expect(tokens).toEqual(["1", "2"]);
         const stored = readRunnerJobInputs(f.spool, f.starts[0]!);
@@ -169,7 +166,7 @@ for (const purpose of ["answer", "artifact"] as const)
 
 for (const failure of ["missing-port", "corrupt", "expired", "stop", "cancel"] as const)
   test(`runtime refuses input publication after ${failure}`, async () => {
-    const f = await fixture("answer", true);
+    const f = await fixture("run", true);
     let entered!: () => void;
     const downloading = new Promise<void>((resolve) => {
       entered = resolve;
@@ -217,7 +214,7 @@ for (const failure of ["missing-port", "corrupt", "expired", "stop", "cancel"] a
           await ticking;
         }
       }
-      for (let i = 0; i < 100 && !f.stops.length; i++) await Bun.sleep(1);
+      await waitFor(() => f.stops.length > 0);
       expect(f.starts).toEqual([]);
       expect(f.stops.length).toBe(1);
       expect(readdirSync(f.spool.root)).toEqual([]);

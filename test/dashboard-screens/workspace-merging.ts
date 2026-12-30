@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import type { MergeSettingsView } from "../../src/dashboard/src/merge-settings";
 import { fullStatusFixture, mergeQueueOf } from "../../src/dashboard/test/fixtures";
-import { statusApi, type Screen } from "./screen";
+import { gitHubSession } from "./code-host";
+import { standaloneSession, statusApi, type Screen } from "./screen";
 
 const settings: MergeSettingsView = {
   default: { order: "queue", mainMoved: "ci" },
@@ -9,8 +10,6 @@ const settings: MergeSettingsView = {
   riskGate: { on: true },
   autoApproveHighRisk: false,
   ciFixAttempts: 3,
-  sessionDone: "settled",
-  sessionQuietMinutes: 10,
   overlapHold: true,
   conflictProneAfter: 2,
   conflictProneDays: 7,
@@ -48,6 +47,7 @@ const lanes = [
 ] as const;
 const api = {
   ...statusApi(),
+  "/api/auth/session": gitHubSession,
   "/api/settings/merging": settings,
   "/api/merge-queue": {
     ...queue,
@@ -71,7 +71,6 @@ const open =
   };
 
 export default [
-  { name: "workspace-merging-rules", path, api, ready, act: open("#rule-suggestions") },
   { name: "workspace-merging", path, api, ready },
   {
     name: "workspace-merging-more",
@@ -85,7 +84,7 @@ export default [
     path,
     api,
     ready,
-    act: open("#merge-session-group", "merge-pull-request-checks", "merge-session"),
+    act: open("#merge-hot-files-group", "merge-pull-request-checks"),
   },
   {
     name: "workspace-merging-files",
@@ -93,5 +92,12 @@ export default [
     api,
     ready,
     act: open("#merge-hot-files-group", "merge-hot-files"),
+  },
+  {
+    name: "workspace-merging-no-code-host",
+    path,
+    widths: [1440, 390],
+    api: { ...api, "/api/auth/session": { ...standaloneSession, codeHostMissing: true } },
+    ready,
   },
 ] satisfies Screen[];

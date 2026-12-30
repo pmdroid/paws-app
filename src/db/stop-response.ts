@@ -1,4 +1,5 @@
 import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { hostAddress, readHostAddress } from "../core";
 import { type Q, type Steps, type Db } from "./db";
 import type { WorkItemRecord } from "./items";
 import { enqueueIssuePullUpdateSteps } from "./issue-source-updates";
@@ -10,10 +11,13 @@ export type ItemBranchState = typeof itemBranchState.$inferSelect;
 
 export type ItemPullRequest = Omit<
   typeof itemPullRequest.$inferSelect,
-  "publishedHead" | "openFindingsLine"
+  "publishedHead" | "openFindingsLine" | "draft" | "readyMarkedAt"
 >;
 
-type RecordedPullRequest = ItemPullRequest & { published?: { head: string; line: string } };
+type RecordedPullRequest = ItemPullRequest & {
+  draft?: number;
+  published?: { head: string; line: string };
+};
 
 export function* recordItemBranchStateSteps(q: Q, state: ItemBranchState): Steps<void> {
   const { itemBranchState } = q.t;
@@ -57,6 +61,9 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
       .onConflictDoUpdate({
         target: itemPullRequest.itemId,
         set: {
+          ...(before?.pullNumber !== pull.pullNumber
+            ? { readyMarkedAt: null, draft: pull.draft ?? 0 }
+            : {}),
           pullNumber: pull.pullNumber,
           pullUrl: sql`COALESCE(excluded.pull_url, ${itemPullRequest.pullUrl})`,
           ...findings,
@@ -78,12 +85,15 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
   const url =
     pull.pullUrl ??
     (repository
-      ? `https://github.com/${repository.owner}/${repository.repo}/pull/${pull.pullNumber}`
+      ? hostAddress("change", {
+          repository: `${repository.owner}/${repository.repo}`,
+          number: pull.pullNumber,
+        })
       : null);
   if (url === null) return;
   yield* enqueueIssuePullUpdateSteps(q, {
     itemId: pull.itemId,
-    repository: /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(url)?.[1] ?? "",
+    repository: readHostAddress("change", url)?.repository ?? "",
     number: pull.pullNumber,
     url,
     state: "open",
@@ -134,6 +144,42 @@ export function* listItemPullRequestsSteps(
       })
       .from(itemPullRequest)
       .where(inArray(itemPullRequest.itemId, [...itemIds])),
+  );
+}
+
+/* Why: Every item that opened or merged one of these pull requests, finished ones too, in any workspace. Paws can close out a pull request that it didn't record as the item's own. */
+export function* listPullRequestItemsSteps(
+  q: Q,
+  { owner, repo }: { owner: string; repo: string },
+  pullNumbers: readonly number[],
+) {
+  if (pullNumbers.length === 0) return [];
+  const { itemPullRequest, remoteMergeFact, workItemRepository } = q.t;
+  const numbers = [...pullNumbers];
+  return yield* q.all(
+    q.orm
+      .select({ itemId: itemPullRequest.itemId, pullNumber: itemPullRequest.pullNumber })
+      .from(itemPullRequest)
+      .innerJoin(workItemRepository, eq(workItemRepository.itemId, itemPullRequest.itemId))
+      .where(
+        and(
+          sql`lower(${workItemRepository.owner}) = lower(${owner})`,
+          sql`lower(${workItemRepository.repo}) = lower(${repo})`,
+          inArray(itemPullRequest.pullNumber, numbers),
+        ),
+      )
+      .union(
+        q.orm
+          .select({ itemId: remoteMergeFact.itemId, pullNumber: remoteMergeFact.pullNumber })
+          .from(remoteMergeFact)
+          .where(
+            and(
+              sql`lower(${remoteMergeFact.repositoryOwner}) = lower(${owner})`,
+              sql`lower(${remoteMergeFact.repositoryName}) = lower(${repo})`,
+              inArray(remoteMergeFact.pullNumber, numbers),
+            ),
+          ),
+      ),
   );
 }
 

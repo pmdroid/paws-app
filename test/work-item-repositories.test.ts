@@ -1,3 +1,4 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -10,13 +11,12 @@ import {
   rememberWorkItemRepositoryChoiceSteps,
   saveWorkItemRepositoryQuestionSteps,
   insertQueuedItem,
-  openPawsStore,
 } from "../src/db";
 import { copyMigratedPglite } from "./pglite";
 import { answerQuestionPg, openQuestionPg } from "./questions";
 
 async function openStore(pgliteDir: string) {
-  const opened = await openPawsStore({ url: null, pgliteDir });
+  const opened = await openStoreWithAgents({ url: null, pgliteDir });
   return { db: opened.store, close: opened.close };
 }
 

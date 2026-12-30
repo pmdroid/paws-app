@@ -23,9 +23,8 @@ type PushInput = {
 export async function pushWithLease(
   input: PushInput & { head?: string; expected: string | null },
 ): Promise<void> {
-  const needsProof = input.branch.startsWith("paws-ci/") && input.expected !== input.head;
   const known = await currentRemote(input);
-  if (!needsProof && input.head !== undefined && known === input.head) return;
+  if (input.head !== undefined && known === input.head) return;
   if (known !== undefined && known !== input.expected)
     throw new BranchMovedError(input.branch, known);
   try {
@@ -34,20 +33,16 @@ export async function pushWithLease(
       input.gitExec,
       async (helper) => {
         const args = [...helper.argsPrefix, "push"];
-        if (needsProof) args.push("--porcelain");
         args.push(`--force-with-lease=refs/heads/${input.branch}:${input.expected ?? ""}`);
         args.push(input.url, `${input.ref ?? "HEAD"}:refs/heads/${input.branch}`);
-        const result = await helper.exec(args, { cwd: input.worktree, env: helper.env });
-        // Security: Git can report success without a write if a concurrent push used the same SHA.
-        if (needsProof && /^=\t/m.test(result.stdout))
-          throw new BranchMovedError(input.branch, input.head ?? null);
+        await helper.exec(args, { cwd: input.worktree, env: helper.env });
       },
       { sleep: input.sleep },
     );
   } catch (error) {
     if (isGitCommandError(error) && /\(stale info\)/.test(error.stderr)) {
       const tip = await currentRemote(input);
-      if (!needsProof && input.head !== undefined && tip === input.head) return;
+      if (input.head !== undefined && tip === input.head) return;
       throw new BranchMovedError(input.branch, tip ?? null);
     }
 

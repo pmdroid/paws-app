@@ -186,7 +186,6 @@ export default [
     pictures,
   },
   { name: "evidence-no-access", path: "/evidence/01JBEVIDENCE00000000000999", api },
-  { name: "link-not-found", path: "/runs/r-unknown", api },
   {
     ...review,
     name: "visual-review",

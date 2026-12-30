@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
+  pluginSettings,
   type IssueConnectionChange,
   type IssueProvider,
   type IssueProviderConnection,
@@ -19,10 +21,12 @@ import { createIntakePollSource } from "./catchup";
 import { createLinearClient, LinearHttpError, type LinearClient } from "./graphql";
 import { createLinearFileTransfer } from "./files";
 import { createSessionStarter } from "./start-session";
+import { parseLinearSessionTarget } from "./session-target";
 import { sessionCreatedKey } from "./events";
 import { createLinearIssueDelegation } from "./issue-delegation";
 import { assignmentStarts } from "./plugin-redelegation";
-import { createLinearIssueProvider } from "./issue-provider";
+import { startedFromPawsKey } from "./redelegation";
+import { createLinearIssueProvider, linkAccountKey, linkNoticeIds } from "./issue-provider";
 import { readLinearMember } from "./membership";
 import {
   exchangeLinearCode,
@@ -43,6 +47,7 @@ import { createLinearTracker } from "./tracker";
 import { parseAgentEvent, verifyLinearDelivery } from "./webhook";
 import {
   createLinearSessionMirror,
+  LINEAR_MIRROR_DETAILS,
   linearMirrorSettings,
   type LinearSessionMirror,
 } from "./session-mirror";
@@ -56,7 +61,84 @@ export const LINEAR_SOURCE_ENV = {
   refreshToken: "LINEAR_REFRESH_TOKEN",
 } as const;
 
-const TEXT = { type: "string", minLength: 1, maxLength: 4096, pattern: "^\\S+$" } as const;
+const level = (value: (typeof LINEAR_MIRROR_DETAILS)[number], description: string) =>
+  z.literal(value).meta({ title: value[0]!.toUpperCase() + value.slice(1), description });
+const sessionEnd = (value: string, title: string) => z.literal(value).meta({ title });
+
+/* Invariant: Paws reads these four by name from any tracker that declares them. */
+const sessionValues = {
+  updates: z
+    .union([
+      level("quiet", "Questions, the pull request and the final result."),
+      level("standard", "Also Closeout, CI, review and merge progress."),
+      level("detailed", "Also the agent's own progress notes."),
+    ])
+    .default("standard")
+    .meta({
+      title: "Updates on issues you delegate",
+      description:
+        "How much Paws posts to the Linear session. A question shows on the issue in Paws at every level.",
+      scope: "member",
+      workspaceDefault: true,
+    }),
+  mirrorQuestions: z.boolean().default(true).meta({
+    title: "Mirror questions to Linear",
+    description:
+      "Posts questions, reminders and answers given in Paws to the Linear session. A question can always be answered in Paws.",
+  }),
+  sessionDone: z
+    .union([
+      sessionEnd("pull_request", "When the pull request opens"),
+      sessionEnd("ci_green", "When CI is green"),
+      sessionEnd("settled", "When CI is green and the pull request has been quiet"),
+    ])
+    .default("pull_request")
+    .meta({
+      title: "When Paws finishes the Linear session",
+      description:
+        "Linear notifies you when the session finishes. Paws keeps fixing review comments and CI either way.",
+    }),
+  sessionQuietMinutes: z.int().min(1).max(120).default(10).meta({
+    title: "Quiet minutes",
+    description:
+      "How long the pull request has to be quiet, from 1 to 120 minutes. Counts only when the session waits for a quiet pull request.",
+  }),
+};
+const values = z.strictObject({
+  clientId: z.string().max(4096).regex(/^\S*$/).optional().meta({
+    title: "OAuth client ID",
+    description: "In Linear, create an OAuth application with the callback URL from this page.",
+  }),
+  webhooks: z
+    .boolean()
+    .default(false)
+    .meta({
+      title: "Take webhooks",
+      description: `Off: Paws polls Linear and checks no webhook. ${LINEAR_SOURCE_ENV.webhooks} wins when it is set.`,
+    }),
+  team: z.string().max(200).optional().meta({
+    title: "Team",
+    description: "A team key or ID to poll. Leave empty for every team Paws is delegated in.",
+  }),
+  appUserId: z.string().max(200).optional().meta({
+    title: "App user ID",
+    description: "Only when Linear's viewer must match a known app user.",
+  }),
+  ...sessionValues,
+});
+const secrets = z.strictObject({
+  clientSecret: z.string().meta({
+    title: "OAuth client secret",
+    description: "From the same OAuth application in Linear.",
+    credentialKind: "linear-client-secret",
+  }),
+  webhookSecret: z.string().meta({
+    title: "Webhook signing secret",
+    description:
+      "Switch on webhooks in the same application, enter the webhook URL from this page and copy its signing secret.",
+    credentialKind: "linear-webhook-secret",
+  }),
+});
 
 export const linearSourceDefinition = definePlugin({
   kind: "issue-provider",
@@ -64,46 +146,49 @@ export const linearSourceDefinition = definePlugin({
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  configSchema: {
-    type: "object",
-    properties: {
-      clientId: {
-        ...TEXT,
-        title: "OAuth client ID",
-        description: "From the Paws app in Linear.",
+  hosts: ["linear.app"],
+  settings: pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values,
+    secrets,
+    actions: [
+      { id: "connect", label: "Connect", kind: "connect", when: "disconnected" },
+      { id: "check", label: "Check", kind: "check", when: "connected" },
+      {
+        id: "disconnect",
+        label: "Disconnect",
+        kind: "run",
+        when: "connected",
+        confirm:
+          "Paws stops taking work from Linear and forgets which accounts are linked. The settings stay.",
       },
-      clientSecret: {
-        ...TEXT,
-        writeOnly: true,
-        title: "OAuth client secret",
-        description: "From your Linear OAuth app.",
+      {
+        id: "link",
+        label: "Link your account",
+        kind: "connect",
+        scope: "member",
+        when: "disconnected",
       },
-      webhookSecret: {
-        ...TEXT,
-        writeOnly: true,
-        title: "Webhook signing secret",
-        description: "From the webhook settings in Linear.",
+      {
+        id: "unlink",
+        label: "Unlink your account",
+        kind: "run",
+        scope: "member",
+        when: "connected",
       },
-      webhooks: {
-        type: "boolean",
-        title: "Take webhooks",
-        description: `Off: Paws polls Linear and checks no webhook. ${LINEAR_SOURCE_ENV.webhooks} wins when it is set.`,
+    ],
+    links: [
+      {
+        label: "Create an OAuth application in Linear",
+        url: "https://linear.app/settings/api/applications/new",
       },
-      team: {
-        type: "string",
-        maxLength: 200,
-        title: "Team",
-        description: "A team key or ID to poll. Leave empty for every team Paws is delegated in.",
-      },
-      appUserId: {
-        type: "string",
-        maxLength: 200,
-        title: "App user ID",
-        description: "Only when Linear's viewer must match a known app user.",
-      },
-    },
-    additionalProperties: false,
-  },
+    ],
+    copy: [
+      { id: "callback-url", label: "Callback URL" },
+      { id: "webhook-url", label: "Webhook URL" },
+    ],
+  }),
 });
 
 export type LinearSourceSettings = {
@@ -158,6 +243,7 @@ const RECONNECT = "reconnect";
 const WEBHOOK_SESSION = "webhook-session-at";
 const WEBHOOK_MISSED = "webhook-missed-at";
 const WEBHOOK_SEEN = "webhook-session";
+const WEBHOOK_SILENCE_MS = 60 * 60_000;
 const REFRESH_LOCK = "token-refresh";
 const REFRESH_LOCK_MS = 30_000;
 const REFRESH_POLL_MS = 1_000;
@@ -176,12 +262,14 @@ const COMMENT_THREAD_QUERY = `query PawsSourceCommentThread($id: String!) { view
 const USER_QUERY = `query PawsSourceUser($id: String!) { user(id: $id) { id name email active app } }`;
 
 const FIX = {
-  client: "Save the Linear OAuth client ID and secret in Integrations.",
-  linear: "Disconnect Linear on the Integrations page and connect it again.",
+  client: "Save the Linear OAuth client ID and secret under Workspace › Plugins › Linear.",
+  linear: "Disconnect Linear under Workspace › Plugins › Linear and connect it again.",
+  scopes:
+    "Disconnect Linear under Workspace › Plugins › Linear and connect it again, and accept every permission Linear asks for.",
   team: "Check the Linear team setting, LINEAR_TEAM or LINEAR_TEAM_ID, or clear them to poll every team.",
-  webhook: "Save the Linear webhook signing secret in Integrations.",
+  webhook: "Save the Linear webhook signing secret under Workspace › Plugins › Linear.",
   delivery:
-    "In Linear, open Settings > API > Applications > Paws, re-enable its webhook at the address the Integrations page shows, and check its recent deliveries.",
+    "In Linear, open Settings > API > Applications > Paws, re-enable its webhook at the address that Workspace › Plugins › Linear shows, and check its recent deliveries.",
 } as const;
 
 type StoredToken = StoredLinearToken & { clientId: string | null };
@@ -213,6 +301,43 @@ function tokenOf(text: string | null): StoredToken | null {
   } catch {
     return null;
   }
+}
+
+const LABELS = {
+  linear: "Linear",
+  "linear-client": "OAuth client",
+  "linear-scopes": "Granted scopes",
+  "linear-workspace": "Linear workspace",
+  "linear-team": "Linear team",
+  "linear-webhook": "Webhook signing secret",
+  "linear-webhook-delivery": "Webhook deliveries",
+};
+
+/* Why: Paws asks for these scopes when it connects. A token without one of them fails later, on
+ * the first issue that needs it, so the check names the missing scope now.
+ */
+function scopeRow(token: Pick<StoredLinearToken, "scope"> | null): IssueProviderHealthRow | null {
+  if (token === null) return null;
+  const wanted = LINEAR_APP_SCOPES.split(",");
+  if (token.scope === null)
+    return {
+      id: "linear-scopes",
+      label: LABELS["linear-scopes"],
+      ok: true,
+      level: "note",
+      detail: "Linear didn't say which scopes it granted",
+    };
+  const granted = new Set(token.scope.split(/[\s,]+/).filter(Boolean));
+  const missing = wanted.filter((scope) => !granted.has(scope));
+  return missing.length === 0
+    ? { id: "linear-scopes", label: LABELS["linear-scopes"], ok: true, detail: wanted.join(", ") }
+    : {
+        id: "linear-scopes",
+        label: LABELS["linear-scopes"],
+        ok: false,
+        detail: `the token lacks ${missing.join(", ")}`,
+        fix: FIX.scopes,
+      };
 }
 
 function installationOf(value: JsonValue | null): Installation | null {
@@ -399,12 +524,18 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     return install;
   }
 
+  /* Why: An admin can save the settings in another Paws process, so the mirror reads them for each event. */
+  async function savedConfig(context: IssueSourceContext): Promise<JsonValue> {
+    const saved = await context.host?.savedConfigs?.(context.install.workspaceId);
+    return (saved?.get(context.install.id) as JsonValue | undefined) ?? context.config;
+  }
+
   async function webhookSecretOf(
     context: IssueSourceContext,
     batch?: ReadonlyMap<string, unknown>,
   ): Promise<string | null> {
     // Security: A different web process can rotate the secret or disconnect this installation.
-    const current = batch ?? (await context.host?.webhookConfigs?.(context.install.workspaceId));
+    const current = batch ?? (await context.host?.savedConfigs?.(context.install.workspaceId));
     if (current && !current.has(context.install.id)) return null;
     const settings = current
       ? linearSourceSettings(current.get(context.install.id), envOf(context))
@@ -414,7 +545,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
 
   async function deliveries() {
     const active = [...installs.values()];
-    const current = await active[0]?.context.host?.webhookConfigs?.();
+    const current = await active[0]?.context.host?.savedConfigs?.();
     return Promise.all(
       active
         .filter(({ context }) => !current || current.has(context.install.id))
@@ -490,8 +621,15 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     client: LinearClient,
   ): Promise<IssueProviderHealthRow[]> {
     const settings = settingsOf(context);
-    const row = (id: string, ok: boolean, detail: string, fix?: string): IssueProviderHealthRow =>
-      ok || fix === undefined ? { id, label: id, ok, detail } : { id, label: id, ok, detail, fix };
+    const row = (
+      id: keyof typeof LABELS,
+      ok: boolean,
+      detail: string,
+      fix?: string,
+    ): IssueProviderHealthRow =>
+      ok || fix === undefined
+        ? { id, label: LABELS[id], ok, detail }
+        : { id, label: LABELS[id], ok, detail, fix };
     const rows: IssueProviderHealthRow[] = [
       settings.client === "unset"
         ? row("linear-client", false, "no Linear OAuth client", FIX.client)
@@ -516,6 +654,10 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       } catch (error) {
         rows.push(row("linear", false, messageOf(error), FIX.linear));
       }
+    if (link.connected) {
+      const scopes = scopeRow(tokenOf(await context.state.secret(TOKEN)));
+      if (scopes) rows.push(scopes);
+    }
     const installation = installationOf(await context.state.get(INSTALLATION));
     rows.push(
       installation === null
@@ -546,26 +688,45 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       } catch (error) {
         rows.push(row("linear-team", false, messageOf(error), FIX.team));
       }
-    if (settings.webhooks) {
+    if (settings.webhooks)
       rows.push(
         (await webhookSecretOf(context)) === null
           ? row("linear-webhook", false, "no webhook signing secret saved", FIX.webhook)
           : row("linear-webhook", true, "secret configured (settings)"),
       );
-      const session = await context.state.get(WEBHOOK_SESSION);
-      const missed = await context.state.get(WEBHOOK_MISSED);
-      rows.push(
-        typeof missed === "number" && missed > (typeof session === "number" ? session : -Infinity)
-          ? row(
-              "linear-webhook-delivery",
-              false,
-              "Linear session webhooks aren't arriving; Paws is polling every minute",
-              FIX.delivery,
-            )
-          : row("linear-webhook-delivery", true, "no sign Linear disabled the webhook"),
-      );
-    }
     return rows;
+  }
+
+  /* Why: Two signs that Linear disabled the webhook: Paws found a session by polling that no webhook announced, or nothing arrived for an hour while work is open. */
+  async function webhookHealth(
+    context: IssueSourceContext,
+  ): Promise<IssueProviderHealthRow | null> {
+    if (!settingsOf(context).webhooks) return null;
+    const { state, install } = context;
+    const [session, missed] = [await state.get(WEBHOOK_SESSION), await state.get(WEBHOOK_MISSED)];
+    const { lastAt = null, openWork = false } =
+      (await context.host?.webhookDeliveries?.(install.instance)) ?? {};
+    const row = { id: "linear-webhook-delivery", label: LABELS["linear-webhook-delivery"] };
+    const warning = {
+      ...row,
+      fix: FIX.delivery,
+      ...(lastAt === null ? {} : { lastOkAt: lastAt }),
+    };
+    if (typeof missed === "number" && missed > (typeof session === "number" ? session : -Infinity))
+      return {
+        ...warning,
+        ok: false,
+        detail: "Linear session webhooks aren't arriving; Paws is polling every minute",
+      };
+    if (lastAt !== null && openWork && context.now() - lastAt > WEBHOOK_SILENCE_MS)
+      return {
+        ...warning,
+        ok: true,
+        level: "warn",
+        detail:
+          "Linear may have disabled the Paws webhook: nothing arrived for over an hour while work is open",
+      };
+    return { ...row, ok: true, detail: "no sign Linear disabled the webhook" };
   }
 
   const mirrors = new WeakMap<IssueSourceContext, LinearSessionMirror>();
@@ -576,7 +737,6 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       createLinearSessionMirror({
         activityDetail: context.host?.activityDetail,
         sessionUrl: context.host?.sessionUrl,
-        mirrorQuestions: context.host?.mirrorQuestions,
         log: context.host?.log,
         instance: context.install.instance,
         sessions: createLinearTracker(client),
@@ -596,7 +756,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
           return isRecord(comment?.["agentSession"]) || (author !== null && author === viewer);
         },
         state: context.state,
-        settings: async () => linearMirrorSettings(context.config),
+        settings: async () => linearMirrorSettings(await savedConfig(context)),
         now: context.now,
       });
     mirrors.set(context, made);
@@ -611,12 +771,13 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
     const appUserId = async () => {
       return installationOf(await state.get(INSTALLATION))?.appUserId ?? settings.appUserId;
     };
-    const delegated = createLinearIssueDelegation(client);
+    const delegation = createLinearIssueDelegation(client);
     const pollSource = createIntakePollSource(client, {
       teamId: settings.team,
       appUserId: settings.appUserId,
     });
     const tracker = createLinearTracker(client);
+    let requesting: { issueId: string; sessionId: string | null } | null = null;
     const assignments = assignmentStarts({
       context,
       poll: pollSource,
@@ -635,6 +796,12 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       pollSource,
       connection: () => connection(context),
       mirror: mirrorOf(context),
+      state,
+      takeRequestingSession: (issueId) => {
+        const request = requesting;
+        requesting = null;
+        return request?.issueId === issueId ? request.sessionId : undefined;
+      },
       appUserId,
       users: async (linearUserId) => {
         const data = await client.query(
@@ -693,21 +860,40 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       return [notice({ change, occurredAtMs })];
     }
 
+    async function removeLinkNotice(issueId: string) {
+      try {
+        const key = linkAccountKey(issueId);
+        const ids = linkNoticeIds(await state.get(key));
+        if (!ids.length) return;
+        for (const id of ids)
+          await tracker.deleteIssueAttachment!(id, { signal: AbortSignal.timeout(10_000) });
+        await state.delete(key);
+      } catch {
+        context.host?.log?.("Linear could not remove the account link notice.");
+      }
+    }
+
     return {
       ...base,
       async prepareStart(issueId, eventId, at) {
-        if (!assignments.matches(issueId, eventId, at)) return true;
-        const viewer = await appUserId();
-        return !!viewer && assignments.prepare(issueId, eventId, at, viewer);
+        requesting = null;
+        if (assignments.matches(issueId, eventId, at)) {
+          const viewer = await appUserId();
+          if (!viewer || !(await assignments.prepare(issueId, eventId, at, viewer))) return false;
+        }
+        await removeLinkNotice(issueId);
+        return true;
       },
       async startAllowed(issueId, { eventId, occurredAtMs, finalAttempt }) {
         const sessionId = /^session:(.+):created$/.exec(eventId)?.[1];
         const assigned = assignments.matches(issueId, eventId, occurredAtMs);
         if (!sessionId && !assigned) return false;
+        requesting = { issueId, sessionId: sessionId ?? null };
         if (sessionId && (await assignments.reserved(issueId, sessionId))) return false;
         const viewer = await appUserId();
         if (!viewer) throw new Error("Linear app identity is unavailable.");
-        const observed = await delegated(issueId, viewer, AbortSignal.timeout(10_000)).catch(
+        const observed = await delegation(issueId, viewer, AbortSignal.timeout(10_000)).then(
+          ({ delegated }) => delegated,
           (error: unknown) => {
             if (!finalAttempt || assigned) throw error;
             // Why: Match the built-in fallback only after the intake retry budget is exhausted.
@@ -722,7 +908,20 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         if (observed) await mirror.observeDelegate(issueId, occurredAtMs);
         return true;
       },
+      async accepts(issue, request) {
+        const viewer = await appUserId();
+        if (!viewer) throw new Error("Linear app identity is unavailable.");
+        const { externalId } = issue;
+        const signal = request?.signal ?? AbortSignal.timeout(10_000);
+        const { open, delegated } = await delegation(externalId, viewer, signal);
+        return delegated || (open && (await state.get(startedFromPawsKey(externalId))) !== null);
+      },
       canReadTeam: (teamId, request) => access.team(teamId, request),
+      async projects(cursor, request) {
+        const app = installationOf(await state.get(INSTALLATION));
+        if (!app || !access.projects) throw new Error("Connect this tracker again.");
+        return access.projects({ ...app, cursor, team: settings.team }, request);
+      },
       files: {
         origin: "https://uploads.linear.app",
         download: createLinearFileTransfer({
@@ -762,6 +961,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         return result;
       },
       health: () => health(context, client),
+      webhookHealth: () => webhookHealth(context),
     };
   }
 
@@ -857,7 +1057,7 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
         };
       }
       if (settings.clientId === null || settings.clientSecret === null)
-        throw new Error("Save the Linear OAuth client ID and secret in Integrations first.");
+        throw new Error("Save the Linear OAuth client ID and secret first.");
       const verifier = randomBytes(32).toString("base64url");
       await context.state.setSecret(PKCE, verifier);
       return {
@@ -941,37 +1141,43 @@ export function createLinearSource(options: LinearSourceOptions = {}) {
       return waiting;
     },
 
-    async startSession(workspaceId, target, url, signal, authorize, receive) {
-      const install = installed(workspaceId);
-      const { context } = install;
-      const app = installationOf(await context.state.get(INSTALLATION));
-      if (!app) throw new Error("Linear is not connected.");
-      const auth = authOf(context);
-      return createSessionStarter({
-        client: clientOf(context, {
-          ...auth,
-          async assertAuthorized() {
-            await auth.assertAuthorized?.();
-            if (installs.get(workspaceId) !== install)
-              throw new Error("The Linear installation changed.");
-            await authorize(app.organizationId);
-          },
-        }),
-        log: context.host?.log,
-        appUserId: app.appUserId,
-        organizationId: app.organizationId,
-        async receive(session) {
-          if (!(await receive(session, sessionCreatedKey(session.sessionId)))) return;
-          await mirrorOf(context).delegated(
-            {
-              linearSessionId: session.sessionId,
-              issueId: session.issueId,
-              createdAtMs: session.createdAtMs,
+    sessionStart: {
+      hint: "An issue identifier, or the link to a root comment thread.",
+      example: "ENG-123 or a Linear comment link",
+      target: parseLinearSessionTarget,
+      async start(workspaceId, target, url, signal, authorize, receive) {
+        const install = installed(workspaceId);
+        const { context } = install;
+        const app = installationOf(await context.state.get(INSTALLATION));
+        if (!app) throw new Error("Linear is not connected.");
+        const auth = authOf(context);
+        return createSessionStarter({
+          client: clientOf(context, {
+            ...auth,
+            async assertAuthorized() {
+              await auth.assertAuthorized?.();
+              if (installs.get(workspaceId) !== install)
+                throw new Error("The Linear installation changed.");
+              await authorize(app.organizationId);
             },
-            { signal },
-          );
-        },
-      })(target, url, signal);
+          }),
+          log: context.host?.log,
+          appUserId: app.appUserId,
+          organizationId: app.organizationId,
+          async receive(session) {
+            if (!(await receive(session, sessionCreatedKey(session.sessionId)))) return;
+            await context.state.set(startedFromPawsKey(session.issueId), session.createdAtMs);
+            await mirrorOf(context).delegated(
+              {
+                linearSessionId: session.sessionId,
+                issueId: session.issueId,
+                createdAtMs: session.createdAtMs,
+              },
+              { signal },
+            );
+          },
+        })(target, url, signal);
+      },
     },
 
     async member(workspaceId, userId, signal) {

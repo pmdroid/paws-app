@@ -51,6 +51,8 @@ export type CloudIssueVmDriverOptions = {
   preparedVms: readonly (BuiltInVm & { adapter: PreparedVmAdapter })[];
   readToken: (provider: string) => string | null | Promise<string | null>;
   bootstrap: (provider: string) => Promise<RunnerBootstrap>;
+  /* Invariant: Rejects when a new VM at this provider could not reach Paws. */
+  checkNetwork?: ((provider: string) => Promise<void>) | undefined;
   preparedSnapshots?(provider: string): PreparedSnapshots | undefined;
   now?: () => number;
   onPhase?: IssueVmPhaseObserver;
@@ -87,7 +89,7 @@ export function lazyBootstrap(
     stageToken: async (vm, token) => (await load()).stageToken(vm, token),
     joinNetwork: async (vm) => (await load()).joinNetwork(vm),
     enroll: async (vm) => (await load()).enroll(vm),
-    startRunner: async (vm, mode) => (await load()).startRunner(vm, mode),
+    startRunner: async (vm, ...rest) => (await load()).startRunner(vm, ...rest),
     resetIdentity: async (vm) => (await load()).resetIdentity(vm),
     installAgents: async (vm, ...rest) => (await load()).installAgents(vm, ...rest),
     sealImage: async (vm) => (await load()).sealImage(vm),
@@ -223,13 +225,23 @@ export function createCloudIssueVmDrivers(
     ...(options.clock ? { clock: options.clock } : {}),
   });
 
-  const checked = (provider: string, driver: IssueVmDriver): IssueVmDriver => ({
-    ...driver,
-    async create(id, call) {
-      await options.bootstrap(provider);
-      return driver.create(id, call);
-    },
-  });
+  const before = (
+    driver: IssueVmDriver,
+    check: (() => Promise<unknown>) | undefined,
+  ): IssueVmDriver =>
+    check
+      ? {
+          ...driver,
+          async create(id, call) {
+            await check();
+            return driver.create(id, call);
+          },
+        }
+      : driver;
+  const { checkNetwork } = options;
+  /* Invariant: Goes around everything else, so a refusal reserves, bills and creates nothing. A VM that already exists keeps its address, so waking it isn't checked. */
+  const inNetwork = (provider: string, driver: IssueVmDriver) =>
+    before(driver, checkNetwork && (() => checkNetwork(provider)));
 
   const drivers: Record<string, IssueVmDriver> = {};
   for (const vm of options.remoteVms) {
@@ -245,12 +257,15 @@ export function createCloudIssueVmDrivers(
           return vm.createWith((yield* vmPluginValuesSteps(q, target)).values);
         }),
     });
-    drivers[provider] = createProviderIssueVmDriver(rowOf(vm), machines, {
-      ...shared,
-      snapshot: () => null,
-      verifyWake: verifyRemoteWake(adapter),
-      getVm: getVm(adapter),
-    });
+    drivers[provider] = inNetwork(
+      provider,
+      createProviderIssueVmDriver(rowOf(vm), machines, {
+        ...shared,
+        snapshot: () => null,
+        verifyWake: verifyRemoteWake(adapter),
+        getVm: getVm(adapter),
+      }),
+    );
   }
   for (const vm of options.preparedVms) {
     const { definition, adapter } = vm;
@@ -258,18 +273,20 @@ export function createCloudIssueVmDrivers(
     const machines = createPreparedIssueVms({
       ...vms(provider),
       provider,
+      deletedOnStop: definition.vm?.deletedOnStop,
       adapter,
       rememberedId: (name) => issueVmProviderVmId(store, name),
       bootstrap: lazyBootstrap(() => options.bootstrap(provider)),
       prepared: options.preparedSnapshots?.(provider),
     });
-    drivers[provider] = checked(
+    const driver = createProviderIssueVmDriver(rowOf(vm), machines, {
+      ...shared,
+      snapshot: (id) => snapshot(definition, id),
+      getVm: getVm(adapter),
+    });
+    drivers[provider] = inNetwork(
       provider,
-      createProviderIssueVmDriver(rowOf(vm), machines, {
-        ...shared,
-        snapshot: (id) => snapshot(definition, id),
-        getVm: getVm(adapter),
-      }),
+      before(driver, () => options.bootstrap(provider)),
     );
   }
   const { installed, setupVms = [] } = given;
@@ -280,7 +297,8 @@ export function createCloudIssueVmDrivers(
   ];
   for (const { plugin, own } of plugins) {
     const id = plugin.definition.name;
-    if (id === "host" || (id === "hetzner" && !own) || id in drivers) continue;
+    if (id === "host" || (plugin.definition.vm?.onlyAdminServers && !own) || id in drivers)
+      continue;
     try {
       const billing = pluginBilling(plugin, store, now, own);
       const driver = installedVmDriver(plugin, {
@@ -300,7 +318,14 @@ export function createCloudIssueVmDrivers(
           return recordingJoins(store, now, await installed.bootstrap(plugin));
         },
       });
-      if (driver) drivers[id] = billing.guard(driver);
+      if (driver) {
+        const guarded: IssueVmDriver = {
+          ...billing.guard(driver),
+          ...(own ? { onlyAdminServers: true } : {}),
+        };
+        const remote = plugin.runnerBootstrap?.kind === "remote-exec";
+        drivers[id] = remote ? inNetwork(id, guarded) : guarded;
+      }
     } catch {
       journal(`Could not initialize the issue VM driver for ${id}.`);
     }

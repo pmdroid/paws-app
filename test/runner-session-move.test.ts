@@ -1,6 +1,7 @@
+import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,8 +25,7 @@ import {
 } from "../src/db";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import { checkRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { currentPhasesForItemsSteps } from "../src/item-phase";
@@ -77,18 +77,14 @@ async function setup() {
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(issuer);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
   const runners: Record<"a" | "b", string> = { a: "", b: "" };
   for (const name of ["a", "b"] as const) {
-    const key = await createRunnerKey(join(root, `client-${name}`));
-    const pending = { name: name.toUpperCase(), csr: key.csr };
+    const pending = { name: name.toUpperCase() };
     runners[name] = (
       await control.enroll({
         ...pending,
@@ -97,11 +93,8 @@ async function setup() {
     ).runnerId;
     await exec(sql`UPDATE runner SET status='active' WHERE id=${runners[name]}`);
   }
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -116,7 +109,7 @@ async function setup() {
   });
   const base = "1".repeat(40);
   const head = "2".repeat(40);
-  const refs = new Map([["refs/heads/main", base]]);
+  const refs = new Map<string, string | Promise<string>>([["refs/heads/main", base]]);
   const instanceId = await runnerFixtureInstance(db, now);
   const backend = createRemoteAgentRunner({
     store: db,
@@ -146,12 +139,11 @@ async function setup() {
     waitFor(
       async () => {
         for (const envelope of await work.commands(runnerId)) {
-          const verified = verifyRunnerCommand(envelope, {
-            trustedKeys: new Map([["fixture", signing.publicKey]]),
+          const verified = checkRunnerCommand(envelope, {
+            agentRules: runnerAgentRules,
             runnerId,
             workspaceId: workspace.id,
             now,
-            allowedRepositories: ["fixture/repository"],
             claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
           });
           if (verified.ok) {
@@ -766,7 +758,7 @@ test("a held start shows its step with an unchanged since and leaves no row howe
     ),
   );
   const rows = () => db.run((q) => itemPhaseObservationsSteps(q, [record.id]));
-  const turn = (held: Promise<void>) =>
+  const turn = () =>
     context.backend.forItem(record.id)({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
@@ -776,19 +768,21 @@ test("a held start shows its step with an unchanged since and leaves no row howe
       worktreePath: join(context.root, "workspace"),
       pawsRoot: context.root,
       networkGit: async () => "",
-      testLane: () => held,
     });
+  const branch = `refs/heads/${(await getWorkItem(db, record.id))!.branchName}`;
   let refuse!: (error: Error) => void;
-  const refused = turn(new Promise((_, reject) => (refuse = reject)));
+  context.refs.set(branch, new Promise<string>((_, reject) => (refuse = reject)));
+  const refused = turn();
   const preparing = await waitFor(async () => {
     const found = await context.phase(record.id);
     return found?.text === "Preparing starting commit" ? found : undefined;
   });
   expect(await context.phase(record.id, context.now + 1_953_000)).toEqual(preparing);
-  refuse(new Error("lane refused"));
-  await expect(refused).rejects.toThrow("lane refused");
+  refuse(new Error("start refused"));
+  await expect(refused).rejects.toThrow("start refused");
   expect(await rows()).toEqual([]);
-  const started = turn(Promise.resolve());
+  context.refs.delete(branch);
+  const started = turn();
   const command = (await context.next(runners.a)) as RunCommand;
   await waitFor(async () => (await rows()).length === 0, { what: "the start row to end" });
   await context.finish(command, runners.a);

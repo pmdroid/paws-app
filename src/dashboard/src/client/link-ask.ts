@@ -185,7 +185,6 @@ export function linkAskOffers(ask: StatusLinkAsk, decision: LinkAskDecisionName)
 }
 
 export interface LinkAskCardOptions {
-  linear?: boolean;
   sourceless?: boolean;
 }
 
@@ -195,8 +194,7 @@ export function linkAskAnchor(hash: string): boolean {
 
 export function decisionScope(ask: StatusLinkAsk, options: LinkAskCardOptions): string {
   const sourceless = options.sourceless ?? false;
-  const linear = options.linear !== false ? ` ${ISSUE_REPLY[ask.kind]}` : "";
-  return `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${sourceless ? LINK_ASK_ANSWERERS : `${LINK_ASK_ANSWERERS}${linear}`}`;
+  return `${ask.head ? `Commit <span class="mono">${esc(ask.head.slice(0, 7))}</span>. ` : ""}${answerersLine(ask.kind, sourceless)}`;
 }
 
 export function linkAskCard(question: StatusQuestion, options: LinkAskCardOptions = {}): string {

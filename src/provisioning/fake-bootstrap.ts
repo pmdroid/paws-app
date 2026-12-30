@@ -37,11 +37,12 @@ export type FakeBootstrap = RunnerBootstrap & {
   readonly tokens: string[];
   readonly installed: Set<string>;
   readonly agentRequests: string[];
+  readonly agentLists: Map<string, string>;
   fail(
     step: FakeBootstrapCall["step"],
     message: string,
     times?: number,
-    join?: NetworkJoinFailure,
+    join?: NetworkJoinFailure | "unreachable",
   ): void;
   scriptInstallStatus(status: InstallStatus, times?: number): void;
 };
@@ -66,9 +67,10 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
   const tokens: string[] = [];
   const installed = new Set<string>();
   const agentRequests: string[] = [];
+  const agentLists = new Map<string, string>();
   const running = new Map<string, number>();
   type Failure = { step: FakeBootstrapCall["step"]; message: string; times: number };
-  const failures: (Failure & { join?: NetworkJoinFailure | undefined })[] = [];
+  const failures: (Failure & { join?: NetworkJoinFailure | "unreachable" | undefined })[] = [];
   const statuses: { status: InstallStatus; times: number }[] = [];
   const enrolled = new Map<string, EnrolledRunner>();
 
@@ -79,7 +81,14 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
     if (failure === undefined) return;
     failure.times -= 1;
     if (failure.times <= 0) failures.splice(index, 1);
-    throw new BootstrapError(STEP[step], `${vm}: ${failure.message}`, { join: failure.join });
+    const { join } = failure;
+    const unreachable = join === "unreachable";
+    throw Object.assign(
+      new BootstrapError(STEP[step], `${vm}: ${failure.message}`, {
+        join: unreachable ? undefined : join,
+      }),
+      { unreachable },
+    );
   }
 
   function scripted(): InstallStatus | null {
@@ -98,6 +107,7 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
     tokens,
     installed,
     agentRequests,
+    agentLists,
 
     fail(step, message, times = 1, join) {
       failures.push({ step, message, times, join });
@@ -170,8 +180,9 @@ export function createFakeBootstrap(options: FakeBootstrapOptions = {}): FakeBoo
       return runner;
     },
 
-    async startRunner(vm) {
+    async startRunner(vm, _mode, agentsSha256) {
       record("startRunner", vm);
+      if (agentsSha256) agentLists.set(vm, agentsSha256);
     },
 
     async resetIdentity(vm) {

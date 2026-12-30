@@ -1,4 +1,4 @@
-import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
+import { agentsYaml } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { createCloseoutGate } from "../../src/closeout";
 import { useGitReader } from "../../src/closeout-spec";
 import type { AgentProfiles } from "../../src/config";
 import {
+  freezeAcceptance,
   JobLoop,
   OutboxDispatcher,
   listJobs,
@@ -89,13 +90,20 @@ items:
 const reviewInstruction = "LOCAL_REVIEW_SENTINEL: verify the complete issue acceptance criteria.";
 const issueBody = "ACCEPTANCE_SENTINEL: preserve archived rows when the team answers yes.";
 const token = "local-fake-token";
-async function scenario(name: string, reviewerText = "[]", agents: Partial<AgentProfiles> = {}) {
+const passedReview = JSON.stringify({
+  findings: [],
+  issueMatch: { hash: freezeAcceptance(null).hash, points: [], notAskedFor: [], notChecked: 0 },
+});
+async function scenario(
+  name: string,
+  reviewerText = passedReview,
+  agents: Partial<AgentProfiles> = {},
+) {
   const dir = join(evidenceRoot, name);
   const pawsRoot = join(dir, "paws");
   const bare = join(dir, "origin.git");
   const seed = join(dir, "seed");
   mkdirSync(pawsRoot, { recursive: true });
-  writeInstallationAgents(pawsRoot, agents);
   await git("init", "--bare", "-b", "main", bare);
   await git("clone", bare, seed);
   mkdirSync(join(seed, ".agents/skills/local-review"), { recursive: true });
@@ -173,16 +181,15 @@ async function scenario(name: string, reviewerText = "[]", agents: Partial<Agent
               ...["Verified", " locally."].map(chunk),
             ];
     const agent = input.profile?.agent ?? (input.role === "reviewer" ? "codex" : "claude");
-    const defaultModels = {
+    const defaultModels: Record<string, string> = {
       claude: "test-claude-model",
       codex: "test-codex-model",
-      grok: "test-grok-model",
       opencode: "test-opencode-model",
     };
-    const selectedModel = input.profile?.model ?? defaultModels[agent];
+    const selectedModel = input.profile?.model ?? defaultModels[agent]!;
     const script: FakeScript = {
-      model: defaultModels[agent],
-      models: [...new Set([defaultModels[agent], selectedModel])],
+      model: defaultModels[agent]!,
+      models: [...new Set([defaultModels[agent]!, selectedModel])],
       steps: [...steps, { type: "end", stopReason: "end_turn" }],
     };
     const scriptPath = join(dir, `agent-${sequence}.json`);
@@ -483,7 +490,7 @@ try {
       states: malformed.states,
       merges: malformed.merged.length,
     });
-    const codex = await scenario("codex", "[]", {
+    const codex = await scenario("codex", passedReview, {
       implementer: { agent: "codex", model: "test-codex-implementer" },
       reviewer: { agent: "codex", model: "test-codex-reviewer" },
     });
@@ -498,7 +505,7 @@ try {
           .map((launch) => launch.profile),
       },
     );
-    const incompatible = await scenario("same-model", "[]", {
+    const incompatible = await scenario("same-model", passedReview, {
       implementer: { agent: "codex", model: null },
     });
     observe(

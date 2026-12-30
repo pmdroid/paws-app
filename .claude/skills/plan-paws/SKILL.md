@@ -21,7 +21,7 @@ Specs that look solid still miss hard cases, agents misread existing code, and p
 - **One behaviour change, one module.** A dashboard change in an area owned separately is its own issue.
 - **Aim for under about 500 changed lines.** Past about 800, split. Issues of 700 to 900 lines ran out of review rounds every time. Bigger work splits into issues that each merge on their own and leave main green.
 - **Split by file.** Issues with disjoint file sets run in parallel and merge without rebasing onto each other. Issues that edit the same file must be chained with a blocks relation, or they conflict in the merge queue.
-- **Runner first, then Paws.** Runner code reaches hosts only with a release, and Paws must never rely on a runner command no release has. Put the runner side in its own issue, release it, then file the Paws side that uses it and raises `MINIMUM_RUNNER_VERSION`.
+- **Runner first, then Paws.** Runner code reaches hosts only with a release, and Paws must never rely on a runner command no release has. Put the runner side in its own issue, release it, then file the Paws side that uses it.
 - **Give every slice a stop rule.** "If an area has nothing to convert, change nothing, list the blockers and end" keeps an agent from inventing work. "Stop at a file boundary near the budget and list the rest under Left for later" keeps a PR small.
 
 ## The issue
@@ -72,7 +72,7 @@ Answer every case that applies, for anything touching runners, credentials, acco
 
 - **Runner and Paws versions.** Is it safe when the runner is newer than the deployed Paws, and when Paws is newer than the oldest admitted runner? A new protocol field must be accepted by the deployed Paws before any runner sends it. Strict schemas reject unknown fields with 403.
 - **Every delivery path.** Agent turns, helpers, probes and login checks are separate command kinds and some have separate routes. Name which ones the change must reach, and test each.
-- **Every agent and sign-in mode.** Claude, Codex, Grok and OpenCode, each with a stored file, a central refreshable sign-in, an API key or an OAuth token. Per-agent tables must cover all of them; say what happens for an unsupported combination.
+- **Every agent and sign-in mode.** Claude, Codex and OpenCode, each with a stored file, a central refreshable sign-in, an API key or an OAuth token. Per-agent tables must cover all of them; say what happens for an unsupported combination.
 - **Blast radius.** When one element of a batch fails (one command in a poll, one row in a sweep), only that element fails.
 - **Settings against the fleet.** Does a default only some runners can serve (a model, an agent) break work? Does a change strand items that are already waiting?
 - **Retries and bounds.** Every network call, loop, retry and page has a deadline or limit. An error that can't change by waiting asks through `ask()` instead of spending attempts. No failure state latches forever.

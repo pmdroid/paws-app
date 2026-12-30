@@ -1,25 +1,21 @@
-import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
-import { openExecutionJournal } from "../../src/runner-journal";
-import { remoteTestPermit, type RunnerWorkerEvent } from "../../src/runner-worker";
-import { waitFor } from "../wait-for";
+import { runnerAgentRules } from "../../src/plugins";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "../runner-instance-fixture";
 import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
+  shareIssueVmRunners,
 } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { createAcpActivityReporter } from "../../src/loop";
-import { createHash, randomBytes, randomUUID, generateKeyPairSync } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   putWorkspaceUser,
-  accrueAwake,
-  runnerTestCapacitySteps,
   listAgentBindings,
   recordAccountObservation,
   consumeWorkspaceBootstrap,
@@ -30,7 +26,6 @@ import {
   bindWorkItemRepositorySteps,
   getWorkItem,
   saveCheckpoint,
-  saveTaskMode,
   saveHook,
   deleteHookSteps,
   listAgentCloseout,
@@ -49,7 +44,6 @@ import {
 } from "../../src/db";
 import { workspaceId, issueWorkspaceBootstrap, workspaceTokenHash } from "../../src/workspace";
 import { createRunnerControl } from "../../src/runner-control";
-import { initializeRunnerAuthority, createRunnerKey } from "../../src/runner-identity";
 import { createRunnerWork, createRunnerWorkHttp } from "../../src/runner-work";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
@@ -58,7 +52,7 @@ import { createRemoteAgentRunner } from "../../src/runner-backend";
 import { createRunnerInputStore } from "../../src/runner-inputs";
 import {
   RUNNER_LEASE_GRACE_MS,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommand,
   type RunnerInputFile,
 } from "../../src/runner-protocol";
@@ -66,7 +60,6 @@ import {
   ArtifactRejectedError,
   candidateRef,
   mirrorPath,
-  prepareRepositorySnapshot,
   recoverAcpConversation,
   runDir,
   type RunAgentOptions,
@@ -112,8 +105,7 @@ export async function probeRunnerBackend(
   {
     interruptionOnly = false,
     timeoutOnly = false,
-    testPermitsOnly = false,
-  }: { interruptionOnly?: boolean; timeoutOnly?: boolean; testPermitsOnly?: boolean } = {},
+  }: { interruptionOnly?: boolean; timeoutOnly?: boolean } = {},
 ) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const { db, close } = await tempStore();
@@ -205,16 +197,12 @@ export async function probeRunnerBackend(
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(issuer);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
-  const key = await createRunnerKey(join(root, "client"));
-  const pending = { name: "VM", csr: key.csr };
+  const pending = { name: "VM" };
   const runnerId = (
     await control.enroll({
       ...pending,
@@ -222,11 +210,8 @@ export async function probeRunnerBackend(
     })
   ).runnerId;
   await setRunner(runnerId, { status: "active" });
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -332,25 +317,14 @@ export async function probeRunnerBackend(
         ),
       )
     )[0]?.at;
-    await work.heartbeat(
-      selectedRunnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-    );
+    await work.heartbeat(selectedRunnerId, {}, undefined, undefined, undefined, [
+      { runId: command.runId, generation: command.generation, commandId: command.id },
+    ]);
     await setRunner(selectedRunnerId, { lastSeenAt: lastSeen ?? null });
   }
   async function drainCancels(selectedRunnerId: string) {
     for (const envelope of await work.commands(selectedRunnerId)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type !== "cancel") continue;
       seen.add(command.id);
       await work.acknowledge(selectedRunnerId, command.id);
@@ -361,12 +335,11 @@ export async function probeRunnerBackend(
     const until = performance.now() + 10_000;
     while (performance.now() < until) {
       for (const envelope of await work.commands(selectedRunnerId)) {
-        const v = verifyRunnerCommand(envelope, {
-          trustedKeys: new Map([["fixture", signing.publicKey]]),
+        const v = checkRunnerCommand(envelope, {
+          agentRules: runnerAgentRules,
           runnerId: selectedRunnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           accountBindings: new Set(
             (await listAgentBindings(db, workspace.id))
               .filter((binding) => binding.runnerId === selectedRunnerId)
@@ -503,7 +476,7 @@ export async function probeRunnerBackend(
     const denied = await item();
     await assert.rejects(
       backend.forItem(denied.id)(input(denied)),
-      /No available paired runner .*outside the runner workspace repository access/,
+      /No available runner .*outside the runner workspace repository access/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
     await seed(db, (q) =>
@@ -516,268 +489,6 @@ export async function probeRunnerBackend(
     observe("remote selection denies unmapped Linear repositories before dispatch", true, {
       commands: 0,
     });
-    if (testPermitsOnly) {
-      await db.transaction(function* (q) {
-        yield* q.exec(
-          q.orm
-            .insert(q.t.runnerCapacity)
-            .values({ runnerId, capacity: 3 })
-            .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 3 } }),
-        );
-        yield* q.exec(
-          q.orm.insert(q.t.runnerHostStatus).values({
-            runnerId,
-            reportedAt: now,
-            cpuCount: 16,
-            memoryTotalBytes: 64 * 1024 ** 3,
-          }),
-        );
-      });
-      mkdirSync(join(source, ".agents"));
-      writeFileSync(
-        join(source, ".agents", "closeout.yaml"),
-        `
-specVersion: "0.1"
-items:
-  - { id: plain, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30 }
-  - { id: sized, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30, resources: { cpus: 8, memory_gb: 12 } }
-`,
-      );
-      await git(["-C", source, "add", "."]);
-      await git(["-C", source, "commit", "-m", "Check policy"]);
-      await git(["-C", source, "update-ref", "refs/remotes/origin/main", "HEAD"]);
-      writeFileSync(join(source, "result.txt"), "changed");
-      const journalRoot = join(root, "permit-journal");
-      mkdirSync(journalRoot, { mode: 0o700 });
-      const journal = openExecutionJournal(journalRoot);
-      const active: Promise<unknown>[] = [];
-      const controllers: AbortController[] = [];
-      const gates: Array<() => void> = [];
-      const observations: RunnerWorkerEvent[] = [];
-      let mono = 0;
-      const options = { ...backendOptions, mono: () => mono };
-      const start = async () => {
-        const record = await item();
-        const signal = new AbortController();
-        controllers.push(signal);
-        const turn = (runner = createRemoteAgentRunner(options), stop = signal) => {
-          const running = runner.forItem(record.id)(
-            input(record, { signal: stop.signal, networkGit: undefined }),
-          );
-          active.push(running);
-          void running.catch(() => undefined);
-          return running;
-        };
-        const worker = new AbortController();
-        controllers.push(worker);
-        const running = turn();
-        const command = await Promise.race([
-          next(),
-          running.then(() => assert.fail("Turn ended before dispatch")),
-        ]);
-        assert(command.type === "run");
-        const { runId, generation, id: commandId } = command;
-        const owner = { runnerId, runId, generation };
-        const { token } = await work.issueGrant({ ...owner, commandId });
-        const grant = { ...owner, token };
-        const execution = journal.admit(command, now)!;
-        let bytes = "";
-        let flushed = Promise.resolve();
-        let exited = false;
-        const emit = (event: RunnerWorkerEvent) => {
-          if (exited) return;
-          observations.push(event);
-          bytes += JSON.stringify(event) + "\n";
-          const snapshot = Buffer.from(bytes);
-          flushed = flushed.then(async () => {
-            await journal.ingest(execution.id, snapshot);
-            for (const delivery of journal.pending(execution.id)) {
-              await work.event({ ...grant, ...delivery });
-              journal.sent(execution.id, delivery.sequence);
-            }
-          });
-          active.push(flushed);
-          void flushed.catch(() => undefined);
-        };
-        const retries: Array<() => void> = [];
-        const permit = remoteTestPermit(
-          emit,
-          async (requestId) => {
-            await flushed;
-            return (await waitFor(
-              async () => {
-                const answers = await results.answers({
-                  ...grant,
-                  after: journal.answerCursor(execution.id),
-                });
-                const match = answers.find(
-                  (row) => journal.requestId(execution.id, row.sequence) === requestId,
-                );
-                if (match) journal.answered(execution.id, match.sequence);
-                return match;
-              },
-              { what: "stored test permit answer", timeoutMs: 15_000 },
-            ))!;
-          },
-          (call) => {
-            const started = mono;
-            emit({ type: "agent_wait_started", ...call });
-            return () => emit({ type: "agent_wait_ended", ...call, waitedMs: mono - started });
-          },
-          (progress, testPermit) =>
-            emit({
-              type: "closeout",
-              progress:
-                testPermit && progress.type === "finished" ? { ...progress, testPermit } : progress,
-            }),
-          (ms, abort) => {
-            assert.equal(ms, 5000);
-            const gate = Promise.withResolvers<void>();
-            retries.push(gate.resolve);
-            abort.addEventListener("abort", () => gate.reject(abort.reason), { once: true });
-            return gate.promise;
-          },
-        );
-        const started = Promise.withResolvers<void>();
-        const finish = Promise.withResolvers<void>();
-        gates.push(finish.resolve);
-        const session = createCloseoutSession(source, {
-          policy: async () => workspacePolicyFiles(source),
-          signal: worker.signal,
-          withTestPermit: (check, resources, abort, execute) =>
-            permit(check, resources, abort, async (progress) => {
-              started.resolve();
-              await finish.promise;
-              abort.throwIfAborted();
-              return execute(progress);
-            }),
-        });
-        return {
-          record,
-          grant,
-          command,
-          running,
-          turn,
-          signal,
-          session,
-          started,
-          finish,
-          retries,
-          flush: () => flushed,
-          async submit() {
-            exited = true;
-            worker.abort();
-            finish.resolve();
-            await flushed;
-            return results.submit({
-              ...grant,
-              result: { ...result(command), cancelled: true, stopReason: "cancelled" },
-            });
-          },
-        };
-      };
-      const lane = () =>
-        db.run(function* (q) {
-          const { runnerTestPermit: permit } = q.t;
-          const granted = yield* q.all(
-            q.orm
-              .select({ cpus: permit.cpus })
-              .from(permit)
-              .where(and(eq(permit.runnerId, runnerId), isNotNull(permit.grantedAt))),
-          );
-          return {
-            cpus: granted.reduce((sum, row) => sum + row.cpus, 0),
-            capacity: yield* runnerTestCapacitySteps(q, runnerId),
-          };
-        });
-      const retry = (run: Awaited<ReturnType<typeof start>>, check: Promise<string>) =>
-        Promise.race([
-          waitFor(() => run.retries.shift(), {
-            what: "denied permit retry",
-            timeoutMs: 15_000,
-          }).then((resume) => resume!),
-          check.then(assert.fail),
-        ]);
-      try {
-        const first = await start();
-        const second = await start();
-        assert.equal(await first.session.run("plain"), "plain passed.");
-        assert.equal(observations.length, 0);
-        const firstCheck = first.session.run("sized");
-        void firstCheck.catch(() => undefined);
-        await Promise.race([first.started.promise, firstCheck.then(assert.fail)]);
-        assert.equal((await lane()).capacity.cpus, 14);
-        assert.equal((await lane()).cpus, 8);
-        const secondCheck = second.session.run("sized");
-        void secondCheck.catch(() => undefined);
-        const nextAttempt = await retry(second, secondCheck);
-        assert(
-          observations.some(
-            (event) =>
-              event.type === "progress" && event.text.includes(`held by ${first.record.id}`),
-          ),
-        );
-        assert.equal((await lane()).cpus, 8);
-        const before = (await getWorkItem(db, second.record.id))!;
-        mono += 5000;
-        await advance(now + 5000);
-        const during = (await accrueAwake(db, second.record.id, mono, now)).item;
-        assert.equal(during.waitingMs - before.waitingMs, 5000);
-        assert.equal(during.implementMs, before.implementMs);
-        const storedAnswer = () => results.answered(first.grant.runId, first.grant.generation, 2);
-        assert.equal(await storedAnswer(), '{"granted":true}');
-        const permitExpiry = () =>
-          db.run(function* (q) {
-            const { runnerTestPermit } = q.t;
-            return (yield* q.one(
-              q.orm
-                .select()
-                .from(runnerTestPermit)
-                .where(eq(runnerTestPermit.runId, first.grant.runId)),
-            ))?.expiresAt;
-          });
-        const expiresAt = await permitExpiry();
-        first.signal.abort(new PawsShutdown());
-        await first.running.catch(() => undefined);
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.runnerWork)
-            .set({ consumedSequence: 1 })
-            .where(eq(q.t.runnerWork.runId, first.grant.runId)),
-        );
-        const reattach = new AbortController();
-        controllers.push(reattach);
-        first.turn(createRemoteAgentRunner(options), reattach);
-        await waitFor(
-          async () => ((await runnerWorkOf(first.grant.runId))?.consumedSequence ?? 0) >= 2,
-        );
-        assert.equal(await permitExpiry(), expiresAt);
-        assert.equal(await storedAnswer(), '{"granted":true}');
-        first.finish.resolve();
-        assert.equal(await firstCheck, "sized passed.");
-        await first.flush();
-        await waitFor(async () => (await lane()).cpus === 0, {
-          what: "finished progress releases permit",
-        });
-        nextAttempt();
-        await Promise.race([second.started.promise, secondCheck.then(assert.fail)]);
-        const firstAgain = first.session.run("sized");
-        const resume = await retry(first, firstAgain);
-        await second.submit();
-        await second.running;
-        assert.equal((await lane()).cpus, 0);
-        resume();
-        await assert.rejects(secondCheck, { name: "AbortError" });
-        assert.equal(await firstAgain, "sized passed.");
-        observe("in-turn checks share the test permit across runs and Paws restarts", true, null);
-      } finally {
-        for (const controller of controllers) controller.abort(new PawsShutdown());
-        for (const resolve of gates) resolve();
-        await Promise.allSettled(active);
-        journal.close();
-      }
-      return;
-    }
     if (timeoutOnly) {
       const minute = 60_000;
       for (const [limit, counted, attempts] of [
@@ -1375,13 +1086,12 @@ items:
     await saveHook(
       db,
       {
-        id: "uploaded-guard",
+        id: "guard-hook",
         event: "after_edit",
         matcher: null,
-        command: '"$PAWS_SKILL_DIR/hooks/check.sh"',
+        command: "./scripts/check.sh",
         timeoutSeconds: 60,
         agents: ["codex"],
-        skill: "guard",
       },
       Date.now(),
     );
@@ -1395,11 +1105,11 @@ items:
     let hookCommand = await next();
     while (hookCommand.type !== "run" || hookCommand.itemId !== hookRun.id)
       hookCommand = await next();
-    assert.equal(hookCommand.hooks?.[0]?.skill, "guard");
+    assert.equal(hookCommand.hooks?.[0]?.command, "./scripts/check.sh");
     hookStop.abort();
     await hooked.catch(() => undefined);
     while ((await work.commands(runnerId)).length) await next();
-    await db.run((q) => deleteHookSteps(q, "uploaded-guard"));
+    await db.run((q) => deleteHookSteps(q, "guard-hook"));
     await clearHostStatus(runnerId);
     await git(["-C", source, "reset", "--hard", base]);
     const detached = await item();
@@ -1708,7 +1418,7 @@ items:
     const reviewCommandInput = (record: Awaited<ReturnType<typeof item>>) =>
       input(record, {
         role: "reviewer",
-        profile: { agent: "codex", model: "review-model" },
+        profile: { agent: "codex", model: "reviewer-v2" },
         readOnly: true,
         reviewCommand: { base: reviewBase },
       });
@@ -1765,7 +1475,8 @@ items:
         commandText === "[]" &&
         refusedReviews.length === 2 &&
         /read-only reviewer work/.test(refusedReviews[0]!) &&
-        /Claude or Codex model/.test(refusedReviews[1]!),
+        refusedReviews[1] ===
+          "A review command needs a reviewer with a model and a review command of its own",
       { reviewCommand: commandReview.reviewCommand, commandText, refusedReviews },
     );
     const transcriptObjects = createFakeRunnerTranscriptObjects();
@@ -1799,7 +1510,7 @@ items:
       },
     });
     async function seal(
-      command: Extract<RunnerCommand, { type: "run" | "review" | "task" }>,
+      command: Extract<RunnerCommand, { type: "run" | "review" }>,
       token: string,
       executionId: string,
       bytes: Buffer,
@@ -1823,334 +1534,231 @@ items:
         sha256: createHash("sha256").update(bytes).digest("hex"),
       });
     }
-    for (const purpose of ["answer", "artifact"] as const) {
-      for (const withRepository of [false, true]) {
-        const task = await item();
-        await saveTaskMode(db, task.id, purpose, 0, withRepository);
-        const directory = join(root, `response-${task.id}`);
-        mkdirSync(directory, { mode: 0o700 });
-        if (withRepository)
-          await prepareRepositorySnapshot({
-            checkoutExclusions: Array.from(
-              { length: 10 },
-              (_, index) => `omitted-${index}-${"x".repeat(500)}`,
-            ),
-            owner: "fixture",
-            repo: "repository",
-            remoteUrl: source,
-            workspace: directory,
-            signal: new AbortController().signal,
-          });
-        assert(!existsSync(join(directory, ".git")));
-        const fullResponse = `Complete ${purpose} ` + "x".repeat(1024 * 1024);
-        const raw = Buffer.from(
-          [
-            {
-              event: {
-                type: "session_update",
-                update: {
-                  sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: fullResponse },
-                },
-              },
-            },
-            { type: "question", text: "Which format?" },
-            {
-              event: {
-                type: "session_update",
-                update: {
-                  sessionUpdate: "tool_call",
-                  toolCallId: "read",
-                  status: "completed",
-                  rawOutput: "source inspected",
-                },
-              },
-            },
-          ]
-            .map((row) => JSON.stringify(row) + "\n")
-            .join(""),
-        );
-        const taskEvents: AcpEvent[] = [];
-        const taskUpdates: string[] = [];
-        const publicActivities: { body: string; action?: unknown }[] = [];
-        const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
-        const beforeFetch: number = fetched;
-        const response = sealedBackend.forItem(task.id)(
-          input(task, {
-            worktreePath: directory,
-            readOnly: purpose === "answer",
-            closeoutCheckResults: "notify",
-            networkGit: undefined,
-            onEvent(event) {
-              taskEvents.push(event);
-              reporter.onEvent(event);
-            },
-            postUpdate: {
-              async post(update) {
-                taskUpdates.push(update);
-                return { posted: true };
-              },
-            },
-            askTeam: {
-              async ask(request) {
-                assert.equal(request.question, "Which format?");
-                return { answer: "Text" };
-              },
-            },
-            publishArtifact: {
-              async publish(snapshot) {
-                assert.equal(await snapshot.bytes.text(), "Remote evidence");
-                return { url: "https://linear.app/artifact/task" };
-              },
-            },
-          }),
-        );
-        const command = await next();
-        assert.equal(command.type, "task");
-        if (command.type !== "task") throw new Error("Expected response task");
-        assert(!Object.hasOwn(command, "closeoutCheckResults"));
-        assert.equal(command.purpose, purpose);
-        assert.equal(command.repository !== undefined, withRepository);
-        if (withRepository) {
-          assert.equal(command.repository?.baseSha, head);
-          assert(!existsSync(join(directory, "repository", ".git")));
-        }
-        assert.equal(command.sessionId, `session-${sequence}`);
-        const taskGrant = await work.issueGrant({
-          runnerId,
-          runId: command.runId,
-          commandId: command.id,
-          generation: command.generation,
-        });
-        await work.event({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: taskGrant.token,
-          sequence: 1,
-          event: { type: "progress", text: "Bounded progress" },
-        });
-        await work.event({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: taskGrant.token,
-          sequence: 2,
-          event: { type: "question", text: "Which format?", options: [] },
-        });
-        if (purpose === "artifact") {
-          await artifacts.upload({
-            runnerId,
-            runId: command.runId,
-            token: taskGrant.token,
-            chunk: {
-              generation: command.generation,
-              artifact,
-              index: 0,
-              data: artifactBytes.toString("base64"),
-            },
-          });
-          await work.event({
-            runnerId,
-            runId: command.runId,
-            generation: command.generation,
-            token: taskGrant.token,
-            sequence: 3,
-            event: { type: "artifact", artifact },
-          });
-        }
-        for (let i = 0; i < 500; i++) {
-          const answers = await results.answers({
-            runnerId,
-            runId: command.runId,
-            generation: command.generation,
-            token: taskGrant.token,
-            after: 0,
-          });
-          if (
-            answers.some((value) => value.sequence === 2) &&
-            (purpose !== "artifact" || answers.some((value) => value.sequence === 3))
-          )
-            break;
-          if (i === 499) throw new Error("Response task callbacks did not answer");
-          await delay(5);
-        }
-        assert.deepEqual(taskUpdates, ["Bounded progress"]);
-        let activitySequence = purpose === "artifact" ? 3 : 2;
-        for (const update of [
+    {
+      const record = await item();
+      await git(["-C", source, "reset", "--hard", base]);
+      const fullResponse = "Complete review " + "x".repeat(1024 * 1024);
+      const raw = Buffer.from(
+        [
           {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: 'Setting up the frontend. token="split' },
-          },
-          {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: '-credential".' },
-          },
-          {
-            sessionUpdate: "tool_call",
-            toolCallId: "browser",
-            title: "Run browser",
-            kind: "execute",
-            status: "in_progress",
-            rawInput: { command: "chromium", token: "private-typed-input" },
-            _meta: { terminal_output_delta: { data: 'token="split' } },
-          },
-          {
-            sessionUpdate: "tool_call_update",
-            toolCallId: "browser",
-            status: "completed",
-            _meta: {
-              terminal_output_delta: {
-                data:
-                  '-credential". Screenshot saved {"access_token":"private-typed-output"} ' +
-                  "x".repeat(100_000),
+            event: {
+              type: "session_update",
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: fullResponse },
               },
             },
           },
-        ] as const)
-          assert.equal(
-            (await createRunnerWorkHttp(work)(
-              new Request("https://runner.example/v1/events", {
-                method: "POST",
-                headers: {
-                  "content-type": "application/json",
-                  authorization: `Bearer ${taskGrant.token}`,
-                },
-                body: JSON.stringify({
-                  runId: command.runId,
-                  generation: command.generation,
-                  sequence: ++activitySequence,
-                  event: { type: "activity", update },
-                }),
-              }),
-              runnerId,
-            ))!.status,
-            200,
-          );
-        const receipt = result(command);
-        await seal(command, taskGrant.token, receipt.executionId, raw);
-        await results.submit({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: taskGrant.token,
-          result: receipt,
-        });
-        const taskCompleted = await response;
-        reporter.flush();
-        assert.deepEqual(
-          taskEvents
-            .filter((event) => event.type === "progress" && event.messageChunk)
-            .map((event) => (event.type === "progress" ? event.text : "")),
-          ['Setting up the frontend. token="split', '-credential".'],
-        );
-        assert(!JSON.stringify(publicActivities).includes("Setting up the frontend"));
-        assert(!JSON.stringify(publicActivities).includes("Screenshot saved"));
-        assert(!JSON.stringify(publicActivities).includes("private-typed-input"));
-        assert(!JSON.stringify(publicActivities).includes("private-typed-output"));
-        assert(!JSON.stringify(publicActivities).includes("-credential"));
-
-        const messages = taskEvents.filter(
-          (event) =>
-            event.type === "session_update" && event.update.sessionUpdate === "agent_message_chunk",
-        );
-        assert.equal(messages.length, 1);
-        const message = messages[0]!;
-        assert(
-          message.type === "session_update" &&
-            message.update.sessionUpdate === "agent_message_chunk" &&
-            message.update.content.type === "text",
-        );
-        assert.equal(message.update.content.text, fullResponse);
-        assert(taskCompleted.transcriptPath);
-        const history = await recoverAcpConversation(taskCompleted.transcriptPath);
-        assert.equal(
-          history
-            .filter((entry) => entry.kind === "response")
-            .map((entry) => entry.body)
-            .join(""),
-          fullResponse,
-        );
-        assert.equal(
-          JSON.parse(history.find((entry) => entry.kind === "tool_result")!.body).rawOutput,
-          "source inspected",
-        );
-        assert.equal(fetched, beforeFetch);
-        assert.equal((await getWorkItem(db, task.id))?.checkpoint, null);
-        await assert.rejects(work.currentAsync(command.runId, command.generation), /fenced/);
-        observe(
-          `remote ${purpose} task with repository=${withRepository} returns complete sealed text and tool history`,
-          true,
+          { type: "question", text: "Which format?" },
           {
-            responseBytes: fullResponse.length,
-            candidateImports: fetched - beforeFetch,
-            questionAnswered: true,
-            artifactPublished: purpose === "artifact",
+            event: {
+              type: "session_update",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "read",
+                status: "completed",
+                rawOutput: "source inspected",
+              },
+            },
           },
-        );
-      }
-    }
-    const changedTask = await item();
-    await saveTaskMode(db, changedTask.id, "answer");
-    await assert.rejects(
-      sealedBackend.forItem(changedTask.id)(
-        input(changedTask, {
+        ]
+          .map((row) => JSON.stringify(row) + "\n")
+          .join(""),
+      );
+      const reviewEvents: AcpEvent[] = [];
+      const postedUpdates: string[] = [];
+      const publicActivities: { body: string; action?: unknown }[] = [];
+      const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
+      const beforeFetch: number = fetched;
+      const response = sealedBackend.forItem(record.id)(
+        input(record, {
+          role: "reviewer",
           readOnly: true,
-          async prepareInputFiles({ prompt }) {
-            await seed(db, (q) =>
-              q.orm
-                .update(q.t.linearSession)
-                .set({ generation: sql`${q.t.linearSession.generation} + 1` })
-                .where(eq(q.t.linearSession.sessionId, `session-${sequence}`)),
-            );
-            return { prompt, inputFiles: [] };
+          closeoutCheckResults: "notify",
+          onEvent(event) {
+            reviewEvents.push(event);
+            reporter.onEvent(event);
+          },
+          postUpdate: {
+            async post(update) {
+              postedUpdates.push(update);
+              return { posted: true };
+            },
+          },
+          askTeam: {
+            async ask(request) {
+              assert.equal(request.question, "Which format?");
+              return { answer: "Text" };
+            },
           },
         }),
-      ),
-      /binding changed/,
-    );
-    assert.equal((await work.commands(runnerId)).length, 0);
-    observe(
-      "remote response dispatch rejects a session generation changed during preparation",
-      true,
-      { commands: 0 },
-    );
-    const unsafeTask = await item();
-    await saveTaskMode(db, unsafeTask.id, "artifact", 0, true);
-    const unsafeDirectory = join(root, "unsafe-response");
-    mkdirSync(unsafeDirectory, { mode: 0o700 });
-    writeFileSync(
-      `${unsafeDirectory}.repository.json`,
-      JSON.stringify({ owner: "wrong", repo: "repository", commit: head }),
-      { mode: 0o600 },
-    );
-    await assert.rejects(
-      sealedBackend.forItem(unsafeTask.id)(input(unsafeTask, { worktreePath: unsafeDirectory })),
-      /snapshot binding changed/,
-    );
-    assert.equal((await work.commands(runnerId)).length, 0);
-    observe("remote response repository metadata must match the canonical selection", true, {
-      commands: 0,
-    });
+      );
+      const command = await next();
+      if (command.type !== "review") throw new Error("Expected a review");
+      assert(!Object.hasOwn(command, "closeoutCheckResults"));
+      const sealedGrant = await work.issueGrant({
+        runnerId,
+        runId: command.runId,
+        commandId: command.id,
+        generation: command.generation,
+      });
+      await work.event({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: sealedGrant.token,
+        sequence: 1,
+        event: { type: "progress", text: "Bounded progress" },
+      });
+      await work.event({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: sealedGrant.token,
+        sequence: 2,
+        event: { type: "question", text: "Which format?", options: [] },
+      });
+      for (let i = 0; i < 500; i++) {
+        const answers = await results.answers({
+          runnerId,
+          runId: command.runId,
+          generation: command.generation,
+          token: sealedGrant.token,
+          after: 0,
+        });
+        if (answers.some((value) => value.sequence === 2)) break;
+        if (i === 499) throw new Error("Review callbacks did not answer");
+        await delay(5);
+      }
+      assert.deepEqual(postedUpdates, ["Bounded progress"]);
+      let activitySequence = 2;
+      for (const update of [
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: 'Setting up the frontend. token="split' },
+        },
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: '-credential".' },
+        },
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "browser",
+          title: "Run browser",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "chromium", token: "private-typed-input" },
+          _meta: { terminal_output_delta: { data: 'token="split' } },
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "browser",
+          status: "completed",
+          _meta: {
+            terminal_output_delta: {
+              data:
+                '-credential". Screenshot saved {"access_token":"private-typed-output"} ' +
+                "x".repeat(100_000),
+            },
+          },
+        },
+      ] as const)
+        assert.equal(
+          (await createRunnerWorkHttp(work)(
+            new Request("https://runner.example/v1/events", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Bearer ${sealedGrant.token}`,
+              },
+              body: JSON.stringify({
+                runId: command.runId,
+                generation: command.generation,
+                sequence: ++activitySequence,
+                event: { type: "activity", update },
+              }),
+            }),
+            runnerId,
+          ))!.status,
+          200,
+        );
+      const receipt = { ...result(command, "reviewer"), reviewText: "[]" };
+      await seal(command, sealedGrant.token, receipt.executionId, raw);
+      await results.submit({
+        runnerId,
+        runId: command.runId,
+        generation: command.generation,
+        token: sealedGrant.token,
+        result: receipt,
+      });
+      const sealedReview = await response;
+      reporter.flush();
+      assert.deepEqual(
+        reviewEvents.flatMap((event) =>
+          event.type === "session_update" &&
+          event.update.sessionUpdate === "agent_thought_chunk" &&
+          event.update.content.type === "text"
+            ? [event.update.content.text]
+            : [],
+        ),
+        ['Setting up the frontend. token="split', '-credential".'],
+      );
+      assert(!JSON.stringify(publicActivities).includes("Setting up the frontend"));
+      assert(!JSON.stringify(publicActivities).includes("Screenshot saved"));
+      assert(!JSON.stringify(publicActivities).includes("private-typed-input"));
+      assert(!JSON.stringify(publicActivities).includes("private-typed-output"));
+      assert(!JSON.stringify(publicActivities).includes("-credential"));
+
+      const messages = reviewEvents.filter(
+        (event) =>
+          event.type === "session_update" && event.update.sessionUpdate === "agent_message_chunk",
+      );
+      assert.equal(messages.length, 1);
+      const message = messages[0]!;
+      assert(
+        message.type === "session_update" &&
+          message.update.sessionUpdate === "agent_message_chunk" &&
+          message.update.content.type === "text",
+      );
+      assert.equal(message.update.content.text, receipt.reviewText);
+      assert(sealedReview.transcriptPath);
+      const history = await recoverAcpConversation(sealedReview.transcriptPath);
+      assert.equal(
+        history
+          .filter((entry) => entry.kind === "response")
+          .map((entry) => entry.body)
+          .join(""),
+        fullResponse + receipt.reviewText,
+      );
+      assert.equal(
+        JSON.parse(history.find((entry) => entry.kind === "tool_result")!.body).rawOutput,
+        "source inspected",
+      );
+      assert.equal(fetched, beforeFetch);
+      assert.equal((await getWorkItem(db, record.id))?.checkpoint, null);
+      await assert.rejects(work.currentAsync(command.runId, command.generation), /fenced/);
+      observe("a remote review returns complete sealed text and tool history", true, {
+        responseBytes: fullResponse.length,
+        candidateImports: fetched - beforeFetch,
+        questionAnswered: true,
+      });
+    }
     const inputs = createRunnerInputStore({ root: join(root, "private-inputs"), work });
     const inputBackend = createRemoteAgentRunner({ ...backendOptions, transcripts, inputs });
-    for (const kind of ["run", "review", "answer", "artifact"] as const) {
+    for (const kind of ["run", "review", "long run"] as const) {
       const record = await item();
-      const isTask = kind === "answer" || kind === "artifact";
-      if (isTask) await saveTaskMode(db, record.id, kind);
-      const directory = isTask ? join(root, `inputs-${record.id}`) : source;
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      if (!isTask) await git(["-C", source, "reset", "--hard", base]);
+      const directory = source;
+      await git(["-C", source, "reset", "--hard", base]);
       const supplied = Buffer.from("original caller input");
       const preparedBytes = Buffer.from("prepared Linear attachment");
       const fullPrompt =
-        kind === "artifact"
+        kind === "long run"
           ? "Restored conversation 😺\n" + "h".repeat(20 * 1024 * 1024)
           : `Prepared ${kind} prompt`;
       const request = input(record, {
         worktreePath: directory,
         role: kind === "review" ? "reviewer" : "implementer",
-        readOnly: kind === "review" || kind === "answer",
+        readOnly: kind === "review",
         inputFiles: [
           { path: "private/supplied.bin", mimeType: "application/octet-stream", bytes: supplied },
         ],
@@ -2171,9 +1779,9 @@ items:
       });
       const pendingInput = inputBackend.forItem(record.id)(request);
       const dispatched = await next();
-      if (dispatched.type !== "run" && dispatched.type !== "review" && dispatched.type !== "task")
+      if (dispatched.type !== "run" && dispatched.type !== "review")
         throw new Error("Expected input-bearing command");
-      assert.equal(dispatched.type, isTask ? "task" : kind);
+      assert.equal(dispatched.type, kind === "review" ? "review" : "run");
       assert.equal(dispatched.inputFiles?.length, 2);
       const expected = [
         Buffer.from("original caller input"),
@@ -2200,7 +1808,7 @@ items:
         assert.deepEqual(Buffer.from(chunk.data, "base64"), bytes);
         assert(!existsSync(join(directory, descriptor.path)));
       }
-      if (kind === "artifact") {
+      if (kind === "long run") {
         assert(dispatched.promptContext);
         assert.equal(dispatched.promptContext.sizeBytes, Buffer.byteLength(fullPrompt));
         assert.equal(
@@ -2250,8 +1858,7 @@ items:
         token: inputGrant.token,
         result: {
           ...inputReceipt,
-          ...(kind === "run" ? { candidateSha: head } : {}),
-          ...(kind === "review" ? { reviewText: "[]" } : {}),
+          ...(kind === "review" ? { reviewText: "[]" } : { candidateSha: head }),
         },
       });
       await pendingInput;
@@ -2269,7 +1876,7 @@ items:
           callerMutationIgnored: true,
           preparedMutationIgnored: true,
           fullPromptBytes: Buffer.byteLength(fullPrompt),
-          context: kind === "artifact",
+          context: kind === "long run",
           endedGrantDenied: true,
         },
       );
@@ -2508,20 +2115,7 @@ items:
                 },
               );
               assert.equal(asked2.question.context, "Rows 1-16 are listed in report.md.");
-              const [elicitation] = await db.run((q) =>
-                q.all(
-                  q.orm
-                    .select({ payload: q.t.outbox.payload })
-                    .from(q.t.outbox)
-                    .where(
-                      and(
-                        eq(q.t.outbox.op, "elicitation"),
-                        eq(q.t.outbox.idempotencyKey, `question:${asked2.question.id}`),
-                      ),
-                    ),
-                ),
-              );
-              contextBody = (elicitation?.payload as { body?: string } | undefined)?.body;
+              contextBody = [asked2.question.body, asked2.question.context].join("\n");
               await answerQuestion(db, asked2.question.id, {
                 answer: "all",
                 answeredBy: "owner",
@@ -2644,11 +2238,9 @@ items:
       opened && answered,
       { opened, answered },
     );
-    observe(
-      "a remote question's context is stored and shown in the Linear elicitation body",
-      true,
-      { contextBody },
-    );
+    observe("a remote question's context is stored with the question in Paws", true, {
+      contextBody,
+    });
     const unpushed = await item();
     const pushQuestions: string[] = [];
     const pushing = backend.forItem(unpushed.id)(
@@ -2810,9 +2402,7 @@ items:
       { leaseMs: 60000 },
     );
     for (const envelope of await work.commands(runnerId)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(runnerId, command.id);
         await terminated(runnerId, command);
@@ -2820,8 +2410,7 @@ items:
     }
     const hostIds = [runnerId];
     for (const name of ["second", "third"]) {
-      const hostKey = await createRunnerKey(join(root, `client-${name}`));
-      const enrollment = { name, csr: hostKey.csr };
+      const enrollment = { name };
       const enrolled = await control.enroll({
         ...enrollment,
         token: (await control.createEnrollment(principal, enrollment)).token,
@@ -2847,13 +2436,14 @@ items:
           .values({ runnerId: id, agent: "codex", virtualFinish: index * 10 }),
       );
     }
+    await shareIssueVmRunners(db);
     await bindFixtureAccounts(db);
     for (const id of hostIds)
       await offerFixtureModels(db, id, "codex", [
         "model",
         "new-model",
-        "review-model",
-        "independent-model",
+        "reviewer-v2",
+        "independent-v3",
       ]);
     const placement = createRunnerPlacement({
       store: db,
@@ -2929,7 +2519,7 @@ items:
           })
         )[0]!.id;
         const step = async (host: string, role: "implementer" | "reviewer") => {
-          const model = role === "reviewer" ? "review-model" : "model";
+          const model = role === "reviewer" ? "reviewer-v2" : "model";
           const affinityTurn = affinityBackend.forItem(record.id)(
             input(record, {
               role,
@@ -2983,7 +2573,7 @@ items:
         const replacement = (
           await placement.candidates({
             itemId: record.id,
-            profile: { agent: "codex", model: "review-model" },
+            profile: { agent: "codex", model: "reviewer-v2" },
             role: "reviewer",
             purpose: "work",
             previousRunnerId: firstHost,
@@ -3037,69 +2627,6 @@ items:
         true,
         { states: ["offline", "revoked", "draining", "paused"] },
       );
-    }
-    {
-      const responseBackend = createRemoteAgentRunner({
-        ...backendOptions,
-        placement,
-        transcripts,
-      });
-      for (const purpose of ["answer", "artifact"] as const) {
-        const record = await item();
-        await saveTaskMode(db, record.id, purpose);
-        const host = (
-          await placement.candidates({
-            itemId: record.id,
-            profile: { agent: "codex", model: "model" },
-            role: "implementer",
-            purpose: "work",
-          })
-        )[0]!.id;
-        for (let round = 0; round < 2; round++) {
-          const affinityTurn = responseBackend.forItem(record.id)(
-            input(record, { readOnly: purpose === "answer" }),
-          );
-          const command = await next(host);
-          assert.equal(command.type, "task");
-          if (command.type !== "task") throw new Error("Expected response task");
-          const affinityGrant = await work.issueGrant({
-            runnerId: host,
-            runId: command.runId,
-            commandId: command.id,
-            generation: command.generation,
-          });
-          const receipt = result(command);
-          await seal(
-            command,
-            affinityGrant.token,
-            receipt.executionId,
-            Buffer.from(
-              JSON.stringify({
-                event: {
-                  type: "session_update",
-                  update: {
-                    sessionUpdate: "agent_message_chunk",
-                    content: { type: "text", text: "Response" },
-                  },
-                },
-              }) + "\n",
-            ),
-          );
-          await results.submit({
-            runnerId: host,
-            runId: command.runId,
-            generation: command.generation,
-            token: affinityGrant.token,
-            result: receipt,
-          });
-          await affinityTurn;
-          assert.equal(await slotsTaken(db, hostIds, now, false), 1);
-        }
-        await setRunStatus(record.run.id, "ended");
-      }
-      observe("Response tasks keep the run's runner and a single slot across turns", true, {
-        modes: ["answer", "artifact"],
-      });
     }
     const dispatched = async () => {
       for (let attempt = 0; attempt < 500; attempt++) {
@@ -3177,9 +2704,7 @@ items:
     assert.equal((await work.commands(hostIds[1]!)).length, 0);
     assert.equal(fetched, beforeFailoverImports);
     for (const envelope of await work.commands(hostIds[0]!)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(hostIds[0]!, command.id);
         await terminated(hostIds[0]!, command);
@@ -3222,9 +2747,7 @@ items:
     await delay(10);
     assert.equal((await work.commands(hostIds[2]!)).length, 0);
     for (const envelope of await work.commands(hostIds[1]!)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(hostIds[1]!, command.id);
         await terminated(hostIds[1]!, command);
@@ -3401,9 +2924,7 @@ items:
     const artifactStop = await next(hostIds[0]!, false);
     assert.equal(artifactStop.type, "cancel");
     for (const envelope of await work.commands(hostIds[0]!)) {
-      const command = JSON.parse(
-        Buffer.from(envelope.payload, "base64url").toString(),
-      ) as RunnerCommand;
+      const command = envelope.payload as RunnerCommand;
       if (command.type === "cancel") {
         await work.acknowledge(hostIds[0]!, command.id);
         await terminated(hostIds[0]!, command);
@@ -3460,7 +2981,7 @@ items:
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
-          profile: { agent: "codex", model: "review-model" },
+          profile: { agent: "codex", model: "reviewer-v2" },
           signal: failoverAbort.signal,
           onEvent(event) {
             if (
@@ -3503,9 +3024,7 @@ items:
       });
       assert.equal((await next(continuationHost, false)).type, "cancel");
       for (const envelope of await work.commands(continuationHost)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         if (command.type === "cancel") {
           await work.acknowledge(continuationHost, command.id);
           await terminated(continuationHost, command);
@@ -3532,7 +3051,7 @@ items:
         token: independentGrant.token,
         result: {
           ...result(independent, "reviewer"),
-          identity: { ...result(independent, "reviewer").identity, model: "independent-model" },
+          identity: { ...result(independent, "reviewer").identity, model: "independent-v3" },
           reviewText: "Independent approval",
         },
       });
@@ -3565,7 +3084,7 @@ items:
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
-          profile: { agent: "codex" as const, model: "review-model" },
+          profile: { agent: "codex" as const, model: "reviewer-v2" },
           signal: failoverAbort.signal,
           onEvent(event) {
             if (event.type === "session_update") rejectedReviewEvents.push(JSON.stringify(event));
@@ -3612,9 +3131,7 @@ items:
         });
         assert.equal((await next(reviewHost, false)).type, "cancel");
         for (const envelope of await work.commands(reviewHost)) {
-          const cancelCommand = JSON.parse(
-            Buffer.from(envelope.payload, "base64url").toString(),
-          ) as RunnerCommand;
+          const cancelCommand = envelope.payload as RunnerCommand;
           if (cancelCommand.type === "cancel") await work.acknowledge(reviewHost, cancelCommand.id);
         }
       }
@@ -3675,7 +3192,7 @@ items:
       await delay(20);
       assert.equal(finished, false);
       assert.deepEqual(lines, [
-        usageLimitNotice("codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
+        usageLimitNotice("Codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
       ]);
       await advance(now + 240_000);
       for (const hostId of hostIds) await work.heartbeat(hostId);
@@ -3912,7 +3429,7 @@ items:
       await next(placedWhenOnline!);
       await offlineRun.catch(() => undefined);
       await drain();
-      observe("placement waits for a paired runner to come online instead of failing", true, {
+      observe("placement waits for a runner to come online instead of failing", true, {
         placedWhenOnline,
       });
       const raced = await item();

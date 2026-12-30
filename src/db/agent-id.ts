@@ -1,31 +1,41 @@
-import { legacyAgent, RunnerAgentIdSchema } from "../runner-protocol";
-import type { Db, Q } from "./db";
+import { RunnerAgentIdSchema } from "../runner-protocol";
+import type { Q } from "./db";
 
-type Purpose = "report" | "active" | "dispatch";
+/* Security: Saved text that is no ID must never reach a page as an agent's name. */
+export const isAgentId = (value: unknown): value is string =>
+  RunnerAgentIdSchema.safeParse(value).success;
 
-export function agentIdProblem(q: Q, id: string, purpose: Purpose) {
-  if (legacyAgent(id))
-    return id === "grok" && purpose !== "report" ? "Grok is no longer supported." : null;
-  if (!RunnerAgentIdSchema.safeParse(id).success || !q.agentProviders?.()?.has(id))
-    return "Unknown or disabled agent: " + id;
+/* Invariant: Undefined for an agent whose plugin isn't installed. */
+export const agentFacts = (q: Pick<Q, "agentProviders">, id: string) =>
+  q.agentProviders?.().get(id);
+
+/* Invariant: In the order in which the plugins were loaded. */
+export const agentsWith = (q: Pick<Q, "agentProviders">, ability: "hooks") =>
+  [...(q.agentProviders?.() ?? [])].flatMap(([id, facts]) => (facts[ability] ? [id] : []));
+
+/* Invariant: Only agents from Paws' own packages, whose sign-ins runners check. */
+export const ownAgents = (q: Pick<Q, "agentProviders">) =>
+  [...(q.agentProviders?.() ?? [])].flatMap(([id, { own }]) => (own ? [id] : []));
+
+/* Security: Only an agent from Paws' own package may use every sign-in, extra usage and the built-in launch. */
+export const ownAgent = (q: Pick<Q, "agentProviders">, id: string) =>
+  agentFacts(q, id)?.own ?? false;
+
+export function agentIdProblem(q: Q, id: string, dispatch = false) {
+  const facts = isAgentId(id) ? agentFacts(q, id) : undefined;
+  if (!facts) return "Unknown or disabled agent: " + id;
   // Security: A provider registration does not prove that the runner has a compatible launch integration.
-  return purpose === "dispatch" ? "Runner launch for plugin agents is unavailable: " + id : null;
+  return dispatch && !facts.own ? "Runner launch for plugin agents is unavailable: " + id : null;
 }
 
-export function requireAgentId(q: Q, id: string, purpose: Purpose = "report") {
-  const problem = agentIdProblem(q, id, purpose);
+export function requireAgentId(q: Q, id: string, dispatch = false) {
+  const problem = agentIdProblem(q, id, dispatch);
   if (problem) throw new Error(problem);
 }
 
-/* Invariant: A plugin agent's own label while its plugin is on. A built-in agent has none. */
-export function pluginAgentLabel(q: Q, id: string) {
-  return legacyAgent(id) ? undefined : q.agentProviders?.()?.get(id);
-}
+export const agentLabels = (q: Pick<Q, "agentProviders">, ids: readonly string[]) =>
+  ids.map((id) => agentLabel(q, id)).join(", ");
 
-/* Invariant: A built-in agent keeps its id. */
-export async function agentLabel(store: Db, id: string) {
-  return store.run(function* (q) {
-    yield* [];
-    return pluginAgentLabel(q, id) ?? id;
-  });
-}
+/* Invariant: The name its plugin gives an agent. Without the plugin, saved work and accounts show the ID. */
+export const agentLabel = (q: Pick<Q, "agentProviders">, id: string) =>
+  agentFacts(q, id)?.label ?? id;

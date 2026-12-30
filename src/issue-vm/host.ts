@@ -36,15 +36,12 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
     return { ...row, hostRunnerId: row.hostRunnerId };
   }
 
-  /* Invariant: Until the host reports the unit running (or stopped) after now. To create, also
-   * until the VM's runner enrolled, once Paws gave its host a token for it: a host runner from
-   * before bootstrap tokens never gets one, and its VMs count as created on a running unit alone.
-   */
+  // Invariant: Until the host reports the unit running (or stopped) after now. To create, also until the VM's runner enrolled.
   async function until(
     id: string,
     signal: AbortSignal,
     running: boolean,
-    { sleeping = false, enrolled = false, diskGone = false } = {},
+    { enrolled = false, diskGone = false } = {},
   ) {
     const since = now();
     for (;;) {
@@ -58,14 +55,10 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
         row.unitSeenAt !== null &&
         row.unitSeenAt >= since &&
         row.unitRunning === running &&
-        (!enrolled || row.tokenMintedAt === null || row.runnerId !== null) &&
+        (!enrolled || row.runnerId !== null) &&
         (!diskGone || (report !== null && report.reportedAt >= since && !report.disks.includes(id)))
       )
         return;
-      if (sleeping && row.sleepRefusedAt !== null && row.sleepRefusedAt >= since)
-        throw new Error(
-          `Issue VM ${id} can't sleep yet: ${row.sleepRefusal ?? "the sign-in check failed"}`,
-        );
       await wait(pollMs, signal);
     }
   }
@@ -78,7 +71,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
   return {
     create: (id, call) => until(id, call.signal, true, { enrolled: true }),
     wake: (id, call) => until(id, call.signal, true),
-    sleep: (id, call) => until(id, call.signal, false, { sleeping: true }),
+    sleep: (id, call) => until(id, call.signal, false),
     async delete(id, call) {
       const { hostRunnerId } = await unit(id);
       const at = now();

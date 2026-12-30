@@ -21,7 +21,6 @@ export class RetryableRunnerError extends Error {
     readonly restarted = false,
     readonly handedOver = false,
     readonly bindingId?: string,
-    readonly runnerFault = false,
   ) {
     super(message);
   }
@@ -127,7 +126,7 @@ export async function runWithFailover(
   };
   let profile = input.profile;
   const profileKey = (value: RunAgentOptions["profile"]) =>
-    JSON.stringify(value ? [value.agent, value.model, value.effort] : null);
+    JSON.stringify(value ? [value.agent, value.provider, value.model, value.effort] : null);
   let configuredProfileKey = profileKey(profile);
   const profileChanged = async () =>
     input.resolveProfile !== undefined &&
@@ -207,35 +206,31 @@ export async function runWithFailover(
       if (!(error instanceof RetryableRunnerError)) throw error;
       input.signal?.throwIfAborted();
       const usageLimit = usageLimits ? error.usageLimit : undefined;
-      const excludedKey =
-        usageLimit || error.runnerFault
-          ? ""
-          : error.handedOver
-            ? error.runnerId
-            : error.restarted
-              ? ""
-              : (error.bindingId ?? error.runnerId);
+      const excludedKey = usageLimit
+        ? ""
+        : error.handedOver
+          ? error.runnerId
+          : error.restarted
+            ? ""
+            : (error.bindingId ?? error.runnerId);
       const category =
-        usageLimit || error.handedOver || error.runnerFault
-          ? null
-          : failureCategory(error).slice(0, 1000);
+        usageLimit || error.handedOver ? null : failureCategory(error).slice(0, 1000);
       const where = error.bindingId ? `${error.runnerId} / ${error.bindingId}` : error.runnerId;
       const reason = redactAgentText(error.message).slice(0, 1000);
-      if (!error.runnerFault)
-        await ledger?.record({
-          policyKey: configuredProfileKey,
-          outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
-          runnerId: error.runnerId,
-          excludedKey,
-          failure: { where, reason, category },
-        });
+      await ledger?.record({
+        policyKey: configuredProfileKey,
+        outcome: usageLimit ? "usage_limit" : error.handedOver ? "handed_over" : "failed",
+        runnerId: error.runnerId,
+        excludedKey,
+        failure: { where, reason, category },
+      });
       await settle(error);
       input.signal?.throwIfAborted();
       stops.push({ where, reason });
       const repeated =
         category !== null && previous?.category === category && previous.where !== where;
       previous = category === null ? undefined : { category, where };
-      if (!usageLimit && !error.runnerFault) spend(error, repeated);
+      if (!usageLimit) spend(error, repeated);
       if (error instanceof RunnerTurnTimedOut)
         deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
       else if (performance.now() >= deadline) throw error;

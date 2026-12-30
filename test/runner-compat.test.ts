@@ -6,6 +6,7 @@ import { RunnerEventSchema } from "../src/runner-protocol";
 import {
   checkRunnerCompatibility,
   compatibilityFailures,
+  compatibilityPairs,
   eventSamples,
 } from "../scripts/runner-compat";
 
@@ -21,13 +22,14 @@ function temporaryRoot() {
   return dir;
 }
 
-test("a compatible runner and Paws renew heartbeats and deliver a command with its sign-in", async () => {
+test("a compatible runner and Paws renew heartbeats, deliver a command with its sign-in and take the VM disks", async () => {
   const report = await checkRunnerCompatibility({
     pawsTree: tree,
     runnerTree: tree,
     root: temporaryRoot(),
   });
   expect(compatibilityFailures(report)).toEqual([]);
+  expect(report.issueVmBodies).toEqual([["running", "disks"]]);
 }, 60_000);
 
 test("every runner event type is sampled with every field its schema allows, and each sample is valid", () => {
@@ -76,23 +78,20 @@ test("a runner can send a heartbeat field Paws does not know", async () => {
   expect(compatibilityFailures(report)).toEqual([]);
 }, 60_000);
 
-test("a runner reports its VM disks, and retries once without them when Paws refuses the field", async () => {
-  const accepted = await checkRunnerCompatibility({
-    pawsTree: tree,
-    runnerTree: tree,
-    root: temporaryRoot(),
+test("a release from before runner tokens is left out, and a deployed Paws without them stops the check", async () => {
+  const tokens = (...refs: string[]) => {
+    return async (ref: string) => refs.includes(ref);
+  };
+  const deployed = { pawsRef: "deployed", runnerRef: "." };
+  expect(await compatibilityPairs(deployed, tokens("deployed"))).toEqual({
+    pairs: [{ paws: "deployed", runner: ".", preDeploy: false }],
+    skipped: [],
   });
-  expect(compatibilityFailures(accepted)).toEqual([]);
-  expect(accepted.issueVmBodies).toEqual([["running", "sleepCheck", "disks"]]);
-  const refused = await checkRunnerCompatibility({
-    pawsTree: tree,
-    runnerTree: tree,
-    root: temporaryRoot(),
-    refusedIssueVmField: "disks",
+  await expect(compatibilityPairs(deployed, tokens())).rejects.toThrow(
+    "Deploy a Paws with runner tokens first, or name the commit that is about to be deployed.",
+  );
+  expect(await compatibilityPairs({ ...deployed, pawsFirst: true }, tokens())).toEqual({
+    pairs: [{ paws: ".", runner: "." }],
+    skipped: ["runner . against Paws deployed: this Paws has no runner tokens yet"],
   });
-  expect(compatibilityFailures(refused)).toEqual([]);
-  expect(refused.issueVmBodies).toEqual([
-    ["running", "sleepCheck", "disks"],
-    ["running", "sleepCheck"],
-  ]);
-}, 120_000);
+});

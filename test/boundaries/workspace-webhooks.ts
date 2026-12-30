@@ -1,4 +1,5 @@
 export default [
+  "http-contract",
   "plugins",
   "network",
   "core",

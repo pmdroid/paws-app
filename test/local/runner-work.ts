@@ -1,5 +1,6 @@
+import { openStoreWithAgents } from "../agent-facts";
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { dirname, join } from "node:path";
@@ -10,22 +11,20 @@ import {
   applyWorkItemEvent,
   bindLinearSessionTask,
   bindWorkItemRepository,
+  changeLinearTeamAccess,
   consumeWorkspaceBootstrap,
   getWorkItem,
   insertQueuedItem,
-  openPawsStore,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerSkills,
-  runAgentSetupSteps,
-  saveSkill,
+  revokeLinearInstallation,
+  runHooksSteps,
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import {
   RUNNER_LEASE_GRACE_MS,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   type RunnerCommand,
 } from "../../src/runner-protocol";
 import {
@@ -91,17 +90,13 @@ export async function probeRunnerWork(
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(issuer);
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect() {},
     now: () => now,
   });
-  const client = await createRunnerKey(join(root, "client"));
   async function paired(name: string) {
-    const pending = { name, csr: client.csr };
+    const pending = { name };
     const { runnerId } = await control.enroll({
       ...pending,
       token: (await control.createEnrollment(principal, pending)).token,
@@ -111,13 +106,8 @@ export async function probeRunnerWork(
   }
   const firstRunner = await paired("First VM");
   const secondRunner = await paired("Second VM");
-  const keys = generateKeyPairSync("ed25519");
-  const keyPath = join(root, "fixture-signing.pem");
-  writeFileSync(keyPath, keys.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -127,14 +117,10 @@ export async function probeRunnerWork(
   ) =>
     await work.heartbeat(
       runnerId,
-      1,
       {},
       undefined,
       undefined,
-      undefined,
-      undefined,
       [],
-      undefined,
       [{ runId: command.runId, generation: command.generation, commandId: command.id }],
     );
   const item = await insertQueuedItem(db, {
@@ -186,40 +172,6 @@ export async function probeRunnerWork(
       }),
       /repository or task changed/,
     );
-    const pin = {
-      source: { kind: "npm" as const, package: "impeccable" },
-      sha256: "a".repeat(64),
-      sizeBytes: 4,
-      updatedAt: now,
-    };
-    await saveSkill(db, {
-      ...pin,
-      name: "impeccable",
-      version: "2.4.1",
-      agents: ["claude", "codex"],
-    });
-    await saveSkill(db, {
-      ...pin,
-      name: "claude-only",
-      version: "1.0.0",
-      agents: ["claude"],
-    });
-    await saveSkill(db, {
-      ...pin,
-      name: "updating",
-      version: "3.0.0",
-      agents: ["codex"],
-    });
-    await recordRunnerSkills(
-      db,
-      firstRunner,
-      [
-        { name: "claude-only", version: "1.0.0", sha256: pin.sha256, status: "installed" },
-        { name: "impeccable", version: "2.4.1", sha256: pin.sha256, status: "installed" },
-        { name: "updating", version: "3.0.0", sha256: pin.sha256, status: "pending" },
-      ],
-      now,
-    );
     assert.equal(
       (await control.list(principal, [])).find((runner) => runner.id === firstRunner)?.hasRunWork,
       false,
@@ -234,7 +186,6 @@ export async function probeRunnerWork(
           command: "bun run fmt",
           timeoutSeconds: 60,
           agents: ["codex"],
-          skill: null,
         },
       ],
     });
@@ -243,24 +194,20 @@ export async function probeRunnerWork(
       true,
     );
     assert.equal(assigned.leaseUntil, now + 60_000);
-    assert.deepEqual(await db.run((q) => runAgentSetupSteps(q, run.id)), {
-      runnerId: firstRunner,
-      skills: [
-        { name: "impeccable", version: "2.4.1", status: "installed" },
-        { name: "updating", version: "3.0.0", status: "pending" },
-      ],
-      hooks: [
+    assert.deepEqual(
+      await db.run(function* (q) {
+        return (yield* runHooksSteps(q, [run.id])).get(run.id);
+      }),
+      [
         { name: "Paws Closeout", event: "stop" },
         { name: "bun run fmt", event: "after_edit" },
       ],
-      recordedAt: now,
-    });
-    const verified = verifyRunnerCommand(assigned.envelope, {
-      trustedKeys: new Map([["fixture", keys.publicKey]]),
+    );
+    const verified = checkRunnerCommand(assigned.envelope, {
+      agentRules: runnerAgentRules,
       runnerId: firstRunner,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: ["fixture/repository"],
       claimCommand: () => true,
     });
     assert(verified.ok);
@@ -273,12 +220,12 @@ export async function probeRunnerWork(
       leaseMs: 60_000,
       unmappedAndChangedRepositoryDenied: true,
     });
-    const before = await restartSnapshot(root, postgres.url, keyPath, firstRunner, now);
+    const before = await restartSnapshot(root, postgres.url, firstRunner, now);
     assert.deepEqual(before.commands, [command.id]);
     await work.acknowledge(firstRunner, command.id);
     await work.acknowledge(firstRunner, command.id);
     await assert.rejects(work.acknowledge(secondRunner, command.id), /unknown/);
-    const after = await restartSnapshot(root, postgres.url, keyPath, firstRunner, now);
+    const after = await restartSnapshot(root, postgres.url, firstRunner, now);
     assert.deepEqual(after.commands, []);
     observe(
       "command delivery survives process restart and acknowledgments are durable and idempotent",
@@ -416,6 +363,60 @@ export async function probeRunnerWork(
         .set({ repo: "repository", remoteUrl: "https://github.com/fixture/repository.git" })
         .where(eq(q.t.workItemRepository.itemId, item.id)),
     );
+    let linearAt = now;
+    const linearChange = () => ({
+      organizationId: "fixture-work",
+      oauthClientId: "fixture-app",
+      eventKey: workspaceId(),
+      createdAtMs: ++linearAt,
+    });
+    const teamChange = (addedTeamIds: string[], removedTeamIds: string[]) =>
+      changeLinearTeamAccess(db, {
+        ...linearChange(),
+        appUserId: "fixture-app-user",
+        canAccessAllPublicTeams: false,
+        addedTeamIds,
+        removedTeamIds,
+      });
+    const losses: [() => Promise<unknown>, () => Promise<unknown>][] = [
+      [
+        () => revokeLinearInstallation(db, linearChange()),
+        () =>
+          seed(db, (q) => q.orm.update(q.t.linearAppRevocation).set({ restoredAfter: ++linearAt })),
+      ],
+      [() => teamChange([], ["fixture-team"]), () => teamChange(["fixture-team"], [])],
+    ];
+    for (const [lose, restore] of losses) {
+      await lose();
+      for (const claim of [
+        () => work.assign(command),
+        () => work.issueGrant(grantInput),
+        () => work.authorizeAsync(event),
+        () => work.event({ ...event, sequence: 2 }),
+      ])
+        await assert.rejects(claim, /Linear task access is unavailable/);
+      await restore();
+      assert.equal((await work.authorizeAsync(event)).command.id, command.id);
+    }
+    observe("lost Linear access stops grants, events and assignment until it returns", true, {
+      revokedDenied: true,
+      removedTeamDenied: true,
+    });
+    const setMember = (active: number) =>
+      seed(db, (q) =>
+        q.orm
+          .update(q.t.workspaceMember)
+          .set({ active })
+          .where(eq(q.t.workspaceMember.userId, userId)),
+      );
+    await setMember(0);
+    await assert.rejects(work.heartbeat(firstRunner), /Runner identity is unavailable/);
+    await assert.rejects(work.authorizeAsync(event), /Runner identity is unavailable/);
+    await setMember(1);
+    observe("removing the member who enrolled a runner fences the runner", true, {
+      heartbeatDenied: true,
+      grantDenied: true,
+    });
     observe(
       "repository credentials and events remain bound to the exact assigned repository after configuration changes",
       true,
@@ -556,10 +557,7 @@ export async function probeRunnerWork(
     );
     const cancel = await work.commands(secondRunner);
     assert.equal(cancel.length, 1);
-    assert.equal(
-      JSON.parse(Buffer.from(cancel[0]!.payload, "base64url").toString("utf8")).type,
-      "cancel",
-    );
+    assert.equal(cancel[0]!.payload.type, "cancel");
     observe("durable cancellation revokes grants before delivering the stop command", true, {
       lateCandidateDenied: true,
       cancelCommandPersisted: true,
@@ -619,12 +617,7 @@ export async function probeRunnerWork(
       type: "probe",
       profile: command.profile,
     });
-    assert(
-      (await work.commands(firstRunner)).some(
-        (envelope) =>
-          JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")).id === probeId,
-      ),
-    );
+    assert((await work.commands(firstRunner)).some((envelope) => envelope.payload.id === probeId));
     observe(
       "runner revocation fences current work independently of an otherwise valid run grant",
       true,
@@ -657,7 +650,6 @@ export async function probeRunnerWork(
           "--no-env-file",
           join(import.meta.dir, "../fixtures/runner-capacity-claim.ts"),
           postgres.url,
-          keyPath,
           commandPath,
           barrier,
           String(now),
@@ -753,18 +745,19 @@ export async function probeRunnerWork(
         expiresAt: now + 60_000,
       };
       const commandsBeforeTeardown = await storedCommands(db);
-      await assert.rejects(work.assign(afterCancel), /(?:cancellation|free slot)/);
+      await assert.rejects(work.assign(afterCancel), /(?:cancellation|free runner slot)/);
       assert.equal(await storedCommands(db), commandsBeforeTeardown);
-      const waitingForTeardown = await openPawsStore({ url: postgres.url, pgliteDir: "" });
+      const waitingForTeardown = await openStoreWithAgents({ url: postgres.url, pgliteDir: "" });
       try {
         const reconstructed = createRunnerWork({
           store: waitingForTeardown.store,
-          keyId: "fixture",
-          privateKey: keys.privateKey,
           eventKey: Buffer.alloc(32, 7),
           now: () => now,
         });
-        await assert.rejects(reconstructed.assign(afterCancel), /(?:cancellation|free slot)/);
+        await assert.rejects(
+          reconstructed.assign(afterCancel),
+          /(?:cancellation|free runner slot)/,
+        );
         await reconstructed.acknowledge(firstRunner, cancellationId);
       } finally {
         await waitingForTeardown.close();
@@ -783,7 +776,7 @@ export async function probeRunnerWork(
       await work.assign({ ...released, id: workspaceId(), generation: 3 });
       await assert.rejects(work.assign(review), /occupied/);
       await work.finish(released.runId, 3);
-      await work.heartbeat(firstRunner, 1);
+      await work.heartbeat(firstRunner);
       await work.assign(review);
       const commandCount = await storedCommands(db);
       await assert.rejects(
@@ -844,7 +837,7 @@ export async function probeRunnerWork(
         assert.equal(cancellationJoined, false);
         await assert.rejects(
           work.assign({ ...review, id: workspaceId(), generation: 6 }),
-          /(?:cancellation|free slot)/,
+          /(?:cancellation|free runner slot)/,
         );
         await work.acknowledge(firstRunner, pendingCancellation.id);
         let retryJoined = false;
@@ -856,7 +849,7 @@ export async function probeRunnerWork(
         assert.equal(retryJoined, false, "a retry after receipt still waits for termination");
         await assert.rejects(
           work.assign({ ...review, id: workspaceId(), generation: 6 }),
-          /(?:cancellation|free slot)/,
+          /(?:cancellation|free runner slot)/,
         );
       } finally {
         await confirmStopped(firstRunner, { ...review, id: pendingCancellation.id, generation: 5 });
@@ -867,7 +860,7 @@ export async function probeRunnerWork(
       await work.finish(waiting.runId, 6);
       await work.assign({ ...review, id: workspaceId(), generation: 7 });
       const unacknowledged = backend.cancelItem(waiting.itemId);
-      const rejected = assert.rejects(unacknowledged, /free slot/);
+      const rejected = assert.rejects(unacknowledged, /free runner slot/);
       const latestCancel = async () => (await cancelCommands(7))[0] ?? null;
       await until(async () => (await latestCancel()) !== null);
       const expiredCancel = (await latestCancel())!;
@@ -881,7 +874,7 @@ export async function probeRunnerWork(
           issuedAt: now,
           expiresAt: now + 60_000,
         }),
-        /(?:cancellation|free slot)/,
+        /(?:cancellation|free runner slot)/,
       );
       const retriedCancel = backend.cancelItem(waiting.itemId);
       await until(async () => (await latestCancel())?.id !== expiredCancel.id);
@@ -966,7 +959,6 @@ export async function probeRunnerWork(
 async function restartSnapshot(
   root: string,
   url: string,
-  keyPath: string,
   runnerId: string,
   now: number,
 ): Promise<{ commands: string[] }> {
@@ -976,7 +968,6 @@ async function restartSnapshot(
       "--no-env-file",
       join(import.meta.dir, "../fixtures/runner-work-restart.ts"),
       url,
-      keyPath,
       runnerId,
       String(now),
     ],

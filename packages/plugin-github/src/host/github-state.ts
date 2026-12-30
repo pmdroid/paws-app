@@ -63,6 +63,7 @@ function toHostCheck(check: GitHubCheck): HostCheck {
   return {
     name,
     state: checkState(result, status),
+    ...(check.workflow ? { workflowEvent: check.workflow.event } : {}),
     app,
     thirdParty,
     ...(result === "CANCELLED" || result === "TIMED_OUT" ? { cancelled: true as const } : {}),
@@ -180,9 +181,9 @@ export function gitHubState(
     const missing = from("its workflow runs", (read) => missingRuns(read));
     const noCiYet = facts?.checks.length === 0 || (missing.known && missing.value.length > 0);
     // Why: Only a wait for CI that hasn't started depends on when the commit arrived.
-    const pushed = noCiYet ? await readHeadCheckRuns({ ...repo, head }) : null;
+    const pushed = noCiYet || current.draft ? await readHeadCheckRuns({ ...repo, head }) : null;
     const state: ChangeState = {
-      change: current,
+      change: facts?.draft ? { ...current, draft: true } : current,
       checks: from("which checks count", pullChecks),
       missingRuns: missing,
       baseChecks: from("the checks of the base branch", (read) => hostChecks(read.baseChecks)),

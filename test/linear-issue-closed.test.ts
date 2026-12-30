@@ -34,7 +34,6 @@ async function fixture() {
     actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER },
     title: "Task",
     brief: "Task",
-    mode: "code",
     source: { provider: "linear", externalId: "issue", key: "ENG-1" },
     idempotencyKey: "start:issue",
   });
@@ -88,7 +87,7 @@ test("an issue moved to Canceled cancels a queued task", async () => {
 
 test("a failed task whose issue moves to Duplicate is cancelled with the canceled response", async () => {
   const f = await fixture();
-  await applyWorkItemEvent(f.db, f.item.id, "start_timed_out");
+  await applyWorkItemEvent(f.db, f.item.id, "work_failed");
   expect((await getWorkItem(f.db, f.item.id))?.state).toBe("failed");
   const closed = parseLinearIssueClosed(
     parseAgentEvent(JSON.stringify(issueUpdate("duplicate")), "issue-duplicate", Date.now())!,

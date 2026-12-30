@@ -1,23 +1,19 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:https";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDatabase } from "../../src/runner-journal";
-import { readSecretFile, writeSecretFile } from "../../src/credentials";
-import { openRunnerDaemon } from "../../src/runner-daemon";
-import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-} from "../../src/runner-identity";
+import { readSecretFile } from "../../src/credentials";
+import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import {
   RunnerEventSchema,
   RunnerResultSchema,
-  signRunnerCommand,
+  runnerCommandEnvelope,
   type RunnerCommand,
-  type SignedRunnerCommand,
+  type RunnerCommandEnvelope,
 } from "../../src/runner-protocol";
+import { workspaceTokenHash } from "../../src/workspace";
+import { runnerToken, serveRunners } from "../runner-address";
 import { z } from "zod";
 
 export async function probeRunnerDaemon(
@@ -25,14 +21,10 @@ export async function probeRunnerDaemon(
   observe: (name: string, passed: boolean, observed: unknown) => void,
 ): Promise<void> {
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
-  const foreignClient = await createRunnerKey(join(root, "foreign-client"));
   const server = await serverIdentity(join(root, "server"));
-  const signingKey = generateKeyPairSync("ed25519");
-  const publicKeyPem = signingKey.publicKey.export({ type: "spki", format: "pem" }).toString();
-  let signingKeys: unknown = [{ keyId: "coordinator", publicKeyPem }];
+  const untrusted = await serverIdentity(join(root, "untrusted"));
   const active = new Set<string>();
-  const peers: string[] = [];
+  const requests: string[] = [];
   const enrollmentBodies: Record<string, unknown>[] = [];
   const acknowledgments: string[] = [];
   const workRequests: { path: string; body: unknown; bearer: boolean }[] = [];
@@ -40,6 +32,7 @@ export async function probeRunnerDaemon(
   const runGrant = randomBytes(32).toString("base64url");
   const repositoryToken = `ghs_${randomBytes(32).toString("base64url")}`;
   const generations = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+  let denyHeartbeat = false;
   let heartbeatResponse: unknown = { leases: [], fenced: [] };
   let grantResponse: unknown = { token: runGrant, expiresAt: Date.now() + 60_000 };
   let eventResponse: unknown;
@@ -48,50 +41,31 @@ export async function probeRunnerDaemon(
   let resultFenced = false;
   const results = new Set<string>();
   let deliveredEvents = 0;
-  let csr = "";
-  let certificate = "";
-  let wrongRenewalIdentity = false;
-  let wrongRenewalKey = false;
-  let commands: SignedRunnerCommand[] = [];
+  let joined: Record<string, unknown> = {};
+  let commands: RunnerCommandEnvelope[] = [];
   let runnerId = "runner-local";
   const workspaceId = "workspace-local";
   const held = new Map<string, { entered: () => void; wait: Promise<void> }>();
-  const enrollment = createServer(server, async (request, response) => {
-    try {
-      const chunks: Buffer[] = [];
-      for await (const chunk of request) chunks.push(Buffer.from(chunk));
-      const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+  let tokens = 0;
+  const address = await serveRunners({
+    tls: server,
+    authorize: async (tokenHash) => (active.has(tokenHash) ? { id: runnerId } : null),
+    async enroll(request) {
+      const body = (await request.json()) as Record<string, unknown>;
       enrollmentBodies.push(body);
-      assert.equal(request.url, "/api/runner-enrollments");
-      assert.deepEqual(Object.keys(body).sort(), ["csr", "name", "token"]);
-      assert.equal(body.token, "t".repeat(43));
-      csr = String(body.csr);
-      const issued = await authority.issue(csr);
-      certificate = issued.pem;
-      active.add(issued.fingerprint);
-      const result = {
+      if (body.token !== "t".repeat(43)) return Response.json({}, { status: 400 });
+      const token = runnerToken("abcdefghijklmnop"[tokens++]);
+      active.add(workspaceTokenHash(token));
+      return Response.json({
         status: "approved",
         runnerId,
         workspaceId,
-        certificate,
-        authority: authority.certificate,
-        signingKeys,
-      };
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify(result));
-    } catch {
-      response.writeHead(400);
-      response.end("{}");
-    }
-  });
-  await new Promise<void>((resolve) => enrollment.listen(0, "127.0.0.1", resolve));
-  const address = enrollment.address();
-  assert(address && typeof address !== "string");
-  const listener = await startRunnerListener({
-    tls: { ...server, ca: authority.certificate },
-    authorize: (peer) => active.has(peer.fingerprint),
-    async fetch(request, peer) {
-      peers.push(peer.fingerprint);
+        runnerToken: token,
+        ...joined,
+      });
+    },
+    async route(request) {
+      requests.push(new URL(request.url).pathname);
       const path = new URL(request.url).pathname;
       async function deliver(value: unknown) {
         const gate = held.get(path);
@@ -101,14 +75,8 @@ export async function probeRunnerDaemon(
       }
       if (path === "/v1/commands") return deliver({ commands });
       if (path === "/v1/heartbeat") {
-        const body = await request.json();
-        heartbeatBodies.push(body);
-        if (
-          /"waiting"|"runtimes"|"agents"|"repositories"|"accounts"|"conversationConcurrency"/.test(
-            JSON.stringify(body),
-          )
-        )
-          return Response.json({}, { status: 403 });
+        heartbeatBodies.push(await request.json());
+        if (denyHeartbeat) return Response.json({}, { status: 403 });
         return deliver(heartbeatResponse);
       }
       if (path === "/v1/runs/run-one/grant") {
@@ -175,26 +143,14 @@ export async function probeRunnerDaemon(
         acknowledgments.push(path.split("/")[3]!);
         return deliver({ ok: true });
       }
-      assert.equal(path, "/v1/certificate");
-      assert.deepEqual(await request.json(), { csr });
-      const renewed = await authority.issue(wrongRenewalKey ? foreignClient.csr : csr);
-      active.add(renewed.fingerprint);
-      return deliver({
-        runnerId: wrongRenewalIdentity ? "wrong-runner" : runnerId,
-        workspaceId,
-        certificate: renewed.pem,
-        authority: authority.certificate,
-        signingKeys,
-      });
+      throw new Error(`Unexpected runner request ${path}`);
     },
   });
   const daemonRoot = join(root, "daemon");
   const config = {
     root: daemonRoot,
-    controlPlaneUrl: `https://localhost:${address.port}`,
-    runnerApiUrl: `https://localhost:${listener.port}`,
+    controlPlaneUrl: address.origin,
     serverCa: server.cert,
-    signingKey: publicKeyPem,
   };
   const configPath = join(root, "config.json");
   writeFileSync(configPath, JSON.stringify(config), { mode: 0o600 });
@@ -243,52 +199,34 @@ export async function probeRunnerDaemon(
   }
   try {
     const statePath = join(daemonRoot, "identity", "state.json");
-    const validSigningKeys = signingKeys;
-    const malformedSigningKeys = [
-      undefined,
-      [],
-      Array.from({ length: 9 }, (_, index) => ({ keyId: `key-${index}`, publicKeyPem })),
-      [
-        { keyId: "duplicate", publicKeyPem },
-        { keyId: "duplicate", publicKeyPem },
-      ],
-      [{ keyId: "coordinator", publicKeyPem: `${publicKeyPem}\n` }],
-      [{ keyId: "coordinator", publicKeyPem: "invalid" }],
-      [{ keyId: "coordinator", publicKeyPem, unexpected: true }],
-      [{ keyId: "coordinator", publicKeyPem: server.cert }],
-      [
-        {
-          keyId: "coordinator",
-          publicKeyPem: signingKey.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-        },
-      ],
-      [
-        {
-          keyId: "coordinator",
-          publicKeyPem: generateKeyPairSync("ec", { namedCurve: "prime256v1" })
-            .publicKey.export({ type: "spki", format: "pem" })
-            .toString(),
-        },
-      ],
+    const malformedAnswers = [
+      { runnerToken: undefined },
+      { runnerToken: "short" },
+      { runnerId: "../other" },
+      { status: "pending" },
+      { unexpected: true },
     ];
-    for (const malformed of malformedSigningKeys) {
-      signingKeys = malformed;
+    for (const malformed of malformedAnswers) {
+      joined = malformed;
       await child("enroll", [], configPath, false);
     }
-    signingKeys = validSigningKeys;
+    joined = {};
     const identity = (await child("enroll")).result;
     assert.equal(identity.runnerId, runnerId);
     assert.equal(identity.workspaceId, workspaceId);
-    const keyPath = join(daemonRoot, "identity", "runner-key.pem");
-    assert.deepEqual(JSON.parse(readSecretFile(statePath)!).signingKeys, signingKeys);
-    assert(!readFileSync(keyPath, "utf8").includes("PRIVATE KEY"));
-    assert(!readFileSync(statePath, "utf8").includes("local-claim"));
+    const tokenPath = join(daemonRoot, "token");
+    const firstToken = readSecretFile(tokenPath)!;
+    assert.equal(firstToken, runnerToken("f"));
+    for (const path of [tokenPath, statePath]) {
+      assert(!readFileSync(path, "utf8").includes(firstToken));
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+    }
     assert.equal(statSync(daemonRoot).mode & 0o777, 0o700);
-    assert.equal(statSync(keyPath).mode & 0o777, 0o600);
+    assert(!existsSync(join(daemonRoot, "identity", "runner-key.pem")));
     observe(
-      "runner pairs through verified HTTPS and preserves its encrypted local identity across subprocess restarts",
+      "runner joins through verified HTTPS and keeps its token across subprocess restarts",
       true,
-      { runnerId, workspaceId, processIds: [...pids], keyMode: "0600", rootMode: "0700" },
+      { runnerId, workspaceId, processIds: [...pids], tokenMode: "0600", rootMode: "0700" },
     );
     const command: RunnerCommand = {
       id: "command-one",
@@ -304,25 +242,25 @@ export async function probeRunnerDaemon(
       profile: { agent: "claude", model: null },
       prompt: "Preserve rows.",
     };
-    const signed = (value: RunnerCommand) =>
-      signRunnerCommand({
-        keyId: "coordinator",
-        privateKey: signingKey.privateKey,
-        command: { ...value, issuedAt: Date.now() - 1000, expiresAt: Date.now() + 60_000 },
+    const wrapped = (value: RunnerCommand) =>
+      runnerCommandEnvelope({
+        ...value,
+        issuedAt: Date.now() - 1000,
+        expiresAt: Date.now() + 60_000,
       });
-    commands = [signed({ ...command, runnerId: "another-runner" })];
+    commands = [wrapped({ ...command, runnerId: "another-runner" })];
     assert.deepEqual((await child("commands")).result, {
       ids: [],
       rejected: ["identity_mismatch"],
     });
-    commands = [signed(command)];
+    commands = [wrapped(command)];
     assert.deepEqual((await child("commands")).result, { ids: [command.id], rejected: [] });
     const replay = (await child("commands")).result;
     assert.deepEqual(replay, { ids: [command.id], rejected: ["replayed"] });
     assert.deepEqual((await child("ack", [command.id])).result.ids, []);
     assert.deepEqual(acknowledgments, [command.id]);
     observe(
-      "mTLS command polling persists one pending signed job across process restart and acknowledges it",
+      "command polling persists one pending job across process restart and acknowledges it",
       true,
       { commandId: command.id, replay, acknowledgments },
     );
@@ -332,7 +270,7 @@ export async function probeRunnerDaemon(
       "CREATE TRIGGER reject_pending BEFORE INSERT ON pending_command BEGIN SELECT RAISE(ABORT,'fixture rejection'); END",
     );
     db.close();
-    commands = [signed({ ...command, id: "command-two" })];
+    commands = [wrapped({ ...command, id: "command-two" })];
     await child("commands", [], configPath, false);
     db = openDatabase(dbPath);
     assert.equal(
@@ -386,152 +324,76 @@ export async function probeRunnerDaemon(
       true,
       { commandId: "command-two", acknowledgments: [...acknowledgments], pending: [] },
     );
-    const before = readFileSync(statePath);
-    wrongRenewalIdentity = true;
-    await child("renew", [], configPath, false);
-    assert(before.equals(readFileSync(statePath)));
-    wrongRenewalIdentity = false;
-    wrongRenewalKey = true;
-    await child("renew", [], configPath, false);
-    assert(before.equals(readFileSync(statePath)));
-    wrongRenewalKey = false;
-    const renewed = (await child("renew")).result;
-    assert.notEqual(renewed.fingerprint, identity.fingerprint);
     const heartbeat = (await child("heartbeat")).result;
-    assert.equal(heartbeat.fingerprint, renewed.fingerprint);
-    assert.deepEqual(heartbeatBodies.at(-1), {});
-    assert.deepEqual(heartbeatBodies.at(-2), { repositories: ["local/fixture"] });
-    let shift = 0;
-    const retryShapes = () => (shift += 10 * 60_000);
+    assert.equal(heartbeat.runnerId, runnerId);
+    const accounts = { protocol: 1, bindings: [] };
+    const capabilities = { accounts };
+    assert.deepEqual(heartbeatBodies, [capabilities]);
+    const host = {
+      ...capabilities,
+      cpuPercent: 12.5,
+      osId: "debian",
+      runnerVersion: "1.4.0",
+    };
     const configured = openRunnerDaemon({
       ...config,
-      allowedRepositories: ["local/fixture"],
-      concurrency: 4,
       sampleHost: () => ({ cpuPercent: 12.5, osId: "debian", runnerVersion: "1.4.0" }),
-      now: () => Date.now() + shift,
     });
     try {
-      assert.equal(configured.capacity(), 4);
+      const start = heartbeatBodies.length;
       await configured.heartbeat();
-      assert.deepEqual(heartbeatBodies.at(-1), {
-        cpuPercent: 12.5,
-        osId: "debian",
-        runnerVersion: "1.4.0",
-        capacity: 4,
-        ceiling: 4,
-      });
-      heartbeatResponse = { leases: [], fenced: [], concurrency: 2 };
-      await configured.heartbeat();
-      assert.equal(configured.capacity(), 2);
-      heartbeatResponse = { leases: [], fenced: [], concurrency: 9 };
-      await configured.heartbeat();
-      assert.equal((heartbeatBodies.at(-1) as { capacity: number }).capacity, 2);
-      assert.equal(configured.capacity(), 4);
+      assert.deepEqual(heartbeatBodies.slice(start), [host]);
       assert.equal(configured.conversationCapacity(), 0);
-      const talking = openRunnerDaemon({ ...config, concurrency: 1, conversationConcurrency: 2 });
+      const talking = openRunnerDaemon({ ...config, conversationConcurrency: 2 });
       try {
         assert.equal(talking.conversationCapacity(), 2);
         const sent = heartbeatBodies.length;
         await talking.heartbeat();
-        const attempts = heartbeatBodies.slice(sent) as Record<string, unknown>[];
-        assert.equal(attempts[0]!.conversationConcurrency, 2);
-        assert.deepEqual(attempts.at(-1), { capacity: 1, ceiling: 1 });
+        assert.deepEqual(heartbeatBodies.slice(sent), [{ accounts, conversationConcurrency: 2 }]);
       } finally {
         talking.close();
       }
       assert.throws(() => openRunnerDaemon({ ...config, conversationConcurrency: 17 }));
-      const pending = {
-        name: "impeccable",
-        version: "2.5.0",
-        sha256: "a".repeat(64),
-        status: "pending" as const,
-      };
-      const reported = { ...pending, waiting: 2 };
-      await configured.heartbeat([reported]);
-      assert.deepEqual((heartbeatBodies.at(-1) as { skills?: unknown }).skills, [pending]);
       const runtime = { tool: "node", version: "22", status: "installed" as const };
-      const sent = heartbeatBodies.length;
-      retryShapes();
-      await configured.heartbeat([reported], [runtime]);
-      const sentBodies = heartbeatBodies.slice(sent) as {
-        skills?: unknown;
-        runtimes?: unknown;
-        accounts?: unknown;
-      }[];
-      assert.deepEqual(sentBodies[0]?.accounts, { protocol: 1, bindings: [] });
-      const attempts = sentBodies.filter((body) => body.accounts === undefined);
-      assert.deepEqual(
-        attempts.map((body) => [body.skills, body.runtimes]),
-        [
-          [[reported], [runtime]],
-          [[reported], [runtime]],
-          [[reported], undefined],
-          [[pending], undefined],
-        ],
-      );
       const agent = { agent: "claude" as const, version: "2.0.0", status: "current" as const };
-      const agentStart = heartbeatBodies.length;
-      retryShapes();
-      await configured.heartbeat([reported], [runtime], [agent]);
-      const withAgents = (
-        heartbeatBodies.slice(agentStart) as {
-          skills?: unknown;
-          runtimes?: unknown;
-          agents?: unknown;
-          accounts?: unknown;
-        }[]
-      ).filter((body) => body.accounts === undefined);
-      assert.deepEqual(
-        withAgents.map((body) => [body.skills, body.runtimes, body.agents]),
-        [
-          [[reported], [runtime], [agent]],
-          [[reported], [runtime], [agent]],
-          [[reported], [runtime], undefined],
-          [[reported], undefined, undefined],
-          [[pending], undefined, undefined],
-        ],
+      const sent = heartbeatBodies.length;
+      await configured.heartbeat();
+      await configured.heartbeat([runtime]);
+      await configured.heartbeat([runtime], [agent]);
+      const inventory = { ...host, runtimes: [runtime], agents: [agent] };
+      assert.deepEqual(heartbeatBodies.slice(sent), [
+        host,
+        { ...host, runtimes: [runtime] },
+        inventory,
+      ]);
+      const refused = heartbeatBodies.length;
+      denyHeartbeat = true;
+      await assert.rejects(
+        configured.heartbeat([runtime], [agent]),
+        (error) => error instanceof RunnerRequestError && error.status === 403,
       );
+      denyHeartbeat = false;
+      assert.deepEqual(heartbeatBodies.slice(refused), [inventory]);
       const cursorStart = heartbeatBodies.length;
       heartbeatResponse = { leases: [], fenced: [], observedAt: 1234 };
-      retryShapes();
-      await configured.heartbeat(undefined, undefined, undefined, []);
+      await configured.heartbeat(undefined, undefined, []);
       heartbeatResponse = { leases: [], fenced: [] };
-      retryShapes();
-      await configured.heartbeat(undefined, undefined, undefined, []);
-      const cursors = (
-        heartbeatBodies.slice(cursorStart) as { liveAfter?: number; accounts?: unknown }[]
-      )
-        .filter((body) => body.accounts === undefined)
-        .map((body) => body.liveAfter);
-      assert.equal(cursors[0], 0);
-      assert.equal(cursors.filter((cursor) => cursor !== undefined).length, 2);
-      assert.equal(
-        cursors.find((cursor, index) => index > 0 && cursor !== undefined),
-        1234,
-      );
+      await configured.heartbeat(undefined, undefined, []);
+      assert.deepEqual(heartbeatBodies.slice(cursorStart), [
+        { ...host, live: [], liveAfter: 0 },
+        { ...host, live: [], liveAfter: 1234 },
+      ]);
     } finally {
       heartbeatResponse = { leases: [], fenced: [] };
       configured.close();
     }
-    assert.throws(() => openRunnerDaemon({ ...config, allowedRepositories: [], concurrency: 0 }));
-    assert.throws(() => openRunnerDaemon({ ...config, allowedRepositories: [], concurrency: 17 }));
-    assert.equal(peers.at(-1), renewed.fingerprint);
-    observe(
-      "certificate replacement rejects identity changes atomically and survives restart with actual mTLS",
-      true,
-      {
-        previousFingerprint: identity.fingerprint,
-        renewedFingerprint: renewed.fingerprint,
-        peerFingerprint: peers.at(-1),
-      },
-    );
     const unacknowledged = {
       ...command,
       id: "unacknowledged-before-expiry",
       issuedAt: Date.now() - 120_000,
       expiresAt: Date.now() - 60_000,
     };
-    commands = [signed(unacknowledged)];
+    commands = [wrapped(unacknowledged)];
     assert.deepEqual((await child("commands")).result.ids, ["unacknowledged-before-expiry"]);
     heartbeatResponse = {
       leases: [{ runId: "run-one", generation: 1, expiresAt: Date.now() + 60_000 }],
@@ -547,20 +409,20 @@ export async function probeRunnerDaemon(
     assert(!readFileSync(statePath, "utf8").includes(runGrant));
     assert(!readFileSync(dbPath).includes(Buffer.from(runGrant)));
     observe(
-      "mTLS heartbeat returns validated leases and fences while events use a separate in-memory bearer grant",
+      "heartbeat returns validated leases and fences while events use a separate in-memory bearer grant",
       true,
       { heartbeat: heartbeatResponse, requests: [...workRequests], deliveredEvents },
     );
-    commands = [signed({ ...command, id: "command-review", type: "review", runId: "run-review" })];
+    commands = [wrapped({ ...command, id: "command-review", type: "review", runId: "run-review" })];
     assert.deepEqual((await child("commands")).result.ids, [
       "unacknowledged-before-expiry",
       "command-review",
     ]);
     await child("ack", ["command-review"]);
     commands = [];
-    const requestsBeforeInvalid = peers.length;
+    const requestsBeforeInvalid = requests.length;
     assert.deepEqual((await child("invalid-work")).result, { rejected: 6 });
-    assert.equal(peers.length, requestsBeforeInvalid);
+    assert.equal(requests.length, requestsBeforeInvalid);
     const validHeartbeat = heartbeatResponse;
     for (const malformed of [
       { leases: [], fenced: [], unexpected: true },
@@ -606,13 +468,13 @@ export async function probeRunnerDaemon(
       },
       next: { answers: [] },
     });
-    const beforeInvalidResults = peers.length;
+    const beforeInvalidResults = requests.length;
     assert.deepEqual((await child("invalid-results")).result, { rejected: 6 });
-    assert.equal(peers.length, beforeInvalidResults);
+    assert.equal(requests.length, beforeInvalidResults);
     resultResponse = { duplicate: false, rawOutput: "forbidden" };
     await child("results", [], configPath, false);
     resultResponse = undefined;
-    const malformedAnswers = [
+    const malformedReplies = [
       { answers: [{ sequence: 0, answer: "invalid" }] },
       { answers: [{ sequence: 1, answer: "" }] },
       { answers: [{ sequence: 2, answer: "valid", rawOutput: "forbidden" }] },
@@ -630,7 +492,7 @@ export async function probeRunnerDaemon(
       },
       { answers: [], unexpected: true },
     ];
-    for (const malformed of malformedAnswers) {
+    for (const malformed of malformedReplies) {
       answersResponse = malformed;
       await child("answers", [], configPath, false);
     }
@@ -641,78 +503,19 @@ export async function probeRunnerDaemon(
     assert.deepEqual((await child("fenced-result")).result, { status: 409 });
     resultFenced = false;
     observe(
-      "mTLS results and ordered question answers validate strict payloads and expose safe numeric fencing status",
+      "results and ordered question answers validate strict payloads and expose safe numeric fencing status",
       true,
       {
         resultPayloads: results.size,
         localRejections: 6,
-        malformedResponses: malformedAnswers.length + 2,
+        malformedResponses: malformedReplies.length + 2,
         fencedStatus: 409,
       },
     );
-    const legacyState = JSON.parse(readSecretFile(statePath)!);
-    delete legacyState.signingKeys;
-    writeSecretFile(statePath, JSON.stringify(legacyState));
-    commands = [];
-    const requestsBeforeMissingKeys = peers.length;
-    await child("commands", [], configPath, false);
-    assert.equal(peers.length, requestsBeforeMissingKeys);
-    await child("heartbeat");
-    const pinnedConfig = join(root, "pinned.json");
-    writeFileSync(pinnedConfig, JSON.stringify({ ...config, pinned: true }));
-    assert.deepEqual((await child("commands", [], pinnedConfig)).result.ids, [
-      "unacknowledged-before-expiry",
-    ]);
-    await child("renew");
-    const enrolledState = readFileSync(statePath);
-    for (const malformed of malformedSigningKeys) {
-      signingKeys = malformed;
-      await child("renew", [], configPath, false);
-      assert(enrolledState.equals(readFileSync(statePath)));
-    }
-    signingKeys = validSigningKeys;
-    const wrongPins = join(root, "wrong-pins.json");
-    const rotatedKey = generateKeyPairSync("ed25519");
-    const rotatedPem = rotatedKey.publicKey.export({ type: "spki", format: "pem" }).toString();
-    writeFileSync(wrongPins, JSON.stringify({ ...config, pinned: true, signingKey: rotatedPem }));
-    await child("commands", [], wrongPins, false);
-    await child("renew", [], wrongPins, false);
-    assert(enrolledState.equals(readFileSync(statePath)));
-    signingKeys = [{ keyId: "rotated", publicKeyPem: rotatedPem }];
-    const pinnedRejection = await child("renew", [], pinnedConfig, false);
-    assert(enrolledState.equals(readFileSync(statePath)));
-    await child("renew");
-    commands = [
-      signed({ ...command, id: "old-key-command" }),
-      signRunnerCommand({
-        keyId: "rotated",
-        privateKey: rotatedKey.privateKey,
-        command: { ...command, id: "rotated-key-command", expiresAt: Date.now() + 60_000 },
-      }),
-    ];
-    const rotated = (await child("commands")).result;
-    assert.deepEqual(rotated, {
-      ids: ["unacknowledged-before-expiry", "rotated-key-command"],
-      rejected: ["untrusted_key"],
-    });
-    await child("ack", ["rotated-key-command"]);
-    observe(
-      "verified enrollment bootstraps public signing keys and authenticated renewal atomically rotates admission trust",
-      true,
-      {
-        malformedEnrollmentKeys: malformedSigningKeys.length,
-        malformedRenewalKeys: malformedSigningKeys.length,
-        legacyPollingRejectedBeforeRequest: requestsBeforeMissingKeys,
-        pinnedRenewalError: pinnedRejection.error,
-        rotated,
-      },
-    );
-    signingKeys = validSigningKeys;
-    await child("renew");
     active.clear();
-    const count = peers.length;
+    const count = requests.length;
     await child("heartbeat", [], configPath, false);
-    assert.equal(peers.length, count);
+    assert.equal(requests.length, count);
     const hostileConfig = join(root, "wrong-host.json");
     writeFileSync(
       hostileConfig,
@@ -731,164 +534,71 @@ export async function probeRunnerDaemon(
       JSON.stringify({
         ...config,
         root: join(root, "wrong-trust"),
-        serverCa: authority.certificate,
+        serverCa: untrusted.cert,
       }),
     );
     await child("enroll", [], untrustedConfig, false);
     assert.equal(enrollmentBodies.length, enrollmentCount);
-    assert(enrollmentBodies.every((body) => !JSON.stringify(body).includes("PRIVATE KEY")));
+    for (const body of enrollmentBodies)
+      assert.deepEqual(Object.keys(body).sort(), ["name", "token"]);
     assert.equal(new Set(pids).size, pids.length);
     observe(
       "revoked runner identity, mismatched server hostname and untrusted server CA fail before application delivery",
       true,
       {
         processCount: pids.length,
-        revocationRejected: peers.length === count,
+        revocationRejected: requests.length === count,
         hostnameRejected: enrollmentBodies.length === enrollmentCount,
       },
     );
-    const expired = await authority.issue(csr, 60_000, Date.now() - 120_000);
-    const state = JSON.parse(readSecretFile(statePath)!);
-    writeSecretFile(statePath, JSON.stringify({ ...state, certificate: expired.pem }));
-    const previousState = readFileSync(statePath);
-    const previousKey = readFileSync(keyPath);
-    const open = () =>
-      openRunnerDaemon({
-        ...config,
-        trustedKeys: new Map([["coordinator", signingKey.publicKey]]),
-        allowedRepositories: ["local/fixture"],
-      });
-    let daemon = open();
-    const expiredStatus = daemon.status();
-    assert.equal(expiredStatus.phase, "expired");
-    assert.throws(() => daemon.pendingCommands());
-    for (const action of [
-      () => daemon.heartbeat(),
-      () => daemon.pollCommands(),
-      () => daemon.renewCertificate(),
-      () => daemon.acknowledgeCommand(command.id),
-    ])
-      await assert.rejects(action);
-    assert.equal(peers.length, count);
-    runnerId = state.runnerId;
-    await assert.rejects(
-      () => daemon.enroll("Replacement runner", "t".repeat(43)),
-      /new runner identity/,
-    );
-    assert(previousState.equals(readFileSync(statePath)));
-    runnerId = "runner-repaired";
-    db = openDatabase(dbPath);
-    db.run(
-      "CREATE TRIGGER reject_clear BEFORE DELETE ON command_receipt BEGIN SELECT RAISE(ABORT,'fixture clear rejection'); END",
-    );
-    await assert.rejects(() => daemon.enroll("Replacement runner", "t".repeat(43)));
-    assert.equal(
-      db.query<{ count: number }, []>("SELECT count(*) AS count FROM pending_command").get()!.count,
-      5,
-    );
-    assert(previousState.equals(readFileSync(statePath)));
-    db.run("DROP TRIGGER reject_clear");
-    renameSync(statePath, `${statePath}.saved`);
-    mkdirSync(statePath);
+    const previousToken = readSecretFile(tokenPath);
+    const daemon = openRunnerDaemon(config);
+    const heldPaths = ["/v1/commands", "/v1/heartbeat"];
     try {
-      await assert.rejects(() => daemon.enroll("Replacement runner", "t".repeat(43)));
-      assert.equal(
-        db.query<{ count: number }, []>("SELECT count(*) AS count FROM command_receipt").get()!
-          .count,
-        0,
+      runnerId = "runner-repaired";
+      const token = runnerToken("z");
+      active.add(workspaceTokenHash(previousToken!));
+      const entered: Promise<void>[] = [];
+      const releases: (() => void)[] = [];
+      for (const path of heldPaths) {
+        const arrived = Promise.withResolvers<void>();
+        const released = Promise.withResolvers<void>();
+        entered.push(arrived.promise);
+        releases.push(released.resolve);
+        held.set(path, { entered: arrived.resolve, wait: released.promise });
+      }
+      const outstanding = Promise.allSettled([daemon.pollCommands(), daemon.heartbeat()]);
+      await Promise.all(entered);
+      active.clear();
+      joined = { runnerToken: token };
+      await daemon.enroll("Replacement runner", "t".repeat(43));
+      releases.forEach((release) => release());
+      const responses = await outstanding;
+      assert(
+        responses.every(
+          (result) =>
+            result.status === "rejected" &&
+            result.reason instanceof Error &&
+            /identity changed/.test(result.reason.message),
+        ),
       );
-    } finally {
-      rmSync(statePath, { recursive: true });
-      renameSync(`${statePath}.saved`, statePath);
-      daemon.close();
-      db.close();
-    }
-    assert.equal((await child("enroll")).result.runnerId, runnerId);
-    assert(previousKey.equals(readFileSync(keyPath)));
-    commands = [signed(unacknowledged)];
-    const afterRepair = (await child("commands")).result;
-    assert.deepEqual(afterRepair, { ids: [], rejected: ["identity_mismatch"] });
-    observe(
-      "expired runner explicitly re-enrolls after interrupted replacement without reviving old work",
-      true,
-      {
-        expiredStatus,
+      held.clear();
+      assert.equal(readSecretFile(tokenPath), token);
+      assert.deepEqual(daemon.pendingCommands(), []);
+      active.add(workspaceTokenHash(token));
+      commands = [wrapped(unacknowledged)];
+      const afterRepair = await daemon.pollCommands();
+      assert.deepEqual(afterRepair.rejected, ["identity_mismatch"]);
+      observe("joining again fences open responses and never revives old work", true, {
         runnerId,
+        rejectedResponses: responses.length,
         afterRepair,
-        retainedLocalKey: previousKey.equals(readFileSync(keyPath)),
-      },
-    );
-    const short = await authority.issue(csr, 60_000, Date.now() - 50_000);
-    active.add(short.fingerprint);
-    const repaired = JSON.parse(readSecretFile(statePath)!);
-    writeSecretFile(statePath, JSON.stringify({ ...repaired, certificate: short.pem }));
-    let clock = Date.now();
-    daemon = openRunnerDaemon({
-      ...config,
-      now: () => clock,
-      trustedKeys: new Map([["coordinator", signingKey.publicKey]]),
-      allowedRepositories: ["local/fixture"],
-    });
-    const raceCommand = {
-      ...command,
-      id: "command-race",
-      runnerId,
-      expiresAt: Date.now() + 60_000,
-    };
-    commands = [signed(raceCommand)];
-    await daemon.pollCommands();
-    const entered: Promise<void>[] = [];
-    const releases: (() => void)[] = [];
-    for (const path of [
-      "/v1/commands",
-      "/v1/heartbeat",
-      "/v1/certificate",
-      "/v1/commands/command-race/ack",
-    ]) {
-      let signal!: () => void;
-      entered.push(
-        new Promise<void>((resolve) => {
-          signal = resolve;
-        }),
-      );
-      held.set(path, {
-        entered: signal,
-        wait: new Promise<void>((resolve) => releases.push(resolve)),
       });
+    } finally {
+      daemon.close();
     }
-    const outstanding = [
-      daemon.pollCommands(),
-      daemon.heartbeat(),
-      daemon.renewCertificate(),
-      daemon.acknowledgeCommand(raceCommand.id),
-    ];
-    const settled = Promise.allSettled(outstanding);
-    await Promise.all(entered);
-    clock += 20_000;
-    runnerId = "runner-race-repaired";
-    await daemon.enroll("Replacement runner", "t".repeat(43));
-    const replacement = readFileSync(statePath);
-    releases.forEach((release) => release());
-    const responses = await settled;
-    assert(
-      responses.every(
-        (result) =>
-          result.status === "rejected" &&
-          result.reason instanceof Error &&
-          /identity changed/.test(result.reason.message),
-      ),
-    );
-    assert(replacement.equals(readFileSync(statePath)));
-    assert.deepEqual(daemon.pendingCommands(), []);
-    daemon.close();
-    held.clear();
-    observe("re-enrollment fences outstanding responses from the expired identity", true, {
-      runnerId,
-      rejectedResponses: responses.length,
-    });
   } finally {
-    await listener.stop();
-    await new Promise<void>((resolve) => enrollment.close(() => resolve()));
+    await address.stop();
   }
 }
 

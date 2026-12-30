@@ -1,7 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
-import type { TaskMode } from "../core";
 import type { Q, Steps } from "./db";
 import { workTemplate } from "./schema-pg";
+import { CODE } from "./tasks";
 
 export type WorkTemplateFields = {
   name: string;
@@ -9,7 +9,6 @@ export type WorkTemplateFields = {
   brief: string;
   acceptanceCriteria: string | null;
   repository: string | null;
-  mode: TaskMode;
 };
 
 export type WorkTemplateRecord = WorkTemplateFields & {
@@ -19,6 +18,11 @@ export type WorkTemplateRecord = WorkTemplateFields & {
   createdAt: number;
   updatedAt: number;
 };
+
+const templateOf = ({
+  mode: _mode,
+  ...row
+}: typeof workTemplate.$inferSelect): WorkTemplateRecord => row;
 
 const owned = (table: typeof workTemplate, workspaceId: string, userId: string, id: string) =>
   and(eq(table.id, id), eq(table.workspaceId, workspaceId), eq(table.userId, userId));
@@ -52,7 +56,7 @@ export function* workTemplatesForUserSteps(
       .where(and(eq(table.workspaceId, workspaceId), eq(table.userId, userId)))
       .orderBy(asc(table.createdAt), asc(table.id)),
   );
-  return rows.map((row) => ({ ...row, mode: row.mode as TaskMode }));
+  return rows.map(templateOf);
 }
 
 export function* workTemplateExistsSteps(
@@ -77,7 +81,7 @@ export function* insertWorkTemplateSteps(
 ): Steps<WorkTemplateRecord> {
   const { id, workspaceId, userId, now, ...fields } = input;
   const values = { id, workspaceId, userId, ...fields, createdAt: now, updatedAt: now };
-  yield* q.exec(q.orm.insert(q.t.workTemplate).values(values));
+  yield* q.exec(q.orm.insert(q.t.workTemplate).values({ ...values, mode: CODE }));
   return values;
 }
 
@@ -94,7 +98,7 @@ export function* updateWorkTemplateSteps(
       .where(owned(table, workspaceId, userId, id))
       .returning(),
   );
-  return rows[0] ? { ...rows[0], mode: rows[0].mode as TaskMode } : null;
+  return rows[0] ? templateOf(rows[0]) : null;
 }
 
 export function* deleteWorkTemplateSteps(

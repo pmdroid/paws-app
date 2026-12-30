@@ -1,5 +1,5 @@
-import { useFixtureAgents } from "./fixture-agents";
-import { generateKeyPairSync } from "node:crypto";
+import { TEST_AGENTS } from "./agent-facts";
+import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { mkdtempSync, rmSync } from "node:fs";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
@@ -14,6 +14,7 @@ import { JobLoop, OutboxDispatcher, listItemHolds, postgresDb, syncSteps } from 
 import { issueVmPlacementSteps } from "../src/issue-vm";
 import { registerScheduler } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
+import { waitFor } from "./wait-for";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
 import { pgliteDb } from "./pglite";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -27,14 +28,14 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
       },
     },
   });
-  const db = postgresDb(pg);
+  const db = postgresDb(pg, TEST_AGENTS);
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
     for (let index = 0; index < 3; index++) {
-      const runner = await pair(`runner-${index}`, 1, null);
+      const runner = await pair(`runner-${index}`);
       await offerFixtureModels(db, runner, "claude", ["opus", "sonnet", "haiku"], NOW);
     }
-    const revoked = await pair("revoked-host", 1, null);
+    const revoked = await pair("revoked-host");
     await seed(
       db,
       (q) =>
@@ -59,13 +60,12 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
       store: db,
       work: createRunnerWork({
         store: db,
-        keyId: "fixture",
-        privateKey: generateKeyPairSync("ed25519").privateKey,
         eventKey: Buffer.alloc(32),
       }),
     });
     const runtimeClock = new FakeClock(NOW);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs,
       clock: runtimeClock,
@@ -76,6 +76,7 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
         syncSteps(() => ({
           repository: null,
           agent: profile.agent,
+          agentLabel: profile.agent,
           model: profile.model ?? null,
           runners: [],
         })),
@@ -97,6 +98,15 @@ test("a steady-state scheduler tick over 20 queued items stays within its query 
             })
           : null;
       },
+    });
+    // Why: Paws reads each repository's paws.yaml once ahead of a start, and each read looks at the queue again.
+    const reads = orchestrator as unknown as {
+      repositoryAdmissions: Map<string, unknown>;
+      repositoryReads: Set<string>;
+    };
+    await waitFor(async () => {
+      await orchestrator.reconcileExecution();
+      return reads.repositoryAdmissions.size === 20 && reads.repositoryReads.size === 0;
     });
     await registerScheduler(jobs, () => orchestrator.reconcileExecution(), NOW);
     try {

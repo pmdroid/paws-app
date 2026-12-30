@@ -1,3 +1,4 @@
+import { bundledAgents, showAgents } from "../../../../test/installed-agents-fixture";
 import {
   openedView,
   fullStatusFixture,
@@ -6,6 +7,7 @@ import {
   type FullStatus,
 } from "../../test/fixtures";
 import { describe, expect, test } from "bun:test";
+import { parse } from "yaml";
 import {
   issueFilterFromSearch,
   issueFilterSearch,
@@ -403,19 +405,20 @@ describe("status views", () => {
     expect(overviewIds(html)).toEqual(["ENG-103"]);
     snapshot.questions = [];
     const empty = render(model({ snapshot })).content;
-    expect(empty).toContain("Delegate an issue to Paws in Linear.");
+    expect(empty).toContain("Use New work to start a task or save it for later.");
     expect(empty).not.toContain("ds-group");
   });
 
-  test("overview shows the setup checklist until every step is done", () => {
+  test("overview shows the setup checklist until every step is done", async () => {
+    await showAgents(bundledAgents);
     const snapshot = fullStatusFixture();
     snapshot.items = [];
     snapshot.questions = [];
     const first = model({ snapshot });
-    const setup = { role: "admin", linear: true, issueVms: false } as const;
+    const setup = { role: "admin", issueVms: false } as const;
     first.setup = {
       ...setup,
-      github: true,
+      codeHost: true,
       issueVmAllowance: true,
       agent: false,
       delegated: false,
@@ -424,11 +427,13 @@ describe("status views", () => {
     const steps = [...html.matchAll(/data-setup-step="(\w+)"/g)].map((match) => match[1]);
     expect(steps).toEqual(["done", "done", "next", "todo", "todo"]);
     expect(html).toContain("Finish setting up Paws");
-    expect(html).toContain('href="/workspace/issue-vms"');
-    expect(html).not.toContain('href="/settings/integrations"');
-    const standalone = render({ ...first, setup: { ...first.setup, linear: false } }).content;
-    expect(standalone).toContain("Use New work to start a task or save it for later.");
-    expect(standalone).not.toContain("Delegate an issue to Paws in Linear.");
+    const example = /<pre class="setup-step-code"><code>([^<]*)</.exec(html)![1]!;
+    expect(parse(example)).toEqual({
+      version: 1,
+      agents: { implementer: { agent: "claude" }, reviewer: { agent: "codex" } },
+    });
+    expect(html).toContain('href="/workspace/virtual-machines"');
+    expect(html).toContain("Use New work to start a task or save it for later.");
     const done = model({ snapshot });
     done.setup = { ...first.setup, issueVms: true, agent: true, delegated: true };
     expect(render(done).content).not.toContain("data-setup-checklist");
@@ -991,7 +996,7 @@ describe("status views", () => {
     expect(view.banner.toLowerCase()).not.toContain("sample");
   });
 
-  test("an empty live database tells the operator to delegate a Linear issue", () => {
+  test("an empty live database tells the operator to delegate an issue", () => {
     const snapshot = fullStatusFixture();
     snapshot.source = "live";
     snapshot.items = [];
@@ -1002,32 +1007,22 @@ describe("status views", () => {
     const view = render(model({ snapshot, engineUrl: "http://127.0.0.1:8787" }));
     expect(view.top).not.toContain("Live");
     expect(view.top).not.toContain("Demo data");
-    expect(view.content).toContain("No issues yet. Delegate an issue to Paws in Linear.");
+    expect(view.content).toContain(
+      "No issues yet. Use New work to start a task or save it for later.",
+    );
     expect(view.content).not.toContain("Audit log export");
   });
 
-  test("retired hashes fall back to issues, an alias the server resolves, or overview", () => {
+  test("an address without a page of its own opens the overview", () => {
     expect(parseRoute("")).toEqual({ view: "overview" });
     expect(parseRoute("/issues/ENG-104")).toEqual({ view: "issues", id: "ENG-104" });
-    expect(parseRoute("/runs/r-102")).toEqual({ view: "alias", kind: "runs", id: "r-102" });
-    expect(parseRoute("/questions/Q-41")).toEqual({ view: "alias", kind: "questions", id: "Q-41" });
-    expect(parseRoute("/epics/x")).toEqual({ view: "issues", id: null });
-    expect(parseRoute("/queue")).toEqual({ view: "overview" });
-    expect(parseRoute("/verdicts/ENG-101")).toEqual({
-      view: "alias",
-      kind: "verdicts",
-      id: "ENG-101",
-    });
-    expect(parseRoute("/runs")).toEqual({ view: "issues", id: null });
+    expect(parseRoute("/questions/Q-41")).toEqual({ view: "question", id: "Q-41" });
+    expect(parseRoute("/runs/r-102")).toEqual({ view: "overview" });
   });
 
-  test("an alias shows loading until resolved, then the same not-found for absent and hidden ids", () => {
-    const route = { view: "alias", kind: "sessions", id: "s-1" } as const;
+  test("a question's link shows loading until its issue opens", () => {
+    const route = { view: "question", id: "Q-41" } as const;
     expect(render(model({ route, phase: "loading" })).content).toContain("Loading status");
-    const missing = render(model({ route, phase: "ready" })).content;
-    expect(missing).toContain("Link not found");
-    expect(missing).toContain('href="/issues"');
-    expect(missing).not.toContain("No issues yet");
   });
 });
 

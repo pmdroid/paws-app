@@ -55,7 +55,7 @@ export function createLinearClient(options: {
           return await work();
         } finally {
           const now = performance.now();
-          metrics?.recordDuration("linear.phase", { phase }, now - at);
+          metrics?.recordDuration("tracker.phase", { phase }, now - at);
           phases.set(phase, (phases.get(phase) ?? 0) + now - at);
           if (!slow && now - began > LINEAR_SLOW_CALL_MS) {
             slow = true;
@@ -81,7 +81,7 @@ export function createLinearClient(options: {
         const started = performance.now();
         const observe = (status: number | null) =>
           metrics?.recordDuration(
-            "linear.call",
+            "tracker.call",
             { caller, status_class: statusClass(status) },
             performance.now() - started,
           );

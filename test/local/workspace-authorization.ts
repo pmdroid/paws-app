@@ -1,4 +1,4 @@
-import { and, asc, eq, like, or } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -10,13 +10,11 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   replaceWorkspaceRepositories,
-  saveArtifact,
   syncWorkspaceMember,
   workspaceMember,
 } from "../../src/db";
 import { useMemorySettings } from "../../src/config";
 import { startServer } from "../../src/server";
-import { fakeSkillResolver } from "../../src/skills";
 import {
   createWorkspaceAccess,
   issueWorkspaceBootstrap,
@@ -152,26 +150,7 @@ export async function probeWorkspaceAuthorization(
     repositories: [{ repository: "fixture/allowed", teamId: "team-a" }],
     now,
   });
-  const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
-  for (const [index, itemId] of ["own", "foreign"].entries())
-    await saveArtifact(
-      db,
-      {
-        id: ids[index]!,
-        itemId,
-        runId: "fixture-run",
-        path: "fixture.txt",
-        displayName: `${itemId}.txt`,
-        mimeType: "text/plain",
-        sizeBytes: 5,
-        sha256: "a".repeat(64),
-        state: "pending",
-        assetUrl: null,
-      },
-      now,
-    );
   const ready = Promise.withResolvers<WorkspaceAccess>();
-  const reads: string[] = [];
   const runnerCalls: { userId: string; workspaceId: string }[] = [];
   let enrollments = 0;
   const server = startServer({
@@ -191,15 +170,6 @@ export async function probeWorkspaceAuthorization(
     },
     agentSettings: {
       home: root,
-    },
-    skillSettings: { root: join(root, "skills"), resolver: fakeSkillResolver() },
-    readLinearArtifact: async (id) => {
-      reads.push(id);
-      return {
-        bytes: new TextEncoder().encode("proof"),
-        mimeType: "text/plain",
-        displayName: "fixture.txt",
-      };
     },
   });
   const origin = `http://127.0.0.1:${server.port}`;
@@ -333,79 +303,13 @@ export async function probeWorkspaceAuthorization(
       crossWorkspace.status === 403 && crossWorkspaceMembers.status === 403,
       { dashboard: crossWorkspace.status, members: crossWorkspaceMembers.status },
     );
-    const ownArtifact = await fetch(`${origin}/api/linear/artifacts/${ids[0]}`, {
-      headers: headers(member),
-    });
-    const foreignArtifact = await fetch(`${origin}/api/linear/artifacts/${ids[1]}`, {
-      headers: headers(member),
-    });
-    observe(
-      "foreign artifact IDs are denied before their bytes are read",
-      ownArtifact.status === 200 && foreignArtifact.status === 404 && reads.join() === ids[0],
-      { own: ownArtifact.status, foreign: foreignArtifact.status, reads },
-    );
     const settings = await fetch(`${origin}/api/settings/queue`, { headers: headers(member) });
     observe("members cannot read queue settings", settings.status === 403, {
       settings: settings.status,
     });
-    const skills = (session: typeof owner, body?: unknown) =>
-      fetch(`${origin}/api/settings/skills`, {
-        headers: headers(session),
-        ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
-      });
-    const impeccable = { kind: "npm", package: "impeccable" };
-    const skillStatuses = [
-      (await skills(member)).status,
-      (await skills(member, { action: "add", source: impeccable })).status,
-      (await skills(admin, { action: "add", source: impeccable, name: "impeccable" })).status,
-      (await skills(admin, { action: "update", name: "impeccable" })).status,
-      (await skills(owner, { action: "remove", name: "impeccable" })).status,
-      (await fetch(`${origin}/api/settings/queue`, { headers: headers(admin) })).status,
-    ];
-    const skillAudit = await db.run((q) => {
-      const audit = q.t.workspaceAccessAudit;
-      return q.all(
-        q.orm
-          .select({ userId: audit.userId, action: audit.action, subject: audit.subject })
-          .from(audit)
-          .where(
-            and(
-              eq(audit.workspaceId, workspace.id),
-              or(like(audit.action, "settings.skill.%"), eq(audit.subject, "/api/settings/skills")),
-            ),
-          )
-          .orderBy(asc(audit.id)),
-      );
-    });
-    observe(
-      "only admins change skills, and every skill change is audited",
-      JSON.stringify(skillStatuses) === JSON.stringify([403, 403, 200, 200, 200, 200]) &&
-        JSON.stringify(skillAudit) ===
-          JSON.stringify([
-            { userId: memberId, action: "access.denied", subject: "/api/settings/skills" },
-            { userId: memberId, action: "access.denied", subject: "/api/settings/skills" },
-            {
-              userId: adminId,
-              action: "settings.skill.add",
-              subject: "Added skill impeccable 1.0.0 from npm impeccable for Claude, Codex",
-            },
-            {
-              userId: adminId,
-              action: "settings.skill.update",
-              subject: "Updated skill impeccable 1.0.0 → 1.1.0",
-            },
-            {
-              userId: ownerId,
-              action: "settings.skill.remove",
-              subject: "Removed skill impeccable 1.1.0",
-            },
-          ]),
-      { skillStatuses, skillAudit },
-    );
     const adminRoutes = [
       "/api/settings/merging",
       "/api/settings/hooks",
-      "/api/settings/skills",
       "/api/settings/checkout",
       "/api/workspaces/members",
       "/api/workspaces/audit",

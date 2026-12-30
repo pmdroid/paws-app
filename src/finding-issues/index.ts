@@ -5,3 +5,4 @@ export {
   type FindingIssueAccess,
   type FindingIssueRouteOptions,
 } from "./route";
+export { HTTP_CONTRACTS, findingContract } from "./http-contracts";

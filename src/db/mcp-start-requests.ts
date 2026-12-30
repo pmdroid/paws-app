@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
+import { clearWaitSteps, recordWaitSteps } from "./wait-record";
 import type { Q, Steps } from "./db";
 
 export const MCP_START_RESOLUTIONS = [
@@ -46,6 +47,12 @@ export function* openMcpStartRequestSteps(
   const values = { ...input, resolvedAt: null, resolution: null, resolvedBy: null };
   if (current === null) yield* q.exec(q.orm.insert(r).values(values));
   else yield* q.exec(q.orm.update(r).set(values).where(eq(r.itemId, input.itemId)));
+  if (current) yield* clearWaitSteps(q, input.itemId, "start_request", input.requestedAt);
+  yield* recordWaitSteps(
+    q,
+    { itemId: input.itemId, reason: "start_request", lookAt: null },
+    input.requestedAt,
+  );
   return { request: (yield* mcpStartRequestSteps(q, input.itemId))!, opened: true };
 }
 
@@ -66,6 +73,7 @@ export function* resolveMcpStartRequestSteps(
       .where(and(eq(r.itemId, input.itemId), isNull(r.resolution)))
       .returning({ itemId: r.itemId }),
   );
+  if (closed.length) yield* clearWaitSteps(q, input.itemId, "start_request", input.now);
   return closed.length === 1;
 }
 
@@ -76,12 +84,14 @@ export function* closeGrantStartRequestsSteps(
 ): Steps<void> {
   if (grantIds.length === 0) return;
   const r = q.t.mcpStartRequest;
-  yield* q.exec(
+  const closed = yield* q.all(
     q.orm
       .update(r)
       .set({ resolution: "revoked", resolvedAt: now })
-      .where(and(inArray(r.grantId, [...grantIds]), isNull(r.resolution))),
+      .where(and(inArray(r.grantId, [...grantIds]), isNull(r.resolution)))
+      .returning({ itemId: r.itemId }),
   );
+  for (const { itemId } of closed) yield* clearWaitSteps(q, itemId, "start_request", now);
 }
 
 export function* pendingMcpStartRequestsSteps(

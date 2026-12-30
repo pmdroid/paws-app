@@ -6,7 +6,7 @@ import type { GitHubIssueApp, GitHubIssueCalls } from "../plugins";
 
 type RepositoryInstall = Pick<
   RepositoryTrackerOptions,
-  "repository" | "repositoryId" | "labels"
+  "repository" | "repositoryId" | "values"
 > & {
   workspaceId: string;
   generation: number;
@@ -84,7 +84,7 @@ export function registerGitHubIssues(
     instance,
     repository,
     repositoryId,
-    labels: install.labels,
+    values: install.values,
     since: install.since,
     appId: Number(app.appId),
     installationId: Number(app.installationId),
@@ -102,7 +102,7 @@ export function registerGitHubIssues(
   const entry = { instance, definition: tracker.definition, provider };
   intake.register(entry, {
     repository,
-    install: { workspaceId, label: "GitHub Issues" },
+    install: { workspaceId, label: tracker.label },
     async active() {
       const current = await binding();
       return (

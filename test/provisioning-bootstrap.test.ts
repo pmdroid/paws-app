@@ -42,7 +42,6 @@ const MISE_SHA = "e97c38973336aa2ff350fea50f47b412b266fe263b102b7200ff1e9b118c69
 const INSTALLER = '#!/bin/sh\nset -eu\necho "installing $1"\n';
 const CONFIG = JSON.stringify({
   controlPlaneUrl: "https://paws.example.com",
-  runnerApiUrl: "https://paws.example.com:8788",
 });
 const CONFIG_SHA = createHash("sha256").update(`${CONFIG}\n`).digest("hex");
 
@@ -94,9 +93,9 @@ const RUN_SCRIPT = [
   'rm -f "$installer_log"',
   "fi",
   "tries=0",
-  "until detail=$(runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
+  "until detail=$(runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info 2>&1 >/dev/null); do",
   "  tries=$((tries + 1))",
-  `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
+  `  [ "$tries" -lt 30 ] || fail "Docker for agent jobs is not working: paws-runner could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock ($(printf '%s' "$detail" | tail -c 200)). Check journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service on the VM."`,
   "  sleep 1",
   "done",
   `if [ ! -x /usr/local/bin/mise ] || ! printf '%s  %s\\n' '${MISE_SHA}' /usr/local/bin/mise | sha256sum --strict --check --status; then`,
@@ -178,7 +177,7 @@ const ENROLL =
 
 const START_RUNNER = "sudo systemctl enable --now paws-runner.service";
 const RESET_IDENTITY =
-  "sudo systemctl stop paws-runner.service && sudo rm -rf /var/lib/paws-runner/identity /var/lib/paws-runner/commands.db /var/lib/paws-runner/commands.db-wal /var/lib/paws-runner/commands.db-shm";
+  "sudo systemctl stop paws-runner.service && sudo rm -rf /var/lib/paws-runner/identity /var/lib/paws-runner/token /var/lib/paws-runner/commands.db /var/lib/paws-runner/commands.db-wal /var/lib/paws-runner/commands.db-shm";
 
 function probe(state: {
   active?: string;
@@ -210,7 +209,6 @@ function options(exeDev: RunnerBootstrapOptions["provider"] | FakeExeDev): Runne
     runnerVersion: RUNNER_VERSION,
     installer: INSTALLER,
     mise: { version: MISE_VERSION, sha256: MISE_SHA },
-    runnerApiUrl: "https://paws.example.com:8788/",
     controlPlaneUrl: "https://paws.example.com",
     serverCa: null,
   };
@@ -520,7 +518,7 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     const marker = join(dir, "paws-runner", "issue-vm");
     writeFileSync(
       fstab,
-      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0770,uid=123,gid=456 0 0\n`,
+      `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,noexec,size=256m,mode=0700,uid=123,gid=456 0 0\n`,
     );
     const exe = setup();
     const setupMount = /^sudo sh -c 'set -eu\nhomes=/;
@@ -541,11 +539,11 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
     exe.scriptExec(VM, setupMount, (command) => {
       const body = command.slice("sudo sh -c '".length, -1).replaceAll(`'\\''`, "'");
       const mocks = [
-        'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-agent" ] && echo 456; fi; }',
+        'id() { if [ "$*" = "-u paws-runner" ]; then echo 123; else [ "$*" = "-g paws-runner" ] && echo 456; fi; }',
         "mountpoint() { test -f mounted; }",
         'mount() { if [ "$1" = -o ]; then echo "$2" >> mounted; else [ -d "$2" ] && echo mounted >> mounted; fi; }',
         `findmnt() { [ "$*" = "-rn --mountpoint $homes --types tmpfs" ] && ${tmpfs} && test -f mounted; }`,
-        "stat() { echo 123:456:770; }",
+        "stat() { echo 123:456:700; }",
       ].join("\n");
       const result = Bun.spawnSync(
         [
@@ -562,27 +560,35 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       return { exitCode: result.exitCode, stderr: result.stderr.toString() };
     });
     exe.scriptExec(VM, ISSUE_SWAP_COMMAND, () => ({ exitCode: 1, stderr: "no zram" }));
-    const setupStore =
-      /^sudo install -d -m 0700 -o paws-runner -g paws-runner \/run\/paws-runner\/credentials && /;
-    exe.scriptExec(VM, setupStore, (command) => {
-      expect(command).toContain(
-        "'RuntimeDirectory=paws-runner/credentials' 'RuntimeDirectoryMode=0700' 'RuntimeDirectoryPreserve=no'",
-      );
-      expect(command).toContain("/paws-runner.service.d/credentials.conf");
-      return {};
+    const listFile = "/etc/paws-runner/agents.sha256";
+    const list = join(dir, "paws-runner", "agents.sha256");
+    exe.scriptExec(VM, /agents\.sha256$/, (command) => {
+      const result = Bun.spawnSync([
+        "sh",
+        "-c",
+        command
+          .replace("sudo install -D -o root -g root", "install -D")
+          .replace("sudo rm", "rm")
+          .replaceAll(listFile, q(list)),
+      ]);
+      return { exitCode: result.exitCode, stderr: result.stderr.toString() };
     });
-    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,size=256m,mode=0770,uid=123,gid=456 0 0\n`;
+    const checksums: (string | null)[] = [];
+    const entry = `proc /proc proc defaults 0 0\ntmpfs ${homes} tmpfs nosuid,nodev,size=256m,mode=0700,uid=123,gid=456 0 0\n`;
     exe.scriptExec(VM, START_RUNNER, () => {
       expect(readFileSync(marker, "utf8")).toBe("");
       expect(readFileSync(fstab, "utf8")).toBe(entry);
       expect(readFileSync(`${fstab}.paws-backup`, "utf8")).toContain("noexec");
       expect(readdirSync(dir).filter((name) => /^fstab\.\w{6}$/.test(name))).toEqual([]);
       expect(readFileSync(join(dir, "mounted"), "utf8")).toBe("mounted\n");
+      checksums.push(existsSync(list) ? readFileSync(list, "utf8") : null);
       return {};
     });
     const bootstrap = createRunnerBootstrap(options(exe));
-    await bootstrap.startRunner(VM, "issue-vm");
-    await bootstrap.startRunner(VM, "issue-vm");
+    const sha256 = "a".repeat(64);
+    await bootstrap.startRunner(VM, "issue-vm", sha256);
+    await bootstrap.startRunner(VM, "issue-vm", null);
+    expect(checksums).toEqual([`${sha256}\n`, null]);
     tmpfs = false;
     const error = await bootstrapError(bootstrap.startRunner(VM, "issue-vm"));
     expect(error.step).toBe("account-homes-tmpfs");
@@ -595,12 +601,12 @@ test("issue VM startup prepares private sign-in storage before enabling the serv
       setupMarker,
       expect.stringMatching(setupMount),
       ISSUE_SWAP_COMMAND,
-      expect.stringMatching(setupStore),
+      `printf '%s\\n' ${sha256} | sudo install -D -o root -g root -m 0644 /dev/stdin ${listFile}`,
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
       ISSUE_SWAP_COMMAND,
-      expect.stringMatching(setupStore),
+      `sudo rm -f ${listFile}`,
       START_RUNNER,
       setupMarker,
       expect.stringMatching(setupMount),
@@ -642,8 +648,12 @@ test("unpinned or invalid inputs are refused before any command runs", () => {
     { mise: { version: MISE_VERSION } as never },
     { mise: { version: MISE_VERSION, sha256: MISE_SHA, platform: "darwin-arm64" as never } },
     { installer: "" },
-    { runnerApiUrl: "http://paws.example.com:8788" },
+    { controlPlaneUrl: "ftp://paws.example.com" },
     { controlPlaneUrl: "not a url" },
+    {
+      controlPlaneUrl: "http://paws.example.com",
+      serverCa: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+    },
     { serverCa: "secret" },
   ];
   for (const change of invalid) {
@@ -672,9 +682,24 @@ test("the config carries the server CA but no repository list or secret", async 
   }).startInstall(VM, TOKEN);
   const config = JSON.stringify({
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://paws.example.com:8788",
     serverCa: ca,
   });
+  expect(commands(exe)[1]).toContain(
+    `printf '%s\\n' ${q(config)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
+  );
+});
+
+test("a plain http Paws address goes into the config as it is", async () => {
+  const exe = setup();
+  exe.scriptExec(VM, PROBE, { stdout: probe({}) });
+  exe.scriptExec(VM, /\/var\/lib\/paws-bootstrap\/install\.sh/, {});
+  scriptToken(exe);
+  exe.scriptExec(VM, START_INSTALL, {});
+  await createRunnerBootstrap({
+    ...options(exe),
+    controlPlaneUrl: "http://10.0.0.5:8789",
+  }).startInstall(VM, TOKEN);
+  const config = JSON.stringify({ controlPlaneUrl: "http://10.0.0.5:8789" });
   expect(commands(exe)[1]).toContain(
     `printf '%s\\n' ${q(config)} | ${writeTo("0600", "/var/lib/paws-bootstrap/config.json")}`,
   );
@@ -798,7 +823,7 @@ test("a token that doesn't decrypt fails the token command and leaves no token f
 });
 
 test("a second startInstall or enroll puts the config it computes now over an earlier attempt's", async () => {
-  const OLD = `${JSON.stringify({ controlPlaneUrl: "https://paws.example.com", allowedRepositories: [] })}\n`;
+  const OLD = `${JSON.stringify({ controlPlaneUrl: "https://paws.example.com", conversationConcurrency: 4 })}\n`;
   for (const second of ["startInstall", "enroll"] as const) {
     const vm = localVm();
     const { installed } = vm;
@@ -925,7 +950,7 @@ test("the run script installs docker.io when the image has no Docker Engine and 
     `${APT_INSTALL} docker.io`,
     "docker compose version",
     "sh access=grant <stage>/install.sh --runner 1.4.0",
-    "runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info",
+    "runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info",
   ]);
   expect(run.calls[6]).toStartWith("curl ");
   expect(run.error).toBe("");
@@ -944,7 +969,7 @@ test("the run script keeps an installed Docker Engine and fails clearly when the
     false,
   );
   expect(run.error).toStartWith(
-    "Docker for agent jobs is not working: paws-agent could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock",
+    "Docker for agent jobs is not working: paws-runner could not reach its rootless Docker daemon at /run/paws-agent-docker/docker.sock",
   );
 
   const apt = runInstall({ dockerd: false, aptGet: 100, runuser: 0 });
@@ -1224,19 +1249,28 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
     });
     const token = join(root, "var/lib/paws-bootstrap/enrollment-token");
     const node = join(root, "var/lib/tailscale/tailscaled.state");
+    const requests = join(root, "var/lib/paws-runner/agent-requests.json");
+    const checksum = join(root, "etc/paws-runner/agents.sha256");
     const fill = () => {
-      for (const file of [token, node]) {
+      for (const file of [token, node, requests, checksum]) {
         mkdirSync(join(file, ".."), { recursive: true });
         writeFileSync(file, "secret");
       }
     };
     const seal = () =>
-      Bun.spawnSync(["/bin/sh", "-c", sent.at(-1)!.replaceAll("/var/lib/", `${root}/var/lib/`)], {
-        env: { PATH: `${bin}:/usr/bin:/bin` },
-      }).exitCode;
+      Bun.spawnSync(
+        [
+          "/bin/sh",
+          "-c",
+          sent
+            .at(-1)!
+            .replace(/\/(?:var\/lib|var\/log|(?:etc|run)\/paws-runner)\//g, (path) => root + path),
+        ],
+        { env: { PATH: `${bin}:/usr/bin:/bin` } },
+      ).exitCode;
     fill();
     expect(seal()).toBe(0);
-    expect([existsSync(token), existsSync(node)]).toEqual([false, false]);
+    expect([token, node, requests, checksum].filter((file) => existsSync(file))).toEqual([]);
     fill();
     writeFileSync(join(root, "enabled"), "");
     expect(seal()).toBe(3);
@@ -1249,7 +1283,8 @@ test("sealing an image removes staged secrets and the tailnet identity, and refu
 test("agents for an image go through the runner's installer, and one that fails stops the build", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-agents-"));
   try {
-    const at = (text: string) => text.replaceAll("/var/lib/", `${root}/`);
+    const at = (text: string) =>
+      text.replaceAll("/var/lib/", `${root}/`).replaceAll("/etc/", `${root}/etc/`);
     const bin = join(root, "bin");
     mkdirSync(bin);
     const tool = (name: string, body: string) =>
@@ -1258,7 +1293,7 @@ test("agents for an image go through the runner's installer, and one that fails 
     // Why: The test isn't root, so the fake keeps the paths and leaves out the owners.
     tool(
       "install",
-      'dir=; while [ $# -gt 0 ]; do case "$1" in -d) dir=1;; -o|-g|-m) shift;; *) set -- "$@"; break;; esac; shift; done\nif [ "$dir" ]; then mkdir -p "$@"; else cp "$1" "$2"; fi',
+      'dir= up=; while [ $# -gt 0 ]; do case "$1" in -d) dir=1;; -D) up=1;; -o|-g|-m) shift;; *) set -- "$@"; break;; esac; shift; done\nif [ "$dir" ]; then mkdir -p "$@"; else [ -z "$up" ] || mkdir -p "$(dirname "$2")"; cp "$1" "$2"; fi',
     );
     tool(
       "systemctl",
@@ -1291,15 +1326,18 @@ test("agents for an image go through the runner's installer, and one that fails 
       }),
     });
     const request = { id: "one", agent: "acme", version: "2.0.0", packages: ["x".repeat(59_000)] };
-    const requests = JSON.stringify({ format: 1, requests: [request] });
+    const requests = JSON.stringify({ format: 1, agents: [request] });
     const answer = (receipt: object) =>
       writeFileSync(
         join(root, "next-status.json"),
-        JSON.stringify({ format: 1, agents: { acme: { request: { id: "one", ...receipt } } } }),
+        JSON.stringify({ format: 1, agents: { acme: { id: "one", ...receipt } } }),
       );
     answer({ status: "installed" });
     await boot.installAgents(VM, requests, 60_000);
     expect(readFileSync(join(root, "paws-runner/agent-requests.json"), "utf8")).toBe(requests);
+    expect(readFileSync(join(root, "etc/paws-runner/agents.sha256"), "utf8")).toBe(
+      createHash("sha256").update(requests).digest("hex") + "\n",
+    );
 
     answer({ status: "failed", error: "npm did not answer" });
     const failed = await bootstrapError(boot.installAgents(VM, requests, 60_000));

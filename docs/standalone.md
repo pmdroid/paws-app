@@ -1,13 +1,13 @@
 # Run Paws on your own
 
-A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace, though you can add [Linear](#work-from-linear) and [GitHub](#work-with-github): you open the dashboard, install the plugin of one coding agent, sign that agent in, and Paws answers questions, writes plans and makes files. It can also change code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer), and add the finished change to the folder as a new branch once you accept it. Each piece of work runs in an issue VM on the same computer. Results, files and transcripts stay in Paws's own folder.
+A standalone Paws runs on one Linux computer for one person. It needs no Paws account, no GitHub App and no Linear workspace, though you can add [Linear](#work-from-linear) and [GitHub](#work-with-github): you open the dashboard, install the plugin of one coding agent, sign that agent in, and Paws changes code in a copy of a [folder on the computer](#work-on-a-folder-of-this-computer). Once you accept a finished change, Paws adds it to the folder as a new branch. Each piece of work runs in an issue VM on the same computer. Changes and transcripts stay in Paws's own folder.
 
 [What a standalone Paws can't do yet](#what-a-standalone-paws-cant-do-yet) lists the limits. To check a whole installation step by step, use the [checklist](#check-the-installation) at the end.
 
 ## What you need
 
 - A computer with Ubuntu 24.04, `amd64` or `arm64`, root access and a working `/dev/kvm`.
-- By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Issue VMs**.
+- By default Paws keeps 4 CPUs and 8 GB of memory for the host and gives each issue VM 2 CPUs and 4 GB. Two VMs at once need 8 CPUs and 16 GB that the system reports as usable, three need 10 CPUs and 20 GB. A computer sold with 16 GB reports a little less, so there keep less for the host. You choose the size of a VM when you add the machine, and what the host keeps later in **Workspace › Virtual machines**.
 - Free disk space for the VMs: 150 GB is enough for three.
 - A browser on that computer, or on another device of your tailnet ([Open Paws on your own computer](workspace-access.md#open-paws-on-your-own-computer)). On a server without Tailscale, forward the same port over SSH: `ssh -L 8787:127.0.0.1:8787 <server>`, then open `http://127.0.0.1:8787`.
 - An account for one coding agent: Claude, Codex or OpenCode.
@@ -16,7 +16,7 @@ Install the host tools:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y curl git jq openssl unzip qemu-utils dosfstools mtools nftables lvm2 thin-provisioning-tools openssh-client polkitd
+sudo apt-get install -y curl git jq openssl unzip qemu-utils dosfstools mtools nftables openssh-client polkitd
 ```
 
 ## Install Paws
@@ -34,13 +34,11 @@ These downloads, and Bun's own installer, are the only steps that use GitHub. Ev
 
 ## Make a certificate for the issue VMs
 
-The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through two other addresses, which need HTTPS. Pick a name for them, `paws.home.arpa` here, and point it at the computer's own network address in `/etc/hosts`. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or update this line when the address changes.
+The dashboard listens on `127.0.0.1` unless `PAWS_HOST` names another address for your tailnet. The computer and its issue VMs reach Paws through another address, which needs HTTPS. Use the computer's own network address, `192.168.1.20` here. An issue VM can't read the computer's `/etc/hosts` and asks public DNS for names, so an address works where a name of your own like `paws.home.arpa` wouldn't. Don't use `127.0.0.1` or `127.0.1.1`: an issue VM can't reach those. Give the computer a fixed address, or make a new certificate when the address changes.
 
-```sh
-echo "192.168.1.20 paws.home.arpa" | sudo tee -a /etc/hosts
-```
+To skip the certificate, use plain HTTP for that address instead: in [Start Paws](#start-paws), set `PAWS_RUNNER_ENROLLMENT_URL=http://192.168.1.20:8789` and leave out the three lines that name `paws-tls`. The runners' tokens and the agents' sign-ins then cross your network unencrypted ([Plain HTTP](runner-enrollment.md#plain-http)).
 
-Then make a private CA and a certificate for that name:
+Make a private CA and a certificate for that address:
 
 ```sh
 mkdir -m 700 ~/paws-tls && cd ~/paws-tls
@@ -48,8 +46,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 
   -keyout ca.key -out ca.crt -subj "/CN=Paws private CA" \
   -addext "keyUsage=critical,keyCertSign"
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
-  -keyout runner.key -out runner.csr -subj "/CN=paws.home.arpa"
-printf 'subjectAltName=DNS:paws.home.arpa\nextendedKeyUsage=serverAuth\n' > runner.ext
+  -keyout runner.key -out runner.csr -subj "/CN=192.168.1.20"
+printf 'subjectAltName=IP:192.168.1.20\nextendedKeyUsage=serverAuth\n' > runner.ext
 openssl x509 -req -in runner.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
   -days 365 -extfile runner.ext -out runner.crt
 chmod 600 ca.key runner.key
@@ -63,14 +61,11 @@ Save these settings as `~/paws.env`, with your own folder in the last three line
 
 ```sh
 PAWS_SIGN_IN=local
-PAWS_RUNNER_HOST=0.0.0.0
-PAWS_RUNNER_PORT=8788
-PAWS_RUNNER_URL=https://paws.home.arpa:8788
 PAWS_RUNNER_ENROLLMENT_HOST=0.0.0.0
 PAWS_RUNNER_ENROLLMENT_PORT=8789
-PAWS_RUNNER_ENROLLMENT_URL=https://paws.home.arpa:8789
-PAWS_RUNNER_TLS_KEY_PATH=/home/you/paws-tls/runner.key
-PAWS_RUNNER_TLS_CERT_PATH=/home/you/paws-tls/runner.crt
+PAWS_RUNNER_ENROLLMENT_URL=https://192.168.1.20:8789
+PAWS_TLS_KEY_PATH=/home/you/paws-tls/runner.key
+PAWS_TLS_CERT_PATH=/home/you/paws-tls/runner.crt
 PAWS_RUNNER_CA_PATH=/home/you/paws-tls/ca.crt
 ```
 
@@ -82,41 +77,30 @@ bun --env-file="$HOME/paws.env" run paws
 
 Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking for an account. To restart Paws, select **Restart Paws** under **Workspace › Plugins**, or stop it with Ctrl+C and run the same command. After you change `~/paws.env`, use Ctrl+C. Everything it stores is in `~/.paws`, so back that folder up while Paws is stopped.
 
-## Build the base disk
-
-Every issue VM starts from this disk. The build takes a while and downloads Ubuntu packages:
-
-```sh
-sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh build --out /var/lib/paws-issue-vm
-sudo PAWS_IMAGE_FILES=/srv/paws-files deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-*.raw
-```
-
-If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
-
 ## Add this computer as the machine
 
-1. In Paws, open **Runners**, select **Add a machine**, enter a name and the size of each VM, then select **Create command**.
+1. In Paws, open **Runners**, select **Add a machine**, enter a name, then select **Create command**.
 2. Run the command on this computer within ten minutes. It installs the newest runner from `https://get.paws.boo` and connects it.
-3. Set up the disks and the VMs as root, as [Disks](../deploy/issue-vm/README.md#disks) and [VMs](../deploy/issue-vm/README.md#vms) describe, with the base disk you built and `150` GB for the pool. The pool file only takes the space it uses.
-4. Restart the runner, so that it finds the VM setup:
+3. Make this computer a VM host. This builds the base disk that every issue VM starts from, which takes a while and downloads Ubuntu packages, and restarts the runner. If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
 
    ```sh
-   sudo systemctl restart paws-runner.service
+   sudo PAWS_IMAGE_FILES=/srv/paws-files /opt/paws-runner/bin/paws-runner runner vm-host init --build
    ```
 
+4. Add the network rules of [Network for microVMs](../deploy/issue-vm/README.md#network-for-microvms), with the line that opens port `8789`, because Paws runs on this computer. Without them a VM can't enroll.
 5. In **Runners**, select **Refresh runners**, then **Turn on**. A new machine stays paused until you do.
 
 Keep Paws and the runner on releases that belong together. A Paws that is newer than the newest runner in the package repository can fail at step 2 with apt's `Conflicting values set for option Signed-By`. When you publish your own releases, publish the runner before the dashboard, or together with it.
 
 ## Install one agent and sign it in
 
-A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and select **Restart Paws**. Paws [builds the plugin](plugins.md#install-our-plugins) from the repository folder that it runs from.
+A new Paws has no coding agent. Open **Workspace › Plugins**, select **Install** next to Claude, Codex or OpenCode under **Available**, and [choose the provider](plugins.md#choose-the-provider-of-an-agent) that runs its models, such as Anthropic for Claude. Paws [builds both plugins](plugins.md#install-our-plugins) from the repository folder that it runs from and starts them.
 
-Then open **Settings › Agent accounts** and add one account. For Claude, run `claude setup-token` and paste the token. Codex and OpenCode show a code to enter in the browser. One agent is enough: a second model of it can review changes to code. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
+Then open **Settings › Agent accounts** and sign in with a plan or save an API key. For the Claude plan, run `claude setup-token` and paste the token. The plans for Codex and OpenCode show a code to enter in the browser. One agent is enough: a second model of it can review its changes. Paws stores the sign-in encrypted and gives it only to the issue VMs that work for you, which keep it in memory.
 
 ## Choose your agents
 
-Paws takes its agents from a file. Save this as `~/.paws/paws.yaml`. It is for Claude alone, with a second Claude model as the reviewer:
+Paws takes its agents from the folder that it changes, from a file named `.agents/paws.yaml`. This one is for Claude alone, with a second Claude model as the reviewer:
 
 ```yaml
 version: 1
@@ -128,29 +112,23 @@ agents:
     model: claude-sonnet-5-6
 ```
 
-Questions, plans and files use this one. Work on a folder uses the file [in that folder](#work-on-a-folder-of-this-computer). Paws reads the file again each time, so no restart is needed. [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) lists what you can set.
-
-## Ask, plan and make files
-
-Select **New work** and choose **Ask a question**, **Write a plan** or **Make a file**. Leave the repository on **Choose later**, or choose a [folder](#work-on-a-folder-of-this-computer) that the work is about. The first work takes longer, because Paws starts a VM for it.
-
-- **Answers and plans** appear on the work's page.
-- **Files** are listed there too, and stay after a restart. Paws keeps files up to 10 MiB each.
-- **Transcripts** are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
-
-You can have 2 issue VMs at once, so a third piece of work waits until one is free. To change that, open **Workspace › Issue VMs** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep.
+You commit the file in [the next step](#work-on-a-folder-of-this-computer). A change to it applies to new work once it is committed, without a restart. [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) lists what you can set.
 
 ## Work on a folder of this computer
 
 Paws can work on a Git repository that is on the same computer. It makes its own copy of one branch and works there. It writes to your folder only when you accept a change, and then it adds one new branch.
 
-1. Commit two files to the branch: `.agents/paws.yaml`, which [names the agents](#choose-your-agents) and can hold the same text as `~/.paws/paws.yaml`, and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
+1. Commit two files to the branch: `.agents/paws.yaml`, which [names the agents](#choose-your-agents), and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml`. Work on code waits until the branch has both.
 2. Open **New work**. Under **Folders on this computer**, select **Choose a folder**. The list starts in the home folder of the user that Paws runs as. Select a name to open that folder, or **Up** to leave it.
 3. Folders marked **Git folder** hold a repository. Select **Use** next to one, and Paws adds it and chooses it as the repository of the new work. If Paws can already see that it can't use a Git folder, the list says why.
 
 Paws takes the branch that is checked out. For another one, enter its name under **Branch** before you select **Use**. Hidden folders aren't in the list, and it shows at most 500 folders at a time. A network or shared disk is marked, and Paws looks inside only when you open it. Links to such a disk aren't in the list. For any other folder, enter its full path and select **Add folder**.
 
-Paws has another agent or model review each change: the reviewer in the folder's `.agents/paws.yaml`. Install and sign in each agent that the file names. Without the file, or with an agent in it that isn't installed, the work waits and says what to change. Paws doesn't write the file for you.
+Paws has another agent or model review each change: the reviewer in the folder's `.agents/paws.yaml`. Paws installs an agent that the file names if it is one of [our own](plugins.md#plugins-that-paws-installs-itself), and you sign in to each. Without the file, or with an agent in it that Paws can't install, the work waits and says what to change. Paws doesn't write the file for you.
+
+4. Describe the change and select **Start work**. The first work takes longer, because Paws starts a VM for it.
+
+You can have 2 issue VMs at once, so a third piece of work waits until one is free. **Settings › VM costs** shows how many are in use. To change that, open **Workspace › Virtual machines** and set **Each member**. New work can also start in a VM that finished earlier work of yours and is asleep. Transcripts are stored encrypted in `~/.paws/runner-transcripts`. Open one from the work's page.
 
 What you can rely on:
 
@@ -208,7 +186,7 @@ Good to know:
 
 Delegate an issue to Paws in Linear, and it starts work on a [folder of this computer](#work-on-a-folder-of-this-computer). Only your own issues start work: Paws stays open without sign-in for you alone, and refuses anyone in Linear who isn't linked to you.
 
-1. Add at least one folder under **New work**, as [above](#work-on-a-folder-of-this-computer). An issue from Linear always counts as a code change, so it needs one.
+1. Add at least one folder under **New work**, as [above](#work-on-a-folder-of-this-computer).
 2. Open **Workspace › Plugins**, select **Install** next to Linear under **Available**, and [restart Paws](#start-paws).
 3. In Linear, open **Settings › API** and create an OAuth application. You need to be an admin of the Linear workspace. The callback URL is the address where you open Paws, followed by a fixed path:
 
@@ -218,8 +196,8 @@ Delegate an issue to Paws in Linear, and it starts work on a [folder of this com
 
    If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
-4. In **Workspace › Integrations**, enter the app's client ID and client secret under Linear, save, and select **Connect**. Approve Paws in Linear.
-5. Open **Settings › Your account**, select **Link** next to Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
+4. In **Workspace › Plugins › Linear**, save the app's client ID and client secret, and select **Connect**. Approve Paws in Linear.
+5. Open **Settings › Connections**, select **Link your account** under Linear, and sign in with your own Linear account. Until you do, Paws starts nothing and adds a link to this page to the issue instead.
 
 Paws now checks Linear for new issues by itself. To have them arrive at once, [let webhooks in](#let-webhooks-in).
 
@@ -242,10 +220,10 @@ Paws can also work on your GitHub repositories and open pull requests there. It 
    If you open Paws at its MagicDNS name, start with `https://<full-magicdns-name>:8787` instead.
 
 3. For the webhook, first [let webhooks in](#let-webhooks-in). The webhook URL is `https://<full-magicdns-name>/webhooks/github`, and you choose the webhook secret yourself. Without webhooks, turn **Active** off and still make up a secret, because Paws asks for one. Paws then checks CI and merges only about every 15 minutes, comments and reviews on a pull request don't reach the agent, and nothing starts from GitHub Issues.
-4. Open **Workspace › Integrations** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
-5. Select **Sign in with GitHub** there, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
-6. Open **Settings › Your account** and link your own account under **GitHub credit**. Paws knows you on GitHub only through this link.
-7. For GitHub Issues, turn on each repository in **Workspace › Integrations** and restart Paws.
+4. Open **Workspace › Plugins › GitHub** and select **Set up GitHub App**. Enter the App ID, client ID, client secret, private key and webhook secret, and save.
+5. On the same page, select **Sign in with GitHub**, install the App on your repositories, choose the ones Paws can work on, and save. Each needs `.agents/paws.yaml` and a [Closeout policy](closeout-policy.md) on its main branch before Paws changes code.
+6. Open **Settings › Connections** and select **Link GitHub account** under **GitHub**. Paws knows you on GitHub only through this link.
+7. For GitHub Issues, select **Edit** next to each repository under **Workspace › Plugins › GitHub Issues**, turn on **Take issues**, save and restart Paws.
 
 Now choose a repository in **New work**, or add the label `paws:start` to one of its open issues.
 
@@ -268,12 +246,12 @@ Linear and GitHub can only send webhooks to a public address, and the dashboard 
    tailscale funnel --bg 8790
    ```
 
-3. **For Linear**, copy the **Webhook URL** under Linear in **Workspace › Integrations**. It's there once Linear is connected. In the Linear app's settings, turn on webhooks, paste the address, and choose **Agent session events**, **Issues**, **Comments** and **Inbox notifications**. Then copy the app's webhook signing secret into **Webhook signing secret** in Paws and save.
-4. **For GitHub**, open the GitHub App's settings, turn on **Active** under **Webhook** and enter `https://<full-magicdns-name>/webhooks/github`. Use the webhook secret that you entered in Paws.
+3. **For Linear**, copy the **Webhook URL** in **Workspace › Plugins › Linear**. In the Linear app's settings, turn on webhooks, paste the address, and choose **Agent session events**, **Issues**, **Comments** and **Inbox notifications**. Then copy the app's webhook signing secret into **Webhook signing secret** in Paws and save.
+4. **For GitHub**, copy the **Webhook URL** in **Workspace › Plugins › GitHub**. Open the GitHub App's settings, turn on **Active** under **Webhook** and paste it. Use the webhook secret that you entered in Paws.
 
 Never point the Funnel at `8787`, the dashboard's port. Paws refuses what comes through a Funnel there, but only the webhook port is made for it. Don't use `tailscale funnel --tcp` either: it hides that a request came from outside.
 
-`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`.
+`tailscale funnel status` shows what is public. `tailscale funnel --bg 8790 off` closes it again, and Paws goes back to checking Linear by itself. The webhook port listens only on `127.0.0.1`, so nothing reaches it without the Funnel. If the Funnel uses another public port, `8443` or `10000`, add it to `PAWS_WEBHOOK_URL`. A [Cloudflare Tunnel](webhook-address.md#let-only-the-webhooks-in) works in place of the Funnel.
 
 ## What a standalone Paws can't do yet
 
@@ -313,23 +291,23 @@ Use this list on a clean computer, before you rely on an installation or after a
    `curl -I https://github.com` and `curl -I https://api.linear.app` must both fail now, and `curl -fI https://get.paws.boo/apt/paws.gpg` must work.
 
 2. **Open Paws without an account.** [Make the certificate](#make-a-certificate-for-the-issue-vms) and [start Paws](#start-paws) with a new `~/.paws`, adding `2>&1 | tee ~/paws.log` to the start command. The dashboard opens on **New work** and never asks who you are.
-3. **Build the base disk.** Both commands in [Build the base disk](#build-the-base-disk) finish without an error.
-4. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
-5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Save `~/.paws/paws.yaml` as [Choose your agents](#choose-your-agents) says. Then run `sudo nft list table inet paws_offline` and note the three counters.
-6. **Run all three kinds of work at once.** To give each its own VM, first set **Each member** to 3 at once. Start a question ("What is a leap year?"), a plan ("Plan a backup of my photos") and a file ("Make a CSV file with the ten largest countries and their area"). `systemctl list-units 'paws-issue-vm@*'` shows three VMs, and each work ends with its answer, plan or file.
-7. **Compare the file after a restart.** Download the CSV file, restart Paws, download it again from the same page, and run `sha256sum` on both. The two lines must match. The transcript of each work still opens.
-8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Ask Paws a question that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and report the output, for `10.199.0.1`, `10.199.<slot>.1` and the computer's own network address. None may answer.
+3. **Add the machine.** After [Add this computer as the machine](#add-this-computer-as-the-machine), **Runners** shows it online and turned on.
+4. **Check the VM host.** `sudo /opt/paws-runner/bin/paws-runner runner vm-host status` shows the marker, `/dev/kvm`, no missing tools, the hypervisor and firmware that match their pins, and a disk folder that exists.
+5. **Install and sign in one agent.** Only one account is listed in **Settings › Agent accounts**. Then run `sudo nft list table inet paws_offline` and note the three counters.
+6. **Run two changes at once.** Make a new Git folder for this check, with the two files that [Work on a folder](#work-on-a-folder-of-this-computer) asks for, and add it under **New work**. Start two small changes on it: "Add hello.txt with a greeting" and "Add countries.csv with the ten largest countries and their area". `systemctl list-units 'paws-issue-vm@*'` shows two VMs, and each work ends with its change on its page.
+7. **Look at both again after a restart.** Restart Paws. The pages show the same changes, at the same commits, and the transcript of each work still opens.
+8. **Check that a VM can't reach the dashboard.** Take the VM's slot from its unit name, `paws-issue-vm@<id>-<slot>-<cpus>-<memory>.service`. Start a change in the same folder that has the agent run `curl -sS -m 5 http://<address>:8787/` in its shell and write the output to a file, for `10.199.<slot>.1` and the computer's own network address. None may answer.
 9. **Look for the sign-in outside the VM.** With a Claude token, paste it at the first command, which doesn't show it. The others must print nothing, and `0` for the logs:
 
    ```sh
    read -rs TOKEN
    grep -rlaF -f - ~/.paws ~/paws.log <<< "$TOKEN"
-   sudo grep -rlaF --exclude=pool.img -f - /var/lib/paws-runner /var/lib/paws-issue-vm-state /etc/paws-runner <<< "$TOKEN"
+   sudo grep -rlaF -f - /var/lib/paws-runner /var/lib/paws-issue-vm-state /etc/paws-runner <<< "$TOKEN"
    sudo journalctl -b | grep -caF -f <(printf '%s\n' "$TOKEN")
    unset TOKEN
    ```
 
-   Also check that no answer, plan, file or transcript shows it.
+   Also check that no change, file or transcript shows it.
 
 10. **Check that Paws never tried GitHub or Linear.** Run `sudo nft list table inet paws_offline` again. The two counters under `output` count this computer, Paws and its runner included, and must be the same as after step 5. The one under `forward` counts the VMs, where an agent may try GitHub by itself.
 11. **Accept a change to a folder.** Do this with a repository that you know, with a second clone as a backup.

@@ -1,5 +1,7 @@
 import { jsonResponse, readBoundedJson } from "../webhook-body";
 import {
+  agentFacts,
+  ownAgent,
   acknowledgeRunnerHelperSteps,
   endRunnerHelperSteps,
   getLinearSessionSteps,
@@ -23,25 +25,23 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { incrementCounter } from "../metrics";
-import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import {
   RunnerCommandSchema,
-  StoredRunnerCommandSchema,
   RunnerHealthResultSchema,
   catalogModelId,
   RunnerHelperResultSchema,
   RUNNER_RESULT_BODY_LIMIT,
   runnerHelperLifetime,
   runnerAccountEchoed,
-  signRunnerCommand,
-  legacyAgent,
+  runnerCommandEnvelope,
+  savedRunnerCommand,
   withRejectedFields,
   type RunnerCommand,
   type RunnerHelperResult,
   type RunnerAccount,
   type RunnerProfile,
-  type SignedRunnerCommand,
+  type RunnerCommandEnvelope,
 } from "../runner-protocol";
 import { runnerRequestUnavailable } from "../runner-work";
 
@@ -68,13 +68,11 @@ export class RunnerHelperBusyError extends Error {
 
 export function createRunnerHelpers(options: {
   store: Db;
-  keyId: string;
-  privateKey: KeyObject;
   now?: () => number;
   credentials?: (
     runnerId: string,
-    envelopes: SignedRunnerCommand[],
-  ) => Promise<SignedRunnerCommand[]>;
+    envelopes: RunnerCommandEnvelope[],
+  ) => Promise<RunnerCommandEnvelope[]>;
 }) {
   const { store } = options;
   const now = options.now ?? Date.now;
@@ -109,14 +107,11 @@ export function createRunnerHelpers(options: {
   function assigned(row: RunnerHelperRow | null, id: string, runnerId?: string) {
     if (!row || (runnerId !== undefined && row.runnerId !== runnerId) || row.endedAt !== null)
       throw new HelperFencedError("Runner helper assignment is unavailable");
-    const envelope = JSON.parse(row.envelope) as SignedRunnerCommand;
-    const command = StoredRunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    const saved = savedRunnerCommand(row.envelope);
+    const command = RunnerCommandSchema.parse(saved);
     if (
       command.type !== "helper" ||
-      !legacyAgent(command.profile.agent) ||
-      command.profile.agent === "grok" ||
+      !ownAgent(store, command.profile.agent) ||
       command.id !== id ||
       command.runnerId !== row.runnerId ||
       command.workspaceId !== row.workspaceId ||
@@ -124,10 +119,11 @@ export function createRunnerHelpers(options: {
       command.expiresAt <= now()
     )
       throw new HelperFencedError("Runner helper command is obsolete");
-    return { row, command, envelope };
+    return { row, command, envelope: { payload: saved as RunnerCommand } };
   }
-  function* claudeAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
-    if (profile.agent !== "claude" || !profile.model) return undefined;
+  function* familyAliasSteps(q: Q, runnerId: string, profile: RunnerProfile) {
+    const modelFamily = agentFacts(q, profile.agent)?.modelFamily;
+    if (!modelFamily || !profile.model) return undefined;
     const catalog = yield* latestModelCatalogRowSteps(q, runnerId, profile.agent);
     let parsed: unknown = null;
     try {
@@ -136,7 +132,7 @@ export function createRunnerHelpers(options: {
       journalCaught(caught, "helpers.dispatch.catalog", null);
     }
     const models = RunnerHealthResultSchema.safeParse(parsed).data?.models;
-    const alias = models ? catalogModelId(profile.model, models) : undefined;
+    const alias = models ? catalogModelId(profile.model, models, modelFamily) : undefined;
     return alias === profile.model ? undefined : alias;
   }
   function* dispatchSteps(q: Q, input: HelperDispatch) {
@@ -149,7 +145,7 @@ export function createRunnerHelpers(options: {
     if (runner.status !== "active") throw new Error("Runner is not accepting helper work");
     const availability = yield* runnerHelperAvailabilitySteps(q, input.runnerId, now(), true, true);
     if (!availability.available) throw new RunnerHelperBusyError();
-    const model = yield* claudeAliasSteps(q, input.runnerId, input.profile);
+    const model = yield* familyAliasSteps(q, input.runnerId, input.profile);
     const at = now();
     const command = RunnerCommandSchema.parse({
       ...input,
@@ -161,12 +157,8 @@ export function createRunnerHelpers(options: {
       issuedAt: at,
       expiresAt: at + runnerHelperLifetime(input.purpose),
     }) as HelperCommand;
-    const envelope = signRunnerCommand({
-      keyId: options.keyId,
-      privateKey: options.privateKey,
-      command,
-    });
-    /* Invariant: Validate and sign first. Fencing and admission commit together, only on this
+    const envelope = runnerCommandEnvelope(command);
+    /* Invariant: Validate the command first. Fencing and admission commit together, only on this
      * runner.
      */
     yield* recordCommandAccountSteps(q, command, at);
@@ -186,10 +178,10 @@ export function createRunnerHelpers(options: {
   const api = {
     dispatchSteps,
     dispatch: (input: HelperDispatch) => store.transaction((q) => dispatchSteps(q, input)),
-    commands(runnerId: string): Promise<SignedRunnerCommand[]> {
+    commands(runnerId: string): Promise<RunnerCommandEnvelope[]> {
       return store.run(function* (q) {
         yield* identitySteps(q, runnerId);
-        const result: SignedRunnerCommand[] = [];
+        const result: RunnerCommandEnvelope[] = [];
         const ids = yield* unacknowledgedRunnerHelpersSteps(q, runnerId, now());
         for (const id of ids) {
           try {
@@ -238,6 +230,14 @@ export function createRunnerHelpers(options: {
           agent: command.profile.agent,
           model: command.profile.model ?? null,
           identity: parsed.identity,
+          ...(command.account?.route
+            ? {
+                route: {
+                  provider: command.account.route.provider,
+                  model: command.account.route.model,
+                },
+              }
+            : {}),
           accountId: command.account?.accountId ?? null,
           observedAt: now(),
           agentLimits: parsed.agentLimits,

@@ -3,6 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   failingIssueVmDeletesSteps,
+  ISSUE_VM_DELETE_MAX_FAILURES,
+  issueVmsInUseSteps,
   recordVmHostDisksSteps,
   reportHostIssueVmUnitsSteps,
   setIssueVmRunnerSteps,
@@ -10,23 +12,24 @@ import {
   type Db,
   type IssueVm,
   type IssueVmProvider,
-  type IssueVmSpec,
   type Q,
 } from "../src/db";
+import { alertKind, readAlerts } from "../src/alerts";
 import {
   createProviderIssueVmDriver,
   createHostIssueVmDriver,
   createFakeIssueVmDriver,
   createIssueVmSweep,
   issueVmPlacementSteps,
-  itemIssueVmStatusSteps,
   ISSUE_VM_DELETE_RETRY_MS,
+  ISSUE_VM_DELETE_SLOW_RETRY_MS,
   type PreparedIssueVms,
   type FakeIssueVmDriver,
 } from "../src/issue-vm";
 import { insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { seedSettings } from "./saved-settings";
+import { issueVmRunnersSignedOut } from "./issue-vm-sign-ins";
 
 const GIB = 1024 ** 3;
 const MINUTE = 60_000;
@@ -45,6 +48,7 @@ const runner = (id: string, lastSeenAt: () => number) => (q: Q) =>
     status: "active",
     createdAt: 0,
     lastSeenAt: lastSeenAt(),
+    tokenHash: `${id}-token-hash`,
   });
 
 type World = {
@@ -60,7 +64,6 @@ async function world(driver = createFakeIssueVmDriver()): Promise<World> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, "PAS-1");
   const clock = { t: Date.now() };
-  const size = { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 };
   await seed(
     db,
     runner("host", () => clock.t),
@@ -68,10 +71,7 @@ async function world(driver = createFakeIssueVmDriver()): Promise<World> {
       q.orm
         .insert(q.t.runnerHostStatus)
         .values({ runnerId: "host", cpuCount: 16, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
-    (q) =>
-      q.orm
-        .insert(q.t.vmHost)
-        .values({ runnerId: "host", ...size, slotCap: null, updatedAt: 0, updatedBy: "owner" }),
+    (q) => q.orm.insert(q.t.vmHost).values({ runnerId: "host", updatedAt: 0, updatedBy: "owner" }),
   );
   const sweep = createIssueVmSweep(db, {
     drivers: { host: driver, "exe-dev": driver },
@@ -87,9 +87,6 @@ const place = (
   provider: IssueVmProvider = "host",
   packages: string[] = [],
   create = true,
-  extra: Pick<IssueVmSpec, "probeAgent" | "probeProfiles"> & {
-    resources?: { cpus: number; memory_gb: number };
-  } = {},
 ) =>
   db.transaction((q) =>
     issueVmPlacementSteps(q, {
@@ -102,12 +99,10 @@ const place = (
         kind: "repository",
         source: {
           name: "test/repo",
-          read: () => ({ packages, ...(extra.resources ? { resources: extra.resources } : {}) }),
+          read: () => ({ packages }),
         },
       },
       create,
-      ...(extra.probeAgent ? { probeAgent: extra.probeAgent } : {}),
-      ...(extra.probeProfiles ? { probeProfiles: extra.probeProfiles } : {}),
     }),
   );
 
@@ -121,161 +116,91 @@ const setState = (db: Db, state: string) =>
 
 const ops = (w: World) => w.driver.calls.map((call) => `${call.op}:${call.name}`);
 
+// Why: awakeVm already made the VM's runner, with the heartbeat that says no sign-in is left.
+const seenVmRunner = (w: World) =>
+  seed(w.db, (q) =>
+    q.orm
+      .update(q.t.runner)
+      .set({ lastSeenAt: w.clock.t, tokenHash: "vm-runner-token-hash" })
+      .where(eq(q.t.runner.id, "vm-runner")),
+  );
+
 async function awakeVm(w: World) {
   await setState(w.db, "running");
   await place(w);
   await w.sweep();
   const [vm] = await vms(w.db);
   await w.db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(w.db, w.clock.t);
   expect(vm).toMatchObject({ state: "awake" });
   return vm!;
 }
 
-test("a merged item's VM sleeps, then wakes for its owner's next item at quota", async () => {
-  const w = await world();
-  await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
-  const vm = await awakeVm(w);
-  await seed(
-    w.db,
-    runner("vm-runner", () => w.clock.t),
-  );
-
-  await setState(w.db, "merged");
-  w.clock.t += 1;
-  await w.sweep();
-  expect(await vms(w.db)).toMatchObject([
-    { id: vm.id, state: "asleep", deletedAt: null, stateAt: w.clock.t },
-  ]);
-  expect(ops(w)).toEqual([`create:${vm.id}`, `sleep:${vm.id}`]);
-  await insertWorkItem(w.db, "PAS-2");
-  w.clock.t += MINUTE;
-
-  expect(await place(w, "PAS-2", "owner", "host", [], false)).toEqual({ prepare: true });
-  expect(await vms(w.db)).toMatchObject([{ itemId: "PAS-1", want: "asleep" }]);
-  expect(await place(w, "PAS-2")).toEqual({ wait: "Waiting for its issue VM to wake" });
-  expect(await vms(w.db)).toMatchObject([
-    { id: vm.id, itemId: "PAS-2", want: "awake", stateAt: w.clock.t, runnerId: "vm-runner" },
-  ]);
-  expect(await w.db.run((q) => itemIssueVmStatusSteps(q, "PAS-2", w.clock.t))).toMatchObject({
-    phase: { phase: "waking", detail: "Reused issue VM" },
-  });
-  await w.sweep();
-  expect(ops(w)).toEqual([`create:${vm.id}`, `sleep:${vm.id}`, `wake:${vm.id}`]);
-  expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "awake" }]);
-});
-
-test.each(
-  (["host", "exe-dev"] as const).flatMap((provider) =>
-    [1, 2].flatMap((limit) => [true, false].map((hint) => ({ provider, limit, hint }))),
-  ),
-)(
-  "a sleeping $provider VM created with probe hint $hint is reused at a limit of $limit",
-  async ({ provider, limit, hint }) => {
+test.each(["merged", "completed", "cancelled", "failed"])(
+  "the VM of a %s issue sleeps and is deleted at the next sweep",
+  async (state) => {
     const w = await world();
-    await seedSettings(w.db, `[issue_vm]\nper_member = ${limit}\nworkspace_max = ${limit}\n`);
-    await setState(w.db, "running");
-    const hints = (agent: string) =>
-      hint ? { probeAgent: agent, probeProfiles: [{ agent, model: null }] } : {};
-    await place(w, "PAS-1", "owner", provider, ["jq"], true, hints("claude"));
+    const vm = await awakeVm(w);
+    await setState(w.db, state);
     await w.sweep();
-    const [vm] = await vms(w.db);
-    expect(vm).toMatchObject({
-      state: "awake",
-      spec: { packages: ["jq"], ...hints("claude") },
-    });
-    await w.db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
-    await seed(
-      w.db,
-      runner("vm-runner", () => w.clock.t),
-    );
-    await setState(w.db, "merged");
-    w.clock.t += 1;
+    expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "asleep", deletedAt: null }]);
     await w.sweep();
-    await insertWorkItem(w.db, "PAS-2");
-    w.clock.t += MINUTE;
-
-    const probe = hints("codex");
-    expect(await place(w, "PAS-2", "owner", provider, ["jq"], false, probe)).toEqual({
-      prepare: true,
-    });
-    expect(await place(w, "PAS-2", "owner", provider, ["jq"], true, probe)).toEqual({
-      wait: "Waiting for its issue VM to wake",
-    });
-    const rows = await vms(w.db);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      id: vm!.id,
-      itemId: "PAS-2",
-      want: "awake",
-      stateAt: w.clock.t,
-    });
-    expect(rows[0]!.spec).toEqual({
-      vcpus: vm!.spec!.vcpus,
-      memoryGb: vm!.spec!.memoryGb,
-      diskGb: vm!.spec!.diskGb,
-      packages: ["jq"],
-      ...probe,
-    });
-    await w.sweep();
-    expect(ops(w)).toEqual([`create:${vm!.id}`, `sleep:${vm!.id}`, `wake:${vm!.id}`]);
+    expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "deleted" }]);
+    expect(ops(w)).toEqual([`create:${vm.id}`, `sleep:${vm.id}`, `delete:${vm.id}`]);
   },
 );
 
-test.each(["member", "payer", "provider", "packages", "size", "queued", "running", "revoked"])(
-  "a %s mismatch requires a new VM",
-  async (mismatch) => {
+test("a released VM is deleted as soon as it sleeps", async () => {
+  const w = await world();
+  const vm = await awakeVm(w);
+  await seed(w.db, (q) => q.orm.update(q.t.issueVm).set({ want: "asleep", releasedAt: w.clock.t }));
+  await w.sweep();
+  expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "asleep" }]);
+  await w.sweep();
+  expect(await vms(w.db)).toMatchObject([{ id: vm.id, state: "deleted" }]);
+});
+
+test.each(["merged", "awaiting_input"])(
+  "new work gets a VM of its own while the VM of %s work sleeps",
+  async (state) => {
     const w = await world();
     const vm = await awakeVm(w);
-    await seed(
-      w.db,
-      runner("vm-runner", () => w.clock.t),
-    );
-    await setState(w.db, "awaiting_input");
+    await seenVmRunner(w);
+    await setState(w.db, state);
     await w.sweep();
-    if (mismatch === "queued" || mismatch === "running") await setState(w.db, mismatch);
-    if (mismatch === "revoked")
-      await seed(w.db, (q) =>
-        q.orm
-          .update(q.t.runner)
-          .set({ revokedAt: w.clock.t })
-          .where(eq(q.t.runner.id, "vm-runner")),
-      );
     await insertWorkItem(w.db, "PAS-2");
-    if (mismatch === "payer")
-      await w.db.transaction((q) =>
-        setWorkspacePayerSteps(q, {
-          workspaceId: "ws",
-          userId: "owner",
-          payer: "workspace",
-          now: w.clock.t,
-        }),
-      );
-    expect(
-      await place(
-        w,
-        "PAS-2",
-        mismatch === "member" ? "other" : "owner",
-        mismatch === "provider" ? "exe-dev" : "host",
-        mismatch === "packages" ? ["binutils"] : [],
-        true,
-        mismatch === "size" ? { resources: { cpus: 2, memory_gb: 4 } } : {},
-      ),
-    ).toEqual({ wait: "Waiting for its issue VM to be created" });
+    expect(await place(w, "PAS-2")).toEqual({ wait: "Waiting for its issue VM to be created" });
     expect((await vms(w.db)).sort((a, b) => a.itemId.localeCompare(b.itemId))).toMatchObject([
-      { id: vm.id, itemId: "PAS-1", state: "asleep" },
+      { id: vm.id, itemId: "PAS-1", state: "asleep", want: "asleep" },
       { itemId: "PAS-2", state: "creating" },
     ]);
   },
 );
 
+test("placing work records who pays for it", async () => {
+  const w = await world();
+  await w.db.transaction((q) =>
+    setWorkspacePayerSteps(q, {
+      workspaceId: "ws",
+      userId: "owner",
+      payer: "workspace",
+      now: w.clock.t,
+    }),
+  );
+  const paidBy = async () =>
+    (await w.db.run((q) => q.one(q.orm.select({ paidBy: q.t.workItem.paidBy }).from(q.t.workItem))))
+      ?.paidBy;
+  await place(w, "PAS-1", "owner", "host", [], false);
+  expect(await paidBy()).toBeNull();
+  await place(w);
+  expect(await paidBy()).toBe("workspace");
+});
+
 test("an ended item's sleeping VM leaves its owner's slot to work it can't serve", async () => {
   const w = await world();
   await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
   const vm = await awakeVm(w);
-  await seed(
-    w.db,
-    runner("vm-runner", () => w.clock.t),
-  );
+  await seenVmRunner(w);
   await setState(w.db, "failed");
   w.clock.t += 1;
   await w.sweep();
@@ -301,26 +226,19 @@ test("a sleeping VM of an item still waiting keeps its owner's slot", async () =
   });
 });
 
-test("two simultaneous placements move the sleeping VM once and create one more", async () => {
+test("an issue that waits for an answer wakes its own VM within the hour", async () => {
   const w = await world();
   const vm = await awakeVm(w);
-  await seed(
-    w.db,
-    runner("vm-runner", () => w.clock.t),
-  );
-  await setState(w.db, "cancelled");
+  await seenVmRunner(w);
+  await setState(w.db, "awaiting_input");
   await w.sweep();
-  await insertWorkItem(w.db, "PAS-2");
-  await insertWorkItem(w.db, "PAS-3");
-  await Promise.all([place(w, "PAS-2"), place(w, "PAS-3")]);
-  const rows = await vms(w.db);
-  expect(rows.map((row) => row.itemId).sort()).toEqual(["PAS-2", "PAS-3"]);
-  const reused = rows.find((row) => row.id === vm.id);
-  const created = rows.find((row) => row.id !== vm.id);
-  expect(reused).toMatchObject({ id: vm.id, state: "asleep", want: "awake" });
-  expect(created).toMatchObject({ state: "creating" });
+  w.clock.t = (await vms(w.db))[0]!.stateAt + 59 * MINUTE;
   await w.sweep();
-  expect(ops(w).slice(2).sort()).toEqual([`create:${created!.id}`, `wake:${vm.id}`]);
+  await setState(w.db, "queued");
+  expect(await place(w)).toEqual({ wait: "Waiting for its issue VM to wake" });
+  await w.sweep();
+  expect(await vms(w.db)).toMatchObject([{ id: vm.id, itemId: "PAS-1", state: "awake" }]);
+  expect(ops(w)).toEqual([`create:${vm.id}`, `sleep:${vm.id}`, `wake:${vm.id}`]);
 });
 
 test("a VM is deleted after an hour asleep by default, and the resumed item gets a new one", async () => {
@@ -398,6 +316,80 @@ test("a failed delete stays deleting with its failure, shows as failing and retr
   expect((await vms(w.db))[0]).toMatchObject({ state: "deleted", failure: null });
   expect(ops(w).filter((op) => op.startsWith("delete"))).toHaveLength(2);
   expect(await w.db.run((q) => failingIssueVmDeletesSteps(q, "ws"))).toEqual([]);
+});
+
+test("a delete that fails past the limit frees the item and budget place, alerts once and retries slowly", async () => {
+  const w = await world();
+  await seedSettings(w.db, "[issue_vm]\nper_member = 1\nworkspace_max = 1\n");
+  const vm = await awakeVm(w);
+  await seenVmRunner(w);
+  const refuse = () =>
+    w.driver.aroundNext("delete", async () => {
+      throw new Error("The provider refused the delete");
+    });
+  const budget = () =>
+    w.db.run((q) => issueVmsInUseSteps(q, { workspaceId: "ws", memberUserId: "owner" }));
+  const deletes = () => ops(w).filter((op) => op.startsWith("delete:")).length;
+
+  await setState(w.db, "merged");
+  await w.sweep();
+  w.clock.t += HOUR;
+  for (let failures = 1; failures < ISSUE_VM_DELETE_MAX_FAILURES; failures += 1) {
+    refuse();
+    await w.sweep();
+    expect((await vms(w.db))[0]).toMatchObject({
+      state: "deleting",
+      failure: "The provider refused the delete",
+      deleteFailures: failures,
+      releasedAt: null,
+      deadlineAt: w.clock.t + ISSUE_VM_DELETE_RETRY_MS,
+    });
+    expect(await budget()).toBe(1);
+    w.clock.t += ISSUE_VM_DELETE_RETRY_MS;
+  }
+
+  const releasedAt = w.clock.t;
+  refuse();
+  await w.sweep();
+  expect((await vms(w.db))[0]).toMatchObject({
+    state: "deleting",
+    failure: "The provider refused the delete",
+    deleteFailures: ISSUE_VM_DELETE_MAX_FAILURES,
+    releasedAt,
+    deadlineAt: releasedAt + ISSUE_VM_DELETE_SLOW_RETRY_MS,
+  });
+  expect(await budget()).toBe(0);
+  expect(await w.db.run((q) => failingIssueVmDeletesSteps(q, "ws"))).toMatchObject([
+    { id: vm.id, itemId: "PAS-1", failure: "The provider refused the delete" },
+  ]);
+  const alerts = (await readAlerts(w.db, releasedAt, undefined, "ws")).filter(
+    (alert) => alertKind(alert.id) === "issue_vm_delete_failing",
+  );
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]).toMatchObject({
+    id: `issue_vm_delete_failing:${vm.id}`,
+    severity: "warning",
+    since: releasedAt,
+  });
+  expect(alerts[0]!.detail).toContain("The provider refused the delete");
+
+  const atLimit = deletes();
+  w.clock.t += ISSUE_VM_DELETE_SLOW_RETRY_MS - 1;
+  await w.sweep();
+  expect(deletes()).toBe(atLimit);
+  refuse();
+  w.clock.t += 1;
+  await w.sweep();
+  expect(deletes()).toBe(atLimit + 1);
+
+  await setState(w.db, "running");
+  w.clock.t += 1;
+  await seed(w.db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: w.clock.t }));
+  expect(await place(w)).toEqual({ wait: "Waiting for its issue VM to be created" });
+  expect(await vms(w.db)).toMatchObject([
+    { id: vm.id, itemId: "PAS-1", state: "deleting", releasedAt },
+    { itemId: "PAS-1", state: "creating" },
+  ]);
 });
 
 test("a provider 404 for the VM id Paws holds counts as deleted", async () => {

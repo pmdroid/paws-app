@@ -11,6 +11,7 @@ export default [
   "journal",
   "metrics",
   "webhook-body",
+  "plugin-settings",
   "plugins",
   "session-mirror",
   "settings",

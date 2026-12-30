@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { exeDevCatalogue } from "./catalogue";
 import { createExeDev, type ExeDevOptions } from "./client";
 import {
@@ -5,7 +6,7 @@ import {
   isVmProviderError,
   type PluginHost,
   PLUGIN_API_VERSION,
-  type PluginSettingsDeclaration,
+  pluginSettings,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
@@ -13,6 +14,7 @@ import {
   type VmCreateSpec,
   type VmExecResult,
   type VmLifecycleReporter,
+  type VmNetwork,
   type VmRunnerBootstrap,
 } from "../../../src/plugins/api";
 
@@ -43,28 +45,20 @@ export { isExeDevPoolName } from "./commands";
 export type { ExeDev } from "./types";
 export type ExeDevVmPlugin = ReturnType<typeof createExeDevVmPlugin>;
 
-export const exeDevSettings = {
-  schemaVersion: 2,
-  scope: "installation",
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: { exeDevImage: { type: "boolean" }, exeDevStandalone: { type: "boolean" } },
-  },
-  defaults: { exeDevImage: false, exeDevStandalone: false },
-  secrets: [
-    {
-      id: "token",
-      credentialKind: "api-token",
-      label: "exe.dev API token",
-      help: "Connect an exe.dev account for runner VMs.",
-    },
-  ],
-  fields: [
-    { id: "exeDevImage", label: "Use the Paws runner image" },
-    { id: "exeDevStandalone", label: "Use standalone issue VMs" },
-  ],
-} as const satisfies PluginSettingsDeclaration;
+// Why: exe.dev offers no outbound setting, and its web proxy lets nobody in until a VM is shared.
+const EXE_DEV_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };
+
+const values = z.strictObject({
+  exeDevImage: z.boolean().default(false).meta({ title: "Use the Paws runner image" }),
+  exeDevStandalone: z.boolean().default(false).meta({ title: "Use standalone issue VMs" }),
+});
+const secrets = z.strictObject({
+  token: z.string().meta({
+    title: "exe.dev API token",
+    description: "Connect an exe.dev account for runner VMs.",
+    credentialKind: "api-token",
+  }),
+});
 
 export const exeDevVmDefinition = definePlugin({
   kind: "vm-provider",
@@ -77,9 +71,16 @@ export const exeDevVmDefinition = definePlugin({
   },
   name: "exe-dev",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.2.0",
   needs: [],
-  settings: exeDevSettings,
+  hosts: ["exe.dev"],
+  settings: pluginSettings({
+    schemaVersion: 2,
+    scope: "installation",
+    values,
+    secrets,
+    links: [{ label: "Open exe.dev", url: "https://exe.dev" }],
+  }),
 });
 
 type ExeDevImageChoice = {
@@ -139,6 +140,11 @@ export function createExeDevVmPlugin(
     },
     exec: (name, command, options?: { timeoutMs?: number }) =>
       client.execVm(name, command, options),
+    async verifyNetwork(name: string) {
+      // Security: The package's client asks exe.dev whether a share link or a public setting opened the VM. A client that can't ask relies on exe.dev's private default.
+      await client.verifyInbound?.(name);
+      return EXE_DEV_NETWORK;
+    },
   } satisfies VmAdapter;
 
   async function createIssueVm(
@@ -150,10 +156,7 @@ export function createExeDevVmPlugin(
   ) {
     // Why: Once, before the first create. After it, a refusal would tell Paws that no VM exists.
     await client.checkSharingAllowed?.(name);
-    const { vm, image: used } = await createWithImage(name, size, operationId, image, reporter);
-    // Security: Before Paws puts the runner's token on the VM.
-    await client.verifyInbound?.(name);
-    return { vm, image: used };
+    return createWithImage(name, size, operationId, image, reporter);
   }
 
   async function createWithImage(
@@ -233,9 +236,12 @@ export function createExeDevVmPlugin(
       ...adapter,
       bootstrap,
       createIssueVm,
+      imageOptions: (saved: Readonly<Record<string, unknown>>) => ({
+        runnerImage: saved.exeDevImage === true,
+        standalone: saved.exeDevStandalone === true,
+      }),
       inspect,
       listVms: () => client.listVms(),
-      verifyInbound: client.verifyInbound?.bind(client),
     },
   };
   return plugin satisfies VmProviderPlugin;

@@ -97,7 +97,6 @@ export default {
         title: "Count widgets per shelf",
         brief: "Count the widgets on each shelf.",
         repository: "acme/widgets",
-        mode: "code",
       }),
     );
     proof.expect("the work starts on the connected repository", started.ok, started);

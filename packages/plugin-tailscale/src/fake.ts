@@ -1,3 +1,4 @@
+import type { NetworkComputerHost } from "../../../src/plugins/api";
 import {
   PAWS_RUNNER_TAG,
   TAILSCALE_API_URL,
@@ -31,6 +32,9 @@ export type FakeTailscale = {
   /* Why: Answers a path with this status instead of the fake's own answer, to test refusals. */
   refuse: Map<string, number>;
   offline: boolean;
+  /* Why: What `tailscale status --json` says on the computer that runs Paws. Null when it isn't installed. */
+  status: Record<string, unknown> | null;
+  run: NetworkComputerHost["run"];
 };
 
 export function createFakeTailscale(options: { clientSecret?: string } = {}): FakeTailscale {
@@ -47,7 +51,7 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
     policy: {
       tagOwners: { [PAWS_RUNNER_TAG]: ["autogroup:admin"] },
       grants: [
-        { src: [PAWS_RUNNER_TAG], dst: ["100.64.0.1"], ip: ["tcp:8787", "tcp:8788"] },
+        { src: [PAWS_RUNNER_TAG], dst: ["100.64.0.1"], ip: ["tcp:8791"] },
         { src: ["autogroup:member"], dst: [PAWS_RUNNER_TAG], ip: ["*"] },
       ],
     },
@@ -55,6 +59,22 @@ export function createFakeTailscale(options: { clientSecret?: string } = {}): Fa
     scopes: ["auth_keys", "devices:core", "policy_file:read", "dns:read"],
     refuse: new Map(),
     offline: false,
+    status: {
+      BackendState: "Running",
+      Self: {
+        DNSName: "Agentbox.example.ts.net.",
+        TailscaleIPs: ["100.64.0.1", "fd7a:115c:a1e0::1"],
+      },
+      CurrentTailnet: { MagicDNSEnabled: true },
+      Peer: {
+        "nodekey:fake": { HostName: "someones-phone", DNSName: "someones-phone.example.ts.net." },
+      },
+    },
+    async run(binary, args) {
+      const asked = [binary, ...args].join(" ") === "tailscale status --json";
+      if (!asked || state.status === null) return { code: 127, stdout: "", stderr: "" };
+      return { code: 0, stdout: JSON.stringify(state.status), stderr: "" };
+    },
     async fetch(input, init) {
       const url = new URL(input);
       const method = init.method ?? "GET";

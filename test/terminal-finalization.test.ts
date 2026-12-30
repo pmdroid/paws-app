@@ -1,12 +1,12 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { join } from "node:path";
 import { sql } from "drizzle-orm";
-import { FakeClock, JOB_KIND } from "../src/core";
+import { JOB_KIND } from "../src/core";
 import {
   failWorkItemSteps,
   applyWorkItemEvent,
   beginImplementRun,
-  completeAnswerTask,
   completeMergedItem,
   enqueueJob,
   enqueueOutboxOnce,
@@ -18,15 +18,11 @@ import {
   insertQueuedItem,
   insertRun,
   listOutbox,
-  listWorkItemEventRows,
-  OutboxDispatcher,
   markRun,
   recordConfirmedRemoteMerge,
-  saveTaskMode,
   setCurrentRun,
   type WorkItemRecord,
   syncSteps,
-  openPawsStore,
   type Db,
   type Q,
 } from "../src/db";
@@ -49,7 +45,7 @@ async function onDisk() {
   await copyMigratedPglite(pgliteDir);
   return {
     open: async () => {
-      const opened = await openPawsStore({ url: null, pgliteDir });
+      const opened = await openStoreWithAgents({ url: null, pgliteDir });
       return { db: opened.store, close: opened.close };
     },
   };
@@ -256,74 +252,6 @@ test("a merge result for a cancelled, superseded or unconfirmed task changes not
   expect((await getWorkItem(db, item.id))?.state).toBe("cancelled");
   expect((await getWorkItem(db, other.id))?.state).toBe("merge_queue");
   expect(announced).toEqual([]);
-});
-
-test("a lost answer receipt retries the same publication without completing twice", async () => {
-  const db = await store();
-  const clock = new FakeClock(100);
-  const { id } = await insertQueuedItem(db, { id: "answer", sessionKey: "session", now: 1 });
-  const { run } = await beginImplementRun(db, id, 2);
-  await saveTaskMode(db, id, "answer");
-  await completeAnswerTask(db, id, "The total is 42.", 3, { runId: run.id });
-  const dispatcher = new OutboxDispatcher(db, clock);
-  const attempts: string[] = [];
-  dispatcher.setHandler(async (message) => {
-    attempts.push(message.idempotencyKey);
-    if (attempts.length === 1) throw new Error("Lost receipt after publication");
-  });
-  await dispatcher.tick();
-  await dispatcher.idle();
-  const [retry] = await listOutbox(db, "session");
-  expect(retry?.status).toBe("pending");
-  clock.advance(retry!.notBefore - clock.now());
-  await dispatcher.tick();
-  await dispatcher.idle();
-  expect(attempts).toEqual([`answer-completed:${id}`, `answer-completed:${id}`]);
-  expect((await listOutbox(db, "session")).map((row) => row.status)).toEqual(["sent"]);
-  expect(
-    (await listWorkItemEventRows(db, id)).filter((row) => row.event === "answer_completed"),
-  ).toHaveLength(1);
-});
-
-test("an answer from a superseded run cannot complete the task", async () => {
-  const db = await store();
-  const { item, run, jobId } = await runningTask(db);
-  await saveTaskMode(db, item.id, "answer");
-  const next = await insertRun(db, { itemId: item.id, now: 2 });
-  await setCurrentRun(db, item.id, next.id);
-  await expect(
-    completeAnswerTask(db, item.id, "Stale answer.", 3, { runId: run.id }),
-  ).rejects.toThrow("no longer running");
-  expect((await getWorkItem(db, item.id))?.state).toBe("running");
-  let announced = 0;
-  await completeAnswerTask(db, item.id, "The total is 42.", 4, {
-    runId: next.id,
-    announce: () =>
-      syncSteps(() => {
-        announced++;
-      }),
-  });
-  expect((await getWorkItem(db, item.id))?.state).toBe("completed");
-  expect((await getRun(db, next.id))?.status).toBe("ended");
-  expect((await getJob(db, jobId))?.status).toBe("cancelled");
-  expect(announced).toBe(1);
-});
-
-test("a fault in the answer's session update rolls the completion back", async () => {
-  const db = await store();
-  const { item, run } = await runningTask(db);
-  await saveTaskMode(db, item.id, "answer");
-  await expect(
-    completeAnswerTask(db, item.id, "The total is 42.", 2, {
-      runId: run.id,
-      announce: () => {
-        throw new Error("session update failed");
-      },
-    }),
-  ).rejects.toThrow("session update failed");
-  expect((await getWorkItem(db, item.id))?.state).toBe("running");
-  expect((await getRun(db, run.id))?.status).toBe("active");
-  expect(await listOutbox(db, "session")).toEqual([]);
 });
 
 test("a terminal failure after PR publication commits one ordered closed response", async () => {

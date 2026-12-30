@@ -1,4 +1,3 @@
-import { requireAgentId } from "./agent-id";
 import { and, eq, exists, gt, inArray, ne, not, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Q } from "./db";
@@ -185,7 +184,6 @@ export type AgentSessionSeal = {
 
 export function* sealAgentSessionSnapshotSteps(q: Q, seal: AgentSessionSeal) {
   const s = q.t.agentSessionSnapshot;
-  requireAgentId(q, seal.agent, "active");
   const { runId, generation, ...values } = seal;
   yield* q.exec(
     q.orm

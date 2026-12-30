@@ -1,17 +1,23 @@
-export const SUPPORTED_AGENTS = ["claude", "codex", "opencode"] as const;
-export function isRoutedAccount(agent: string, method: string | null, modelPin: string | null) {
-  return (
-    modelPin !== null || ((agent === "claude" || agent === "codex") && method === "openrouter")
-  );
-}
 export function evidenceModel(
   identity: { provider: string; model: string } | undefined,
   requested?: string | null,
 ) {
-  if (identity?.provider.trim().toLowerCase() === "openrouter") return null;
   return identity?.model ?? requested ?? null;
 }
-export type { IssueBrief, WorkBrief } from "./brief";
+export {
+  AGENT_LOCKFILE_LIMIT,
+  lockedVersion,
+  readAgentLockfile,
+  type LockedPackage,
+} from "./agent-lockfile";
+export type { IssueBrief, WorkBrief, AcceptanceSnapshot } from "./brief";
+export {
+  INFERENCE_PROTOCOLS,
+  isInferenceAddress,
+  type InferenceProtocol,
+} from "./inference-protocol";
+export { MODELS_DEV_URL } from "./models-dev";
+export { sameModel, type ModelFamily } from "./same-model";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
@@ -29,23 +35,8 @@ export {
   type IssueClosedOutcome,
   type SourceIssue,
 } from "./source-events";
-export {
-  PROPOSED_PRIORITIES,
-  TASK_MODES,
-  CODE_NEEDS_REPOSITORY,
-  isReadOnlyTaskMode,
-  isResponseTaskMode,
-  type ProposedPriority,
-  type ResponseTaskMode,
-  type TaskMode,
-} from "./task";
-export {
-  validateSubIssueDrafts,
-  type FiledSubIssue,
-  type PlanProject,
-  type PlanProjectFiled,
-  type SubIssueDraft,
-} from "./plan";
+export { PROPOSED_PRIORITIES, CODE_NEEDS_REPOSITORY, type ProposedPriority } from "./task";
+export { validateSubIssueDrafts, type FiledSubIssue, type SubIssueDraft } from "./plan";
 export {
   checkSubIssueSections,
   parseSubIssue,
@@ -90,7 +81,7 @@ export {
   isBlockerSatisfied,
   isTerminalWorkItemState,
 } from "./states";
-export type { Blocker, DelegationState, WorkItemEvent, WorkItemState } from "./states";
+export type { WorkItemEvent, WorkItemState } from "./states";
 export {
   COMPLETE_WITHOUT_CHANGE,
   NOTHING_TO_PUBLISH_REASON,
@@ -99,11 +90,12 @@ export {
   type Delivery,
   type LocalRepositoryId,
 } from "./delivery";
+export { policyOutageCause, type PolicyOutageReason } from "./policy-outage";
 export { RESTART_REASONS, type RestartReason, type WorkItemEventKind } from "./item-events";
 export { WORK_ITEM_EDGES, transition } from "./transition";
-export type { Checkpoint, Delegation, Run, RunKind, RunStatus } from "./types";
-export { FakeClock, sharedMono, systemClock, type Clock } from "./clock";
-export { sleep } from "./sleep";
+export type { Checkpoint, RunKind, RunStatus } from "./types";
+export { FakeClock, systemClock, type Clock } from "./clock";
+export { sleep, untilAborted } from "./sleep";
 export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
@@ -157,7 +149,6 @@ export { repositoryIdOf } from "./repository-access";
 export type {
   CommitBot,
   GitAccess,
-  GitAccessOptions,
   HostAnswer,
   RepositoryAccess,
   RepositoryId,
@@ -176,13 +167,10 @@ export {
   IDENTITY_REJECTION,
   commitPolicyMessage,
   policyCoauthors,
-  storedCommitBot,
-  storedCommitPolicy,
   policyPullRequestCredit,
   validateCommitAttribution,
   assertDescendsFromAny,
   type GitCommitPolicy,
-  type StoredGitCommitPolicy,
 } from "./commit-policy";
 
 export { delegationHasOpenWork, delegationIssueIdSql, parentTaskKeySql } from "./delegation";
@@ -201,16 +189,13 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
-  RUNNER_UPGRADE_WAIT_MS,
-  RunnerUpgradeWait,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,
   RunnerSetupRequired,
   RunnerUnavailableError,
   RunnerBlockedError,
-  RunnerRepositoryRefused,
-  type RunnerRepositoryRefusal,
+  type AgentSignInNeed,
   type RunnerSetupNeed,
   AgentServiceError,
   formatBytes,
@@ -233,15 +218,13 @@ export {
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
-export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
+export { mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
 export {
-  HOOK_AGENTS,
   HOOK_EVENTS,
   HOOK_EVENT_LABELS,
   HOOK_TIMEOUT_DEFAULT_SECONDS,
   WORKSPACE_HOOK_LIMIT,
   workspaceHookProblem,
-  type HookAgent,
   type HookEvent,
   type WorkspaceHook,
 } from "./hooks";
@@ -260,14 +243,12 @@ export {
   HIGH_RISK_GLOBS_MAX,
   HIGH_RISK_PATHS_FILE,
   HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  classifyRisk,
   classifyRiskByList,
   highRiskGlobError,
   parseHighRiskPathsFile,
   riskCarryOverReason,
   riskLine,
   type RiskClassification,
-  type RiskList,
   type RiskMatch,
   type RiskTier,
 } from "./risk";
@@ -283,6 +264,7 @@ export {
   renderWorkContext,
   type WorkContextInput,
 } from "./brief-template";
+export type { IssueMatch, PointAnswer, ReviewedMatch, AcceptanceJudgement } from "./issue-match";
 export { renderWorkBrief } from "./render-brief";
 
 export {
@@ -314,7 +296,6 @@ export {
   MAX_WORK_ITEM_PROJECT_LENGTH,
   workItemLabels,
   workItemProject,
-  workItemScopeProblem,
   workItemSourceLabels,
   workItemSourceRef,
   type WorkItemProject,
@@ -322,6 +303,16 @@ export {
 export type { VmCapacity, VmRate, VmSize, VmCatalogue, VmProviderCatalogue } from "./vm-catalogue";
 export { branchForIssue, squashCommitMessage } from "./branch-names";
 export { cachedRepositoryPermission, type RepositoryPermission } from "./repository-permission";
-export { githubHttpsUrl, parseGitHubRemote } from "./repository-url";
+export { parseGitHubRemote } from "./repository-url";
+export {
+  hostAddress,
+  hostAddressesOf,
+  hostedRepository,
+  readHostAddress,
+  useHostAddresses,
+  type HostAddresses,
+} from "./host-address";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
 export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
+export * from "./waits";
+export * from "./hold-line";

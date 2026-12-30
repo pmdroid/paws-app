@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { seed } from "../pglite-fixtures";
 import {
@@ -11,12 +10,12 @@ import {
   listItemHolds,
   listRunnerOverview,
   markRunSteps,
-  recordRunnerRepositories,
   schedulerRunnerSlots,
+  updateRunnerStatus,
 } from "../../src/db";
 import { createRunnerPlacement, itemRunnerVerdictsSteps } from "../../src/runner-placement";
 import { JOB_KIND, repositoryIdOf, RunnerCapacityWait } from "../../src/core";
-import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import { recordPlacementRace } from "../../src/scheduler";
 import { createRunnerWork } from "../../src/runner-work";
 import type { Proof } from "./harness";
@@ -33,11 +32,11 @@ export default {
     "src/runner-work/control.ts",
   ],
   summary:
-    "One agent turn and one check fill two single-slot runners. Queued work can start when another runner allows the repository.",
+    "One agent turn and one check fill two single-slot runners. Queued work can start when a paused runner resumes.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
-    const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
+    const { pair, queue, pass, workspace, userId } = await workspaceWithRunners(db);
     await queue("stopped");
     await seed(db, (q) =>
       q.orm
@@ -51,18 +50,19 @@ export default {
         itemRunnerVerdictsSteps(q, db, { itemId: "stopped", agent: "claude", now: NOW }),
       )) === null,
     );
-    const goldbox = await pair("goldbox", 1, ["other/repo"]);
+    const goldbox = await pair("goldbox");
+    await seed(db, (q) =>
+      q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, goldbox)),
+    );
     for (const id of ["a", "b", "c"]) await queue(id);
-    proof.expect("a repository refused everywhere stays queued", (await pass()).length === 0);
+    proof.expect("work with only a paused runner stays queued", (await pass()).length === 0);
     proof.expect(
       "no refused start can be claimed",
       (await claimNextJob(db, { now: NOW, queues: [JOB_KIND.start] })) === null,
     );
-    const checkbox = await pair("checkbox", 1, [REPOSITORY]);
+    const checkbox = await pair("checkbox");
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32),
       now: () => NOW,
     });
@@ -103,7 +103,7 @@ export default {
       return runId;
     };
     const checkRunId = await checks("checks");
-    const agentbox = await pair("agentbox", 1, [REPOSITORY]);
+    const agentbox = await pair("agentbox");
     const admitted = await pass();
     proof.expect("the check leaves room for one item", Bun.deepEquals(admitted, ["a"]), admitted);
     proof.expect(
@@ -222,14 +222,20 @@ export default {
       slots,
     );
     proof.expect("a third agent turn stays queued", !(await pass()).includes("c"));
-    await recordRunnerRepositories(db, goldbox, [REPOSITORY], NOW + 1);
-    proof.expect("newly allowed capacity admits the held item", (await pass()).includes("c"));
+    await updateRunnerStatus(db, {
+      runnerId: goldbox,
+      workspaceId: workspace.id,
+      userId,
+      status: "active",
+      now: NOW + 1,
+    });
+    proof.expect("the resumed runner admits the held item", (await pass()).includes("c"));
     proof.expect(
-      "newly eligible runner owns the third admission",
+      "the resumed runner owns the third admission",
       (await schedulerRunnerSlots(db, NOW)).find((slot) => slot.itemId === "c")?.runnerId ===
         goldbox,
     );
-    const spare = await pair("spare", 1, [REPOSITORY]);
+    const spare = await pair("spare");
     const alternatives = await createRunnerPlacement({
       store: db,
       now: () => NOW,

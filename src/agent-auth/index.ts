@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { AgentCredential, AgentDevicePrompt, AgentProvider } from "../plugins";
-import { backfillAgentSignIns, googlePlan } from "./methods";
-export { googlePlan, legacySignInMethod } from "./methods";
+import {
+  isOwnAgent,
+  type AgentCredential,
+  type AgentDevicePrompt,
+  type AgentWithSignIns,
+} from "../plugins";
+import { browserSignIns } from "./methods";
+export { browserSignIns } from "./methods";
 import { agentRegistry, type PluginAgents } from "./devices";
 import {
   claimAgentAuthSteps,
@@ -13,10 +18,16 @@ import {
   readAgentAuthSteps,
   writeAgentAuthSteps,
   bindToOwnerRunnersSteps,
-  googleSignInAccountSteps,
+  noticeAccountSteps,
   signOutAgentAccountSteps,
   removeAgentAccountSteps,
+  agentAccountHoldersSteps,
+  auditWorkspaceAccessSteps,
+  lockWorkspaceKeysSteps,
+  unusedPersonalSignInsSteps,
   type Db,
+  type Q,
+  type Steps,
 } from "../db";
 import {
   readAgentCredentialSteps,
@@ -26,16 +37,15 @@ import {
   secretFileExists,
   writeAgentCredentialSteps,
 } from "../credentials";
-import { legacyAgent } from "../runner-protocol";
-export { runnerAccessFiles, type PluginAgents } from "./devices";
-export { guardedProvider, PluginSignInError } from "./plugin-calls";
+import { journalCaught } from "../journal";
+export { runnerSignIn, type PluginAgents } from "./devices";
+export { expireSignInSteps } from "./stored-sign-ins";
+export { guardedProvider, pluginCall, PluginSignInError } from "./plugin-calls";
 
 export class BrowserSignInError extends Error {}
 type State = {
   state: "pending" | "signed-in" | "denied" | "expired";
-  device?: Omit<AgentDevicePrompt, "deviceId" | "intervalSeconds"> & { interval: number } & {
-    deviceId?: string;
-  };
+  device?: Omit<AgentDevicePrompt, "deviceId" | "intervalSeconds"> & { interval: number };
   nextPoll: number;
   expiresAt?: number;
   failures: number;
@@ -45,38 +55,34 @@ type State = {
   health?: "ok" | "auth-expired";
   version?: number;
 };
+// Why: Not every provider says clearly that it refuses a sign-in. After a day without access, a person is asked to sign in again.
+const OUTAGE_LIMIT_MS = 24 * 60 * 60_000;
 export function createAgentAuth(options: {
   store: Db;
   secretsDir: string;
-  providers: readonly AgentProvider[];
+  providers: readonly AgentWithSignIns[];
   plugins?: PluginAgents;
   now?: () => number;
 }) {
   const { store, secretsDir, providers } = options;
   const now = options.now ?? Date.now;
   const registry = agentRegistry(providers, options.plugins);
-  const plan = googlePlan(providers);
   async function browser(workspaceId: string, id: string) {
-    const account = await store.run((q) =>
-      googleSignInAccountSteps(q, workspaceId, id, plan?.agent),
+    const browsers = browserSignIns(providers);
+    const { agent, acceptedAt } = await store.run((q) =>
+      noticeAccountSteps(q, workspaceId, id, [...browsers.keys()]),
     );
-    if (account.acceptedAt === null || !plan) return null;
-    return plan.method;
+    const method = browsers.get(agent);
+    return !method || (method.notice && acceptedAt === null) ? null : method;
   }
   const secretPath = (id: string) => join(secretsDir, "agent-auth-device-" + id);
-  const browserPath = (id: string) => join(secretsDir, "agent-auth-google-" + id);
-  const reconsentKey = (id: string) => "google-reconsent:" + id;
+  const browserPath = (id: string) => join(secretsDir, "agent-auth-browser-" + id);
+  const reconsentKey = (id: string) => "browser-reconsent:" + id;
   async function forget(id: string) {
     if (secretFileExists(secretPath(id))) await removeSecret(secretPath(id));
   }
   async function sweep(row: { id: string; value: string }) {
     const state = JSON.parse(row.value) as State;
-    const { deviceId, ...device } = state.device ?? {};
-    if (deviceId) {
-      await saveSecret(secretPath(row.id), deviceId);
-      const value = JSON.stringify({ ...state, device });
-      await store.transaction((q) => claimAgentAuthSteps(q, "device:" + row.id, row.value, value));
-    }
     if (state.state !== "pending" || (state.device?.expiresAt ?? 0) <= now()) await forget(row.id);
   }
   async function claim(id: string, raw: string, state: State) {
@@ -144,6 +150,14 @@ export function createAgentAuth(options: {
     }
     const locked = await claim(row.id, row.value, state);
     if (!locked) return false;
+    const failed = async (refused: boolean) => {
+      const ended = now() - (state.expiresAt ?? Infinity) > OUTAGE_LIMIT_MS;
+      const health = refused || ended ? "auth-expired" : state.health;
+      const failures = state.failures + 1;
+      const retryAt = now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000);
+      await save(row.id, locked, { ...state, health, failures, retryAt });
+      return false;
+    };
     try {
       const credential = await store.transaction(function* (q) {
         const current = yield* readAgentCredentialSteps(q, secretsDir, row.id, true);
@@ -157,6 +171,7 @@ export function createAgentAuth(options: {
       const files = JSON.parse(credential.blob);
       const expiresAt = state.expiresAt!;
       const tokens = await method.refresh({ files, expiresAt });
+      if ("state" in tokens) return await failed(true);
       return await save(
         row.id,
         locked,
@@ -166,18 +181,59 @@ export function createAgentAuth(options: {
         method.id,
       );
     } catch {
-      const failures = state.failures + 1;
-      await save(row.id, locked, {
-        ...state,
-        health: "auth-expired",
-        failures,
-        retryAt: now() + Math.min(60_000 * 2 ** Math.min(failures - 1, 10), 3_600_000),
-      });
-      return false;
+      // Why: An outage of the provider says nothing about the sign-in. The next try can still renew it.
+      return await failed(false);
+    }
+  }
+  async function signOut(
+    workspaceId: string,
+    id: string,
+    remove = false,
+    allowed?: (q: Q) => Steps<boolean>,
+  ): Promise<unknown> {
+    const signIn = await store.transaction(function* (q) {
+      if (allowed && !(yield* allowed(q))) return null;
+      const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
+      const methodId = yield* agentAccountSignInMethodSteps(q, id);
+      const input = { workspaceId, accountId: id, now: now() };
+      if (remove) yield* removeAgentAccountSteps(q, input);
+      else yield* signOutAgentAccountSteps(q, input);
+      return { current: stored, methodId };
+    });
+    if (!signIn?.current?.blob || !signIn.methodId) return null;
+    const { current, methodId } = signIn;
+    try {
+      const method = registry.resolve(current.agent).signIns.find((m) => m.id === methodId);
+      if (method && "revoke" in method && method.revoke)
+        await method.revoke({ files: JSON.parse(current.blob!), expiresAt: 0 });
+      return null;
+    } catch (error) {
+      return error;
+    }
+  }
+  async function signOutUnusedPersonal(workspaceId?: string) {
+    const unused = await store.run((q) =>
+      unusedPersonalSignInsSteps(q, { ...(workspaceId ? { workspaceId } : {}), now: now() }),
+    );
+    for (const account of unused) {
+      const failed = await signOut(account.workspaceId, account.id, false, function* (q) {
+        yield* lockWorkspaceKeysSteps(q, account.workspaceId);
+        const still = yield* unusedPersonalSignInsSteps(q, { accountId: account.id, now: now() });
+        if (still.length === 0) return false;
+        const holders = yield* agentAccountHoldersSteps(q, account.workspaceId);
+        yield* auditWorkspaceAccessSteps(q, {
+          workspaceId: account.workspaceId,
+          userId: null,
+          action: "agent-accounts.signed-out-for-workspace-pay",
+          subject: holders.get(account.id) || "Account",
+          now: now(),
+        });
+        return true;
+      }).catch((error: unknown) => error);
+      if (failed) journalCaught(failed, "agent-auth.sign-out-for-workspace-pay", null);
     }
   }
   return {
-    backfillMethods: () => backfillAgentSignIns(store, secretsDir, registry.resolve),
     async browserStart(workspaceId: string, id: string) {
       const method = await browser(workspaceId, id);
       if (!method) return null;
@@ -189,7 +245,7 @@ export function createAgentAuth(options: {
     async browserFinish(workspaceId: string, id: string, pasted: string) {
       const method = await browser(workspaceId, id);
       if (!method) return false;
-      const raw = readSecretFile(browserPath(id), false);
+      const raw = readSecretFile(browserPath(id));
       if (!raw) throw new BrowserSignInError("The sign-in expired. Start again.");
       let keep = false;
       let tokens: AgentCredential;
@@ -236,31 +292,8 @@ export function createAgentAuth(options: {
       });
       return true;
     },
-    async signOut(workspaceId: string, id: string, remove = false) {
-      const { current, methodId } = await store.transaction(function* (q) {
-        const stored = yield* readAgentCredentialSteps(q, secretsDir, id, true);
-        const storedId = yield* agentAccountSignInMethodSteps(q, id);
-        const input = { workspaceId, accountId: id, now: now() };
-        if (remove) yield* removeAgentAccountSteps(q, input);
-        else yield* signOutAgentAccountSteps(q, input);
-        return { current: stored, methodId: storedId };
-      });
-      if (!current?.blob || !methodId) return null;
-      let provider: AgentProvider;
-      try {
-        provider = registry.resolve(current.agent);
-      } catch (error) {
-        return error;
-      }
-      try {
-        const method = provider.signIns.find((m) => m.id === methodId);
-        if (method && "revoke" in method && method.revoke)
-          await method.revoke({ files: JSON.parse(current.blob), expiresAt: 0 });
-        return null;
-      } catch (error) {
-        return error;
-      }
-    },
+    signOut,
+    signOutUnusedPersonal,
     async device(workspaceId: string, id: string, start: boolean) {
       const provider = registry.device(
         await store.run((q) => deviceAccountSteps(q, workspaceId, id)),
@@ -289,9 +322,8 @@ export function createAgentAuth(options: {
       if (state.nextPoll > now()) return { state: "pending" };
       const locked = await claim("device:" + id, raw, state);
       if (!locked) return { state: "pending" };
-      const { deviceId: legacy, ...stored } = state.device!;
-      if (legacy) await saveSecret(secretPath(id), legacy);
-      const deviceId = readSecretFile(secretPath(id), false);
+      const stored = state.device!;
+      const deviceId = readSecretFile(secretPath(id));
       if (!deviceId) {
         const { device: _, ...rest } = state;
         const saved = await save(id, locked, { ...rest, state: "expired" }, undefined, true);
@@ -343,17 +375,23 @@ export function createAgentAuth(options: {
       const row = (await store.run(listAgentAuthSteps)).find((entry) => entry.id === id);
       return row ? (await refresh(row, true)) === "signed-in" : false;
     },
+    /* Why: Many turns can ask at once, and a sign-in that Paws renewed a moment ago needs no second renewal. */
+    async renew(id: string) {
+      const row = (await store.run(listAgentAuthSteps)).find((entry) => entry.id === id);
+      if (row) await refresh(row, false);
+    },
     async tick() {
       for (const row of await store.run(listDeviceAgentAuthSteps)) await sweep(row);
       const rows = await store.run(listAgentAuthSteps);
       // Why: A plugin that hangs until its limit must not hold up the built-in agents.
-      for (const row of rows.filter((entry) => legacyAgent(entry.agent))) await refresh(row, false);
+      for (const row of rows.filter((entry) => isOwnAgent(entry.agent))) await refresh(row, false);
       await Promise.all(
-        rows.filter((entry) => !legacyAgent(entry.agent)).map((row) => refresh(row, false)),
+        rows.filter((entry) => !isOwnAgent(entry.agent)).map((row) => refresh(row, false)),
       );
+      await signOutUnusedPersonal();
     },
   };
 }
 export { createAccountUsage } from "./account-usage";
-export { createSignInPolicy } from "./sign-in-policy";
-export { fakeApiKeyProvider, runnerAgentSignInRefusal, runnerAgentSignIns } from "./api-key";
+export { createSignInFacts } from "./sign-in-facts";
+export { runnerAgentSignInRefusal, runnerAgentSignIns } from "./runner-sign-ins";

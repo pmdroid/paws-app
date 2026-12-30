@@ -1,7 +1,7 @@
-import { useFixtureAgents } from "./fixture-agents";
+import { TEST_AGENTS } from "./agent-facts";
+import { fixtureRepositoryConfig, useFixtureAgents } from "./fixture-agents";
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { tempHome } from "./helpers";
 import { FakeClock } from "../src/core";
 import {
@@ -9,6 +9,7 @@ import {
   OutboxDispatcher,
   beginImplementRun,
   pendingRestartHandoff,
+  postgresDb,
   insertQueuedItem,
   getRunProfileSteps,
   getWorkItem,
@@ -18,12 +19,12 @@ import {
   type WorkItemRecord,
 } from "../src/db";
 import { eq } from "drizzle-orm";
-import { runDir, type RunAgentOptions, type RunAgentResult } from "../src/acp";
+import type { RunAgentOptions, RunAgentResult } from "../src/acp";
 import { useMemorySettings } from "../src/config";
 import { createFakeTracker } from "../packages/plugin-linear/src/linear";
 import { Orchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion, answerSteps } from "../src/questions";
-import { seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
+import { bindFixtureRepository, seed as seedRows, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { workspaceSettings } from "./plugin-values";
 import { createFakeAgentProvider, createPluginRegistry, resolvePluginInputs } from "../src/plugins";
@@ -55,18 +56,18 @@ type StoredProfile = {
   candidate?: unknown;
 };
 
-const storedProfile = async (db: Db, root: string, runId: string) => {
-  const row = await db.run((q) => getRunProfileSteps(q, runId));
-  if (row) return row as StoredProfile;
-  const file = join(runDir(root, runId), "agent-profile.json");
-  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as StoredProfile) : null;
-};
+const storedProfile = async (db: Db, runId: string) =>
+  (await db.run((q) => getRunProfileSteps(q, runId))) as StoredProfile | null;
 
 const setRun = (db: Db, id: string, status: string) =>
   seedRows(db, (q) => q.orm.update(q.t.run).set({ status }).where(eq(q.t.run.id, id)));
 
-async function fixture() {
-  const { db, close } = await tempStore(),
+async function fixture(agents?: readonly string[]) {
+  const { db: opened, close } = await tempStore();
+  const installed = agents?.map((id) => ({ id, label: id, version: "1.0.0" }));
+  const db = installed
+      ? postgresDb(opened.orm, TEST_AGENTS, undefined, undefined, () => installed)
+      : opened,
     root = tempHome(),
     clock = new FakeClock(1000),
     settings = useMemorySettings(root);
@@ -97,6 +98,7 @@ async function fixture() {
   const tracker = createFakeTracker();
   const journal: string[] = [];
   const orchestrator = new Orchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     journal: (line) => journal.push(line),
     store: db,
     pawsRoot: root,
@@ -108,18 +110,20 @@ async function fixture() {
   let n = 0;
   const seed = async (state: string, snapshot = true) => {
     const queued = await insertQueuedItem(db, { id: `item-${++n}`, now: 1000 });
+    await bindFixtureRepository(db, queued.id);
     const { item, run } = await beginImplementRun(db, queued.id, 1000);
     await setItem(db, item.id, { state });
-    const file = join(runDir(root, run.id), "agent-profile.json");
-    mkdirSync(runDir(root, run.id), { recursive: true });
     const candidate = { session: "prior", model: "old", provider: "anthropic" };
-    if (snapshot) writeFileSync(file, JSON.stringify({ profiles: oldProfiles, candidate }));
-    return { item, run, file, candidate, stored: () => storedProfile(db, root, run.id) };
+    if (snapshot)
+      await db.run((q) =>
+        saveRunProfileSteps(q, run.id, { profiles: oldProfiles, candidate }, 1000),
+      );
+    return { item, run, candidate, stored: () => storedProfile(db, run.id) };
   };
   return { db, root, orchestrator, seed, calls, tracker, journal };
 }
 
-test("a retry takes the agents that the installation's paws.yaml names now", async () => {
+test("a retry takes the agents that the repository's paws.yaml names now", async () => {
   const f = await fixture();
   const failed = await f.seed("running");
   useFixtureAgents(f.root, profiles);
@@ -131,9 +135,9 @@ test("a retry takes the agents that the installation's paws.yaml names now", asy
   const next = await internals.ensureRun((await getWorkItem(f.db, failed.item.id))!);
   expect(next.id).not.toBe(failed.run.id);
   expect((await getWorkItem(f.db, failed.item.id))!.currentRunId).toBe(next.id);
-  expect(await internals.readProfileSnapshot(next.id)).toEqual({
+  expect(await internals.readProfileSnapshot(next.id)).toMatchObject({
     profiles,
-    sources: { implementer: "workspace", reviewer: "workspace" },
+    sources: { implementer: "repository", reviewer: "repository" },
   });
   expect(await f.db.run((q) => getRunProfileSteps(q, failed.run.id))).toEqual({
     profiles: oldProfiles,
@@ -154,7 +158,10 @@ test("a new run saves the named agents and asks nothing", async () => {
   };
   const run = await gate.ensureRun(await item());
   expect(await gate.checkRunProfiles(await item(), run.id)).toBe(true);
-  expect((await storedProfile(f.db, f.root, run.id))!.profiles).toEqual(oldProfiles);
+  expect((await storedProfile(f.db, run.id))!.profiles).toMatchObject({
+    implementer: { ...oldProfiles.implementer, provider: "anthropic" },
+    reviewer: { ...oldProfiles.reviewer, provider: "openai" },
+  });
   expect(await findOpenQuestion(f.db, "acme-session")).toBeNull();
 });
 
@@ -193,23 +200,47 @@ test("a run stored with no reviewer model gets the runner's default when its pro
   });
 });
 
-test("a fixed Grok turn asks before launch and carries the replacement into a fresh run", async () => {
-  const f = await fixture();
-  const { item, run, file } = await f.seed("running");
-  await setItem(f.db, item.id, { sessionKey: "retired-session" });
-  writeFileSync(
-    file,
-    JSON.stringify({
-      profiles: { ...oldProfiles, implementer: { agent: "grok", model: null } },
-      sources: { implementer: "override", reviewer: "workspace" },
+async function startInWorkspace(db: Db, itemId: string) {
+  await withoutForeignKeys(db);
+  await seedRows(db, (q) =>
+    q.orm.insert(q.t.workStart).values({
+      itemId,
+      workspaceId: "workspace",
+      idempotencyKey: itemId,
+      mode: "code",
+      proposedBy: "owner",
+      proposedAt: 1000,
+      startedBy: "owner",
+      startedAt: 1000,
     }),
+  );
+}
+
+test("a run whose agent is no longer installed asks before launch and carries the replacement into a fresh run", async () => {
+  const f = await fixture(["claude", "codex", "sample-agent"]);
+  const { item, run } = await f.seed("running");
+  await setItem(f.db, item.id, { sessionKey: "retired-session" });
+  await startInWorkspace(f.db, item.id);
+  await f.db.run((q) =>
+    saveRunProfileSteps(
+      q,
+      run.id,
+      {
+        profiles: { ...oldProfiles, implementer: { agent: "grok", model: null } },
+        sources: { implementer: "override", reviewer: "workspace" },
+      },
+      1000,
+    ),
   );
   const gate = f.orchestrator as unknown as {
     checkRunProfiles(item: WorkItemRecord, runId: string): Promise<boolean>;
   };
   expect(await gate.checkRunProfiles((await getWorkItem(f.db, item.id))!, run.id)).toBe(false);
   const question = await findOpenQuestion(f.db, "retired-session");
-  expect(question?.options).toEqual(["claude", "codex", "opencode", "Stop"]);
+  expect(question?.body).toBe(
+    "grok is no longer installed. Which agent should continue in a fresh session?",
+  );
+  expect(question?.options).toEqual(["claude", "codex", "sample-agent", "Retry", "Stop"]);
   expect(f.calls).toHaveLength(0);
   await f.db.transaction((q) =>
     answerSteps(
@@ -230,19 +261,7 @@ test("a fixed Grok turn asks before launch and carries the replacement into a fr
 test("a waiting run goes on with the new version of its updated agent", async () => {
   const f = await fixture();
   const { item, run, stored } = await f.seed("running");
-  await withoutForeignKeys(f.db);
-  await seedRows(f.db, (q) =>
-    q.orm.insert(q.t.workStart).values({
-      itemId: item.id,
-      workspaceId: "workspace",
-      idempotencyKey: item.id,
-      mode: "code",
-      proposedBy: "owner",
-      proposedAt: 1000,
-      startedBy: "owner",
-      startedAt: 1000,
-    }),
-  );
+  await startInWorkspace(f.db, item.id);
   const { definition } = createFakeAgentProvider();
   const load = (implementationVersion: string) => ({
     definition: {

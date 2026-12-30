@@ -4,7 +4,9 @@ import { eq } from "drizzle-orm";
 import {
   issueVmsInUseSteps,
   moveIssueVmSteps,
+  recordRunnerSignInsSteps,
   releaseIssueVmSteps,
+  setIssueVmRunnerSteps,
   type Db,
   type IssueVm,
 } from "../src/db";
@@ -60,8 +62,8 @@ function awake({ db, clock }: World) {
   );
 }
 
-const asleep = ({ db }: World) =>
-  db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1" }));
+const asleep = ({ db, clock }: World) =>
+  db.transaction((q) => requestIssueVmAsleepSteps(q, { itemId: "item-1", now: clock.t }));
 
 function sweep(w: World, deadlineMs?: IssueVmLifecycleOptions["deadlineMs"]) {
   w.clock.t += 1;
@@ -314,6 +316,55 @@ describePglite((connect) => {
     expect(awakes.map((spell) => spell.endedAt === null)).toEqual([false, true]);
   });
 
+  test("a VM sleeps only once its runner runs nothing and says, after its last turn, that nothing is left", async () => {
+    const w = await world(connect);
+    await awakeVm(w);
+    const { id } = await row(w.db);
+    const work = { runId: "run", runnerId: "vm-runner", workspaceId: "acme", generation: 1 };
+    await w.db.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.runner).values({
+          ...{ id: "vm-runner", workspaceId: "acme", ownerUserId: "ada", name: "vm-runner" },
+          ...{ status: "active", createdAt: 0 },
+        }),
+      ),
+    );
+    await w.db.run((q) => setIssueVmRunnerSteps(q, { id, runnerId: "vm-runner" }));
+    const beat = (left: string[] = []) =>
+      w.db.run((q) => recordRunnerSignInsSteps(q, "vm-runner", left, w.clock.t));
+    const kept = async () => {
+      await sweep(w);
+      expect(await row(w.db)).toMatchObject({ state: "awake", want: "asleep", operation: null });
+    };
+    expect(await asleep(w)).toBe(true);
+    await kept();
+    await beat();
+    await w.db.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.runnerWork).values({
+          ...work,
+          runnerFence: 0,
+          commandId: "command",
+          leaseUntil: w.clock.t + 60_000,
+        }),
+      ),
+    );
+    await kept();
+    w.clock.t += 1;
+    const ended = w.clock.t;
+    await w.db.run((q) =>
+      q.exec(q.orm.update(q.t.runnerWork).set({ endedAt: ended, teardownConfirmedAt: ended })),
+    );
+    await kept();
+    await beat(["binding-1/.claude/.credentials.json"]);
+    await kept();
+    expect(ops(w)).toEqual(["create"]);
+    await beat();
+    await sweep(w);
+    expect(await row(w.db)).toMatchObject({ state: "asleep", want: "asleep" });
+    expect(ops(w)).toEqual(["create", "sleep"]);
+  });
+
   test("a result after the deadline is ignored and the record becomes unknown", async () => {
     const w = await world(connect);
     const { vm } = (await awake(w)) as { vm: IssueVm };
@@ -334,6 +385,28 @@ describePglite((connect) => {
         (line) => line.includes("issue_vm_result_ignored") && line.includes("reason=late"),
       ),
     ).toBe(true);
+  });
+
+  test("a create that missed its deadline with no runner fails instead of settling asleep", async () => {
+    const w = await world(connect);
+    const { vm } = (await awake(w)) as { vm: IssueVm };
+    w.driver.aroundNext("create", async (run) => {
+      w.clock.t += 16 * 60_000;
+      return run();
+    });
+    w.driver.aroundNext("reconcile", () => new Promise(() => undefined));
+    await sweep(w, { reconcile: 10 });
+    expect(await row(w.db)).toMatchObject({ id: vm.id, state: "unknown", operation: "create" });
+    w.driver.vms.set(vm.id, "off");
+    await sweep(w);
+    expect(await row(w.db)).toMatchObject({
+      id: vm.id,
+      state: "failed",
+      operation: null,
+      runnerId: null,
+      failure: "The VM was not created before its deadline",
+    });
+    expect(ops(w).filter((op) => op === "wake")).toEqual([]);
   });
 
   test("a call that misses its deadline is aborted, and the sweep reconciles it to the provider's state", async () => {
@@ -502,7 +575,7 @@ describePglite((connect) => {
     expect(await row(w.db)).toMatchObject({ state: "awake", want: "awake", operation: null });
   });
 
-  test("a release racing a claimed create keeps the result and sleeps it exactly once", async () => {
+  test("a release racing a claimed create sleeps and deletes the VM exactly once", async () => {
     const w = await world(connect);
     await insertWorkItem(w.db, "item-1", NOW);
     const { vm } = (await awake(w)) as { vm: IssueVm };
@@ -520,11 +593,11 @@ describePglite((connect) => {
     await sweeping;
     await sweepAll(w);
     await sweepAll(w);
-    expect(ops(w)).toEqual(["create", "sleep"]);
+    expect(ops(w)).toEqual(["create", "sleep", "delete"]);
     expect(await vmRows(w)).toMatchObject([
       {
         id: vm.id,
-        state: "asleep",
+        state: "deleted",
         want: "asleep",
         operation: null,
         releasedAt: expect.any(Number),

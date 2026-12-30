@@ -2,7 +2,7 @@ import {
   lockWorkspacePluginSwitchesSteps,
   workspacePluginOffSteps,
 } from "./workspace-plugin-switches";
-import { agentIdProblem, requireAgentId } from "./agent-id";
+import { agentIdProblem, ownAgent, requireAgentId } from "./agent-id";
 import { signOutAgentAccountSteps } from "./agent-account-overview";
 import { runnerPayerSteps } from "./work-payer";
 import {
@@ -26,21 +26,16 @@ import {
   inArray,
   isNotNull,
   isNull,
-  max,
   ne,
   notExists,
   or,
   sql,
 } from "drizzle-orm";
 import {
-  legacyAgent,
   RUNNER_ACCOUNT_PROTOCOL,
   RUNNER_MEMORY_ACCOUNT_PROTOCOL,
-  RUNNER_OPENCODE_MEMORY_PROTOCOL,
   RunnerAccountCapabilitySchema,
-  runnerAccountAgentUnsupported,
   type RunnerAccountCapability,
-  type RunnerCodingAgent,
   type RunnerCommand,
 } from "../runner-protocol";
 import { type Q, type Db, type Steps } from "./db";
@@ -48,14 +43,13 @@ import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import { jsonText } from "./json-text";
 import { TEARDOWN_UNRESOLVED } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { SUPPORTED_AGENTS, ulid } from "../core";
+import { ulid } from "../core";
 
 export type AgentAccount = {
   id: string;
   workspaceId: string;
   ownerUserId: string | null;
   agent: string;
-  label: string;
   enabled: boolean;
   createdAt: number;
   updatedAt: number;
@@ -77,7 +71,7 @@ type CommandAccount = {
   commandId: string;
   workspaceId: string;
   runnerId: string;
-  agent: RunnerCodingAgent;
+  agent: string;
   accountId: string;
   bindingId: string;
   named: boolean;
@@ -106,13 +100,6 @@ export class AgentAccountError extends Error {
   }
 }
 
-export const AGENT_ACCOUNT_NAMES: Record<RunnerCodingAgent, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  grok: "Grok",
-  opencode: "OpenCode",
-};
-
 const accountColumns = (q: Q) => {
   const a = q.t.agentAccount;
   return {
@@ -120,7 +107,6 @@ const accountColumns = (q: Q) => {
     workspaceId: a.workspaceId,
     ownerUserId: a.ownerUserId,
     agent: a.agent,
-    label: a.label,
     enabled: a.enabled,
     createdAt: a.createdAt,
     updatedAt: a.updatedAt,
@@ -217,7 +203,7 @@ export function* listAgentBindingsSteps(q: Q, workspaceId: string, accountId?: s
           accountId === undefined ? undefined : eq(b.accountId, accountId),
         ),
       )
-      .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
+      .orderBy(asc(a.createdAt), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
   return rows.map((row) => binding(row.binding));
 }
@@ -234,7 +220,6 @@ export function* runnerAgentBindingsSteps(
         ownerUserId: a.ownerUserId,
         auth: a.auth,
         signInMethod: a.signInMethod,
-        modelPin: a.modelPin,
         routeRevision: a.routeRevision,
       })
       .from(b)
@@ -247,7 +232,7 @@ export function* runnerAgentBindingsSteps(
           isNull(b.removedAt),
         ),
       )
-      .orderBy(asc(a.position), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
+      .orderBy(asc(a.createdAt), asc(b.accountId), asc(b.createdAt), added(q, b.id)),
   );
   return rows.map(({ binding: row, ...owner }) => ({
     binding: binding(row),
@@ -264,60 +249,12 @@ export async function listAgentBindings(
   return store.run((q) => listAgentBindingsSteps(q, workspaceId, accountId));
 }
 
-function parseLabel(value: string): string {
-  const label = value.trim();
-  if (
-    label.length < 1 ||
-    label.length > 80 ||
-    [...label].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
-  )
-    throw new AgentAccountError("invalid", "Agent account label must be 1 to 80 characters");
-  return label;
-}
-
-function* labelTakenSteps(
-  q: Q,
-  workspaceId: string,
-  ownerUserId: string | null,
-  agent: string,
-  label: string,
-  except: string | null,
-) {
-  const { agentAccount: a } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(a)
-      .where(
-        and(
-          eq(a.workspaceId, workspaceId),
-          ownerUserId === null ? isNull(a.ownerUserId) : eq(a.ownerUserId, ownerUserId),
-          eq(a.agent, agent),
-          sql`lower(${a.label})=lower(${label})`,
-          isNull(a.removedAt),
-          except === null ? undefined : ne(a.id, except),
-        ),
-      ),
-  );
-  if (row === undefined) return;
-  const name = legacyAgent(agent)
-    ? AGENT_ACCOUNT_NAMES[agent]
-    : (q.agentProviders?.()?.get(agent) ?? agent);
-  throw new AgentAccountError(
-    "duplicate",
-    ownerUserId === null
-      ? `The workspace already has a ${name} account with that name`
-      : `You already have a ${name} account with that name`,
-  );
-}
-
 export function* createAgentAccountSteps(
   q: Q,
   input: {
     workspaceId: string;
     ownerUserId: string;
     agent: string;
-    label: string;
     now: number;
   },
 ) {
@@ -325,7 +262,6 @@ export function* createAgentAccountSteps(
   yield* lockWorkspacePluginSwitchesSteps(q, input.workspaceId);
   if (yield* workspacePluginOffSteps(q, input.workspaceId, "agent-provider:" + input.agent))
     throw new AgentAccountError("invalid", "This agent is off for this workspace.");
-  const label = parseLabel(input.label);
   requireAgentId(q, input.agent);
   const found = yield* q.one(
     q.orm
@@ -334,25 +270,16 @@ export function* createAgentAccountSteps(
       .where(eq(workspace.id, input.workspaceId)),
   );
   if (!found) throw new AgentAccountError("not_found", "Workspace is unavailable");
-  yield* labelTakenSteps(q, input.workspaceId, input.ownerUserId, input.agent, label, null);
   const id = ulid(input.now);
-  const last = yield* q.one(
-    q.orm
-      .select({ position: max(agentAccount.position) })
-      .from(agentAccount)
-      .where(
-        and(eq(agentAccount.workspaceId, input.workspaceId), eq(agentAccount.agent, input.agent)),
-      ),
-  );
   yield* q.exec(
     q.orm.insert(agentAccount).values({
       id,
       workspaceId: input.workspaceId,
       ownerUserId: input.ownerUserId,
       agent: input.agent,
-      label,
+      // Why: Accounts have no names. The column needs a value that no other account of the member has.
+      label: id,
       enabled: 1,
-      position: Number(last?.position ?? 0) + 1,
       createdAt: input.now,
       updatedAt: input.now,
     }),
@@ -366,7 +293,6 @@ export async function createAgentAccount(
     workspaceId: string;
     ownerUserId: string;
     agent: string;
-    label: string;
     now: number;
   },
 ): Promise<AgentAccount> {
@@ -394,28 +320,12 @@ export function* ownerHasAgentAccountSteps(
           eq(a.workspaceId, input.workspaceId),
           eq(a.ownerUserId, input.ownerUserId),
           eq(a.agent, input.agent),
+          sql`${a.auth} IS DISTINCT FROM 'api_key'`,
           isNull(a.removedAt),
         ),
       ),
   );
   return found !== undefined;
-}
-
-export function* duplicateAgentAccountsSteps(q: Q) {
-  const { agentAccount: a } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({
-        workspaceId: a.workspaceId,
-        ownerUserId: a.ownerUserId,
-        agent: a.agent,
-        count: count(),
-      })
-      .from(a)
-      .where(and(isNotNull(a.ownerUserId), isNull(a.removedAt)))
-      .groupBy(a.workspaceId, a.ownerUserId, a.agent)
-      .having(gt(count(), 1)),
-  );
 }
 
 function* liveAccountSteps(q: Q, workspaceId: string, id: string) {
@@ -424,37 +334,13 @@ function* liveAccountSteps(q: Q, workspaceId: string, id: string) {
   return row;
 }
 
-export function* renameAgentAccountSteps(
-  q: Q,
-  input: { workspaceId: string; accountId: string; label: string; now: number },
-) {
-  const { agentAccount } = q.t;
-  const label = parseLabel(input.label);
-  const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
-  yield* labelTakenSteps(q, row.workspaceId, row.ownerUserId, row.agent, label, row.id);
-  yield* q.exec(
-    q.orm
-      .update(agentAccount)
-      .set({ label, updatedAt: input.now })
-      .where(eq(agentAccount.id, row.id)),
-  );
-  return (yield* accountRowSteps(q, row.id))!;
-}
-
-export async function renameAgentAccount(
-  store: Db,
-  input: { workspaceId: string; accountId: string; label: string; now: number },
-): Promise<AgentAccount> {
-  return store.transaction((q) => renameAgentAccountSteps(q, input));
-}
-
 export function* setAgentAccountEnabledSteps(
   q: Q,
   input: { workspaceId: string; accountId: string; enabled: boolean; now: number },
 ) {
   const { agentAccount, agentAccountCredential: c, secret: s } = q.t;
   const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
-  if (input.enabled) requireAgentId(q, row.agent, "active");
+  if (input.enabled) requireAgentId(q, row.agent);
   yield* q.exec(
     q.orm
       .update(agentAccount)
@@ -675,10 +561,7 @@ function signedInAccounts(
       agent: a.agent,
       type: a.auth,
       signInMethod: a.signInMethod,
-      modelPin: a.modelPin,
-      position: a.position,
       concurrency: a.concurrency,
-      label: a.label,
       version: c.version,
       auth: setting.value,
     })
@@ -690,7 +573,7 @@ function signedInAccounts(
       and(
         eq(a.workspaceId, workspaceId),
         ownerFilter,
-        inArray(a.agent, [...SUPPORTED_AGENTS, ...(q.agentProviders?.()?.keys() ?? [])]),
+        inArray(a.agent, [...(q.agentProviders?.().keys() ?? [])]),
         agent === undefined ? undefined : eq(a.agent, agent),
         eq(a.enabled, 1),
         isNull(a.removedAt),
@@ -746,6 +629,8 @@ export function accountTypeAllowed(required: AccountType | undefined, type: Acco
   return required === undefined || type === null || type === required;
 }
 
+export type AgentUse = { agent: string; provider?: string };
+
 export function* holderSignInsSteps(
   q: Q,
   holder: AccountHolder,
@@ -766,18 +651,67 @@ export function* holderSignInsSteps(
   return rows.filter((row) => accountTypeAllowed(holder.types[row.agent], row.type));
 }
 
-export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, agent: string) {
-  return (yield* holderSignInsSteps(q, owner, agent)).length > 0;
+type Login = Readonly<{
+  ownerUserId: string | null;
+  auth: AccountType | null;
+  signInMethod: string | null;
+}>;
+
+/* Invariant: A person's plan login of the provider pays before the provider's key, also while that
+ * login is used up or refused. Nothing moves on to a paid key by itself: it pays only after the
+ * person signs out, turns the plan off, or a workspace rule allows only keys. Without a provider
+ * any plan login of the agent counts. */
+export function* servingAccountsSteps<T extends Login>(
+  q: Q,
+  accounts: readonly T[],
+  { agent, provider }: AgentUse,
+  payer: Pick<AccountHolder, "workspaceId" | "types">,
+): Steps<T[]> {
+  const isPlan = ({ auth, signInMethod }: Omit<Login, "ownerUserId">) =>
+    auth !== "api_key" &&
+    (provider === undefined ||
+      !!q
+        .signIns?.(agent)
+        ?.some((m) => m.provider === provider && (signInMethod ?? m.id) === m.id));
+  const plansOf = new Map<string, boolean>();
+  const serving: T[] = [];
+  for (const login of accounts) {
+    if (isPlan(login)) serving.push(login);
+    if (login.auth !== "api_key" || login.signInMethod !== provider) continue;
+    const owner = login.ownerUserId;
+    if (owner !== null && payer.types[agent] !== "api_key" && !plansOf.has(owner)) {
+      const rows = yield* q.all(
+        signedInAccounts(q, payer.workspaceId, eq(q.t.agentAccount.ownerUserId, owner), agent),
+      );
+      plansOf.set(
+        owner,
+        rows.some(({ type, signInMethod }) => isPlan({ auth: type, signInMethod })),
+      );
+    }
+    if (owner === null || !plansOf.get(owner)) serving.push(login);
+  }
+  return serving;
+}
+
+function* servingSignInsSteps(q: Q, owner: AccountHolder, use: AgentUse) {
+  const rows = yield* holderSignInsSteps(q, owner, use.agent);
+  const accounts = rows.map((row) => ({ ...row, ownerUserId: row.userId, auth: row.type, row }));
+  return (yield* servingAccountsSteps(q, accounts, use, owner)).map(({ row }) => row);
+}
+
+export function* ownerHasSignedInAgentAccountSteps(q: Q, owner: AccountHolder, use: AgentUse) {
+  return (yield* servingSignInsSteps(q, owner, use)).length > 0;
 }
 
 export function* ownerAgentSignInSteps(
   q: Q,
   owner: AccountHolder,
-  agent: string,
-): Steps<{ signedIn: boolean; expiredLabel: string | null }> {
-  const accounts = yield* holderSignInsSteps(q, owner, agent);
-  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expiredLabel: null };
-  return { signedIn: accounts.length > 0, expiredLabel: accounts[0]?.label ?? null };
+  use: AgentUse,
+): Steps<{ signedIn: boolean; expired: boolean; key: boolean }> {
+  const accounts = yield* servingSignInsSteps(q, owner, use);
+  const key = accounts[0]?.type === "api_key";
+  if (accounts.some((row) => !signInExpired(row))) return { signedIn: true, expired: false, key };
+  return { signedIn: accounts.length > 0, expired: accounts.length > 0, key };
 }
 
 export async function bindAgentAccount(
@@ -896,7 +830,7 @@ export function* runnerAccountUnsupportedSteps(
   target: string | { accountId: string },
   agent: string,
 ) {
-  const refusal = agentIdProblem(q, agent, "active");
+  const refusal = agentIdProblem(q, agent);
   if (refusal) return refusal;
   const { runnerAccountCapability: c, runner: r } = q.t;
   const row = yield* q.one(
@@ -911,9 +845,7 @@ export function* runnerAccountUnsupportedSteps(
   const issueVm = row.isolation === "issue_vm";
   if (issueVm && row.protocol < RUNNER_MEMORY_ACCOUNT_PROTOCOL)
     return "The issue VM runner can't keep agent sign-ins in memory only";
-  if (issueVm && agent === "opencode" && row.protocol < RUNNER_OPENCODE_MEMORY_PROTOCOL)
-    return "The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only";
-  if (!legacyAgent(agent)) {
+  if (!ownAgent(q, agent)) {
     const reported = RunnerAccountCapabilitySchema.safeParse({
       protocol: row.protocol,
       bindings: JSON.parse(row.bindings),
@@ -929,11 +861,9 @@ export function* runnerAccountUnsupportedSteps(
       !(yield* runnerAgentCurrentVersionSteps(q, runnerId, agent)) ||
       !(yield* bindingHasControlPlaneAuthSteps(q, target, issueVm))
     )
-      return agentIdProblem(q, agent, "dispatch");
+      return agentIdProblem(q, agent, true);
     return null;
   }
-  const agentUnsupported = runnerAccountAgentUnsupported(agent);
-  if (agentUnsupported) return agentUnsupported;
   if (typeof target !== "string")
     return (yield* accountHasControlPlaneAuthSteps(q, target.accountId, issueVm))
       ? null
@@ -963,7 +893,7 @@ function commandAgent(command: RunnerCommand): string | null {
 export function* recordCommandAccountSteps(q: Q, command: RunnerCommand, at: number) {
   const agent = commandAgent(command);
   if (!agent) return null;
-  requireAgentId(q, agent, "dispatch");
+  requireAgentId(q, agent, true);
   const named = "account" in command ? command.account : undefined;
   if (!named) return null;
   const row = yield* getAgentBindingSteps(q, command.workspaceId, named.bindingId);
@@ -1006,7 +936,7 @@ export async function recordCommandAccount(
 export function* commandAccountSteps(q: Q, commandId: string) {
   const { runnerCommandAccount: c } = q.t;
   const row = yield* q.one(q.orm.select().from(c).where(eq(c.commandId, commandId)));
-  return row ? { ...row, agent: row.agent as RunnerCodingAgent, named: row.named === 1 } : null;
+  return row ? { ...row, named: row.named === 1 } : null;
 }
 
 export async function commandAccount(store: Db, commandId: string): Promise<CommandAccount | null> {
@@ -1086,12 +1016,37 @@ export function* accountSlotsInUseSteps(
   return usage!.count + helpers!.count;
 }
 
+/* Invariant: Whether a turn, check or helper still uses an account of this agent, or a login at this provider. */
+export function* pluginAtWorkSteps(
+  q: Q,
+  { kind, pluginId }: { kind: string; pluginId: string },
+  at: number,
+): Steps<boolean> {
+  if (kind !== "agent-provider" && kind !== "inference-provider") return false;
+  const a = q.t.agentAccount;
+  const accounts = yield* q.all(
+    q.orm.select({ id: a.id, agent: a.agent, auth: a.auth, method: a.signInMethod }).from(a),
+  );
+  const uses = ({ agent, auth, method }: (typeof accounts)[number]) =>
+    kind === "agent-provider"
+      ? agent === pluginId
+      : auth === "api_key"
+        ? method === pluginId
+        : q
+            .signIns?.(agent)
+            ?.some(({ id, provider }) => provider === pluginId && (method ?? id) === id);
+  for (const { id } of accounts.filter(uses))
+    if ((yield* accountSlotsInUseSteps(q, id, at)) > 0) return true;
+  return false;
+}
+
 export type RunnerNamedBinding = {
   bindingId: string;
   accountId: string;
-  agent: RunnerCodingAgent;
-  label: string;
+  agent: string;
   enabled: number;
+  auth: string | null;
+  method: string | null;
 };
 
 export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: string) {
@@ -1101,9 +1056,10 @@ export function* runnerNamedBindingsSteps(q: Q, runnerId: string, workspaceId: s
       .select({
         bindingId: b.id,
         accountId: b.accountId,
-        agent: sql<RunnerCodingAgent>`${b.agent}`,
-        label: a.label,
+        agent: b.agent,
         enabled: a.enabled,
+        auth: a.auth,
+        method: a.signInMethod,
       })
       .from(b)
       .innerJoin(a, eq(a.id, b.accountId))

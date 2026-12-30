@@ -16,6 +16,7 @@ const ID = "ENG-101";
 const PATH = `/issues/${ID}`;
 const WIDTHS = [1440, 390];
 const MERGED_AT = "2026-10-09T22:12:00.000Z";
+const MERGE_URL = "https://github.com/acme/platform/commit/c7190ef4d2";
 
 type Scenario =
   | "verify"
@@ -162,7 +163,13 @@ function mutate(full: FullStatus, scenario: Scenario): StatusItem {
         ACCEPTED,
         event(MERGED_AT, "merge_queue", "merged", "merged"),
       ];
-      item.pr = { ...item.pr, state: "merged", mergeSha: "c7190ef4d2", mergedAt: MERGED_AT };
+      item.pr = {
+        ...item.pr,
+        state: "merged",
+        mergeSha: "c7190ef4d2",
+        mergeUrl: MERGE_URL,
+        mergedAt: MERGED_AT,
+      };
       full.mergeQueue = others();
       full.mergeHistory.push({
         itemId: ID,
@@ -222,7 +229,7 @@ const READY: Record<Scenario, { simple: string; detailed: string }> = {
   },
   closeout: { simple: ".issue-layout .issue-title", detailed: "#issue-agent-checks" },
   ready: { simple: "#issue-outcome", detailed: "#issue-outcome" },
-  queue: { simple: "#issue-outcome", detailed: "#issue-outcome" },
+  queue: { simple: ".work-progress, #issue-outcome", detailed: ".work-progress, #issue-outcome" },
   conflict: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   merged: { simple: "#issue-outcome", detailed: "#issue-outcome" },
   paused: { simple: ".issue-layout", detailed: "#issue-agent-checks" },
@@ -265,6 +272,10 @@ export default SCENARIOS.flatMap((scenario): Screen[] => [
       const target = page.locator(READY[scenario].detailed).first();
       const setup = page.locator("details.issue-setup:not([open]) > summary");
       if (await setup.isVisible()) await setup.click();
+      if (scenario === "verify") {
+        const checks = page.locator('#issue-closeout-toggle[aria-expanded="false"]');
+        if (await checks.isVisible()) await checks.click();
+      }
       await target.waitFor();
       if (scenario === "verify") await target.scrollIntoViewIfNeeded();
     },

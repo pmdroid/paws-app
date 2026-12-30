@@ -27,3 +27,4 @@ export {
   WORK_ITEM_FILE_OBJECT_PREFIX,
   writeEvidenceFile,
 } from "./objects";
+export { HTTP_CONTRACTS, visualReviewChanges } from "./http-contracts";

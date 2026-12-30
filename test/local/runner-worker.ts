@@ -103,10 +103,9 @@ export async function probeRunnerWorker(
   const spool: RunnerSpool = {
     root: join(root, "spool"),
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
-  mkdirSync(spool.root, { mode: 0o750 });
-  chmodSync(spool.root, 0o750);
+  mkdirSync(spool.root, { mode: 0o700 });
+  chmodSync(spool.root, 0o700);
   function launch(index: number, steps: unknown[], extra: Record<string, unknown> = {}) {
     const script = join(root, `script-${index}.json`);
     const result = join(root, `agent-${index}.json`);
@@ -139,7 +138,7 @@ export async function probeRunnerWorker(
   }
   function output(index: number) {
     const path = join(root, `output-${index}`);
-    mkdirSync(path, { mode: 0o750 });
+    mkdirSync(path, { mode: 0o700 });
     return path;
   }
   function usageUpdate(amount: number, currency: string) {
@@ -263,7 +262,7 @@ export async function probeRunnerWorker(
     const info = statSync(path);
     assert.equal(info.uid, process.getuid!());
     assert.equal(info.gid, process.getgid!());
-    assert.equal(info.mode & 0o777, 0o640);
+    assert.equal(info.mode & 0o777, 0o600);
     snapshots.push(artifact);
     return JSON.stringify({ url: `https://linear.app/artifact/${artifact.id}` });
   }
@@ -278,7 +277,6 @@ export async function probeRunnerWorker(
         outputDirectory: firstOutput,
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         launch: firstAgent.launch,
         async answer(requestId) {
           if (
@@ -397,7 +395,6 @@ export async function probeRunnerWorker(
         outputDirectory: output(99),
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         launch: collisionAgent.launch,
       }),
       /EEXIST/,
@@ -428,19 +425,20 @@ export async function probeRunnerWorker(
     true,
     { artifact: snapshots[0], response: fake.artifact.text },
   );
-  assert.deepEqual(fake.env, {
+  const { names: _names, ...credentials } = fake.env!;
+  assert.deepEqual(credentials, {
     xaiApiKey: false,
     ghToken: false,
     githubToken: false,
     sshAuthSock: false,
     aws: false,
   });
-  assert.equal(statSync(join(firstOutput, "result.json")).mode & 0o777, 0o640);
-  assert.equal(statSync(join(firstOutput, "candidate.bundle")).mode & 0o777, 0o640);
+  assert.equal(statSync(join(firstOutput, "result.json")).mode & 0o777, 0o600);
+  assert.equal(statSync(join(firstOutput, "candidate.bundle")).mode & 0o777, 0o600);
   observe(
     "actual ACP receives no repository or cloud credentials and produces bounded group-readable results",
     true,
-    fake.env,
+    credentials,
   );
   const retainedJournal = readFileSync(join(firstOutput, "events.jsonl"));
   assert(!retainedJournal.toString().includes(screenshot));
@@ -460,7 +458,6 @@ export async function probeRunnerWorker(
       outputDirectory: firstOutput,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: firstAgent.launch,
     }),
     /EEXIST|already exists/,
@@ -477,7 +474,6 @@ export async function probeRunnerWorker(
       outputDirectory: resultOnlyOutput,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: resultOnlyAgent.launch,
     }),
     /Runner result already exists/,
@@ -493,7 +489,6 @@ export async function probeRunnerWorker(
       outputDirectory: claimOnlyOutput,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: resultOnlyAgent.launch,
     }),
     /EEXIST/,
@@ -512,7 +507,6 @@ export async function probeRunnerWorker(
       outputDirectory: legacyOutput,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: firstAgent.launch,
     }),
     /Runner journal already exists/,
@@ -555,7 +549,7 @@ export async function probeRunnerWorker(
   symlinkSync(join(answerDirectory, answeredRequest), join(answerDirectory, wrongId));
   assert.throws(() => readRunnerAnswer(spool, first.executionId, wrongId));
   const linkedId = randomUUID();
-  mkdirSync(join(answerDirectory, linkedId), { mode: 0o750 });
+  mkdirSync(join(answerDirectory, linkedId), { mode: 0o700 });
   linkSync(
     join(answerDirectory, answeredRequest, "answer.json"),
     join(answerDirectory, linkedId, "answer.json"),
@@ -594,7 +588,6 @@ export async function probeRunnerWorker(
     outputDirectory: reviewOutput,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: reviewAgent.launch,
     async answer(requestId) {
       const answer = artifactAnswer(reviewOutput, requestId);
@@ -648,7 +641,6 @@ export async function probeRunnerWorker(
       outputDirectory: invalidOutput,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: invalidAgent.launch,
       async answer(requestId) {
         assert(artifactAnswer(invalidOutput, requestId));
@@ -675,7 +667,6 @@ export async function probeRunnerWorker(
     outputDirectory: waitingOutput,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: waitingAgent.launch,
     signal: waitingAbort.signal,
     async answer(requestId) {
@@ -710,7 +701,6 @@ export async function probeRunnerWorker(
     outputDirectory: oversizedOutput,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: oversizedAgent.launch,
   });
   assert.equal(oversized.run.stopReason, "error");
@@ -739,7 +729,6 @@ export async function probeRunnerWorker(
     outputDirectory: lateOutput,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: lateAgent.launch,
   });
   assert.equal(late.run.stopReason, "end_turn");
@@ -770,7 +759,6 @@ export async function probeRunnerWorker(
     outputDirectory: noisyOutput,
     workRoot: join(root, "work-noisy"),
     home,
-    resultsGid: process.getgid!(),
     launch: noisyAgent.launch,
   });
   assert.equal(noisy.run.stopReason, "end_turn");
@@ -788,7 +776,6 @@ export async function probeRunnerWorker(
       outputDirectory: output(3),
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: missingAgent.launch,
     }),
   );
@@ -815,7 +802,6 @@ export async function probeRunnerWorker(
     outputDirectory: output(40),
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: pinnedAgent.launch,
   });
   const pinnedTerminals = (
@@ -844,7 +830,6 @@ export async function probeRunnerWorker(
     outputDirectory: output(41),
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: rebaseAgent.launch,
   });
   const rebasedHeads = await invoke([
@@ -878,7 +863,6 @@ export async function probeRunnerWorker(
       outputDirectory: output(index),
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: resumeAgent.launch,
     });
     const recorded = JSON.parse(readFileSync(resumeAgent.result, "utf8")) as {
@@ -905,7 +889,6 @@ export async function probeRunnerWorker(
     outputDirectory: cancelOutput,
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: cancelledAgent.launch,
     signal: abort.signal,
   }).then(
@@ -976,7 +959,6 @@ export async function probeRunnerWorker(
     outputDirectory: output(5),
     workRoot: join(root, "work"),
     home,
-    resultsGid: process.getgid!(),
     launch: probeAgent.launch,
   });
   assert.equal(probed.run.stopReason, "end_turn");
@@ -1015,7 +997,6 @@ export async function probeRunnerWorker(
       outputDirectory: loginOutput,
       workRoot: join(root, "work"),
       home,
-      resultsGid: process.getgid!(),
       launch: loginAgent.launch,
       async loginCommand(command, args, env) {
         assert.equal(command, agent);

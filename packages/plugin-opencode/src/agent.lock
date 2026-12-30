@@ -1,0 +1,18 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "paws-agent-opencode",
+      "optionalDependencies": {
+        "@opencode/cli-linux-arm64": "2.6.7",
+        "@opencode/cli-linux-x64-baseline": "2.6.7",
+      },
+    },
+  },
+  "packages": {
+    "@opencode/cli-linux-arm64": ["@opencode/cli-linux-arm64@2.6.7", "", { "os": "linux", "cpu": "arm64" }, "sha512-AorHS/AjYMOe28JI/EWBVpNLf7eQSMpU8sGf8rK8SENixtiKGtYxPRGdwPvNUVtyf+5tuVgiwmmOiZdiS4K1Ug=="],
+
+    "@opencode/cli-linux-x64-baseline": ["@opencode/cli-linux-x64-baseline@2.6.7", "", { "os": "linux", "cpu": "x64" }, "sha512-Eyx9g0Exkm1EukCL8FWOSwBVfuNxOUHBJz/hsJjizjj+oBD86utXfJ8cs9ucGoJ+vippZe3UfqFSaQS6+39RmA=="],
+  }
+}

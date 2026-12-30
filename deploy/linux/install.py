@@ -1,5 +1,3 @@
-import argparse
-import contextlib
 import ctypes
 import fcntl
 import importlib.util
@@ -11,11 +9,13 @@ import re
 import grp
 import hashlib
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 
 spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__file__).with_name("release.py"))
@@ -23,16 +23,11 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 BASE = pathlib.Path("/opt/paws-runner")
 STATE = pathlib.Path("/var/lib/paws-runner-install")
-# Why: Resolve gh through current so it switches with the release.
-AGENT_BIN_POINTER = "current/agent-bin"
 DEFAULT_REGISTRY = "https://registry.npmjs.org/"
 AGENT_REQUESTS = pathlib.Path("/var/lib/paws-runner/agent-requests.json")
 AGENT_STATUS = pathlib.Path("/var/lib/paws-runner-agents/status.json")
-AGENT_REQUEST_LIMIT = 65_536
-AGENT_PACKAGE_RECORD = ".paws-packages.json"
-AGENT_POLL_SECONDS = 5
-CONFIGURE_OPERATION_ENV = "PAWS_RUNNER_CONFIGURE_OPERATION"
-CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+AGENT_LIST_LIMIT = 1_048_576
+AGENTS_SHA256 = pathlib.Path("/etc/paws-runner/agents.sha256")
 
 
 def sync_directory(path):
@@ -44,7 +39,7 @@ def sync_directory(path):
 
 
 def sync_filesystem(path):
-    """syncfs(2) on the filesystem holding path: one flush for a whole extracted release."""
+    """syncfs(2) on the filesystem holding path: one flush for a whole installed agent."""
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         if ctypes.CDLL(None, use_errno=True).syncfs(descriptor) != 0:
@@ -52,53 +47,6 @@ def sync_filesystem(path):
             raise OSError(error, os.strerror(error), str(path))
     finally:
         os.close(descriptor)
-
-
-class Journal:
-    """One stderr line per upgrade phase with its duration, so the runner's downtime shows in the install log."""
-
-    def __init__(self, clock=time.monotonic):
-        self.clock = clock
-        self.started = {}
-
-    def start(self, phase):
-        self.started[phase] = self.clock()
-
-    def end(self, phase):
-        seconds = self.clock() - self.started.pop(phase)
-        print(json.dumps({"event": "runner_upgrade_phase", "phase": phase, "seconds": round(seconds, 3)}), file=sys.stderr)
-
-    @contextlib.contextmanager
-    def phase(self, name):
-        self.start(name)
-        yield
-        self.end(name)
-
-
-def adopt_tree(path, uid, gid, mode, directory_mode=None, skip=frozenset(), shallow=frozenset()):
-    """Give path's tree to uid:gid; paths in skip, and everything below them, are left alone. Paths in shallow are adopted without what is below them."""
-    info = path.lstat()
-    os.lchown(path, uid, gid)
-    if stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode):
-        os.chmod(path, mode)
-        if path in shallow:
-            return
-        for child in path.iterdir():
-            if child in skip:
-                continue
-            child_info = child.lstat()
-            child_mode = stat.S_IMODE(child_info.st_mode)
-            if directory_mode and stat.S_ISDIR(child_info.st_mode):
-                child_mode = directory_mode(child_mode)
-            adopt_tree(child, uid, gid, child_mode, directory_mode, skip, shallow)
-
-
-def group_shared(mode):
-    return (mode & 0o700) | (mode & 0o700) >> 3
-
-
-def group_inherited(mode):
-    return mode & ~stat.S_ISGID
 
 
 def unsafe_reason(path, info):
@@ -153,133 +101,117 @@ def write_atomic(path, content, mode, owner=None):
         pathlib.Path(temporary).unlink(missing_ok=True)
 
 
-def approved_docker_gid(groups):
-    """The docker group's id when paws-runner may belong to it: a real group no other name or Paws group shares."""
-    try:
-        docker = grp.getgrnam(DOCKER_GROUP)
-    except KeyError:
-        return None
-    if docker.gr_gid <= 0 or docker.gr_gid in groups.values():
-        return None
-    if any(group.gr_gid == docker.gr_gid and group.gr_name != DOCKER_GROUP for group in grp.getgrall()):
-        return None
-    return docker.gr_gid
-
-
-def service_groups():
-    groups = {}
-    for name in ("paws-runner", "paws-agent", "paws-results", "paws-check-input"):
-        try:
-            groups[name] = grp.getgrnam(name).gr_gid
-        except KeyError:
-            pass
-    return groups
-
-
-STATE_DIRECTORIES = (
-    ("/var/lib/paws-runner", "paws-runner", "paws-runner", 0o700),
-    ("/var/lib/paws-agent", "paws-runner", "paws-agent", 0o2770),
-    ("/var/lib/paws-agent-tasks", "paws-runner", "paws-agent", 0o2770),
-    ("/var/lib/paws-runner-spool", "paws-runner", "paws-agent", 0o2750),
-    ("/var/lib/paws-agent-results", "paws-runner", "paws-results", 0o2770),
-)
+RUNNER = "paws-runner"
+STATE_DIRECTORIES = ("/var/lib/paws-runner", "/var/lib/paws-agent", "/var/lib/paws-runner-spool", "/var/lib/paws-agent-results")
 POLKIT_RULE = pathlib.Path("/etc/polkit-1/rules.d/50-paws-runner.rules")
 RUNNER_CONFIG = pathlib.Path("/etc/paws-runner/config.json")
-SHARED_DIRECTORIES = {"/var/lib/paws-agent": group_shared, "/var/lib/paws-agent-tasks": group_shared, "/var/lib/paws-agent-results": group_inherited}
-UNWALKED = frozenset(pathlib.Path("/var/lib/paws-agent", name) for name in ("work", ".cache"))
-# Security: Only the agent account may chmod its state. Keep account metadata owned by paws-runner.
-AGENT_STATE = (".bun", ".cache", ".claude", ".claude.json", ".codex", ".config", ".grok", ".local")
+ISSUE_VM = pathlib.Path("/etc/paws-runner/issue-vm")
+VM_HOST = pathlib.Path("/etc/paws-runner/vm-host")
 
 
-def state_directories():
-    return [(path, pwd.getpwnam(owner).pw_uid, grp.getgrnam(group).gr_gid, mode) for path, owner, group, mode in STATE_DIRECTORIES]
+def machine_role():
+    """`vm-host` where /etc/paws-runner/vm-host exists, else `issue-vm`."""
+    # Why: An issue VM image is built before its marker exists, so no marker means an issue VM.
+    if VM_HOST.exists() and ISSUE_VM.exists():
+        raise ValueError(f"Both {VM_HOST} and {ISSUE_VM} exist. A machine is a VM host or an issue VM: remove the marker that is wrong, then install again.")
+    return release.VM_HOST if VM_HOST.exists() else release.ISSUE_VM
 
 
-def validate_state_directories(lstat=os.lstat):
-    for path, uid, gid, mode in state_directories():
+def validate_state_directories(runner, lstat=os.lstat):
+    for path in STATE_DIRECTORIES:
         info = lstat(path)
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_gid != gid or info.st_mode & 0o7777 != mode:
+        if not stat.S_ISDIR(info.st_mode) or (info.st_uid, info.st_gid, info.st_mode & 0o7777) != (runner.pw_uid, runner.pw_gid, 0o700):
             raise ValueError(f"Unsafe runner installation state directory: {path}")
 
 
-def validate_identity_separation():
-    accounts = {}
-    for name in ("paws-runner", "paws-agent"):
-        try:
-            accounts[name] = pwd.getpwnam(name)
-        except KeyError:
-            pass
-    groups = service_groups()
-    identifiers = [account.pw_uid for account in accounts.values()]
-    if any(identifier <= 0 for identifier in identifiers) or len(set(identifiers)) != len(identifiers) or any(identifier <= 0 for identifier in groups.values()) or len(set(groups.values())) != len(groups):
-        raise ValueError("Runner service identities must be distinct")
-    private_groups = {groups[name] for name in ("paws-runner", "paws-check-input") if name in groups}
-    allowed_names = {"paws-runner": ("paws-runner", "paws-agent", "paws-results", "paws-check-input"), "paws-agent": ("paws-agent", "paws-results")}
-    # Security: Remove Docker group membership only if this installer recorded adding it.
-    docker = approved_docker_gid(groups)
-    for name, account in accounts.items():
-        membership = set(os.getgrouplist(name, account.pw_gid))
-        if name != "paws-runner" and private_groups & membership:
-            raise ValueError("Untrusted service identity belongs to a private runner group")
-        allowed = {groups[group] for group in allowed_names[name] if group in groups}
-        if name == "paws-runner" and docker is not None:
-            allowed.add(docker)
-        if not membership <= allowed:
-            raise ValueError("Runner service identity has an unrelated supplemental group")
+def runner_account():
+    """The paws-runner account, once it is one that agents can run as."""
+    runner = pwd.getpwnam(RUNNER)
+    if runner.pw_uid <= 0 or runner.pw_gid != grp.getgrnam(RUNNER).gr_gid or runner.pw_gid <= 0 or runner.pw_shell != "/usr/sbin/nologin" or runner.pw_dir != "/var/lib/paws-runner":
+        raise ValueError("Unsafe runner service account")
+    # Security: Agents run as this account, so another group's rights would be theirs. On an issue VM that includes docker.
+    allowed = [group.gr_gid for group in grp.getgrall() if group.gr_gid > 0 and (group.gr_name.startswith("paws-") or group.gr_name == DOCKER_GROUP and not ISSUE_VM.exists())]
+    if not {runner.pw_gid, *os.getgrouplist(RUNNER, runner.pw_gid)} <= {*allowed}:
+        raise ValueError("Runner service account has an unrelated supplemental group")
+    return runner
 
 
-# Security: Keep agent Docker sockets isolated. Sharing the runner daemon would expose its identity keys and spool.
+SYSUSERS = pathlib.Path("/usr/lib/sysusers.d/paws-runner.conf")
+RUNNER_TMPFILES = pathlib.Path("/usr/lib/tmpfiles.d/paws-runner.conf")
+# Why: The package puts these where they belong for the machine's role. Units ship to every machine and refuse to start on the wrong one, but polkit and sysusers have no such condition.
+ROLE_FILES = {
+    "paws-runner.polkit": POLKIT_RULE,
+    "paws-issue-vm.polkit": pathlib.Path("/etc/polkit-1/rules.d/60-paws-issue-vm.rules"),
+    "paws-issue-vm.sysusers": pathlib.Path("/etc/sysusers.d/paws-issue-vm.conf"),
+}
+
+
+def installed_version():
+    """The runner release the package put in BASE, from the VERSION file that the package build writes."""
+    path = BASE / "VERSION"
+    version = release.read_regular(path, 64).decode().strip()
+    if not release.SEMVER.fullmatch(version):
+        raise ValueError(f"{path} does not hold a runner release version")
+    return version
+
+
+def place_role_files(role):
+    """Put the role's polkit rules and VM account in place and take away those that belong to the other role."""
+    kept = release.role_assets(role) & ROLE_FILES.keys()
+    print(json.dumps({"event": "runner_role", "role": role, "files": sorted(str(ROLE_FILES[name]) for name in kept)}), file=sys.stderr)
+    for name, target in sorted(ROLE_FILES.items()):
+        if name in kept:
+            write_atomic(target, release.read_regular(BASE / release.asset_path(name), 65536), 0o644)
+        else:
+            target.unlink(missing_ok=True)
+    if role == release.VM_HOST:
+        release.command(["/usr/bin/systemd-sysusers", str(ROLE_FILES["paws-issue-vm.sysusers"])])
+
+
+def set_up_host(role):
+    """The service account, its state folders and the role's files, from what the package put in /usr/lib."""
+    release.command(["/usr/bin/systemd-sysusers", str(SYSUSERS)])
+    release.command([TMPFILES, "--create", str(RUNNER_TMPFILES)])
+    root_directory(pathlib.Path("/etc/paws-runner"))
+    validate_state_directories(runner_account())
+    place_role_files(role)
+
+
+# Security: Docker for agents is rootless. The root daemon would make every agent root on this host.
 DOCKER_GROUP = "docker"
 DOCKER_ACCESS_ENV = "PAWS_RUNNER_DOCKER_ACCESS"
 DOCKER_RISK = "Members of the docker group control the Docker daemon, which runs as root: every agent and check this runner executes can then act as root on this host, and the runner's systemd hardening does not contain it."
 DOCKER_PATH = "/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin"
 DOCKER_PREREQUISITES = (("rootlesskit", "rootlesskit"), ("newuidmap", "uidmap"), ("newgidmap", "uidmap"), ("slirp4netns", "slirp4netns"))
 DOCKER_LAUNCHER = pathlib.Path("/usr/lib/paws-runner-package/dockerd-rootless.sh")
-DOCKER_UNIT = pathlib.Path("/etc/systemd/system/paws-docker.service")
+DOCKER_UNIT = pathlib.Path("/etc/systemd/user/paws-agent-docker.service")
 DOCKER_DATA = pathlib.Path("/var/lib/paws-runner-docker")
 DOCKER_SUBORDINATE = {"uid": pathlib.Path("/etc/subuid"), "gid": pathlib.Path("/etc/subgid")}
 DOCKER_SUBORDINATE_COUNT = 65536
-AGENT_DOCKER_UNIT = pathlib.Path("/etc/systemd/user/paws-agent-docker.service")
-AGENT_DOCKER_DATA = pathlib.Path("/var/lib/paws-agent-docker")
-AGENT_DOCKER_TMPFILES = pathlib.Path("/etc/tmpfiles.d/paws-agent-docker.conf")
+DOCKER_RUNTIME = "/run/paws-agent-docker"
+DOCKER_SOCKET = f"{DOCKER_RUNTIME}/docker.sock"
+DOCKER_LOGS = "journalctl _SYSTEMD_USER_UNIT=paws-agent-docker.service"
+DOCKER_TMPFILES = pathlib.Path("/etc/tmpfiles.d/paws-agent-docker.conf")
 USER_DELEGATE = pathlib.Path("/etc/systemd/system/user@.service.d/delegate.conf")
 USER_DELEGATE_CONTENT = "[Service]\nDelegate=cpu cpuset io memory pids\n"
 LOGINCTL = "/usr/bin/loginctl"
 LINGER = pathlib.Path("/var/lib/systemd/linger")
 DOCKER_USER_BUS = pathlib.Path("/usr/lib/systemd/user/dbus.socket")
 TMPFILES = "/usr/bin/systemd-tmpfiles"
-DOCKER_GROUP_GRANT = STATE / "docker-group.json"
 SYSTEMCTL = "/usr/bin/systemctl"
 USERMOD = "/usr/sbin/usermod"
-GPASSWD = "/usr/bin/gpasswd"
 
 
-def docker_daemons():
-    """The rootless daemon for each agentUser: the account it runs as, its unit, data and runtime directory."""
-    return {
-        "runner": {"account": "paws-runner", "unit": DOCKER_UNIT, "data": DOCKER_DATA, "runtime": "paws-docker", "serves": "runner work"},
-        "paws-agent": {"account": "paws-agent", "unit": AGENT_DOCKER_UNIT, "data": AGENT_DOCKER_DATA, "runtime": "paws-agent-docker", "serves": "agent jobs as paws-agent", "manager": "user"},
-    }
-
-
-def docker_socket(daemon):
-    return f"/run/{daemon['runtime']}/docker.sock"
-
-
-def docker_unit_content(daemon):
-    account, data, runtime = daemon["account"], daemon["data"], daemon["runtime"]
-    user = daemon.get("manager") == "user"
-    unit = f"ConditionUser={account}" if user else "Wants=network-online.target\nAfter=network-online.target"
-    service = "" if user else f"User={account}\nGroup={account}\nRuntimeDirectory={runtime}\nRuntimeDirectoryMode=0700\nEnvironment=XDG_RUNTIME_DIR=/run/{runtime}\n"
+def docker_unit_content():
     return f"""[Unit]
-Description=Rootless Docker daemon for Paws {daemon['serves']}
-{unit}
+Description=Rootless Docker daemon for Paws agent jobs
+ConditionUser={RUNNER}
 
 [Service]
 Type=simple
-{service}Environment=HOME={data}
+Environment=HOME={DOCKER_DATA}
 Environment=PATH={DOCKER_PATH}
-ExecStart={DOCKER_LAUNCHER} --data-root {data}/data --exec-root /run/{runtime}/exec --pidfile /run/{runtime}/docker.pid --host unix://{docker_socket(daemon)} --exec-opt native.cgroupdriver={"systemd" if user else "cgroupfs"}
+ExecStart={DOCKER_LAUNCHER} --data-root {DOCKER_DATA}/data --exec-root {DOCKER_RUNTIME}/exec --pidfile {DOCKER_RUNTIME}/docker.pid --host unix://{DOCKER_SOCKET} --exec-opt native.cgroupdriver=systemd
 Delegate=yes
 KillMode=mixed
 Restart=on-failure
@@ -289,12 +221,12 @@ LimitNPROC=infinity
 TasksMax=infinity
 
 [Install]
-WantedBy={"default.target" if user else "multi-user.target"}
+WantedBy=default.target
 """
 
 
 # Why: Written from the host paths, before a test can point the paths elsewhere.
-DOCKER_UNIT_CONTENTS = {name: docker_unit_content(daemon) for name, daemon in docker_daemons().items()}
+DOCKER_UNIT_CONTENT = docker_unit_content()
 
 
 DOCKER_PROBE = r'''
@@ -353,10 +285,10 @@ def docker_access_choice(environ=os.environ):
     return value or None
 
 
-def docker_report(status, message, changed=False, daemon=None, reachable=None):
+def docker_report(status, message, changed=False, reachable=None):
     report = {"status": status, "changed": changed, "message": message}
-    if daemon is not None:
-        report["agentJobs"] = {"user": daemon["account"], "daemon": daemon["unit"].name, "socket": docker_socket(daemon), "reachable": reachable}
+    if reachable is not None:
+        report["agentJobs"] = {"user": RUNNER, "daemon": DOCKER_UNIT.name, "socket": DOCKER_SOCKET, "reachable": reachable}
     return report
 
 
@@ -368,12 +300,13 @@ def run_tool(arguments, timeout=60):
     return None
 
 
-def docker_probe(account, socket, tries=30):
-    """What an account sees at a rootless socket, waiting up to `tries` seconds for the daemon."""
+def docker_probe(tries=30):
+    """What paws-runner sees at the rootless socket, waiting up to `tries` seconds for the daemon."""
     outcome = "daemon-unavailable"
     for _ in range(tries):
         try:
-            result = subprocess.run(["/usr/sbin/runuser", "--user", account, "--", "/usr/bin/env", "-i", "PATH=" + DOCKER_PATH, "LANG=C.UTF-8", "/usr/bin/python3", "-I", "-B", "-c", DOCKER_PROBE, socket], env=release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+            # Security: An agent shares this account. Without the installer's terminal it can't type into it.
+            result = subprocess.run(["/usr/sbin/runuser", "--user", RUNNER, "--", "/usr/bin/env", "-i", "PATH=" + DOCKER_PATH, "LANG=C.UTF-8", "/usr/bin/python3", "-I", "-B", "-c", DOCKER_PROBE, DOCKER_SOCKET], env=release.COMMAND_ENV, stdin=subprocess.DEVNULL, capture_output=True, timeout=30, start_new_session=True)
         except subprocess.TimeoutExpired:
             return outcome
         outcome = result.stdout.decode(errors="replace").strip() if result.returncode == 0 else "daemon-unavailable"
@@ -443,43 +376,36 @@ def write_if_changed(path, content):
     return True
 
 
-def user_systemctl(daemon, *arguments):
-    return [SYSTEMCTL, "--user", f"--machine={daemon['account']}@", *arguments]
+def user_systemctl(*arguments):
+    return [SYSTEMCTL, "--user", f"--machine={RUNNER}@", *arguments]
 
 
-def remove_rootless_docker(*names):
-    daemons = [docker_daemons()[name] for name in names or docker_daemons()]
-    present = [unit for unit in (daemon["unit"] for daemon in daemons if daemon.get("manager") != "user") if unit.exists() or unit.is_symlink()]
-    for unit in present:
-        run_tool([SYSTEMCTL, "disable", "--now", "--", unit.name])
-        unit.unlink()
-    if present:
-        release.command([SYSTEMCTL, "daemon-reload"])
-    users = [daemon for daemon in daemons if daemon.get("manager") == "user" and (daemon["unit"].exists() or daemon["unit"].is_symlink())]
-    for daemon in users:
-        run_tool(user_systemctl(daemon, "stop", "--", daemon["unit"].name))
-        run_tool([SYSTEMCTL, "--global", "disable", "--", daemon["unit"].name])
-        daemon["unit"].unlink()
-        AGENT_DOCKER_TMPFILES.unlink(missing_ok=True)
-    return bool(present or users)
+def remove_rootless_docker():
+    if not (DOCKER_UNIT.exists() or DOCKER_UNIT.is_symlink()):
+        return False
+    run_tool(user_systemctl("stop", "--", DOCKER_UNIT.name))
+    run_tool([SYSTEMCTL, "--global", "disable", "--", DOCKER_UNIT.name])
+    DOCKER_UNIT.unlink()
+    DOCKER_TMPFILES.unlink(missing_ok=True)
+    return True
 
 
-def start_user_docker(daemon, owner, content):
-    """Run a daemon as a user unit: the delegate drop-in, its socket directory, linger, then the unit. Returns (files changed, failure)."""
-    name, account = daemon["unit"].name, daemon["account"]
+def start_rootless_docker(owner):
+    """Run the daemon as a user unit: the delegate drop-in, its socket directory, linger, then the unit. Returns (files changed, failure)."""
+    name = DOCKER_UNIT.name
     delegate = write_if_changed(USER_DELEGATE, USER_DELEGATE_CONTENT)
-    directory = write_if_changed(AGENT_DOCKER_TMPFILES, f"d /run/{daemon['runtime']} 0700 {account} {account} -\n")
-    unit = write_if_changed(daemon["unit"], content)
+    directory = write_if_changed(DOCKER_TMPFILES, f"d {DOCKER_RUNTIME} 0700 {RUNNER} {RUNNER} -\n")
+    unit = write_if_changed(DOCKER_UNIT, DOCKER_UNIT_CONTENT)
     if delegate:
         release.command([SYSTEMCTL, "daemon-reload"])
     steps = [
-        ([TMPFILES, "--create", str(AGENT_DOCKER_TMPFILES)], 60),
-        ([LOGINCTL, "enable-linger", account], 60),
+        ([TMPFILES, "--create", str(DOCKER_TMPFILES)], 60),
+        ([LOGINCTL, "enable-linger", RUNNER], 60),
         ([SYSTEMCTL, "restart" if delegate else "start", "--", f"user@{owner.pw_uid}.service"], 120),
-        (user_systemctl(daemon, "start", "--", "dbus.socket"), 60),
+        (user_systemctl("start", "--", "dbus.socket"), 60),
         ([SYSTEMCTL, "--global", "enable", "--", name], 60),
-        *([(user_systemctl(daemon, "daemon-reload"), 60)] if unit else []),
-        (user_systemctl(daemon, "restart" if unit or delegate else "start", "--", name), 120),
+        *([(user_systemctl("daemon-reload"), 60)] if unit else []),
+        (user_systemctl("restart" if unit or delegate else "start", "--", name), 120),
     ]
     for arguments, timeout in steps:
         failure = run_tool(arguments, timeout=timeout)
@@ -488,24 +414,19 @@ def start_user_docker(daemon, owner, content):
     return delegate or directory or unit, None
 
 
-def rootless_docker(choice, agent_user=None):
+def rootless_docker(choice):
     """Set up, keep or remove the rootless Docker daemon for agent jobs.
 
-    `grant` sets up the daemon of the account agents run as (agentUser, read from the host config
-    when not given) when Docker Engine and its rootless tools are installed, and removes the other
-    account's; `deny`, or a host without Docker Engine, removes both. Without a choice an existing
-    setup is kept and refreshed. Runs as root after the service identities exist. It never installs a package.
+    `grant` sets it up when Docker Engine and its rootless tools are installed; `deny`, or a host
+    without Docker Engine, removes it. Without a choice an existing setup is kept and refreshed.
+    Runs as root after the service account exists. It never installs a package.
     """
-    # Why: An unreadable config is the runner's to report; agents then run as the default, paws-agent.
-    served, unserved = ("runner", "paws-agent") if (agent_user or configured_agent_user(RUNNER_CONFIG)) == "runner" else ("paws-agent", "runner")
-    daemon, other = docker_daemons()[served], docker_daemons()[unserved]["unit"]
-    account, unit, socket = daemon["account"], daemon["unit"], docker_socket(daemon)
-    logs = f"journalctl _SYSTEMD_USER_UNIT={unit.name}" if daemon.get("manager") == "user" else f"journalctl -u {unit.name}"
+    unit = DOCKER_UNIT.name
     try:
-        owner = pwd.getpwnam(account)
+        owner = pwd.getpwnam(RUNNER)
     except KeyError:
-        return docker_report("missing-account", f"The {account} service account does not exist; install the runner package first.")
-    configured = unit.exists() or other.exists()
+        return docker_report("missing-account", f"The {RUNNER} service account does not exist; install the runner package first.")
+    configured = DOCKER_UNIT.exists()
     if shutil.which("dockerd", path=DOCKER_PATH) is None:
         removed = remove_rootless_docker()
         return docker_report("absent", "Docker Engine is not installed" + ("; removed the rootless Docker daemon for agent jobs." if removed else "; nothing changed."), removed)
@@ -513,8 +434,8 @@ def rootless_docker(choice, agent_user=None):
         removed = remove_rootless_docker()
         intro = "Docker access was declined" if choice == "deny" else "Agent jobs cannot use Docker"
         done = "removed the rootless Docker daemon for agent jobs; its images and data stay" if removed else "nothing changed"
-        return docker_report("declined" if choice == "deny" else "opt-in-required", f"{intro}; {done}. To give agent jobs a rootless Docker daemon of their own: sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner", removed)
-    missing = sorted({package for command, package in DOCKER_PREREQUISITES if shutil.which(command, path=DOCKER_PATH) is None} | ({"dbus-user-session"} if daemon.get("manager") == "user" and not DOCKER_USER_BUS.exists() else set()))
+        return docker_report("declined" if choice == "deny" else "opt-in-required", f"{intro}; {done}. To give agent jobs a rootless Docker daemon: sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner", removed)
+    missing = sorted({package for command, package in DOCKER_PREREQUISITES if shutil.which(command, path=DOCKER_PATH) is None} | (set() if DOCKER_USER_BUS.exists() else {"dbus-user-session"}))
     if missing:
         return docker_report("missing-prerequisites", f"Rootless Docker for agent jobs needs {', '.join(missing)}; nothing changed. Install them (sudo apt-get install {' '.join(missing)}), then reconfigure the runner.")
     try:
@@ -523,100 +444,66 @@ def rootless_docker(choice, agent_user=None):
         launcher = None
     if launcher is None or hashlib.sha256(launcher).hexdigest() != release.DOCKERD_ROOTLESS_SHA256:
         return docker_report("missing-launcher", f"{DOCKER_LAUNCHER} is missing or not the launcher this package ships; nothing changed. Reinstall the paws-runner package.")
-    # Why: Agents that now run as another account never keep the earlier account's daemon.
-    changed = remove_rootless_docker(unserved)
-    changed = bool(add_subordinate_ids(account)) or changed
-    changed = docker_data_directory(owner, daemon["data"]) or changed
-    if daemon.get("manager") == "user":
-        files, failure = start_user_docker(daemon, owner, DOCKER_UNIT_CONTENTS[served])
-    elif files := write_if_changed(unit, DOCKER_UNIT_CONTENTS[served]):
-        release.command([SYSTEMCTL, "daemon-reload"])
-        failure = run_tool([SYSTEMCTL, "enable", "--", unit.name]) or run_tool([SYSTEMCTL, "restart", "--", unit.name], timeout=120)
-    else:
-        failure = run_tool([SYSTEMCTL, "enable", "--now", "--", unit.name], timeout=120)
+    changed = bool(add_subordinate_ids(RUNNER))
+    changed = docker_data_directory(owner, DOCKER_DATA) or changed
+    files, failure = start_rootless_docker(owner)
     changed = changed or files
     if failure is not None:
-        return docker_report("start-failed", f"Could not start {unit.name}: {failure}. Check {logs}; agent jobs cannot use Docker until it runs.", changed, daemon, False)
-    probe = docker_probe(account, socket)
-    # Why: The other account must not reach it: paws-runner never drives paws-agent's containers, nor the reverse.
-    stranger = docker_daemons()[unserved]["account"]
-    if probe in ("ready", "no-cgroups") and docker_probe(stranger, socket, tries=1) != "permission-denied":
-        return docker_report("not-isolated", f"{stranger} can open {socket}, which only {account} may. Check the mode of /run/{daemon['runtime']} and {logs} before relying on the agentUser isolation.", changed, daemon, True)
+        return docker_report("start-failed", f"Could not start {unit}: {failure}. Check {DOCKER_LOGS}; agent jobs cannot use Docker until it runs.", changed, False)
+    probe = docker_probe()
     if probe == "ready":
-        return docker_report("granted" if changed else "ready", ("Set up" if changed else "Kept") + f" a rootless Docker daemon for agent jobs ({unit.name}, running as {account} at {socket}); new agent jobs get DOCKER_HOST for it.", changed, daemon, True)
+        return docker_report("granted" if changed else "ready", ("Set up" if changed else "Kept") + f" a rootless Docker daemon for agent jobs ({unit}, running as {RUNNER} at {DOCKER_SOCKET}); new agent jobs get DOCKER_HOST for it.", changed, True)
     if probe == "no-cgroups":
-        return docker_report("no-cgroups", no_cgroups_message(daemon), changed, daemon, True)
+        return docker_report("no-cgroups", no_cgroups_message(), changed, True)
     if probe == "daemon-unavailable":
-        return docker_report("daemon-unavailable", f"{unit.name} is enabled, but the daemon at {socket} did not answer. Check {logs}; agent jobs cannot use Docker until it does.", changed, daemon, False)
-    return docker_report(probe, f"{unit.name} is enabled, but {account} could not use the daemon at {socket} ({probe}). Check {logs}.", changed, daemon, False)
+        return docker_report("daemon-unavailable", f"{unit} is enabled, but the daemon at {DOCKER_SOCKET} did not answer. Check {DOCKER_LOGS}; agent jobs cannot use Docker until it does.", changed, False)
+    return docker_report(probe, f"{unit} is enabled, but {RUNNER} could not use the daemon at {DOCKER_SOCKET} ({probe}). Check {DOCKER_LOGS}.", changed, False)
 
 
-def no_cgroups_message(daemon):
-    return f"{daemon['unit'].name} answers at {docker_socket(daemon)}, but its CgroupDriver is none: containers get no memory, CPU or pids limits and kind cannot start. Rootless Docker gets cgroups only from {daemon['account']}'s systemd user manager (linger, dbus-user-session, the systemd cgroup driver, and user@.service delegating cpu cpuset io memory pids); reconfigure the runner with sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner."
+def no_cgroups_message():
+    return f"{DOCKER_UNIT.name} answers at {DOCKER_SOCKET}, but its CgroupDriver is none: containers get no memory, CPU or pids limits and kind cannot start. Rootless Docker gets cgroups only from {RUNNER}'s systemd user manager (linger, dbus-user-session, the systemd cgroup driver, and user@.service delegating cpu cpuset io memory pids); reconfigure the runner with sudo {DOCKER_ACCESS_ENV}=grant dpkg-reconfigure paws-runner."
 
 
 def docker_check():
-    """`install.py docker-check`: whether the account agents run as reaches its daemon now, and whether that daemon has cgroups. It changes nothing."""
-    daemon = docker_daemons()["runner" if configured_agent_user(RUNNER_CONFIG) == "runner" else "paws-agent"]
-    probe = docker_probe(daemon["account"], docker_socket(daemon), tries=1)
+    """`install.py docker-check`: whether paws-runner reaches its daemon now, and whether that daemon has cgroups. It changes nothing."""
+    probe = docker_probe(tries=1)
     if probe == "no-cgroups":
-        return docker_report(probe, no_cgroups_message(daemon), daemon=daemon, reachable=True)
+        return docker_report(probe, no_cgroups_message(), reachable=True)
     if probe == "ready":
-        return docker_report(probe, f"{daemon['account']} reaches {daemon['unit'].name} at {docker_socket(daemon)}, and its containers get cgroups.", daemon=daemon, reachable=True)
-    return docker_report(probe, f"{daemon['account']} could not use the daemon at {docker_socket(daemon)} ({probe}).", daemon=daemon, reachable=False)
+        return docker_report(probe, f"{RUNNER} reaches {DOCKER_UNIT.name} at {DOCKER_SOCKET}, and its containers get cgroups.", reachable=True)
+    return docker_report(probe, f"{RUNNER} could not use the daemon at {DOCKER_SOCKET} ({probe}).", reachable=False)
 
 
-def agent_linger(agent_user=None):
-    served, unserved = ("paws-runner", "paws-agent") if (agent_user or configured_agent_user(RUNNER_CONFIG)) == "runner" else ("paws-agent", "paws-runner")
+def runner_linger():
     try:
-        pwd.getpwnam(served)
+        pwd.getpwnam(RUNNER)
     except KeyError:
-        return docker_report("missing-account", f"The {served} service account does not exist; install the runner package first.")
-    changed = False
-    if (LINGER / unserved).exists():
-        failure = run_tool([LOGINCTL, "disable-linger", unserved])
+        return docker_report("missing-account", f"The {RUNNER} service account does not exist; install the runner package first.")
+    changed = not (LINGER / RUNNER).exists()
+    if changed:
+        failure = run_tool([LOGINCTL, "enable-linger", RUNNER], timeout=120)
         if failure is not None:
-            return docker_report("disable-failed", f"Could not turn off linger for {unserved}: {failure}. Turn it off with loginctl disable-linger {unserved}.")
-        changed = True
-    if not (LINGER / served).exists():
-        failure = run_tool([LOGINCTL, "enable-linger", served], timeout=120)
-        if failure is not None:
-            return docker_report("enable-failed", f"Could not turn on linger for {served}: {failure}. Sandboxed helper turns cannot start until {served} has a systemd user manager: run loginctl enable-linger {served}.", changed)
-        changed = True
-    return docker_report("enabled", ("Turned on" if changed else "Kept") + f" linger for {served}, so its systemd user manager runs and sandboxed helper turns can start.", changed)
+            return docker_report("enable-failed", f"Could not turn on linger for {RUNNER}: {failure}. Sandboxed helper turns cannot start until {RUNNER} has a systemd user manager: run loginctl enable-linger {RUNNER}.")
+    return docker_report("enabled", ("Turned on" if changed else "Kept") + f" linger for {RUNNER}, so its systemd user manager runs and sandboxed helper turns can start.", changed)
 
 
-def configure_agent_linger():
+def configure_runner_linger():
     try:
-        report = agent_linger()
+        report = runner_linger()
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        report = docker_report("check-failed", f"Could not set up linger for the agent account: {' '.join(str(error).split())[:300]}. Sandboxed helper turns may not start; reconfigure the runner to try again.")
-    print("Agent user manager: " + report["message"], file=sys.stderr)
+        report = docker_report("check-failed", f"Could not set up linger for {RUNNER}: {' '.join(str(error).split())[:300]}. Sandboxed helper turns may not start; reconfigure the runner to try again.")
+    print("Runner user manager: " + report["message"], file=sys.stderr)
     return report
 
 
 def docker_group_membership():
-    """Undo PAS-1024's grant of the root docker group to paws-runner, but only where Paws recorded adding it."""
+    """A warning when the host owner put paws-runner in the root docker group, which Paws never does."""
     try:
         docker = grp.getgrnam(DOCKER_GROUP)
         runner = pwd.getpwnam("paws-runner")
     except KeyError:
-        DOCKER_GROUP_GRANT.unlink(missing_ok=True)
         return None
-    member = docker.gr_gid in os.getgrouplist("paws-runner", runner.pw_gid)
-    try:
-        recorded = json.loads(release.read_regular(DOCKER_GROUP_GRANT, 4096)).get("added") is True
-    except FileNotFoundError:
-        recorded = False
-    if recorded and member:
-        failure = run_tool([GPASSWD, "-d", "paws-runner", DOCKER_GROUP])
-        if failure is not None:
-            return docker_report("group-removal-failed", f"Could not remove paws-runner from the {DOCKER_GROUP} group that Paws added it to: {failure}. Remove it with gpasswd -d paws-runner {DOCKER_GROUP}. {DOCKER_RISK}")
-        DOCKER_GROUP_GRANT.unlink()
-        return docker_report("group-removed", f"Removed paws-runner from the {DOCKER_GROUP} group that an earlier Paws release added it to; runner work use rootless Docker instead.", True)
-    if recorded:
-        DOCKER_GROUP_GRANT.unlink()
-    if member:
+    if docker.gr_gid in os.getgrouplist("paws-runner", runner.pw_gid):
         return docker_report("group-kept", f"paws-runner is in the {DOCKER_GROUP} group, and Paws did not add it, so it was left alone. {DOCKER_RISK} Remove it with gpasswd -d paws-runner {DOCKER_GROUP} if nothing else needs it.")
     return None
 
@@ -661,558 +548,14 @@ def prerequisites():
     if b"--chdir" not in release.command(["/usr/bin/env", "--help"]):
         raise ValueError("GNU env with --chdir is required at /usr/bin/env")
     release.command(["/usr/bin/systemctl", "--version"])
-    validate_identity_separation()
-
-
-def admitted_release(manifest, fingerprint, reinstall=False):
-    record = STATE / "release.json"
-    accepted = {"version": manifest["version"], "artifactSha256": manifest["artifactSha256"], "releaseKeyFingerprint": fingerprint}
-    try:
-        previous = json.loads(release.read_regular(record, 65536))
-    except FileNotFoundError:
-        return accepted
-    if not isinstance(previous, dict) or set(previous) != set(accepted) | {"status"} or previous["status"] not in ("pending", "installed") or not release.SEMVER.fullmatch(previous["version"]):
-        raise ValueError("Invalid installed release state")
-    info = record.lstat()
-    if info.st_uid != 0 or info.st_mode & 0o7777 != 0o600:
-        raise ValueError("Unsafe installed release state")
-    if fingerprint != "apt" and previous["releaseKeyFingerprint"] != fingerprint:
-        raise ValueError("Release trust key does not match installed trust")
-    incoming = tuple(map(int, manifest["version"].split(".")))
-    installed = tuple(map(int, previous["version"].split(".")))
-    recovering = (previous["status"] == "pending" or reinstall) and all(previous[key] == value for key, value in accepted.items())
-    if previous["status"] == "pending" and not recovering:
-        raise ValueError("Pending release must recover its exact artifact")
-    if incoming <= installed and not recovering:
-        raise ValueError("Release version must advance the installed version")
-    return accepted
-
-
-def active_executions():
-    """The agent and check units still running, as systemctl lists them; raises when systemctl cannot say."""
-    return release.command(["/usr/bin/systemctl", "list-units", "--all", "--state=active,activating,deactivating", "--no-legend", "--no-pager", "--plain", "paws-agent@*.service", "paws-agent-sweep@*.service", "paws-check@*.service", "paws-check-witness@*.service"]).strip()
-
-
-def refuse_active_executions():
-    if active_executions():
-        raise ValueError("Active agent executions must stop before installation")
-
-
-def pending_configure():
-    return STATE / "configure-pending.json"
-
-
-def operation_id():
-    value = time.time_ns() // 1_000_000 << 80 | int.from_bytes(os.urandom(10), "big")
-    return "".join(CROCKFORD[value >> shift & 31] for shift in range(125, -1, -5))
-
-
-@contextlib.contextmanager
-def lock_pending_configure():
-    root_directory(STATE, 0o700)
-    descriptor = os.open(STATE / "configure-pending.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(descriptor)
-
-
-def read_pending_configure():
-    try:
-        record = json.loads(release.read_regular(pending_configure(), 65536))
-    except FileNotFoundError:
-        return None
-    if not isinstance(record, dict) or record.get("docker") not in (None, "grant", "deny") or not isinstance(record.get("id", ""), str):
-        raise ValueError(f"Invalid pending runner configuration in {pending_configure()}")
-    return {"id": record.get("id"), "docker": record.get("docker") or ""}
-
-
-def applying_configure(environ=os.environ):
-    if CONFIGURE_OPERATION_ENV in environ:
-        return environ[CONFIGURE_OPERATION_ENV] or None
-    record = read_pending_configure()
-    if record is None or "DPKG_MAINTSCRIPT_NAME" not in environ and record["docker"] != environ.get(DOCKER_ACCESS_ENV, ""):
-        return ""
-    return record["id"]
-
-
-def clear_pending_configure(operation):
-    if not pending_configure().exists():
-        return
-    with lock_pending_configure():
-        record = read_pending_configure()
-        if record is not None and record["id"] == operation:
-            pending_configure().unlink()
-            sync_directory(STATE)
-
-
-def run_package_configure(env):
-    subprocess.run(["/usr/bin/python3", "-I", "-B", str(pathlib.Path(__file__).with_name("deb-control.py")), "configure"], env=env, stdin=subprocess.DEVNULL, check=True)
-
-
-def apply_pending_configure(run=run_package_configure, sleep=time.sleep):
-    while (pending := read_pending_configure()) is not None:
-        if active_executions():
-            sleep(AGENT_POLL_SECONDS)
-            continue
-        run({**release.COMMAND_ENV, DOCKER_ACCESS_ENV: pending["docker"], CONFIGURE_OPERATION_ENV: pending["id"] or ""})
-        clear_pending_configure(pending["id"])
-
-
-def agents_path_unit(artifact):
-    return read_member(artifact, release.inspect_archive(artifact), "deploy/linux/paws-runner-agents.path", 65536)
-
-
-def defer_configure(docker, version, unit):
-    write_atomic(asset_target("paws-runner-agents.path"), unit, 0o644)
-    release.command(["/usr/bin/systemctl", "daemon-reload"])
-    release.command(["/usr/bin/systemctl", "enable", "--", "paws-runner-agents.path"])
-    release.command(["/usr/bin/systemctl", "restart", "--", "paws-runner-agents.path"])
-    with lock_pending_configure():
-        write_atomic(pending_configure(), json.dumps({"id": operation_id(), "version": version, "docker": docker}).encode(), 0o600)
-    release.command(["/usr/bin/systemctl", "start", "--no-block", "--", "paws-runner-agents.service"])
-    return {"installed": False, "pending": True}
-
-
-def installed_units(units):
-    existing = release.command(["/usr/bin/systemctl", "list-unit-files", "--no-legend", "--no-pager"]).decode()
-    return [unit for unit in units if any(line.split()[0] == unit for line in existing.splitlines() if line.split())]
-
-
-def restart_runner():
-    if installed_units(["paws-runner.service"]):
-        release.command(["/usr/bin/systemctl", "start", "--", "paws-runner.service"])
-
-
-def stop_for_install():
-    refuse_active_executions()
-    present = installed_units(["paws-runner.service", "paws-runner-broker.socket", "paws-runner-broker.service"])
-    if present:
-        release.command(["/usr/bin/systemctl", "stop", "--", *present])
-    refuse_active_executions()
-
-def extract_verified(artifact, destination):
-    members = release.inspect_archive(artifact)
-    with artifact.open("rb") as incoming:
-        for name, member in members.items():
-            target = destination / name
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-            with target.open("xb") as outgoing:
-                incoming.seek(member.offset_data)
-                remaining = member.size
-                while remaining:
-                    chunk = incoming.read(min(1_048_576, remaining))
-                    if not chunk:
-                        raise ValueError("Truncated verified artifact")
-                    outgoing.write(chunk)
-                    remaining -= len(chunk)
-                outgoing.flush()
-                mode = member.mode
-                if member.name in release.BINARIES:
-                    mode = 0o755
-                elif member.name.startswith("deploy/linux/"):
-                    mode = 0o644
-                os.fchmod(outgoing.fileno(), mode)
-    # Why: No per-file fsync: install() calls sync_filesystem once after the release is extracted and checked.
-    for current, _, _ in os.walk(destination, topdown=False):
-        os.chmod(current, 0o755)
-
-
-def verify_selected_release(destination, unpacked):
-    expected = {path.relative_to(unpacked / "app"): path for path in (unpacked / "app").rglob("*") if path.is_file()}
-    expected.update({pathlib.Path("deploy/linux") / name: unpacked / "deploy/linux" / name for name in release.ASSETS})
-    for name in release.BINARIES:
-        expected[pathlib.Path(name)] = unpacked / name
-    seen = set()
-    directories = {pathlib.Path(".")}
-    for path in expected:
-        directories.update(path.parents)
-    for current, children, files in os.walk(destination, followlinks=False):
-        parent = pathlib.Path(current)
-        info = parent.lstat()
-        if parent.relative_to(destination) not in directories or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o755:
-            raise ValueError("Selected pending release directory differs from its artifact")
-        for name in children:
-            if (parent / name).is_symlink():
-                raise ValueError("Selected pending release contains a directory link")
-        for name in files:
-            path = parent / name
-            relative = path.relative_to(destination)
-            source = expected.get(relative)
-            info = path.lstat()
-            if source is None or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != stat.S_IMODE(source.stat().st_mode) or release.read_regular(path, 536_870_912) != release.read_regular(source, 536_870_912):
-                raise ValueError("Selected pending release differs from its artifact")
-            seen.add(relative)
-    if seen != expected.keys():
-        raise ValueError("Selected pending release is incomplete")
-
-
-def write_staged(root, name, content, mode):
-    """Write one file into the unpacked release. Its sync is the single sync_filesystem after extraction."""
-    path = root / name
-    for parent in reversed(pathlib.Path(name).parents[:-1]):
-        (root / parent).mkdir(mode=0o755, exist_ok=True)
-        (root / parent).chmod(0o755)
-    path.unlink(missing_ok=True)
-    with path.open("xb") as stream:
-        stream.write(content)
-        os.fchmod(stream.fileno(), mode)
-
-
-def agent_bin_pointer():
-    """Check BASE/agent-bin names the current release's agent-bin, and put it in place when it is missing."""
-    pointer = BASE / "agent-bin"
-    if pointer.is_symlink():
-        if pointer.lstat().st_uid != 0 or os.readlink(pointer) != AGENT_BIN_POINTER:
-            raise ValueError("Unsafe agent tools pointer")
-    elif pointer.exists():
-        raise ValueError("Unsafe agent tools pointer")
-    else:
-        pointer.symlink_to(AGENT_BIN_POINTER)
-        sync_directory(BASE)
-
-
-def asset_target(name):
-    if name.endswith((".service", ".socket", ".path")):
-        return pathlib.Path("/etc/systemd/system") / name
-    if name.endswith(".sysusers"):
-        return pathlib.Path("/etc/sysusers.d/paws-runner.conf")
-    if name.endswith(".tmpfiles"):
-        return pathlib.Path("/etc/tmpfiles.d/paws-runner.conf")
-    if name.endswith(".polkit"):
-        return POLKIT_RULE
-    return None
-
-
-def default_agent_user(path=RUNNER_CONFIG):
-    """Add `"agentUser": "paws-agent"` to the host config when it names no agent user; an explicit value stays.
-
-    A host without a config yet gets none here: the enrollment command writes it after the package,
-    and the runner reads a missing key as "paws-agent". Returns whether the file changed.
-    """
-    try:
-        info = os.lstat(path)
-        config = json.loads(release.read_regular(path, 65536))
-    except (OSError, ValueError):
-        # Why: Missing, or unreadable: the runner reports a bad config itself, and the install leaves it.
-        return False
-    if not isinstance(config, dict) or "agentUser" in config:
-        return False
-    write_atomic(path, (json.dumps({**config, "agentUser": "paws-agent"}) + "\n").encode(), stat.S_IMODE(info.st_mode), (info.st_uid, info.st_gid))
-    return True
-
-
-def configured_agent_user(path=RUNNER_CONFIG):
-    """The user agents run as: the host config's agentUser, "paws-agent" when it names none, None when it is unreadable."""
-    try:
-        config = json.loads(release.read_regular(path, 65536))
-    except FileNotFoundError:
-        return "paws-agent"
-    except (OSError, ValueError):
-        return None
-    return config.get("agentUser", "paws-agent") if isinstance(config, dict) else None
-
-
-def agent_state_to_hand_over(home, config=RUNNER_CONFIG):
-    """Each agent's state in the agent home and its account homes when agents run as paws-agent, else none. Links are not followed."""
-    if configured_agent_user(config) != "paws-agent":
-        return frozenset()
-    homes = [home]
-    accounts = home / ".paws-accounts"
-    with contextlib.suppress(FileNotFoundError):
-        if stat.S_ISDIR(accounts.lstat().st_mode):
-            homes += [child for child in sorted(accounts.iterdir()) if stat.S_ISDIR(child.lstat().st_mode)]
-    return frozenset(base / name for base in homes for name in AGENT_STATE)
-
-
-def hand_over_agent_state(paths, uid, gid, lstat=os.lstat, lchown=os.lchown):
-    """Give each path's tree to uid:gid. Modes stay as they are, and links are changed, never followed.
-
-    Returns how many entries changed owner, so a second run returns 0.
-    """
-    changed = 0
-    pending = sorted(paths)
-    while pending:
-        path = pending.pop()
-        try:
-            info = lstat(path)
-        except FileNotFoundError:
-            continue
-        if (info.st_uid, info.st_gid) != (uid, gid):
-            lchown(path, uid, gid)
-            changed += 1
-        if stat.S_ISDIR(info.st_mode):
-            pending += [path / name for name in sorted(os.listdir(path))]
-    return changed
-
-
-def switch_release(unpacked, destination, pointers, offline=False):
-    """With the runner stopped: put the units, accounts and runtime pointers in place, then point `current` at destination."""
-    root_directory(BASE / "bin")
-    for name, target in pointers.items():
-        pointer = BASE / "bin" / name
-        if not pointer.is_symlink():
-            pointer.symlink_to(target)
-            sync_directory(pointer.parent)
-    assets = unpacked / "deploy/linux"
-    deployed_assets = destination / "deploy/linux"
-    root_directory(deployed_assets)
-    for name in sorted(release.ASSETS):
-        target = asset_target(name)
-        if target is not None:
-            write_atomic(target, (assets / name).read_bytes(), 0o644)
-    release.command(["/usr/bin/systemd-sysusers", "/etc/sysusers.d/paws-runner.conf"])
-    release.command(["/usr/bin/systemd-tmpfiles", "--create", "/etc/tmpfiles.d/paws-runner.conf"])
-    root_directory(pathlib.Path("/etc/paws-runner"))
-    default_agent_user()
-    # Why: With agents as paws-agent their state is handed to paws-agent below; adopting it would take it back.
-    agent_state = agent_state_to_hand_over(pathlib.Path("/var/lib/paws-agent"))
-    for path, uid, gid, mode in state_directories():
-        if path in SHARED_DIRECTORIES:
-            adopt_tree(pathlib.Path(path), uid, gid, mode, SHARED_DIRECTORIES[path], agent_state, UNWALKED)
-    shutil.rmtree("/var/lib/paws-runner-members", ignore_errors=True)
-    validate_identity_separation()
-    runner = pwd.getpwnam("paws-runner")
-    agent = pwd.getpwnam("paws-agent")
-    runner_group = grp.getgrnam("paws-runner")
-    agent_group = grp.getgrnam("paws-agent")
-    results_group = grp.getgrnam("paws-results")
-    if runner.pw_uid <= 0 or agent.pw_uid <= 0 or runner.pw_uid == agent.pw_uid or runner.pw_gid != runner_group.gr_gid or agent.pw_gid != agent_group.gr_gid or runner.pw_gid == agent.pw_gid or runner.pw_shell != "/usr/sbin/nologin" or agent.pw_shell != "/usr/sbin/nologin" or runner.pw_dir != "/var/lib/paws-runner" or agent.pw_dir != "/var/lib/paws-agent" or "paws-agent" in runner_group.gr_mem:
-        raise ValueError("Unsafe runner service identities")
-    validate_state_directories()
-    if "paws-runner" not in agent_group.gr_mem or not {"paws-runner", "paws-agent"} <= set(results_group.gr_mem):
-        raise ValueError("Unsafe runner service identities")
-    hand_over_agent_state(agent_state, agent.pw_uid, agent.pw_gid)
-    current = BASE / "current"
-    if current.exists() and not current.is_symlink():
-        raise ValueError("Unsafe current release pointer")
-    temporary_pointer = BASE / ".current-pending"
-    temporary_pointer.unlink(missing_ok=True)
-    temporary_pointer.symlink_to(destination)
-    os.replace(temporary_pointer, current)
-    sync_directory(BASE)
-    if offline:
-        return
-    release.command(["/usr/bin/systemctl", "daemon-reload"])
-    retired = ("paws-runner-broker.socket", "paws-runner-broker.service", "paws-check@.service", "paws-check-witness@.service")
-    present = [name for name in retired if pathlib.Path("/etc/systemd/system", name).exists()]
-    if present:
-        if "paws-runner-broker.socket" in present:
-            release.command(["/usr/bin/systemctl", "disable", "--now", "--", "paws-runner-broker.socket"])
-        stop = [name for name in present if "@" not in name and name != "paws-runner-broker.socket"]
-        if stop:
-            release.command(["/usr/bin/systemctl", "stop", "--", *stop])
-        for name in present:
-            pathlib.Path("/etc/systemd/system", name).unlink()
-        release.command(["/usr/bin/systemctl", "daemon-reload"])
-
-
-def lock_install():
-    root_directory(STATE, 0o700)
-    lock = os.open(STATE / "install.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    info = os.fstat(lock)
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o7777 != 0o600:
-        os.close(lock)
-        raise ValueError("Unsafe installation lock")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        os.close(lock)
-        raise
-    return lock
-
-
-def process_tmp_references(root, proc):
-    held = set()
-    for process in proc.iterdir():
-        if not process.name.isdecimal():
-            continue
-        links = [process / "cwd"]
-        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-            links.extend((process / "fd").iterdir())
-        for link in links:
-            try:
-                target = os.readlink(link)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
-            for path in {target, target.removesuffix(" (deleted)")}:
-                parts = pathlib.Path(path).parts
-                depth = len(root.parts)
-                if parts[:depth] == root.parts and len(parts) > depth:
-                    held.add(parts[depth])
-    return held
-
-
-def directory_mount(fd):
-    with open(f"/proc/self/fdinfo/{fd}") as info:
-        for line in info:
-            if line.startswith("mnt_id:"):
-                return line.split()[1]
-    raise OSError("Could not identify temporary directory mount")
-
-
-def remove_agent_tmp(parent, name, info, device, mount, uid, totals):
-    if info.st_dev != device or info.st_uid != uid:
-        raise OSError("Temporary entry has a different device or owner")
-    if stat.S_ISDIR(info.st_mode):
-        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        try:
-            opened = os.fstat(fd)
-            if (not os.path.samestat(info, opened) or info.st_ctime_ns != opened.st_ctime_ns
-                    or directory_mount(fd) != mount):
-                raise OSError("Temporary directory changed or is a mount point")
-            for child in os.listdir(fd):
-                child_info = os.stat(child, dir_fd=fd, follow_symlinks=False)
-                remove_agent_tmp(fd, child, child_info, device, mount, uid, totals)
-            if not os.path.samestat(info, os.stat(name, dir_fd=parent, follow_symlinks=False)):
-                raise OSError("Temporary directory changed during cleanup")
-            os.rmdir(name, dir_fd=parent)
-        finally:
-            os.close(fd)
-    else:
-        current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        if not os.path.samestat(info, current) or current.st_ctime_ns != info.st_ctime_ns:
-            raise OSError("Temporary entry changed during cleanup")
-        os.unlink(name, dir_fd=parent)
-        totals["bytes"] += info.st_size
-
-
-def cleanup_agent_tmp(roots=(pathlib.Path("/tmp"), pathlib.Path("/var/tmp")),
-                      owner=pwd.getpwnam, proc=pathlib.Path("/proc")):
-    totals = {"event": "agent_tmp_cleanup", "removed": 0, "skipped": 0, "bytes": 0}
-    cutoff = time.time() - 6 * 3600
-    try:
-        uid = owner("paws-agent").pw_uid
-    except KeyError:
-        uid = None
-    for root in roots:
-        if uid is None:
-            break
-        try:
-            parent = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError:
-            continue
-        try:
-            names = os.listdir(parent)
-            try:
-                held = process_tmp_references(root, proc)
-                device, mount = os.fstat(parent).st_dev, directory_mount(parent)
-            except OSError:
-                totals["skipped"] += len(names)
-                continue
-            for name in names:
-                try:
-                    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                    if info.st_uid == uid and info.st_mtime <= cutoff and name not in held:
-                        remove_agent_tmp(parent, name, info, device, mount, uid, totals)
-                        totals["removed"] += 1
-                        continue
-                except (OSError, RecursionError):
-                    pass
-                totals["skipped"] += 1
-        finally:
-            os.close(parent)
-    print(json.dumps(totals), file=sys.stderr)
-
-
-def install(manifest, artifact, fingerprint, reinstall=False, prepare=lambda: None, journal=None, defer=None, offline=False):
-    """Put the release in place beside the running one and run `prepare`, then stop the runner and switch `current`.
-
-    Anything that fails before the stop leaves the runner running on the release it had. Returns what
-    was installed and what `prepare` returned; the caller starts the runner again.
-    """
-    journal = journal or Journal()
-    prerequisites()
-    lock = lock_install()
-    try:
-        accepted = admitted_release(manifest, fingerprint, reinstall)
-        pointers = {"bun": "../current/bin/bun", "mise": "../current/bin/mise", "paws-runner": "../current/bin/paws-runner", "rulecheck": "../current/bin/rulecheck"}
-        for name, target in pointers.items():
-            pointer = BASE / "bin" / name
-            if pointer.is_symlink():
-                if pointer.lstat().st_uid != 0 or os.readlink(pointer) != target:
-                    raise ValueError("Unsafe runtime release pointer")
-            elif pointer.exists():
-                raise ValueError("Unsafe runtime release pointer")
-        root_directory(BASE)
-        # Why: Before the runner stops: until `current` switches, it names the running release's folder.
-        agent_bin_pointer()
-        root_directory(BASE / "releases")
-        with tempfile.TemporaryDirectory(prefix=".install-", dir=BASE / "releases") as temporary:
-            # Why: The running runner executes from BASE/current, so the new release goes in place beside it.
-            journal.start("extract")
-            unpacked = pathlib.Path(temporary)
-            extract_verified(artifact, unpacked)
-            bun = unpacked / "bin/bun"
-            if release.read_regular(unpacked / "bin/paws-runner", 4096) != release.RUNNER_LAUNCHER:
-                raise ValueError("Packaged runner is not the runner launcher")
-            if release.command([str(bun), "--version"]).decode().strip() != release.BUN_VERSION:
-                raise ValueError("Packaged Bun does not match the pinned runtime")
-            release.verify_mise(release.read_regular(unpacked / "bin/mise", release.MISE_LIMIT), manifest["platform"])
-            destination = BASE / "releases" / manifest["version"]
-            current = BASE / "current"
-            if current.exists() and not current.is_symlink():
-                raise ValueError("Unsafe current release pointer")
-            selected = destination.exists() and current.is_symlink() and current.resolve(strict=False) == destination
-            if destination.exists() or destination.is_symlink():
-                if destination.is_symlink() or not destination.is_dir() or destination.stat().st_uid != 0:
-                    raise ValueError("Unsafe existing release directory")
-                if selected:
-                    verify_selected_release(destination, unpacked)
-                else:
-                    shutil.rmtree(destination)
-            if not selected:
-                staged = unpacked / "app"
-                for name in release.BINARIES:
-                    write_staged(staged, name, (unpacked / name).read_bytes(), 0o755)
-                for name in sorted(release.ASSETS):
-                    write_staged(staged, "deploy/linux/" + name, (unpacked / "deploy/linux" / name).read_bytes(), 0o644)
-                os.rename(staged, destination)
-            # Why: One flush for the whole release, before `current` can name it.
-            sync_filesystem(destination)
-            journal.end("extract")
-            journal.start("agents")
-            prepared = prepare()
-            journal.end("agents")
-            if defer is not None and active_executions():
-                return defer(), prepared
-            if not offline:
-                cleanup_agent_tmp()
-            journal.start("stop-to-start")
-            try:
-                if not offline:
-                    stop_for_install()
-                write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "pending"}).encode(), 0o600)
-                switch_release(unpacked, destination, pointers, offline=offline)
-                write_atomic(STATE / "release.json", json.dumps({**accepted, "status": "installed"}).encode(), 0o600)
-            except BaseException:
-                if not offline:
-                    restart_runner()
-                raise
-        login_prefix = "/usr/sbin/runuser --user paws-runner -- /usr/bin/env -i --chdir=/var/lib/paws-agent HOME=/var/lib/paws-agent PATH=/opt/paws-runner/bin:/usr/bin:/bin LANG=C "
-        login_commands = {"claude": login_prefix + "/opt/paws-runner/bin/claude auth login", "codex": login_prefix + "/opt/paws-runner/bin/codex login --device-auth"}
-        return {"installed": True, "version": manifest["version"], "releaseKeyFingerprint": fingerprint, "providerLoginCommands": login_commands}, prepared
-    finally:
-        os.close(lock)
 
 
 class AgentInstallError(ValueError):
-    def __init__(self, agent, version, detail):
-        super().__init__(f"Coding agent {agent} {version} was not installed: {detail}")
-        self.agent = agent
+    """`final` when the same list would fail the same way again."""
 
-
-def read_member(artifact, members, name, limit):
-    member = members[name]
-    if member.size > limit:
-        raise ValueError("Release member exceeds size limit")
-    with artifact.open("rb") as incoming:
-        incoming.seek(member.offset_data)
-        content = incoming.read(member.size)
-    if len(content) != member.size:
-        raise ValueError("Truncated verified artifact")
-    return content
+    def __init__(self, detail, final=True):
+        super().__init__(detail)
+        self.final = final
 
 
 def lock_agents():
@@ -1240,83 +583,71 @@ def package_root(parts):
     return len(parts) == 1 or parts[-2] == "node_modules"
 
 
-def agent_folder(base, agent, plugin=False):
-    """Where an agent's versions live. A plugin agent's are apart, so removing a plugin never touches a built-in."""
-    return base / ("agents" if agent in release.AGENT_PACKAGES and not plugin else "plugin-agents") / agent
+def real_directory(path):
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except FileNotFoundError:
+        return False
 
 
-PROGRAM_LINK = ".paws-program"
+AGENT_RECORD = ".paws-agent.json"
+AGENT_LINKS = {"program": ".paws-program", "review": ".paws-review"}
+AGENT_LAUNCHERS = {"program": "plugin-bin", "review": "plugin-review-bin"}
 NODE_SHEBANG = re.compile(rb"#!(?:/usr/bin/env node|/usr/(?:local/)?bin/node)[ \t]*\r?\Z")
 
 
-START_RECORD = ".paws-start.json"
-
-
-def program_target(program):
-    return f"node_modules/{program['package']}/{program['command']}"
-
-
-def check_program(agent, version, root, program):
-    """The plugin's command is a regular file inside its own package: a node script or an ELF executable, never a shell script."""
-    package = root / "node_modules" / program["package"]
+def program_is_script(root, package, command):
+    """Whether an agent's program is a node script. It is a regular file inside its own package: a node script or an ELF executable, never a shell script."""
+    folder = root / "node_modules" / package
     try:
-        path = (package / program["command"]).resolve(strict=True)
-        inside = not package.is_symlink() and path.is_relative_to(package.resolve(strict=True)) and path.is_file()
+        path = (folder / command).resolve(strict=True)
+        inside = not folder.is_symlink() and path.is_relative_to(folder.resolve(strict=True)) and path.is_file()
     except OSError:
         inside = False
     if not inside:
-        raise AgentInstallError(agent, version, f"{program['command']} is not a file inside {program['package']}")
-    first = release.read_regular(path, 536_870_912).split(b"\n", 1)[0]
+        raise AgentInstallError(f"{command} is not a file inside {package}")
+    with path.open("rb") as source:
+        first = source.readline(256).rstrip(b"\n")
+    if NODE_SHEBANG.fullmatch(first):
+        return True
     # Security: Without a shebang only an ELF binary may run; /bin/sh would interpret any other text after exec fails.
-    if not (NODE_SHEBANG.fullmatch(first) or first.startswith(b"\x7fELF") and path.stat().st_mode & 0o111):
-        raise AgentInstallError(agent, version, f"{program['command']} is neither a node script nor an executable")
-    link = root / PROGRAM_LINK
-    if (link.is_symlink() or link.exists()) and (not link.is_symlink() or os.readlink(link) != program_target(program)):
-        raise AgentInstallError(agent, version, f"this version is installed with another program than {program['command']}; send a new version")
+    if not first.startswith(b"\x7fELF") or not path.stat().st_mode & 0o111:
+        raise AgentInstallError(f"{command} is neither a node script nor an executable")
+    return False
 
 
-def start_checksums(root, review):
-    """The sha256 of each file a launcher starts, so a version folder that changed after its install is noticed."""
+def start_checksums(root, programs):
+    """The sha256 of each file a launcher starts, so an agent that changed after its install is noticed."""
     sums = {}
-    for role, link in (("adapter", PROGRAM_LINK), ("review", ".paws-review"))[:2 if review else 1]:
-        path = (root / link).resolve(strict=True)
+    for role in programs:
+        path = (root / AGENT_LINKS[role]).resolve(strict=True)
         if not path.is_relative_to(root.resolve(strict=True)):
-            raise ValueError("A start file is outside its version folder")
+            raise ValueError("A start file is outside its agent's folder")
         digest = hashlib.sha256()
-        with open(path, "rb") as source:
-            script = source.read(2) == b"#!"
-            source.seek(0)
+        with path.open("rb") as source:
             while chunk := source.read(1_048_576):
                 digest.update(chunk)
-        if not script and not path.stat().st_mode & 0o111:
-            raise ValueError("A start file is not executable")
         sums[role] = digest.hexdigest()
     return sums
 
 
-def recorded_start(root, review):
-    """The start files' checksums from the install, or None when a file is missing or differs."""
+def agent_in_place(base, target, state):
+    """Whether everything a finished install put on disk is still there and unchanged."""
+    root = base / "plugin-agents" / target["agent"]
+    programs = release.agent_programs(target)
     try:
-        recorded = json.loads(release.read_regular(root / START_RECORD, 4096))
-        return recorded if recorded == start_checksums(root, review) else None
+        return (
+            state.get("status") == "installed"
+            and json.loads(release.read_regular(root / AGENT_RECORD, AGENT_LIST_LIMIT)) == target
+            and start_checksums(root, programs) == state.get("start")
+            and all(os.access(base / AGENT_LAUNCHERS[role] / target["agent"], os.X_OK) for role in programs)
+        )
     except (OSError, ValueError):
-        return None
+        return False
 
 
-def program_in_place(base, request, state):
-    """Whether everything a finished plugin install put on disk is still there and unchanged."""
-    agent = request["agent"]
-    folder = agent_folder(base, agent, True)
-    revision = request.get("implementation", request)["version"]
-    review = "review" in (state.get("start") or {})
-    launchers = [base / "plugin-bin" / agent, *([base / "plugin-review-bin" / agent] if review else [])]
-    start = recorded_start(folder / revision, review)
-    return start is not None and start == state.get("start") and current_agent_version(folder) == revision and all(os.access(path, os.X_OK) for path in launchers)
-
-
-def check_agent_tree(agent, entry, root, plugin=False):
-    """The staged install holds exactly the pinned packages, nothing links out, and every launcher target is the expected kind."""
-    pinned = {item["path"]: item for item in entry["packages"]}
+def check_agent_tree(root, locked):
+    """The staged install holds only packages of the lockfile, and nothing links out of its folder."""
     modules = root / "node_modules"
     for current, directories, files in os.walk(root, followlinks=False):
         current = pathlib.Path(current)
@@ -1325,85 +656,68 @@ def check_agent_tree(agent, entry, root, plugin=False):
             if path.is_symlink():
                 target = (path.parent / os.readlink(path)).resolve(strict=False)
                 if not target.is_relative_to(root.resolve()):
-                    raise AgentInstallError(agent, entry["version"], f"{path.relative_to(root)} links outside the agent folder")
+                    raise AgentInstallError(f"{path.relative_to(root)} links outside the agent's folder")
             elif not (path.is_dir() or path.is_file()):
-                raise AgentInstallError(agent, entry["version"], f"{path.relative_to(root)} is not a regular file")
+                raise AgentInstallError(f"{path.relative_to(root)} is not a regular file")
         if current.is_relative_to(modules) and current != modules and package_root(current.relative_to(modules).parts):
             key = installed_package_path(current.relative_to(modules).as_posix())
-            item = pinned.get(key)
             try:
                 version = json.loads(release.read_regular(current / "package.json", 16_777_216)).get("version")
             except (OSError, ValueError, AttributeError):
                 version = None
-            if item is None or version != item["version"]:
-                raise AgentInstallError(agent, entry["version"], f"{key} is not a pinned package")
-    if plugin:
-        return
-    for name, (owner, target, script) in release.PROVIDER_EXECUTABLES.items():
-        if owner != agent:
-            continue
-        path = root / target
-        if path.is_symlink() or not path.is_file():
-            raise AgentInstallError(agent, entry["version"], f"{target} is missing")
-        first = release.read_regular(path, 536_870_912).split(b"\n", 1)[0]
-        node = first.startswith(b"#!") and b"node" in first
-        if node != script or not script and not path.stat().st_mode & 0o111:
-            raise AgentInstallError(agent, entry["version"], f"{target} is not the expected {'node script' if script else 'executable'}")
-    for target in release.AGENT_NATIVE.get(agent, ()):
-        path = root / target
-        if path.is_symlink() or not path.is_file() or not path.stat().st_mode & 0o111:
-            raise AgentInstallError(agent, entry["version"], f"{target} is missing or not executable")
+            if key not in locked or version != locked[key][1]:
+                raise AgentInstallError(f"{key} is not a package of the lockfile")
 
 
-def trim_agent_tree(agent, root):
-    """Remove what no runner session uses: Codex's voice host and the musl builds a glibc host never loads."""
-    for target in release.AGENT_DROPPED.get(agent, ()):
-        shutil.rmtree(root / target, ignore_errors=True)
-    if agent not in release.AGENT_PACKAGES:
-        return
+def trim_agent_tree(root, programs):
+    """Remove what no runner session uses: musl builds a glibc host never loads, and Codex's voice host."""
     modules = root / "node_modules"
+    started = {package for package, _ in programs.values()}
     for current, directories, _ in os.walk(modules, followlinks=False):
+        current = pathlib.Path(current)
         for name in list(directories):
-            path = pathlib.Path(current) / name
+            path = current / name
+            parts = path.relative_to(modules).parts
             # Why: Only whole packages: Codex keeps its own native build under vendor/<triple>-linux-musl.
-            if name.endswith("-musl") and not path.is_symlink() and package_root(path.relative_to(modules).parts):
-                shutil.rmtree(pathlib.Path(current) / name)
+            musl = name.endswith("-musl") and package_root(parts) and release.package_names(parts)[-1] not in started
+            if not path.is_symlink() and (musl or parts[-2:] == ("codex-resources", "voice")):
+                shutil.rmtree(path)
                 directories.remove(name)
-    for link in (modules / ".bin").glob("*") if (modules / ".bin").is_dir() else ():
+    for link in (modules / ".bin").glob("*"):
         if link.is_symlink() and not link.exists():
             link.unlink()
 
 
 def normalize_modes(root):
-    for current, directories, files in os.walk(root, followlinks=False):
+    for current, _, files in os.walk(root, followlinks=False):
         os.chmod(current, 0o755)
         for name in files:
             path = pathlib.Path(current) / name
             if not path.is_symlink():
                 os.chmod(path, 0o755 if path.stat().st_mode & 0o111 else 0o644)
-    for current, _, _ in os.walk(root, topdown=False, followlinks=False):
-        sync_directory(current)
 
 
-def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTRY, program=None, roles=None, folder=None):
-    """Install one agent version into base/agents/<agent>/<version>. An installed version is never changed."""
-    version = entry["version"]
-    folder = folder or agent_folder(base, agent, program is not None)
-    root_directory(folder)
-    destination = folder / (roles["adapter"]["implementation"]["version"] if roles else version)
-    if destination.is_symlink() or destination.exists() and not destination.is_dir():
-        raise AgentInstallError(agent, version, "the version folder is not a directory")
-    if destination.is_dir():
-        return destination
-    # Why: Callers hold the agent lock, so a staging folder left here is from an install that was killed.
-    for stale in [*folder.glob(".install-*"), *folder.glob(".home-*")]:
-        if stale.is_dir() and not stale.is_symlink():
-            shutil.rmtree(stale)
-    staging = pathlib.Path(tempfile.mkdtemp(prefix=f".install-{version}-", dir=folder))
-    home = pathlib.Path(tempfile.mkdtemp(prefix=".home-", dir=folder))
+def check_registry_reachable(registry):
+    address = urllib.parse.urlsplit(registry)
+    host, port = address.hostname or "", address.port or (443 if address.scheme == "https" else 80)
     try:
-        (staging / "package.json").write_text(json.dumps(release.agent_package_json(agent, version, entry["package"])))
-        (staging / "bun.lock").write_text(json.dumps(entry["lockfile"], indent=2) + "\n")
+        socket.create_connection((host, port), timeout=10).close()
+    except OSError as error:
+        raise AgentInstallError(f"The VM can't reach the package registry {host}:{port} ({error.strerror or error}). Check the VM host's DNS, forwarding and NAT", final=False) from error
+
+
+def install_packages(target, staging, home, bun, registry):
+    """Install the agent's lockfile, and nothing else, without running a script of any package."""
+    check_registry_reachable(registry)
+    try:
+        lockfile = release.parse_lockfile(target["lockfile"])
+        locked = release.locked_packages(lockfile)
+        package = lockfile["workspaces"][""]
+    except (KeyError, ValueError) as error:
+        raise AgentInstallError(f"invalid lockfile: {error}") from error
+    (staging / "package.json").write_text(json.dumps(package))
+    (staging / "bun.lock").write_text(target["lockfile"])
+    try:
         completed = subprocess.run(
             [str(bun), "install", "--frozen-lockfile", "--ignore-scripts", "--production", "--linker=hoisted", "--backend=copyfile", "--no-progress"],
             cwd=staging,
@@ -1412,581 +726,141 @@ def install_agent_version(agent, entry, bun, base=BASE, registry=DEFAULT_REGISTR
             capture_output=True,
             timeout=1800,
         )
-        if completed.returncode != 0:
-            detail = " ".join(completed.stderr.decode(errors="replace").splitlines()[-6:])[:600] or f"bun install exited {completed.returncode}"
-            raise AgentInstallError(agent, version, detail)
-        check_agent_tree(agent, entry, staging, program is not None)
-        if program is not None:
-            check_program(agent, version, staging, program)
-            # Invariant: Each version names its own program, so the launcher never pairs a new command with an old folder.
-            os.symlink(program_target(program), staging / PROGRAM_LINK)
-        (staging / AGENT_PACKAGE_RECORD).write_text(json.dumps(entry["packages"], sort_keys=True))
-        if roles:
-            install_review(roles, staging, bun, base, registry)
-        if program is not None:
-            (staging / START_RECORD).write_text(json.dumps(start_checksums(staging, bool(roles and "review" in roles)), sort_keys=True))
-        if program is None or roles:
-            trim_agent_tree(agent, staging)
-        normalize_modes(staging)
-        os.rename(staging, destination)
-        sync_directory(folder)
-        return destination
     except subprocess.TimeoutExpired as error:
-        raise AgentInstallError(agent, version, "bun install timed out") from error
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(home, ignore_errors=True)
+        raise AgentInstallError("bun install timed out", final=False) from error
+    if completed.returncode != 0:
+        output = completed.stderr.decode(errors="replace")
+        detail = " ".join(output.splitlines()[-6:])[:400] or f"bun install exited {completed.returncode}"
+        raise AgentInstallError(detail, final="integrity check failed" in output.lower())
+    check_agent_tree(staging, locked)
 
 
-def install_agents(manifest, bun, base=BASE, registry=DEFAULT_REGISTRY):
-    """Install every pinned agent version beside the ones already there. Nothing switches until all succeed."""
-    for agent in sorted(manifest["agents"]):
-        install_agent_version(agent, manifest["agents"][agent], bun, base, registry)
-    return manifest
+def install_agent(target, bun, base, registry):
+    """Install one agent beside the others and put its launchers in place. Returns the checksums of the files they start."""
+    agent, programs = target["agent"], release.agent_programs(target)
+    destination = base / "plugin-agents" / agent
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=destination.parent) as temporary:
+        staging, home = pathlib.Path(temporary, "agent"), pathlib.Path(temporary, "home")
+        staging.mkdir()
+        home.mkdir()
+        install_packages(target, staging, home, bun, registry)
+        launchers = {}
+        for role, (package, command) in programs.items():
+            launchers[role] = release.agent_launcher(destination / AGENT_LINKS[role], program_is_script(staging, package, command), base)
+            (staging / AGENT_LINKS[role]).symlink_to(f"node_modules/{package}/{command}")
+        trim_agent_tree(staging, programs)
+        (staging / AGENT_RECORD).write_text(json.dumps(target))
+        normalize_modes(staging)
+        sync_filesystem(staging)
+        os.rename(staging, destination)
+    sync_directory(destination.parent)
+    for role, launcher in launchers.items():
+        root_directory(base / AGENT_LAUNCHERS[role])
+        write_atomic(base / AGENT_LAUNCHERS[role] / agent, launcher, 0o755)
+    return start_checksums(destination, programs)
 
 
-def held(path):
-    """True while a launcher's shared lock on the version folder is open."""
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return False
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return False
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(descriptor)
-
-
-def switch_current(folder, version):
-    """Point folder/current at version once no session holds the version it points at now."""
-    current = folder / "current"
-    if current.exists() and not current.is_symlink():
-        raise ValueError(f"Unsafe agent pointer: {current}")
-    if current.is_symlink():
-        previous = os.readlink(current)
-        if previous == version:
-            return "installed"
-        if "/" in previous or previous in ("", ".", ".."):
-            raise ValueError(f"Unsafe agent pointer: {current}")
-        old = folder / previous
-        try:
-            descriptor = os.open(old, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        except FileNotFoundError:
-            descriptor = None
-        try:
-            if descriptor is not None:
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return "waiting"
-            replace_link(current, version)
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
+def remove_agent(base, agent):
+    for launchers in AGENT_LAUNCHERS.values():
+        (base / launchers / agent).unlink(missing_ok=True)
+    folder = base / "plugin-agents" / agent
+    if real_directory(folder):
+        shutil.rmtree(folder)
     else:
-        replace_link(current, version)
-    return "installed"
+        folder.unlink(missing_ok=True)
 
 
-def replace_link(path, target):
-    pending = path.with_name(".current-pending")
-    pending.unlink(missing_ok=True)
-    pending.symlink_to(target)
-    os.replace(pending, path)
-    sync_directory(path.parent)
-
-
-def activate_agents(manifest, base=BASE):
-    """Write the provider launchers and move each agent's current pointer to its pinned version, unless it already points at a newer one."""
-    statuses = {}
-    for name in sorted(release.PROVIDER_EXECUTABLES):
-        write_atomic(base / "bin" / name, release.agent_launcher(name, str(base)), 0o755)
-    for agent, entry in sorted(manifest["agents"].items()):
-        folder = base / "agents" / agent
-        if not (folder / entry["version"]).is_dir():
-            raise AgentInstallError(agent, entry["version"], "the version folder is missing")
-        active = current_agent_version(folder)
-        if active is not None and (folder / active).is_dir() and newer(active, entry["version"]):
-            statuses[agent] = {"version": active, "status": "kept"}
-            continue
-        statuses[agent] = {"version": entry["version"], "status": switch_current(folder, entry["version"])}
-    return statuses
-
-
-def version_key(value):
-    match = release.EXACT_VERSION.fullmatch(value)
-    core = tuple(int(part) for part in match.groups())
-    return core + ((0,) if "-" in value else (1,))
-
-
-def newer(version, than):
-    """Whether one exact version sorts after another; a pre-release sorts before its release."""
-    return version_key(version) > version_key(than)
-
-
-def real_directory(path):
+def installed_agent_id(folder):
     try:
-        return stat.S_ISDIR(path.lstat().st_mode)
-    except FileNotFoundError:
-        return False
-
-
-def prune_versions(folder, current):
-    """Remove the version folders older than the newest one before `current`, skipping any a launcher holds."""
-    if not real_directory(folder) or not real_directory(folder / current):
-        return []
-    older = sorted((path.name for path in folder.iterdir() if release.EXACT_VERSION.fullmatch(path.name) and real_directory(path) and newer(current, path.name)), key=version_key)
-    removed = []
-    for name in older[:-1]:
-        if held(folder / name):
-            continue
-        # Why: rmtree removes links, never what they point at.
-        shutil.rmtree(folder / name)
-        removed.append(str(folder / name))
-    if removed:
-        sync_directory(folder)
-    return removed
-
-
-def prune(base=None):
-    """Keep the current and previous release and agent version; remove older ones.
-
-    Nothing is removed while an agent or check execution runs, or when systemctl cannot say whether one does.
-    """
-    base = BASE if base is None else base
-    try:
-        if active_executions():
-            return {"skipped": "an execution is running"}
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return {"skipped": "the execution state is unreadable"}
-    removed = []
-    releases = base / "releases"
-    try:
-        target = pathlib.Path(os.readlink(base / "current"))
-    except OSError:
-        target = None
-    if target is not None and target.parent == releases and release.SEMVER.fullmatch(target.name):
-        removed += prune_versions(releases, target.name)
-    lock = lock_agents()
-    try:
-        for agents in (base / "agents", base / "plugin-agents"):
-            for folder in sorted(agents.iterdir()) if real_directory(agents) else ():
-                active = current_agent_version(folder) if real_directory(folder) else None
-                if active is not None:
-                    removed += prune_versions(folder, active)
-    finally:
-        os.close(lock)
-    return {"removed": removed}
-
-
-def prepare_agents(artifact, base=BASE, registry=DEFAULT_REGISTRY):
-    """Install the release's pinned agents with the release's own Bun, before the release is put in place."""
-    members = release.inspect_archive(artifact)
-    manifest = release.parse_agent_manifest(read_member(artifact, members, "deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-    lock = lock_agents()
-    try:
-        with tempfile.TemporaryDirectory(prefix="agents-bun-", dir=STATE) as temporary:
-            bun = pathlib.Path(temporary) / "bun"
-            with bun.open("xb") as stream:
-                stream.write(read_member(artifact, members, "bin/bun", 536_870_912))
-            bun.chmod(0o700)
-            if release.command([str(bun), "--version"]).decode().strip() != release.BUN_VERSION:
-                raise ValueError("Packaged Bun does not match the pinned runtime")
-            return install_agents(manifest, bun, base, registry)
-    finally:
-        os.close(lock)
-
-
-def finish_agents(manifest, base=BASE):
-    lock = lock_agents()
-    try:
-        return activate_agents(manifest, base)
-    finally:
-        os.close(lock)
-
-
-def agents_from_current(base=BASE):
-    """Install and activate the agents pinned by the installed release, for example after a waiting switch."""
-    prerequisites()
-    manifest = release.parse_agent_manifest(release.read_regular(base / "current/deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-    lock = lock_agents()
-    try:
-        install_agents(manifest, base / "bin/bun", base)
-        return activate_agents(manifest, base)
-    finally:
-        os.close(lock)
-
-
-def current_agent_version(folder):
-    """The version folder/current points at, or None."""
-    current = folder / "current"
-    if not current.is_symlink():
+        return json.loads(release.read_regular(folder / AGENT_RECORD, AGENT_LIST_LIMIT))["id"]
+    except (OSError, ValueError, KeyError, TypeError):
         return None
-    target = os.readlink(current)
-    return target if release.EXACT_VERSION.fullmatch(target) else None
 
 
-def holders(path, locks=pathlib.Path("/proc/locks")):
-    """How many sessions hold a shared flock on the version folder: one per launcher, inherited by what it starts."""
-    try:
-        info = os.stat(path)
-        lines = locks.read_text().splitlines()
-    except OSError:
-        return 0
-    wanted = (os.major(info.st_dev), os.minor(info.st_dev), info.st_ino)
-    count = 0
-    for line in lines:
-        # Why: "1: FLOCK  ADVISORY  READ  1234 fd:01:5678 0 EOF"; a blocked request reads "1: -> FLOCK ...".
-        fields = line.split()
-        if len(fields) < 6 or fields[1] != "FLOCK" or fields[3] != "READ":
-            continue
-        try:
-            major, minor, inode = fields[5].split(":")
-            key = (int(major, 16), int(minor, 16), int(inode))
-        except ValueError:
-            continue
-        if key == wanted:
-            count += 1
-    return count
-
-
-def read_agent_requests(path=AGENT_REQUESTS):
-    """The requests the runner forwarded from Paws, or [] when there are none."""
+def read_agents_sha256(path=AGENTS_SHA256):
+    """Security: Root writes this file while Paws makes the VM. The runner's user can write a list, but not the checksum it must have."""
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return []
+    except FileNotFoundError as error:
+        raise ValueError("This VM has no agent list from Paws") from error
     try:
         info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > AGENT_REQUEST_LIMIT:
-            raise ValueError("Invalid agent request file")
-        content = os.read(descriptor, AGENT_REQUEST_LIMIT + 1)
+        content = os.read(descriptor, 66) if stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022 else b""
     finally:
         os.close(descriptor)
-    return release.parse_agent_requests(content)
+    if not re.fullmatch(rb"[0-9a-f]{64}\n?", content):
+        raise ValueError(f"{path} is not a checksum that only root can write")
+    return content.decode().strip()
+
+
+def read_agent_requests(requests=AGENT_REQUESTS, checksum=AGENTS_SHA256):
+    """The agents on the list the runner wrote, or None when it has written none."""
+    try:
+        content = release.read_regular(requests, AGENT_LIST_LIMIT)
+    except FileNotFoundError:
+        return None
+    if hashlib.sha256(content).hexdigest() != read_agents_sha256(checksum):
+        raise ValueError("The list of agents is not the one Paws made for this VM")
+    return release.parse_agent_list(content)
 
 
 def read_agent_status(path=AGENT_STATUS):
     try:
-        status = json.loads(release.read_regular(path, AGENT_REQUEST_LIMIT))
-    except (FileNotFoundError, ValueError):
-        return {"format": 1, "agents": {}}
-    if not isinstance(status, dict) or status.get("format") != 1 or not isinstance(status.get("agents"), dict):
-        return {"format": 1, "agents": {}}
-    return status
+        status = json.loads(release.read_regular(path, AGENT_LIST_LIMIT))
+        if status["format"] == 1 and all(isinstance(state, dict) for state in status["agents"].values()):
+            return {"format": 1, "agents": status["agents"]}
+    except (FileNotFoundError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return {"format": 1, "agents": {}}
 
 
-def verify_requested_packages(request, packages):
-    """Refuse unless `packages` (path, name, version, integrity) holds exactly what Paws sent.
-
-    The agent package must carry the integrity Paws sent. The native build package and each platform
-    package Paws listed must carry the sha512 the catalog checked: any package of one of those names
-    with another version or other bytes is refused.
-    """
-    agent, version = request["agent"], request["version"]
-    package = request["program"]["package"] if "program" in request else release.AGENT_PACKAGES[agent]
-    top = [item for item in packages if item["name"] == package and item["version"] == version]
-    if not top or any(item["integrity"] != request["integrity"] for item in top):
-        raise AgentInstallError(agent, version, f"npm's integrity for {package}@{version} is not the one Paws sent")
-    native = release.AGENT_NATIVE_PACKAGE.get(agent, package)
-    if request["nativeVersion"] is not None and native != package:
-        platform_build = request["nativeVersion"] + "-"
-        found = sorted({item["version"] for item in packages if item["name"] == native and not item["version"].startswith(platform_build)})
-        if found != [request["nativeVersion"]]:
-            raise AgentInstallError(agent, version, f"it resolves {native}@{', '.join(found) or 'nothing'}, not {request['nativeVersion']} as Paws checked")
-        if not any(pin["name"] == native and pin["version"] == request["nativeVersion"] for pin in request["packages"]):
-            raise AgentInstallError(agent, version, f"Paws sent no integrity for {native}@{request['nativeVersion']}")
-    checked = {}
-    for pin in request["packages"]:
-        checked.setdefault(pin["name"], {})[pin["version"]] = pin["integrity"]
-    for item in packages:
-        expected = checked.get(item["name"])
-        # Security: A plugin's pins are its whole install; a dependency Paws did not pin is refused.
-        # Why: An approved package replaces an agent of ours, so it follows the rule for that agent above.
-        if expected is None and "program" in request and "implementation" not in request:
-            raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} is not in the package list Paws sent")
-        if expected is not None and expected.get(item["version"]) != item["integrity"]:
-            raise AgentInstallError(agent, version, f"{item['name']}@{item['version']} does not carry the integrity Paws checked")
+def error_text(error):
+    return " ".join(str(error).split())[:500].rstrip(".") or "the install failed"
 
 
-def native_pins(packages, package):
-    """One version per pinned name. A platform build published as another version of its carrier follows the carrier."""
-    versions = {}
-    for pin in packages:
-        if pin["name"] != package:
-            versions.setdefault(pin["name"], set()).add(pin["version"])
-    pins = {name: {version for version in found if not any(version.startswith(other + "-") for other in found)} for name, found in versions.items()}
-    if any(len(found) != 1 for found in pins.values()):
-        raise ValueError("An agent package needs one version per pinned name")
-    return {name: found.pop() for name, found in pins.items()}
-
-
-def resolve_requested_agent(request, bun, registry):
-    """Resolve the requested version's lockfile and check it installs exactly what Paws sent."""
-    agent, version = request["agent"], request["version"]
-    package = request["program"]["package"] if "program" in request else release.AGENT_PACKAGES[agent]
-    with tempfile.TemporaryDirectory(prefix="agent-resolve-", dir=STATE) as workspace:
-        try:
-            # Security: A newer version in range may still be inside the 48-hour waiting period.
-            native = release.AGENT_NATIVE_PACKAGE.get(agent, package)
-            pins = {native: request["nativeVersion"]} if request["nativeVersion"] is not None and native != package else None
-            if "program" in request:
-                pins = {pin["name"]: pin["version"] for pin in request["packages"] if pin["name"] != package}
-                if "implementation" in request:
-                    pins = native_pins(request["packages"], package)
-                elif len(pins) != len(request["packages"]) - 1:
-                    raise ValueError("A plugin needs one exact pin per package")
-            entry = release.agent_entry(bun, agent, version, pathlib.Path(workspace), registry=registry, pins=pins, program_package=package)
-        except subprocess.TimeoutExpired as error:
-            raise AgentInstallError(agent, version, "resolving its lockfile timed out") from error
-        except ValueError as error:
-            raise AgentInstallError(agent, version, str(error)) from error
+def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=AGENT_REQUESTS, checksum=AGENTS_SHA256, status_path=AGENT_STATUS):
+    """Make the installed agents match the list Paws sent. The runner writes the file again while one of them is missing or damaged."""
+    lock = lock_agents()
     try:
-        release.check_agent_entry(agent, entry, package)
-    except ValueError as error:
-        raise AgentInstallError(agent, version, str(error)) from error
-    verify_requested_packages(request, entry["packages"])
-    return entry
-
-
-def installed_agent_packages(base, agent, version, root=None):
-    """What an installed version folder holds, with sha512s: its own record, or the installed release's agents.json."""
-    folder = root or agent_folder(base, agent) / version
-    try:
-        packages = json.loads(release.read_regular(folder / AGENT_PACKAGE_RECORD, AGENT_REQUEST_LIMIT * 16))
-    except FileNotFoundError:
-        packages = None
-    except (OSError, ValueError) as error:
-        raise AgentInstallError(agent, version, "its installed package record is unreadable") from error
-    if packages is None and root is None:
+        status = read_agent_status(status_path)
+        states = status["agents"]
+        save = lambda: write_atomic(status_path, json.dumps(status, sort_keys=True).encode(), 0o644)
         try:
-            manifest = release.parse_agent_manifest(release.read_regular(base / "current/deploy/linux/agents.json", release.AGENT_MANIFEST_LIMIT))
-        except (OSError, ValueError):
-            manifest = None
-        entry = manifest["agents"].get(agent) if manifest else None
-        packages = entry["packages"] if entry and entry["version"] == version else None
-    if packages is None:
-        raise AgentInstallError(agent, version, "it is installed on this runner without a record of its integrity, so Paws cannot confirm it is the version it sent")
-    if not isinstance(packages, list) or not all(isinstance(item, dict) and {"name", "version", "integrity"} <= set(item) for item in packages):
-        raise AgentInstallError(agent, version, "its installed package record is unreadable")
-    return packages
-
-
-def selected_program(request, platform):
-    chosen = {}
-    for key, value in request["program"].items():
-        if isinstance(value, dict) and platform not in value:
-            raise ValueError(f"No adapter for {platform}")
-        chosen[key] = value[platform] if isinstance(value, dict) else value
-    return chosen
-
-
-def selected_roles(request):
-    platform = "linux-" + release.ARCHITECTURE[0]
-    adapter = selected_program(request, platform)
-    integrity = next((pin["integrity"] for pin in request["packages"] if pin["name"] == adapter["package"] and pin["version"] == request["version"]), None)
-    if integrity is None:
-        raise ValueError(f"Paws sent no integrity for {adapter['package']}@{request['version']}")
-    if isinstance(request["program"]["package"], str) and integrity != request["integrity"]:
-        raise ValueError(f"The integrity of {adapter['package']} is not the one Paws sent")
-    selected = {"adapter": {**request, "integrity": integrity, "program": adapter}}
-    if native := request.get("review", {}).get(platform):
-        selected["review"] = {**native, "agent": request["agent"], "nativeVersion": None}
-    return selected
-
-
-def install_review(roles, staging, bun, base, registry):
-    review = roles.get("review")
-    if review:
-        entry = resolve_requested_agent(review, bun, registry)
-        child = install_agent_version(review["agent"], entry, bun, base, registry, review["program"], folder=staging / "review")
-        (staging / ".paws-review").symlink_to(child.relative_to(staging) / PROGRAM_LINK)
-    (staging / ".paws-programs.json").write_text(json.dumps(program_record(roles), sort_keys=True))
-
-
-def program_record(roles):
-    adapter = roles["adapter"]
-    record = {role: {key: item[key] for key in ("version", "integrity", "program", "packages")} for role, item in roles.items()}
-    record["implementation"] = adapter["implementation"]
-    return record
-
-
-def check_roles(roles, root):
-    adapter, review = roles["adapter"], roles.get("review")
-    record = json.loads(release.read_regular(root / ".paws-programs.json", AGENT_REQUEST_LIMIT * 2))
-    if record != program_record(roles):
-        raise ValueError("The installed version has different program pins")
-    if review:
-        agent, version = adapter["agent"], review["version"]
-        child = root / "review" / version
-        verify_requested_packages(review, installed_agent_packages(None, agent, version, child))
-        check_program(agent, version, child, review["program"])
-        if not (child / PROGRAM_LINK).is_symlink() or os.readlink(root / ".paws-review") != f"review/{version}/{PROGRAM_LINK}":
-            raise ValueError("The review program is missing")
-
-
-def apply_agent_request(request, state, bun, base, registry, save):
-    """Install the requested version beside the others, then point current at it once no session holds the old one."""
-    agent, version = request["agent"], request["version"]
-    plugin = "program" in request
-    folder = agent_folder(base, agent, plugin)
-    earlier = state.get("request") or {}
-    outcome = {"id": request["id"], "version": version, "status": "waiting" if earlier.get("id") == request["id"] and earlier.get("status") == "waiting" else "installing"}
-    if earlier.get("sessions") is not None and outcome["status"] == "waiting":
-        outcome["sessions"] = earlier["sessions"]
-    if "implementation" in request:
-        outcome["implementation"] = request["implementation"]
-    state["request"] = outcome
-    if outcome["status"] == "installing":
-        save()
-    try:
-        roles = selected_roles(request) if "implementation" in request else None
-        wanted = roles["adapter"] if roles else request
-        program = roles["adapter"]["program"] if roles else request.get("program")
-        revision = request.get("implementation", request)["version"]
-        root = folder / revision
-        review = bool(roles and "review" in roles)
-        if program is not None and root.is_dir() and not root.is_symlink() and recorded_start(root, review) is None:
-            if held(root):
-                outcome.update(status="waiting", sessions=max(1, holders(root)))
-                save()
-                return "waiting"
-            # Why: An installed folder is never changed, so a damaged one is moved aside and installed again. The install removes it.
-            os.rename(root, tempfile.mkdtemp(prefix=".install-broken-", dir=folder))
-        if root.is_dir() and not root.is_symlink():
-            # Why: An installed folder is never changed, so it must already hold the bytes Paws sent.
-            verify_requested_packages(wanted, installed_agent_packages(base, agent, version, root if plugin else None))
-            if roles:
-                check_roles(roles, root)
-            if program is not None:
-                check_program(agent, version, root, program)
-                if not (root / PROGRAM_LINK).is_symlink():
-                    raise AgentInstallError(agent, version, "the installed version names no program")
-        else:
-            install_agent_version(agent, resolve_requested_agent(wanted, bun, registry), bun, base, registry, program, roles)
-        if program is not None:
-            root_directory(base / "plugin-bin")
-            write_atomic(base / "plugin-bin" / agent, release.plugin_launcher(agent, str(base)), 0o755)
-            outcome["start"] = recorded_start(root, review)
-            if roles:
-                outcome["programs"] = {key: {"status": "installed", "version": item["version"], "integrity": item["integrity"]} for key, item in roles.items()}
-                if "review" in roles:
-                    write_atomic(base / "plugin-review-bin" / agent, release.plugin_launcher(agent, str(base), "review"), 0o755)
-                elif "review" in request:
-                    outcome["programs"]["review"] = {"status": "unavailable", "reason": f"No review tool for linux-{release.ARCHITECTURE[0]}"}
-        before = current_agent_version(folder)
-        if switch_current(folder, revision) == "waiting":
-            # Why: A conflicting lock proves at least one holder even if a PID namespace hides it from /proc/locks.
-            outcome.update(status="waiting", sessions=max(1, holders(folder / before)))
-        else:
-            outcome.pop("sessions", None)
-            outcome["status"] = "installed"
-            if plugin and not (roles and "review" in roles):
-                (base / "plugin-review-bin" / agent).unlink(missing_ok=True)
-    except (ValueError, OSError) as error:
-        outcome.pop("programs", None)
-        outcome.pop("start", None)
-        outcome.update(id=request["id"], version=version, status="failed", error=" ".join(str(error).split())[:500] or "The install failed.")
-    save()
-    return outcome["status"]
-
-
-def request_digest(request):
-    return hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
-
-
-def process_agent_requests(bun, base=BASE, registry=DEFAULT_REGISTRY, requests=AGENT_REQUESTS, status_path=AGENT_STATUS, sleep=time.sleep):
-    """Apply what the runner forwarded from Paws. While a session holds an old version, check again every few seconds.
-
-    A request is applied once: a finished or failed request id is not retried until Paws sends a new one,
-    except that a plugin program whose files are gone or changed since is installed again.
-    Requests the runner withdraws stop waiting; the version folder they installed stays. A plugin agent
-    the runner no longer names loses its launcher at once and its folder once no session holds a version.
-    """
-    status = read_agent_status(status_path)
-    for agent in release.AGENT_PACKAGES:
-        current = current_agent_version(base / "agents" / agent)
-        entry = status["agents"].setdefault(agent, {"request": None})
-        entry.pop("previous", None)
-        entry["current"] = current
-    save = lambda: write_atomic(status_path, json.dumps(status, sort_keys=True).encode(), 0o644)
-    while True:
-        try:
-            pending = read_agent_requests(requests)
+            targets = read_agent_requests(requests, checksum)
         except (OSError, ValueError) as error:
-            print(json.dumps({"event": "agent_requests_invalid", "message": str(error)[:200]}), file=sys.stderr)
-            pending = None
-        waiting = False
-        lock = lock_agents()
-        try:
-            plugins = set()
-            digests = status.setdefault("digests", {})
-            for request in pending or ():
-                agent = request["agent"]
-                state = status["agents"].setdefault(agent, {"request": None})
-                done = state.get("request")
-                digest = request_digest(request)
-                if done and done.get("id") == request["id"]:
-                    if digests.get(agent, digest) != digest or ("implementation" in done) != ("implementation" in request):
-                        done.update(status="failed", error="The agent request changed identity")
-                    if done["status"] == "failed" or done["status"] == "installed" and ("program" not in request or program_in_place(base, request, done)):
-                        if "implementation" in done or agent not in release.AGENT_PACKAGES or (done["status"] == "failed" and real_directory(agent_folder(base, agent, True))):
-                            plugins.add(agent)
-                        continue
-                digests[agent] = digest
-                if "program" in request:
-                    plugins.add(agent)
-                result = apply_agent_request(request, state, bun, base, registry, save)
-                if result != "installed" and real_directory(agent_folder(base, agent, True)):
-                    plugins.add(agent)
-                if result == "waiting":
-                    waiting = True
-            # Invariant: An unreadable request file names nothing, so it must not remove any plugin.
-            if pending is not None and remove_withdrawn_plugins(base, plugins, status, save):
-                waiting = True
-            for agent in [*release.AGENT_PACKAGES, *(request["agent"] for request in pending or ())]:
-                status["agents"][agent]["current"] = current_agent_version(agent_folder(base, agent, agent in plugins))
+            # Invariant: A refused list names nothing, so it must not remove or install anything.
+            status["error"] = error_text(error)
             save()
-        finally:
-            os.close(lock)
-        if not waiting:
             return status
-        sleep(AGENT_POLL_SECONDS)
-
-
-def remove_withdrawn_plugins(base, wanted, status, save):
-    """Delete each plugin agent Paws no longer sends; True while a session still holds one of its versions."""
-    plugins = base / "plugin-agents"
-    holding = False
-    # Why: A receipt outlives withdrawal otherwise, and the same target sent again would be skipped without its launcher.
-    for name in release.AGENT_PACKAGES.keys() - wanted:
-        entry = status["agents"][name]
-        if (entry.get("request") or {}).get("implementation"):
-            entry["request"] = None
-    for name in [name for name in status["agents"] if name not in release.AGENT_PACKAGES and name not in wanted]:
-        status["digests"].pop(name, None)
-        if real_directory(plugins / name):
-            status["agents"][name]["request"] = None
-        else:
-            status["agents"].pop(name)
-    save()
-    for folder in sorted(plugins.iterdir()) if real_directory(plugins) else ():
-        if folder.name in wanted or not real_directory(folder):
-            continue
-        (base / "plugin-bin" / folder.name).unlink(missing_ok=True)
-        (base / "plugin-review-bin" / folder.name).unlink(missing_ok=True)
-        if any(held(version) for version in folder.iterdir() if real_directory(version)):
-            holding = True
-            continue
-        shutil.rmtree(folder)
-        if folder.name not in release.AGENT_PACKAGES:
-            status["agents"].pop(folder.name, None)
-    if not holding and real_directory(plugins):
-        sync_directory(plugins)
-    return holding
+        if targets is None:
+            return status
+        wanted = {target["agent"]: target for target in targets}
+        folders = base / "plugin-agents"
+        root_directory(folders)
+        # Why: Removing comes first, so the disk never holds two versions of an agent. A folder left by a stopped install goes too.
+        for name in sorted({*states, *(path.name for path in folders.iterdir())}):
+            if name not in wanted or installed_agent_id(folders / name) not in (None, wanted[name]["id"]):
+                remove_agent(base, name)
+            if name not in wanted or states.get(name, {}).get("id") != wanted[name]["id"]:
+                states.pop(name, None)
+        for agent, target in wanted.items():
+            state = states.get(agent, {})
+            if state.get("final") or agent_in_place(base, target, state):
+                continue
+            state = states[agent] = {"id": target["id"], "version": target["version"], "status": "installing"}
+            save()
+            try:
+                remove_agent(base, agent)
+                state.update(status="installed", start=install_agent(target, bun, base, registry))
+            except (OSError, ValueError) as error:
+                state.update(status="failed", error=error_text(error))
+                if getattr(error, "final", False):
+                    state["final"] = True
+            save()
+        save()
+        return status
+    finally:
+        os.close(lock)
 
 
 PACKAGE_REQUESTS = pathlib.Path("/var/lib/paws-runner/package-requests.json")
@@ -2108,42 +982,24 @@ def process_package_requests(requests=PACKAGE_REQUESTS, status_path=PACKAGE_STAT
 def trusted_package_config(path=RUNNER_CONFIG):
     try:
         info = path.lstat()
-        return info.st_uid == 0 and not info.st_mode & 0o022 and configured_agent_user(path) == "paws-agent"
+        return info.st_uid == 0 and not info.st_mode & 0o022
     except FileNotFoundError:
         return False
 
 
 def main():
     if sys.argv[1:] == ["package-requests"]:
-        if not pathlib.Path("/etc/paws-runner/issue-vm").exists() and trusted_package_config():
+        if not ISSUE_VM.exists() and trusted_package_config():
             process_package_requests()
         return
     if sys.argv[1:] == ["docker-check"]:
         print(json.dumps(docker_check()))
         return
-    if sys.argv[1:] == ["agents"]:
-        print(json.dumps({"agents": agents_from_current()}))
-        return
     if sys.argv[1:] == ["agent-requests"]:
         prerequisites()
         print(json.dumps(process_agent_requests(BASE / "bin/bun")))
-        apply_pending_configure()
         return
-    parser = argparse.ArgumentParser()
-    for name in ("manifest", "signature", "artifact", "release-key"):
-        parser.add_argument("--" + name, required=name not in ("signature", "release-key"))
-    arguments = parser.parse_args()
-    docker = docker_access_choice()
-    with tempfile.TemporaryDirectory(prefix="paws-release-") as temporary:
-        manifest, artifact, fingerprint = release.verify_release(arguments, pathlib.Path(temporary))
-        prerequisites()
-        installed, agents = install(manifest, artifact, fingerprint, prepare=lambda: prepare_agents(artifact))
-        installed["agents"] = finish_agents(agents)
-        # Why: The installer leaves the runner service stopped, so it starts without a removed docker group.
-        installed["docker"] = configure_docker_access(docker)
-        installed["linger"] = configure_agent_linger()
-        print(json.dumps(installed))
-
+    sys.exit("Usage: install.py agent-requests | package-requests | docker-check")
 
 if __name__ == "__main__":
     main()

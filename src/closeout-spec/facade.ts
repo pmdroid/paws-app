@@ -1,8 +1,16 @@
-import { verifyItems, type VerifyStages } from "./verify";
+import { VERIFY_INPUTS_CHANGED, verifyItems, type VerifyStages } from "./verify";
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
 import { decodeUtf8 } from "./policy/document";
+import {
+  afterOrder,
+  commandsBehind,
+  earlyCommands,
+  freeChecks,
+  markWaiting,
+  openAfter,
+} from "./policy/after";
 
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
@@ -36,10 +44,15 @@ import {
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
 import { anyPathMatches } from "./policy/paths";
-import { PUBLIC_POLICY_PATH } from "./policy/resolve";
+import { PUBLIC_POLICY_PATH, type TreePolicy } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
-import type { CloseoutRoute } from "./evaluate/route";
+import {
+  applyProfile,
+  PROFILE_KEPT_ALL_CODE,
+  skipReason,
+  type CloseoutRoute,
+} from "./evaluate/profile";
 import { earlierFindings } from "./review/earlier";
 import { scrubCommandEnv, type PullRequestDraft } from "./run/env";
 import {
@@ -52,6 +65,7 @@ import {
   resolveCommit,
   spawnArgv,
 } from "./run/exec";
+import { viewChecks, type PolicyChecks, type PreviewChange } from "./checks-view";
 import { withRetryLock } from "./run/lock";
 import { RULECHECK_CHECK_ID, rulecheckTreeDigest } from "./run/rulecheck";
 import type { CloseoutProgress } from "./run/progress";
@@ -62,7 +76,6 @@ import {
   type CloseoutRunInput,
 } from "./run/run";
 import { withSince, type SinceRun } from "./since";
-import { planTestSelection } from "./tests";
 import {
   SPEC_VERSION,
   type CandidateIdentity,
@@ -70,6 +83,7 @@ import {
   type TurnPass,
   type CarriedPass,
   type DecisionDocument,
+  type DecisionItem,
   type DecisionWarning,
   type EarlierFinding,
   type EvidenceRecord,
@@ -80,7 +94,6 @@ import {
   type PublishedEvidence,
   type ResolvedPolicy,
   type ResolvedCommand,
-  type ResolvedEvidence,
   type ResolvedPolicyAbsent,
   type ResolvedRequirement,
   type ResolvedReview,
@@ -120,6 +133,8 @@ export type ValidateResult =
     }
   | { ok: false; message: string };
 
+export type BypassedChecks = { checkIds: readonly string[]; policyDigest: string };
+
 export type DecisionInput = {
   verifyStages?: VerifyStages;
   checkoutExclusions?: readonly string[];
@@ -134,7 +149,9 @@ export type DecisionInput = {
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
+  bypassed?: readonly BypassedChecks[];
   policyCommit?: string;
   route?: CloseoutRoute;
 };
@@ -157,7 +174,9 @@ export type RunRequest = {
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
+  bypassed?: readonly BypassedChecks[];
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
   onReuseRejected?: CloseoutRunInput["onReuseRejected"];
@@ -169,6 +188,10 @@ export type RunRequest = {
   route?: CloseoutRoute;
   only?: readonly string[];
   deferredDetail?: string;
+  deferSetup?: boolean;
+  rulesDone?: boolean;
+  onPluginCheck?: (id: string) => void;
+  onWithheld?: (id: string) => void;
 };
 
 export type ReviewIntake = Reviewer;
@@ -325,6 +348,16 @@ export async function changedRepositoryConfigError(
   return parseRepositoryConfig(text, "all").error;
 }
 
+export async function trustedRulecheckDigest(
+  repo: string,
+  base: string,
+): Promise<string | undefined> {
+  const listed = await filled({ repo, git: gitReader }, () =>
+    gitReader.listBlobs(repo, base, ".rulecheck"),
+  );
+  return listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+}
+
 export async function trustedRulecheckPass(
   repo: string,
   passes: readonly TurnPass[],
@@ -349,10 +382,7 @@ export async function trustedRulecheckPass(
     )
   )
     return undefined;
-  const listed = await filled({ repo, git: gitReader }, () =>
-    gitReader.listBlobs(repo, base, ".rulecheck"),
-  );
-  const digest = listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+  const digest = await trustedRulecheckDigest(repo, base);
   return digest === undefined ? undefined : candidates.find((pass) => pass.command === digest);
 }
 
@@ -591,6 +621,25 @@ export async function policySummary(
   };
 }
 
+export async function policyChecks(
+  repo: string,
+  commit: string,
+  change?: PreviewChange,
+): Promise<PolicyChecks> {
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
+  return viewChecks({ repo, git: gitReader }, commit, loaded, change);
+}
+
+type OrderedCheck = { id: string; kind: "command" | "verify"; after?: string[] };
+
+/* Why: Paws can start the first run before Closeout does, and only the same list reuses that run. */
+export function commandsLeftOut(
+  required: Awaited<ReturnType<typeof reviewRequirements>>,
+): readonly string[] {
+  if (!required.ok) return [];
+  return required.reviewFirst?.laterCommands ?? required.ordered?.behind ?? [];
+}
+
 export async function reviewRequirements(
   repo: string,
   reader: GitReader = gitReader,
@@ -604,10 +653,15 @@ export async function reviewRequirements(
         independence: Independence;
         parallel: boolean;
         failOn: Severity;
+        issueMatch?: ResolvedReview["issueMatch"];
         paths?: string[];
         minChangedLines?: number;
+        // Why: Set for an optional review. Only these profiles add it.
+        profiles?: string[];
       }>;
-      reviewFirst?: { fast: string[]; later: string[] };
+      reviewFirst?: { fast: string[]; later: string[]; laterCommands: string[] };
+      // Why: Set when a check has `after`. The first run leaves out the commands in `behind`.
+      ordered?: { checks: OrderedCheck[]; behind: string[] };
     }
   | { ok: false; message: string; unread?: true }
 > {
@@ -617,32 +671,80 @@ export async function reviewRequirements(
   const commands = loaded.policy.items.filter(
     (item): item is ResolvedCommand => item.kind === "command",
   );
+  const early = earlyCommands(loaded.policy.items);
+  const checks = loaded.policy.items.flatMap(({ id, kind, after }): OrderedCheck[] =>
+    kind === "command" || kind === "verify" ? [{ id, kind, ...(after ? { after } : {}) }] : [],
+  );
   return {
     ok: true,
     ...(loaded.policy.source !== "none" && loaded.policy.review_first !== undefined
       ? {
           reviewFirst: {
-            fast: commands.filter((item) => item.fast === true).map((item) => item.id),
-            later: commands.filter((item) => item.fast !== true).map((item) => item.id),
+            fast: commands.filter((item) => early.has(item.id)).map((item) => item.id),
+            later: checks.filter((item) => !early.has(item.id)).map((item) => item.id),
+            laterCommands: commands.filter((item) => !early.has(item.id)).map((item) => item.id),
           },
         }
       : {}),
+    ...(checks.some((item) => item.after !== undefined)
+      ? { ordered: { checks, behind: commandsBehind(loaded.policy.items) } }
+      : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
-      .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines }) => ({
-        id,
-        gate,
-        independence,
-        parallel: parallel === true,
-        failOn,
-        ...(paths !== undefined ? { paths } : {}),
-        ...(minChangedLines !== undefined ? { minChangedLines } : {}),
-      })),
+      .map(
+        ({
+          id,
+          gate,
+          independence,
+          parallel,
+          failOn,
+          issueMatch,
+          paths,
+          minChangedLines,
+          optional,
+        }) => ({
+          id,
+          gate,
+          independence,
+          parallel: parallel === true,
+          failOn,
+          issueMatch,
+          ...(paths !== undefined ? { paths } : {}),
+          ...(minChangedLines !== undefined ? { minChangedLines } : {}),
+          ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
+        }),
+      ),
   };
 }
 
-export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: string }>> {
-  const loaded = await loadOrigin(repo);
+function profilesAdding(policy: ResolvedPolicy, id: string): string[] {
+  if (policy.source === "none") return [];
+  return Object.entries(policy.profiles ?? {}).flatMap(([name, profile]) =>
+    profile.add?.includes(id) ? [name] : [],
+  );
+}
+
+/* Why: For whoever asks a person about a check before Closeout judges it. An added check comes without
+   its paths, as Closeout judges it. With an unknown profile nothing is left out, because Closeout blocks. */
+export async function checksForChange(input: {
+  repo: string;
+  base: string;
+  head: string;
+  policyCommit?: string;
+  route?: CloseoutRoute;
+}): Promise<ResolvedRequirement[] | null> {
+  const loaded = await loadOrigin(input.repo, [], gitReader, input.policyCommit);
+  if (!loaded.ok) return null;
+  const chosen = await profiled(input, loaded.policy, input.base, input.head);
+  const { items } = chosen.ok ? chosen.policy : loaded.policy;
+  return items.filter((item) => skipReason(item) === undefined);
+}
+
+export async function ciMappings(
+  repo: string,
+  commit?: string,
+): Promise<Array<{ id: string; ci: string; runInCi?: boolean }>> {
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
   if (!loaded.ok) return [];
   return commandCiMappings(loaded.policy);
 }
@@ -650,52 +752,16 @@ export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: 
 function commandCiMappings(policy: ResolvedPolicy) {
   return policy.items.flatMap((item) =>
     item.kind === "command" && !("supported" in item) && item.ci !== undefined
-      ? [{ id: item.id, ci: item.ci, selectsTests: item.select !== undefined }]
+      ? [
+          {
+            id: item.id,
+            ci: item.ci,
+            ...(item.run_in ? { runInCi: true } : {}),
+            selectsTests: item.select !== undefined,
+          },
+        ]
       : [],
   );
-}
-
-const BROAD_TEST_FILES = 120;
-
-export async function broadTestCheck(input: {
-  id: string;
-  repo: string;
-  base: string;
-  head: string;
-  covers: (ci: string) => boolean;
-}): Promise<{ broad: boolean; selection: string }> {
-  const none = { broad: false, selection: "none/0" };
-  const loaded = await loadOrigin(input.repo);
-  if (!loaded.ok) return none;
-  const item = loaded.policy.items.find((entry) => entry.id === input.id);
-  if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
-  if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return none;
-  const selection = await planTestSelection({
-    item: { ...item, select: item.select },
-    cwd: input.repo,
-    base: input.base,
-    head: input.head,
-    env: scrubCommandEnv(),
-  });
-  if (!selection) return none;
-  if (selection.mode === "full") return { broad: true, selection: "full/0" };
-  const count = Math.max(selection.targets.length, selection.affected ?? 0);
-  return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
-}
-
-export async function visualReviewRequirements(
-  repo: string,
-  commit?: string,
-): Promise<{ ok: true; items: ResolvedEvidence[] } | { ok: false; message: string }> {
-  const loaded = await loadOrigin(repo, [], gitReader, commit);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
-  return {
-    ok: true,
-    items: loaded.policy.items.filter(
-      (item): item is ResolvedEvidence =>
-        item.kind === "evidence" && (item as ResolvedEvidence).approval === "human",
-    ),
-  };
 }
 
 export async function approvalRules(repo: string, commit?: string): Promise<ResolvedRule[]> {
@@ -770,10 +836,19 @@ export async function mainTestChecks(
   changed?: readonly string[],
   at?: string,
   remote?: GitReader,
+  routed?: { route: CloseoutRoute | undefined; base: string; head: string },
 ): Promise<{ id: string; resources: TestResources }[] | null> {
   const policy = at ? await commitPolicy(repo, at, remote) : await mainPolicy(repo);
   if (policy === null) return null;
-  return (policy?.items ?? []).flatMap((item) =>
+  const chosen =
+    policy && routed
+      ? await profiled({ repo, route: routed.route }, policy, routed.base, routed.head)
+      : undefined;
+  // Why: Without a change, a VM is sized for every check that a profile could add.
+  const items = (chosen?.ok ? chosen.policy : policy)?.items.filter(
+    (item) => changed === undefined || skipReason(item) === undefined,
+  );
+  return (items ?? []).flatMap((item) =>
     item.kind === "command" &&
     !("supported" in item) &&
     (item.select !== undefined || item.resources !== undefined || item.id === "test") &&
@@ -786,14 +861,7 @@ export async function mainTestChecks(
   );
 }
 
-async function mainPolicy(
-  repo: string,
-  commit?: string,
-): Promise<
-  | { digest: string; retry?: RetryPolicy; rerun?: RerunPolicy; items: ResolvedRequirement[] }
-  | undefined
-  | null
-> {
+async function mainPolicy(repo: string, commit?: string): Promise<TreePolicy | undefined | null> {
   if (commit !== undefined) {
     const input = { repo, git: gitReader };
     const loaded = await filled(input, () => loadCommitPolicy(input, commit));
@@ -1057,9 +1125,27 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       input.trust,
     );
   }
+  const chosen = await profiled(input, loaded.policy, resolved.base, resolved.head);
+  if (!chosen.ok) {
+    return evaluate(
+      loaded.policy,
+      [],
+      requestOf(input, candidate, {
+        base: resolved.base,
+        head: resolved.head,
+        evidenceError: chosen.message,
+      }),
+      input.trust,
+    );
+  }
+  const { policy } = chosen;
   const evidenceDir = input.evidenceDir ?? join(input.repo, ".closeout");
   const evidence = createEvidenceStore({ root: evidenceDir });
   const rejections = new Map<string, string>();
+  const { base, head } = resolved;
+  const view = (execute?: string) =>
+    finish(input, loaded.policy, candidate, base, head, evidenceDir, execute);
+  const checks = orderedChecks(policy, input, view);
   const ran = await runCloseoutCommands({
     signal: input.signal,
     onReuseRejected(check, reason, detail) {
@@ -1069,14 +1155,14 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.onTurnReused ? { onTurnReused: input.onTurnReused } : {}),
     changedLineRanges: await reviewLineRanges(
       input,
-      loaded.policy,
+      policy,
       (await evidence.load()).records,
       resolved.base,
       resolved.head,
     ),
     checkoutExclusions: input.checkoutExclusions,
     repo: input.repo,
-    policy: loaded.policy,
+    policy,
     base: resolved.base,
     head: resolved.head,
     resolved: { base: resolved.base, head: resolved.head },
@@ -1095,6 +1181,10 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
     ...(input.pullRequest !== undefined ? { pullRequest: input.pullRequest } : {}),
     ...(input.only !== undefined ? { only: input.only } : {}),
     ...(input.deferredDetail !== undefined ? { deferredDetail: input.deferredDetail } : {}),
+    ...(input.deferSetup ? { deferSetup: true } : {}),
+    ...(input.rulesDone ? { rulesDone: true } : {}),
+    ...(input.onWithheld ? { onWithheld: input.onWithheld } : {}),
+    before: checks.before,
   });
   if (ran.blocked !== undefined) {
     return evaluate(
@@ -1108,8 +1198,7 @@ export async function run(input: RunRequest): Promise<DecisionDocument> {
       input.trust,
     );
   }
-  const { base, head } = resolved;
-  const result = await finish(input, loaded.policy, candidate, base, head, evidenceDir, true);
+  const result = await checks.result();
   for (const item of result.items) {
     const detail = rejections.get(item.id);
     if (detail && item.state !== "skipped") item.message += ` ${detail}`;
@@ -1271,6 +1360,81 @@ function presentValidate(policy: ResolvedPolicy, warnings: DecisionWarning[]): V
   };
 }
 
+type AfterInput = Pick<DecisionInput, "bypassed">;
+
+function afterView(input: AfterInput, document: DecisionDocument) {
+  return {
+    rows: document.items,
+    bypassed: new Set(
+      (input.bypassed ?? [])
+        .filter((entry) => entry.policyDigest === document.policy.digest)
+        .flatMap((entry) => entry.checkIds),
+    ),
+    empty: document.base === document.head,
+  };
+}
+
+export function checksToRunNow(
+  checks: readonly OrderedCheck[],
+  due: ReadonlySet<string>,
+  document: DecisionDocument,
+  bypassed: readonly BypassedChecks[],
+): string[] {
+  return freeChecks(checks, due, afterView({ bypassed }, document));
+}
+
+/* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.
+   Each plugin check runs at most once here, and only once everything it names has passed. */
+function orderedChecks(
+  policy: ResolvedPolicy,
+  input: Pick<RunRequest, "only" | "bypassed" | "signal" | "onPluginCheck">,
+  view: (execute?: string) => Promise<DecisionDocument>,
+) {
+  const order = afterOrder(policy.items, (item) => item);
+  const ran = new Map<string, DecisionItem>();
+  let running: Promise<unknown> = Promise.resolve();
+  const open = async (item: ResolvedRequirement): Promise<string[]> => {
+    if (item.after === undefined) return [];
+    return openAfter(item.after, afterView(input, await view()));
+  };
+  const verify = async (until?: string): Promise<void> => {
+    for (const item of order) {
+      if (item.id === until) return;
+      if (item.kind !== "verify" || "supported" in item || ran.has(item.id)) continue;
+      if (input.only !== undefined && !input.only.includes(item.id)) continue;
+      if ((await open(item)).length > 0) continue;
+      input.signal?.throwIfAborted();
+      const row = (await view(item.id)).items.find((entry) => entry.id === item.id);
+      if (row !== undefined) ran.set(item.id, row);
+      input.onPluginCheck?.(item.id);
+    }
+  };
+  return {
+    before(id: string): Promise<string[]> {
+      const next = running.then(async () => {
+        await verify(id);
+        const item = order.find((entry) => entry.id === id);
+        return item === undefined ? [] : open(item);
+      });
+      running = next.catch(() => undefined);
+      return next;
+    },
+    async result(): Promise<DecisionDocument> {
+      await verify();
+      const document = await view();
+      if (document.items.length === 0) return document;
+      document.items = document.items.map((item) => {
+        const row = ran.get(item.id);
+        if (row === undefined || item.state !== "missing" || item.stage?.visualReview) return item;
+        if (row.state === "invalid" || row.state === "stale") return row;
+        return { ...item, state: "stale", message: VERIFY_INPUTS_CHANGED };
+      });
+      document.decision = decide(document.items);
+      return document;
+    },
+  };
+}
+
 async function judge(
   input: DecisionInput,
   policy: ResolvedPolicy,
@@ -1300,15 +1464,47 @@ async function judge(
   );
 }
 
+/* Why: The rules come from the same place for a run and for the decision after it, so both leave out the same checks. */
+async function profiled<P extends ResolvedPolicy | TreePolicy>(
+  input: Pick<DecisionInput, "repo" | "route"> & { env?: DecisionInput["env"] },
+  policy: P,
+  base: string,
+  head: string,
+) {
+  if (input.route === undefined || ("source" in policy && policy.source === "none"))
+    return { ok: true as const, policy, note: undefined };
+  const env = scrubCommandEnv(input.env);
+  const [diff, lines, baseHighRiskGlobs] = await Promise.all([
+    trustedChangedPaths(input.repo, base, head, input.env),
+    changedLines(input.repo, base, head, env),
+    highRiskGlobsAt(input.repo, base, env),
+  ]);
+  return applyProfile(policy, input.route, {
+    paths: diff.ok ? diff.paths : undefined,
+    lines,
+    baseHighRiskGlobs,
+  });
+}
+
 async function finish(
   input: DecisionInput,
-  policy: ResolvedPolicy,
+  loaded: ResolvedPolicy,
   candidate: CandidateIdentity,
   base: string,
   head: string,
   evidenceDir: string,
-  execute = false,
+  execute?: string,
 ): Promise<DecisionDocument> {
+  const chosen = await profiled(input, loaded, base, head);
+  if (!chosen.ok) {
+    return evaluate(
+      loaded,
+      [],
+      requestOf(input, candidate, { base, head, evidenceError: chosen.message }),
+      input.trust,
+    );
+  }
+  const { policy } = chosen;
   const evidence = createEvidenceStore({ root: evidenceDir });
   const snapshot = await evidence.load();
   if (snapshot.invalid !== undefined) {
@@ -1319,15 +1515,7 @@ async function finish(
       input.trust,
     );
   }
-  const paths = await readChangedPaths(
-    input.repo,
-    policy,
-    input.gate,
-    base,
-    head,
-    input.env,
-    input.route !== undefined,
-  );
+  const paths = await readChangedPaths(input.repo, policy, input.gate, base, head, input.env);
   if (!paths.ok) {
     return evaluate(
       policy,
@@ -1344,13 +1532,8 @@ async function finish(
     paths.paths,
     input.env,
   );
-  const lines =
-    input.route !== undefined ||
-    policy.items.some((item) => item.gate === input.gate && "minChangedLines" in item)
-      ? await changedLines(input.repo, base, head, scrubCommandEnv(input.env))
-      : undefined;
-  const routeGlobs = input.route
-    ? await highRiskGlobsAt(input.repo, base, scrubCommandEnv(input.env))
+  const lines = policy.items.some((item) => item.gate === input.gate && "minChangedLines" in item)
+    ? await changedLines(input.repo, base, head, scrubCommandEnv(input.env))
     : undefined;
   const lineRanges = await reviewLineRanges(input, policy, snapshot.records, base, head);
   const published =
@@ -1384,8 +1567,6 @@ async function finish(
       head,
       ...(paths.paths !== undefined ? { changedPaths: paths.paths } : {}),
       ...(lines !== undefined ? { changedLines: lines } : {}),
-      ...(input.route ? { route: input.route } : {}),
-      ...(routeGlobs !== undefined ? { routeHighRiskGlobs: routeGlobs } : {}),
       ...(lineRanges !== undefined ? { changedLineRanges: lineRanges } : {}),
       ...(published !== undefined ? { published } : {}),
       ...(approvals !== undefined ? { approvals } : {}),
@@ -1395,8 +1576,12 @@ async function finish(
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
     await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute);
-    result.decision = decide(result.items);
   }
+  if (chosen.note !== undefined)
+    result.warnings.push({ code: PROFILE_KEPT_ALL_CODE, message: chosen.note });
+  if (result.items.length === 0) return result;
+  result.items = markWaiting(policy.items, afterView(input, result));
+  result.decision = decide(result.items);
   return result;
 }
 
@@ -1535,6 +1720,7 @@ function requestOf(
     gate: Gate;
     task?: string;
     retryBaseline?: readonly string[];
+    acceptanceJudgement?: import("../core").AcceptanceJudgement;
   },
   candidate: CandidateIdentity,
   extra: Partial<EvaluateRequest> & { base?: string; head?: string },
@@ -1556,9 +1742,8 @@ function requestOf(
   if (extra.candidatePolicyError !== undefined)
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
+  if (input.acceptanceJudgement) request.acceptanceJudgement = input.acceptanceJudgement;
   if (extra.approvals !== undefined) request.approvals = extra.approvals;
-  if (extra.route !== undefined) request.route = extra.route;
-  if (extra.routeHighRiskGlobs !== undefined) request.routeHighRiskGlobs = extra.routeHighRiskGlobs;
   return request;
 }
 
@@ -1569,11 +1754,10 @@ async function readChangedPaths(
   base: string,
   head: string,
   env: NodeJS.ProcessEnv | undefined,
-  routed = false,
 ): Promise<{ ok: true; paths?: string[] } | { ok: false; message: string }> {
-  if (!needsPaths(policy, gate) && !routed) return { ok: true };
+  if (!needsPaths(policy, gate)) return { ok: true };
   const diff = await trustedChangedPaths(repo, base, head, env);
-  if (!diff.ok) return routed && !needsPaths(policy, gate) ? { ok: true } : diff;
+  if (!diff.ok) return diff;
   return { ok: true, paths: diff.paths };
 }
 
@@ -1738,6 +1922,7 @@ function toReviewRecord(
     evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
+    ...(reviewed.issueMatch ? { issueMatch: reviewed.issueMatch } : {}),
     artifacts: reviewed.artifacts,
   };
 }

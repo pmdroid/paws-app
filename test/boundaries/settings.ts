@@ -1,4 +1,6 @@
 export default [
+  "http-contract",
+  "webhook-body",
   "network",
   "runner-placement",
   "repository-config",
@@ -11,8 +13,6 @@ export default [
   "plugin-settings",
   "plugins",
   "db",
-  "skills",
   "workspace",
   "runner-transcript-config",
-  "telemetry",
 ];

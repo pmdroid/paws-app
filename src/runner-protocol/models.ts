@@ -1,3 +1,5 @@
+import type { ModelFamily } from "../core";
+
 type ModelChoice = { id: string; name: string; description?: string };
 
 const LONG_CONTEXT = /\s*\(1M context\)\s*/i;
@@ -24,23 +26,18 @@ export function labelModels<T extends ModelChoice>(
   });
 }
 
-export function catalogModelId(model: string, models: readonly ModelChoice[]): string | undefined {
+/* Why: An agent can list its newest models by family, as "opus" with the name "Opus 4.6". `modelFamily`
+ * is what the agent's plugin makes of a model's ID. */
+export function catalogModelId(
+  model: string,
+  models: readonly ModelChoice[],
+  modelFamily?: (model: string) => ModelFamily | null,
+): string | undefined {
   if (models.some((entry) => entry.id === model)) return model;
-  const match = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(model);
-  if (!match || match[1] === "default") return undefined;
-  const [, family, major, minor] = match as unknown as [string, string, string, string?];
-  const name = `${family} ${minor === undefined ? major : `${major}.${minor}`}`;
-  return models.find((entry) => entry.id === family && entry.name.trim().toLowerCase() === name)
-    ?.id;
+  const named = modelFamily?.(model);
+  if (!named || named.version.length > 2 || named.family === "default") return undefined;
+  const name = `${named.family} ${named.version.join(".")}`;
+  return models.find(
+    (entry) => entry.id === named.family && entry.name.trim().toLowerCase() === name,
+  )?.id;
 }
-
-export const GOOGLE_AI_PLAN_MODELS = [
-  "gemini-4-hydrogen",
-  "gemini-4-neon",
-  "gemini-4-carbon",
-  "gemini-3.5-flash-lite",
-  "gemini-flash-lite-latest",
-].map((id) => `google-ai-plan/${id}`);
-
-export const googleAiPlanModel = (model: string | null | undefined) =>
-  model?.startsWith("google-ai-plan/") ?? false;

@@ -14,7 +14,6 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
     ["GET", "/api/runners/models"],
     ["POST", "/api/runners/:id/status"],
     ["GET", "/api/runners/:id/health"],
-    ["PUT", "/api/runners/:id/repositories"],
   ].map(([method, pattern]) =>
     api(method!, pattern!, "delegated", "src/runner-control", {
       sample: pattern!.replaceAll(":id", "01JRUNNER0000000000000000A"),
@@ -23,20 +22,20 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
   api("GET", "/api/runners/issue-vms", "delegated", "src/issue-vm"),
   api("GET POST", "/api/runners/agent-accounts", "delegated", "src/account-management"),
   ...[
-    ["PUT", "/api/runners/agent-accounts/order"],
     ["GET PUT", "/api/runners/agent-accounts/payer"],
-    ["GET POST", "/api/runners/agent-accounts/workspace-keys"],
-    ["PUT DELETE", "/api/runners/agent-accounts/workspace-keys/:agent"],
+    ["PUT DELETE", "/api/runners/agent-accounts/provider-keys/:provider"],
+    ["POST", "/api/runners/agent-accounts/provider-keys/:provider/check"],
+    ["PUT DELETE", "/api/runners/agent-accounts/workspace/provider-keys/:provider"],
+    ["POST", "/api/runners/agent-accounts/workspace/provider-keys/:provider/check"],
     ["PUT", "/api/runners/agent-accounts/:id/extra-usage"],
     ["PUT", "/api/runners/agent-accounts/:id/enabled"],
-    ["PATCH DELETE", "/api/runners/agent-accounts/:id"],
+    ["DELETE", "/api/runners/agent-accounts/:id"],
     ["POST", "/api/runners/agent-accounts/:id/sign-in"],
     ["GET POST", "/api/runners/agent-accounts/:id/device"],
     ["DELETE", "/api/runners/agent-accounts/:id/credential"],
     ["PUT", "/api/runners/agent-accounts/:id/token"],
-    ["PUT", "/api/runners/agent-accounts/:id/api-key"],
-    ["POST PUT", "/api/runners/agent-accounts/:id/google-sign-in"],
-    ["POST", "/api/runners/agent-accounts/:id/google-terms"],
+    ["POST PUT", "/api/runners/agent-accounts/:id/browser-sign-in"],
+    ["POST", "/api/runners/agent-accounts/:id/notice"],
   ].map(([method, pattern]) =>
     api(method!, pattern!, "delegated", "src/account-management", {
       via: "/api/runners/agent-accounts",

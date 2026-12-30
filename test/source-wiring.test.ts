@@ -14,7 +14,6 @@ import {
 } from "../src/core";
 import {
   applyWorkItemEvent,
-  resolveDashboardAliasSteps,
   getWorkItem,
   workStartForItemSteps,
   enqueueOutboxOnce,
@@ -26,7 +25,6 @@ import {
 } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import { worktreeBranch, activityDetail, closeClosedIssueTasks } from "../src/loop";
-import { ciBranch } from "../src/loop/sources";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
 import { itemReadiness } from "../src/intake";
 import { saveAndStartWork } from "../src/work-start";
@@ -34,6 +32,7 @@ import { projectLeadId } from "../src/scheduler";
 import { sessionPageActs } from "../src/session-mirror";
 import { createSourceWiring } from "../src/source-wiring";
 import { tempStore } from "./pglite";
+import { saveTracker } from "./trackers";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
@@ -126,7 +125,13 @@ async function connected() {
   issueIntake.start();
   await sessionMirror.start();
 
-  expect((await issueSources.saveSettings("workspace", NAME, { site: "acme" })).ok).toBe(true);
+  expect(
+    (
+      await saveTracker(store.db, issueSources, (_name, value) => value, "workspace", NAME, {
+        site: "acme",
+      })
+    ).ok,
+  ).toBe(true);
   source.grants.set("code", {
     account: { id: "acct", name: "Acme" },
     actor: { id: "actor-admin" },
@@ -199,11 +204,9 @@ test.each(["web-412", "42.Tools_v2"])(
     const start = await store.db.run((q) => workStartForItemSteps(q, "workspace", key));
     expect(start).not.toBeNull();
     const item = (await getWorkItem(store.db, start!.itemId))!;
-    expect(await store.db.run((q) => resolveDashboardAliasSteps(q, "verdicts", key))).toBe(key);
     expect(item.issue?.externalId).toBe(externalId);
     expect(item.branchName).toBe("paws/" + key);
     expect(worktreeBranch(item)).toBe(item.branchName);
-    expect(ciBranch(item)).toBe("paws-ci/" + key);
     expect(parseIssueDetailResponse(await createLiveStatusProvider(store.db).issue(key)).ok).toBe(
       true,
     );
@@ -374,7 +377,6 @@ test("work no source plugin started sends its source nothing", async () => {
     actor: { workspaceId: "workspace", userId: "admin" },
     title: "Old path",
     brief: "Old path",
-    mode: "code",
     source: { provider: "linear", externalId: "lin-1", key: "PAS-1" },
     idempotencyKey: "old-path",
   });
@@ -637,7 +639,6 @@ test("another workspace's work on the same issue id doesn't release a blocker", 
       actor: { workspaceId, userId: "admin" },
       title: "Blocker",
       brief: "Blocker",
-      mode: "code",
       source: { provider: "fake-source", externalId: "iss-0", key: "FAKE-0" },
       idempotencyKey: `blocker:${workspaceId}`,
     });

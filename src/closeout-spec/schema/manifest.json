@@ -5,9 +5,9 @@
   "repository": "https://github.com/pmdroid/closeout",
   "license": "Apache-2.0",
   "files": {
-    "decision.schema.json": "8200783883fe35b540c8b16b8af3ec273a93fe4a48f73dce5655c71425e1c3d3",
-    "evidence.schema.json": "4930ac747f9bc042eac55244af171b26978aee7dfe4e3d9df79bc85149bd7bdb",
-    "policy.schema.json": "70aa14ef00b9436329ac4499dd51ada1cd09b46c7a83ed9bef1a1546b2c34f1e"
+    "decision.schema.json": "c62d78f6407a562e726624cf9ae6e67d304a795571199e7deee7f0c05be6afa5",
+    "evidence.schema.json": "bb462cd970c4a0e1a5e9135825f894ca083d938e57ac4a9ad45791a9e0dc9f9e",
+    "policy.schema.json": "f8b9b0d2f9bebb0d1e5f7938cf77ae8b645e18095dae1ecde10b06968be66cb4"
   },
   "pawsExtensions": [
     "decision.items.stage",
@@ -27,6 +27,16 @@
     "command.parallel",
     "command.fast",
     "review_first",
-    "verify"
+    "verify",
+    "imports.scope",
+    "after",
+    "optional",
+    "profiles",
+    "decision.items.waiting",
+    "evidence.producer.requestedThrough",
+    "evidence.review.issueMatch",
+    "review.issueMatch",
+    "run_in",
+    "evidence.ci.log"
   ]
 }

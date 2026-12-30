@@ -41,7 +41,8 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
       .select({
         provider: v.provider,
         vmId: v.id,
-        name: a.serverType,
+        serverType: a.serverType,
+        location: a.location,
         installation: a.installationId,
       })
       .from(a)
@@ -56,7 +57,10 @@ export function* openVmAllocationsSteps(q: Q, provider?: string, workspaceId?: s
   );
   return rows.map((row) => ({
     ...row,
-    name: row.provider === "hetzner" ? "paws-" + row.vmId.toLowerCase() : row.name,
+    // Invariant: Only a plugin's own ledger entry holds the server's name. The others hold its type, and the server is named after the VM.
+    name: row.installation.startsWith("plugin:")
+      ? row.serverType
+      : "paws-" + row.vmId.toLowerCase(),
   }));
 }
 
@@ -82,7 +86,7 @@ export function* endVmAllocationSteps(
 
 export function* vmAllocationIntervalsSteps(
   q: Q,
-  input: { workspaceId: string; from: number; to: number },
+  input: { workspaceId: string; memberUserId?: string; from: number; to: number },
 ) {
   const { hetznerAllocation: a, issueVm: v } = q.t;
   return yield* q.all(
@@ -98,6 +102,7 @@ export function* vmAllocationIntervalsSteps(
       .where(
         and(
           eq(v.workspaceId, input.workspaceId),
+          input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
           lte(a.startedAt, input.to),
           or(isNull(a.endedAt), gte(a.endedAt, input.from)),
         ),

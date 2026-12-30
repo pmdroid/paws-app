@@ -14,7 +14,7 @@ import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const closeStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -56,7 +56,7 @@ const SOURCES: [RunnerVerdictsMissing, string][] = [
 test("each missing-verdict source gives the same text in the hold and the queue position", async () => {
   const db = await database();
   const { pair, queue } = await workspaceWithRunners(db);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   await queue("waiting");
   for (const [missing, text] of SOURCES) {
     expect(
@@ -90,7 +90,7 @@ test("a plain null verdict reads as unreported, and a discarded one names no rea
 test("placement names the missing link instead of returning null", async () => {
   const db = await database();
   const { pair, queue } = await workspaceWithRunners(db);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   const outcome = (itemId: string) =>
     db.run((q) => itemRunnerVerdictsOutcomeSteps(q, db, { itemId, agent: "claude", now: NOW }));
 
@@ -128,7 +128,7 @@ test("placement names the missing link instead of returning null", async () => {
 test("placement names the failed access check and an explicit denial", async () => {
   const db = await database();
   const { pair, queue, userId } = await workspaceWithRunners(db);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   const outcome = (itemId: string) =>
     db.run((q) => itemRunnerVerdictsOutcomeSteps(q, db, { itemId, agent: "claude", now: NOW }));
 

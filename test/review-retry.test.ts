@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import type { AcpEvent, RunAgentOptions, RunAgentResult } from "../src/acp";
 import { FINDING_FORMAT, reviewInstructions } from "../src/closeout-spec";
-import type { AgentProfiles } from "../src/config";
 import { createAcpReviewer } from "../src/loop";
 
 const finished: RunAgentResult = {
@@ -45,6 +44,7 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
   const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
+    requestedThrough: () => "North",
     ...(signal ? { signal } : {}),
     async agentRunner(options: RunAgentOptions) {
       runs.push(options.runId);
@@ -65,7 +65,7 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
 test("a review cut short without a Paws cancellation runs once more", async () => {
   const { review, runs } = reviewer([cancelled, finished]);
   const result = await review.review(request);
-  expect(result.findings).toEqual([]);
+  expect(result).toMatchObject({ findings: [], requestedThrough: "North" });
   expect(runs).toHaveLength(2);
   expect(new Set(runs).size).toBe(2);
 });
@@ -98,19 +98,12 @@ test("a refused tool call does not fail a review that finishes", async () => {
   expect(runs).toHaveLength(1);
 });
 
-function answering(replies: string[], tokens?: number, agent?: AgentProfiles["reviewer"]["agent"]) {
+function answering(replies: string[], tokens?: number, reviewCommand?: string) {
   const runs: RunAgentOptions[] = [];
   const review = createAcpReviewer({
     pawsRoot: "/tmp/unused",
     launch: () => ({}),
-    ...(agent
-      ? {
-          profiles: async () => ({
-            implementer: { agent: "claude", model: null },
-            reviewer: { agent, model: null },
-          }),
-        }
-      : {}),
+    reviewCommand,
     async agentRunner(options: RunAgentOptions) {
       runs.push(options);
       await options.onEvent?.({
@@ -146,9 +139,8 @@ test("a reviewer that answers with prose and then with findings passes", async (
   expect(result.session).toBe("review-session");
   expect(runs).toHaveLength(2);
   const followUp = runs[1]!;
-  expect(followUp.prompt).toBe(
-    "Your findings were not valid JSON: reply did not contain a JSON array. Send only the findings array.",
-  );
+  expect(followUp.prompt).toContain("Include only findings.");
+  expect(followUp.prompt).toContain(FINDING_FORMAT);
   expect(followUp.resume?.sessionId).toBe("review-session");
   expect(followUp.resume?.replayPrompt).toContain(runs[0]!.prompt);
   expect(followUp.resume?.replayPrompt).toContain(prose);
@@ -176,8 +168,8 @@ test("a review reports the tokens of every turn it took", async () => {
   expect((await answering(["[]"]).review.review(request)).tokens).toBeUndefined();
 });
 
-test("an OpenCode review starts with its /review command over the base to head range", async () => {
-  const { review, runs } = answering([JSON.stringify([finding])], undefined, "opencode");
+test("a review starts with the review command of its agent over the base to head range", async () => {
+  const { review, runs } = answering([JSON.stringify([finding])], undefined, "/review");
   expect((await review.review(request)).findings).toEqual([finding]);
   const lines = runs[0]!.prompt.split("\n");
   expect(lines[0]).toBe("/review");
@@ -188,8 +180,8 @@ test("an OpenCode review starts with its /review command over the base to head r
   expect(runs[0]!.readOnly).toBe(true);
 });
 
-test("a Grok review keeps the Paws review prompt", async () => {
-  const { review, runs } = answering(["[]"], undefined, "grok");
+test("a review without a review command keeps the Paws review prompt", async () => {
+  const { review, runs } = answering(["[]"]);
   await review.review(request);
   expect(runs[0]!.prompt).toBe(
     [

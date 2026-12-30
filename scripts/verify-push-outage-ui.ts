@@ -59,7 +59,7 @@ try {
       await page.goto(`http://127.0.0.1:${server.port}${path}`);
       const banner = page.getByRole("alert", { name: "Push outage on acme/platform" });
       await expect(banner).toBeVisible();
-      await expect(banner).toContainText("GitHub refuses pushes from the Paws app since ");
+      await expect(banner).toContainText(" refuses pushes from the Paws app since ");
       await expect(banner).toContainText("Pushes wait and retry.");
       await expect(banner).toContainText("denied to paws-helper[bot].");
       await expect(

@@ -1,10 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { eq } from "drizzle-orm";
-import type { AgentProfiles } from "../src/config";
-import { insertIssueVmSteps, setIssueVmRunnerSteps, syncSteps, type ProbeProfile } from "../src/db";
+import type { AgentProfile, AgentProfiles } from "../src/config";
+import {
+  insertIssueVmSteps,
+  issueVmByIdSteps,
+  issueVmItemAgentsSteps,
+  setIssueVmRunnerSteps,
+  syncSteps,
+  type ProbeProfile,
+} from "../src/db";
 import {
   placeAndReportIssueVmSteps,
+  type AdmissionProfiles,
   type IssueVmPlacementState,
 } from "../src/loop/issue-vm-placement";
 import { createRunnerModels } from "../src/runner-models";
@@ -31,24 +38,33 @@ async function newRunner() {
   closers.push(close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
   let now = NOW;
-  const runnerId = await pair("issue-vm", 1, null);
+  const runnerId = await pair("issue-vm");
   await signInFixtureRunner(db, runnerId, "codex");
   const work = createRunnerWork({
     store: db,
     now: () => now,
-    keyId: "needed",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32),
   });
   const models = createRunnerModels({
     store: db,
     work,
     now: () => now,
-    defaultProfiles: () => ({
-      implementer: { agent: "claude", model: "opus" },
-      reviewer: { agent: "codex", model: "gpt-6.2-sol" },
-    }),
   });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerExecutionUsage).values(
+      [OPUS, SOL].map(({ agent, model }) => ({
+        commandId: workspaceId(),
+        runnerId,
+        ownerUserId: userId,
+        agent,
+        model,
+        role: "implementer" as const,
+        purpose: "work" as const,
+        startedAt: NOW - 1,
+        endedAt: NOW,
+      })),
+    ),
+  );
   return {
     async waits(itemId: string, probeProfiles?: ProbeProfile[], createdAt = NOW) {
       await queue(itemId);
@@ -197,15 +213,76 @@ test("a restarted item's new VM ignores the order of the run before it", async (
   expect((await runner.probes(9)).slice(0, 2)).toEqual(["codex default", "claude default"]);
 });
 
-test("a VM without saved profiles probes its agent's models first, as before", async () => {
+test("a VM without saved profiles probes only its agent's models", async () => {
   const runner = await newRunner();
   await runner.waits("one");
-  expect(await runner.probes(9)).toEqual([
-    "claude default",
-    "claude opus",
-    "codex default",
-    "codex gpt-6.2-sol",
-  ]);
+  expect(await runner.probes(9)).toEqual(["claude default", "claude opus"]);
+});
+
+test("a VM probes the agents of its item's run after its item changed them", async () => {
+  const runner = await newRunner();
+  await runner.waits("one", [OPUS, OPUS]);
+  expect(await runner.probes(9)).toEqual(["claude default", "claude opus"]);
+  await runner.starts("one", OPUS, SOL);
+  expect(await runner.probes(9)).toEqual(["codex default", "codex gpt-6.2-sol"]);
+});
+
+test("a waiting item's changed agents replace the ones its VM was made for", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
+  const runnerId = await pair("issue-vm");
+  await queue("one");
+  const vmId = await db.transaction(function* (q) {
+    const id = yield* insertIssueVmSteps(q, {
+      workspaceId: workspace.id,
+      memberUserId: userId,
+      itemId: "one",
+      provider: "host",
+      spec: {
+        vcpus: 4,
+        memoryGb: 8,
+        diskGb: null,
+        packages: ["jq"],
+        probeAgent: "claude",
+        probeProfiles: [OPUS, OPUS],
+      },
+      now: NOW,
+    });
+    yield* setIssueVmRunnerSteps(q, { id, runnerId });
+    return id;
+  });
+  let profiles: AdmissionProfiles = {
+    implementer: { agent: "codex", model: "gpt-6.2-sol" },
+    reviewer: { agent: "claude", model: "opus" },
+    refusedRoute: { agent: "opencode", model: null },
+  };
+  const state = {
+    now: () => NOW,
+    repositoryAdmissions: new Map(),
+    admissionProfilesSteps: () => syncSteps(() => profiles),
+    options: { issueVm: () => syncSteps(() => null) },
+  } as unknown as IssueVmPlacementState;
+  const place = () => db.transaction((q) => placeAndReportIssueVmSteps(state, q, "one"));
+  const saved = async () => ({
+    spec: (await db.run((q) => issueVmByIdSteps(q, vmId)))?.spec,
+    agents: [...(await db.run((q) => issueVmItemAgentsSteps(q, runnerId)))!],
+  });
+  await place();
+  expect(await saved()).toEqual({
+    spec: {
+      vcpus: 4,
+      memoryGb: 8,
+      diskGb: null,
+      packages: ["jq"],
+      probeAgent: "codex",
+      probeProfiles: [SOL, OPUS, { agent: "opencode", model: null }],
+    },
+    agents: ["codex", "claude", "opencode"],
+  });
+  profiles = { implementer: { agent: "claude", model: "opus" }, reviewer: OPUS as AgentProfile };
+  await place();
+  expect((await saved()).agents).toEqual(["claude"]);
 });
 
 test("a new VM is placed with what both roles need, the implementer first", async () => {

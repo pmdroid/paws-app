@@ -1,23 +1,37 @@
-import type { DoctorCheck } from "../doctor";
+import type { CodeHostFacts, DoctorCheck } from "../doctor";
 import { journalCaught } from "../journal";
 import type { HostConnection, IssueProviderHealthRow } from "../plugins";
 import type { ServerCodeHost } from "./code-host-webhook";
 
-const HEALTH_TIMEOUT_MS = 20_000;
+const HEALTH_TIMEOUT_MS = 10_000;
 
 /* Invariant: null without a code host, so Doctor names the missing plugin and shows nothing as broken. */
 export async function codeHostChecks(
   codeHost: Pick<ServerCodeHost, "plugin" | "context"> | null,
   scope: { workspaceId: string | null; repositories: readonly string[] },
-): Promise<DoctorCheck[] | null> {
+): Promise<CodeHostFacts | null> {
   if (!codeHost) return null;
-  const { plugin, context } = codeHost;
+  const { definition, label, repositorySetup, texts } = codeHost.plugin;
+  return {
+    name: definition.name,
+    label,
+    app: repositorySetup?.text.app ?? null,
+    texts: texts.health,
+    rows: await hostRows(codeHost, scope),
+  };
+}
+
+async function hostRows(
+  { plugin, context }: Pick<ServerCodeHost, "plugin" | "context">,
+  scope: { workspaceId: string | null; repositories: readonly string[] },
+): Promise<DoctorCheck[]> {
   const failed = (detail: string): DoctorCheck[] => [
     {
       name: plugin.definition.name,
+      label: plugin.label,
       ok: false,
       detail,
-      fix: "Connect it in Workspace > Integrations.",
+      fix: "Connect it on its page in Workspace › Plugins.",
     },
   ];
   const read = async (connection: HostConnection) => {
@@ -47,8 +61,10 @@ export async function codeHostChecks(
 }
 
 /* Why: A row that passes and still names a fix is advice. */
-function doctorRow({ id, ok, detail, fix }: IssueProviderHealthRow): DoctorCheck {
-  const row = { name: id, ok, detail: detail ?? (ok ? "ok" : "needs attention") };
+function doctorRow({ id, label, ok, detail, fix, level }: IssueProviderHealthRow): DoctorCheck {
+  const row = { name: id, label, ok, detail: detail ?? (ok ? "ok" : "needs attention") };
+  if (ok && level === "warn") return { ...row, warn: true };
+  if (ok && level === "note") return { ...row, note: true };
   if (fix === undefined) return row;
   return ok ? { ...row, note: true } : { ...row, fix };
 }

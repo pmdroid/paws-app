@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import {
   auditWorkspaceAccessSteps,
   listMcpGrantsSteps,
@@ -19,43 +19,25 @@ import {
   type ReadRepositoryAccess,
 } from "../mcp";
 import type { WorkFileStorage } from "../work-files";
-import { JsonBodyError, jsonResponse, readBoundedJson } from "../webhook-body";
+import { JsonBodyError, jsonResponse } from "../webhook-body";
+import { readBody, send, type RouteContract } from "../http-contract";
+import { connectionContracts as routes } from "./http-contracts";
 import type { WorkspacePrincipal } from "../workspace";
 import { authorizeMcpGrant } from "./grant-check";
 
-export const MCP_CONNECTIONS_API_PATH = "/api/mcp-connections";
-const REVOKE_PATH = "/api/mcp-connections/revoke";
-const START_REPOSITORIES_PATH = "/api/mcp-connections/start-repositories";
-const START_REQUESTS_PATH = "/api/mcp-connections/start-requests";
-const DECIDE_START_PATH = "/api/mcp-connections/start-requests/decide";
-const FILE_REQUESTS_PATH = "/api/mcp-connections/file-requests";
-const DECIDE_FILE_PATH = "/api/mcp-connections/file-requests/decide";
+export const MCP_CONNECTIONS_API_PATH = routes.list.path;
+const REVOKE_PATH = routes.revoke.path;
+const START_REPOSITORIES_PATH = routes.repositories.path;
+const START_REQUESTS_PATH = routes.starts.path;
+const DECIDE_START_PATH = routes.decideStart.path;
+const FILE_REQUESTS_PATH = routes.files.path;
+const DECIDE_FILE_PATH = routes.decideFile.path;
 const REVOKE_BODY_LIMIT = 4096;
 const START_BODY_LIMIT = 64 * 1024;
 
-const RevokeBody = z.object({ id: z.string().min(1).max(64) }).strict();
-const StartRepositoriesBody = z
-  .object({
-    id: z.string().min(1).max(64),
-    startRepositories: z.array(z.string().min(1).max(200)).max(500),
-  })
-  .strict();
-const DecideFileBody = z
-  .object({ id: z.string().min(1).max(64), decision: z.enum(["approve", "refuse"]) })
-  .strict();
-const DecideStartBody = z
-  .object({
-    itemId: z.string().min(1).max(64),
-    connectionId: z.string().min(1).max(64),
-    version: z.number().int().nonnegative(),
-    requestedAt: z.iso.datetime(),
-    decision: z.enum(["approve", "refuse"]),
-  })
-  .strict();
-
 type McpConnectionState = "active" | "expired" | "revoked";
 
-type McpConnectionView = {
+export type McpConnectionView = {
   id: string;
   label: string;
   client: string | null;
@@ -104,7 +86,8 @@ function connectionView(
   };
 }
 
-const error = (message: string, status: number) => jsonResponse({ error: message }, status);
+const error = (contract: RouteContract, message: string, status: number) =>
+  send(contract, status, { error: message });
 
 export type McpConnectionsOptions = {
   store: Db;
@@ -124,7 +107,7 @@ export async function handleMcpConnectionsRequest(
     return null;
   const { workspaceId, userId } = options.principal;
   if (pathname === MCP_CONNECTIONS_API_PATH) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
+    if (request.method !== "GET") return methodNotAllowed(routes.list, "GET");
     const now = options.now();
     const { rows, repositories } = await options.store.run(function* (q) {
       const grants = yield* listMcpGrantsSteps(q, workspaceId, userId, now);
@@ -133,17 +116,17 @@ export async function handleMcpConnectionsRequest(
         : [];
       return { rows: grants, repositories: names };
     });
-    return jsonResponse({
+    return send(routes.list, 200, {
       connections: rows.map((row) => connectionView(row, now, repositories)),
     });
   }
   if (pathname === START_REPOSITORIES_PATH) return updateStartRepositories(request, options);
   if (pathname === START_REQUESTS_PATH) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
+    if (request.method !== "GET") return methodNotAllowed(routes.starts, "GET");
     const pending = await options.store.run((q) =>
       pendingMcpStartRequestsSteps(q, workspaceId, userId),
     );
-    return jsonResponse({
+    return send(routes.starts, 200, {
       startRequests: pending.map((row) => ({
         itemId: row.itemId,
         connectionId: row.grantId,
@@ -154,11 +137,11 @@ export async function handleMcpConnectionsRequest(
   }
   if (pathname === DECIDE_START_PATH) return decideStart(request, options);
   if (pathname === FILE_REQUESTS_PATH) {
-    if (request.method !== "GET") return methodNotAllowed("GET");
+    if (request.method !== "GET") return methodNotAllowed(routes.files, "GET");
     const pending = await options.store.run((q) =>
       pendingMcpFileWritesSteps(q, workspaceId, userId),
     );
-    return jsonResponse({
+    return send(routes.files, 200, {
       fileRequests: pending.map((row) => ({
         id: row.id,
         itemId: row.itemId,
@@ -173,12 +156,15 @@ export async function handleMcpConnectionsRequest(
     });
   }
   if (pathname === DECIDE_FILE_PATH) return decideFile(request, options);
-  if (pathname !== REVOKE_PATH) return error("Not found.", 404);
-  if (request.method !== "POST") return methodNotAllowed("POST");
-  const body = await readBody(request, REVOKE_BODY_LIMIT, "Choose a connection to revoke.");
-  if (body instanceof Response) return body;
-  const parsed = RevokeBody.safeParse(body.value);
-  if (!parsed.success) return error("Choose a connection to revoke.", 400);
+  if (pathname !== REVOKE_PATH) return jsonResponse({ error: "Not found." }, 404);
+  if (request.method !== "POST") return methodNotAllowed(routes.revoke, "POST");
+  const parsed = await body(
+    routes.revoke,
+    request,
+    REVOKE_BODY_LIMIT,
+    "Choose a connection to revoke.",
+  );
+  if (parsed instanceof Response) return parsed;
   const now = options.now();
   const revoked = await options.store.transaction(function* (q) {
     const done = yield* revokeMcpGrantSteps(q, {
@@ -198,24 +184,25 @@ export async function handleMcpConnectionsRequest(
       });
     return done;
   });
-  return revoked ? jsonResponse({ revoked: true }) : error("Connection not found.", 404);
+  return revoked
+    ? send(routes.revoke, 200, { revoked: true })
+    : error(routes.revoke, "Connection not found.", 404);
 }
 
-async function readBody(
+async function body<S extends z.ZodType>(
+  contract: RouteContract & { request: S },
   request: Request,
   limit: number,
   invalid: string,
-): Promise<{ value: unknown } | Response> {
+) {
   try {
-    return { value: await readBoundedJson(request, limit) };
+    return { data: await readBody(contract, request, limit) };
   } catch (caught) {
-    if (caught instanceof JsonBodyError)
-      return caught.reason === "size"
-        ? error("Request body is too large.", 413)
-        : caught.reason === "type"
-          ? error("JSON is required.", 415)
-          : error(invalid, 400);
-    return error(invalid, 400);
+    if (caught instanceof JsonBodyError && caught.reason === "size")
+      return error(contract, "Request body is too large.", 413);
+    if (caught instanceof JsonBodyError && caught.reason === "type")
+      return error(contract, "JSON is required.", 415);
+    return error(contract, invalid, 400);
   }
 }
 
@@ -224,12 +211,10 @@ async function updateStartRepositories(
   request: Request,
   options: { store: Db; principal: WorkspacePrincipal; now: () => number },
 ): Promise<Response> {
-  if (request.method !== "POST") return methodNotAllowed("POST");
+  if (request.method !== "POST") return methodNotAllowed(routes.repositories, "POST");
   const invalid = "Choose a connection and its repositories.";
-  const body = await readBody(request, START_BODY_LIMIT, invalid);
-  if (body instanceof Response) return body;
-  const parsed = StartRepositoriesBody.safeParse(body.value);
-  if (!parsed.success) return error(invalid, 400);
+  const parsed = await body(routes.repositories, request, START_BODY_LIMIT, invalid);
+  if (parsed instanceof Response) return parsed;
   const { workspaceId, userId } = options.principal;
   const { id } = parsed.data;
   const names = [...new Set(parsed.data.startRepositories.map((name) => name.toLowerCase()))];
@@ -263,21 +248,24 @@ async function updateStartRepositories(
     });
     return "updated" as const;
   });
-  if (result === "missing") return error("Connection not found.", 404);
-  if (result === "read_only") return error("This connection can't add or start work.", 409);
+  if (result === "missing") return error(routes.repositories, "Connection not found.", 404);
+  if (result === "read_only")
+    return error(routes.repositories, "This connection can't add or start work.", 409);
   if (result === "outside")
-    return error("Approve starts in advance only in repositories this connection can see.", 400);
-  return jsonResponse({ startRepositories: names.sort() });
+    return error(
+      routes.repositories,
+      "Approve starts in advance only in repositories this connection can see.",
+      400,
+    );
+  return send(routes.repositories, 200, { startRepositories: names.sort() });
 }
 
 /* Invariant: Approve or refuse a start an MCP client asked for: the member who asked, or an admin. */
 async function decideStart(request: Request, options: McpConnectionsOptions): Promise<Response> {
-  if (request.method !== "POST") return methodNotAllowed("POST");
+  if (request.method !== "POST") return methodNotAllowed(routes.decideStart, "POST");
   const invalid = "Choose a start request and approve or refuse it.";
-  const body = await readBody(request, REVOKE_BODY_LIMIT, invalid);
-  if (body instanceof Response) return body;
-  const parsed = DecideStartBody.safeParse(body.value);
-  if (!parsed.success) return error(invalid, 400);
+  const parsed = await body(routes.decideStart, request, REVOKE_BODY_LIMIT, invalid);
+  if (parsed instanceof Response) return parsed;
   const { workspaceId, userId } = options.principal;
   const now = options.now();
   const result = await decideMcpStart(options.store, {
@@ -293,8 +281,8 @@ async function decideStart(request: Request, options: McpConnectionsOptions): Pr
     readRepository: options.readRepository ?? unconfirmedRepositoryAccess,
     now,
   });
-  if (!result.ok) return error(result.message, result.status);
-  return jsonResponse({
+  if (!result.ok) return error(routes.decideStart, result.message, result.status);
+  return send(routes.decideStart, 200, {
     id: result.item.key,
     state: result.item.state,
     resolution: result.request.resolution,
@@ -310,13 +298,12 @@ async function decideFile(
     workFiles?: WorkFileStorage;
   },
 ): Promise<Response> {
-  if (request.method !== "POST") return methodNotAllowed("POST");
+  if (request.method !== "POST") return methodNotAllowed(routes.decideFile, "POST");
   const invalid = "Choose a file request and approve or refuse it.";
-  const body = await readBody(request, REVOKE_BODY_LIMIT, invalid);
-  if (body instanceof Response) return body;
-  const parsed = DecideFileBody.safeParse(body.value);
-  if (!parsed.success) return error(invalid, 400);
-  if (options.workFiles === undefined) return error("Paws has no place to keep files.", 503);
+  const parsed = await body(routes.decideFile, request, REVOKE_BODY_LIMIT, invalid);
+  if (parsed instanceof Response) return parsed;
+  if (options.workFiles === undefined)
+    return error(routes.decideFile, "Paws has no place to keep files.", 503);
   const now = options.now();
   const result = await decideMcpFileWrite(options.store, options.workFiles, {
     workspaceId: options.principal.workspaceId,
@@ -326,13 +313,12 @@ async function decideFile(
     authorize: (grantId) => authorizeMcpGrant(options.store, grantId, now),
     now,
   });
-  if (!result.ok) return error(result.message, result.status);
-  return jsonResponse({ id: result.request.id, status: result.request.status });
+  if (!result.ok) return error(routes.decideFile, result.message, result.status);
+  return send(routes.decideFile, 200, { id: result.request.id, status: result.request.status });
 }
 
-function methodNotAllowed(allow: string): Response {
-  return Response.json(
-    { error: "Method not allowed." },
-    { status: 405, headers: { allow, "cache-control": "no-store" } },
-  );
+function methodNotAllowed(contract: RouteContract, allow: string): Response {
+  const response = error(contract, "Method not allowed.", 405);
+  response.headers.set("allow", allow);
+  return response;
 }

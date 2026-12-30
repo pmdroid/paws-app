@@ -9,7 +9,7 @@ Paws picks up issues you delegate in Linear or start from its dashboard, runs co
 
 To delegate issues from Linear, [link your Linear account](docs/workspace-access.md#link-your-linear-account) after signing in with GitHub. To send work events to another service, configure [workspace webhooks](docs/workspace-webhooks.md).
 
-Workspace › Integrations lists the prerequisite checks under Prerequisites. Paws starts work once they pass.
+Workspace › Health lists the prerequisite checks under Prerequisites: Paws' own checks first, then a section for each installed plugin with that plugin's own checks, its version and a link to its settings. A plugin that isn't installed, or is off for the workspace, shows nothing. Coding agents show what Paws holds for them: their accounts, logins that need signing in again, quotas and token expiry. Exporters show their last export, and plugins such as 1Password, MCP and Sentry run their own setup check. Checks that ask GitHub or an issue tracker show their answer from the last five minutes; **Check again** asks again. Paws starts work once they pass.
 
 ## Install the control plane from the package
 
@@ -48,7 +48,6 @@ Delegate an issue to the Paws app in Linear. Follow progress in the issue's agen
 - [Review checks and evidence](docs/closeout.md).
 - [Project context](docs/project-context.md).
 - [Declare your repository's runtimes](docs/runtimes.md).
-- [Add local implementation skills](docs/local-skills.md).
 - [Write a Closeout policy](docs/closeout-policy.md).
 - [Connect an MCP client](docs/mcp.md).
 
@@ -92,10 +91,6 @@ sudo apt-get update && sudo apt-get install paws-runner
 ```
 
 The repository serves `amd64` and `arm64` packages in `stable main`, retaining the newest 10 versions per package. Pin an available version with `apt-get install paws-runner=0.1.83`. Runner installation procedures are unchanged.
-
-The package recommends `prometheus-node-exporter`, which apt installs unless you pass `--no-install-recommends`. When the exporter's `ARGS` in `/etc/default/prometheus-node-exporter` are missing, empty (the distro default) or set to `--web.listen-address=<this runner's Tailscale IPv4>:9100`, package configuration changes them to `ARGS="--web.listen-address=127.0.0.1:9100"` and restarts `prometheus-node-exporter.service`. It leaves any other `ARGS` alone.
-
-Every 30 seconds the runner reads the exporter at `127.0.0.1:9100`, or at the IPv4 `--web.listen-address` on port 9100 from those `ARGS`, and sends CPU, memory, root filesystem, load, network, disk busy and memory pressure values to Paws, which exports them over OTLP as `runner.host` metrics. While the exporter can't be reached, the runner tries again every 10 minutes.
 
 To set up the dnf repository by hand, create `/etc/yum.repos.d/paws.repo`:
 

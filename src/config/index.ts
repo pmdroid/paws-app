@@ -1,17 +1,14 @@
 export { loadDeploymentDefaults, loadEnv, DEFAULT_HOST, DEFAULT_PORT } from "./env";
 export type { EnvSource, PawsEnv } from "./env";
 export {
-  SETTINGS_CONVERSION,
   emptyConfigFile,
-  IMPLEMENTERS,
-  isImplementer,
   loadSettings,
   parseConfigToml,
   configFromSections,
   writeFindingsGroupingTime,
   writeMemberVmProviderOff,
 } from "./file";
-export type { ImplementerName, PawsConfigFile } from "./file";
+export type { PawsConfigFile } from "./file";
 export {
   readSettingSections,
   readSettingsDefaults,
@@ -22,10 +19,9 @@ export {
   useSettingsStore,
 } from "./settings-store";
 export type { SettingSections } from "./settings-store";
-export { MEMBER_VM_PROVIDERS, memberVmSection } from "./member-vm";
-export type { MemberVmProviderName, VmSizes } from "./member-vm";
+export { memberVmSection } from "./member-vm";
+export type { VmSizes } from "./member-vm";
 export { issueVmSettings, parseIssueVmSettings, writeIssueVmSettings } from "./issue-vm";
-export { migrateVmOptions } from "./vm-options-migration";
 export type { IssueVmSettings, StoredIssueVmSettings } from "./issue-vm";
 export {
   experimentalSettings,
@@ -34,32 +30,22 @@ export {
   writeExperimentalSettings,
 } from "./experimental";
 export type { ExperimentalSettings } from "./experimental";
-export {
-  isLinearSessionDetail,
-  linearQuestionMirror,
-  linearSessionDetail,
-  writeLinearQuestionMirror,
-  writeLinearSessionDetail,
-} from "./linear-session";
-export type { LinearSessionDetail } from "./linear-session";
 export { ensureLayout, pawsPaths } from "./paths";
 export type { PawsPaths } from "./paths";
 export {
-  CONFIG_FILE_RETIRED,
   databaseUrlOf,
   loadRuntime,
   maxAwakeMsFrom,
   roleOf,
   installedPluginsOff,
-  integrationEnvironment,
   webhookChecksNeeded,
-  linearOrGitHubCredential,
   signInModeOf,
   startupSettings,
 } from "./runtime";
 export type { PawsRole, RuntimeConfig, SignInSetting } from "./runtime";
 export {
   GITHUB_APP_RECORD,
+  appSchema as gitHubAppSchema,
   gitHubAppSources,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
@@ -83,14 +69,11 @@ export type { SettingSource } from "./env-settings";
 export {
   agentPresetsSchema,
   agentProfileSchema,
-  noteRetiredProfiles,
   presetNamed,
   profilesProblem,
-  reviewPath,
-  versionedModel,
+  sharesModel,
 } from "./agents";
 export type { AgentPresets, AgentProfile, AgentProfiles } from "./agents";
-export { AGENTS_EXAMPLE_LINE, readInstallationAgents } from "./installation-agents";
 
 export {
   DEFAULT_CONFLICT_PRONE_AFTER,
@@ -101,7 +84,6 @@ export {
   MAIN_MOVED,
   MAX_MERGE_PARALLEL,
   MERGE_ORDERS,
-  MERGE_OVERRIDES_IGNORED,
   parseMergePolicy,
   mergeLaneKey,
   readMergeSettings,
@@ -141,7 +123,7 @@ export {
 } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
+export { loadNetworkControl, loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,
@@ -155,14 +137,6 @@ export {
   saveVmProviderToken,
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
-export { readTailscaleAuthKey, tailscaleAuthKeyPath } from "./tailscale";
 
-export {
-  parseProjectSkillRoots,
-  projectSkillsRoot,
-  readProjectSkillRoots,
-  writeProjectSkills,
-} from "./skills";
-export type { ProjectSkills } from "./skills";
 export { resolveBriefTemplate, writeBriefTemplates } from "./brief";
 export type { BriefTemplates } from "./brief";

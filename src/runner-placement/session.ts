@@ -1,3 +1,4 @@
+import { savedRunnerCommand } from "../runner-protocol";
 import {
   getWorkItemSteps,
   hasLiveIssueVm,
@@ -25,11 +26,7 @@ type SessionHolder = {
 export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder | undefined> {
   const rows = yield* itemSessionResultsSteps(q, itemId);
   for (const row of rows) {
-    const command = JSON.parse(
-      Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
-        "utf8",
-      ),
-    ) as {
+    const command = savedRunnerCommand(row.envelope) as {
       runnerId?: string;
       runId?: string;
       checkpoint?: boolean;
@@ -95,14 +92,7 @@ export function* runRunnerSteps(
     (row.kind === "review" ||
       (row.kind === "run" &&
         row.envelope !== null &&
-        (
-          JSON.parse(
-            Buffer.from(
-              (JSON.parse(row.envelope) as { payload: string }).payload,
-              "base64url",
-            ).toString("utf8"),
-          ) as { checkpoint?: boolean }
-        ).checkpoint === false));
+        (savedRunnerCommand(row.envelope) as { checkpoint?: boolean }).checkpoint === false));
   return { previousRunnerId: backToSession ? input.sessionRunnerId : row.runnerId };
 }
 
@@ -110,11 +100,9 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
   const row = yield* lastRunResultSteps(q, itemId);
   if (!row) return null;
   if ((JSON.parse(row.payload) as { handedOver?: boolean }).handedOver !== true) return null;
-  const command = JSON.parse(
-    Buffer.from((JSON.parse(row.envelope) as { payload: string }).payload, "base64url").toString(
-      "utf8",
-    ),
-  ) as { repository?: { id?: string; owner?: string; repo?: string } };
+  const command = savedRunnerCommand(row.envelope) as {
+    repository?: { id?: string };
+  };
   const current = runId ? yield* runPlacementCommandSteps(q, runId) : undefined;
   if (current && current.runnerId !== row.runnerId) return null;
 
@@ -122,10 +110,6 @@ export function* handedOverFromSteps(q: Q, itemId: string, runId?: string | null
   return {
     from: row.runnerId,
     ...(repository?.id ? { repository: repository.id } : {}),
-    // Why: Commands stored before runners read through Paws name the owner and the repository.
-    ...(repository?.owner && repository.repo
-      ? { repository: `${repository.owner}/${repository.repo}` }
-      : {}),
   };
 }
 

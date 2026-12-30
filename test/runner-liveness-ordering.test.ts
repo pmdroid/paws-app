@@ -1,5 +1,5 @@
+import { runnerAgentRules } from "../src/plugins";
 import { expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import {
   beginImplementRun,
   bindLinearSessionTask,
@@ -10,13 +10,9 @@ import {
   recordLinearInstallation,
 } from "../src/db";
 import { createRunnerWork, createRunnerWorkHttp, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
-import {
-  MINIMUM_RUNNER_VERSION,
-  verifyRunnerCommand,
-  type RunnerCommand,
-} from "../src/runner-protocol";
+import { checkRunnerCommand, type RunnerCommand } from "../src/runner-protocol";
 import { issueWorkspaceBootstrap, workspaceTokenHash } from "../src/workspace";
-import { seed } from "./pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { repositoryBinding } from "./repository-binding";
 
@@ -68,15 +64,12 @@ async function fixture() {
   await bindLinearSessionTask(db, "session", item.delegationId, { actorId: "owner" });
   const repository = { id: "fixture/repository", baseSha: "a".repeat(40) };
   await bindWorkItemRepository(db, item.id, repositoryBinding(repository));
-  const keys = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: keys.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.now,
   });
-  const host = { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") };
+  const host = { runnerVersion: CURRENT_RUNNER_RELEASE };
   const command = (generation: number): Extract<RunnerCommand, { type: "run" }> => ({
     id: `work-${generation}`,
     type: "run",
@@ -95,7 +88,6 @@ async function fixture() {
     db,
     clock,
     work,
-    publicKey: keys.publicKey,
     runId: run.id,
     command,
     async heartbeat(
@@ -103,19 +95,7 @@ async function fixture() {
       liveAfter?: number,
       terminated?: { runId: string; generation: number; commandId: string }[],
     ) {
-      return work.heartbeat(
-        "box",
-        1,
-        host,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        live,
-        undefined,
-        terminated,
-        liveAfter,
-      );
+      return work.heartbeat("box", host, undefined, undefined, live, terminated, liveAfter);
     },
     async row() {
       const [row] = await db.run((q) =>
@@ -171,8 +151,8 @@ test.each(["closeoutStopLimits", "testRetries"] as const)(
         const { commands } = (await response!.json()) as { commands: unknown[] };
         expect(commands).toHaveLength(1);
         expect(
-          verifyRunnerCommand(commands[0], {
-            trustedKeys: new Map([["fixture", f.publicKey]]),
+          checkRunnerCommand(commands[0], {
+            agentRules: runnerAgentRules,
             runnerId: "box",
             workspaceId: command.workspaceId,
             now: f.clock.now,

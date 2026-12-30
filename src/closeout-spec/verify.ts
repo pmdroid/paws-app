@@ -12,6 +12,8 @@ import type {
   ResolvedVerify,
 } from "./types";
 
+export const VERIFY_INPUTS_CHANGED = "Verifier inputs changed during Closeout";
+
 type Ref = { id: string; sha256: string };
 type StageVerdict =
   | { kind: "pass"; evidence: readonly Ref[] }
@@ -106,16 +108,17 @@ export async function verifyItems(
   policy: ResolvedPolicy,
   registry: VerifyStages | undefined,
   root: string | undefined,
-  execute: boolean,
+  execute?: string,
 ): Promise<void> {
   if (!registry || !root || policy.source === "none" || !decision.candidate.task) return;
   const task = decision.candidate.task;
-  // Invariant: Re-read every binding after the last verifier finishes. An earlier scenario can change while another check runs.
+  // Invariant: Re-read the binding after the verifier finishes, and again with the final decision. A scenario can change while a check runs.
   const checks: (() => Promise<void>)[] = [];
   const resolve = (item: ResolvedVerify) =>
     registry.resolve(item.stageId, structuredClone(item.config), item.id);
   for (const item of policy.items) {
     if (item.kind !== "verify" || "supported" in item) continue;
+    if (execute !== undefined && item.id !== execute) continue;
     const row = decision.items.find((entry) => entry.id === item.id && entry.kind === "verify");
     if (!row || row.state !== "unsupported") continue;
     const { base, head } = decision;
@@ -132,7 +135,7 @@ export async function verifyItems(
       const saved = await readReceipt(file, key);
       const result =
         saved ??
-        (execute
+        (execute !== undefined
           ? validate(await stage.run({ base, head, itemId: item.id, policyDigest: policy.digest }))
           : undefined);
       const info = {
@@ -162,7 +165,7 @@ export async function verifyItems(
           }
           if (binding(identity, item, now) !== key) {
             row.state = "stale";
-            row.message = "Verifier inputs changed during Closeout";
+            row.message = VERIFY_INPUTS_CHANGED;
             return;
           }
           if (!saved) {
@@ -213,5 +216,5 @@ export async function verifyItems(
 function unavailable(row: DecisionItem, error: unknown, task: string) {
   journalCaught(error, "verifyItems", task);
   row.state = "invalid";
-  row.message = "Verifier unavailable or result invalid";
+  row.message = `${row.id} could not run, or its answer is not one that Paws can use.`;
 }

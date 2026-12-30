@@ -23,13 +23,14 @@ export default {
     syncSteps(() => ({
       repository: ACME.repository,
       agent: profile.agent,
+      agentLabel: profile.agent,
       model: profile.model ?? null,
       runners: [{ id: runnerId, name: "test", rejection: null, hostConfig: null }],
     })),
   agent: () => [],
   async run(proof) {
     const { pair } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     let status = 429;
     let reads = 0;

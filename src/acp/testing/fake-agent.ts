@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { journalCaught } from "../../journal";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { askProvider } from "./fake-inference";
 import { createInterface } from "node:readline";
 import {
   existsSync,
@@ -48,7 +49,7 @@ const state: FakeResult = {
     ...(process.env.GH_CONFIG_DIR ? { ghConfig: ghConfig(process.env.GH_CONFIG_DIR) } : {}),
     sshAuthSock: present("SSH_AUTH_SOCK"),
     aws: Object.keys(process.env).some((key) => key.startsWith("AWS_") && present(key)),
-    ...(present("OPENROUTER_API_KEY") ? { openRouterApiKey: process.env.OPENROUTER_API_KEY } : {}),
+    names: Object.keys(process.env).sort(),
     ...(present("OPENCODE_CONFIG_CONTENT")
       ? { openCodeConfig: process.env.OPENCODE_CONFIG_CONTENT }
       : {}),
@@ -88,25 +89,13 @@ const spawnSteps = (() => {
   return script.sessions[Math.min(spawned, script.sessions.length - 1)]!;
 })();
 
-function redactYaml(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(redactYaml);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-        key,
-        key === "oauth_token" ? typeof item : redactYaml(item),
-      ]),
-    );
-  }
-  return value;
-}
-
 function ghConfig(directory: string) {
   const hosts = join(directory, "hosts.yml");
+  const config = join(directory, "config.yml");
   if (!existsSync(hosts)) return { directory, directoryMode: statSync(directory).mode & 0o777 };
   let parsed: unknown = null;
   try {
-    parsed = redactYaml(Bun.YAML.parse(readFileSync(hosts, "utf8")));
+    parsed = Bun.YAML.parse(readFileSync(hosts, "utf8"));
   } catch (caughtError2) {
     journalCaught(caughtError2, "fake-agent.ghConfig.parse", null, "test fixture parse");
     parsed = null;
@@ -116,6 +105,7 @@ function ghConfig(directory: string) {
     directoryMode: statSync(directory).mode & 0o777,
     hostsMode: statSync(hosts).mode & 0o777,
     hosts: parsed,
+    ...(existsSync(config) ? { config: Bun.YAML.parse(readFileSync(config, "utf8")) } : {}),
   };
 }
 
@@ -461,6 +451,11 @@ async function runSteps(steps: FakeStep[], prompt: number | string | null): Prom
           error: error instanceof Error ? error.message : String(error),
         });
       }
+      persist();
+      continue;
+    }
+    if (step.type === "inference") {
+      state.inference = await askProvider();
       persist();
       continue;
     }

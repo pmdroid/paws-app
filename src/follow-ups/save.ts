@@ -1,4 +1,4 @@
-import { LINEAR_PROVIDER, type SubIssueDraft, repositoryIdOf } from "../core";
+import { repositoryIdOf, type SubIssueDraft } from "../core";
 import {
   delegatedLinearUserIdSteps,
   itemOwnerScopeRowSteps,
@@ -25,11 +25,9 @@ import {
 } from "../db";
 import { saveWorkSteps, startWorkSteps, type StartActor, type StartRefusal } from "../work-start";
 
-export type FollowUpKind = "plan" | "finding" | "left_for_later";
+export type FollowUpKind = "finding" | "left_for_later";
 
 export type SaveFollowUpsInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
-  answeredBy?: string | null;
   originItemId: string;
   kind: FollowUpKind;
   key: string;
@@ -55,7 +53,6 @@ function acceptance(lines: readonly string[]): string | null {
 }
 
 type DraftItemsInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
   key: string;
   drafts: readonly SubIssueDraft[];
   actor: StartActor;
@@ -68,8 +65,6 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
   const starts: WorkStartRecord[] = [];
   let created = false;
   for (const [index, draft] of input.drafts.entries()) {
-    // Invariant: Retain the original position in the idempotency key after a partial delivery.
-    if (input.previousIssues?.[index]) continue;
     const saved = yield* saveWorkSteps(q, {
       actor: input.actor,
       title: draft.title.slice(0, 200),
@@ -79,9 +74,8 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
           : draft.description || draft.title,
       acceptanceCriteria: acceptance(draft.acceptanceCriteria),
       repository: input.repository,
-      mode: "code",
       idempotencyKey: `${input.key}:${index + 1}`,
-      // Why: A step later in the plan is saved later, so the group lists the steps in plan order.
+      // Why: A later draft is saved later, so the group lists the drafts in order.
       now: input.now + index,
     });
     if (!saved.ok) {
@@ -96,7 +90,6 @@ function* saveDraftItemsSteps(q: Q, input: DraftItemsInput) {
 }
 
 type DraftGroupingInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
   drafts: readonly SubIssueDraft[];
   group: boolean;
   started: boolean;
@@ -110,14 +103,10 @@ function* groupDraftItemsSteps(
   items: readonly WorkItemRecord[],
   input: DraftGroupingInput,
 ) {
-  const positions = input.drafts.map((_, i) => i).filter((i) => !input.previousIssues?.[i]);
-  const nodes = new Map(positions.map((position, i) => [position, items[i]!.id]));
   for (const [index, item] of items.entries()) {
     if (input.group) yield* setWorkGroupParentSteps(q, item.id, originItemId);
-    const blockers = input.drafts[positions[index]!]!.blockedBy.map((earlier) => {
-      const issue = input.previousIssues?.[earlier];
-      if (issue) return { kind: LINEAR_PROVIDER, ref: issue };
-      const ref = nodes.get(earlier);
+    const blockers = input.drafts[index]!.blockedBy.map((earlier) => {
+      const ref = items[earlier]?.id;
       if (!ref) throw new Error("Missing prerequisite for a follow-up step.");
       return { kind: ITEM_DEPENDENCY, ref };
     });
@@ -142,8 +131,7 @@ function* groupDraftItemsSteps(
         sourceRef,
       });
     if (input.group) yield* mark(MANAGED_KINDS[0], originItemId);
-    const local = blockers.filter((node) => node.kind === ITEM_DEPENDENCY);
-    if (local.length) yield* mark(MANAGED_KINDS[1], local.map((b) => b.ref).join(","));
+    if (blockers.length) yield* mark(MANAGED_KINDS[1], blockers.map((b) => b.ref).join(","));
   }
 }
 
@@ -178,7 +166,7 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
   const origin = yield* getWorkItemSteps(q, input.originItemId);
   if (!origin) return refuse("Paws has no such work.");
   const started = yield* workStartSteps(q, origin.id);
-  const actor = input.actor ?? (yield* followUpActorSteps(q, origin, input.answeredBy));
+  const actor = input.actor ?? (yield* followUpActorSteps(q, origin));
   if (
     !actor ||
     (started
@@ -191,7 +179,6 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
   const bound = yield* getWorkItemRepositorySteps(q, origin.id);
   const repository = bound ? repositoryIdOf(bound) : (started?.repository ?? null);
   const saved = yield* saveDraftItemsSteps(q, {
-    previousIssues: input.previousIssues,
     key: input.key,
     drafts: input.drafts,
     actor,
@@ -199,12 +186,9 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
     now: input.now,
   });
   if (!saved.ok) return saved;
-  const ids = saved.items.map((item) => item.id);
-  if (input.kind === "plan") yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
-    previousIssues: input.previousIssues,
     drafts: input.drafts,
-    group: input.kind === "plan",
+    group: false,
     started: false,
     runId: input.runId ?? null,
     now: input.now,
@@ -213,7 +197,6 @@ export function* saveFollowUpsSteps(q: Q, input: SaveFollowUpsInput): Steps<Save
 }
 
 export type SaveSplitChildrenInput = {
-  previousIssues?: readonly (string | null)[] | undefined;
   originItemId: string;
   splitId: string;
   drafts: readonly SubIssueDraft[];
@@ -238,7 +221,6 @@ export function* saveAndStartSplitChildrenSteps(
   if (owner !== null && owner !== input.actor.workspaceId)
     return refuse("Paws has no such work in this workspace.");
   const saved = yield* saveDraftItemsSteps(q, {
-    previousIssues: input.previousIssues,
     key: `split:${input.splitId}`,
     drafts: input.drafts,
     actor: input.actor,
@@ -250,7 +232,6 @@ export function* saveAndStartSplitChildrenSteps(
   const ids = saved.items.map((item) => item.id);
   yield* inheritPersonMergeSteps(q, origin, ids, input.now);
   yield* groupDraftItemsSteps(q, origin.id, saved.items, {
-    previousIssues: input.previousIssues,
     drafts: input.drafts,
     group: true,
     started: true,
@@ -283,7 +264,6 @@ export const saveFindingGroupSteps: SaveFindingGroup = function* (
     repository,
     brief:
       "Open [Findings](/dashboard/findings), select Groups and find the group filed under this work key. Address its review findings.",
-    mode: "code",
     idempotencyKey: key,
     createOnly: true,
     now,

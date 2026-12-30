@@ -1,55 +1,56 @@
-import { journal, journalCaught } from "../journal";
+import { journal } from "../journal";
 import type { EnvSource, PawsPaths } from "../config";
 import type { IssueClosedEvent } from "../core";
 import { openSecret, sealSecret } from "../credentials";
 import {
-  commitDashboardStartSteps,
   issueProviderEventSteps,
   issueProviderEventKey,
   sourceIssueHistorySteps,
-  issueSourceInstallSteps,
   issueSourceInstallsSteps,
   linearTrackerWorkspaceSteps,
-  linearQuestionMirrorSteps,
   releaseClosedIssueBlockerSteps,
   setSyncCursor,
   connectedIssueSourceSteps,
   pluginInUseSteps,
   sourceIssueOfItemSteps,
+  sourceWorkOpenSteps,
+  syncCursorSteps,
   type Db,
-  type Q,
 } from "../db";
 import {
   authorizeWorkspaceMemberByEmail,
   createIssueIntake,
+  issueWebhookInstance,
   type IssueIntake,
   type IssueIntakeHandlers,
 } from "../issue-intake";
-import { createIssueSources, type IssueSourceSecrets } from "../issue-sources";
+import {
+  configOf,
+  createIssueSources,
+  sourceSettingsSteps,
+  type IssueSourceSecrets,
+} from "../issue-sources";
 import type { RunnerReleases, RunningDeploy } from "../intake";
 import { createSourceWebhookRoute } from "./webhook";
 import { defaultRecorder } from "../metrics";
-import type { IssueSessionTarget, StartedIssueSession, IssueSourceHost } from "../plugins";
+import type { IssueSourceHost } from "../plugins";
 import { dashboardUrl } from "../dashboard-links";
 import type { IssueProviderInstance, IssueSource, RepositoryTracker } from "../plugins";
 import { createSessionMirror, type SessionMirrorActs } from "../session-mirror";
 import { createBlockerHolds } from "./blocker-holds";
+import { createIssueStarts } from "./issue-starts";
 import { issueUpdateDeliverer } from "./issue-updates";
 import { projectOverviewReader } from "./project-overview";
 import { repositoryHintsReader, repositorySuggestionReader } from "./repository-suggestions";
 import { refreshWorkFromIssue, startWorkFromIssue } from "../work-start";
-
-type SessionStarter = (
-  target: IssueSessionTarget,
-  url: string,
-  signal?: AbortSignal,
-) => Promise<StartedIssueSession>;
 
 export type SourceWiringOptions = {
   store: Db;
   paths: Pick<PawsPaths, "home" | "secretsDir">;
   env: EnvSource;
   publicUrl: string | null;
+  /* Why: PAWS_WEBHOOK_URL, the public address for webhooks when it differs from the dashboard's. */
+  webhookUrl?: string | null;
   local?: Parameters<typeof createIssueSources>[0]["local"];
   runsJobs: boolean;
   acts: SessionMirrorActs;
@@ -177,16 +178,30 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             },
             issueHistory: (instance, issueId) =>
               store.run((q) => sourceIssueHistorySteps(q, instance, issueId)),
-            webhookConfigs: (workspaceId) =>
+            savedConfigs: (only) =>
               store.run(function* (q) {
-                const installs = yield* issueSourceInstallsSteps(q, workspaceId ?? null, source);
-                return new Map(
-                  installs
-                    .filter((row) => row.state === "connected" && row.revokedAt === null)
-                    .map((row) => [row.id, row.config]),
-                );
+                const installs = yield* issueSourceInstallsSteps(q, only ?? null, source);
+                const configs = new Map<string, unknown>();
+                for (const { id, state, revokedAt, workspaceId } of installs) {
+                  const plugin = allIssueSources.find(
+                    ({ definition }) => definition.name === source,
+                  );
+                  if (state !== "connected" || revokedAt !== null || !plugin) continue;
+                  const { open } = installSecrets;
+                  configs.set(
+                    id,
+                    configOf(yield* sourceSettingsSteps(q, plugin.definition, workspaceId, open)),
+                  );
+                }
+                return configs;
               }),
-            mirrorQuestions: () => store.run(linearQuestionMirrorSteps),
+            webhookDeliveries: (instance) =>
+              store.run(function* (q) {
+                return {
+                  lastAt: yield* syncCursorSteps(q, `${source}:webhook`),
+                  openWork: yield* sourceWorkOpenSteps(q, instance),
+                };
+              }),
             activityDetail: (kind, key) =>
               options.activityDetail(kind, key.replace(/^(outbox|post):/, "")),
             sessionUrl: (sessionId, itemId) =>
@@ -201,80 +216,18 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     mirror: sessionMirror,
     secrets: installSecrets,
     publicUrl: options.publicUrl,
+    ...(options.webhookUrl ? { webhookUrl: options.webhookUrl } : {}),
     ...(options.local ? { local: options.local } : {}),
     now,
   });
   const trackerInstall = (workspaceId: string) => issueSources.activeFor(workspaceId, "linear");
-  async function linearSessionStarterFor(
-    workspaceId: string,
-    builtin?: SessionStarter,
-  ): Promise<SessionStarter | undefined> {
-    if (!linearSource?.startSession) return builtin;
-    const start = linearSource.startSession.bind(linearSource);
-    const activeInstall = trackerInstall(workspaceId);
-    if (!activeInstall || !(await activeInstall.provider.connection()).connected) return undefined;
-    const { install } = activeInstall;
-    const initial = await store.run((q) => issueSourceInstallSteps(q, workspaceId, "linear"));
-    if (
-      !initial?.account ||
-      initial.id !== install.id ||
-      initial.connectedAt !== install.connectedAt ||
-      initial.state !== "connected" ||
-      initial.revokedAt !== null
-    )
-      return undefined;
-    const organizationId = initial.account.id;
-    const assertCurrent = function* (q: Q, lock: boolean) {
-      const active = yield* issueSourceInstallSteps(q, workspaceId, "linear", lock);
-      if (
-        !active ||
-        active.id !== initial.id ||
-        active.state !== "connected" ||
-        active.revokedAt !== null ||
-        active.connectedAt !== initial.connectedAt ||
-        active.account?.id !== organizationId
-      )
-        throw new Error("The Linear installation changed.");
-    };
-    return async (target, url, signal) => {
-      const result = await start(
-        workspaceId,
-        target,
-        url,
-        signal,
-        async (id) => {
-          if (id !== organizationId || trackerInstall(workspaceId) !== activeInstall)
-            throw new Error("The Linear installation changed.");
-          await store.run((q) => assertCurrent(q, false));
-        },
-        async (session, eventId) => {
-          const at = (now ?? Date.now)();
-          return store.transaction(function* (q) {
-            yield* assertCurrent(q, true);
-            return yield* commitDashboardStartSteps(
-              q,
-              {
-                instance: install.instance,
-                eventId,
-                event: "start_requested",
-                externalId: session.issueId,
-                key: session.key,
-                actorId: session.actorId,
-                occurredAtMs: session.createdAtMs,
-              },
-              at,
-            );
-          });
-        },
-      );
-      void issueIntake
-        .drain()
-        .catch((error: unknown) =>
-          journalCaught(error, "sourceWiring.startLinearSession.drain", null),
-        );
-      return result;
-    };
-  }
+  const issueStarts = createIssueStarts({
+    store,
+    sources: allIssueSources,
+    active: issueSources.activeFor,
+    drain: () => issueIntake.drain(),
+    now: now ?? Date.now,
+  });
   const linearPath =
     options.linearWebhooks && linearSource?.receive
       ? {
@@ -290,6 +243,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             plugin: async (request, workspaceId) => {
               const active = trackerInstall(workspaceId);
               if (!active || !(await active.provider.connection()).connected) return null;
+              // Security: A signed event sent to another instance cannot attest to that receiver.
+              const target = issueWebhookInstance(new URL(request.url).pathname);
+              if (target !== null && target !== active.install.instance)
+                return new Response(null, { status: 404 });
               return issueIntake.handleWebhook(active.install.instance, request);
             },
             setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),
@@ -324,7 +281,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     intakeWebhooks,
     issueSources,
     linearPath,
-    linearSessionStarterFor,
+    issueStarts,
     deliverIssueUpdate,
     sourceProjectOverview: projectOverviewReader((instance) => issueIntake.provider(instance)),
     sourceRepositoryHints: repositoryHintsReader((instance) => issueIntake.provider(instance)),
@@ -332,6 +289,5 @@ export async function createSourceWiring(options: SourceWiringOptions) {
       issueIntake.provider(instance),
     ),
     linearSource,
-    trackerInstall,
   };
 }

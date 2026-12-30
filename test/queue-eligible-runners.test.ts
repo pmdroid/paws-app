@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts } from "./pglite-fixtures";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -17,7 +18,7 @@ import { Orchestrator } from "../src/loop";
 import { itemOwnerHasEligibleRunnerSteps } from "../src/runner-placement";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
-import { insertWorkStartSteps, seed } from "./pglite-fixtures";
+import { insertWorkStartSteps, seed, withInstalledAgents } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -90,15 +91,16 @@ async function addRunner(db: Db, id: string, ownerId: string, seenAt: number): P
 
 function orchestrator(db: Db, clock: FakeClock) {
   return new Orchestrator({
-    store: db,
+    readRepositoryConfig: fixtureRepositoryConfig,
+    store: withInstalledAgents(db),
     admission: workspaceAdmission(db),
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
     clock,
     pawsRoot: tempHome(),
     scheduling: async () => ({}),
-    ownerHasRunner: (q, itemId, agent, now) =>
-      itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+    ownerHasRunner: (q, itemId, use, now) =>
+      itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
   });
 }
 

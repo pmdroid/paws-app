@@ -1,3 +1,4 @@
+import { rulecheckRunner } from "../plugins";
 import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
@@ -37,6 +38,7 @@ import {
   setAsideUnreadableReviews,
   parseLocation,
   reviewRoundFindings,
+  checksToRunNow,
   reviewRequirements,
   decision as decide,
   rulecheckPasses,
@@ -50,6 +52,8 @@ import {
   approvalRules,
   type EvidenceApproval,
   type PublishedEvidence,
+  DraftCiTimeout,
+  DraftConflict,
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
@@ -79,6 +83,7 @@ export type EvaluateInput = {
   bypasses?: readonly CloseoutBypass[];
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
+  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -126,6 +131,7 @@ export type GateInput = {
   bypasses?: readonly CloseoutBypass[];
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
+  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -239,6 +245,9 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     policyAt(input).policyCommit,
   );
   const order = required.ok ? required.reviewFirst : undefined;
+  const ordered = required.ok ? required.ordered : undefined;
+  const behind = ordered?.behind ?? [];
+  const inTurn = (ids: readonly string[]) => ids.filter((id) => !behind.includes(id));
   const early = await startParallelReviews(
     input,
     required,
@@ -250,7 +259,24 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const progress =
     early && input.progress ? withoutReviewPlan(input.progress, early.gaps) : input.progress;
   const reuseRejections = new Map<string, string>();
-  const runChecks = async (only?: readonly string[], deferredDetail?: string) =>
+  const freed = new Set<string>();
+  const withheld = new Set<string>();
+  const runFree = (ids: readonly string[]) => {
+    for (const id of ids) freed.add(id);
+    return runChecks(ids, {
+      rulesDone: true,
+      ...(progress ? { replan: withoutPlan(progress) } : {}),
+    });
+  };
+  const runChecks = async (
+    only?: readonly string[],
+    options: {
+      deferredDetail?: string;
+      deferSetup?: boolean;
+      rulesDone?: boolean;
+      replan?: CloseoutProgress;
+    } = {},
+  ) =>
     run({
       signal: input.signal,
       checkoutExclusions: input.checkoutExclusions,
@@ -265,9 +291,10 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       candidate: input.candidate,
       evidenceDir,
       ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
+      bypassed: bypassesAt(input),
       ...(await publishedOf(input)),
       ...(input.pawsHome !== undefined ? { pawsHome: input.pawsHome } : {}),
-      ...(progress !== undefined ? { progress } : {}),
+      ...(progress !== undefined ? { progress: options.replan ?? progress } : {}),
       ...(input.commandRunner ? { commandRunner: input.commandRunner } : {}),
       ...(input.fromCi ? { fromCi: input.fromCi } : {}),
       ...(input.fromTurn ? { fromTurn: input.fromTurn } : {}),
@@ -280,17 +307,37 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       ...(input.since ? { since: input.since } : {}),
       ...(await pullRequestOf(input)),
       ...(only ? { only } : {}),
-      ...(deferredDetail ? { deferredDetail } : {}),
+      ...(options.deferredDetail ? { deferredDetail: options.deferredDetail } : {}),
+      ...(options.deferSetup ? { deferSetup: true } : {}),
+      ...(options.rulesDone ? { rulesDone: true } : {}),
+      onPluginCheck: (id) => {
+        freed.add(id);
+      },
+      onWithheld: (id) => {
+        withheld.add(id);
+      },
     });
   const runFailed = (error: unknown): Evaluation => {
-    if (input.signal?.aborted || isTransient(error)) throw error;
+    if (
+      input.signal?.aborted ||
+      error instanceof DraftCiTimeout ||
+      error instanceof DraftConflict ||
+      isTransient(error)
+    )
+      throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);
   };
   let ran: DecisionDocument;
   try {
-    ran = await (order ? runChecks(order.fast, DEFERRED_DETAIL) : runChecks());
+    if (order)
+      ran = await runChecks(order.fast, { deferredDetail: DEFERRED_DETAIL, deferSetup: true });
+    else if (behind.length > 0)
+      ran = await runChecks(inTurn(ordered!.checks.map((item) => item.id)), {
+        deferredDetail: BEHIND_DETAIL,
+      });
+    else ran = await runChecks();
   } catch (error) {
     await early?.done.catch((caughtError1) => {
       journalCaught(caughtError1, "run.evaluateUnsealed", input.taskId);
@@ -302,6 +349,24 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   if (filledEarly) return filledEarly;
   const unchecked = await uncheckedDecision(input, ran);
   if (unchecked) return unchecked;
+  if (order && ordered) {
+    // Why: The runner keeps a fast check back behind a failed one, also when that failure is bypassed.
+    const fast = {
+      behind,
+      checks: ordered.checks.filter((item) => order.fast.includes(item.id)),
+    };
+    for (;;) {
+      const free = checksLeft(input, fast, ran, { freed, withheld });
+      if (free.length === 0) break;
+      try {
+        ran = await runFree(free);
+      } catch (error) {
+        return runFailed(error);
+      }
+      const uncheckedFast = await uncheckedDecision(input, ran);
+      if (uncheckedFast) return uncheckedFast;
+    }
+  }
   if (order && order.later.length > 0) {
     let checked: DecisionDocument;
     try {
@@ -309,7 +374,14 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
     } catch (error) {
       return runFailed(error);
     }
-    const held = withDeferred(withoutEmptyChangeReviews(withRanChecks(checked, ran)), order.later);
+    const started = early?.gaps.map((item) => item.id) ?? [];
+    const held = withDeferred(
+      withoutEmptyChangeReviews(withRanChecks(checked, ran)),
+      (item) =>
+        item.kind === "setup" ||
+        order.later.includes(item.id) ||
+        (item.kind === "review" && !started.includes(item.id)),
+    );
     const unreadable = await loadReviewFindings(input, held, reviewFindings, reviewAttempts);
     if (unreadable) return unreadable;
     const stopped = finish(held, input.base, input.head, reviewFindings);
@@ -321,7 +393,7 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       return stopped;
     }
     try {
-      ran = await runChecks(order.later);
+      ran = await runChecks(inTurn(order.later));
     } catch (error) {
       return runFailed(error);
     }
@@ -332,78 +404,87 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
   const first = withoutEmptyChangeReviews(ran);
   const unreadable = await loadReviewFindings(input, first, reviewFindings, reviewAttempts);
   if (unreadable) return unreadable;
-  const reviewed = early?.gaps ?? [];
-  const gaps = reviewGaps(first).filter((item) => !reviewed.some((entry) => entry.id === item.id));
-  if (gaps.length === 0 && reviewed.length === 0) {
-    await publishReviews(input, first, reviewFindings, reviewAttempts, metrics);
-    return finish(first, input.base, input.head, reviewFindings);
-  }
-
-  const filled =
-    gaps.length === 0
-      ? null
-      : await addReviewEvidence(
-          input,
-          gaps,
-          reviewFindings,
-          reviewAttempts,
-          metrics,
-          evidenceDir,
-          progressIdentity(input.taskId, first),
-        );
-  if (filled) return filled;
-
-  let judged: DecisionDocument;
-  try {
-    judged = await decide({
-      checkoutExclusions: input.checkoutExclusions,
-      repo: decisionRepo(input),
-      base: input.base,
-      ...policyAt(input),
-      ...routeOf(input),
-      verifyStages: input.verifyStages,
-      head: input.head,
-      gate: CLOSEOUT_GATE,
-      task: input.taskId,
-      candidate: input.candidate,
-      evidenceDir,
-      ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
-      ...(await publishedOf(input)),
-    });
-  } catch (error) {
-    if (isTransient(error)) throw error;
-    journalCaught(error, "run.evaluateUnsealed.decide", input.taskId);
-    const message = error instanceof Error ? error.message : String(error);
-    const detail = scrub(message);
-    for (const item of [...reviewed, ...gaps]) {
-      const found = reviewFindings.find((entry) => entry.itemId === item.id);
-      await noteReview(
-        input,
-        progressIdentity(input.taskId, first),
-        item.id,
-        "blocked",
-        detail,
-        found ? findingText(found) : null,
-        item.attempt ?? reviewAttempts.get(item.id) ?? null,
-        null,
-        metrics.get(item.id),
-      );
+  let current = first;
+  const reviewed = [...(early?.gaps ?? [])];
+  let judgedReviews = reviewed.length === 0;
+  const unsaved = new Map<string, CloseoutItem>();
+  const noteUnsaved = (document: DecisionDocument) => {
+    for (const item of document.items)
+      if (item.kind === "verify" && (item.state === "invalid" || item.state === "stale"))
+        unsaved.set(item.id, item);
+  };
+  noteUnsaved(ran);
+  for (;;) {
+    // Why: A check may wait for a review, so a passed review can free checks, and those more reviews.
+    const free =
+      judgedReviews && ordered ? checksLeft(input, ordered, current, { freed, withheld }) : [];
+    if (free.length > 0) {
+      try {
+        ran = await runFree(free);
+      } catch (error) {
+        return runFailed(error);
+      }
+      const uncheckedFreed = await uncheckedDecision(input, ran);
+      if (uncheckedFreed) return uncheckedFreed;
+      noteUnsaved(ran);
+      current = withUnsaved(withoutEmptyChangeReviews(ran), unsaved);
+      continue;
     }
-    return failure("blocked", null, detail, input.head);
+    const gaps = reviewGaps(current).filter(
+      (item) => !reviewed.some((entry) => entry.id === item.id),
+    );
+    if (gaps.length === 0 && judgedReviews) {
+      await publishReviews(input, current, reviewFindings, reviewAttempts, metrics);
+      return finish(current, input.base, input.head, reviewFindings);
+    }
+    const filled =
+      gaps.length === 0
+        ? null
+        : await addReviewEvidence(
+            input,
+            gaps,
+            reviewFindings,
+            reviewAttempts,
+            metrics,
+            evidenceDir,
+            progressIdentity(input.taskId, current),
+          );
+    if (filled) return filled;
+    reviewed.push(...gaps);
+    judgedReviews = true;
+
+    let judged: DecisionDocument;
+    try {
+      judged = await decideAt(input);
+    } catch (error) {
+      if (isTransient(error)) throw error;
+      journalCaught(error, "run.evaluateUnsealed.decide", input.taskId);
+      const message = error instanceof Error ? error.message : String(error);
+      const detail = scrub(message);
+      for (const item of reviewed) {
+        const found = reviewFindings.find((entry) => entry.itemId === item.id);
+        await noteReview(
+          input,
+          progressIdentity(input.taskId, current),
+          item.id,
+          "blocked",
+          detail,
+          found ? findingText(found) : null,
+          item.attempt ?? reviewAttempts.get(item.id) ?? null,
+          null,
+          metrics.get(item.id),
+        );
+      }
+      return failure("blocked", null, detail, input.head);
+    }
+    const uncheckedJudged = await uncheckedDecision(input, judged);
+    if (uncheckedJudged) return uncheckedJudged;
+    for (const item of judged.items) {
+      const detail = reuseRejections.get(item.id);
+      if (detail && item.state !== "skipped") item.message += ` ${detail}`;
+    }
+    current = withUnsaved(withoutEmptyChangeReviews(judged), unsaved);
   }
-  throwIfPolicyFetchFailed(judged);
-  const movedAfter = await headUnmoved(input);
-  if (movedAfter) return failure("blocked", exitOf(judged.decision), movedAfter, input.head);
-  if (judged.gate !== CLOSEOUT_GATE) {
-    return failure("invalid", exitOf(judged.decision), "decision gate is not beforePR", input.head);
-  }
-  for (const item of judged.items) {
-    const detail = reuseRejections.get(item.id);
-    if (detail && item.state !== "skipped") item.message += ` ${detail}`;
-  }
-  const judgedDecision = withoutEmptyChangeReviews(judged);
-  await publishReviews(input, judgedDecision, reviewFindings, reviewAttempts, metrics);
-  return finish(judgedDecision, input.base, input.head, reviewFindings);
 }
 
 export async function runCloseoutGate(input: GateInput): Promise<GateResult> {
@@ -466,21 +547,7 @@ async function decideRecorded(input: EvaluateInput): Promise<Evaluation> {
   }
   let judged: DecisionDocument;
   try {
-    judged = await decide({
-      checkoutExclusions: input.checkoutExclusions,
-      repo: decisionRepo(input),
-      base: input.base,
-      ...policyAt(input),
-      ...routeOf(input),
-      verifyStages: input.verifyStages,
-      head: input.head,
-      gate: CLOSEOUT_GATE,
-      task: input.taskId,
-      candidate: input.candidate,
-      evidenceDir: evidencePath(input.taskId, input.pawsHome),
-      ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
-      ...(await publishedOf(input)),
-    });
+    judged = await decideAt(input);
   } catch (error) {
     if (isTransient(error)) throw error;
     const message = error instanceof Error ? error.message : String(error);
@@ -558,7 +625,12 @@ async function loadReviewFindings(
       input.head,
       record.findings,
     );
-    reviewFindings.push({ itemId: item.id, findings: record.findings, preExisting });
+    reviewFindings.push({
+      itemId: item.id,
+      findings: record.findings,
+      preExisting,
+      issueMatch: record.issueMatch,
+    });
     reviewAttempts.set(item.id, record.attempt);
   }
   return null;
@@ -571,11 +643,16 @@ async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: Pull
 
 async function publishedOf(input: EvaluateInput): Promise<{
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
 }> {
   const published = await input.published?.();
   const approvals = await input.approvals?.();
-  return { ...(published ? { published } : {}), ...(approvals ? { approvals } : {}) };
+  return {
+    acceptanceJudgement: await input.acceptanceJudgement?.(),
+    ...(published ? { published } : {}),
+    ...(approvals ? { approvals } : {}),
+  };
 }
 
 export function snapshotRetryBaseline(taskId: string, pawsHome?: string): Promise<string[]> {
@@ -751,12 +828,7 @@ async function repairFeedback(
   }
   const check = evaluation.rulecheck;
   if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
-    parts.push(
-      ...check.findings.map(
-        ({ path: file, line, column, ruleId, remediation }) =>
-          `${file}:${line}:${column} [${ruleId}] ${remediation}`,
-      ),
-    );
+    parts.push(...check.findings.map(rulecheckRunner.remediation));
     if (check.findingsOmitted) parts.push(`${check.findingsOmitted} more Rulecheck findings.`);
   }
   return parts.join("\n\n");
@@ -765,6 +837,7 @@ async function repairFeedback(
 type ReviewMetrics = Map<string, { durationMs: number; tokens: number | null }>;
 
 const DEFERRED_DETAIL = "Runs after the reviews and fast checks pass";
+const BEHIND_DETAIL = "Runs after the checks it waits for";
 
 async function uncheckedDecision(
   input: EvaluateInput,
@@ -779,15 +852,56 @@ async function uncheckedDecision(
   return undefined;
 }
 
-function heldBack(item: CloseoutItem): boolean {
-  if (item.kind === "review" && (item.state === "missing" || item.state === "stale")) return false;
-  return item.state !== "passed" && item.state !== "skipped";
+/* Why: The runs before left these out or held them back. A command that was left out is due even with an
+   earlier result, since a retry at the same commit asks for a new one. */
+function checksLeft(
+  input: EvaluateInput,
+  ordered: { checks: Parameters<typeof checksToRunNow>[0]; behind: readonly string[] },
+  current: DecisionDocument,
+  { freed, withheld }: { freed: ReadonlySet<string>; withheld: ReadonlySet<string> },
+): string[] {
+  const bypassed = bypassesAt(input);
+  const failed = current.items.filter(
+    (item) =>
+      ["setup", "command"].includes(item.kind) &&
+      !["passed", "skipped", "waiting", "missing", "stale"].includes(item.state) &&
+      (freed.has(item.id) || !ordered.behind.includes(item.id)) &&
+      !bypassed.some((entry) => entry.checkIds.includes(item.id)),
+  );
+  if (failed.some((item) => item.kind === "setup")) return [];
+  // Why: Nothing waits for GitHub CI once the work goes back to the agent anyway.
+  const awaitsCi = (id: string) =>
+    input.fromCi?.some((entry) => entry.id === id && "later" in entry) === true;
+  const due = ordered.checks.filter((item) => {
+    const row = current.items.find((entry) => entry.id === item.id);
+    if (item.after === undefined || freed.has(item.id) || !row) return false;
+    if (row.state === "exhausted" || row.stage?.visualReview === true) return false;
+    if (row.state === "skipped" && row.message !== "setup failed") return false;
+    if (item.kind === "command" && failed.length > 0 && awaitsCi(item.id)) return false;
+    return (
+      (item.kind === "verify" && row.state !== "passed") ||
+      withheld.has(item.id) ||
+      ordered.behind.includes(item.id) ||
+      ["missing", "stale", "waiting"].includes(row.state)
+    );
+  });
+  return checksToRunNow(ordered.checks, new Set(due.map((item) => item.id)), current, bypassed);
 }
 
-function withDeferred(document: DecisionDocument, later: readonly string[]): DecisionDocument {
+function heldBack(item: CloseoutItem): boolean {
+  if (item.kind === "review" && (item.state === "missing" || item.state === "stale")) return false;
+  return item.state !== "passed" && item.state !== "skipped" && item.state !== "waiting";
+}
+
+function withDeferred(
+  document: DecisionDocument,
+  deferred: (item: CloseoutItem) => boolean,
+): DecisionDocument {
   const items = document.items.map((item) =>
-    (later.includes(item.id) || item.kind === "setup") &&
-    (item.state === "missing" || item.state === "stale")
+    item.state === "waiting" ||
+    (deferred(item) &&
+      (item.state === "missing" || item.state === "stale") &&
+      item.stage?.visualReview !== true)
       ? { id: item.id, kind: item.kind, state: "skipped" as const, message: DEFERRED_DETAIL }
       : item,
   );
@@ -800,6 +914,19 @@ function withRanChecks(checked: DecisionDocument, ran: DecisionDocument): Decisi
     item.kind === "review" ? item : (ran.items.find((entry) => entry.id === item.id) ?? item),
   );
   return { ...checked, items };
+}
+
+/* Why: A plugin check that could not finish leaves no receipt, so reading again would lose its reason. */
+function withUnsaved(
+  document: DecisionDocument,
+  unsaved: ReadonlyMap<string, CloseoutItem>,
+): DecisionDocument {
+  const items = document.items.map((item) =>
+    item.state === "missing" && item.stage?.visualReview !== true
+      ? (unsaved.get(item.id) ?? item)
+      : item,
+  );
+  return { ...document, items };
 }
 
 async function decideAt(input: EvaluateInput): Promise<DecisionDocument> {
@@ -816,8 +943,16 @@ async function decideAt(input: EvaluateInput): Promise<DecisionDocument> {
     candidate: input.candidate,
     evidenceDir: evidencePath(input.taskId, input.pawsHome),
     ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
+    bypassed: bypassesAt(input),
     ...(await publishedOf(input)),
   });
+}
+
+function bypassesAt(input: EvaluateInput): readonly CloseoutBypass[] {
+  return (input.bypasses ?? []).filter(
+    (entry) =>
+      entry.taskId === input.taskId && entry.base === input.base && entry.head === input.head,
+  );
 }
 
 async function startParallelReviews(
@@ -835,23 +970,7 @@ async function startParallelReviews(
   if (parallel.size === 0) return undefined;
   let before: DecisionDocument;
   try {
-    before = withoutEmptyChangeReviews(
-      await decide({
-        checkoutExclusions: input.checkoutExclusions,
-        repo: decisionRepo(input),
-        base: input.base,
-        ...policyAt(input),
-        ...routeOf(input),
-        verifyStages: input.verifyStages,
-        head: input.head,
-        gate: CLOSEOUT_GATE,
-        task: input.taskId,
-        candidate: input.candidate,
-        evidenceDir,
-        ...(input.retryBaseline !== undefined ? { retryBaseline: input.retryBaseline } : {}),
-        ...(await publishedOf(input)),
-      }),
-    );
+    before = withoutEmptyChangeReviews(await decideAt(input));
   } catch (caughtError3) {
     if (isTransient(caughtError3)) throw caughtError3;
     journalCaught(caughtError3, "run.startParallelReviews.decide", input.taskId);
@@ -879,19 +998,25 @@ async function startParallelReviews(
 
 function withoutReviewPlan(
   progress: CloseoutProgress,
-  reviews: readonly CloseoutItem[],
+  reviews?: readonly CloseoutItem[],
 ): CloseoutProgress {
   return {
     previousFailedTests: progress.previousFailedTests,
     begin: (identity) => progress.begin(identity),
     async step(identity, step) {
-      if (step.kind === "review" && reviews.some((item) => item.id === step.id)) return;
+      if (step.kind === "review" && (reviews?.some((item) => item.id === step.id) ?? true)) return;
       await progress.step(identity, step);
     },
     output: (identity, stepId, stream, chunk, truncated) =>
       progress.output(identity, stepId, stream, chunk, truncated),
     finish: (identity, decision) => progress.finish(identity, decision),
   };
+}
+
+/* Why: The first run placed every step. A run for some of them must not move those. */
+function withoutPlan(progress: CloseoutProgress): CloseoutProgress {
+  const steps = withoutReviewPlan(progress);
+  return { ...steps, step: (identity, step) => steps.step(identity, { ...step, ordinal: -1 }) };
 }
 
 function throwIfPolicyFetchFailed(decision: DecisionDocument): void {
@@ -963,6 +1088,7 @@ async function addReviewEvidence(
                 worktree: request.worktree,
                 taskId: input.taskId,
                 itemId: request.item.id,
+                issueMatch: request.item.issueMatch,
                 base: request.base,
                 head: request.head,
                 candidate: {
@@ -982,8 +1108,12 @@ async function addReviewEvidence(
                 session: result.session,
                 model: result.model,
                 provider: result.provider,
+                ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
               },
               findings: result.findings,
+              ...(request.item.issueMatch !== "off" && result.issueMatch
+                ? { issueMatch: result.issueMatch }
+                : {}),
               artifacts: [],
             };
           },
@@ -1059,6 +1189,7 @@ async function addReviewEvidence(
       findings,
     );
     reviewFindings.push({
+      issueMatch: added.record.issueMatch,
       itemId: item.id,
       findings,
       ...(preExisting.length > 0 ? { preExisting } : {}),
@@ -1185,6 +1316,16 @@ async function publishReviews(
         ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
         findingLocations: found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)),
         failOn: failOn.get(item.id) ?? null,
+        ...(found?.issueMatch
+          ? {
+              issueMatch: {
+                ...found.issueMatch,
+                block:
+                  required.ok &&
+                  required.items.some((r) => r.id === item.id && r.issueMatch === "block"),
+              },
+            }
+          : {}),
         preExisting: found ? preExistingIndexes(found) : null,
       },
     );
@@ -1202,6 +1343,7 @@ function reviewStepState(state: string): CloseoutStepState {
     return state;
   }
   if (state === "missing" || state === "stale") return "pending";
+  if (state === "waiting") return "skipped";
   return "blocked";
 }
 
@@ -1368,7 +1510,7 @@ const BLOCKING_STATES: readonly string[] = [
 function withoutEmptyChangeReviews(document: DecisionDocument): DecisionDocument {
   if (document.base !== document.head || document.message !== undefined) return document;
   const items = document.items.map((item) =>
-    item.kind === "review" && (item.state === "missing" || item.state === "stale")
+    item.kind === "review" && ["missing", "stale", "waiting"].includes(item.state)
       ? {
           id: item.id,
           kind: item.kind,
@@ -1383,7 +1525,8 @@ function withoutEmptyChangeReviews(document: DecisionDocument): DecisionDocument
 
 function decisionOf(items: readonly CloseoutItem[]): DecisionDocument["decision"] {
   if (items.some((item) => BLOCKING_STATES.includes(item.state))) return "blocked";
-  return items.some((item) => item.state === "failed") ? "rejected" : "accepted";
+  if (items.some((item) => item.state === "failed")) return "rejected";
+  return items.some((item) => item.state === "waiting") ? "blocked" : "accepted";
 }
 
 function exitOf(name: DecisionDocument["decision"]): 0 | 1 | 3 {

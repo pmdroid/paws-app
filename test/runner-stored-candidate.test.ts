@@ -10,7 +10,6 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +30,6 @@ import type { GitHubClient } from "../packages/plugin-github/src/github";
 import { createRemoteAgentRunner, type GitHubCommits } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -97,10 +95,8 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   await seedTestWorkspace(db, [REPOSITORY]);
   const runnerRow = (q: Q, id: string, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const owner = {
@@ -113,7 +109,6 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const pair = async (name: string) => {
     const enrollment = {
       name,
-      csr: (await createRunnerKey(join(root, name))).csr,
     };
     const { runnerId } = await control.enroll({
       ...enrollment,
@@ -129,12 +124,10 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   await boundPlacementAccounts(db);
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
-  await work.heartbeat(runnerId, 8);
+  await work.heartbeat(runnerId);
   const main = await git(["-C", source, "rev-parse", "HEAD"]);
   const refCalls: string[] = [];
   writeFileSync(join(source, "feature.txt"), "runner work\n");
@@ -238,11 +231,9 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const handled = new Set<string>();
   const runner = (async () => {
     while (!sim.stopped) {
-      await work.heartbeat(runnerId, 8);
+      await work.heartbeat(runnerId);
       for (const envelope of await work.commands(runnerId)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         if (handled.has(command.id)) continue;
         handled.add(command.id);
         await work.acknowledge(runnerId, command.id);

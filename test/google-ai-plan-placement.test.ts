@@ -1,5 +1,6 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
-import { createSignInPolicy } from "../src/agent-auth";
+import { createSignInFacts } from "../src/agent-auth";
 import {
   postgresDb,
   agentAccountOverviewSteps,
@@ -14,8 +15,9 @@ import {
 } from "../src/db";
 import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerModelCatalog } from "../src/runner-models";
-import { GOOGLE_AI_PLAN_MODELS, RUNNER_OPENCODE_MEMORY_PROTOCOL } from "../src/runner-protocol";
-import { ownAgent } from "./plugin-sources";
+import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
+import type { AgentWithSignIns } from "../src/plugins";
+import { GOOGLE_AI_PLAN_MODELS, ownAgent } from "./plugin-sources";
 import { tempStore } from "./pglite";
 import { seed, signInFixtureRunner } from "./pglite-fixtures";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
@@ -28,21 +30,29 @@ afterEach(async () => {
 
 const MODEL = "google-ai-plan/gemini-4-neon";
 
-async function fixture(stored = true) {
+type Fixture = {
+  stored?: boolean;
+  agents?: (name: string) => AgentWithSignIns | undefined;
+  signIn?: string;
+};
+
+async function fixture({
+  stored = true,
+  agents = ownAgent,
+  signIn = "google-ai-plan",
+}: Fixture = {}) {
   const store = await tempStore();
   close = store.close;
-  const db = postgresDb(store.db.orm, undefined, undefined, createSignInPolicy(ownAgent));
+  const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, createSignInFacts(agents));
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("plan", 2, null);
+  const runnerId = await pair("plan");
   await signInFixtureRunner(db, runnerId, "opencode");
   const binding = (await listAgentBindings(db, workspace.id)).find(
     (row) => row.agent === "opencode",
   )!;
-  await db.transaction((q) =>
-    setAgentAccountSignInMethodSteps(q, binding.accountId, "google-ai-plan"),
-  );
+  await db.transaction((q) => setAgentAccountSignInMethodSteps(q, binding.accountId, signIn));
   await queue("item");
-  const profile = (agents?: object) =>
+  const profile = (values?: Record<string, unknown>) =>
     db.transaction(function* (q) {
       const run = yield* insertRunSteps(q, {
         itemId: "item",
@@ -55,11 +65,16 @@ async function fixture(stored = true) {
       yield* saveRunProfileSteps(
         q,
         run.id,
-        { repositoryConfig: { vm: { packages: [] }, ...(agents ? { agents } : {}) } },
+        {
+          repositoryConfig: { vm: { packages: [] } },
+          ...(values
+            ? { pluginInputs: [{ pluginId: "inference-provider:google-ai-plan", values }] }
+            : {}),
+        },
         NOW,
       );
     });
-  if (stored) await profile();
+  if (stored) await profile({ googleAiPlan: true });
   const candidates = async (at: number, model = MODEL) => {
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: at }));
     const rejected: string[] = [];
@@ -98,7 +113,7 @@ test("a Google AI plan account runs only Google AI plan models", async () => {
   const { candidates, runnerId } = await fixture();
   expect((await candidates(NOW)).ids).toEqual([runnerId]);
   expect((await candidates(NOW, "opencode/big-pickle")).rejected).toEqual([
-    "model_not_offered: a Google AI plan account runs only Google AI plan models",
+    "model_not_offered: an account with Google AI plan runs only that sign-in's models",
   ]);
   expect((await candidates(NOW, null as unknown as string)).ids).toEqual([runnerId]);
 });
@@ -138,21 +153,56 @@ test("a reached allowance holds the account until its reset, or for 24 hours wit
   expect((await candidates(later + 23 * 60 * 60_000)).ids).toEqual([]);
 });
 
-test("a repository with google_ai_plan: false is never placed on a plan account", async () => {
-  const { profile, candidates } = await fixture(false);
-  expect(await candidates(NOW)).toEqual({
+test("a run follows the provider setting it stored, and without a stored one it waits", async () => {
+  const { profile, candidates } = await fixture({ stored: false });
+  const unstored = {
     ids: [],
-    rejected: [
-      "other: Google AI plan accounts run only items whose repository settings are stored",
-    ],
-  });
+    rejected: ["other: accounts with Google AI plan run only work that stored its settings"],
+  };
+  expect(await candidates(NOW)).toEqual(unstored);
   await profile();
+  expect(await candidates(NOW)).toEqual(unstored);
+  await profile({ googleAiPlan: true });
   expect((await candidates(NOW)).ids).toHaveLength(1);
-  await profile({ google_ai_plan: false });
+  await profile({ googleAiPlan: false });
   expect(await candidates(NOW)).toEqual({
     ids: [],
-    rejected: ["other: the repository refuses Google AI plan accounts"],
+    rejected: ["other: the repository or workspace refuses accounts with Google AI plan"],
   });
+});
+
+test("another plugin's sign-in gets its own models and setting", async () => {
+  const opencode = ownAgent("opencode");
+  const { profile, candidates, runnerId } = await fixture({
+    stored: false,
+    signIn: "team-plan",
+    agents: (name) =>
+      name === "opencode"
+        ? {
+            ...opencode,
+            signIns: opencode.signIns.map((signIn) =>
+              signIn.kind === "browser"
+                ? {
+                    ...signIn,
+                    id: "team-plan",
+                    label: "Team plan",
+                    models: ["team/large"],
+                    neededSetting: "teamPlan",
+                  }
+                : signIn,
+            ),
+          }
+        : ownAgent(name),
+  });
+  await profile({ teamPlan: true });
+  expect((await candidates(NOW, "team/large")).ids).toEqual([runnerId]);
+  expect((await candidates(NOW)).rejected).toEqual([
+    "model_not_offered: an account with Team plan runs only that sign-in's models",
+  ]);
+  await profile({ teamPlan: false });
+  expect((await candidates(NOW, "team/large")).rejected).toEqual([
+    "other: the repository or workspace refuses accounts with Team plan",
+  ]);
 });
 
 test("an issue VM runs OpenCode only when its runner keeps the OpenCode home in memory", async () => {
@@ -165,13 +215,11 @@ test("an issue VM runs OpenCode only when its runner keeps the OpenCode home in 
       { protocol, bindings: [{ bindingId: binding.id, agent: "opencode" }] },
       NOW,
     );
-  await report(RUNNER_OPENCODE_MEMORY_PROTOCOL - 1);
+  await report(RUNNER_MEMORY_ACCOUNT_PROTOCOL - 1);
   expect(await candidates(NOW)).toEqual({
     ids: [],
-    rejected: [
-      "other: The issue VM runner is too old for OpenCode: it can't keep OpenCode's sign-in in memory only",
-    ],
+    rejected: ["other: the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs"],
   });
-  await report(RUNNER_OPENCODE_MEMORY_PROTOCOL);
+  await report(RUNNER_MEMORY_ACCOUNT_PROTOCOL);
   expect((await candidates(NOW)).ids).toEqual([runnerId]);
 });

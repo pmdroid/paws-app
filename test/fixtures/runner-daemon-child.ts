@@ -1,4 +1,3 @@
-import { createPublicKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import type { RunnerResult } from "../../src/runner-protocol";
@@ -18,19 +17,12 @@ const workResult = {
 const config = JSON.parse(readFileSync(process.argv[2]!, "utf8")) as {
   root: string;
   controlPlaneUrl: string;
-  runnerApiUrl: string;
   serverCa: string;
-  signingKey: string;
-  pinned?: boolean;
 };
 let daemon: ReturnType<typeof openRunnerDaemon> | undefined;
 try {
   daemon = openRunnerDaemon({
     ...config,
-    trustedKeys: config.pinned
-      ? new Map([["coordinator", createPublicKey(config.signingKey)]])
-      : undefined,
-    allowedRepositories: ["local/fixture"],
   });
   let result: unknown;
   switch (process.argv[3]) {
@@ -164,9 +156,6 @@ try {
       result = { rejected };
       break;
     }
-    case "renew":
-      result = await daemon.renewCertificate();
-      break;
     default:
       throw new Error("Unknown fixture action");
   }

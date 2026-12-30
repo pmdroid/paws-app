@@ -1,15 +1,7 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { git } from "../../src/acp";
 import { executeRunnerCommand } from "../../src/runner-worker";
+import { scratchDirectory } from "../local/scratch";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
 import type { RunnerJob } from "../../src/runner-execution";
 import { join } from "node:path";
@@ -80,7 +72,7 @@ export default {
       new Response(replay.stdout).text(),
       new Response(replay.stderr).text(),
     ]);
-    const root = mkdtempSync(join(tmpdir(), "acme-toolchain-proof-"));
+    const root = scratchDirectory("acme-toolchain-proof-");
     const source = join(root, "source");
     const bin = join(root, "bin");
     const home = join(root, "home");
@@ -140,7 +132,6 @@ export default {
         outputDirectory: output,
         workRoot: join(root, "work"),
         home,
-        resultsGid: process.getgid!(),
         ...(retry ? { mise: { path: join(root, "mise") } } : {}),
         launch: {
           command: process.execPath,

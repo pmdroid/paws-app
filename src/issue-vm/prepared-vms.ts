@@ -14,12 +14,10 @@ import {
   type VmState,
 } from "../provisioning";
 import {
-  knownVm,
   type VmLifecycleReporter,
   type VmProviderPlugin,
   type VmRunnerBootstrap,
 } from "../plugins";
-import { ISSUE_VM_SLEEP_CHECK } from "./sleep-check";
 import { createBudget, type CreateBudget } from "./budget";
 import { installFailureMessage } from "./driver";
 import { issueVmAptCommand } from "./resources";
@@ -27,6 +25,7 @@ import type { PreparedVmAdapter } from "./own-vms";
 import type { StartQueue } from "./start-queue";
 
 import { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
+import { verifyVmNetwork } from "./network";
 
 export type PreparedSnapshots = {
   find(options?: Readonly<Record<string, JsonValue>>): Promise<string | null>;
@@ -35,6 +34,7 @@ export type PreparedSnapshots = {
 
 type PreparedIssueVmOptions = {
   provider: string;
+  deletedOnStop?: string | undefined;
   adapter: PreparedVmAdapter;
   bootstrap: Omit<RunnerBootstrap, "installKey">;
   prepared?: PreparedSnapshots;
@@ -56,6 +56,7 @@ export type PreparedIssueVmCreate = {
   snapshot: string | null;
   size: RequestedVmSize;
   packages?: string[];
+  agentsSha256?: string | null;
   mintToken: () => Promise<string>;
   recordPackages?: () => Promise<void>;
   owned?: () => Promise<void>;
@@ -171,13 +172,12 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
     await input.reporter?.report({ stage: "securing_network" });
     budget.check("closing inbound access before bootstrap");
     await input.owned?.();
-    await adapter.closeInbound?.(input.name);
+    await verifyVmNetwork(adapter, input.name);
     await input.reporter?.report({ stage: "booting" });
     await resume(input.name, options.readyMs ?? 120_000, budget);
     budget.check("preparing the VM");
     await input.owned?.();
     budget.check("preparing the VM");
-    await adapter.verifyInbound!(input.name);
     await options.strategy.prepare?.(input.name, budget.within(60_000));
     return id;
   }
@@ -217,7 +217,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       budget.check("stopping");
       await stop(name, options.sleepMs ?? 60_000, budget);
     } catch (error) {
-      const deletedOnStop = knownVm(options.provider)?.deletedOnStop;
+      const { deletedOnStop } = options;
       if (deletedOnStop && error instanceof IssueVmLifecycleError && error.code === "lost")
         throw new IssueVmLifecycleError(
           "retention",
@@ -266,7 +266,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
         createVm(name, budget, size, { key, from: null, ttlSeconds }),
       );
       await proveSleep(name, budget);
-      await adapter.verifyInbound!(name);
+      await verifyVmNetwork(adapter, name);
       await install({ name, mintToken: async () => token }, budget);
       if (agents !== null) {
         const check = () => budget.check("installing the agents");
@@ -277,7 +277,7 @@ export function createRemoteVmLifecycle(options: RemoteVmOptions) {
       }
       budget.check("clearing the VM for an image");
       await bootstrap.sealImage(name);
-      await adapter.verifyInbound!(name);
+      await verifyVmNetwork(adapter, name);
     },
 
     async checkImage({ snapshot, ...input }) {
@@ -372,7 +372,7 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
         async () => {
           await input.owned?.();
           budget.check("starting the runner");
-          await bootstrap.startRunner(input.name, "issue-vm");
+          await bootstrap.startRunner(input.name, "issue-vm", input.agentsSha256);
           budget.check("closing inbound access");
           await input.owned?.();
         },
@@ -390,12 +390,6 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
       if (seen === "stopping") return reach(name, "stopped", options.sleepMs ?? 60_000, "stopping");
       if (seen !== "running")
         throw new IssueVmLifecycleError("failed", `${name} can't sleep while it is ${seen}.`);
-      const checked = await adapter.exec(name, ISSUE_VM_SLEEP_CHECK, { timeoutMs: 60_000 });
-      if (checked.exitCode !== 0)
-        throw new IssueVmLifecycleError(
-          "failed",
-          `${name} can't sleep yet: ${checked.stderr.trim().slice(0, 300) || "the sign-in check failed"}`,
-        );
       await stop(name, options.sleepMs ?? 60_000);
     },
 
@@ -406,7 +400,7 @@ export function createPreparedIssueVms(options: PreparedIssueVmOptions): Prepare
       await reporter?.report({ stage: "securing_network" });
       let check = "failed its network check";
       try {
-        await adapter.verifyInbound(name);
+        await verifyVmNetwork(adapter, name);
         check = "woke without its account homes on a tmpfs";
         const result = await adapter.exec(name, ACCOUNT_HOMES_TMPFS_COMMAND, { timeoutMs: 60_000 });
         if (result.exitCode !== 0) throw new Error(result.stderr || "mount failed");

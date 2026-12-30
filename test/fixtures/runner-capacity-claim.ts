@@ -1,16 +1,13 @@
-import { createPrivateKey } from "node:crypto";
+import { openStoreWithAgents } from "../agent-facts";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { openPawsStore } from "../../src/db";
 import { createRunnerWork } from "../../src/runner-work";
 
-const [url, keyPath, commandPath, barrier, at] = process.argv.slice(2);
-const { store, close } = await openPawsStore({ url: url!, pgliteDir: "" });
+const [url, commandPath, barrier, at] = process.argv.slice(2);
+const { store, close } = await openStoreWithAgents({ url: url!, pgliteDir: "" });
 try {
   const work = createRunnerWork({
     store,
-    keyId: "fixture",
-    privateKey: createPrivateKey(readFileSync(keyPath!)),
     eventKey: Buffer.alloc(32, 7),
     now: () => Number(at),
   });

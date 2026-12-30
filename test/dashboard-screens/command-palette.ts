@@ -46,7 +46,7 @@ full.items = ROWS.map(([number, title, state, project, agent, pull]) => {
     blockers: [],
     pr: state === "merged" && pr ? { ...pr, mergedAt: "2026-10-09T19:40:00.000Z" } : pr,
     links: [],
-    session: { id: `session-${number}`, url: `https://linear.app/issue/${id}`, shared: [] },
+    source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
   };
 });
 full.mergeHistory = ROWS.filter(([, , state]) => state === "merged").map(([number]) => ({
@@ -66,22 +66,28 @@ async function openPalette(page: Page, query = "") {
 }
 
 export default [
-  { name: "command-palette", path: "/issues", api, act: (page) => openPalette(page) },
+  { name: "command-palette", path: "/issues?view=list", api, act: (page) => openPalette(page) },
   {
     name: "command-palette-results",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: (page) => openPalette(page, "limit"),
   },
   {
+    name: "command-palette-settings",
+    path: "/issues?view=list",
+    api,
+    act: (page) => openPalette(page, "agent accounts"),
+  },
+  {
     name: "command-palette-none",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: (page) => openPalette(page, "quarterly report"),
   },
   {
     name: "command-palette-new-work",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => {
       await openPalette(page, "new work");

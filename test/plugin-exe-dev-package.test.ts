@@ -14,7 +14,7 @@ import {
   pluginVmId,
   recordIssueVmSteps,
   WakeCheckError,
-  type ExeDevVm,
+  type ImageVm,
 } from "../src/issue-vm";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
 import { testOwnVms } from "./vm-providers";
@@ -47,7 +47,7 @@ async function installedExeDev(db: Db) {
   await installPackagedPlugin(db, "exe-dev");
   const folder = mkdtempSync(join(tmpdir(), "paws-plugin-exe-dev-"));
   closers.push(() => rmSync(folder, { recursive: true, force: true }));
-  const { exeDev, vmProviders } = takeInstalledVms(
+  const { imageVms, vmProviders } = takeInstalledVms(
     await startInstalledPlugins({
       store: db,
       folder,
@@ -59,11 +59,11 @@ async function installedExeDev(db: Db) {
     }),
   );
   expect(vmProviders).toEqual([]);
-  if (!exeDev) throw new Error("Paws didn't take the installed copy.");
-  return exeDev;
+  if (!imageVms[0]) throw new Error("Paws didn't take the installed copy.");
+  return imageVms[0];
 }
 
-function driverOf(db: Db, { adapter }: Pick<ExeDevVm, "adapter">) {
+function driverOf(db: Db, { adapter }: Pick<ImageVm, "adapter">) {
   return createIssueVmDrivers(db, undefined, {
     ...testOwnVms({ exeDev: adapter, boat: fakeBoatPlugin(createFakeBoat()).adapter }),
     readToken: () => "exe-dev-key",
@@ -153,11 +153,14 @@ test("the installed copy finds and deletes a VM whose create was cut off by the 
 test("an incomplete installed exe.dev is not used", () => {
   const readKey = async () => null;
   const plugin = createExeDevPackage({ apiVersion: 1, vm: { readKey, vmId: async () => null } });
-  expect(takeInstalledVms({ vmProviders: [plugin] }).exeDev).toBe(plugin);
-  const adapter = { ...plugin.adapter, verifyInbound: undefined };
+  expect(takeInstalledVms({ vmProviders: [plugin] }).imageVms).toEqual([plugin]);
+  const adapter = {
+    ...plugin.adapter,
+    verifyNetwork: undefined,
+  } as unknown as typeof plugin.adapter;
   expect(takeInstalledVms({ vmProviders: [{ ...plugin, adapter }] })).toEqual({
-    boat: null,
-    exeDev: null,
+    imageVms: [],
+    preparedVms: [],
     setupVms: [],
     vmProviders: [],
   });
@@ -169,8 +172,8 @@ test("an installed exe.dev without a part that Paws needs says so at the start",
   await packagedPlugin("exe-dev");
   const dist = join(import.meta.dir, "../packages/plugin-exe-dev/dist");
   const source = await Bun.file(join(dist, "plugin.js")).text();
-  expect(source).toContain("verifyInbound");
-  const code = new TextEncoder().encode(source.replaceAll("verifyInbound", "verifyNothing"));
+  expect(source).toContain("verifyNetwork");
+  const code = new TextEncoder().encode(source.replaceAll("verifyNetwork", "verifyNothing"));
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
   const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
   await storePlugin(db, { ...manifest, sha256 }, code);
@@ -186,7 +189,7 @@ test("an installed exe.dev without a part that Paws needs says so at the start",
   });
   expect(started.vmProviders).toEqual([]);
   expect(started.starts.get(manifest.package)).toMatchObject([
-    { problem: "This version lacks parts that Paws needs. Install another version." },
+    { problem: expect.stringContaining("lacks verifyNetwork()") },
   ]);
 });
 

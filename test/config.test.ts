@@ -5,7 +5,6 @@ import {
   databaseUrlOf,
   emptyConfigFile,
   ensureLayout,
-  integrationEnvironment,
   loadSettings,
   loadEnv,
   loadRuntime,
@@ -19,33 +18,6 @@ import { DEFAULT_MAX_AWAKE_MS } from "../src/core";
 import { tempHome } from "./helpers";
 
 describe("config", () => {
-  test("older plugins never receive the retired App environment settings", () => {
-    const env = {
-      LINEAR_CLIENT_ID: "old-id",
-      LINEAR_CLIENT_SECRET: "old-secret",
-      LINEAR_WEBHOOK_SECRET: "old-hook",
-      GITHUB_APP_ID: "12",
-      PAWS_GITHUB_CLIENT_ID: "app-id",
-      PAWS_GITHUB_CLIENT_SECRET: "secret",
-      GITHUB_APP_PRIVATE_KEY_PATH: "path",
-      GITHUB_WEBHOOK_SECRET: "old",
-      GITHUB_APP_INSTALLATION_ID: "45",
-      PAWS_WEBHOOKS: "1",
-      LINEAR_TEAM: "team",
-    };
-    expect(integrationEnvironment(env)).toEqual({ PAWS_WEBHOOKS: "1", LINEAR_TEAM: "team" });
-    expect(env.LINEAR_CLIENT_ID).toBe("old-id");
-  });
-  test("a saved Closeout policy root is ignored", () => {
-    const MERGE = '[merge]\nmain_moved = "closeout"\n';
-    const paths = pawsPaths(tempHome());
-    ensureLayout(paths);
-    useMemorySettings(
-      paths.home,
-      `[closeout]\nprojects = { "acme/one" = { policy_root = "policies/one" } }\n\n${MERGE}`,
-    );
-    expect(loadSettings(paths.home)).toEqual(parseConfigToml(MERGE));
-  });
   test("defaults to localhost and ~/.paws", () => {
     const env = loadEnv({});
     expect(env.host).toBe("127.0.0.1");
@@ -140,20 +112,20 @@ describe("config", () => {
     });
   });
 
-  test("a local Paws takes webhooks at a port of their own with an https address", () => {
+  test("webhooks have an https address, and a port of their own only when it is set", () => {
     const load = (port?: string, url?: string) =>
       loadRuntime({
         PAWS_HOME: tempHome(),
         PAWS_PORT: "8787",
         ...(port === undefined ? {} : { PAWS_WEBHOOK_PORT: port }),
         ...(url === undefined ? {} : { PAWS_WEBHOOK_URL: url }),
-      }).localWebhooks;
+      }).webhookAddress;
     const url = "https://agentbox.example.test";
     expect(load()).toBeNull();
     expect(load("8790", `${url}/`)).toEqual({ port: 8790, url });
     expect(load("8790", `${url}:8443`)).toEqual({ port: 8790, url: `${url}:8443` });
-    expect(() => load("8790")).toThrow("together");
-    expect(() => load(undefined, url)).toThrow("together");
+    expect(() => load("8790")).toThrow("PAWS_WEBHOOK_PORT needs PAWS_WEBHOOK_URL");
+    expect(load(undefined, url)).toEqual({ port: null, url });
     expect(() => load("8787", url)).toThrow("must differ from the dashboard's port");
     for (const port of ["-1", "65536", "8790.5", "port"])
       expect(() => load(port, url)).toThrow("PAWS_WEBHOOK_PORT must be an integer");
@@ -166,7 +138,7 @@ describe("config", () => {
     ])
       expect(() => load("8790", address)).toThrow("https address without a path");
     const off = { PAWS_WEBHOOK_PORT: "8790", PAWS_WEBHOOK_URL: url, PAWS_WEBHOOKS: "0" };
-    expect(loadRuntime({ PAWS_HOME: tempHome(), ...off }).localWebhooks).toBeNull();
+    expect(loadRuntime({ PAWS_HOME: tempHome(), ...off }).webhookAddress).toBeNull();
   });
   test("PAWS_WEBHOOKS turns the inbound webhook routes on and off", () => {
     const home = tempHome();
@@ -206,15 +178,12 @@ describe("config", () => {
   });
 
   test("an [update] section is an unknown section", () => {
-    expect(() =>
-      parseConfigToml('[agents]\nimplementer = "codex"\n\n[update]\nautomatic = false\n'),
-    ).toThrow("Saved settings have an unknown section: update");
+    expect(() => parseConfigToml("[update]\nautomatic = false\n")).toThrow(
+      "Saved settings have an unknown section: update",
+    );
   });
 
-  test("agents.grok and agents.opencode are unknown sections", () => {
-    expect(() =>
-      parseConfigToml('[agents]\nimplementer = "grok"\n\n[agents.grok]\npath = "/opt/grok"\n'),
-    ).toThrow("Saved settings have an unknown section: agents.grok");
+  test("an agent without settings of its own is an unknown section", () => {
     expect(() => parseConfigToml('[agents.opencode]\npath = "/opt/opencode"\n')).toThrow(
       "Saved settings have an unknown section: agents.opencode",
     );

@@ -1,6 +1,8 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import type { VmProviderCatalogue } from "../core";
+import type { InferenceProtocol, ModelFamily, VmProviderCatalogue } from "../core";
+import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
+import type { TrackerSession } from "./tracker-session";
 
 export type PgOrm = PgDatabase<PgQueryResultHKT, typeof pgSchema>;
 
@@ -12,21 +14,77 @@ export type Steps<T> = Generator<Step, T, unknown>;
 
 type Body<T> = (q: Q) => Steps<T>;
 
-type AgentProviders = () => ReadonlyMap<string, string> | undefined;
+/* Why: What an installed agent declares about one of its sign-ins, for the code that places work and reads accounts. */
+export type SignInFacts = {
+  id: string;
+  provider: string;
+  renewable: boolean;
+  label?: string;
+  models?: readonly string[];
+  neededSetting?: string;
+  quotaRecheckMs?: number;
+};
+
+export type InferenceCatalogue = {
+  // Invariant: Undefined for an agent that isn't installed.
+  agent(id: string):
+    | Readonly<{
+        usualProvider: string;
+        ownProvider?: string;
+        protocols: readonly InferenceProtocol[];
+        modelNote?(model: string): string | null;
+      }>
+    | undefined;
+  // Invariant: The running providers. One without an address takes no API key.
+  readonly providers: readonly CatalogueProvider[];
+  // Invariant: Providers that are being removed. Only work that is already assigned may use them.
+  readonly leaving?: readonly CatalogueProvider[];
+};
+
+type CatalogueProvider = Readonly<{
+  name: string;
+  label: string;
+  endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;
+}>;
+
+/* Why: What the plugin of an installed agent declares, for all code that decides by agent. */
+export type AgentFacts = Readonly<{
+  label: string;
+  // Security: True only for a package of Paws' own. Another agent signs in and launches by stricter rules.
+  own: boolean;
+  hooks: boolean;
+  review: "command" | "session" | null;
+  // Invariant: Null for an agent that can't use a model through another company's provider.
+  route: Readonly<{ full: boolean; reviews: boolean }> | null;
+  // Why: Its sessions are in a database that every turn gets its own copy of, so only the session of the same VM fits.
+  turnDatabase: boolean;
+  // Why: What starts a review inside a session.
+  reviewCommand?: string;
+  modelFamily?(model: string): ModelFamily | null;
+}>;
+
+/* Invariant: Holds every installed agent by its ID, and no other. */
+type AgentProviders = () => ReadonlyMap<string, AgentFacts>;
 export type Q = {
+  readonly transactionScope?: object;
   readonly agentProviders?: AgentProviders;
-  readonly workspaceAgents?: (workspaceId: string) => readonly {
+  /* Why: Work that is already assigned may still use an agent that is being removed. */
+  readonly workspaceAgents?: (
+    workspaceId: string,
+    assigned?: boolean,
+  ) => readonly {
     id: string;
     label: string;
     version: string;
-    program?: { id: string; version: string } | null;
+    program?: RunnerPluginAgentTarget | null;
   }[];
+  readonly inference?: InferenceCatalogue;
   readonly vmProviders?: readonly VmProviderCatalogue[];
-  readonly signInPolicy?: (
-    agent: string,
-    id: string | null,
-    billing: "api_key" | "subscription",
-  ) => { renewable: boolean; quotaRecheckMs?: number } | undefined;
+  /* Why: What people call each running issue source, by its name. */
+  readonly trackerLabels?: ReadonlyMap<string, string>;
+  /* Why: The trackers' plugins declare these settings, and the database module knows no plugins. */
+  readonly trackerSession?: (q: Q, itemId: string) => Steps<TrackerSession>;
+  readonly signIns?: (agent: string) => readonly SignInFacts[] | undefined;
   readonly orm: PgOrm;
   readonly t: typeof pgSchema;
   all<R>(query: PromiseLike<R[]>): Steps<R[]>;
@@ -42,6 +100,8 @@ type Runs = {
 
 export type Db = Runs & {
   readonly orm: PgOrm;
+  readonly inference?: InferenceCatalogue;
+  readonly agentProviders?: AgentProviders;
 };
 
 const committedHooks = new WeakMap<Q, (() => void)[]>();
@@ -54,7 +114,14 @@ export function afterCommit(q: Q, hook: () => void): void {
 
 type ProviderContext = Pick<
   Q,
-  "workspaceAgents" | "agentProviders" | "vmProviders" | "signInPolicy"
+  | "transactionScope"
+  | "workspaceAgents"
+  | "agentProviders"
+  | "vmProviders"
+  | "signIns"
+  | "inference"
+  | "trackerLabels"
+  | "trackerSession"
 >;
 function queries(handle: unknown, hooks: (() => void)[], providers: ProviderContext): Q {
   const q: Q = {
@@ -88,7 +155,8 @@ async function drivePg<T>(
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, providers));
+      const scope = providers.transactionScope ? providers : { ...providers, transactionScope: {} };
+      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, scope));
       hooks.push(...inner);
       return value;
     }
@@ -128,15 +196,25 @@ export function postgresDb(
   pg: PgOrm,
   agentProviders?: AgentProviders,
   vmProviders?: Q["vmProviders"],
-  signInPolicy?: Q["signInPolicy"],
+  signIns?: Q["signIns"],
   workspaceAgents?: Q["workspaceAgents"],
+  inference?: InferenceCatalogue,
+  trackerLabels?: Q["trackerLabels"],
+  trackerSession?: Q["trackerSession"],
 ): Db {
-  const providers = { agentProviders, vmProviders, signInPolicy, workspaceAgents };
+  const providers = {
+    ...{ agentProviders, vmProviders, signIns, workspaceAgents, inference, trackerLabels },
+    trackerSession,
+  };
   return {
     orm: pg,
+    inference,
+    agentProviders,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),
     transaction: (body) =>
-      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, providers))),
+      committed((hooks) =>
+        pg.transaction((tx) => drivePg(tx, body, hooks, { ...providers, transactionScope: {} })),
+      ),
   };
 }
 

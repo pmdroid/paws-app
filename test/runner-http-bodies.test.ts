@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,8 +37,6 @@ const artifacts = createRunnerArtifactStore({ root: join(root, "artifacts"), wor
 const health = createRunnerHealth({ store: unusedStore, work });
 const helpers = createRunnerHelpers({
   store: unusedStore,
-  keyId: "paws",
-  privateKey: generateKeyPairSync("ed25519").privateKey,
 });
 const inputs = createRunnerInputStore({ root: join(root, "inputs"), work });
 const repositoryCommands = createRepositoryCommandsHttp({ store: unusedStore });
@@ -70,8 +67,7 @@ const controlBrowser403 = denied("Runner access denied or request is invalid.");
 const routes: Route[] = [
   ...[
     ["/v1/heartbeat", 73_728],
-    ["/v1/agent-credentials/current", 73_728],
-    ["/v1/agent-credentials", 1_310_720],
+    ["/v1/agent-credentials/refresh", 73_728],
     ["/v1/commands/c1/ack", 73_728],
     ["/v1/runs/r1/grant", 73_728],
   ].map(([path, limit]) => ({
@@ -96,24 +92,13 @@ const routes: Route[] = [
     handle: (request) => control.hostEnrollment(request),
     ...denied("Runner enrollment request is invalid.", 400),
   },
-  ...[
-    "/api/runners/enrollments",
-    `/api/runners/${RUNNER}/status`,
-    `/api/runners/${RUNNER}/repositories`,
-  ].map((path) => ({
+  ...["/api/runners/enrollments", `/api/runners/${RUNNER}/status`].map((path) => ({
     name: `runner-control ${path}`,
     path,
     limit: 24_576,
     handle: (request: Request) => control.browser(request, principal, []),
     ...controlBrowser403,
   })),
-  {
-    name: "runner-control /v1/certificate",
-    path: "/v1/certificate",
-    limit: 24_576,
-    handle: (request) => control.runner(request, { fingerprint: "f", serial: "s", notAfter: 0 }),
-    ...denied("Runner certificate renewal denied."),
-  },
   ...["result", "answers", "follow-ups"].map((kind) => ({
     name: `runner-results /v1/runs/r1/${kind}`,
     path: `/v1/runs/r1/${kind}`,
@@ -236,4 +221,11 @@ test("runner-control refuses a malformed content length before reading", async (
     const response = await route.handle(post(route, "{}", { "content-length": "2x" }));
     expect(await answer(response)).toEqual(expected(route.oversize));
   }
+});
+
+test("a runner response mismatch escapes the access error handler", async () => {
+  const broken = { list: async () => [], serverVersion: () => 42 } as unknown as RunnerControl;
+  const request = new Request("https://paws.invalid/api/runners");
+  const response = createRunnerHttp(broken).browser(request, principal, []);
+  await expect(response).rejects.toThrow("http_contract_mismatch route=GET /api/runners");
 });

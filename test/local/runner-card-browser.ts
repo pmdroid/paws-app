@@ -42,7 +42,6 @@ function runners() {
       version: "1.4.0",
       idle: false,
       slots: { used: 3, total: 3 },
-      concurrency: { desired: 3, applied: 3, ceiling: 10 },
       agents: [
         {
           agent: "claude",
@@ -59,7 +58,7 @@ function runners() {
           checkedAt: now - 60_000,
           limits: [{ window: "Weekly", usedPercent: 100, resetsAt: now + 6 * 86_400_000 }],
         },
-        { agent: "grok", status: "signed_out", checkedAt: now - 60_000 },
+        { agent: "opencode", status: "signed_out", checkedAt: now - 60_000 },
       ],
       running: [
         {
@@ -105,7 +104,6 @@ function runners() {
       version: "1.3.0",
       idle: true,
       slots: { used: 0, total: 2 },
-      concurrency: { desired: 2, applied: 2, ceiling: 4 },
       agents: [{ agent: "claude", status: "signed_in", checkedAt: now - 60_000 }],
       running: [],
     },

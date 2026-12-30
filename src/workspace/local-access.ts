@@ -1,5 +1,7 @@
+import { send } from "../http-contract";
+import { HTTP_CONTRACTS } from "./http-contracts";
 import { isPrivateAddress } from "../network";
-import type { NetworkAddresses } from "../plugins";
+import type { CodeHostGuide, NetworkAddresses } from "../plugins";
 import { localOwnerSteps, type Db } from "../db";
 import { createWorkspaceAccess, type WorkspaceAccess, type WorkspaceClient } from "./access";
 import { GITHUB_APP_CALLBACK, GITHUB_ATTRIBUTION_CALLBACK } from "./github-callbacks";
@@ -168,8 +170,9 @@ function reopenedCallback(request: Request): Response | null {
 /* Invariant: How a local Paws opens. The session route signs the one owner in, and every other request needs that session. */
 export function startLocalWorkspaceAccess(options: {
   store: Db;
-  linearMissing?: boolean;
   codeHostMissing?: boolean;
+  codeHost?: CodeHostGuide;
+  pullRequestsAsMember?: (workspaceId: string, userId: string) => Promise<boolean>;
   secretsDir?: string;
   /* Why: Read for each request, because the owner sets up the GitHub App while Paws runs. */
   githubAttributionClient?: () => { clientId: string; clientSecret: string } | undefined;
@@ -212,7 +215,12 @@ export function startLocalWorkspaceAccess(options: {
     const path = new URL(request.url).pathname;
     if (SIGN_IN_PATH.test(path) && !CODE_HOST_CALLBACKS.includes(path))
       return refusal("A local Paws has no sign-in.", 404);
-    if (under(INVITES_PATH, path)) return refusal(NO_INVITES, 409);
+    if (under(INVITES_PATH, path)) {
+      const contract = HTTP_CONTRACTS.find(
+        (route) => route.path === path && route.method === request.method,
+      );
+      return contract ? send(contract, 409, { error: NO_INVITES }) : refusal(NO_INVITES, 409);
+    }
     const reopened = reopenedCallback(request);
     if (reopened !== null) return reopened;
     if (path !== "/api/auth/session" || request.method !== "GET")
@@ -235,6 +243,15 @@ export function startLocalWorkspaceAccess(options: {
     ...base,
     githubUserToken: (workspaceId, userId) =>
       track(() => base.githubUserToken(workspaceId, userId)),
+    githubAccount: (request, member) => {
+      const account = at(request).githubAccount(request, member);
+      return {
+        read: () => track(account.read),
+        link: () => track(account.link),
+        unlink: () => track(account.unlink),
+        forgetGrant: () => track(account.forgetGrant),
+      };
+    },
     authenticate: (request) => track(() => authenticate(request)),
     repositoryTeams: (request) => track(() => at(request).repositoryTeams(request)),
     handle: (request, client) => track(() => handle(request, client)),

@@ -1,9 +1,10 @@
+import { deadlineClock } from "../../../../test/deadline-clock";
 import { GitHubTokenError } from "../host-fault";
 import { createVerify, generateKeyPairSync } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { signAppJwt } from "./jwt";
 import { createFetchGitHubClient } from "./client";
-import { assertScopedToken, mintInstallationToken, revokeInstallationToken } from "./token";
+import { assertScopedToken, mintInstallationToken } from "./token";
 import {
   ACTIONS_RERUN_PERMISSIONS,
   AGENT_READ_PERMISSIONS,
@@ -105,23 +106,6 @@ describe("GitHub App tokens", () => {
         now,
       ),
     ).toThrow("actions permission must be read");
-  });
-
-  test("revoking a token deletes it with itself and accepts one GitHub already dropped", async () => {
-    const seen: unknown[] = [];
-    const answer = { status: 204 };
-    const client: GitHubClient = {
-      async request(req) {
-        seen.push({ method: req.method, path: req.path, token: req.token });
-        return { status: answer.status, body: null };
-      },
-    };
-    await revokeInstallationToken(client, "ghs_done");
-    answer.status = 401;
-    await revokeInstallationToken(client, "ghs_done");
-    answer.status = 500;
-    await expect(revokeInstallationToken(client, "ghs_done")).rejects.toThrow("status 500");
-    expect(seen[0]).toEqual({ method: "DELETE", path: "/installation/token", token: "ghs_done" });
   });
 
   test("the CI re-run token holds only Actions write, contents read and metadata read", () => {
@@ -332,3 +316,31 @@ describe("GitHub App tokens", () => {
     }
   });
 });
+
+test.each([true, false])(
+  "token minting respects a caller's cancellation and its deadline (cancel=%s)",
+  async (cancel) => {
+    const timer = deadlineClock(60_000);
+    const controller = new AbortController();
+    const client = createFetchGitHubClient(
+      async (_, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        }),
+    );
+    const input = {
+      client,
+      appId: "123",
+      installationId: "123",
+      privateKeyPem: PRIVATE_KEY,
+      owner: "pmdroid",
+      repo: "paws-demo",
+      signal: controller.signal,
+    };
+    const pending = mintInstallationToken(input);
+    expect(timer.pending()).toBeGreaterThan(0);
+    if (cancel) controller.abort(new Error("stopped"));
+    else timer.advance(60_000);
+    await expect(pending).rejects.toThrow(cancel ? "stopped" : "Timed out");
+  },
+);

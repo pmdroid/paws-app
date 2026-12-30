@@ -1,23 +1,19 @@
-import { readFileSync } from "node:fs";
 import type { PluginHost, SetupVmPlugin, VmPluginSetup } from "../../../src/plugins/api";
 import {
   createHetznerVmPlugin,
   ecbUsdPer,
-  hetznerVmTokenDefinition,
   inspectHetznerServerType,
   readHetznerPrices,
   type HetznerVmConfig,
 } from "./plugin";
-import type { loadHetznerIssueVmConfig } from "./profile";
 import {
+  type HetznerConfig,
   hetznerEndpoints,
   HetznerSetupRefused,
   type HetznerSetupDeps,
   openHetznerSetup,
   unreadableProblem,
 } from "./setup";
-
-type Config = NonNullable<ReturnType<typeof loadHetznerIssueVmConfig>>;
 
 /* Why: Without saved settings there is no server to create or delete, but Paws still lists the plugin and its form. */
 const NOT_SET_UP: HetznerVmConfig = {
@@ -30,7 +26,7 @@ const NOT_SET_UP: HetznerVmConfig = {
 export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmPlugin> {
   if (!vm) throw new Error("The Hetzner plugin needs access to its key and settings.");
   const host = vm.setup;
-  const create = (config: HetznerVmConfig, boot?: Config) => {
+  const create = (config: HetznerVmConfig, boot?: HetznerConfig) => {
     /* Invariant: This persistent, installation-scoped claim is never expired. If a firewall POST
      * was ambiguous, a later create must recover the matching provider row.
      */
@@ -49,10 +45,7 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
         runnerVersion: boot.runnerVersion,
         runnerSha256: boot.runnerSha256,
         controlPlaneUrl: boot.controlPlaneUrl,
-        runnerApiUrl: boot.runnerApiUrl,
-        serverCa: boot.serverCaFile
-          ? readFileSync(boot.serverCaFile, "utf8")
-          : (host?.serverCa ?? null),
+        serverCa: host?.serverCa ?? null,
       },
     );
   };
@@ -61,7 +54,6 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
     return {
       ...empty,
       setup: {
-        firstKeyOnly: false,
         ready: false,
         size: null,
         note: () => "This Paws can't keep the settings of this plugin.",
@@ -72,27 +64,24 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
 
   const saved = await openHetznerSetup(
     host,
-    hetznerEndpoints(host.publicUrl, host.runner.address, host.isPrivateAddress),
+    hetznerEndpoints(host.publicUrl, host.isPrivateAddress),
   );
-  const { config, legacy } = saved;
+  const { config } = saved;
   let { problem } = saved;
   let plugin: ReturnType<typeof create> | null = null;
   try {
     plugin = config && create(config, config);
   } catch (error) {
-    // Why: Settings saved in the dashboard must never stop the plugin from starting. The operator's own must.
-    if (legacy) throw error;
+    // Why: Settings saved in the dashboard must never stop the plugin from starting.
     host.report(error);
     problem = await unreadableProblem(host);
   }
 
   const setup: VmPluginSetup = {
-    firstKeyOnly: legacy,
     ready: plugin !== null,
-    size: plugin && config ? config.size : null,
+    size: plugin && saved.size,
     current: saved.current,
     note() {
-      if (legacy) return host.keyReadable() ? "Token configured." : "Save the first token below.";
       if (problem !== null) return problem;
       if (!config)
         return "Enter a Hetzner Cloud token, location and server type, then restart Paws.";
@@ -104,14 +93,8 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
         ? `New issue VMs use ${config.serverType} in ${config.location}${hourly}, from Hetzner's price list when the settings were saved. Restart Paws after changing the settings.`
         : "Turn on Allow new Hetzner issue VMs, save, and restart Paws to start using Hetzner.";
     },
-    values: async () => (legacy ? {} : saved.values()),
+    values: saved.values,
     async save(values, shown) {
-      if (legacy) {
-        if (typeof values.token !== "string") return "Enter the Hetzner Cloud API token.";
-        // Security: Preserve the allocation account through cleanup; never rotate from UI.
-        await host.saveKey(values.token, { first: true });
-        return null;
-      }
       try {
         const deps: HetznerSetupDeps = {
           readToken: () => vm.readKey().catch(() => null),
@@ -140,9 +123,5 @@ export async function createHetznerPackage({ vm }: PluginHost): Promise<SetupVmP
       }
     },
   };
-  return {
-    ...(plugin ?? empty),
-    ...(legacy ? { definition: hetznerVmTokenDefinition } : {}),
-    setup,
-  };
+  return { ...(plugin ?? empty), setup };
 }

@@ -47,6 +47,12 @@ export function checksFor(ids: string[], scope: "workflow" | "core" = "workflow"
       else throw new Error(`${id} links to a non-runnable check: ${path}`);
     }
   }
+  if (scoped) {
+    for (const file of tests) {
+      if (/\b(?:test|it)\s*\.\s*failing\b/.test(readFileSync(resolve(root, file), "utf8")))
+        throw new Error("Core checks cannot include expected failures in " + file);
+    }
+  }
   if (scope === "workflow" && families.every(([id]) => ids.includes(id!))) {
     const missing = readdirSync(join(root, "test/proofs")).filter(
       (file) => file.endsWith(".ts") && file !== "harness.ts" && !proofs.has(file.slice(0, -3)),

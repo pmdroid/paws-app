@@ -1,6 +1,7 @@
+import { openStoreWithAgents } from "../agent-facts";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openPawsStore, insertQueuedItem, beginImplementRun } from "../../src/db";
+import { insertQueuedItem, beginImplementRun } from "../../src/db";
 import { createLiveStatusProvider, handleStatusRequest } from "../../src/dashboard";
 import { copyMigratedPglite } from "../pglite";
 
@@ -8,7 +9,7 @@ const root = process.argv[2]!;
 mkdirSync(root, { recursive: true, mode: 0o700 });
 const pgliteDir = join(root, "pglite");
 await copyMigratedPglite(pgliteDir);
-const open = await openPawsStore({ url: null, pgliteDir });
+const open = await openStoreWithAgents({ url: null, pgliteDir });
 const db = open.store;
 const item = await insertQueuedItem(db, { id: "PAS-306", sessionKey: "transcript-session" });
 const { run } = await beginImplementRun(db, item.id, Date.now());

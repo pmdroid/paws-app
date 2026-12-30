@@ -14,13 +14,9 @@ import {
   updateSetting,
   type Db,
 } from "../src/db";
-import {
-  createTelemetry,
-  parseTelemetrySettings,
-  saveTelemetrySettings,
-  type Telemetry,
-  type TelemetrySettings,
-} from "../src/telemetry";
+import type { MonitoringSettings } from "../src/plugins";
+import { createTelemetry, type Telemetry } from "../src/telemetry";
+import { monitoringSettings } from "./monitoring-settings";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -40,16 +36,10 @@ async function store(): Promise<Db> {
   return opened.db;
 }
 
-const on = (alerts: Partial<TelemetrySettings["alerts"]> = {}): TelemetrySettings => {
-  const settings = parseTelemetrySettings({ enabled: true, endpoint: "https://otel.example.com" });
-  return {
-    ...settings,
-    metrics: { ...settings.metrics, enabled: false },
-    alerts: { ...settings.alerts, ...alerts },
-  };
-};
+const on = (alerts: Partial<MonitoringSettings["alerts"]> = {}) =>
+  monitoringSettings({ metrics: { enabled: false }, alerts });
 
-async function telemetry(settings: TelemetrySettings | null = on()) {
+async function telemetry(settings: MonitoringSettings | null = on()) {
   const memory = new InMemoryLogRecordExporter();
   const failing = { on: false };
   const logs = Object.assign(Object.create(memory) as InMemoryLogRecordExporter, {
@@ -145,7 +135,7 @@ test("the budget alert, which only admins may see, isn't exported", async () => 
     recordCostBudgetLevelsSteps(q, { ...plan, month, reached: [50], detail: "" }),
   );
   await runnerErrors(db, "/v1/heartbeat");
-  const open = await readAlerts(db, NOW, undefined, undefined, "workspace");
+  const open = await readAlerts(db, NOW, undefined, "workspace");
   expect(open.map((alert) => alert.id)).toContain("cost_budget:2026-11:50");
   await exportAlerts(db, handle, NOW, { workspaceId: "workspace" });
   expect(sent()).toEqual([`paws.alert.raised ${HEARTBEAT} ERROR`]);
@@ -294,11 +284,10 @@ test("toggling telemetry preserves open alerts and their delivery history", asyn
   const db = await store();
   await runnerErrors(db, "/v1/heartbeat");
   const { handle, sent } = await telemetry();
-  await saveTelemetrySettings(db, on(), NOW);
   await exportAlerts(db, handle, NOW);
   expect(sent()).toHaveLength(1);
-  await saveTelemetrySettings(db, { ...on(), enabled: false }, NOW);
-  await saveTelemetrySettings(db, on(), NOW);
+  await handle.apply({ ...on(), enabled: false }, null);
+  await handle.apply(on(), null);
   await exportAlerts(db, handle, NOW + MINUTE);
   expect(sent()).toEqual([]);
   expect(await queued(db, "other")).toHaveLength(1);

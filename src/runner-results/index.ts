@@ -28,7 +28,6 @@ import {
   storedRunnerAnswerSteps,
   storedRunnerEventSteps,
   unansweredRunnerQuestionsSteps,
-  releaseTestPermitSteps,
   runCommitPublishedSteps,
   type Steps,
   type Q,
@@ -39,10 +38,7 @@ import {
   RunnerResultSchema,
   RUNNER_QUESTION_EVENT_TYPES,
   runnerAccountEchoed,
-  runnerReleaseAtLeast,
-  MINIMUM_RUNNER_VERSION,
   withRejectedFields,
-  StoredRunnerResultSchema,
   type RunnerCommand,
   type RunnerResult,
 } from "../runner-protocol";
@@ -68,7 +64,7 @@ function followUpsSupported(version: string | null): boolean {
 
 const QUESTION_TYPES = RUNNER_QUESTION_EVENT_TYPES;
 
-type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" | "task" }>;
+type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
 
 export function* recordRunnerResultSteps(
   q: Q,
@@ -91,7 +87,6 @@ export function* recordRunnerResultSteps(
     payload: input.payload,
     receivedAt: at,
   });
-  if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
   const drained =
     result.failureReason === "out_of_memory" &&
     (yield* drainRunnerOutOfMemorySteps(q, {
@@ -117,6 +112,11 @@ export function* recordRunnerResultSteps(
       agent: command.profile.agent,
       model: command.profile.model ?? null,
       identity: result.identity,
+      ...(command.account?.route
+        ? {
+            route: { provider: command.account.route.provider, model: command.account.route.model },
+          }
+        : {}),
       accountId: command.account?.accountId ?? null,
       observedAt: at,
       review: command.type === "review",
@@ -180,17 +180,12 @@ export function createRunnerResults(options: {
       const receipt = await store.transaction(function* (q) {
         const { command } = yield* work.authorizeSteps(q, input);
         if (
-          (command.type !== "run" &&
-            command.type !== "checks" &&
-            command.type !== "review" &&
-            command.type !== "task") ||
+          (command.type !== "run" && command.type !== "checks" && command.type !== "review") ||
           result.commandId !== command.id ||
           !(command.type === "checks"
             ? result.account === undefined
             : runnerAccountEchoed(command, result)) ||
           result.role !== (command.type === "review" ? "reviewer" : "implementer") ||
-          (command.type === "task" &&
-            (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (command.type === "checks" &&
             (result.candidateSha !== undefined || result.reviewText !== undefined)) ||
           (result.toolReport !== undefined &&
@@ -240,7 +235,7 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation, commandId);
         return yield* runnerResultForCommandSteps(q, { runId, generation }, commandId);
       });
-      return payload === null ? null : StoredRunnerResultSchema.parse(JSON.parse(payload));
+      return payload === null ? null : RunnerResultSchema.parse(JSON.parse(payload));
     },
     events(runId: string, generation: number, after: number) {
       integer.parse(generation);
@@ -249,7 +244,11 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation);
         const page = [];
         for (const row of yield* runnerEventPageSteps(q, { runId, generation }, after))
-          page.push({ sequence: row.sequence, event: yield* work.openEventSteps(q, row) });
+          page.push({
+            sequence: row.sequence,
+            receivedAt: row.receivedAt,
+            event: yield* work.openEventSteps(q, row),
+          });
         return page;
       });
     },
@@ -367,13 +366,8 @@ export function createRunnerResults(options: {
           journalCaught(caughtError1, "runner-results.deliverFollowUp.current", itemId);
           return false;
         }
-        if (type !== "run" && type !== "task") return false;
-        if (
-          type === "task"
-            ? !runnerReleaseAtLeast(row.version, MINIMUM_RUNNER_VERSION)
-            : !followUpsSupported(row.version)
-        )
-          return false;
+        if (type !== "run") return false;
+        if (!followUpsSupported(row.version)) return false;
         yield* insertRunnerFollowUpSteps(q, {
           runId: row.runId,
           generation: row.generation,

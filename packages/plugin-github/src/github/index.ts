@@ -41,7 +41,6 @@ export {
   assertScopedToken,
   createGitHubApp,
   mintInstallationToken,
-  revokeInstallationToken,
   splitRepository,
 } from "./token";
 export { listAppRepositories } from "./repository-catalog";
@@ -97,7 +96,6 @@ export {
 export { rerunFailedCi, CI_ALREADY_RERUN, CI_RERUN_PERMISSION_MISSING } from "./ci-rerun";
 export type { CiRerunRequest, CiRerunTarget } from "./ci-rerun";
 export { classifyCiFailure, failedRunJobs } from "./ci-result";
-export { cancelSupersededCiRuns } from "./ci-cancel";
 export { readinessClient } from "./readiness";
 export type { GitHubCheck, HeadChecks, PassedCheck, PullCi, PullReads } from "./readiness";
 export {
@@ -108,7 +106,12 @@ export {
   gitHubAppBot,
 } from "./auth";
 export type { GitHubTokenProvider, TokenPurpose, TokenSignIn } from "./auth";
-export { INSTALLATION_PERMISSIONS, MAX_TOKEN_TTL_MS, TOKEN_TTL_SKEW_MS } from "./types";
+export {
+  INSTALLATION_PERMISSIONS,
+  MAX_TOKEN_TTL_MS,
+  missingPermissions,
+  TOKEN_TTL_SKEW_MS,
+} from "./types";
 export type { GitHubClient, CiCheckState } from "./types";
 export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";

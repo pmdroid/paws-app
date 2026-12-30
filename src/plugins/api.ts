@@ -11,6 +11,8 @@ export const PLUGIN_KINDS = [
   "agent-tool",
   "event-source",
   "secrets-provider",
+  "inference-provider",
+  "extension",
 ] as const;
 
 export type JsonValue =
@@ -28,15 +30,72 @@ export type PluginSecretSlot = Readonly<{
   credentialKind: string;
   label: string;
   help?: string;
+  // Why: A private key has several lines, and some services give it as a file. Without it the secret is one line.
+  input?: "line" | "text" | "file";
+  // Invariant: Names a list of the workspace. Each entry has its own secret, saved under the entry's `id`. While it's saved, the entry can't be removed or get another `url`.
+  per?: string;
+  // Security: Names the setting that says where this secret goes. While the secret is saved, that setting can't name another server.
+  address?: string;
 }>;
+
+export type PluginSettingScope = "installation" | "workspace" | "member" | "repository";
 
 export type PluginSettingsField = Readonly<{
   id: string;
   label?: string;
   help?: string;
-  // Why: One plugin can have a setting for the whole installation beside settings for each workspace.
-  scope?: "installation" | "workspace";
+  // Why: One plugin can have a setting for the whole installation beside settings for each workspace, person or repository.
+  scope?: PluginSettingScope;
+  // Invariant: Only for the scopes "member" and "repository". The workspace saves a value that counts for everyone without one of their own.
+  workspaceDefault?: boolean;
 }>;
+
+/* Why: A button on the plugin's page, or under Connections with the scope "member". */
+export type PluginAction = Readonly<{
+  id: string;
+  label: string;
+  // Invariant: Only "connect" may answer with a page to open.
+  kind: "check" | "connect" | "run";
+  // Security: Only admins press a "workspace" button. A "member" button acts for the person who presses it.
+  scope?: "workspace" | "member";
+  confirm?: string;
+  // Why: Shows only Connect or only Disconnect, going by `connected` in the plugin's `settingsStatus`.
+  when?: "connected" | "disconnected";
+}>;
+
+export type PluginFact = Readonly<{ name: string; text: string }>;
+
+export type PluginActionResult =
+  | Readonly<{
+      kind: "status";
+      state: "working" | "limited" | "rejected" | "unreachable";
+      facts: readonly PluginFact[];
+    }>
+  | Readonly<{ kind: "message"; text: string }>
+  | Readonly<{ kind: "open"; url: string }>;
+
+export type PluginActionContext = Readonly<{
+  workspaceId: string;
+  // Security: Who pressed a "member" button, from their session. Other buttons don't get it.
+  memberId?: string;
+  // Invariant: The form as it is on the page, checked but not saved, or else the saved values. Never keep them.
+  values: Readonly<Record<string, JsonValue>>;
+  // Security: The saved secrets, and in their place those typed into the form. Paws removes them from the answer.
+  secrets: ReadonlyMap<string, string>;
+  // Invariant: Ends after 20 seconds. Paws answers without the plugin then.
+  signal: AbortSignal;
+}>;
+
+export type PluginSettingsStatus = Readonly<{
+  connected?: boolean;
+  facts?: readonly PluginFact[];
+}>;
+
+export interface PluginActions {
+  runAction(id: string, context: PluginActionContext): Promise<PluginActionResult>;
+  // Invariant: What the page shows without a press, for one member when `memberId` is set. Read only what is saved: the page waits for it.
+  settingsStatus?(context: PluginActionContext): Promise<PluginSettingsStatus>;
+}
 
 /* Why: The one way a plugin of any kind says what an admin can set. Paws stores the values, draws the page and checks them against the schema. */
 export type PluginSettingsDeclaration = Readonly<{
@@ -53,6 +112,19 @@ export type PluginSettingsDeclaration = Readonly<{
   secrets?: readonly PluginSecretSlot[];
   // Why: Order, labels, help and scope for the settings page. The schema's own title and description are used without it.
   fields?: readonly PluginSettingsField[];
+  // Invariant: A plugin with buttons has the function `runAction`. Paws answers a tracker's "connect", "check", "disconnect", "link" and "unlink" itself.
+  actions?: readonly PluginAction[];
+  // Invariant: Fills these fields of the workspace's form. Nothing is saved until Save.
+  presets?: readonly Readonly<{
+    id: string;
+    label: string;
+    help?: string;
+    values: Readonly<Record<string, JsonValue>>;
+  }>[];
+  // Security: Only https addresses on one of the plugin's `hosts`.
+  links?: readonly Readonly<{ label: string; url: string }>[];
+  // Why: Addresses that Paws knows and an admin enters at the other service.
+  copy?: readonly Readonly<{ id: "webhook-url" | "callback-url"; label: string }>[];
 }>;
 
 export type PluginDefinition = Readonly<{
@@ -61,14 +133,22 @@ export type PluginDefinition = Readonly<{
   apiVersion: typeof PLUGIN_API_VERSION;
   implementationVersion: string;
   needs: readonly string[];
+  // Security: The only sites that the plugin's links and its "connect" buttons may open, as "example.com" or "example.com:8443". A subdomain needs its own entry.
+  hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
   tools?: readonly import("./stage-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
       label: string;
       member?: boolean;
+      // Why: Paws uses only the servers that an admin set up in the plugin's own form, and books each one's cost.
+      onlyAdminServers?: true;
+      // Why: What an admin can do when the provider deletes a VM that Paws only stopped.
+      deletedOnStop?: string;
+      // Security: Two installations can share an account. A plugin's snapshots are named after this Paws alone, without the provider.
+      bareSnapshotScope?: true;
     }>;
-  // Why: Not settings. An issue source describes its connection here, and a check what the Closeout policy passes to it. Other kinds can't use it.
+  // Why: Not settings. A check describes here what the Closeout policy passes to it. Other kinds can't use it.
   configSchema?: boolean | Readonly<Record<string, JsonValue>>;
 }>;
 
@@ -127,6 +207,11 @@ export interface VmLifecycleReporter {
   report(event: VmLifecycleEvent): Promise<void>;
 }
 
+/* Why: "internet" reaches only the public internet; "open" also reaches the provider's own
+ * network and metadata service. A plugin says only what its provider confirms.
+ */
+export type VmNetwork = Readonly<{ inbound: "closed"; outbound: "open" | "internet" }>;
+
 export interface VmAdapter {
   // Invariant: The host chooses both values. After an uncertain create, look up that same name.
   create(
@@ -137,8 +222,10 @@ export interface VmAdapter {
   ): Promise<ProviderVmRef>;
   status(name: string): Promise<ProviderVmState>;
   delete(name: string, reporter?: VmLifecycleReporter): Promise<"deleted" | "missing">;
-  // Invariant: Apply or verify the provider's inbound firewall. Failure must block readiness.
-  closeInbound?(name: string): Promise<void>;
+  /* Invariant: Apply or check the provider's firewall for this VM and say what holds. Throw when
+   * the provider can't confirm that inbound traffic is closed: Paws then gives the VM no runner.
+   */
+  verifyNetwork(name: string): Promise<VmNetwork>;
   sleep?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   wake?(name: string, reporter?: VmLifecycleReporter): Promise<void>;
   exec?(name: string, command: string, options: { timeoutMs: number }): Promise<VmExecResult>;
@@ -209,13 +296,9 @@ export function isVmProviderError(value: unknown): value is VmProviderError {
 /* Security: Every name is kept under the plugin's own provider, so a plugin reaches no other setting or key. */
 export type VmPluginSetupHost = Readonly<{
   isPrivateAddress?: (host: string) => boolean;
-  // Why: The operator's PAWS_<PROVIDER>_ISSUE_VM, unread by Paws.
-  operatorProfile: string | undefined;
   publicUrl: string | null;
   serverCa: string | null;
   runner: Readonly<{
-    // Invariant: Null when this Paws takes no runner connections.
-    address: Readonly<{ url: string | null; port: number }> | null;
     accepts(version: string): boolean;
     latest(): Promise<string | null>;
     sha256(version: string, architecture: "amd64" | "arm64"): Promise<string | null>;
@@ -223,9 +306,11 @@ export type VmPluginSetupHost = Readonly<{
   // Why: For an error that the plugin survives. Paws writes it to its log.
   report(error: unknown): void;
   keyReadable(): boolean;
-  // Invariant: With `first`, refuses to replace a saved key.
-  saveKey(key: string, options?: Readonly<{ first?: boolean }>): Promise<void>;
-  hasOpenVms(): Promise<boolean>;
+  saveKey(key: string): Promise<void>;
+  // Why: What the cost record of each open VM names, so a VM can be deleted without the settings that made it.
+  openVms(): Promise<
+    readonly Readonly<{ installationId: string; serverType: string; location: string }>[]
+  >;
   read(name: string): Promise<string | null>;
   // Invariant: Saves only while the setting still holds `from`, where null means unset. The check for open VMs shares its transaction.
   replace(
@@ -270,6 +355,8 @@ export type VmRunnerBootstrap =
       kind: "remote-exec";
       prepare?(name: string, timeoutMs: number): Promise<void>;
       install(context: VmRemoteInstall): Promise<void>;
+      // Security: Runs a step only while the VM's firewall is closed. Paws calls it around each step of the runner's install.
+      withBootstrapFirewall?<T>(name: string, action: () => Promise<T>): Promise<T>;
     }>
   | Readonly<{
       kind: "first-boot";
@@ -285,6 +372,8 @@ export type VmFirstBootContext = Readonly<{
   runnerVersion: string;
   generation: number;
   enrollment: Readonly<{ token: string; expiresAt: number }>;
+  // Security: The plugin has root write this to /etc/paws-runner/agents.sha256 (0644) before the runner starts. Null means no file, and then the VM installs no agents.
+  agentsSha256: string | null;
 }>;
 
 export type IssueLifecycleEvent = "start_requested" | "issue_changed" | "issue_closed";
@@ -377,12 +466,18 @@ export type IssueProviderConnection =
   | Readonly<{ connected: true }>
   | Readonly<{ connected: false; reason: string }>;
 
+/* Invariant: How a plugin reports its own setup checks. A row that passes may say "note" (worth
+ * knowing) or "warn" (works, but needs a look). A row that warns or fails says what to do in fix.
+ */
 export type IssueProviderHealthRow = Readonly<{
   id: string;
   label: string;
   ok: boolean;
   detail?: string;
   fix?: string;
+  level?: "note" | "warn";
+  /* Why: When it last worked, so a page can say for how long it hasn't. */
+  lastOkAt?: number;
 }>;
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
@@ -398,7 +493,17 @@ export interface IssueProvider {
     request: { eventId: string; occurredAtMs: number; finalAttempt: boolean },
   ): Promise<boolean>;
   load(externalId: string, options?: IssueRequestOptions): Promise<IssueProviderBrief | null>;
+  /* Invariant: Whether an issue that loads could still ask Paws for work, by the rule its own starts follow. Without it, every issue that loads could. */
+  accepts?(issue: IssueProviderBrief, options?: IssueRequestOptions): Promise<boolean>;
   canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
+  /* Invariant: A project can be shared across teams. Its id belongs to this installation. */
+  projects?(
+    cursor: string | null,
+    options?: IssueRequestOptions,
+  ): Promise<{
+    items: { id: string; name: string }[];
+    next: string | null;
+  }>;
   dependencies?(
     externalId: string,
     options?: IssueRequestOptions,
@@ -449,6 +554,8 @@ export interface IssueProvider {
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
   health?(): Promise<readonly IssueProviderHealthRow[]>;
+  /* Invariant: Whether webhooks arrive, or null when they aren't used. It reads only what is saved, because the overview waits for it too. */
+  webhookHealth?(): Promise<IssueProviderHealthRow | null>;
 }
 
 type SessionMirrorEventBase = Readonly<{
@@ -472,7 +579,11 @@ export type SessionMirrorPlanStep = Readonly<{
 
 export type SessionMirrorEvent = SessionMirrorEventBase &
   (
-    | Readonly<{ kind: "session_started" }>
+    | Readonly<{
+        kind: "session_started";
+        /* Why: Someone started this work again in Paws, so the source has no session of its own to show it in. */
+        startedInPaws?: true;
+      }>
     | Readonly<{
         kind: "thought" | "action" | "response" | "error";
         body: string;
@@ -593,14 +704,16 @@ type Labels = Readonly<Record<string, string>>;
 export type IssueSourceHost = Readonly<{
   env?: Readonly<Record<string, string | undefined>>;
   fetch?: typeof fetch;
-  webhookConfigs?(workspaceId?: string): Promise<ReadonlyMap<string, unknown>>;
+  /* Invariant: What is saved now for each connected install, by its id. `config` can be older when another Paws process saved the settings. */
+  savedConfigs?(workspaceId?: string): Promise<ReadonlyMap<string, unknown>>;
+  /* Invariant: When the source's last verified webhook arrived, and whether work of this instance is open. */
+  webhookDeliveries?(instance: string): Promise<{ lastAt: number | null; openWork: boolean }>;
   issueHistory?(
     instance: string,
     issueId: string,
   ): Promise<{ open: boolean; latest: { state: string; createdAt: number } | null }>;
   handledStart?(instance: string, issueId: string, eventId: string): Promise<boolean>;
   activityDetail?(kind: string, sourceKey: string): "quiet" | "standard" | "detailed";
-  mirrorQuestions?(): Promise<boolean>;
   sessionUrl?(sessionId: string, itemId?: string): string | null;
   log?(line: string): void;
   count?: {
@@ -647,13 +760,13 @@ export type IssueSourceCallback = Readonly<{
 
 export type IssueSessionTarget = { kind: "issue" | "comment"; id: string };
 export type StartedIssueSession = { id: string; url: string | null };
-export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
-
-export interface IssueSource {
-  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
-  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
-  webhookReady?(): Promise<boolean>;
-  startSession?(
+export interface IssueSessionStart {
+  /* Why: What a person can enter, shown under the field. */
+  hint: string;
+  example: string;
+  /* Why: Reads what a person entered. A refusal says what this source takes instead. */
+  target(input: string): IssueSessionTarget | { refused: string };
+  start(
     workspaceId: string,
     target: IssueSessionTarget,
     url: string,
@@ -670,6 +783,15 @@ export interface IssueSource {
       eventId: string,
     ) => Promise<boolean>,
   ): Promise<StartedIssueSession>;
+}
+export type IssueProjectScope = { organizationId: string; teamId: string; projectId: string };
+
+export interface IssueSource extends Partial<PluginActions> {
+  /* Security: A fixed-address delivery must be verified before returning its account. Null rejects it. */
+  receive?(request: Request): Promise<{ accountId: string | null; session: boolean } | null>;
+  webhookReady?(): Promise<boolean>;
+  /* Why: The dashboard offers "Start from an issue" for a connected source that declares this. */
+  sessionStart?: IssueSessionStart;
   member?(
     workspaceId: string,
     userId: string,
@@ -726,14 +848,21 @@ export interface IssueSource {
 }
 
 export type * from "./agent-api";
+export type { OptionText } from "./option-text";
+export type * from "./agent-runner-api";
+export { agentLimit } from "./agent-limits";
+export { mergeHooks } from "./agent-hooks";
+export type * from "./inference-api";
+export { makerProvider } from "./maker-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export type * from "./connected-app";
-export { defineApiKeySignIn, openRouterSignIn } from "./key-check";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 
 export type * from "./stage-api";
+export type * from "./rulecheck-api";
+export type * from "./extension-api";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";
@@ -741,4 +870,6 @@ export type * from "./repository-tracker";
 export type * from "./extensions";
 export type * from "./network-api";
 
-export { CodeHostError, isCodeHostError } from "../core";
+export { optionsSchema, pluginSettings } from "./settings-schema";
+
+export { CodeHostError, isCodeHostError, lockedVersion } from "../core";

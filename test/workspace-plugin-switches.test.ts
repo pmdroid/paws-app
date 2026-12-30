@@ -1,10 +1,7 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import {
   createAgentAccount,
-  saveTaskMode,
-  insertRunSteps,
-  setCurrentRunSteps,
   postgresDb,
   setWorkspacePluginSwitchSteps,
   workspacePluginSwitchesSteps,
@@ -25,8 +22,8 @@ test("the workspace can turn an agent off without losing existing work or accoun
     const { workspace, userId, queue } = await workspaceWithRunners(db);
     const who = { workspaceId: workspace.id, userId };
     const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
-    const input = { ...who, ownerUserId: userId, agent: "opencode", label: "Old", now: NOW };
+    const store = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, registry);
+    const input = { ...who, ownerUserId: userId, agent: "opencode", now: NOW };
     const existing = await createAgentAccount(store, input);
     const id = "agent-provider:opencode";
     const toggle = (enabled: boolean, expectedRevision: number) =>
@@ -34,9 +31,7 @@ test("the workspace can turn an agent off without losing existing work or accoun
         setWorkspacePluginSwitchSteps(q, who, { id, enabled, expectedRevision }, NOW),
       );
     expect(await toggle(false, 0)).toMatchObject({ status: 200 });
-    await expect(createAgentAccount(store, { ...input, label: "New" })).rejects.toThrow(
-      "off for this workspace",
-    );
+    await expect(createAgentAccount(store, input)).rejects.toThrow("off for this workspace");
     const accounts = await store.run((q) => q.all(q.orm.select().from(q.t.agentAccount)));
     expect(accounts.find((row) => row.id === existing.id)).toBeDefined();
     expect(await store.run((q) => workspacePluginSwitchesSteps(q, "another"))).toEqual({
@@ -80,7 +75,7 @@ test("first work selection and switching the last agent off share a fence", asyn
   try {
     const { workspace, userId, queue } = await workspaceWithRunners(db);
     const registry = () => [{ id: "opencode", label: "OpenCode", version: "1.0.0" }];
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const store = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, registry);
     await queue("racing");
     const who = { workspaceId: workspace.id, userId };
     const [selection, switched] = await Promise.all([
@@ -120,7 +115,7 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
       { id: "opencode", label: "OpenCode", version: "1.0.0" },
       { id: "codex", label: "Codex", version: "1.0.0" },
     ];
-    const store = postgresDb(db.orm, undefined, undefined, undefined, registry);
+    const store = postgresDb(db.orm, TEST_AGENTS, undefined, undefined, registry);
     const profile = {
       implementer: { agent: "opencode" as const, model: null },
       reviewer: { agent: "codex" as const, model: null },
@@ -177,40 +172,34 @@ test("new work holds for disabled reviewers and repo profiles while a previous p
     expect(queueWaitingFor(outcome, false, "").text).toContain(
       "name another reviewer in paws.yaml",
     );
-    await saveTaskMode(store, "newer", "answer");
-    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
-    expect(
-      await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, true)),
-    ).toContain("name another reviewer in paws.yaml");
-    for (const mode of ["plan", "artifact"] as const) {
-      await queue(mode);
-      await saveTaskMode(store, mode, mode);
-      await store.transaction((q) => itemAgentSteps(q, mode));
-      expect(await store.run((q) => itemPluginProfilesWaitSteps(q, mode, profile))).toBeNull();
-    }
-    await store.transaction(function* (q) {
-      const run = yield* insertRunSteps(q, { itemId: "newer", agent: "opencode", now: NOW });
-      yield* setCurrentRunSteps(q, "newer", run.id);
-    });
-    await store.transaction((q) =>
-      q.exec(
-        q.orm
-          .update(q.t.workItemTask)
-          .set({ mode: "code" })
-          .where(eq(q.t.workItemTask.itemId, "newer")),
-      ),
-    );
-    expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toContain(
-      "name another reviewer in paws.yaml",
-    );
-
     expect(await switchCodex(true, 1)).toMatchObject({ status: 200 });
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
     expect(
-      await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, false, true)),
+      await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile, true)),
     ).toBeNull();
     expect(await switchCodex(false, 2)).toMatchObject({ status: 200 });
     expect(await store.run((q) => itemPluginProfilesWaitSteps(q, "newer", profile))).toBeNull();
+  } finally {
+    await close();
+  }
+});
+
+test.each([
+  ["an inference provider", "inference-provider:openrouter"],
+  ["an extension", "extension:accessibility"],
+])("%s is off only in the workspace that switched it off", async (_kind, id) => {
+  const { db, close } = await tempStore();
+  try {
+    const { workspace, userId } = await workspaceWithRunners(db);
+    const change = { id, enabled: false, expectedRevision: 0 };
+    const saved = await db.transaction((q) =>
+      setWorkspacePluginSwitchSteps(q, { workspaceId: workspace.id, userId }, change, NOW),
+    );
+    expect(saved).toMatchObject({ status: 200 });
+    const off = async (workspaceId: string) =>
+      (await db.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off;
+    expect(await off(workspace.id)).toEqual([id]);
+    expect(await off("another")).toEqual([]);
   } finally {
     await close();
   }

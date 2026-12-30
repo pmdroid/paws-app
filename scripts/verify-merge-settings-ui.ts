@@ -44,7 +44,6 @@ const server = Bun.serve({
       (await handleMergeSettingsRequest(request, {
         home,
         csrfToken: "ui-fixture",
-        store,
         audit: async (_action, subject) => {
           audits.push(subject);
         },

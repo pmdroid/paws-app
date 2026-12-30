@@ -15,7 +15,6 @@ import {
   saveWorkItemProject,
   type Db,
 } from "../src/db";
-import { elicitationBody } from "../src/questions";
 import { openQuestionPg } from "./questions";
 import {
   parseIssueDetailResponse,
@@ -91,24 +90,12 @@ test("fake e2e rows show up on the issue, question and merge queue resources as 
     });
     const open = await getWorkItem(db, waiting.id);
     expect(open?.state).toBe("awaiting_input");
-    const question = await openQuestionPg(db, {
+    await openQuestionPg(db, {
       itemId: waiting.id,
       runId: parked.run.id,
       sessionId: "ses_1",
       body: "Include archived rows?",
       options: ["yes", "no"],
-      now: NOW,
-    });
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: `ask:${question.id}`,
-      payload: {
-        sessionId: "ses_1",
-        body: elicitationBody("Include archived rows?"),
-        options: ["yes", "no"],
-      },
       now: NOW,
     });
     await enqueueOutbox(db, {
@@ -274,7 +261,9 @@ test("an empty live overview asks the operator to delegate a Linear issue", asyn
     expect(parsed.response.issues).toEqual([]);
     expect(view.top).not.toContain("Live");
     expect(view.top).not.toContain("Demo data");
-    expect(view.content).toContain("No issues yet. Delegate an issue to Paws in Linear.");
+    expect(view.content).toContain(
+      "No issues yet. Use New work to start a task or save it for later.",
+    );
   } finally {
     await close();
   }

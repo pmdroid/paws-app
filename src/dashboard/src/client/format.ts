@@ -110,6 +110,11 @@ export function safeHref(href: string): string | null {
   }
 }
 
+export function httpsHref(href: string): string | null {
+  const url = URL.canParse(href) ? new URL(href) : null;
+  return url?.protocol === "https:" && !url.username && !url.password ? url.href : null;
+}
+
 const PLACES = [
   "First",
   "Second",
@@ -189,10 +194,6 @@ export function queueHeading(queue: StatusQueuePosition): string {
   return until ? `${waiting.text} until ${until}` : waiting.text;
 }
 
-export function skillVersionLabel(version: string): string {
-  return /^[0-9a-f]{40}$/.test(version) ? version.slice(0, 7) : version;
-}
-
 export function clock24(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -218,10 +219,12 @@ export function parseEngineUrl(input: string): string | null {
   return url.toString();
 }
 
-export function waitingLabel(tasks: number, runner: string): string {
-  return `Waiting for ${tasks} running ${tasks === 1 ? "item" : "items"} on ${runner}`;
-}
-
 export function plainTask(text: string): string {
   return text.replace(/(?<=[A-Za-z0-9._-])-[0-9A-HJKMNP-TV-Z]{26}\b/g, "");
+}
+
+export function decisionNote(text: string): string | null {
+  const match = /\[([^\]\n]{1,80})\]\((\/dashboard\/issues\/[\w-]+(?:#risk)?)\)$/.exec(text);
+  if (!match) return null;
+  return `${esc(plainTask(text.slice(0, match.index)))}<a class="underline" href="${match[2]}">${esc(match[1]!)}</a>`;
 }

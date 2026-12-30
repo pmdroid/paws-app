@@ -1,4 +1,4 @@
-import { commitPatchIds, validateCandidateAttribution } from "../acp";
+import { git, GitError, commitPatchIds, validateCandidateAttribution } from "../acp";
 import { samePatch } from "../closeout-spec";
 import { isTransient, type GitCommitPolicy } from "../core";
 import {
@@ -145,3 +145,36 @@ async function commitCount(copy: RepositoryCopy, main: string, head: string): Pr
 }
 
 const readTimeout = () => AbortSignal.timeout(READ_TIMEOUT_MS);
+
+export async function draftConflicts(
+  worktree: string,
+  upstream: string | null,
+  source: RepositorySource | null,
+  base: string,
+  head: string,
+  signal: AbortSignal,
+) {
+  const conflicts = async (dir: string, main: string, env?: Record<string, string>) => {
+    if (main === base) return false;
+    try {
+      await git(["merge-tree", "--write-tree", main, head], {
+        cwd: dir,
+        signal,
+        ...(env ? { env } : {}),
+      });
+      return false;
+    } catch (error) {
+      if (error instanceof GitError && error.code === 1) return true;
+      throw error;
+    }
+  };
+  if (source)
+    return readRepositoryCopy(source, signal, async (copy) => {
+      const main = await copy.readMain();
+      await copy.readCommits([head]);
+      return conflicts(copy.dir, main, copy.env);
+    });
+  const main =
+    upstream ?? (await git(["rev-parse", "origin/main"], { cwd: worktree, signal })).trim();
+  return conflicts(worktree, main);
+}

@@ -6,7 +6,7 @@ export const HELPER_LANE_BUSY =
 
 export function noRunnerError(agent: string, details: readonly string[]): UserFacingError {
   const named = details.length ? `: ${details.join("; ")}.` : ".";
-  const message = `No paired runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
+  const message = `No runner can run ${agent} for this issue right now${named} Check runner availability and usage limits, then retry.`;
   return new UserFacingError(message, { cause: new RunnerUnavailableError(message) });
 }
 

@@ -1,12 +1,14 @@
+import { send, readBody } from "../http-contract";
+import { bodyErrors, workflowContracts as routes } from "./http-contracts";
+import { JsonBodyError } from "../webhook-body";
 import {
   experimentalSettings,
-  parseExperimentalSettings,
   writeExperimentalSettings,
   type ExperimentalSettings,
 } from "../config";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export const EXPERIMENTAL_SETTINGS_PATH = "/api/settings/experimental";
 
@@ -28,24 +30,29 @@ export async function handleExperimentalSettingsRequest(
   options: ExperimentalSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== EXPERIMENTAL_SETTINGS_PATH) return null;
+  const op = request.method === "PUT" ? routes.saveExperimental : routes.experimental;
   if (!localRequest(request, options.trustedOrigin))
-    return json(
-      { error: "Experimental settings are only available on the local Paws origin" },
-      403,
-    );
-  const listing = () => json(experimentalSettings(options.home));
-  if (request.method === "GET") return listing();
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+    return send(op, 403, {
+      error: "Experimental settings are only available on the local Paws origin",
+    });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change experimental features." }, 403);
+    return send(op, 403, {
+      error: "Only workspace admins can see and change experimental features.",
+    });
+  const listing = () => send(op, 200, experimentalSettings(options.home));
+  if (request.method === "GET") return listing();
+  if (request.method !== "PUT") return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
+    return send(op, 403, { error: "CSRF token missing" });
   let change: Partial<ExperimentalSettings>;
   try {
-    change = parseExperimentalSettings(await readJson(request));
+    change = await readBody(routes.saveExperimental, request, 128 * 1024);
   } catch (error) {
+    if (error instanceof JsonBodyError) return send(op, 400, { error: bodyErrors[error.reason] });
     journalCaught(error, "experimental.handleExperimentalSettingsRequest.parse", null);
-    return json({ error: error instanceof Error ? error.message : "Invalid settings" }, 400);
+    return send(op, 400, {
+      error: error instanceof Error ? error.message : "Invalid settings",
+    });
   }
   const { before, after } = await writeExperimentalSettings(options.home, change);
   for (const key of Object.keys(NAMES) as (keyof ExperimentalSettings)[])

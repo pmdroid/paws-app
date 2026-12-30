@@ -85,6 +85,10 @@ test("an ACP reviewer refused a terminal tool with only allow options finishes i
   };
   writeFileSync(scriptPath, JSON.stringify(script));
   const reviewer = createAcpReviewer({
+    profiles: async () => ({
+      implementer: { agent: "claude", model: null },
+      reviewer: { agent: "codex", model: null },
+    }),
     pawsRoot: layout.pawsRoot,
     home: layout.home,
     launch: () => ({
@@ -249,6 +253,7 @@ for (const sameModel of [true, false]) {
         expect(launches.find((launch) => launch.purpose === "implement")?.profile).toEqual({
           agent: "codex",
           model: "model-a",
+          provider: "openai",
         });
         expect(
           launches
@@ -256,7 +261,7 @@ for (const sameModel of [true, false]) {
             .every(
               (launch) =>
                 JSON.stringify(launch.profile) ===
-                JSON.stringify({ agent: "codex", model: "model-b" }),
+                JSON.stringify({ agent: "codex", model: "model-b", provider: "openai" }),
             ),
         ).toBe(true);
       }
@@ -365,6 +370,7 @@ for (const savedState of ["verifying", "merge_queue"] as const) {
       expect(implementerProfiles.at(-1)).toEqual({
         agent: "claude",
         model: "test-new-implementer",
+        provider: "anthropic",
       });
     } finally {
       await close();

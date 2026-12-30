@@ -5,7 +5,7 @@ import {
   itemHasOpenQuestionSteps,
   lastPullActivityAtSteps,
   openedSessionsSteps,
-  readSessionDone,
+  itemTrackerSessionSteps,
   recordSessionActivitySteps,
   sessionFinishedSteps,
   type Db,
@@ -63,6 +63,7 @@ export function sessionDoneLine(
 }
 
 export type SessionDoneDeps = {
+  lastActivity?(item: WorkItemRecord, number: number, head: string): Promise<number | null>;
   now(): number;
   readPullCi(item: WorkItemRecord, pull: { number: number; head: string }): Promise<PullCi>;
   readPull(
@@ -79,8 +80,10 @@ export async function finishOpenedSessions(
   const all = await store.run(openedSessionsSteps);
   const opened = all.filter((session) => itemId === undefined || session.itemId === itemId);
   if (opened.length === 0) return;
-  const settings = await readSessionDone(store);
-  for (const session of opened) await finishOpenedSession(store, deps, settings, session);
+  for (const session of opened) {
+    const settings = await store.run((q) => itemTrackerSessionSteps(q, session.itemId));
+    await finishOpenedSession(store, deps, settings, session);
+  }
 }
 
 async function finishOpenedSession(
@@ -102,6 +105,7 @@ async function finishOpenedSession(
   });
   if (!facts?.item) return;
   const { item, pull } = facts;
+  if (pull && !item.acceptedHead && item.state === "verifying") return;
   const now = deps.now();
   const deferred = settings.sessionDone !== "pull_request" && pull !== null;
   const remote = deferred ? await deps.readPull(item, pull.pullNumber) : null;
@@ -114,16 +118,22 @@ async function finishOpenedSession(
     remote && item.acceptedHead && carried === item.acceptedHead ? remote.head : item.acceptedHead;
   const read: PullCi | null =
     deferred && head ? await deps.readPullCi(item, { number: pull.pullNumber, head }) : null;
-  const lastCommentAt = pull
-    ? await store.run((q) =>
-        lastPullActivityAtSteps(
-          q,
-          item.id,
-          pull.pullNumber,
-          now - settings.sessionQuietMinutes * 60_000,
-        ),
-      )
-    : null;
+  const activity =
+    settings.sessionDone === "settled" && pull && head
+      ? await deps.lastActivity?.(item, pull.pullNumber, head)
+      : null;
+  const lastCommentAt =
+    activity ??
+    (pull
+      ? await store.run((q) =>
+          lastPullActivityAtSteps(
+            q,
+            item.id,
+            pull.pullNumber,
+            now - settings.sessionQuietMinutes * 60_000,
+          ),
+        )
+      : null);
   const line = sessionDoneLine(settings, {
     ci: reportedCi(read),
     fixRound: FIX_ROUND_STATES.has(item.state),

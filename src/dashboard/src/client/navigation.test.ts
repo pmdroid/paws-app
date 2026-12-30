@@ -1,16 +1,17 @@
 import { fullStatusFixture, issueList, pageData } from "../../test/fixtures";
 import { beforeEach, expect, test } from "bun:test";
-import { SETTINGS_PAGES, setSettingsAdmin, settingsPageRoute } from "./settings-pages";
-import { NAVIGATION, PAGES } from "./navigation";
 import {
-  issueListRedirect,
-  matchRoute,
-  parseRoute,
-  routeHref,
-  routeResource,
-  routerBase,
-  type Route,
-} from "./route";
+  renderSettingsPage,
+  SETTINGS_PAGES,
+  setSettingsAdmin,
+  settingsPageRoute,
+  WORKSPACE_PAGES,
+} from "./settings-pages";
+import { workspaceGroups } from "./workspace-groups";
+import { shortcutFor } from "./shortcuts";
+import { paletteItems } from "./command-palette";
+import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
+import { matchRoute, parseRoute, routeHref, routeResource, routerBase, type Route } from "./route";
 import { render } from "./render";
 
 beforeEach(() => setSettingsAdmin(true));
@@ -25,7 +26,7 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["settings", "workspace", "evidence", "alias"].includes(view),
+    (view) => !["settings", "workspace", "evidence", "question", "onboarding"].includes(view),
   );
   expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
@@ -38,12 +39,61 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     const route = settingsPageRoute(page.id);
     expect(parseRoute(routeHref(route))).toEqual(route);
     const result = render({ ...model, route });
-    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(
-      route.view === "settings" ? "Settings" : page.id === "overview" ? "Workspace" : page.name,
+    expect(result.content).toContain(
+      '<h1 class="sr-only">' + page.name.replaceAll("&", "&amp;") + "</h1>",
     );
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
   }
+});
+
+test("the workspace menu groups its pages by person, work and machines", () => {
+  const names = (id: string) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
+  expect(workspaceGroups.map(([group, ids]) => [group, ids.map(names)])).toEqual([
+    [
+      "Services and access",
+      ["Onboarding", "Webhooks", "Members", "Accounts & payment", "Audit history"],
+    ],
+    [
+      "Work",
+      ["Queue and limits", "Item limits", "Merging", "Agent instructions", "Background helpers"],
+    ],
+    ["System", ["Virtual machines", "Plugins", "Storage", "Health", "Alerts", "Experimental"]],
+  ]);
+  expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
+});
+
+test("the settings have 21 pages, and a plugin has none of its own there", () => {
+  expect(SETTINGS_PAGES.map((page) => page.name).sort()).toEqual([
+    "Account",
+    "Accounts & payment",
+    "Agent accounts",
+    "Agent instructions",
+    "Alerts",
+    "Audit history",
+    "Background helpers",
+    "Connections",
+    "Experimental",
+    "Health",
+    "Item limits",
+    "Members",
+    "Merging",
+    "Onboarding",
+    "Overview",
+    "Plugins",
+    "Queue and limits",
+    "Storage",
+    "VM costs",
+    "Virtual machines",
+    "Webhooks",
+  ]);
+});
+
+test("Health shows the prerequisites above the measurements", () => {
+  const html = renderSettingsPage("health");
+  expect(html).toContain('<h1 class="sr-only">Health</h1>');
+  expect(html.indexOf("doctor-checks")).toBeLessThan(html.indexOf("performance-settings"));
+  expect(renderSettingsPage("plugins")).not.toContain("doctor-checks");
 });
 
 test("empty pages retain their own heading and empty state", () => {
@@ -102,35 +152,25 @@ test("path routes keep the engine base and only claim dashboard pages", () => {
   expect(routerBase("/dashboards")).toBe("");
   expect(routerBase("/status/runs/r-1")).toBe("");
   expect(routerBase("/runs/r-1")).toBe("");
-  expect(routeHref({ view: "alias", kind: "runs", id: "r/1" })).toBe("/runs/r%2F1");
-  expect(parseRoute("/runs/r%2F1")).toEqual({ view: "alias", kind: "runs", id: "r/1" });
-  expect(routeHref({ view: "alias", kind: "sessions", id: "s/1" })).toBe("/sessions/s%2F1");
-  expect(parseRoute("#/settings/account")).toEqual({ view: "settings", page: "account" });
+  expect(routeHref({ view: "question", id: "q/1" })).toBe("/questions/q%2F1");
+  expect(parseRoute("/questions/q%2F1")).toEqual({ view: "question", id: "q/1" });
+  expect(parseRoute("/settings/account")).toEqual({ view: "settings", page: "account" });
   expect(matchRoute("/auth/linear")).toBeNull();
   expect(matchRoute("/api/status")).toBeNull();
   expect(matchRoute("/assets/app.js")).toBeNull();
   expect(parseRoute("/unknown")).toEqual({ view: "overview" });
 });
 
-test("the Conversations page is gone and its old links open the issue list", () => {
+test("the Conversations page is gone", () => {
   expect(Object.keys(PAGES)).not.toContain("sessions");
   expect(NAVIGATION.flatMap((group) => [...group.views])).not.toContain("sessions");
   expect(Object.values(PAGES).map((page) => page.title)).not.toContain("Conversations");
-  expect(parseRoute("/sessions")).toEqual({ view: "issues", id: null });
-  expect(parseRoute("/sessions/unknown")).toEqual({
-    view: "alias",
-    kind: "sessions",
-    id: "unknown",
-  });
-  expect(issueListRedirect("/sessions")).toBe("/issues");
-  expect(issueListRedirect("/sessions/unknown-session")).toBeNull();
+  expect(matchRoute("/sessions/unknown")).toBeNull();
 });
 
-test("old question links point to Issues without a Questions page", () => {
+test("a question has a link of its own without a Questions page", () => {
   expect(Object.keys(PAGES)).not.toContain("questions");
-  expect(parseRoute("/questions")).toEqual({ view: "issues", id: null });
-  expect(issueListRedirect("/questions")).toBe("/issues");
-  expect(issueListRedirect("/questions/Q-41")).toBeNull();
+  expect(matchRoute("/questions")).toBeNull();
   expect(matchRoute("/questions/Q-41/extra")).toBeNull();
 });
 
@@ -144,5 +184,17 @@ test("every work page reads its own resource", () => {
   expect(routeResource({ view: "settings" })).toBeNull();
   expect(routeResource({ view: "findings" })).toBeNull();
   expect(routeResource({ view: "runners", id: null })).toBeNull();
-  expect(routeResource({ view: "alias", kind: "runs", id: "r-1" })).toBeNull();
+  expect(routeResource({ view: "question", id: "Q-1" })).toBeNull();
+});
+
+test("changing roles updates fleet navigation, keyboard shortcuts and cost labels", () => {
+  const runners = () => paletteItems("Runners").some((item) => item.path === "/runners");
+  expect(runners()).toBe(true);
+  expect(shortcutFor("g r")).toEqual({ view: "runners", id: null });
+  expect(pageTitle("costs")).toBe("Workspace costs");
+  setSettingsAdmin(false);
+  expect(runners()).toBe(false);
+  expect(visiblePage("runners")).toBe(false);
+  expect(shortcutFor("g r")).toBeNull();
+  expect(pageTitle("costs")).toBe("My costs");
 });

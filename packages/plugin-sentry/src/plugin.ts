@@ -1,56 +1,53 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { definePlugin, PLUGIN_API_VERSION, type EventSource } from "../../../src/plugins/api";
+import { z } from "zod";
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  pluginSettings,
+  type EventSource,
+} from "../../../src/plugins/api";
 
-const levels = ["warning", "error", "fatal"];
+const level = z.enum(["warning", "error", "fatal"]);
+const levels: readonly string[] = level.options;
+const values = z.strictObject({
+  organization: z
+    .string()
+    .regex(/^[a-z0-9-]+$/)
+    .meta({ title: "Organization" }),
+  projects: z
+    .record(
+      z.string(),
+      z.strictObject({
+        repository: z.string().min(1).meta({ title: "Repository" }),
+        min_level: level.optional().meta({ title: "Min level" }),
+        min_events: z.int().min(1).optional().meta({ title: "Min events" }),
+      }),
+    )
+    .meta({ title: "Projects" }),
+  start: z.enum(["propose", "start"]).default("propose").meta({ title: "Start" }),
+  max_per_day: z.int().min(1).max(50).default(5).meta({ title: "Max per day" }),
+  start_as: z.string().min(1).meta({ title: "Start as" }),
+});
+const secrets = z.strictObject({
+  "client-secret": z.string().meta({
+    title: "Integration client secret",
+    credentialKind: "sentry-client-secret",
+  }),
+  token: z.string().meta({
+    title: "Read token for issue details",
+    credentialKind: "sentry-token",
+  }),
+});
 const definition = definePlugin({
   kind: "event-source",
   name: "sentry",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: {
-    schemaVersion: 1,
-    scope: "workspace",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["organization", "projects", "start_as"],
-      properties: {
-        organization: { type: "string", pattern: "^[a-z0-9-]+$" },
-        projects: {
-          type: "object",
-          additionalProperties: {
-            type: "object",
-            additionalProperties: false,
-            required: ["repository"],
-            properties: {
-              repository: { type: "string", minLength: 1 },
-              min_level: { enum: levels },
-              min_events: { type: "integer", minimum: 1 },
-            },
-          },
-        },
-        start: { enum: ["propose", "start"] },
-        max_per_day: { type: "integer", minimum: 1, maximum: 50 },
-        start_as: { type: "string", minLength: 1 },
-      },
-    },
-    defaults: { start: "propose", max_per_day: 5 },
-    secrets: [
-      {
-        id: "client-secret",
-        credentialKind: "sentry-client-secret",
-        label: "Integration client secret",
-      },
-      { id: "token", credentialKind: "sentry-token", label: "Read token for issue details" },
-    ],
-  },
+  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets }),
 });
 
-type Settings = {
-  organization: string;
-  projects: Record<string, { repository: string; min_level?: string; min_events?: number }>;
-};
+type Settings = z.output<typeof values>;
 type Payload = {
   action: string;
   data: {
@@ -126,6 +123,74 @@ export default function plugin(): EventSource {
       } catch {
         return { verified: false, reason: "bad_payload" };
       }
+    },
+    async check(context) {
+      const { organization, projects } = (await context.settings()) as Settings;
+      const secret = await context.secret("client-secret");
+      const token = await context.secret("token");
+      const mapped = Object.keys(projects ?? {}).length;
+      const rows: { label: string; ok: boolean; detail: string; warn?: boolean }[] = [
+        secret
+          ? { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" }
+          : {
+              label: "Webhook",
+              ok: false,
+              detail: "no client secret, so Paws refuses every Sentry delivery",
+            },
+        mapped > 0
+          ? {
+              label: "Projects",
+              ok: true,
+              detail: `${mapped} ${mapped === 1 ? "project" : "projects"} mapped to a repository`,
+            }
+          : {
+              label: "Projects",
+              ok: true,
+              warn: true,
+              detail: "no project is mapped to a repository",
+            },
+      ];
+      if (!token)
+        return [
+          ...rows,
+          {
+            label: "Read token",
+            ok: true,
+            warn: true,
+            detail: "no read token, so work starts with only the webhook's summary",
+          },
+        ];
+      try {
+        const result = await fetch(
+          `https://sentry.io/api/0/organizations/${encodeURIComponent(organization)}/`,
+          {
+            signal: context.signal,
+            redirect: "error",
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        );
+        await result.body?.cancel();
+        rows.push(
+          result.ok
+            ? { label: "Read token", ok: true, detail: `reads ${organization}` }
+            : {
+                label: "Read token",
+                ok: false,
+                detail:
+                  result.status === 401 || result.status === 403 || result.status === 404
+                    ? `Sentry refused the token for ${organization}`
+                    : `Sentry answered ${result.status}`,
+              },
+        );
+      } catch {
+        rows.push({
+          label: "Read token",
+          ok: true,
+          warn: true,
+          detail: "Paws could not reach Sentry",
+        });
+      }
+      return rows;
     },
     async details(context, fingerprint) {
       const id = /^sentry:(\d+)$/.exec(fingerprint)?.[1];

@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
+import { takePluginsNote } from "./plugin-requests";
 import { mountPluginPage } from "./plugin-settings";
 import { unmountReactRoots } from "./react-roots";
-import { createRunnerVmKeys } from "./runner-vm-keys";
-import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
+import { renderSettingsPage, setPersonalAgents, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 
 const ENGINE = "https://paws.example.test";
@@ -53,15 +53,30 @@ const harbor = {
   workspace: { snapshot: "nightly", network: false } as Record<string, unknown>,
   defaults: { profile: "low" } as Record<string, unknown>,
   bindings: [] as object[],
+  actions: [] as object[],
   canCheck: false,
   problem: undefined as string | undefined,
 };
+type State = "running" | "waiting_for_restart" | "failed" | "off";
+type Page = typeof harbor & {
+  package?: string;
+  state?: State;
+  reason?: string;
+  runningVersion?: string | null;
+  probeFolders?: { id: string; label: string }[];
+  defaultProvider?: { current: string; choices: { id: string; label: string }[] };
+  ownSettings?: boolean;
+  repository?: object;
+};
 let window: Window;
-let entries: (typeof harbor)[];
-let providers: object[];
-let admin: boolean;
+let entries: Page[];
+let switches: object | undefined;
+let health: Record<string, object>;
+let log: object[];
+let opened: string[];
 let calls: { method: string; path: string; body: unknown }[];
 let refusal: string | null;
+let rowAnswer: { status: number; body: object };
 
 beforeEach(() => {
   window = new Window({ url: `${ENGINE}/dashboard/workspace/plugins/vm-provider/harbor` });
@@ -70,36 +85,48 @@ beforeEach(() => {
     host[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   entries = [harbor];
-  providers = [];
-  admin = true;
   calls = [];
   refusal = null;
+  switches = undefined;
+  health = {};
+  log = [];
+  opened = [];
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const { pathname, search } = new URL(String(url));
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
-    if (pathname === "/api/settings/vm-providers")
+    if (pathname === "/api/agents")
       return Response.json({
-        plugins: providers,
-        nextCheckAt: null,
-        network: {
-          active: "direct",
-          choices: ["direct", "example"],
-          settings: { network: "direct", direct: { private: [], preview_host: null } },
-          check: { ok: true, detail: "Direct" },
-        },
+        agents: [
+          {
+            id: "editor",
+            label: "Editor",
+            models: [{ id: "fast", label: "Fast model", efforts: ["low", "high"] }],
+          },
+        ],
       });
+    if (pathname === "/api/settings/plugin-packages")
+      return Response.json({ canInstall: true, stops: "at_restart" });
+    if (pathname === "/api/settings/probes/collect")
+      return Response.json(rowAnswer.body, { status: rowAnswer.status });
+    if (pathname === "/api/settings/plugins/values")
+      return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname !== "/api/settings/plugins") return Response.json({});
+    if (search === "?health=1") return Response.json({ health });
+    if (search.startsWith("?log=")) return Response.json({ log });
+    if (method === "POST")
+      return Response.json({ state: "working", facts: [{ name: "key", text: "Accepted" }] });
     if (method === "PUT") {
       if (refusal) return Response.json({ error: refusal }, { status: 409 });
+      if (!body.values) return Response.json({ status: 200 });
       entries = entries.map((entry) => ({
         ...entry,
         revision: entry.revision + 1,
         workspace: body.values,
       }));
     }
-    return Response.json({ admin, entries });
+    return Response.json({ entries, switches });
   }) as typeof fetch;
 });
 
@@ -107,6 +134,7 @@ afterEach(async () => {
   await settleReactWork();
   await unmountReactRoots();
   setSettingsAdmin(true);
+  setPersonalAgents(true, true);
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) host[name] = value;
   saved.clear();
@@ -121,6 +149,9 @@ const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("#plugin-page button")].find(
     (entry) => entry.textContent === label,
   );
+const shownValue = (key: string) =>
+  document.querySelector(`#plugin-page [data-plugin-value="${key}"]`)?.textContent;
+const status = () => document.querySelector("#plugin-status")!.textContent;
 const puts = () => calls.filter(({ method }) => method === "PUT").map(({ body }) => body);
 const change = async (label: string, value: string) => {
   const field = control(label);
@@ -135,10 +166,10 @@ const change = async (label: string, value: string) => {
   await settleReactWork();
 };
 async function open(id = harbor.id) {
-  setSettingsAdmin(admin);
+  setSettingsAdmin(true);
   document.body.innerHTML = `${renderSettingsPage("plugins", id)}<div id="page-chrome"></div>`;
   const root = document.querySelector<HTMLElement>("#plugin-page")!;
-  mountPluginPage(root, ENGINE, createRunnerVmKeys());
+  mountPluginPage(root, ENGINE, (path) => opened.push(path));
   await waitFor(() => !text().includes("Loading the plugin’s settings…"), { what: "settings" });
   await settleReactWork();
 }
@@ -152,7 +183,11 @@ test("a plugin's page shows its settings with the plugin's own labels, order, he
   );
   expect(shown).toEqual(["Issue VM snapshot", "Approved profile", "Use the managed network"]);
   expect(control("Issue VM snapshot").value).toBe("nightly");
-  expect(text()).toContain("Leave empty for the usual image. Workspace setting.");
+  expect(
+    document.querySelector('[data-settings-help="Issue VM snapshot"] [role="tooltip"]')
+      ?.textContent,
+  ).toBe("Leave empty for the usual image.");
+  expect(text()).toContain("Workspace setting.");
   expect(text()).toContain("Applies to every workspace of this Paws.");
   const profile = control<HTMLSelectElement>("Approved profile") as unknown as HTMLSelectElement;
   expect([...profile.options].map((option) => option.textContent)).toEqual([
@@ -169,7 +204,9 @@ test("a setting a repository can change says so and shows no repository or its v
   await open();
   const note = "A repository can set its own value in .agents/paws.yaml.";
   expect(text().split(note)).toHaveLength(2);
-  expect(text()).toContain(`Plugin default. ${note}`);
+  const row = control("Approved profile").closest(".ds-setting")!;
+  expect(row.querySelector('[role="tooltip"]')?.textContent).toContain(note);
+  expect(row.querySelector(".ds-hint")?.textContent).toBe("Plugin default.");
   expect(document.querySelector("#plugin-repository")).toBeNull();
   expect(document.querySelectorAll("#plugin-page select")).toHaveLength(1);
   expect(calls.map(({ path }) => path)).toContain("/api/settings/plugins");
@@ -213,54 +250,199 @@ test("a stale revision shows the reason, keeps the edit and offers a reload", as
   expect(document.querySelector("#plugin-page [role=alert]")).toBeNull();
 });
 
-test("a member sees the values without a form", async () => {
-  admin = false;
+test("a VM provider's page connects, replaces and removes its key", async () => {
+  const slot = { id: "token", label: "Harbor key", help: "Paste it." };
+  entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 0 }] }];
   await open();
-  expect(control("Issue VM snapshot").value).toBe("nightly");
-  expect(control("Issue VM snapshot").closest("fieldset")!.disabled).toBe(true);
-  expect(control("Harbor token")).toBeNull();
-  expect(button("Reset")).toBeUndefined();
-  expect(text()).toContain("View only. Ask a workspace admin to change these settings.");
-  expect(calls.map(({ path }) => path)).toEqual(["/api/settings/plugins"]);
-});
-
-test("an admin who can't change installation settings sees them read-only", async () => {
-  entries = [{ ...harbor, canEdit: false }];
-  await open();
-  expect(control("Issue VM snapshot").closest("fieldset")!.disabled).toBe(true);
-  expect(control("Harbor token")).toBeNull();
-  expect(text()).toContain("The operator of this Paws manages these settings.");
-});
-
-test("a VM provider's page also holds its connection, and a save reads it again", async () => {
-  providers = [
+  expect(
+    document.querySelector('[data-settings-help="Harbor key"] [role="tooltip"]')?.textContent,
+  ).toBe("Paste it.");
+  expect(text()).toContain("Not saved yet.");
+  await change("Harbor key", "harbor-synthetic");
+  entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 1 }] }];
+  button("Save")!.click();
+  await waitFor(() => button("Replace") !== undefined, { what: "a saved key" });
+  expect(text()).toContain("Paws never shows a saved secret again.");
+  expect(control("Harbor key").value).toBe("");
+  button("Remove")!.click();
+  await settleReactWork();
+  const { id } = harbor;
+  expect(calls.filter(({ method }) => method !== "GET")).toEqual([
     {
-      id: "harbor",
-      label: "Harbor Cloud",
-      canPlace: true,
-      credential: { key: "harbor", label: "Harbor key", help: "Paste it." },
-      status: { set: false, check: null },
+      method: "POST",
+      path: "/api/settings/plugins",
+      body: { id, slot: "token", version: 0, secret: "harbor-synthetic" },
+    },
+    { method: "DELETE", path: "/api/settings/plugins", body: { id, slot: "token", version: 1 } },
+  ]);
+  expect(calls.some(({ path }) => path === "/api/settings/vm-providers")).toBe(false);
+});
+
+const states: [State, Partial<Page>, string][] = [
+  ["running", {}, "Running"],
+  ["off", {}, "Off"],
+  ["failed", { reason: "The plugin took too long to start." }, "Failed to start"],
+  ["waiting_for_restart", { runningVersion: "1.1.0" }, "Starts after a restart"],
+];
+test.each(states)(
+  "a plugin that is %s opens its page and its values can be saved",
+  async (state, more, label) => {
+    entries = [{ ...harbor, package: "@acme/paws-harbor", state, ...more }];
+    await open();
+    expect(document.querySelector("h1")?.textContent).toBe("Harbor Cloud");
+    expect(status()).toContain(label);
+    if (state === "off") expect(status()).toContain("Paws was started with PAWS_PLUGINS=off.");
+    if (more.reason) expect(status()).toContain(more.reason);
+    if (more.runningVersion) expect(status()).toContain("Version 1.1.0 is running until then.");
+    await change("Issue VM snapshot", "weekly");
+    button("Save settings")!.click();
+    await shows("Settings saved.");
+    expect(puts()).toHaveLength(1);
+  },
+);
+
+test("the parts of a plugin's page keep their order", async () => {
+  health = { "agent-tool:sample": { state: "attention", checkedAt: null, text: "Two tools." } };
+  entries = [
+    {
+      ...harbor,
+      id: "agent-tool:sample",
+      label: "Sample tools",
+      package: "@acme/paws-sample",
+      state: "running",
+      canCheck: true,
+      bindings: [{ id: "key", label: "Sample key", version: 0 }],
+    },
+  ];
+  log = [
+    {
+      id: 2,
+      actorId: "admin",
+      actorName: "Mara",
+      action: "settings.plugins",
+      subject: "Updated settings of agent-tool:sample",
+      createdAt: 1,
+    },
+  ];
+  await open("agent-tool:sample");
+  await shows("Remove Sample tools");
+  await shows("Updated settings");
+  const place = (part: string) => {
+    expect(text()).toContain(part);
+    return text().indexOf(part);
+  };
+  const facts = document.querySelector("[data-ws-summary]")!;
+  expect(facts.querySelector("h2")?.textContent).toBe("Sample tools");
+  expect(facts.querySelector(".ws-facts")?.textContent).toContain("Version1.2.0");
+  expect(facts.querySelector(".plugin-address")?.textContent).toBe("@acme/paws-sample");
+  const places = [
+    "Sample tools",
+    "Running",
+    "Needs attention",
+    "Test and refresh tools",
+    "Sample key",
+    "Issue VM snapshot",
+    "Updated settings",
+    "Remove Sample tools",
+  ].map(place);
+  expect(places).toEqual(places.toSorted((a, b) => a - b));
+  expect(status()).toContain("Two tools.");
+  expect(text()).toContain("Mara");
+  document.querySelector<HTMLButtonElement>("#plugin-status button")!.click();
+  await shows("key · Accepted");
+});
+
+test("a plugin without settings says so and shows its health", async () => {
+  health = { "exporter:sample": { state: "working", checkedAt: null } };
+  entries = [{ ...harbor, id: "exporter:sample", schema: false as never, fields: [], secrets: [] }];
+  await open("exporter:sample");
+  await waitFor(() => status()?.includes("Working"), { what: "health" });
+  expect(text()).toContain("This plugin has no settings.");
+});
+
+test("a plugin's page says what is wrong and what to do, in the plugin's words", async () => {
+  health = {
+    [harbor.id]: {
+      state: "attention",
+      checkedAt: null,
+      text: "Nothing arrived for an hour",
+      fix: "Turn the webhook on again.",
+    },
+  };
+  await open();
+  await waitFor(() => status()?.includes("Nothing arrived"), { what: "health" });
+  expect(status()).toContain("Nothing arrived for an hour. Turn the webhook on again.");
+});
+
+test("a plugin that keeps its own settings says why they don't show", async () => {
+  entries = [
+    { ...harbor, schema: false as never, fields: [], secrets: [], state: "off", ownSettings: true },
+  ];
+  await open();
+  expect(text()).toContain("This plugin stores its settings itself");
+  expect(text()).not.toContain("This plugin has no settings.");
+});
+
+test("an admin turns a plugin on from its page", async () => {
+  switches = {
+    revision: 2,
+    entries: [{ id: "agent-tool:sample", label: "Sample tools", enabled: false }],
+  };
+  entries = [{ ...harbor, id: "agent-tool:sample" }];
+  await open("agent-tool:sample");
+  expect(status()).toContain("Off for this workspace.");
+  document.querySelector<HTMLInputElement>("#plugin-status [role=switch]")!.click();
+  await waitFor(() => puts().length === 1, { what: "the switch" });
+  expect(puts()).toEqual([{ id: "agent-tool:sample", enabled: true, expectedRevision: 2 }]);
+});
+
+test("the address of a removed plugin opens the Plugins page with a note", async () => {
+  entries = [];
+  await open();
+  await waitFor(() => opened.length === 1, { what: "the Plugins page" });
+  expect(opened).toEqual(["/workspace/plugins"]);
+  expect(takePluginsNote()).toBe("harbor isn’t installed.");
+});
+
+test("removing a plugin asks first and then opens the Plugins page with a note", async () => {
+  entries = [
+    { ...harbor, package: "@acme/paws-harbor", state: "running", runningVersion: "1.2.0" },
+  ];
+  await open();
+  await waitFor(() => button("Remove"), { what: "removal" });
+  button("Remove")!.click();
+  await settleReactWork();
+  button("Remove Harbor Cloud")!.click();
+  await waitFor(() => opened.length === 1, { what: "the Plugins page" });
+  expect(calls.filter(({ method }) => method === "DELETE")).toEqual([
+    {
+      method: "DELETE",
+      path: "/api/settings/plugin-packages",
+      body: { package: "@acme/paws-harbor" },
+    },
+  ]);
+  expect(takePluginsNote()).toBe("Harbor Cloud is removed. It keeps running until Paws restarts.");
+});
+
+test("a setting the form can't draw says so and leaves the other parts and its value", async () => {
+  const properties = { ...harbor.schema.properties, rules: { type: ["object", "null"] } };
+  entries = [
+    {
+      ...harbor,
+      schema: { ...harbor.schema, properties } as never,
+      workspace: { snapshot: "nightly", rules: null },
+      actions: [{ id: "test", label: "Test connection", kind: "check" }],
+      bindings: [{ id: "key", label: "Access key", version: 0 }],
     },
   ];
   await open();
-  await waitFor(() => document.querySelector("#runner-vm-connect-harbor") !== null, {
-    what: "connection",
-  });
-  const reads = () => calls.filter(({ path }) => path === "/api/settings/vm-providers").length;
-  expect(reads()).toBe(1);
+  expect(text()).toContain("Paws can’t show this setting in a form.");
+  expect(document.querySelector("#plugin-status button")?.textContent).toBe("Test connection");
+  expect(control("Access key").type).toBe("password");
   await change("Issue VM snapshot", "weekly");
   button("Save settings")!.click();
   await shows("Settings saved.");
-  await waitFor(() => reads() === 2, { what: "connection read again" });
-});
-
-test("a plugin that isn't running has no form and keeps its saved settings", async () => {
-  entries = [];
-  await open();
-  await shows("Your saved settings are kept.");
-  expect(document.querySelector("h1")?.textContent).toBe("harbor");
-  expect(document.querySelector("#plugin-page input")).toBeNull();
-  expect(text()).toContain("This plugin isn’t running");
+  expect(puts()).toMatchObject([{ values: { snapshot: "weekly", rules: null } }]);
 });
 
 test("settings that no longer fit say so and can be saved again as they are", async () => {
@@ -276,34 +458,168 @@ test("settings Paws can't read show no Save", async () => {
   entries = [{ ...harbor, canEdit: false, problem: "Paws can’t read the saved settings." }];
   await open();
   expect(text()).toContain("Paws can’t read the saved settings.");
-  expect(text()).not.toContain("The operator of this Paws manages these settings.");
+  expect(shownValue("snapshot")).toBe("nightly");
   expect(button("Save settings")).toBeUndefined();
 });
 
-test("a member is not asked to repair settings", async () => {
-  admin = false;
-  entries = [{ ...harbor, problem: "Check them and save." }];
-  await open();
-  expect(text()).toContain("A workspace admin has to check these settings.");
-  expect(text()).not.toContain("Check them and save.");
-  expect(button("Save settings")).toBeUndefined();
-});
-
-test("Runner VMs shows Direct with no cloud plugins and saves only the listed networks and preview host", async () => {
-  setSettingsAdmin(true);
-  document.body.innerHTML = `${renderSettingsPage("runner-vms")}<div id="page-chrome"></div>`;
-  const root = document.querySelector<HTMLElement>("#runner-vm-keys")!;
-  createRunnerVmKeys().mount(root, ENGINE);
-  const form = await waitFor(() => root.querySelector<HTMLFormElement>("[data-network]")!);
-  expect(root.textContent).toContain("Direct");
-  form.querySelector<HTMLInputElement>("#network-private")!.value = "10.8.0.0/24, *.wg.internal";
-  form.querySelector<HTMLInputElement>("#network-preview")!.value = "10.8.0.12";
-  form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
-  expect(puts()).toEqual([
+test("a repository's row says what is wrong, checks again and has a plain switch", async () => {
+  const changed = "The connection has changed.";
+  const waits = "Starts after a restart.";
+  const web = { repository: "acme/web", revision: 2, values: { take: true, label: "ready" } };
+  const docs = { repository: "acme/docs", revision: 0, values: {} };
+  entries = [
     {
-      network: "direct",
-      direct: { private: ["10.8.0.0/24", "*.wg.internal"], preview_host: "10.8.0.12" },
+      ...harbor,
+      repository: {
+        schema: {
+          type: "object",
+          properties: { take: { type: "boolean" }, label: { type: "string" } },
+        },
+        fields: [
+          { id: "take", label: "Take issues", scope: "repository" },
+          { id: "label", label: "Start label", scope: "repository", workspaceDefault: true },
+        ],
+        defaults: { take: false, label: "paws" },
+        rows: [{ ...web, note: changed, checkAgain: true }, docs],
+      },
     },
+  ];
+  await open();
+  const cells = () =>
+    [...document.querySelectorAll("[data-repository-value]")].map((cell) => cell.textContent);
+  const click = async (label: string) => {
+    control(label).click();
+    await settleReactWork();
+  };
+  expect(cells()).toEqual(["On", "ready", "Off", "Workspace default"]);
+  expect(text()).toContain(changed);
+  expect(control("Check acme/docs again")).toBeNull();
+
+  const error = "The App needs access to Issues.";
+  rowAnswer = { status: 400, body: { error } };
+  await click("Check acme/web again");
+  await shows(error);
+  expect(text()).toContain(changed);
+  rowAnswer = { status: 200, body: { saved: true, ...web, revision: 3, note: waits } };
+  await click("Check acme/web again");
+  await shows(waits);
+  for (const gone of [changed, error]) expect(text()).not.toContain(gone);
+  expect(control("Check acme/web again")).toBeNull();
+  const again = { pluginId: harbor.id, repository: "acme/web", expectedRevision: 2 };
+  expect(puts()).toEqual([
+    { ...again, values: web.values },
+    { ...again, values: web.values },
   ]);
-  await shows("Network saved");
+
+  await click("Edit acme/docs");
+  expect(control("Take issues").type).toBe("checkbox");
+  await click("Take issues");
+  rowAnswer = { status: 400, body: { error } };
+  button("Save")!.click();
+  await shows(error);
+  expect(cells().slice(2)).toEqual(["Off", "Workspace default"]);
+  button("Cancel")!.click();
+  await settleReactWork();
+  const row = [...document.querySelectorAll("#plugin-page tr")].at(-1)!;
+  expect(row.querySelector("[role=alert]")!.textContent).toBe(error);
+  expect(puts().at(-1)).toMatchObject({ repository: "acme/docs", values: { take: true } });
+});
+
+for (const width of [1440, 390])
+  test(`repository collection and selection at ${width}px clears private details when access changes`, async () => {
+    window.happyDOM.setWindowSize({ width, height: 900 });
+    const entry = {
+      ...harbor,
+      id: "agent-tool:rules",
+      probeFolders: [{ id: "local:demo", label: "Demo folder" }],
+    };
+    entries = [entry];
+    await open(entry.id);
+    expect(button("Collect")!.disabled).toBeTrue();
+    rowAnswer = { status: 200, body: { message: "No saved suggestions." } };
+    await change("Rules repository", "local:demo");
+    await shows("No saved suggestions.");
+    rowAnswer = { status: 202, body: { message: "Collecting rules." } };
+    button("Collect")!.click();
+    await shows("Collecting rules.");
+    expect(button("Collect")!.disabled).toBeTrue();
+    const collection = {
+      id: "saved",
+      revision: 2,
+      main: "0123456789abcdef",
+      included: 4,
+      omitted: 2,
+      candidates: ["one", "two"].map((id) => ({
+        id,
+        summary: "Check " + id,
+        decidable: true,
+        sources: [{ source: "S1", url: "AGENTS.md", quote: "Private quote" }],
+      })),
+    };
+    rowAnswer = { status: 200, body: { message: "Failed. Saved result follows.", collection } };
+    button("Refresh")!.click();
+    await shows("Private quote");
+    expect(text()).toContain("0123456789ab");
+    expect(text()).toContain("4 sources included");
+    expect(button("Keep selected rules")!.disabled).toBeTrue();
+    for (const box of document.querySelectorAll<HTMLInputElement>(
+      "#plugin-page .settings-stack label input[type=checkbox]",
+    )) {
+      box.click();
+      await settleReactWork();
+    }
+    rowAnswer = {
+      status: 200,
+      body: {
+        message: "Started work",
+        collection: { ...collection, itemId: "work", kept: ["one", "two"] },
+      },
+    };
+    button("Keep selected rules")!.click();
+    await shows("Work item work");
+    expect(calls.at(-1)?.body).toEqual({
+      action: "keep",
+      repository: "local:demo",
+      id: "saved",
+      revision: 2,
+      keep: ["one", "two"],
+    });
+    rowAnswer = { status: 403, body: { error: "Access changed." } };
+    button("Refresh")!.click();
+    await shows("Access changed.");
+    expect(text()).not.toContain("Private quote");
+    expect(text()).not.toContain("Work item work");
+  });
+
+test("the installed agent lists its real models, provider and payment settings", async () => {
+  entries = [
+    {
+      ...harbor,
+      id: "agent-provider:editor",
+      label: "Editor",
+      defaultProvider: { current: "north", choices: [{ id: "north", label: "North" }] },
+    },
+    { ...harbor, id: "inference-provider:north", label: "North" },
+  ];
+  await open("agent-provider:editor");
+  await shows("Fast model");
+  expect(status()).toContain("Supported models");
+  expect(status()).toContain("Personal sign-in");
+  expect(status()).toContain("low · high");
+  expect(
+    document.querySelector('#plugin-status a[href="/workspace/plugins/inference-provider/north"]')
+      ?.textContent,
+  ).toContain("Provider settings");
+  expect(
+    document.querySelector('#plugin-status a[href="/workspace/agent-accounts"]')?.textContent,
+  ).toContain("Accounts & payment");
+});
+
+test("workspace-paid plugins show the payer without offering personal sign-in", async () => {
+  setPersonalAgents(false);
+  entries = [{ ...harbor, id: "inference-provider:north", label: "North" }];
+  await open("inference-provider:north");
+  await shows("Workspace pays");
+  expect(status()).toContain("Accounts & payment");
+  expect(status()).not.toContain("Your agent accounts");
 });

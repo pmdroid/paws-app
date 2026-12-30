@@ -93,8 +93,8 @@ const question = (id: string, itemId: string, change: Partial<StatusQuestion> = 
     ...change,
   }) as StatusQuestion;
 
-const card = (split: StatusSplit, linear = true) =>
-  splitCard({ split, identifier: "ENG-102", linear });
+const card = (split: StatusSplit, tracker: string | null = "Linear") =>
+  splitCard({ split, identifier: "ENG-102", tracker });
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
@@ -289,7 +289,7 @@ describe("children's questions", () => {
     expect(card(split)).toContain(
       "Keep the reader&#39;s, and drop the writer&#39;s copy</textarea>",
     );
-    expect(issueQuestions("ENG-201", [ask], { linear: false })).toContain(
+    expect(issueQuestions("ENG-201", [ask], { tracker: null })).toContain(
       "Keep the reader&#39;s, and drop the writer&#39;s copy</textarea>",
     );
   });
@@ -319,10 +319,10 @@ describe("children's questions", () => {
       "Reply sent to ENG-201 Which cache does ENG-201 keep? Keep the reader",
     );
     expect(text(card(answered))).toContain("The agent resumed work.");
-    expect(text(issueQuestions("ENG-201", [], { linear: false }))).toContain(
+    expect(text(issueQuestions("ENG-201", [], { tracker: null }))).toContain(
       "Your reply was sent: Keep the reader",
     );
-    expect(issueQuestions("ENG-999", [], { linear: false })).toBe("");
+    expect(issueQuestions("ENG-999", [], { tracker: null })).toBe("");
   });
 });
 

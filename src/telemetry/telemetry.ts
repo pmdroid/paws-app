@@ -5,19 +5,15 @@ import { BUCKET_BOUNDS_MS, incrementCounter } from "../metrics";
 import {
   type Exporter,
   type ItemTrace,
-  type MonitoringConnection,
+  type JsonValue,
   type MonitoringHandle,
   type MonitoringLog,
   type MonitoringResult,
+  type MonitoringSettings,
   type MonitoringSignal,
+  type PluginFact,
 } from "../plugins";
-import {
-  DEFAULT_TELEMETRY_SETTINGS,
-  parseTelemetrySettings,
-  readTelemetrySettings,
-  telemetryHeader,
-  type TelemetrySettings,
-} from "./settings";
+import { markTracesSince } from "./traces";
 
 export type TelemetrySignal = MonitoringSignal;
 const SIGNALS: readonly TelemetrySignal[] = ["metrics", "logs", "traces"];
@@ -28,19 +24,24 @@ const MAX_QUEUE = 2048;
 const HOUR_MS = 3_600_000;
 const JOURNAL_EVERY_MS = 60_000;
 
-export type TelemetryCheck = { ok: true } | { ok: false; status: number | null; error: string };
 export type TelemetryStatus = {
   error: string | null;
 } & Record<TelemetrySignal, { lastExportAt: number | null; failuresLastHour: number }>;
 
+/* Invariant: The values of the plugin that exports, with its defaults, and its secrets. */
+export type SavedMonitoring = Readonly<{
+  values: Readonly<Record<string, JsonValue>>;
+  secrets: ReadonlyMap<string, string>;
+}>;
+
 export type Telemetry = {
-  available: boolean;
-  settings(): TelemetrySettings;
+  settings(): MonitoringSettings;
   exportMetricMinutes(rows: readonly MetricMinuteRow[]): void;
   sendLogs(records: readonly MonitoringLog[]): void;
-  apply(settings: TelemetrySettings, headerValue: string | null): Promise<void>;
-  refresh(store: Db, home: string): Promise<void>;
-  check(settings: TelemetrySettings, headerValue: string | null): Promise<TelemetryCheck>;
+  apply(settings: MonitoringSettings, headerValue: string | null): Promise<void>;
+  /* Why: A monitoring plugin can start, change or stop while Paws runs. */
+  use(exporter: Exporter | null): void;
+  refresh(store: Db, saved: () => Promise<SavedMonitoring>): Promise<void>;
   status(): TelemetryStatus;
   flush(signal?: TelemetrySignal): Promise<boolean>;
   sendAlerts(records: readonly MonitoringLog[]): Promise<boolean>;
@@ -51,17 +52,29 @@ export type Telemetry = {
 export type TelemetryOptions = {
   version: string;
   instanceId: string;
-  /* Invariant: Null when no monitoring plugin runs. The settings and the header then stay as they are. */
+  // Invariant: Null when no monitoring plugin runs. Paws then sends nothing.
   exporter: Exporter | null;
   answerTimeoutMs?: number;
   countFailure?: (signal: TelemetrySignal) => void;
   now?: () => number;
 };
 
-function fingerprint(settings: TelemetrySettings, header: string | null): string {
+function fingerprint(settings: MonitoringSettings, header: string | null): string {
   const digest = header === null ? null : createHash("sha256").update(header).digest("hex");
-  return JSON.stringify([parseTelemetrySettings(settings), digest]);
+  return JSON.stringify([settings, digest]);
 }
+
+/* Invariant: Holds until a plugin's settings are read, and for each setting that a plugin leaves out. */
+const NOTHING_SENT: MonitoringSettings = {
+  enabled: false,
+  endpoint: "",
+  environment: "",
+  metrics: { enabled: false, intervalMinutes: 1, durations: "histogram" },
+  alerts: { enabled: false, minSeverity: "warning", sendCleared: true },
+  items: { enabled: false, scope: "all", includeRepositoryAndRunner: true },
+  traces: { enabled: false, which: "all", detail: "stages_and_checks", slowHours: 4 },
+  connection: { protocol: "http/protobuf", headerName: "Authorization", temporality: "delta" },
+};
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const redact = (text: string, headerValue: string | null) =>
@@ -78,7 +91,27 @@ const exportMessage = ({ error, body = "" }: Failure, headerValue: string | null
   return answer ? `${reason}: ${answer}` : reason;
 };
 
-export const NOT_RUNNING = "The OpenTelemetry plugin isn't running.";
+const stamp = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+/* Why: The plugin's page shows how the export goes. Only core knows it, because it counts every answer. */
+export function telemetryFacts(telemetry: Pick<Telemetry, "settings" | "status">): PluginFact[] {
+  const { enabled, metrics, alerts, items, traces } = telemetry.settings();
+  if (!enabled) return [];
+  const { error, ...status } = telemetry.status();
+  if (error !== null) return [{ name: "Problem", text: error }];
+  const signals = [
+    ["Metrics", metrics.enabled, status.metrics],
+    ["Alerts and item updates", alerts.enabled || items.enabled, status.logs],
+    ["Traces", traces.enabled, status.traces],
+  ] as const;
+  return signals.flatMap(([name, on, { lastExportAt, failuresLastHour }]) => {
+    if (!on) return [];
+    const last = lastExportAt === null ? "Nothing sent yet" : `Last sent at ${stamp(lastExportAt)}`;
+    const failed = failuresLastHour ? `, ${failuresLastHour} failed in the last hour` : "";
+    return [{ name, text: last + failed }];
+  });
+}
+
+const NO_ADDRESS = "Nothing is sent, because the address is missing.";
 const OFF: MonitoringHandle = {
   metrics() {},
   logs() {},
@@ -89,9 +122,12 @@ const OFF: MonitoringHandle = {
 };
 
 export function createTelemetry(options: TelemetryOptions): Telemetry {
-  const monitoring = options.exporter?.monitoring ?? null;
-  if (options.exporter && !monitoring)
-    throw new Error(`Exporter "${options.exporter.definition.name}" does not export monitoring.`);
+  const monitoringOf = (exporter: Exporter | null) => {
+    if (exporter && !exporter.monitoring)
+      throw new Error(`Exporter "${exporter.definition.name}" does not export monitoring.`);
+    return exporter?.monitoring ?? null;
+  };
+  let monitoring = monitoringOf(options.exporter);
   const answerTimeoutMs = options.answerTimeoutMs ?? ANSWER_TIMEOUT_MS;
   const now = options.now ?? Date.now;
   const countFailure =
@@ -107,8 +143,8 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   let loadError: string | null = null;
   let generation = 0;
   let applied: string | undefined;
-  let refreshing = false;
-  let current = DEFAULT_TELEMETRY_SETTINGS;
+  let reads = 0;
+  let current = NOTHING_SENT;
   let header: string | null = null;
   let active = OFF;
 
@@ -132,20 +168,6 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
     journaledAt[signal] = now();
     journal(`OTLP ${signal} export failed: ${exportMessage(result, headerValue)}`);
   };
-  const connection = (
-    settings: TelemetrySettings,
-    headerValue: string | null,
-  ): MonitoringConnection => ({
-    endpoint: settings.endpoint,
-    protocol: settings.protocol,
-    headers: headerValue ? { [settings.headerName]: headerValue } : {},
-    timeoutMs: EXPORT_TIMEOUT_MS,
-    queueLimit: MAX_QUEUE,
-    version: options.version,
-    instanceId: options.instanceId,
-    environment: settings.environment,
-    metrics: { ...settings.metrics, bucketBoundsMs: BUCKET_BOUNDS_MS },
-  });
   const answered = async <T>(ask: () => Promise<T>): Promise<T> => {
     const late = Promise.withResolvers<never>();
     const timer = setTimeout(
@@ -179,7 +201,6 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   };
 
   const telemetry: Telemetry = {
-    available: monitoring !== null,
     settings: () => current,
     exportMetricMinutes: (rows) => hand("metrics", () => active.metrics(rows)),
     sendLogs: (records) => hand("logs", () => active.logs(records)),
@@ -191,17 +212,26 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       current = settings;
       header = headerValue;
       loadError = null;
-      if (!settings.enabled) return;
-      if (!monitoring) {
-        loadError = NOT_RUNNING;
-        return journal(
-          "The OpenTelemetry export has stopped: its plugin isn't running. Install @pmdroid/paws-plugin-opentelemetry under Workspace › Plugins and restart Paws.",
-        );
+      if (!settings.enabled || !monitoring) return;
+      if (settings.endpoint === "") {
+        loadError = NO_ADDRESS;
+        return;
       }
-      const { metrics, items, alerts, traces } = settings;
+      const { endpoint, environment, metrics, items, alerts, traces } = settings;
+      const { protocol, headerName, temporality } = settings.connection;
+      const { intervalMinutes, durations } = metrics;
+      const exporter = monitoring;
       const opening = Promise.try(() =>
-        monitoring.open({
-          ...connection(settings, headerValue),
+        exporter.open({
+          endpoint,
+          protocol,
+          headers: headerValue ? { [headerName]: headerValue } : {},
+          timeoutMs: EXPORT_TIMEOUT_MS,
+          queueLimit: MAX_QUEUE,
+          version: options.version,
+          instanceId: options.instanceId,
+          environment,
+          metrics: { intervalMinutes, temporality, durations, bucketBoundsMs: BUCKET_BOUNDS_MS },
           signals: {
             metrics: metrics.enabled,
             logs: items.enabled,
@@ -223,27 +253,34 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         if (mine === generation) loadError = redact(message(error), headerValue);
       }
     },
-    async refresh(store, home) {
-      if (refreshing) return;
-      refreshing = true;
-      const before = generation;
-      try {
-        const settings = await readTelemetrySettings(store);
-        if (before !== generation) return;
-        const headerValue = telemetryHeader.read(home);
-        if (fingerprint(settings, headerValue) !== applied)
-          await telemetry.apply(settings, headerValue);
-      } finally {
-        refreshing = false;
-      }
+    use(exporter) {
+      const next = monitoringOf(exporter);
+      if (next === monitoring) return;
+      reads++;
+      generation++;
+      close(active);
+      active = OFF;
+      monitoring = next;
+      applied = undefined;
+      current = NOTHING_SENT;
+      loadError = null;
     },
-    async check(settings, headerValue) {
-      if (!monitoring) return { ok: false, status: null, error: NOT_RUNNING };
-      const result = await answered(() =>
-        monitoring.check(connection(settings, headerValue)),
-      ).catch(failure);
-      if (result.ok) return { ok: true };
-      return { ok: false, status: result.status, error: exportMessage(result, headerValue) };
+    async refresh(store, saved) {
+      const mine = ++reads;
+      const { values, secrets } = await saved();
+      // Why: A read that started later saw at least the same saves.
+      if (mine !== reads) return;
+      const settings = { ...NOTHING_SENT, ...values } as MonitoringSettings;
+      const headerValue = secrets.get("header") ?? null;
+      if (fingerprint(settings, headerValue) === applied) return;
+      const applying = telemetry.apply(settings, headerValue);
+      try {
+        await markTracesSince(store, settings, now());
+      } catch (error) {
+        applied = undefined;
+        throw error;
+      }
+      await applying;
     },
     status() {
       const signals = SIGNALS.map((signal) => {
@@ -268,6 +305,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       return (await sent("traces", () => to.trace(trace))) && to === active;
     },
     async shutdown() {
+      reads++;
       generation++;
       close(active);
       active = OFF;

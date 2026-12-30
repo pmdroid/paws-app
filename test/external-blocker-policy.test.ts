@@ -3,7 +3,12 @@ import { eq } from "drizzle-orm";
 import { createFakeRunnerReleases } from "../packages/plugin-github/src/github";
 import { createDeployLagCheck, runningDeployIncludes } from "../src/alerts";
 import { registerInstance, stopInstance, type Db } from "../src/db";
-import { blockingIssuesSteps, checkBlockerHolds, itemReadiness } from "../src/intake";
+import {
+  blockingIssuesSteps,
+  checkBlockerHolds,
+  itemReadiness,
+  stoppedBlockersSteps,
+} from "../src/intake";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import {
@@ -88,19 +93,7 @@ test("a blocker started in Paws releases its dependent only with a confirmed mer
   }
 });
 
-test("a response blocker releases its dependent once its answer is complete", async () => {
-  const f = await fixture();
-  try {
-    const blocker = await f.start({ mode: "answer" });
-    expect(await f.ready()).toBe(false);
-    await setItem(f.db, blocker.id, { state: "completed" });
-    expect(await f.ready()).toBe(true);
-  } finally {
-    await f.close();
-  }
-});
-
-test("a blocker started again follows its latest active work", async () => {
+test("a new confirmed merge supersedes a cancelled blocker", async () => {
   const f = await fixture();
   try {
     const older = await f.start({ id: "earlier" });
@@ -109,12 +102,27 @@ test("a blocker started again follows its latest active work", async () => {
     await setItem(f.db, newer.id, { state: "merged", createdAt: 3000 });
     await recordMerge(f.db, newer.id, 12, "b".repeat(40), 3000);
     expect(await f.ready()).toBe(true);
-    await setItem(f.db, newer.id, { state: "running" });
-    await setItem(f.db, older.id, { state: "merged" });
+  } finally {
+    await f.close();
+  }
+});
+
+test("cancelling a retry cannot release work through an older merge", async () => {
+  const f = await fixture();
+  try {
+    const older = await f.start({ id: "earlier" });
+    await setItem(f.db, older.id, { state: "merged", createdAt: 1000, issueExternalId: "a" });
+    const newer = await f.start();
+    await setItem(f.db, newer.id, { state: "running", createdAt: 3000 });
     await recordMerge(f.db, older.id, 11, SHA, 1000);
     expect(await f.ready()).toBe(false);
+    const stopped = () => f.db.run((q) => stoppedBlockersSteps(q, f.dependent.id));
     await setItem(f.db, newer.id, { cancelRequested: 1 });
-    expect(await f.ready()).toBe(true);
+    expect(await f.ready()).toBe(false);
+    expect(await stopped()).toEqual([]);
+    await setItem(f.db, newer.id, { state: "cancelled" });
+    expect(await f.ready()).toBe(false);
+    expect((await stopped()).map((blocker) => blocker.id)).toEqual([newer.id]);
   } finally {
     await f.close();
   }

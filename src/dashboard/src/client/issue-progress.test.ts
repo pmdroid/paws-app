@@ -284,9 +284,7 @@ test("a passed Closeout shows the verified revision and the automatic next step"
   const [verified] = mergeProgress(input({}, { entry: entry({ waitingFor: "ci" }) }));
   expect(verified).toMatchObject({ kind: "verified", state: "current" });
   expect(verified!.title).toBe("Closeout verified aaaaaaa");
-  expect(verified!.detail).toBe(
-    "On base ccccccc. Paws waits for GitHub CI, then merges automatically.",
-  );
+  expect(verified!.detail).toBe("On base ccccccc. Paws waits for CI, then merges automatically.");
   const html = rail(mergeProgress(input({})));
   expect(html).not.toContain("<button");
   expect(html).not.toMatch(/Request changes/);
@@ -516,7 +514,7 @@ test("the issue page states the verified revision in the outcome and keeps PR an
   expect(html).toContain('data-outcome="ready"');
   expect(html).toContain("Closeout passed. Paws is adding PR #479 to the merge queue.");
   expect(html).toContain("All 1 check passed on <code>aaaaaaa</code>.");
-  expect(html).toContain('<div data-issue-slot="next"></div>');
+  expect(html).toContain('data-phase="merge"');
   const outcome = html.slice(html.indexOf('id="issue-outcome"'));
   expect(outcome.slice(0, outcome.indexOf("</section>"))).not.toContain("linear.app");
   expect(html).not.toMatch(/>Merge now<|>Request changes</);

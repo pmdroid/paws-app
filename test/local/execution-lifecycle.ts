@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "../fixture-agents";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ export async function probeExecutionLifecycle(
   const db = store.db;
   const create = (scheduling?: () => Promise<object>) =>
     new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: db,
       jobs: new JobLoop(db, clock),
       outbox: new OutboxDispatcher(db, clock),
@@ -137,6 +139,7 @@ export async function probeExecutionLifecycle(
     const guardJobs = new JobLoop(guardDb, clock);
     let allowed = true;
     const guard = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store: guardDb,
       jobs: guardJobs,
       outbox: new OutboxDispatcher(guardDb, clock),

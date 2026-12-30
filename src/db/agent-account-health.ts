@@ -1,15 +1,13 @@
-import { requireAgentId } from "./agent-id";
 import { updateSettingSteps } from "./settings";
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
-import { agentAuthFailureSteps } from "./agent-auth";
+import { agentAuthProblemSteps } from "./agent-auth";
 import { isWorkspaceKeySteps, recordWorkspaceKeyFailureSteps } from "./workspace-key-health";
 import { and, count, eq, gt, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { emitJobReady } from "./jobs";
 import { jsonField } from "./json-text";
-import type { RunnerCodingAgent } from "../runner-protocol";
 import { agentCredentialCiphertextSteps } from "./agent-account-credentials";
-import { type Q, type Db } from "./db";
+import type { Db, Q, Steps } from "./db";
 
 export type AccountHealthKind = "quota" | "auth" | "provider" | "model" | "runner";
 export type AccountHealthState =
@@ -29,7 +27,7 @@ export type AccountHealth = {
   scopeId: string;
   model: string;
   workspaceId: string;
-  agent: RunnerCodingAgent;
+  agent: string;
   state: AccountHealthState;
   source: AccountHealthSource;
   sourceId: string;
@@ -62,7 +60,6 @@ export type AccountObservationOutcome = "applied" | "stale" | "duplicate" | "rem
 export const ACCOUNT_RECHECK_BASE_MS = 15 * 60_000;
 export const ACCOUNT_RECHECK_MAX_MS = 4 * 60 * 60_000;
 export const ACCOUNT_RESET_SLACK_MS = 60_000;
-const GOOGLE_AI_PLAN_RECHECK_MS = 24 * 60 * 60_000;
 
 export function accountRecheckDelay(scopeId: string, failures: number): number {
   const exponent = Math.min(Math.max(failures, 1) - 1, 16);
@@ -79,7 +76,7 @@ type Binding = {
   id: string;
   workspaceId: string;
   accountId: string;
-  agent: RunnerCodingAgent;
+  agent: string;
   runnerId: string;
   quotaScope: "account" | "unknown";
   signInMethod?: string | null;
@@ -88,18 +85,12 @@ type Binding = {
 };
 
 function policy(q: Q, binding: Pick<Binding, "agent" | "signInMethod" | "auth">) {
-  if (q.signInPolicy)
-    return q.signInPolicy(
-      binding.agent,
-      binding.signInMethod ?? null,
-      binding.auth ?? "subscription",
-    );
-  // Why: Maintenance stores without a catalog still need to respect an existing plan's cooldown.
-  return {
-    renewable: true,
-    quotaRecheckMs:
-      binding.signInMethod === "google-ai-plan" ? GOOGLE_AI_PLAN_RECHECK_MS : undefined,
-  };
+  // Why: Maintenance stores have no catalog of agents.
+  if (!q.signIns) return { renewable: true, quotaRecheckMs: undefined };
+  const { agent, signInMethod: id, auth } = binding;
+  // Why: A key is never renewed, and only its provider knows when it works again.
+  if (auth === "api_key") return undefined;
+  return q.signIns(agent)?.find((method) => method.id === id);
 }
 
 function* bindingForSteps(q: Q, bindingId: string) {
@@ -128,8 +119,12 @@ function* bindingForSteps(q: Q, bindingId: string) {
 }
 
 function scopeOf(binding: Omit<Binding, "live">, kind: AccountHealthKind) {
-  if (kind === "provider")
-    return { scope: "provider" as const, scopeId: `${binding.workspaceId}:${binding.agent}` };
+  if (kind === "provider") {
+    // Why: An agent's plan logins and each provider's keys reach different services.
+    const service = binding.auth === "api_key" ? `:${binding.signInMethod}` : "";
+    const scopeId = `${binding.workspaceId}:${binding.agent}${service}`;
+    return { scope: "provider" as const, scopeId };
+  }
   if (kind === "auth" || kind === "runner")
     return { scope: "binding" as const, scopeId: binding.id };
   return binding.quotaScope === "account"
@@ -161,12 +156,12 @@ export function* recordAccountObservationSteps(q: Q, observation: AccountObserva
   const { agentAccountHealth: health } = q.t;
   const binding = yield* bindingForSteps(q, observation.bindingId);
   if (!binding) throw new Error("Agent account binding is unavailable");
-  requireAgentId(q, binding.agent);
   /* Why: Every VM uses the same workspace key, so its failure belongs to the account, not to one VM's binding. */
   if (observation.state === "auth_required" && (yield* isWorkspaceKeySteps(q, binding.accountId))) {
     const recorded = yield* recordWorkspaceKeyFailureSteps(q, {
       accountId: binding.accountId,
       usedUp: observation.usedUp === true,
+      ...(observation.model ? { model: observation.model } : {}),
       startedAt: observation.startedAt ?? observation.observedAt,
       now: observation.now,
     });
@@ -290,7 +285,6 @@ export function* bindingAccountHealthSteps(
   q: Q,
   source: string | Omit<Binding, "live" | "id" | "quotaScope">,
   model?: string | null,
-  now = Date.now(),
 ) {
   const binding =
     typeof source === "string"
@@ -298,26 +292,28 @@ export function* bindingAccountHealthSteps(
       : { ...source, id: "", quotaScope: "account" as const };
   if (!binding) return [];
   const found: AccountHealth[] = [];
-  const failure = yield* agentAuthFailureSteps(q, binding.accountId, now);
-  if (failure)
+  const problem = yield* agentAuthProblemSteps(q, binding.accountId);
+  if (problem) {
+    const refused = problem.kind === "failure";
     found.push({
-      kind: "auth",
+      kind: refused ? "auth" : "provider",
       scope: "account",
       scopeId: binding.accountId,
       model: "",
       workspaceId: binding.workspaceId,
       agent: binding.agent,
-      state: "auth_required",
+      state: refused ? "auth_required" : "restricted",
       source: "login_check",
       sourceId: "control-plane-refresh",
       bindingId: binding.id,
       runnerId: binding.runnerId,
-      observedAt: failure.updatedAt,
-      updatedAt: failure.updatedAt,
+      observedAt: problem.updatedAt,
+      updatedAt: problem.updatedAt,
       resetsAt: null,
-      nextCheckAt: policy(q, binding)?.renewable ? (failure.retryAt ?? null) : null,
-      failures: failure.failures,
+      nextCheckAt: policy(q, binding)?.renewable ? problem.nextTryAt : null,
+      failures: problem.failures,
     });
+  }
   for (const kind of ["provider", "auth", "runner", "model", "quota"] as const) {
     if ((kind === "auth" || kind === "runner") && !binding.id) continue;
     if (kind === "model" && !model) continue;
@@ -414,8 +410,8 @@ export function* resumeAccountCredentialSteps(q: Q, accountId: string, now: numb
   const account = yield* q.one(q.orm.select({ agent: a.agent }).from(a).where(eq(a.id, accountId)));
   if (!account) return;
 
-  // Security: Older workers check this key before restoring an agent session.
-  yield* updateSettingSteps(q, `opencode-sign-in:${accountId}`, () => String(now), now);
+  // Security: A session from before this sign-in is never restored.
+  yield* updateSettingSteps(q, `agent-sign-in:${accountId}`, () => String(now), now);
   yield* resumeAccountHealthNowSteps(q, account.agent, null, now, accountId);
   yield* q.exec(
     q.orm
@@ -463,6 +459,31 @@ export async function resumeAccountHealthNow(
   await store.run((q) => resumeAccountHealthNowSteps(q, agent, runnerId, now));
 }
 
+/* Why: A member's failed key waits here, and a workspace's key keeps its failure with the key. */
+export function* memberKeyFailureSteps(
+  q: Q,
+  accountId: string,
+  now: number,
+): Steps<"refused" | "used-up" | null> {
+  const { agentAccountHealth: h, agentAccountBinding: b } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ state: h.state })
+      .from(h)
+      .innerJoin(b, eq(b.id, h.bindingId))
+      .where(
+        and(
+          eq(b.accountId, accountId),
+          isNull(b.removedAt),
+          inArray(h.state, ["auth_required", "exhausted"]),
+          or(isNull(h.nextCheckAt), gt(h.nextCheckAt, now)),
+        ),
+      ),
+  );
+  if (rows.some(({ state }) => state === "auth_required")) return "refused";
+  return rows.length ? "used-up" : null;
+}
+
 export function* unsupportedModelsSteps(q: Q, workspaceId: string) {
   const { agentAccountHealth: h } = q.t;
   return yield* q.all(
@@ -471,4 +492,37 @@ export function* unsupportedModelsSteps(q: Q, workspaceId: string) {
       .from(h)
       .where(and(eq(h.workspaceId, workspaceId), eq(h.state, "unsupported_model"))),
   );
+}
+
+/* Why: Prerequisites names each account whose quota ran out or runs low, and each agent a runner
+ * could not run, from what Paws already saw. It asks no agent.
+ */
+export function* agentAccountProblemsSteps(q: Q, workspaceId: string, now: number) {
+  const { agentAccountHealth: h, agentAccountBinding: b } = q.t;
+  const quota = yield* q.all(
+    q.orm
+      .select({ accountId: b.accountId, state: h.state, resetsAt: h.resetsAt })
+      .from(h)
+      .innerJoin(b, eq(b.id, h.bindingId))
+      .where(
+        and(
+          eq(h.workspaceId, workspaceId),
+          eq(h.kind, "quota"),
+          inArray(h.state, ["exhausted", "low"]),
+          isNull(b.removedAt),
+          or(isNull(h.nextCheckAt), gt(h.nextCheckAt, now)),
+        ),
+      ),
+  );
+  const runners = yield* q.all(
+    q.orm
+      .select({ agent: h.agent, failures: count() })
+      .from(h)
+      .where(and(eq(h.workspaceId, workspaceId), eq(h.kind, "runner"), eq(h.state, "runner_fault")))
+      .groupBy(h.agent),
+  );
+  return {
+    quota: quota as { accountId: string; state: "exhausted" | "low"; resetsAt: number | null }[],
+    runnerFaults: new Map(runners.map(({ agent, failures }) => [agent, Number(failures)])),
+  };
 }

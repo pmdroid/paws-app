@@ -8,6 +8,7 @@ import {
   type Q,
   type Steps,
   type TaskScopeEstimate,
+  withProviderSteps,
 } from "../db";
 import type { RepositoryRoute } from "../repository-config";
 
@@ -59,11 +60,13 @@ export function* routeChoiceSteps(
     classification = yield* getTaskClassificationSteps(q, classification.redirect.taskKey);
   const item = yield* getWorkItemSteps(q, itemId);
   const items = item ? yield* listDelegationItemsSteps(q, item.delegationId) : [];
-  return chooseRoute({
+  const choice = chooseRoute({
     rules,
     estimate: classification && "estimate" in classification ? classification.estimate : undefined,
     presets,
     highRiskGlobs,
     siblings: items.filter((entry) => entry.id !== itemId).length,
   });
+  if ("none" in choice) return choice;
+  return { ...choice, profile: yield* withProviderSteps(q, choice.profile) };
 }

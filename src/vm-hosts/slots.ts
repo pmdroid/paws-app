@@ -1,50 +1,48 @@
-import type { IssueVmSpec, VmHostSettings } from "../db";
+import type { IssueVmSpec } from "../db";
+
+type VmRequest = Pick<IssueVmSpec, "vcpus" | "memoryGb" | "diskGb">;
 
 export type VmHostMetrics = {
   cpuCount: number | null;
   memoryTotalBytes: number | null;
-  poolBytes?: number | null;
 };
-
-export type VmHostSlotReason = "cpu" | "memory" | "disk" | "cap" | "unknown";
-
-export type VmHostSlots = { slots: number; reason: VmHostSlotReason };
 
 export const MICROVM_SIZES = {
   vcpus: [2, 4, 8, 16, 32],
   memoryGb: [4, 8, 16, 32, 64, 128],
 } as const;
 
+/* Why: The host's own system needs a share of the machine, so its VMs never get all of it. */
+export const VM_HOST_RESERVE = { vcpus: 4, memoryGb: 8 } as const;
+
+/* Why: Each VM on a host has its own subnet, 10.199.<slot>.0/24, and the slots go from 1 to 254. */
+export const VM_HOST_MAX_VMS = 254;
+
+/* Why: The disk of a VM whose repository asks for none. */
+export const DEFAULT_VM_DISK_GB = 30;
+const MIN_VM_DISK_GB = 10;
+export const MAX_VM_DISK_GB = 500;
+
+/* Why: The size of a VM that has no saved request. */
+export const UNREQUESTED_VM_SIZE = {
+  vcpus: 2,
+  memoryGb: 4,
+  diskGb: DEFAULT_VM_DISK_GB,
+} as const;
+
 const GIB = 1024 ** 3;
 
-const POOL_FREE_SHARE = 0.2;
-
-function vmDiskNeedBytes(size: Pick<VmHostSettings, "vmDiskGb" | "vmMemoryGb">): number {
-  return (size.vmDiskGb + size.vmMemoryGb) * GIB;
-}
-
-export function vmHostSlots(host: VmHostMetrics, size: VmHostSettings): VmHostSlots {
-  if (host.cpuCount === null || host.memoryTotalBytes === null)
-    return { slots: 0, reason: "unknown" };
-  const cpu = Math.max(0, Math.floor((host.cpuCount - size.reserveVcpus) / size.vmVcpus));
-  const memory = Math.max(
-    0,
-    Math.floor((host.memoryTotalBytes / GIB - size.reserveMemoryGb) / size.vmMemoryGb),
-  );
-  let fits: VmHostSlots =
-    cpu <= memory ? { slots: cpu, reason: "cpu" } : { slots: memory, reason: "memory" };
-  if (host.poolBytes !== undefined && host.poolBytes !== null) {
-    const disk = Math.floor((host.poolBytes * (1 - POOL_FREE_SHARE)) / vmDiskNeedBytes(size));
-    if (disk < fits.slots) fits = { slots: disk, reason: "disk" };
-  }
-  if (size.slotCap !== null && size.slotCap < fits.slots)
-    return { slots: size.slotCap, reason: "cap" };
-  return fits;
+/* Invariant: Null until the runner has reported its CPUs and memory. */
+export function vmHostRoom({ cpuCount, memoryTotalBytes }: VmHostMetrics) {
+  if (cpuCount === null || memoryTotalBytes === null) return null;
+  return {
+    vcpus: Math.max(0, cpuCount - VM_HOST_RESERVE.vcpus),
+    memoryGb: Math.max(0, memoryTotalBytes / GIB - VM_HOST_RESERVE.memoryGb),
+  };
 }
 
 export function hostIssueVmSize(
-  spec: IssueVmSpec,
-  host: VmHostSettings,
+  spec: VmRequest,
 ): { vcpus: number; memoryGb: number; diskGb: number } | null {
   const vcpus = MICROVM_SIZES.vcpus.find((size) => size >= spec.vcpus);
   const memoryGb = MICROVM_SIZES.memoryGb.find((size) => size >= spec.memoryGb);
@@ -52,38 +50,27 @@ export function hostIssueVmSize(
   return {
     vcpus,
     memoryGb,
-    diskGb: spec.diskGb === null ? host.vmDiskGb : Math.max(10, Math.ceil(spec.diskGb)),
+    diskGb:
+      spec.diskGb === null ? DEFAULT_VM_DISK_GB : Math.max(MIN_VM_DISK_GB, Math.ceil(spec.diskGb)),
   };
 }
 
+/* Why: The machine checks its free disk itself before it makes a VM's disk. Paws doesn't know the size of that file system. */
 export function vmHostFits(
   host: VmHostMetrics,
-  settings: VmHostSettings,
-  requested: IssueVmSpec,
-  live: { spec: IssueVmSpec | null }[],
+  requested: VmRequest,
+  live: { spec: VmRequest | null }[],
 ): boolean {
-  const size = hostIssueVmSize(requested, settings);
-  if (!size || size.diskGb > 500) return false;
-  if (live.length >= Math.min(settings.slotCap ?? 254, 254)) return false;
+  const room = vmHostRoom(host);
+  const size = hostIssueVmSize(requested);
+  if (!room || !size || size.diskGb > MAX_VM_DISK_GB || live.length >= VM_HOST_MAX_VMS)
+    return false;
+  let { vcpus, memoryGb } = size;
   for (const { spec } of live) {
-    const vm = spec
-      ? hostIssueVmSize(spec, settings)
-      : {
-          vcpus: settings.vmVcpus,
-          memoryGb: settings.vmMemoryGb,
-          diskGb: settings.vmDiskGb,
-        };
+    const vm = spec ? hostIssueVmSize(spec) : UNREQUESTED_VM_SIZE;
     if (!vm) return false;
-    size.vcpus += vm.vcpus;
-    size.memoryGb += vm.memoryGb;
-    size.diskGb += vm.diskGb;
+    vcpus += vm.vcpus;
+    memoryGb += vm.memoryGb;
   }
-  return (
-    vmHostSlots(host, {
-      ...settings,
-      vmVcpus: size.vcpus,
-      vmMemoryGb: size.memoryGb,
-      vmDiskGb: size.diskGb,
-    }).slots > 0
-  );
+  return vcpus <= room.vcpus && memoryGb <= room.memoryGb;
 }

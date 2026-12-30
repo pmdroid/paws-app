@@ -369,7 +369,7 @@ export function createRunnerInputStore(options: {
           generation: input.generation,
         });
         if (
-          (command.type !== "run" && command.type !== "review" && command.type !== "task") ||
+          (command.type !== "run" && command.type !== "review") ||
           command.id !== input.commandId ||
           !command.promptContext
         )
@@ -471,10 +471,7 @@ export function createRunnerInputStore(options: {
           generation: input.generation,
         });
         if (
-          (command.type !== "run" &&
-            command.type !== "review" &&
-            command.type !== "task" &&
-            command.type !== "checks") ||
+          (command.type !== "run" && command.type !== "review" && command.type !== "checks") ||
           command.id !== input.commandId ||
           !command.inputFiles
         )

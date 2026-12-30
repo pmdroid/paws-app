@@ -326,6 +326,7 @@ describe("merge lane turn", () => {
         reason: "review",
         queued: true,
         message: "Could not read the pull request's reviews.",
+        waitReason: "review_unreadable",
         base: MAIN,
         head: S,
       },

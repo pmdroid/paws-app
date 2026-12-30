@@ -134,6 +134,12 @@ describe("status HTTP stub", () => {
     expect(html).toContain("status-dashboard");
     expect(html).toContain('<base href="/dashboard/"');
 
+    for (const url of ["/dashboard/projects", "/dashboard/projects/settings/dash"]) {
+      const projects = await serve(options, url);
+      expect(projects?.status).toBe(200);
+      expect(await projects!.text()).toContain("status-dashboard");
+    }
+
     const slash = await serve(options, "/dashboard/");
     expect(slash?.status).toBe(200);
     expect(await slash!.text()).toContain('<base href="/dashboard/"');

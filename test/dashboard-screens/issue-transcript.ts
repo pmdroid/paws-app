@@ -77,10 +77,27 @@ function scenario(change: Change = () => {}): Record<string, unknown> {
   // Why: The item's Paws session takes a message, so the steer form shows.
   detail.session = {
     pawsOnly: false,
+    tracker: "Linear",
     mirrorQuestions: true,
     messageItemId: ID,
     activities: [],
     questions: [],
+  };
+  return api;
+}
+
+/* Why: Stopped work of a tracker that shows no Paws session. It starts fresh here like any other work. */
+function startFresh(): Record<string, unknown> {
+  const api = scenario((item, run) => {
+    item.state = "stopped";
+    item.links = [{ label: "SHOP-42", href: "https://acme.atlassian.net/browse/SHOP-42" }];
+    run.state = "stopped";
+  });
+  const detail = api[`/api/issues/${ID}`] as IssueDetailResponse;
+  detail.session = {
+    ...{ pawsOnly: true, tracker: "Jira", mirrorQuestions: false },
+    ...{ messageItemId: ID, startFresh: true, questions: [] },
+    activities: [{ at: at("22:12"), kind: "response", body: "Cancelled from Jira." }],
   };
   return api;
 }
@@ -326,8 +343,7 @@ function standalone(): Record<string, unknown> {
     "/api/execution-controls": { available: true, actions: ["stop"] },
     "/api/setup": {
       role: "admin",
-      linear: false,
-      github: true,
+      codeHost: true,
       issueVms: true,
       issueVmAllowance: true,
       agent: true,
@@ -347,6 +363,17 @@ export default [
     act: async (page: Page) => {
       await showIssueView(page, "detailed");
       await page.locator("#issue-questions").waitFor();
+    },
+  },
+  {
+    name: "issue-transcript-start-fresh",
+    path: `/issues/${ID}`,
+    api: startFresh(),
+    widths: [1440, 390],
+    ready: "[data-issue-session]",
+    act: async (page: Page) => {
+      await showIssueView(page, "detailed");
+      await page.locator("[data-issue-session]").scrollIntoViewIfNeeded();
     },
   },
   ...SCENARIOS.flatMap(([name, change]): Screen[] => {

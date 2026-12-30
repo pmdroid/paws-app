@@ -1,8 +1,10 @@
+import { send, readBody, ContractBodyError } from "../http-contract";
+import { workflowContracts as routes } from "./http-contracts";
 import { loadSettings, writeFindingsGroupingTime } from "../config";
 import { findingGroupingEnabledSteps, setFindingGroupingSteps, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin } from "../workspace";
-import { isRecord, json, localRequest, readJson, sameToken } from "./handler";
+import { localRequest, sameToken } from "./handler";
 
 export const FINDING_SETTINGS_PATH = "/api/settings/findings";
 
@@ -21,38 +23,52 @@ export async function handleFindingSettingsRequest(
   options: FindingSettingsOptions,
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== FINDING_SETTINGS_PATH) return null;
+  const op =
+    request.method === "POST"
+      ? routes.groupFindings
+      : request.method === "PUT"
+        ? routes.saveFindings
+        : routes.findings;
   if (!localRequest(request, options.trustedOrigin))
-    return json({ error: "Finding settings are only available on the local Paws origin" }, 403);
+    return send(op, 403, { error: "Finding settings are only available on the local Paws origin" });
   if (options.role !== undefined && !isWorkspaceAdmin(options.role))
-    return json({ error: "Only workspace admins can change finding settings." }, 403);
+    return send(op, 403, { error: "Only workspace admins can change finding settings." });
   const { store } = options;
-  const listing = async () =>
-    json({
+  const listing = async () => {
+    const body = {
       grouping: await store.run((q) => findingGroupingEnabledSteps(q, options.workspaceId)),
       groupingTime: (options.home && loadSettings(options.home).findingsGroupingTime) || "06:00",
-    });
+    };
+    return send(op, 200, body);
+  };
   if (request.method === "GET") return listing();
   if (request.method !== "POST" && request.method !== "PUT")
-    return json({ error: "Method not allowed" }, 405);
+    return send(op, 405, { error: "Method not allowed" });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
-    return json({ error: "CSRF token missing" }, 403);
-  let body: unknown;
+    return send(op, 403, { error: "CSRF token missing" });
+  let body;
   try {
-    body = await readJson(request);
+    body =
+      request.method === "PUT"
+        ? await readBody(routes.saveFindings, request, 128 * 1024)
+        : await readBody(routes.groupFindings, request, 128 * 1024);
   } catch (error) {
+    if (error instanceof ContractBodyError && error.issues.length)
+      return request.method === "POST"
+        ? send(op, 400, { error: "Send grouping as true or false." })
+        : send(op, 400, { error: "Send groupingTime as HH:MM (24-hour, UTC)." });
     journalCaught(error, "findings.handleFindingSettingsRequest.readJson", null);
-    return json({ error: "Expected a JSON body of at most 128 KiB" }, 400);
+    const problem = { error: "Expected a JSON body of at most 128 KiB" };
+    return send(op, 400, problem);
   }
-  if (request.method === "PUT") {
-    if (!isRecord(body) || typeof body.groupingTime !== "string")
-      return json({ error: "Send groupingTime as HH:MM (24-hour, UTC)." }, 400);
-    if (!options.home) return json({ error: "Settings storage is not available." }, 503);
+  if ("groupingTime" in body) {
+    if (!options.home) return send(op, 503, { error: "Settings storage is not available." });
     const groupingTime = body.groupingTime;
     try {
       await writeFindingsGroupingTime(options.home, groupingTime);
     } catch (error) {
       journalCaught(error, "findings.handleFindingSettingsRequest.write", null);
-      return json({ error: "Send groupingTime as HH:MM (24-hour, UTC)." }, 400);
+      return send(op, 400, { error: "Send groupingTime as HH:MM (24-hour, UTC)." });
     }
     await options.audit(
       "settings.findings.grouping_time",
@@ -60,8 +76,6 @@ export async function handleFindingSettingsRequest(
     );
     return listing();
   }
-  if (!isRecord(body) || typeof body.grouping !== "boolean")
-    return json({ error: "Send grouping as true or false." }, 400);
   const grouping = body.grouping;
   await store.run((q) => setFindingGroupingSteps(q, options.workspaceId, grouping));
   await options.audit(

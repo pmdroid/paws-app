@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { legacySignInMethod } from "./methods";
 import {
   staleProviderUsageSteps,
   usageAccountsSteps,
@@ -11,7 +10,7 @@ import {
   type Db,
 } from "../db";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
-import type { AgentSignIn, AgentProvider, AgentUsageResult } from "../plugins";
+import type { AgentSignIn, AgentWithSignIns, AgentUsageResult } from "../plugins";
 
 const CredentialFiles = z.array(z.object({ path: z.string(), data: z.string() }));
 const READ_TIMEOUT_MS = 45_000;
@@ -44,8 +43,8 @@ const UsageResult = z.discriminatedUnion("state", [
 const unavailable = (message: string) =>
   ({ state: "unavailable", code: "vendor-error", message }) as const;
 
-type UsageProvider = Pick<AgentProvider, "usage" | "signIns"> &
-  Partial<Pick<AgentProvider, "definition">>;
+type UsageProvider = Pick<AgentWithSignIns, "signIns"> &
+  Partial<Pick<AgentWithSignIns, "definition">>;
 export function createAccountUsage(options: {
   store: Db;
   secretsDir: string;
@@ -59,17 +58,13 @@ export function createAccountUsage(options: {
   const active = new Map<string, Promise<void>>();
   type Account = Awaited<ReturnType<typeof accounts>>[number];
   type Files = z.infer<typeof CredentialFiles>;
-  function resolve(account: Account, files: Files) {
+  function resolve(account: Account) {
     const provider = providerFor(account.agent);
     if (!provider || (provider.definition && provider.definition.name !== account.agent)) return;
-    const methods = provider.signIns.filter((m) => m.billing === "subscription");
-    const id = account.signInMethod ?? legacySignInMethod(account.agent, files);
-    if (id === undefined && methods.length !== 1) return;
-    const method = methods.find((m) => id === undefined || m.id === id);
-    if (method) return { provider, method };
+    const method = provider.signIns.find((m) => m.id === account.signInMethod);
+    return method;
   }
   async function readUsage(
-    provider: Pick<AgentProvider, "usage">,
     files: Files,
     method: AgentSignIn,
   ): Promise<z.infer<typeof UsageResult>> {
@@ -89,9 +84,9 @@ export function createAccountUsage(options: {
             message: "Sign in again to see usage",
           };
       }
-      if (!provider.usage) return unavailable("This agent does not report usage");
+      if (!method.usage) return unavailable("This agent does not report usage");
       return UsageResult.parse(
-        await Promise.race([provider.usage({ files, expiresAt: 0 }), late.promise]),
+        await Promise.race([method.usage({ files, expiresAt: 0 }), late.promise]),
       );
     } catch {
       return unavailable("Usage unavailable");
@@ -101,8 +96,6 @@ export function createAccountUsage(options: {
   }
   function* currentCredential(q: Q, account: Account) {
     const stored = yield* readAgentCredentialSteps(q, options.secretsDir, account.id, true);
-    // Security: Even an expired lease may have rotated the token before losing contact.
-    if (stored?.refreshLease) return;
     const live = yield* lockUsageAccountSteps(q, account.id);
     if (!live || live.agent !== account.agent || live.auth === "api_key") return;
     return live.signInMethod === account.signInMethod ? stored : undefined;
@@ -119,15 +112,14 @@ export function createAccountUsage(options: {
     }
     if (agentCredentialAuth(files) === "api_key") return;
     // Security: A plugin may have been disabled while queued or while loading credentials.
-    const live = resolve(account, files);
-    if (!live) return;
-    const { provider, method } = live;
-    const result = await readUsage(provider, files, method);
+    const method = resolve(account);
+    if (!method) return;
+    const result = await readUsage(files, method);
     await options.store.transaction(function* (q) {
       const current = yield* currentCredential(q, account);
       if (current?.version !== credential.version) return;
-      const installed = resolve(account, files);
-      if (installed?.method.id !== method.id || installed.method.kind !== method.kind) return;
+      const installed = resolve(account);
+      if (installed?.id !== method.id || installed.kind !== method.kind) return;
       if (result.state === "ok") {
         yield* saveProviderUsageSteps(q, account, result.limits, startedAt);
         return;

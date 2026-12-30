@@ -4,6 +4,7 @@ export default [
   "credentials",
   "db",
   "install",
+  "journal",
   "runner-placement",
   "runner-protocol",
 ];

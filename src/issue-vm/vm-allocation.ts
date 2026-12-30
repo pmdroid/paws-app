@@ -12,12 +12,13 @@ import {
   type Steps,
   type VmAllocationIdentity,
 } from "../db";
-import { issueVmSpendSteps } from "./spend";
+import { knownVm } from "../plugins";
+import { issueVmMemberSpendSteps, issueVmSpendSteps } from "./spend";
 
 const MICRO = 1_000_000;
 const PROVIDER_ID = /^[1-9][0-9]{0,18}$/;
 
-type Claim = { vmId: string; generation: number; now: number; provider?: string };
+type Claim = { vmId: string; generation: number; now: number; provider: string };
 type Request = Claim & {
   installationId: string;
   serverType: string;
@@ -37,6 +38,7 @@ type ReservationResult =
         | "settings_changed"
         | "capacity"
         | "monthly_limit"
+        | "member_monthly_limit"
         | "already_reserved";
     };
 
@@ -79,11 +81,14 @@ export async function reserveIssueVmAllocation(
     for (const row of later)
       if ((row.endedAt ?? row.startedAt) > input.now && row.cleanup !== "not_allocated")
         return { ok: false, reason: "monthly_limit" };
-    const spend = yield* issueVmSpendSteps(q, { workspaceId: vm.workspaceId, at: input.now });
-    if (spend.spentUsd === null) return { ok: false, reason: "monthly_limit" };
-    const remaining =
-      Math.floor(spend.monthlyLimitUsd * MICRO) - Math.round(spend.spentUsd * MICRO);
-    if (rate > remaining) return { ok: false, reason: "monthly_limit" };
+    const { workspaceId, memberUserId } = vm;
+    const fits = (spend: { spentUsd: number | null; monthlyLimitUsd: number }) =>
+      spend.spentUsd !== null &&
+      rate <= Math.floor(spend.monthlyLimitUsd * MICRO) - Math.round(spend.spentUsd * MICRO);
+    if (!fits(yield* issueVmSpendSteps(q, { workspaceId, at: input.now })))
+      return { ok: false, reason: "monthly_limit" };
+    if (!fits(yield* issueVmMemberSpendSteps(q, { workspaceId, memberUserId, at: input.now })))
+      return { ok: false, reason: "member_monthly_limit" };
     if (
       !(yield* openVmAllocationSteps(q, {
         vmId: vm.id,
@@ -101,7 +106,8 @@ export async function reserveIssueVmAllocation(
 }
 
 function validIdentity(identity: VmAllocationIdentity, provider: string) {
-  if (provider !== "hetzner") {
+  // Security: The ledger was made for these servers, so a wrong ID can never pass for one of them.
+  if (!knownVm(provider)?.allocationLedger) {
     const { serverId, primaryIpv4Id, primaryIpv6Id } = identity;
     const values = [serverId, primaryIpv4Id, primaryIpv6Id];
     return (
@@ -133,7 +139,7 @@ export async function recordIssueVmAllocation(
   store: Db,
   input: Claim & { identity: VmAllocationIdentity },
 ): Promise<boolean> {
-  const provider = input.provider ?? "hetzner";
+  const { provider } = input;
   if (!validIdentity(input.identity, provider)) return false;
   return store.transaction(function* (q) {
     const vm = yield* lockIssueVmSteps(q, input.vmId);
@@ -175,7 +181,7 @@ export async function finishIssueVmAllocation(
     if (
       vm === null ||
       vm.generation !== input.generation ||
-      vm.provider !== (input.provider ?? "hetzner") ||
+      vm.provider !== input.provider ||
       vm.state !== "deleting" ||
       vm.operation !== null ||
       vm.deadlineAt === null ||

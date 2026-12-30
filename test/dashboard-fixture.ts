@@ -1,6 +1,11 @@
 import { ownAgents } from "./plugin-sources";
 import { TEST_VMS } from "./vm-providers";
+import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
+import { TEST_INFERENCE } from "./inference-catalogue";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
+import { codeHostGuide } from "../src/plugins";
 import { createCostsHandler } from "../src/costs";
+import { createRepositoryChecksHandler } from "../src/repository-checks";
 import { useMemorySettings } from "../src/config";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +22,7 @@ import {
 } from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
 import { createLinearSource } from "../packages/plugin-linear/src/linear";
+import { trackerAdministration } from "./trackers";
 import { wireSourceHost } from "./wire-sources";
 
 import { handleQuestionAnswer, type QuestionAnswer } from "../src/questions";
@@ -42,6 +48,7 @@ export async function startDashboardFixture(
     issueVmProviders?: ServerOptions["issueVmProviders"];
     runnerControl?: ServerOptions["runnerControl"];
     readRepositoryConfig?: NonNullable<ServerOptions["agentSettings"]>["readRepositoryConfig"];
+    repositoryChecks?: Partial<Parameters<typeof createRepositoryChecksHandler>[0]>;
   } = {},
 ) {
   const workspaceId = options.workspaceId ?? "workspace";
@@ -51,7 +58,7 @@ export async function startDashboardFixture(
     : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
-  const db = postgresDb(pg, undefined, TEST_VMS);
+  const db = postgresDb(pg, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE);
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)
@@ -166,6 +173,7 @@ export async function startDashboardFixture(
     publicUrl: origin,
     clientId: "fixture",
     githubAttributionClient: { clientId: "fixture", clientSecret: "synthetic" },
+    codeHost: codeHostGuide(createGitHubCodeHost()),
   });
   const tracker = options.trackerSettings
     ? await wireSourceHost(db, {
@@ -180,6 +188,8 @@ export async function startDashboardFixture(
         publicUrl: origin,
       })
     : undefined;
+  const plugins =
+    options.plugins?.(db, home) ?? (tracker && trackerAdministration(db, tracker.host));
   const server = startServer({
     issueSources: tracker?.host,
     port,
@@ -192,12 +202,20 @@ export async function startDashboardFixture(
     installedAgents: ownAgents,
     runnerControl: options.runnerControl,
     costs: createCostsHandler(db, () => clock),
+    repositoryChecks: createRepositoryChecksHandler({
+      store: db,
+      mirror: (name) => join(home, name),
+      readConfig: async () => ({ vm: { packages: [] } }),
+      plugin: async ({ stage }) => ({ label: stage.id }),
+      ...options.repositoryChecks,
+    }),
     evidenceDir,
     dashboardNow: () => new Date(clock),
     doctor: async () => [
       { name: "git", ok: true, detail: "/usr/bin/git" },
       {
         name: "github-webhook",
+        label: "GitHub webhook",
         ok: false,
         detail: "no signed GitHub webhook delivery has arrived",
         fix: "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github.",
@@ -210,11 +228,11 @@ export async function startDashboardFixture(
         sessionIds,
         submit: async (input) => (answers.push(input), "answered"),
       }),
-    ...(options.agentSettings || options.readRepositoryConfig
+    ...(options.agentSettings || options.readRepositoryConfig || plugins
       ? {
           agentSettings: {
             home,
-            plugins: options.plugins?.(db, home),
+            plugins,
             readRepositoryConfig: options.readRepositoryConfig,
           },
         }

@@ -7,6 +7,7 @@ import {
   enterMergeQueue,
   insertQueuedItem,
   recordConfirmedRemoteMerge,
+  saveItemHolds,
   startUsagePause,
   type Db,
 } from "../../../db";
@@ -166,10 +167,6 @@ async function world(extra: number): Promise<Db> {
           blockedRef: "lin-PAS-2",
         },
       ]),
-    (q) =>
-      q.orm
-        .insert(q.t.itemHold)
-        .values({ itemId: "PAS-2", reason: "blocked", blockers: ["PAS-1"] }),
     (q) => q.orm.insert(q.t.linearConversation).values({ itemId: "PAS-4", blocked: 1 }),
     (q) =>
       q.orm.insert(q.t.inboxEvent).values({
@@ -181,6 +178,11 @@ async function world(extra: number): Promise<Db> {
         updatedAtMs: 1,
         receivedAt: 1,
       }),
+  );
+  await saveItemHolds(
+    db,
+    [{ itemId: "PAS-2", reason: "blocked", blockers: ["PAS-1"] }],
+    T0 + 4_500,
   );
   for (let index = 0; index < extra; index += 1) {
     const id = `PAS-${100 + index}`;
@@ -206,7 +208,19 @@ async function reads(extra: number) {
   });
   const issues = stable(await provider.issues());
   const calls = store.calls();
-  const overview = stable(await provider.overview());
+  const response = await provider.overview();
+  expect(response.issues.find((issue) => issue.id === "PAS-2")).toMatchObject({
+    state: "queued",
+    workItemId: "PAS-2",
+    version: 0,
+  });
+  expect(response.issues.find((issue) => issue.id === "PAS-1")).toMatchObject({
+    state: "running",
+    workItemId: "PAS-1",
+    version: 1,
+  });
+  expect(response.issues.find((issue) => issue.id === "PAS-3")).not.toHaveProperty("workItemId");
+  const overview = stable(response);
   expect(overview).not.toContain('"linearRequests":');
   return { calls, overviewCalls: store.calls() - calls, json: [issues, overview].map(digest) };
 }
@@ -215,12 +229,12 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 
 const LIST_RESPONSE_DIGESTS = [
   [
-    "be0ccd0fa8c9fa27eeb660e7a94b3a370b7307a7ec34959f4eec7c8c8673dd4b",
-    "7a1aecf11e859cb2a95022673b038a987c29b82986bcdc1904f6c23b34444536",
+    "878f7f5c0105e10fe62a1067a21eab9f5e3b1e320886600a31a2029c4bed375a",
+    "d31e5fd108a6ecd2dc5468cf51b7c056d0eb4ca71f69a95363380a547d231443",
   ],
   [
-    "7a62b7ea17c3375dfd708404d7f549212e25ec0771afa74f00963aa82bcce809",
-    "b48fb718b4f84795692812deb333435d65e2bca504d092f72e60731e8478f824",
+    "a37f6375f534fd6f0129dc308d36ce12a0bed34ffb8b259caf9ebc8221c317e7",
+    "75ae2c8c3ca5ce0c52c17ec029189395b0eea9873f66b7ae2921590bf4bf3ee7",
   ],
 ];
 

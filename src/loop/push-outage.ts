@@ -1,3 +1,4 @@
+import { hostAddress } from "../core";
 import { isCodeHostError } from "../plugins";
 import {
   releasePushOutageJobsSteps,
@@ -7,9 +8,11 @@ import {
   getWorkItemSteps,
   listPushOutagesSteps,
   parkLeasedJobSteps,
+  saveMergeWaitSteps,
   recordPushOutageSteps,
   setPushOutageQuestionSteps,
   takePushOutageProbeSteps,
+  updateWaitSteps,
   type Db,
   type Q,
   type Steps,
@@ -78,23 +81,36 @@ export async function parkForPushOutage(
       ? { ...(job.payload as Record<string, unknown>) }
       : {};
   delete payload.ciWaitChecks;
-  const probe = outage.probeJobId === job.id;
-  const message = probe
-    ? `${pushOutageBanner(outage)} Next try at ${new Date(outage.nextProbeAt).toISOString()}.`
-    : pushOutageBanner(outage);
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, {
-      runAt: probe ? outage.nextProbeAt : now + PUSH_OUTAGE_HOLD_MS,
-      payload: {
-        ...payload,
-        pushOutage: outage.repository,
-        mergeWait: { reason: "push_outage", message, at: now },
-      },
+  return store.transaction(function* (q): Steps<"parked" | "lost"> {
+    const current = yield* getPushOutageSteps(q, outage.repository, true);
+    const probe = current?.probeJobId === job.id;
+    const runAt = current === null ? now : probe ? current.nextProbeAt : now + PUSH_OUTAGE_HOLD_MS;
+    if (current) payload.pushOutage = current.repository;
+    else delete payload.pushOutage;
+    const ok = yield* parkLeasedJobSteps(q, job, {
+      runAt,
+      payload,
       attempts: job.attempts - 1,
       now,
-    }),
-  );
-  return parked ? "parked" : "lost";
+    });
+    if (!ok) return "lost";
+    if (current && typeof payload.itemId === "string") {
+      const message = probe
+        ? `${pushOutageBanner(current)} Next try at ${new Date(current.nextProbeAt).toISOString()}.`
+        : pushOutageBanner(current);
+      const wait = yield* saveMergeWaitSteps(
+        q,
+        payload.itemId,
+        "push_outage",
+        message,
+        now,
+        runAt,
+        { repository: current.repository },
+      );
+      yield* updateWaitSteps(q, wait, { deadlineAt: runAt, atDeadline: "retry" });
+    }
+    return "parked";
+  });
 }
 
 export async function pushWorked(
@@ -168,8 +184,7 @@ export function pushOutageQuestion(outage: PushOutage): string {
 }
 
 export function installationSettingsUrl(installationId: string): string | null {
-  if (installationId === "") return null;
-  return `https://github.com/settings/installations/${encodeURIComponent(installationId)}`;
+  return hostAddress("connection", { id: installationId });
 }
 
 function scrubTokens(text: string): string {

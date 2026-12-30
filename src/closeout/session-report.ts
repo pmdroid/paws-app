@@ -1,6 +1,6 @@
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   CommandWithheldError,
@@ -11,19 +11,16 @@ import {
 
 const REPORT_LIMIT = 65_536;
 
+type Execution = { itemId: string; attemptId: string; base: string };
+type SavedSession = { head: string; report: string; draft: string; execution?: Execution };
+
 export function sessionCloseoutPath(root: string, taskId: string): string {
   const task = taskId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 200);
   return join(root, "closeout", "evidence", task, "closeout-session.json");
 }
 
-export function readTaskSessionCloseout(
-  root: string,
-  taskId: string,
-): { head: string; report: string; draft: string } | undefined {
-  const current = sessionCloseoutPath(root, taskId);
-  const legacy = join(root, "runs", taskId, "closeout-session.json");
-  if (!existsSync(current) && existsSync(legacy)) return readSessionCloseout(legacy);
-  return readSessionCloseout(current);
+export function readTaskSessionCloseout(root: string, taskId: string): SavedSession | undefined {
+  return readSessionCloseout(sessionCloseoutPath(root, taskId));
 }
 
 export function writeSessionCloseout(
@@ -31,6 +28,7 @@ export function writeSessionCloseout(
   head: string,
   report: string | undefined,
   draft = "",
+  execution?: Execution,
 ): void {
   if (
     report === undefined ||
@@ -41,14 +39,21 @@ export function writeSessionCloseout(
     return;
   }
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ head, report, ...(draft ? { draft } : {}) }), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    path,
+    JSON.stringify({
+      head,
+      report,
+      ...(draft ? { draft } : {}),
+      ...(execution ? { execution } : {}),
+    }),
+    {
+      mode: 0o600,
+    },
+  );
 }
 
-export function readSessionCloseout(
-  path: string,
-): { head: string; report: string; draft: string } | undefined {
+export function readSessionCloseout(path: string): SavedSession | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
@@ -61,7 +66,19 @@ export function readSessionCloseout(
   if (typeof record.head !== "string" || !/^[a-f0-9]{40}$/.test(record.head)) return undefined;
   if (typeof record.report !== "string" || Buffer.byteLength(record.report) > REPORT_LIMIT)
     return undefined;
+  const source = record.execution as Partial<Execution> | undefined;
+  const valid =
+    typeof source?.itemId === "string" &&
+    source.itemId.length <= 200 &&
+    typeof source.attemptId === "string" &&
+    source.attemptId.length > 0 &&
+    source.attemptId.length <= 512 &&
+    typeof source.base === "string" &&
+    /^[a-f0-9]{40}$/.test(source.base);
   return {
+    ...(valid
+      ? { execution: { itemId: source.itemId!, attemptId: source.attemptId!, base: source.base! } }
+      : {}),
     head: record.head,
     report: record.report,
     draft: typeof record.draft === "string" ? record.draft : "",

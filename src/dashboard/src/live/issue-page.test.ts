@@ -21,10 +21,11 @@ import {
 } from "../contract";
 import { openedView } from "../../test/fixtures";
 import { render } from "../client/render";
-import { issueListRedirect, parseRoute } from "../client/route";
+import { parseRoute } from "../client/route";
 import { createLiveStatusProvider } from "./provider";
 import { seed } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
+import { labelledDb } from "../../../../test/source-fresh-start";
 
 const ITEM = "01M5NDWPQZ0JQ91E1MFMVEY6EP";
 const EARLIER = "01M5NAAAAZ0JQ91E1MFMVEY6EP";
@@ -177,35 +178,6 @@ describe("one page per issue", () => {
     expect(timeline.match(/Implementation started with/g)).toHaveLength(3);
   });
 
-  test("an old Conversations URL resolves to the issue page from stored records", async () => {
-    const db = await database();
-    await threeRuns(db);
-    const provider = createLiveStatusProvider(db, { env: {} });
-    expect(parseRoute(`/sessions/${encodeURIComponent(SESSION)}`)).toEqual({
-      view: "alias",
-      kind: "sessions",
-      id: SESSION,
-    });
-    expect(await provider.alias("sessions", SESSION)).toBe("PAS-367");
-    expect(await provider.alias("sessions", "unknown-session")).toBeNull();
-    expect(issueListRedirect("/sessions")).toBe("/issues");
-    expect(issueListRedirect(`/sessions/${SESSION}`)).toBeNull();
-  });
-
-  test("run, session and verdict links resolve to PAS-367", async () => {
-    const db = await database();
-    const runIds = await threeRuns(db);
-    const provider = createLiveStatusProvider(db, { env: {} });
-    for (const id of runIds) expect(await provider.alias("runs", id)).toBe("PAS-367");
-    expect(await provider.alias("verdicts", "PAS-367")).toBe("PAS-367");
-    expect(await provider.alias("verdicts", runIds[0]!)).toBe("PAS-367");
-    expect(await provider.alias("verdicts", "PAS-404")).toBeNull();
-    expect(parseRoute(`/runs/${runIds[1]}/transcript`)).toEqual({ view: "overview" });
-    expect(issueListRedirect("/issues/PAS-367")).toBeNull();
-    for (const list of ["/runs", "/sessions", "/verdicts"])
-      expect(issueListRedirect(list)).toBe("/issues");
-  });
-
   test("a re-delegated issue shows only the current Linear session on its page", async () => {
     const db = await database();
     await insertQueuedItem(db, {
@@ -236,9 +208,6 @@ describe("one page per issue", () => {
     expect(html).not.toContain("earlier-attempt");
     expect(html).not.toContain("Earlier attempt");
     expect(html).not.toContain("Earlier session turn.");
-    const provider = createLiveStatusProvider(db, { env: {} });
-    expect(await provider.alias("sessions", "earlier-session")).toBe("PAS-367");
-    expect(await provider.alias("runs", old.id)).toBe("PAS-367");
   });
 
   test("sibling sub-issues that share one Linear session keep one page each, naming the session", async () => {
@@ -251,18 +220,27 @@ describe("one page per issue", () => {
       now: T0 + 10,
     });
     await identify(db, "sibling", "PAS-368", "lin-368");
-    const snapshot = await snapshotOf(db);
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.workItem)
+        .set({
+          issueProvider: "linear",
+          issueExternalId: "lin-367",
+          issueKey: "PAS-367",
+          issueInstance: "install",
+          issueUrl: "https://linear.app/acme/issue/PAS-367",
+        })
+        .where(eq(q.t.workItem.linearIdentifier, "PAS-367")),
+    );
+    const snapshot = await snapshotOf(labelledDb(db, { linear: "Linear" }));
     const own = issuePage(snapshot);
     const sibling = issuePage(snapshot, "PAS-368");
     expect(own).toContain(
-      '<a href="https://linear.app/issue/PAS-367" target="_blank" rel="noopener noreferrer">Linear session</a>',
+      '<a href="https://linear.app/acme/issue/PAS-367" target="_blank" rel="noopener noreferrer">Linear session</a>',
     );
     expect(own).toContain('shared with <a href="/issues/PAS-368">PAS-368</a>');
     expect(sibling).toContain('shared with <a href="/issues/PAS-367">PAS-367</a>');
     expect(sibling).not.toContain("First turn read the issue.");
-    expect(await createLiveStatusProvider(db, { env: {} }).alias("sessions", SESSION)).toBe(
-      "PAS-367",
-    );
   });
 
   test("the page names the task only as PAS-367, with no internal id in visible text", async () => {
@@ -314,7 +292,7 @@ describe("one page per issue", () => {
       engineUrl: null,
       closeout: openedView({ "section\ndetails:PAS-367": true }),
     }).content;
-    expect(html).toContain("Back to the agent for a follow-up in Linear.");
+    expect(html).toContain("Back to the agent for a follow-up.");
     expect(html).toContain("by Jonas Berg");
   });
 
@@ -328,9 +306,9 @@ describe("one page per issue", () => {
       now: T0,
     });
     await identify(db, "other", "PAS-368", "lin-368");
-    const elicitation = await enqueueOutbox(db, {
+    const notice = await enqueueOutbox(db, {
       target: "linear",
-      op: "elicitation",
+      op: "activity",
       orderingKey: SESSION,
       idempotencyKey: "question:q1",
       payload: { sessionId: SESSION, body: "Which repository?" },
@@ -352,7 +330,7 @@ describe("one page per issue", () => {
         q.orm
           .update(q.t.outbox)
           .set({ status: "dead", attempts: 5, error: "Linear is down" })
-          .where(eq(q.t.outbox.id, elicitation)),
+          .where(eq(q.t.outbox.id, notice)),
       (q) =>
         q.orm
           .update(q.t.job)
@@ -375,8 +353,8 @@ describe("one page per issue", () => {
       {
         itemId: "PAS-367",
         kind: "outbox",
-        target: `outbox:${elicitation}`,
-        name: "linear.elicitation",
+        target: `outbox:${notice}`,
+        name: "linear.activity",
         attempts: 5,
         lastError: "Linear is down",
         at: new Date(T0 + 130_000).toISOString(),
@@ -399,11 +377,11 @@ describe("one page per issue", () => {
 
     const html = issuePage(snapshot);
     expect(html).toContain('id="dead-deliveries"');
-    expect(html).toContain(`data-retry="outbox:${elicitation}"`);
+    expect(html).toContain(`data-retry="outbox:${notice}"`);
     expect(html).toContain(`data-retry="job:${job}"`);
     expect(html).not.toContain(`data-retry="job:${otherJob}"`);
     const text = visibleText(html);
-    expect(text).toContain("Linear question");
+    expect(text).toContain("Tracker message");
     expect(text).toContain("Last error: Linear is down");
     expect(text).toContain("Job run.resume");
     expect(text).not.toMatch(ULID);
@@ -419,7 +397,7 @@ describe("one page per issue", () => {
     const moved = await snapshotOf(db);
     expect(moved.dead?.find((entry) => entry.target === `job:${job}`)?.retryable).toBe(false);
     const after = issuePage(moved);
-    expect(after).toContain(`data-retry="outbox:${elicitation}"`);
+    expect(after).toContain(`data-retry="outbox:${notice}"`);
     expect(after).not.toContain(`data-retry="job:${job}"`);
     expect(visibleText(after)).toContain(
       "From an earlier state of this issue. Paws will not retry it.",

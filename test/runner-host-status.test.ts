@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,22 +6,17 @@ import { count, eq } from "drizzle-orm";
 import {
   consumeWorkspaceBootstrap,
   listRunnerRuntimes,
-  listRunnerSkillsSteps,
   type RunnerRuntimeStatus,
-  skillRolloutsSteps,
-  type RunnerSkillView,
-  markSkillRemovedSteps,
   putWorkspaceUser,
-  saveSkill,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
 import { createRunnerHostSampler, sampleRunnerFilesystems } from "../src/runner-daemon";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
-import { miseVersionFromOutput, releaseVersionFromPath } from "../src/runner-protocol";
+import {
+  miseVersionFromOutput,
+  releaseVersionFromFile,
+  releaseVersionFromPath,
+} from "../src/runner-protocol";
 import { filesystemAlmostFull } from "../src/runner-protocol";
-import { setJournalSink } from "../src/journal";
-import { createFakeRunFileObjects } from "../src/run-files";
-import { addSkill, fakeSkillResolver, repairSkillBundles } from "../src/skills";
 import { createRunnerWork, createRunnerWorkHttp } from "../src/runner-work";
 import {
   issueWorkspaceBootstrap,
@@ -45,8 +39,7 @@ function temporary() {
   return root;
 }
 
-async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects>) {
-  const root = temporary();
+async function fixture() {
   const { db, close } = await tempStore();
   open.push(close);
   let now = 1_800_000_000_000;
@@ -72,16 +65,13 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
     authenticatedAt: now,
     teamIds: [],
   };
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
     now: () => now,
     serverVersion: "2.3.4",
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const pending = { name: "Host VM", csr: client.csr };
+  const pending = { name: "Host VM" };
   const { runnerId } = await control.enroll({
     ...pending,
     token: (await control.createEnrollment(principal, pending)).token,
@@ -91,19 +81,15 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
   );
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
-  const skillsRoot = join(root, "skills");
-  const http = createRunnerWorkHttp(work, { skillsRoot, skillObjects });
+  const http = createRunnerWorkHttp(work);
   const browser = createRunnerHttp(control, { latestRunnerVersion: async () => "2.4.0" });
   return {
     db,
     runnerId,
     workspaceId: workspace.id,
-    skillsRoot,
     userId,
     fetch: (path: string) => http(new Request(`https://runner.invalid${path}`), runnerId),
     heartbeat: (body: unknown) =>
@@ -127,7 +113,6 @@ async function fixture(skillObjects?: ReturnType<typeof createFakeRunFileObjects
           metrics: unknown;
           os: unknown;
           version: unknown;
-          agentUser?: string | null;
           unhealthy?: string | null;
           idle: boolean;
         }[];
@@ -204,28 +189,6 @@ test("a heartbeat stores host metrics and the runner list returns them", async (
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: "2026.10.18" }]);
   expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
   expect(await versions()).toEqual([{ runnerVersion: "1.4.0", miseVersion: null }]);
-  const upgradingTo = () =>
-    runner.db.run((q) =>
-      q.one(q.orm.select({ to: q.t.runnerHostStatus.upgradingTo }).from(q.t.runnerHostStatus)),
-    );
-  const upgrade = { runnerVersion: "1.4.0", upgradingTo: "1.4.1" };
-  expect((await runner.heartbeat(upgrade))!.status).toBe(200);
-  expect(await upgradingTo()).toEqual({ to: "1.4.1" });
-  expect((await runner.heartbeat({ runnerVersion: "1.4.0" }))!.status).toBe(200);
-  expect(await upgradingTo()).toEqual({ to: null });
-});
-
-test("the runner list says who a runner starts agents as", async () => {
-  const runner = await fixture();
-  expect((await runner.heartbeat({ runnerVersion: "0.1.84" }))!.status).toBe(200);
-  expect((await runner.list()).runners[0]!.agentUser).toBeNull();
-  expect(
-    (await runner.heartbeat({ runnerVersion: "0.1.84", agentUser: "paws-agent" }))!.status,
-  ).toBe(200);
-  expect((await runner.list()).runners[0]!.agentUser).toBe("paws-agent");
-  expect((await runner.heartbeat({ runnerVersion: "0.1.84", agentUser: "root" }))!.status).toBe(
-    403,
-  );
 });
 
 test("a failed health check is kept until a heartbeat reports a passing one", async () => {
@@ -297,76 +260,7 @@ test("a runner with a pending command or open work is not idle", async () => {
   expect((await runner.list()).runners[0]!.idle).toBe(true);
 });
 
-test("durable skills recover an empty cache and refuse corrupt or cross-workspace downloads", async () => {
-  const objects = createFakeRunFileObjects();
-  const runner = await fixture(objects);
-  const registry = {
-    store: runner.db,
-    root: runner.skillsRoot,
-    resolver: fakeSkillResolver(),
-    now: 1,
-    objects,
-  };
-  const skill = await addSkill(registry, { kind: "npm", package: "fake" });
-  const url = `/v1/skills/${skill.name}/${skill.version}`;
-  const legacyKey = `skills/${runner.workspaceId}/${skill.name}/${skill.version}/skill.tar.gz`;
-  const key = `paws/${legacyKey}`;
-  const path = join(runner.skillsRoot, skill.name, skill.version, "skill.tar.gz");
-  const original = await Bun.file(path).bytes();
-  expect(objects.writes).toEqual([key]);
-  expect(await objects.read(key)).toEqual(original);
-  rmSync(path);
-  const response = (await runner.fetch(url))!;
-  expect(response.status).toBe(200);
-  expect(await response.bytes()).toEqual(original);
-  expect(await Bun.file(path).bytes()).toEqual(original);
-
-  rmSync(path);
-  objects.objects.set(legacyKey, original);
-  objects.objects.delete(key);
-  const legacyResponse = (await runner.fetch(url))!;
-  expect(legacyResponse.status).toBe(200);
-  expect(await legacyResponse.bytes()).toEqual(original);
-  expect(objects.writes).toEqual([key]);
-
-  rmSync(path);
-  await objects.write(key, new Uint8Array([0]));
-  const lines: string[] = [];
-  const restore = setJournalSink((line) => lines.push(line));
-  try {
-    expect((await runner.fetch(url))!.status).toBe(404);
-    expect(lines.join("\n")).toContain("Skill bundle checksum mismatch");
-    expect(await Bun.file(path).exists()).toBe(false);
-  } finally {
-    restore();
-  }
-  const legacy = await addSkill(
-    { ...registry, objects: undefined },
-    { kind: "npm", package: "legacy" },
-    { name: "legacy" },
-  );
-  rmSync(join(runner.skillsRoot, "legacy"), { recursive: true });
-  expect(await repairSkillBundles(registry, [legacy])).toEqual([]);
-  expect((await runner.fetch(`/v1/skills/legacy/${legacy.version}`))!.status).toBe(200);
-  const bootstrap = await issueWorkspaceBootstrap(runner.db, "other", runner.now());
-  const other = await consumeWorkspaceBootstrap(runner.db, {
-    id: "ZZZZZZZZZZZZZZZZZZZZZZZZZZ",
-    organizationId: "other",
-    name: "Other",
-    userId: runner.userId,
-    tokenHash: workspaceTokenHash(bootstrap),
-    now: runner.now(),
-  });
-  await seed(runner.db, (q) =>
-    q.orm
-      .update(q.t.runner)
-      .set({ workspaceId: other.id })
-      .where(eq(q.t.runner.id, runner.runnerId)),
-  );
-  expect((await runner.fetch(url))!.status).toBe(403);
-});
-
-test("the host sampler reads /proc, statfs, os-release and the release path", () => {
+test("the host sampler reads /proc, statfs, os-release and the installed VERSION file", () => {
   const root = temporary();
   const proc = join(root, "proc");
   mkdirSync(proc);
@@ -379,9 +273,10 @@ test("the host sampler reads /proc, statfs, os-release and the release path", ()
   );
   writeFileSync(join(proc, "loadavg"), "0.10 0.20 0.30 1/234 5678\n");
   writeFileSync(join(root, "os-release"), 'NAME="Debian GNU/Linux"\nID=debian\nVERSION_ID="12"\n');
-  const release = join(root, "releases", "1.4.0", "bin");
+  const release = join(root, "opt", "bin");
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, "paws-runner"), "");
+  writeFileSync(join(root, "opt", "VERSION"), "1.4.0\n");
   symlinkSync(join(release, "paws-runner"), join(root, "paws-runner"));
 
   const sampleHost = createRunnerHostSampler({
@@ -412,9 +307,10 @@ test("the host sampler reads /proc, statfs, os-release and the release path", ()
 
 test("the host sampler reports the version of the mise next to the runner binary", async () => {
   const root = temporary();
-  const release = join(root, "releases", "1.4.0", "bin");
+  const release = join(root, "opt", "bin");
   mkdirSync(release, { recursive: true });
   writeFileSync(join(release, "paws-runner"), "");
+  writeFileSync(join(root, "opt", "VERSION"), "1.4.0\n");
   const mise = join(release, "mise");
   writeFileSync(
     mise,
@@ -511,72 +407,27 @@ test("a filesystem is almost full below 5% free bytes or inodes", () => {
   expect(full(10, 40)).toBe("/work almost full (40 inodes free)");
 });
 
+test("the runner's release comes only from a VERSION file that holds one release", () => {
+  expect(releaseVersionFromFile("1.4.0\n")).toBe("1.4.0");
+  expect(releaseVersionFromFile("10.0.2")).toBe("10.0.2");
+  expect(releaseVersionFromFile("1.4\n")).toBeNull();
+  expect(releaseVersionFromFile("1.4.0\n1.4.1\n")).toBeNull();
+  expect(releaseVersionFromFile("")).toBeNull();
+});
+
 test("release versions come only from a releases/<semver> path", () => {
-  expect(releaseVersionFromPath("/opt/paws-runner/releases/1.4.0/bin/paws-runner")).toBe("1.4.0");
+  expect(releaseVersionFromPath("/opt/paws/releases/1.4.0/bin/paws")).toBe("1.4.0");
   expect(releaseVersionFromPath("/opt/paws/releases/10.0.2")).toBe("10.0.2");
   expect(releaseVersionFromPath("/home/dev/paws/src/runner-control")).toBeNull();
   expect(releaseVersionFromPath("/opt/paws/releases/1.4/bin")).toBeNull();
 });
 
-test("a heartbeat that reports installed skills gets the manifest and can download pinned bundles", async () => {
+test("a runner of an earlier release still reports its skills and gets no list back", async () => {
   const runner = await fixture();
-  const bundle = new Uint8Array([1, 2, 3, 4]);
-  mkdirSync(join(runner.skillsRoot, "impeccable", "2.4.1"), { recursive: true });
-  writeFileSync(join(runner.skillsRoot, "impeccable", "2.4.1", "skill.tar.gz"), bundle);
-  const pin = {
-    name: "impeccable",
-    source: { kind: "npm" as const, package: "impeccable" },
-    version: "2.4.1",
-    sha256: "a".repeat(64),
-    sizeBytes: 4,
-    agents: ["claude" as const, "codex" as const],
-    updatedAt: runner.now(),
-  };
-  await saveSkill(runner.db, pin);
-  await saveSkill(runner.db, { ...pin, name: "gone", version: "1.0.0" });
-  await runner.db.run((q) => markSkillRemovedSteps(q, "gone", runner.now()));
-
-  const older = (await (await runner.heartbeat({}))!.json()) as Record<string, unknown>;
-  expect(older.skills).toBeUndefined();
-
-  const installed = [
-    { name: "gone", version: "1.0.0", sha256: "a".repeat(64), status: "installed" },
-  ];
-  const reply = (await (await runner.heartbeat({ skills: installed }))!.json()) as {
-    skills: unknown;
-  };
-  expect(reply.skills).toEqual([
-    {
-      name: "impeccable",
-      version: "2.4.1",
-      sha256: "a".repeat(64),
-      sizeBytes: 4,
-      agents: ["claude", "codex"],
-    },
-  ]);
-  expect(await runner.db.run((q) => listRunnerSkillsSteps(q, runner.runnerId))).toEqual([
-    { ...installed[0]!, status: "installed", error: null, waiting: null, reportedAt: runner.now() },
-  ]);
-  const refused = {
-    name: "impeccable",
-    version: "2.4.1",
-    sha256: "a".repeat(64),
-    status: "refused",
-    error: "Skill impeccable 2.4.1 failed its checksum and was not installed.",
-  };
-  expect((await runner.heartbeat({ skills: [refused] }))!.status).toBe(200);
-  expect(await runner.db.run((q) => listRunnerSkillsSteps(q, runner.runnerId))).toEqual([
-    { ...refused, status: "refused", waiting: null, reportedAt: runner.now() },
-  ]);
-
-  const download = (await runner.fetch("/v1/skills/impeccable/2.4.1"))!;
-  expect(download.status).toBe(200);
-  expect(new Uint8Array(await download.arrayBuffer())).toEqual(bundle);
-  expect((await runner.fetch("/v1/skills/impeccable/2.4.0"))!.status).toBe(403);
-  expect((await runner.fetch("/v1/skills/gone/1.0.0"))!.status).toBe(403);
-  expect((await runner.fetch("/v1/skills/..%2Fimpeccable/2.4.1"))!.status).toBe(403);
-  rmSync(join(runner.skillsRoot, "impeccable"), { recursive: true });
-  expect((await runner.fetch("/v1/skills/impeccable/2.4.1"))!.status).toBe(404);
+  const skills = [{ name: "check", version: "1.0.0", sha256: "a".repeat(64), status: "installed" }];
+  const reply = (await runner.heartbeat({ skills }))!;
+  expect(reply.status).toBe(200);
+  expect(await reply.json()).not.toHaveProperty("skills");
 });
 
 test("the host sampler reports processes of the runner user outside the runner's tree", () => {
@@ -612,6 +463,33 @@ test("the host sampler reports processes of the runner user outside the runner's
     ageSeconds: 810,
     cpuPercent: 160,
   });
+  const cgroup = (pid: number, path: string) =>
+    writeFileSync(join(proc, String(pid), "cgroup"), `0::${path}\n`);
+  const manager = "/user.slice/user-990.slice/user@990.service";
+  const seen = () => sampleHost().strayProcesses?.map(({ pid }) => pid);
+  cgroup(
+    200,
+    "/system.slice/system-paws\\x2dagent.slice/paws-agent@01K00000000000000000000000.service",
+  );
+  expect(seen()).toEqual([201]);
+  for (const path of [
+    "/system.slice/paws-runner.service",
+    `/system.slice/docker-${"a".repeat(64)}.scope`,
+    `${manager}/init.scope`,
+    `${manager}/app.slice/paws-agent-docker.service`,
+    `${manager}/session.slice/dbus.service`,
+  ]) {
+    cgroup(201, path);
+    expect(seen()).toEqual([]);
+  }
+  for (const path of [
+    `${manager}/app.slice/left-over.service`,
+    "/user.slice/user-990.slice/session-2.scope",
+    "/system.slice/paws-agent@not-a-turn.service",
+  ]) {
+    cgroup(201, path);
+    expect(seen()).toEqual([201]);
+  }
   const otherUser = createRunnerHostSampler({
     workRoot: root,
     procRoot: proc,
@@ -636,140 +514,6 @@ test("stray processes are stored with the heartbeat and listed with the metrics"
     { ...strayProcesses[0], pid: 1 },
   ])
     expect((await runner.heartbeat({ strayProcesses: [stray] }))!.status).toBe(403);
-});
-
-test("a runner waiting on running tasks says how many still hold the earlier version", async () => {
-  const runner = await fixture();
-  const pin = {
-    name: "impeccable",
-    source: { kind: "npm" as const, package: "impeccable" },
-    version: "2.5.0",
-    sha256: "b".repeat(64),
-    sizeBytes: 4,
-    agents: ["claude" as const],
-    updatedAt: runner.now(),
-  };
-  await saveSkill(runner.db, pin);
-  const pending = { name: pin.name, version: pin.version, sha256: pin.sha256, status: "pending" };
-  expect((await runner.heartbeat({ skills: [{ ...pending, waiting: 2 }] }))?.status).toBe(200);
-  const list = (await runner.list()) as unknown as {
-    runners: { skills: RunnerSkillView[] }[];
-  };
-  expect(list.runners[0]!.skills[0]).toMatchObject({ state: "installing", waiting: 2 });
-  expect((await runner.db.run((q) => skillRolloutsSteps(q)))[0]).toMatchObject({
-    installing: [],
-    waiting: [{ runner: "Host VM", tasks: 2 }],
-  });
-  expect((await runner.heartbeat({ skills: [pending] }))?.status).toBe(200);
-  expect((await runner.db.run((q) => skillRolloutsSteps(q)))[0]).toMatchObject({
-    installing: ["Host VM"],
-    waiting: [],
-  });
-});
-
-test("the runner list shows each registered skill as up to date, installing, out of date or failed", async () => {
-  const runner = await fixture();
-  const pin = {
-    source: { kind: "npm" as const, package: "skill" },
-    sha256: "b".repeat(64),
-    sizeBytes: 4,
-    agents: ["claude" as const],
-    updatedAt: runner.now(),
-  };
-  for (const name of ["current", "failing", "missing", "older", "pending"])
-    await saveSkill(runner.db, { ...pin, name, version: "2.0.0" });
-  const reported = (name: string, status: string, sha256 = pin.sha256, version = "2.0.0") => ({
-    name,
-    version,
-    sha256,
-    status,
-  });
-  expect(
-    (
-      await runner.heartbeat({
-        skills: [
-          reported("current", "installed"),
-          { ...reported("failing", "refused"), error: "Skill failing has no SKILL.md." },
-          reported("older", "installed", "c".repeat(64), "1.9.0"),
-          reported("pending", "pending"),
-        ],
-      })
-    )?.status,
-  ).toBe(200);
-  const list = (await runner.list()) as unknown as {
-    runners: { skills: RunnerSkillView[] }[];
-  };
-  expect(list.runners[0]!.skills).toEqual([
-    {
-      name: "current",
-      version: "2.0.0",
-      installedVersion: "2.0.0",
-      state: "up_to_date",
-      error: null,
-      waiting: null,
-      reportedAt: runner.now(),
-    },
-    {
-      name: "failing",
-      version: "2.0.0",
-      installedVersion: null,
-      state: "failed",
-      error: "Skill failing has no SKILL.md.",
-      waiting: null,
-      reportedAt: runner.now(),
-    },
-    {
-      name: "missing",
-      version: "2.0.0",
-      installedVersion: null,
-      state: "installing",
-      error: null,
-      waiting: null,
-      reportedAt: null,
-    },
-    {
-      name: "older",
-      version: "2.0.0",
-      installedVersion: "1.9.0",
-      state: "out_of_date",
-      error: null,
-      waiting: null,
-      reportedAt: runner.now(),
-    },
-    {
-      name: "pending",
-      version: "2.0.0",
-      installedVersion: "2.0.0",
-      state: "installing",
-      error: null,
-      waiting: null,
-      reportedAt: runner.now(),
-    },
-  ]);
-  expect(
-    (await runner.db.run((q) => skillRolloutsSteps(q))).map(({ name, ...rollout }) => [
-      name,
-      rollout,
-    ]),
-  ).toEqual([
-    ["current", { total: 1, upToDate: 1, installing: [], waiting: [], outOfDate: [], failed: [] }],
-    [
-      "failing",
-      { total: 1, upToDate: 0, installing: [], waiting: [], outOfDate: [], failed: ["Host VM"] },
-    ],
-    [
-      "missing",
-      { total: 1, upToDate: 0, installing: ["Host VM"], waiting: [], outOfDate: [], failed: [] },
-    ],
-    [
-      "older",
-      { total: 1, upToDate: 0, installing: [], waiting: [], outOfDate: ["Host VM"], failed: [] },
-    ],
-    [
-      "pending",
-      { total: 1, upToDate: 0, installing: ["Host VM"], waiting: [], outOfDate: [], failed: [] },
-    ],
-  ]);
 });
 
 test("a heartbeat with runtimes stores them and the runner list returns them", async () => {

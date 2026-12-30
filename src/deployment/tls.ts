@@ -58,43 +58,42 @@ export function publicTlsProxy(source: EnvSource): boolean {
   const mode = source.PAWS_PUBLIC_TLS?.trim();
   if (!mode) return false;
   if (mode !== "proxy") throw new Error("PAWS_PUBLIC_TLS must be proxy or unset");
-  if (source.PAWS_TLS_KEY_PATH?.trim() || source.PAWS_TLS_CERT_PATH?.trim())
-    throw new Error("PAWS_PUBLIC_TLS=proxy does not use PAWS_TLS_KEY_PATH or PAWS_TLS_CERT_PATH");
+  if (
+    !source.PAWS_RUNNER_ENROLLMENT_HOST?.trim() &&
+    (source.PAWS_TLS_KEY_PATH?.trim() || source.PAWS_TLS_CERT_PATH?.trim())
+  )
+    throw new Error(
+      "PAWS_PUBLIC_TLS=proxy uses PAWS_TLS_KEY_PATH and PAWS_TLS_CERT_PATH only with PAWS_RUNNER_ENROLLMENT_HOST",
+    );
   return true;
 }
 
-export const PROXY_RUNNER_TLS_REQUIRED =
-  "PAWS_PUBLIC_TLS=proxy needs PAWS_RUNNER_URL, PAWS_RUNNER_TLS_KEY_PATH and PAWS_RUNNER_TLS_CERT_PATH for runner control";
-
 const ENROLLMENT_TLS_REQUIRED =
-  "PAWS_RUNNER_ENROLLMENT_HOST needs PAWS_RUNNER_TLS_KEY_PATH and PAWS_RUNNER_TLS_CERT_PATH when the dashboard has no certificate";
+  "An https PAWS_RUNNER_ENROLLMENT_URL needs PAWS_TLS_KEY_PATH and PAWS_TLS_CERT_PATH";
 
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
 
-export function loadRunnerTls(
-  control: {
-    url: string | null;
-    tls: { keyPath: string; certPath: string } | null;
-    enrollment?: { url: string } | null;
-  },
-  publicTls: PublicTls | undefined,
-  proxy: boolean,
-): PublicTls {
-  if (proxy && (control.url === null || control.tls === null))
-    throw new Error(PROXY_RUNNER_TLS_REQUIRED);
-  const tls = control.tls
-    ? readTlsPair(control.tls.keyPath, control.tls.certPath, "PAWS_RUNNER_TLS", "Runner")
-    : publicTls;
-  if (tls === undefined)
-    throw new Error(control.enrollment ? ENROLLMENT_TLS_REQUIRED : PROXY_RUNNER_TLS_REQUIRED);
-  for (const [variable, url] of [
-    ["PAWS_RUNNER_URL", control.url],
-    ["PAWS_RUNNER_ENROLLMENT_URL", control.enrollment?.url ?? null],
-  ] as const)
-    if (url !== null && !certificateCovers(tls.cert, url))
-      throw new Error(
-        `Runner HTTPS certificate does not cover ${new URL(url).hostname} from ${variable}.`,
-      );
+/* Why: Without a public dashboard the pair belongs to the private address. The dashboard then uses it only under an HTTPS address of its own, and stays on plain loopback HTTP otherwise. */
+export function loadLocalDashboardTls(source: EnvSource): PublicTls | undefined {
+  const own = source.PAWS_PUBLIC_URL?.trim().startsWith("https:");
+  return source.PAWS_RUNNER_ENROLLMENT_HOST?.trim() && !own ? undefined : loadPublicTls(source);
+}
+
+export function loadEnrollmentTls(
+  source: EnvSource,
+  enrollment: { url: string } | null,
+): PublicTls | undefined {
+  if (enrollment === null) return undefined;
+  // Why: A plain HTTP address serves no certificate, so its listener needs no pair.
+  if (new URL(enrollment.url).protocol === "http:") return undefined;
+  const keyPath = source.PAWS_TLS_KEY_PATH?.trim();
+  const certPath = source.PAWS_TLS_CERT_PATH?.trim();
+  if (!keyPath && !certPath) throw new Error(ENROLLMENT_TLS_REQUIRED);
+  const tls = readTlsPair(keyPath, certPath, "PAWS_TLS", "Public");
+  if (!certificateCovers(tls.cert, enrollment.url))
+    throw new Error(
+      `HTTPS certificate does not cover ${new URL(enrollment.url).hostname} from PAWS_RUNNER_ENROLLMENT_URL.`,
+    );
   return tls;
 }
 
@@ -117,7 +116,7 @@ export function loadRunnerCa(caPath: string | null, tls: PublicTls | undefined):
         (certificate.checkIssued(ca) && certificate.verify(ca.publicKey)),
     )
   )
-    throw new Error("Runner HTTPS certificate is not signed by the CA from PAWS_RUNNER_CA_PATH.");
+    throw new Error("HTTPS certificate is not signed by the CA from PAWS_RUNNER_CA_PATH.");
   return ca.toString();
 }
 

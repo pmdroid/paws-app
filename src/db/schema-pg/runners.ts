@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   check,
   doublePrecision,
   foreignKey,
@@ -37,8 +38,14 @@ export const runner = pgTable(
     testCpus: doublePrecision("test_cpus"),
     testMemoryGb: doublePrecision("test_memory_gb"),
     isolation: text().default("none").notNull(),
+    // Security: What an issue VM's runner last said is left on it, and when; it gates sleep.
+    signInsLeft: jsonb("sign_ins_left"),
+    signInsAt: bigint("sign_ins_at", { mode: "number" }),
+    /* Security: Only the hash of the runner's token. A runner without one can't connect. */
+    tokenHash: text("token_hash"),
   },
   (table) => [
+    unique().on(table.tokenHash),
     foreignKey({
       columns: [table.workspaceId, table.ownerUserId],
       foreignColumns: [workspaceMember.workspaceId, workspaceMember.userId],
@@ -360,9 +367,9 @@ export const runnerHostStatus = pgTable(
     cpuCount: bigint("cpu_count", { mode: "number" }),
     strayProcesses: text("stray_processes"),
     miseVersion: text("mise_version"),
-    agentUser: text("agent_user"),
+    // Why: No longer written. Existing databases keep the column.
+    unusedAgentAccount: text("agent_user"),
     healthFailure: text("health_failure"),
-    upgradingTo: text("upgrading_to"),
     filesystems: text("filesystems"),
   },
   () => [
@@ -523,6 +530,7 @@ export const runnerEnrollment = pgTable(
     issueVmId: text("issue_vm_id"),
     issueVmGeneration: integer("issue_vm_generation"),
     kind: text().default("personal").notNull(),
+    // Why: Unused since a VM host has no size settings. Dropping the column needs a decision of its own.
     vmHostSettings: jsonb("vm_host_settings"),
   },
   (table) => [
@@ -604,6 +612,9 @@ export const runnerSetupHold = pgTable(
     reason: text().notNull(),
     runnerId: text("runner_id"),
     agent: text(),
+    provider: text(),
+    // Why: Who has to act, the workspace's admin or the member, is part of what the work waits for.
+    workspacePays: boolean("workspace_pays").notNull().default(false),
     since: bigint({ mode: "number" }).notNull(),
     notifiedAt: bigint("notified_at", { mode: "number" }),
     runId: text("run_id"),

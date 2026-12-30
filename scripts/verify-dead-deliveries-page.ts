@@ -78,13 +78,13 @@ try {
     const detailed = page.locator('#issue-view-toggle[data-mode="detailed"]');
     if (await detailed.isVisible()) await detailed.click();
     await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
-    const toggle = page.locator('#issue-rail-toggle[aria-expanded="false"]');
+    const toggle = page.locator(".work-details-open");
     if (await toggle.isVisible()) await toggle.click();
     const section = page.locator("#dead-deliveries");
     await expect(section.getByRole("heading", { name: "Delivery" })).toBeVisible();
-    await expect(section.getByText("Linear question")).toBeVisible();
+    await expect(section.getByText("Tracker message")).toBeVisible();
     await expect(section.getByText("Job run.resume")).toBeVisible();
-    await section.locator("li").filter({ hasText: "Linear question" }).locator("summary").click();
+    await section.locator("li").filter({ hasText: "Tracker message" }).locator("summary").click();
     await expect(section.getByText(/Linear returned 503/)).toBeVisible();
     await expect(section.getByText(/From an earlier state of this issue/)).toBeVisible();
     await expect(section.getByRole("button", { name: "Retry delivery" })).toBeVisible();

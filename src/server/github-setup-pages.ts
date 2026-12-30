@@ -1,11 +1,11 @@
 import type { Db } from "../db";
-import type { HostConnection } from "../plugins";
+import { authorizeHostedGitHubUser, githubAppAuthorization, createCodeHostContext } from "../auth";
+import type { CodeHostPlugin, GitHubSetupCalls, HostConnection } from "../plugins";
 import type { WorkspaceMode } from "../workspace";
 import { createHostedGitHubConnect } from "./github-connect";
 import { createInstallationRepositoryCache } from "./github-installation-cache";
-import { createGitHubRepositorySetup } from "./github-repository-setup";
-import type { GitHubSetupCalls } from "../plugins";
 import { createGitHubStatusCache } from "./github-status-cache";
+import { createRepositorySetup, type HostUserSignIn } from "./repository-setup";
 
 type Workspace = {
   mode: WorkspaceMode;
@@ -16,6 +16,11 @@ type Workspace = {
   ): Promise<{ id: string; name: string; key: string }[]>;
 };
 
+export const gitHubUserSignIn = (http?: typeof fetch): HostUserSignIn => ({
+  authorizationUrl: githubAppAuthorization,
+  user: (input) => authorizeHostedGitHubUser({ ...input, fetch: http }),
+});
+
 /* Invariant: GitHub's setup pages and callbacks at their addresses of today. The code host plugin
  * answers with them.
  */
@@ -23,28 +28,36 @@ export function createGitHubSetupPages(options: {
   store: Db;
   home: string;
   github: GitHubSetupCalls;
+  host: () => CodeHostPlugin | null;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
-  /* Why: Where webhooks reach a local Paws. Null when they can't. */
-  localWebhookOrigin: string | null;
+  /* Why: Where webhooks reach Paws, from PAWS_WEBHOOK_URL. Null when they can't. Without it, the page's own address. */
+  webhookOrigin?: string | null;
 }) {
   const cache = createGitHubStatusCache();
   const installations = createInstallationRepositoryCache({ read: options.repositories });
   return {
     async connect(request: Request): Promise<Response | null> {
+      const host = options.host();
+      if (!host?.repositorySetup) return null;
+      const { definition, label, repositorySetup } = host;
       const workspace = await options.workspace();
       const local = workspace.mode === "local";
       const shared = {
         store: options.store,
         home: options.home,
-        github: options.github,
+        page: `/workspace/plugins/${definition.kind}/${definition.name}`,
         // Security: A local Paws has two names for itself. `refuseLocalRequest` let only those two or its private network address through.
         origin: local ? new URL(request.url).origin : workspace.origin,
         mode: workspace.mode,
         cache,
       };
-      const setup = createGitHubRepositorySetup({
+      const setup = createRepositorySetup({
         ...shared,
+        host: { label, repositorySetup },
+        policyHost: (connection) =>
+          host.host(createCodeHostContext({ db: options.store, home: options.home }), connection),
+        signIn: gitHubUserSignIn(),
         installations,
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
       });
@@ -52,7 +65,9 @@ export function createGitHubSetupPages(options: {
         (await setup(request)) ??
         createHostedGitHubConnect({
           ...shared,
-          ...(local ? { webhookOrigin: options.localWebhookOrigin } : {}),
+          github: options.github,
+          repositories: repositorySetup,
+          ...(options.webhookOrigin !== undefined ? { webhookOrigin: options.webhookOrigin } : {}),
         })(request)
       );
     },

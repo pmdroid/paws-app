@@ -3,11 +3,12 @@ import { and, eq, isNull } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
-import { useMemorySettings } from "../../src/config";
 import { JOB_KIND, systemClock, FakeClock } from "../../src/core";
 import {
   JobLoop,
   getJob,
+  setIssueVmRunnerSteps,
+  latestItemIssueVmSteps,
   beginImplementRun,
   OutboxDispatcher,
   getRun,
@@ -15,6 +16,8 @@ import {
   listJobs,
   listRuns,
   applyWorkItemEvent,
+  completeMergedItem,
+  recordConfirmedRemoteMerge,
   insertRun,
   setCurrentRun,
   getWorkItem,
@@ -23,7 +26,14 @@ import {
   recoverOnStartup,
   saveCheckpoint,
   getRunProfileSteps,
+  saveRunProfileSteps,
 } from "../../src/db";
+import {
+  createIssueVmSweep,
+  createFakeIssueVmDriver,
+  recordIssueVmSteps,
+  markIssueVmAwakeSteps,
+} from "../../src/issue-vm";
 import { findOpenQuestion } from "../../src/questions";
 import {
   fakeMergeReadiness,
@@ -32,6 +42,7 @@ import {
 } from "../../packages/plugin-github/src/github";
 import { itemPathId } from "../../src/loop";
 import { cloneRunnerPg, tickWithRestartsPg } from "../e2e-harness";
+import { useFixtureAgents } from "../fixture-agents";
 import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { forGitHub } from "../github-repository";
@@ -50,6 +61,8 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
   "error",
   "cancelled",
+  "runner-wait",
+  "runner-replacement",
   "reassigned",
   "stale",
   "merge",
@@ -66,12 +79,7 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "rebase-missing-check",
 ] as const;
 
-export async function probeRunnerOrchestration(
-  root: string,
-  observe: (name: string, passed: boolean, value: unknown) => void,
-  mergeDependencyYield = false,
-  scenarios: readonly string[] = RUNNER_ORCHESTRATION_SCENARIOS,
-) {
+async function createRunnerRepository(root: string) {
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -132,17 +140,29 @@ export async function probeRunnerOrchestration(
   await git(["-C", source, "add", "."]);
   await git(["-C", source, "commit", "-m", "Fixture policy"]);
   await git(["clone", "--bare", source, origin]);
+  return { source, origin, git };
+}
+
+export async function probeRunnerOrchestration(
+  root: string,
+  observe: (name: string, passed: boolean, value: unknown) => void,
+  mergeDependencyYield = false,
+  scenarios: readonly string[] = RUNNER_ORCHESTRATION_SCENARIOS,
+) {
   for (const scenario of mergeDependencyYield ? ["merge"] : scenarios) {
     const unavailable = scenario === "unavailable";
     const rebase = scenario.startsWith("rebase");
     const merging = scenario === "merge" || rebase;
-    const home = join(root, scenario);
+    const directory = join(root, scenario);
+    const { source, origin, git } = await createRunnerRepository(directory);
+    const home = join(directory, "paws");
     mkdirSync(home, { mode: 0o700 });
     const { db, close } = await tempStore();
     const repository = { owner: "acme", repo: "fixture", remoteUrl: origin };
     const leaseScenario = scenario.endsWith("-lease");
     const initialLease = scenario === "start-lease" || scenario === "resume-lease";
-    const runnerWait = scenario === "runner-wait";
+    const replaceVm = scenario === "runner-replacement";
+    const runnerWait = scenario === "runner-wait" || replaceVm;
     const clock =
       leaseScenario || mergeDependencyYield || runnerWait ? new FakeClock(Date.now()) : systemClock;
     const jobs = new JobLoop(db, clock, leaseScenario ? { leaseMs: 300 } : {});
@@ -229,7 +249,24 @@ export async function probeRunnerOrchestration(
       leaseAborted = signal.aborted;
       assert(leaseAborted);
     }
-    const waitReason = "Waiting: runner goldbox is paused. Resume it on the Runners page.";
+    const waitReason = replaceVm
+      ? "Waiting: the issue VM's runner is paused."
+      : "Waiting: runner goldbox is paused. Resume it on the Runners page.";
+    const vm = (itemId: string) => db.run((q) => latestItemIssueVmSteps(q, itemId));
+    const attachVm = (itemId: string, runnerId: string) =>
+      db.transaction(function* (q) {
+        const now = clock.now();
+        const id = yield* recordIssueVmSteps(q, {
+          itemId,
+          workspaceId: TEST_WORKSPACE,
+          memberUserId: TEST_STARTER,
+          provider: "boat",
+          spec: { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] },
+          now,
+        });
+        yield* setIssueVmRunnerSteps(q, { id, runnerId });
+        yield* markIssueVmAwakeSteps(q, { id, now });
+      });
     let runnerResumed = false;
     let runnerWatch: Promise<void> | undefined;
     async function pauseTaskRunner(runId: string) {
@@ -256,6 +293,7 @@ export async function probeRunnerOrchestration(
             commandId: `cmd-${runId}`,
             leaseUntil: now + 600_000,
             lastSequence: 0,
+            ...(replaceVm ? { endedAt: now, teardownConfirmedAt: now } : {}),
           }),
       );
     }
@@ -327,16 +365,25 @@ export async function probeRunnerOrchestration(
         Boolean(await findOpenQuestion(db, sessionId)),
       );
       const question = (await findOpenQuestion(db, sessionId))!;
+      if (replaceVm) {
+        const head = (await getWorkItem(db, itemId))?.checkpoint?.wipCommit;
+        assert(head);
+        assert(question.body.includes(head.slice(0, 8)), question.body);
+        assert.deepEqual(question.options, ["Retry in a new VM", "Keep waiting"]);
+        assert.equal(await orchestrator.answerQuestion("Retry in a new VM", sessionId), "answered");
+        assert.equal((await vm(itemId))?.state, "deleting");
+        release();
+        return;
+      }
       assert(question.body.includes("Runner goldbox has been unavailable"), question.body);
-      assert.deepEqual(question.options, ["Move to another runner", "Keep waiting"]);
+      assert.deepEqual(question.options, ["Keep waiting"]);
       assert((await askedQuestions(db)).some(({ id }) => id === question.id));
       assert.equal(await orchestrator.answerQuestion("Keep waiting", sessionId), "answered");
       await until("the answer is recorded", async () => !(await findOpenQuestion(db, sessionId)));
       assert.equal((await getWorkItem(db, itemId))?.state, "verifying");
-      for (let polls = 0; polls < 5; polls++) {
-        release();
-        await poll();
-      }
+      await until("the next unanswered reminder", async () =>
+        Boolean(await findOpenQuestion(db, sessionId)),
+      );
       const held = await waiting();
       assert(held.some((step) => step.detail === waitReason && step.attempt <= 1));
       assert.equal(calls.filter((call) => call.checks).length, 0);
@@ -371,7 +418,7 @@ export async function probeRunnerOrchestration(
     };
     const crashed = scenario.startsWith("crashed-");
     const mergeSettings = '[merge]\nmain_moved = "closeout"\n';
-    useMemorySettings(home, mergeSettings);
+    const settings = useFixtureAgents(home, {}, { text: mergeSettings });
     const orchestrator = attachTestWork({
       store: db,
       clock,
@@ -605,6 +652,7 @@ export async function probeRunnerOrchestration(
               if (!reviewer && !options.prepareOnly) implementationCount++;
               if (runnerWait && !reviewer && !options.prepareOnly && implementationCount === 1) {
                 await pauseTaskRunner(item.currentRunId!);
+                if (replaceVm) await attachVm(item.id, "runner-1");
                 runnerWatch = watchRunnerWait(item.id).catch((error: unknown) => {
                   watchFailed = { error };
                   parked?.reject(error);
@@ -658,7 +706,7 @@ export async function probeRunnerOrchestration(
                           type: "update",
                           update: {
                             sessionUpdate: "agent_message_chunk",
-                            content: { type: "text", text: "[]" },
+                            content: { type: "text", text: JSON.stringify({ findings: [] }) },
                           },
                         },
                         { type: "end" },
@@ -758,6 +806,45 @@ export async function probeRunnerOrchestration(
       }
       await jobs.tick();
       if (runnerWait) await runnerWatch;
+      if (replaceVm) {
+        assert(clock instanceof FakeClock);
+        const waiting = (await getWorkItem(db, startedId))!;
+        const head = waiting.checkpoint?.wipCommit;
+        assert(head);
+        const pending = (await listJobs(db)).filter((job) => job.status === "pending");
+        assert.equal(waiting.state, "verifying");
+        assert.equal(await findOpenQuestion(db, sessionId), null);
+        const retry = pending.find((j) => j.queue === JOB_KIND.reverify);
+        assert(retry, JSON.stringify(pending));
+        await createIssueVmSweep(db, {
+          drivers: { boat: createFakeIssueVmDriver() },
+          now: () => clock.now(),
+        })();
+        assert.equal((await vm(startedId))?.state, "deleted");
+        await seed(db, (q) =>
+          q.orm.insert(q.t.runner).values({
+            id: "runner-2",
+            workspaceId: TEST_WORKSPACE,
+            ownerUserId: TEST_STARTER,
+            name: "Replacement",
+            status: "active",
+            createdAt: clock.now(),
+            lastSeenAt: clock.now(),
+          }),
+        );
+        await attachVm(startedId, "runner-2");
+        clock.advance(Math.max(0, retry.runAt - clock.now()));
+        originalRunId = waiting.currentRunId!;
+        runnerResumed = true;
+        reverifying = true;
+        assert.equal((await jobs.tick([retry.queue]))?.id, retry.id);
+        assert.deepEqual(checkedHeads, [head]);
+        assert.equal((await vm(startedId))?.runnerId, "runner-2");
+        assert.equal((await getWorkItem(db, startedId))?.state, "merge_queue");
+        assert.equal(await findOpenQuestion(db, sessionId), null);
+        observe("Closeout checks the saved commit again after VM replacement", true, { head });
+        continue;
+      }
       if (runnerWait)
         await seed(db, (q) =>
           q.orm
@@ -814,6 +901,7 @@ export async function probeRunnerOrchestration(
       assert.equal(existsSync(join(home, "local-agent")), false);
       if (runnerWait) {
         await runnerWatch;
+        assert.equal(await findOpenQuestion(db, sessionId), null);
         const steps = await closeoutSteps(item.id, false);
         assert(steps.every((step) => step.detail !== waitReason));
         observe("resuming the runner continues Closeout without using an attempt", true, {
@@ -836,13 +924,8 @@ export async function probeRunnerOrchestration(
                 now: clock.now(),
               })
             ).id;
-            mkdirSync(join(home, "runs", foreignRunId), { recursive: true, mode: 0o700 });
-            writeFileSync(
-              join(home, "runs", foreignRunId, "agent-profile.json"),
-              JSON.stringify(originalProfile),
-              {
-                mode: 0o600,
-              },
+            await db.run((q) =>
+              saveRunProfileSteps(q, foreignRunId, originalProfile as object, clock.now()),
             );
             await setCurrentRun(db, item.id, foreignRunId);
           } else await markRun(db, originalRunId, "active", Date.now());
@@ -852,9 +935,7 @@ export async function probeRunnerOrchestration(
         }
         if (mergeDependencyYield) {
           blockerId = (
-            await startTestWork(db, testIssue("ENG-43", { title: "New blocker", mode: "answer" }), [
-              repository,
-            ])
+            await startTestWork(db, testIssue("ENG-43", { title: "New blocker" }), [repository])
           ).id;
           await saveSchedulingContext(db, {
             itemId: blockerId,
@@ -877,15 +958,40 @@ export async function probeRunnerOrchestration(
             job: deferred?.id,
           });
           await orchestrator.reconcileExecution();
+          const dispatched = calls.length;
           const blocker = await jobs.tick();
           assert(blocker);
           assert.equal((blocker.payload as { itemId: string }).itemId, blockerId);
-          assert.equal((await getWorkItem(db, blockerId))?.state, "completed");
+          assert(calls.length > dispatched);
           observe(
-            "The blocker shares the footprint of the waiting merge and delivers through the selected remote port",
+            "The blocker shares the footprint of the waiting merge and runs through the selected remote port",
             true,
             { job: blocker.id, state: (await getWorkItem(db, blockerId))?.state },
           );
+          // Why: The merge only needs its blocker merged. How a change merges has its own scenarios.
+          await seed(
+            db,
+            (q) =>
+              q.orm
+                .update(q.t.workItem)
+                .set({ state: "merge_queue" })
+                .where(eq(q.t.workItem.id, blockerId)),
+            (q) =>
+              q.orm
+                .update(q.t.job)
+                .set({ status: "cancelled" })
+                .where(and(eq(q.t.job.status, "pending"), eq(q.t.job.queue, JOB_KIND.resume))),
+          );
+          await recordConfirmedRemoteMerge(db, {
+            itemId: blockerId,
+            repositoryOwner: "acme",
+            repositoryName: "fixture",
+            pullNumber: 2,
+            pullUrl: null,
+            mergeSha: "abc",
+            confirmedAt: clock.now(),
+          });
+          await completeMergedItem(db, { itemId: blockerId, now: clock.now() });
           assert(clock instanceof FakeClock);
           clock.advance(30001);
         }
@@ -1107,6 +1213,7 @@ export async function probeRunnerOrchestration(
       releaseReplacement?.();
       await replacementTick;
       await orchestrator.shutdown();
+      settings.release();
       await close();
     }
   }

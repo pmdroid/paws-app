@@ -284,7 +284,7 @@ try {
         path: join(directory, `risk-card-${scheme}-${width}.png`),
         fullPage: true,
       });
-      await page.goto(`http://127.0.0.1:${server.port}/dashboard/settings/merging`);
+      await page.goto(`http://127.0.0.1:${server.port}/dashboard/workspace/merging`);
       const gate = page.locator("#merge-risk-gate");
       await expect(gate.getByRole("heading", { name: "High-risk approval" })).toBeVisible();
       await expect(gate).toContainText("Set PAWS_PUBLIC_URL to an https address.");

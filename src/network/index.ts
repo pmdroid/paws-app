@@ -1,12 +1,20 @@
 import { BlockList, isIP } from "node:net";
 import { z } from "zod";
+import type { NetworkChoice } from "./choice";
 import type { NetworkAddresses, NetworkPlugin } from "../plugins";
 
 export type DirectNetworkSettings = Readonly<{
   private: readonly string[];
   preview_host: string | null;
 }>;
-export const directNetwork = { id: "direct" } as const;
+export { chooseNetwork, type NetworkChoice } from "./choice";
+export {
+  runNetworkCommand,
+  createNetworkAddress,
+  type NetworkAddress,
+  type NetworkAddressState,
+} from "./computer";
+
 const domain =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 const validHost = (host: string) => !!isIP(host) || domain.test(host);
@@ -30,7 +38,7 @@ export const networkSchema = z.strictObject({
   network: z
     .string()
     .regex(/^[a-z][a-z0-9-]{0,63}$/)
-    .default("direct"),
+    .default("auto"),
   direct: z
     .strictObject({
       private: z
@@ -45,6 +53,7 @@ export const networkSchema = z.strictObject({
     })
     .prefault({}),
 });
+export const networkLabel = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 export type NetworkSettings = z.output<typeof networkSchema>;
 export function addressesOf(
   settings: DirectNetworkSettings,
@@ -59,6 +68,11 @@ export function addressesOf(
     ...(plugin?.addresses ? [plugin.addresses] : []),
   ];
 }
+const inside = (ip: string, ranges: readonly string[]) =>
+  ranges.some((range) => subnet(range)?.check(ip, isIP(ip) === 4 ? "ipv4" : "ipv6"));
+/* Why: Only computers on the same local network can reach such an address. */
+export const isLocalNetworkIp = (host: string) =>
+  isIP(host) !== 0 && inside(host, ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]);
 const loopback = [subnet("127.0.0.0/8")!, subnet("::1/128")!];
 export function isPrivateAddress(
   target: string,
@@ -83,7 +97,7 @@ export function isPrivateAddress(
   const family = ip === 4 ? "ipv4" : "ipv6";
   return (
     loopback.some((list) => list.check(address, family)) ||
-    networks.some((n) => n.ranges.some((range) => subnet(range)?.check(address, family)))
+    networks.some((n) => inside(address, n.ranges))
   );
 }
 export function directPreviewUrl({
@@ -111,6 +125,8 @@ export type InstallationNetwork = {
   choices: readonly string[];
   addresses: readonly NetworkAddresses[];
   urls: readonly (string | null)[];
+  /* Why: What these saved settings lead to at the next start. */
+  choose(saved: NetworkSettings): Promise<NetworkChoice>;
 };
 const installations = new WeakMap<object, InstallationNetwork>();
 const homes = new Map<string, InstallationNetwork>();

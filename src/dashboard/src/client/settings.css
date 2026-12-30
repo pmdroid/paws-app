@@ -160,47 +160,6 @@
   outline-offset: 2px;
 }
 
-.settings-provider-line,
-.settings-provider-runners {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: var(--s-1);
-  color: var(--g8);
-  font-size: var(--t-meta);
-  line-height: 20px;
-}
-.settings-provider-runners {
-  flex-direction: column;
-  align-items: flex-start;
-}
-.settings-provider-line > [data-provider-state] {
-  display: flex;
-}
-:is(.settings-provider-line, .settings-provider-runners) .mono {
-  font-family: var(--font-mono);
-  letter-spacing: 0;
-}
-.settings-provider-line a:hover,
-.settings-provider-runners a:hover {
-  text-decoration: underline;
-}
-.settings-provider-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-1) var(--s-4);
-}
-.settings-provider-size,
-.settings-provider-notice {
-  color: var(--g8);
-  font-size: var(--t-meta);
-  line-height: 20px;
-}
-.settings-provider-size strong {
-  color: var(--g9);
-  font-weight: 500;
-}
 .settings-panel,
 .settings-panel-field {
   display: grid;
@@ -298,7 +257,11 @@
 .settings-links {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-2);
+  gap: var(--s-2) var(--s-4);
+}
+
+.settings-links a {
+  color: var(--accent-fg);
 }
 
 .ds-controls:has(.settings-table) {
@@ -334,6 +297,21 @@
 .settings-table td {
   border-top: 1px solid var(--g3);
   color: var(--g8);
+}
+.settings-table th[scope="row"] {
+  border-top: 1px solid var(--g3);
+  background: none;
+  color: var(--g9);
+}
+.settings-table .settings-row-note td {
+  padding-bottom: var(--s-3);
+  border-top: 0;
+}
+.settings-table .settings-row-note p {
+  max-width: 72ch;
+  margin-bottom: var(--s-2);
+  color: var(--g7);
+  white-space: normal;
 }
 .settings-table .settings-cell-end {
   text-align: end;
@@ -412,6 +390,10 @@
 .settings-empty {
   color: var(--g7);
   font-size: var(--t-body);
+}
+/* A plugin's own section is something to connect, so the note that there is nothing goes. */
+#connections-settings:has([data-personal-plugin]) [data-connections-empty] {
+  display: none;
 }
 
 /* Agent instructions: rows and tables of three modules under one another. */
@@ -603,10 +585,6 @@ form.settings-stack {
   container: settings / inline-size;
 }
 
-/* The GitHub section is appended beside the others, so the sections space themselves. */
-.settings-page #workspace-access:has(> #workspace-github-integration:not([hidden])) {
-  gap: 0;
-}
 .settings-usage > div svg {
   width: 14px;
   height: 14px;
@@ -827,9 +805,6 @@ form.settings-stack {
   width: 100%;
   max-width: 400px;
   margin-top: var(--s-3);
-}
-.settings-vm-pairs {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 .settings-vm-list {
   width: 100%;

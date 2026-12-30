@@ -23,7 +23,7 @@ const runner = {
   idle: true,
   slots: { used: 0, total: 2 },
   running: [],
-  agents: ["claude", "codex", "grok"].map((agent) => ({
+  agents: ["claude", "codex", "opencode"].map((agent) => ({
     agent,
     status: "signed_out",
     checkedAt: Date.now(),
@@ -82,7 +82,7 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto(`http://127.0.0.1:${server.port}/dashboard/runners/${runner.id}`);
-    await expect(page.getByText("Add your agent accounts, then turn it on.")).toBeVisible();
+    await expect(page.getByText(/agent accounts/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Turn on", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: /^Sign in/ })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(

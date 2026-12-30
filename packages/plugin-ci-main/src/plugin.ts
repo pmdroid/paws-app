@@ -1,34 +1,34 @@
-import { definePlugin, PLUGIN_API_VERSION, type EventSource } from "../../../src/plugins/api";
+import { z } from "zod";
+import {
+  definePlugin,
+  PLUGIN_API_VERSION,
+  pluginSettings,
+  type EventSource,
+} from "../../../src/plugins/api";
+const values = z.strictObject({
+  start: z
+    .enum(["propose", "start"])
+    .default("propose")
+    .meta({ title: "Start", repoOverride: true }),
+  checks: z.array(z.string()).max(50).default([]).meta({ title: "Checks", repoOverride: true }),
+  max_per_day: z.int().min(1).max(20).default(3).meta({ title: "Max per day" }),
+  start_as: z.string().min(1).meta({ title: "Start as" }),
+});
 const definition = definePlugin({
   kind: "event-source",
   name: "ci-main",
   apiVersion: PLUGIN_API_VERSION,
   implementationVersion: "0.1.0",
   needs: [],
-  settings: {
-    schemaVersion: 1,
-    scope: "workspace",
-    schema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["start_as"],
-      properties: {
-        start: { enum: ["propose", "start"] },
-        checks: { type: "array", maxItems: 50, items: { type: "string" } },
-        max_per_day: { type: "integer", minimum: 1, maximum: 20 },
-        start_as: { type: "string", minLength: 1 },
-      },
-    },
-    defaults: { start: "propose", checks: [], max_per_day: 3 },
-    repoOverrideKeys: ["start", "checks"],
-  },
+  settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values }),
 });
 export default function plugin(): EventSource {
   return {
     definition,
+    repositoryEvent: "ci_main_failed",
     async codeHostEvent(context, event, facts) {
       if (event.kind !== "checks" || event.commit !== facts.defaultBranchHead) return [];
-      const { checks = [] } = (await context.settings()) as { checks?: string[] };
+      const { checks = [] } = (await context.settings()) as Partial<z.output<typeof values>>;
       const failed = (facts.checks ?? []).filter(
         (c) => c.state === "failed" && !c.cancelled && (!checks.length || checks.includes(c.name)),
       );

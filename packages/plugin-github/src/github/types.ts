@@ -10,6 +10,21 @@ export const INSTALLATION_PERMISSIONS = {
   issues: "write",
 } as const;
 
+const PERMISSION_NAMES = {
+  contents: "Contents",
+  pull_requests: "Pull requests",
+  checks: "Checks",
+  issues: "Issues",
+} satisfies Record<keyof typeof INSTALLATION_PERMISSIONS, string>;
+
+/* Invariant: What the app still needs, named as on GitHub's own pages. */
+export function missingPermissions(granted: unknown): string[] {
+  const has = Object(granted) as Record<string, unknown>;
+  return Object.entries(INSTALLATION_PERMISSIONS).flatMap(([key, access]) =>
+    has[key] === access ? [] : [PERMISSION_NAMES[key as keyof typeof PERMISSION_NAMES]],
+  );
+}
+
 export const AGENT_READ_PERMISSIONS = {
   contents: "read",
   metadata: "read",
@@ -35,6 +50,7 @@ export interface GitHubClient {
     token: string;
     body?: unknown;
     signal?: AbortSignal;
+    timeoutMs?: number;
     accept?: "text" | "diff" | "zip";
     uploads?: boolean;
   }): Promise<GitHubResponse>;

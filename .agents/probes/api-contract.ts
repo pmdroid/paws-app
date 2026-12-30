@@ -21,7 +21,7 @@ const STATUS_FILES = DASHBOARD_ROOTS.map((root) => `${root}/src/contract.ts`);
 
 const RUNNER_INPUT_SCHEMAS = new Set([
   "RunnerCommandSchema",
-  "SignedRunnerCommandSchema",
+  "RunnerCommandEnvelopeSchema",
   "RunnerRepositorySchema",
   "RunnerCheckoutExclusionsSchema",
   "RunnerCheckpointBotSchema",
@@ -35,8 +35,6 @@ const RUNNER_INPUT_SCHEMAS = new Set([
   "RunnerInputFilesSchema",
   "RunnerAgentTargetSchema",
   "RunnerAgentTargetsSchema",
-  "RunnerSkillSchema",
-  "RunnerSkillManifestSchema",
 ]);
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 

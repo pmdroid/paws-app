@@ -128,6 +128,35 @@ test("same-UID staging paths cannot substitute browser installation files", () =
   expect(() => assertIsolatedCheckGuest("/tmp/nonexistent-paws-browser-marker")).toThrow();
 });
 
+test.skipIf(process.platform !== "linux")(
+  "an isolated check runs beside the runner daemon, not beside another process of its user",
+  () => {
+    const proc = mkdtempSync(join(tmpdir(), "paws-check-guest-"));
+    const uid = 990;
+    const entry = (pid: number, owner: number, cgroup: string) => {
+      mkdirSync(join(proc, String(pid)), { recursive: true });
+      writeFileSync(join(proc, String(pid), "status"), `Uid:\t${owner}\t${owner}\t0\t0\n`);
+      writeFileSync(join(proc, String(pid), "cgroup"), `0::${cgroup}\n`);
+    };
+    const allowed = () => assertIsolatedCheckGuest("/etc/passwd", proc, uid);
+    try {
+      entry(process.pid, uid, "/system.slice/paws-agent@01K00000000000000000000000.service");
+      entry(process.pid + 1, uid, "/system.slice/paws-runner.service");
+      entry(process.pid + 2, 0, "/system.slice/cron.service");
+      expect(allowed).not.toThrow();
+      for (const cgroup of [
+        "/user.slice/user-990.slice/user@990.service/app.slice/paws-runner.service",
+        "/system.slice/paws-agent@01K00000000000000000000001.service",
+      ]) {
+        entry(process.pid + 3, uid, cgroup);
+        expect(allowed).toThrow("Another agent process");
+      }
+    } finally {
+      rmSync(proc, { force: true, recursive: true });
+    }
+  },
+);
+
 test("a same-UID replacement of the signed request is refused before bwrap launches", () => {
   const root = mkdtempSync(join(tmpdir(), "paws-browser-seal-"));
   try {

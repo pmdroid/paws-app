@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   chmodSync,
-  chownSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -9,13 +9,15 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  publishRunnerHelperRepository,
   publishRunnerJob,
-  runnerTaskRepositoryPath,
+  runnerHelperRepositories,
   type RunnerJob,
   type RunnerSpool,
 } from "../src/runner-execution";
@@ -27,12 +29,11 @@ function fixture() {
   mkdirSync(join(source, "nested"), { mode: 0o700 });
   writeFileSync(join(source, "nested", "schema.yaml"), "openapi: 3.1.0\n", { mode: 0o600 });
   const spoolRoot = join(root, "spool");
-  mkdirSync(spoolRoot, { mode: 0o750 });
-  chmodSync(spoolRoot, 0o750);
+  mkdirSync(spoolRoot, { mode: 0o700 });
+  chmodSync(spoolRoot, 0o700);
   const spool: RunnerSpool = {
     root: spoolRoot,
     runnerUid: process.getuid!(),
-    agentGid: process.getgid!(),
   };
   const job: RunnerJob = {
     executionId: "01K00000000000000000000000",
@@ -42,25 +43,23 @@ function fixture() {
       workspaceId: "workspace",
       issuedAt: 1,
       expiresAt: 2,
-      type: "task",
-      runId: "run",
-      itemId: "item",
-      generation: 1,
+      type: "helper",
       sessionId: "session",
       sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "artifact",
+      purpose: "consult",
+      repositories: ["fixture/repository"],
       profile: { agent: "claude", model: null },
-      prompt: "Create an artifact",
-      repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
+      prompt: "Read the repository",
     },
   };
+  publishRunnerJob(spool, job);
+  const input = { repository: "fixture/repository", commit: "a".repeat(40), snapshot: source };
   return {
     root,
     source,
     spool,
-    job,
-    publish: () => publishRunnerJob(spool, job, { repositorySnapshot: source }),
+    publish: () => publishRunnerHelperRepository(spool, job.executionId, input),
+    published: () => runnerHelperRepositories(spool, job.executionId),
   };
 }
 
@@ -74,17 +73,13 @@ test.skipIf(!supported)(
       symlinkSync("nested/schema.yaml", join(f.source, "openapi.yaml"));
       symlinkSync("openapi.yaml", join(f.source, "chain.yaml"));
       symlinkSync("nested", join(f.source, "directory"));
-      f.publish();
-      f.publish();
-      const stored = runnerTaskRepositoryPath(f.spool, f.job.executionId);
+      const stored = f.publish();
+      expect(f.publish()).toBe(stored);
+      expect(f.published().map(({ path }) => path)).toEqual([stored]);
       for (const path of ["openapi.yaml", "chain.yaml", "directory/schema.yaml"]) {
         expect(readFileSync(join(stored, path), "utf8")).toBe("openapi: 3.1.0\n");
         expect(lstatSync(join(stored, path)).isSymbolicLink()).toBe(false);
       }
-      writeFileSync(join(f.source, "nested", "schema.yaml"), "changed");
-      expect(() => f.publish()).toThrow("different content");
-      symlinkSync("nested/schema.yaml", join(stored, "forged.yaml"));
-      expect(() => runnerTaskRepositoryPath(f.spool, f.job.executionId)).toThrow();
     } finally {
       rmSync(f.root, { recursive: true, force: true });
     }
@@ -101,7 +96,7 @@ for (const target of ["/etc/passwd", "../source-neighbor/private", "missing", ".
         writeFileSync(join(f.root, "source-neighbor", "private"), "private");
         symlinkSync(target, join(f.source, "link"));
         expect(() => f.publish()).toThrow();
-        expect(() => runnerTaskRepositoryPath(f.spool, f.job.executionId)).toThrow();
+        expect(f.published()).toEqual([]);
       } finally {
         rmSync(f.root, { recursive: true, force: true });
       }
@@ -114,7 +109,31 @@ test.skipIf(!supported)("a link to an ancestor inside the snapshot cannot recurs
   try {
     symlinkSync(".", join(f.source, "nested", "cycle"));
     expect(() => f.publish()).toThrow("directory cycle");
-    expect(() => runnerTaskRepositoryPath(f.spool, f.job.executionId)).toThrow();
+    expect(f.published()).toEqual([]);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!supported).each<[string, (source: string) => void]>([
+  ["Git metadata", (source) => mkdirSync(join(source, ".git"), { mode: 0o700 })],
+  [
+    "a hard link",
+    (source) => linkSync(join(source, "nested", "schema.yaml"), join(source, "hard.yaml")),
+  ],
+  [
+    "more than 512 MiB",
+    (source) => {
+      writeFileSync(join(source, "large"), "", { mode: 0o600 });
+      truncateSync(join(source, "large"), 536_870_912);
+    },
+  ],
+])("a snapshot with %s is rejected without publishing partial input", (_name, prepare) => {
+  const f = fixture();
+  try {
+    prepare(f.source);
+    expect(() => f.publish()).toThrow();
+    expect(f.published()).toEqual([]);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }
@@ -124,20 +143,22 @@ function owner() {
   return `${process.getuid!()}:${process.getgid!()}`;
 }
 
-test.skipIf(!supported)("a snapshot extracted under the runner's umask publishes", () => {
-  const f = fixture();
-  try {
-    chmodSync(f.source, 0o770);
-    chmodSync(join(f.source, "nested"), 0o770);
-    chmodSync(join(f.source, "nested", "schema.yaml"), 0o660);
-    f.publish();
-    const stored = runnerTaskRepositoryPath(f.spool, f.job.executionId);
-    expect(statSync(join(stored, "nested")).mode & 0o7777).toBe(0o750);
-    expect(statSync(join(stored, "nested", "schema.yaml")).mode & 0o7777).toBe(0o640);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
+test.skipIf(!supported)(
+  "a snapshot is published with private modes, whatever its files could be read by",
+  () => {
+    const f = fixture();
+    try {
+      chmodSync(f.source, 0o755);
+      chmodSync(join(f.source, "nested"), 0o755);
+      chmodSync(join(f.source, "nested", "schema.yaml"), 0o755);
+      const stored = f.publish();
+      expect(statSync(join(stored, "nested")).mode & 0o7777).toBe(0o700);
+      expect(statSync(join(stored, "nested", "schema.yaml")).mode & 0o7777).toBe(0o600);
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+);
 
 function setIdBitRefused(mode: number): boolean {
   if (!supported || (mode & 0o6000) === 0) return false;
@@ -153,7 +174,7 @@ function setIdBitRefused(mode: number): boolean {
   }
 }
 
-for (const mode of [0o777, 0o2750, 0o4750, 0o1750]) {
+for (const mode of [0o777, 0o770, 0o2750, 0o4750, 0o1750]) {
   test.skipIf(!supported || setIdBitRefused(mode))(
     `a source directory with mode ${mode.toString(8)} is rejected`,
     () => {
@@ -175,56 +196,6 @@ test.skipIf(!supported)("the repository root is named as . in the error", () => 
   try {
     chmodSync(f.source, 0o777);
     expect(() => f.publish()).toThrow(`Unsafe task repository directory: . (${owner()} 777)`);
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
-test.skipIf(!supported)("group write needs the runner's own group", () => {
-  const f = fixture();
-  try {
-    f.spool.runnerGid = process.getgid!() + 1;
-    chmodSync(join(f.source, "nested"), 0o770);
-    expect(() => f.publish()).toThrow(`Unsafe task repository directory: nested (${owner()} 770)`);
-    chmodSync(join(f.source, "nested"), 0o750);
-    chmodSync(join(f.source, "nested", "schema.yaml"), 0o660);
-    expect(() => f.publish()).toThrow("Unsafe task repository file");
-    chmodSync(join(f.source, "nested", "schema.yaml"), 0o640);
-    f.publish();
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
-test.skipIf(!supported)("a stored snapshot directory must be exactly 0750", () => {
-  const f = fixture();
-  try {
-    f.publish();
-    const stored = runnerTaskRepositoryPath(f.spool, f.job.executionId);
-    for (const mode of [0o770, 0o700, 0o755]) {
-      chmodSync(join(stored, "nested"), mode);
-      expect(() => runnerTaskRepositoryPath(f.spool, f.job.executionId)).toThrow(
-        `Unsafe task repository directory: nested (${owner()} ${mode.toString(8)})`,
-      );
-    }
-  } finally {
-    rmSync(f.root, { recursive: true, force: true });
-  }
-});
-
-const otherGroup = supported
-  ? process.getgroups!().find((group) => group !== process.getgid!())
-  : undefined;
-
-test.skipIf(otherGroup === undefined)("a stored snapshot directory needs the agent group", () => {
-  const f = fixture();
-  try {
-    f.publish();
-    const stored = runnerTaskRepositoryPath(f.spool, f.job.executionId);
-    chownSync(join(stored, "nested"), process.getuid!(), otherGroup!);
-    expect(() => runnerTaskRepositoryPath(f.spool, f.job.executionId)).toThrow(
-      `Unsafe task repository directory: nested (${process.getuid!()}:${otherGroup} 750)`,
-    );
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

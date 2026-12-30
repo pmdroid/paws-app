@@ -4,12 +4,19 @@ import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
+  checksStage,
+  implementStage,
+  reviewStage,
   PLUGIN_API_VERSION,
   PLUGIN_KINDS,
   MOVED_PLUGINS,
   missingStageNeeds,
+  validSettings,
   SHIPPED_PLUGIN_IDS,
+  isPluginHost,
+  type CheckNeed,
   type PluginDefinition,
+  type PluginSettingsDeclaration,
 } from "../plugins";
 
 export const PLUGIN_MANIFEST = "paws-plugin.json";
@@ -93,7 +100,17 @@ const Manifest = z.strictObject({
   label: pluginLabel,
   apiVersion: z.literal(PLUGIN_API_VERSION),
   needs: z.array(z.string().trim().min(1).max(64)).max(32),
+  /* Invariant: What an extension holds. Its options schema is here so that installing never runs the package. */
+  check: z
+    .strictObject({
+      configSchema: z.union([z.boolean(), z.record(z.string(), z.json())]),
+    })
+    .optional(),
   tools: StageTools.optional(),
+  /* Why: A plugin that is off or can't start still has a settings page, and its code doesn't run to say what is on it. */
+  settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
+  /* Security: The only sites that the plugin's links and its "connect" buttons may open. */
+  hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -113,10 +130,20 @@ export function isOwnPackage(kind: PluginDefinition["kind"], id: string, name: s
   );
 }
 
+const BUILTIN_CHECKS: ReadonlySet<string> = new Set(
+  [checksStage, implementStage, reviewStage].map(({ definition }) => definition.name),
+);
+
 export function refuseReserved(kind: PluginDefinition["kind"], id: string, name: string) {
+  const reserved = new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
+  // Invariant: A Closeout file names a check by its ID alone, so all kinds that check share one set of names.
+  if ((kind === "stage" || kind === "extension") && BUILTIN_CHECKS.has(id)) throw reserved;
   if (isOwnPackage(kind, id, name)) return;
-  if (SHIPPED_PLUGIN_IDS[kind].includes(id))
-    throw new PluginPackageError(`The ID "${id}" belongs to one of Paws' own plugins.`);
+  // Invariant: An extension shares its name with every kind, so it can't take the name of any plugin of ours.
+  if (kind === "extension" && Object.values(SHIPPED_PLUGIN_IDS).some((ids) => ids.includes(id)))
+    throw reserved;
+  if (kind === "stage" && SHIPPED_PLUGIN_IDS.extension.includes(id)) throw reserved;
+  if (SHIPPED_PLUGIN_IDS[kind].includes(id)) throw reserved;
 }
 
 export function problems(error: z.ZodError): string {
@@ -142,12 +169,33 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
     throw new PluginPackageError(`${PLUGIN_MANIFEST} is invalid: ${problems(parsed.error)}.`);
   if (parsed.data.tools && parsed.data.kind !== "stage")
     throw new PluginPackageError("Only check stages can declare tools.");
+  requireExtensionParts(parsed.data);
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
 }
 
+const CHECK_NEEDS: ReadonlySet<string> = new Set<CheckNeed>(["browser", "evidence"]);
+
+/* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
+function requireExtensionParts({ kind, check, needs, settings, hosts }: PluginManifest) {
+  if (kind !== "extension") {
+    if (check) throw new PluginPackageError("Only an extension can declare a check.");
+    return;
+  }
+  if (!check) throw new PluginPackageError("An extension needs a check.");
+  if (settings || hosts)
+    throw new PluginPackageError("An extension can't declare settings or hosts yet.");
+  const unknown = needs.filter((need) => !CHECK_NEEDS.has(need));
+  if (unknown.length || new Set(needs).size !== needs.length)
+    throw new PluginPackageError(
+      `An extension can only need ${[...CHECK_NEEDS].join(" and ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`,
+    );
+}
+
 /* Why: Without this the check would block every Closeout that needs it. */
-export function requireStageNeeds(needs: readonly string[]): void {
+export function requireStageNeeds(needs: readonly string[], id: string): void {
+  // Security: Only the reserved adapter receives one scoped receipt from the built-in checks stage.
+  if (id === "rulecheck" && needs.length === 1 && needs[0] === "readCheckResults") return;
   const planned = new Set(["runTool", "launchTrustedCandidate", "visitPages"]);
   const lacking = missingStageNeeds(needs).filter((need) => !planned.has(need));
   if (lacking.length)

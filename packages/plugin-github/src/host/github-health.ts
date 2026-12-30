@@ -14,7 +14,7 @@ const RATE_HEADROOM = 100;
 
 const FIX = {
   "github-app-installation":
-    "Install the GitHub App on the repository and connect it in Workspace > Integrations (docs/github-app.md).",
+    "Install the GitHub App on the repository and connect it on the GitHub page in Workspace › Plugins (docs/github-app.md).",
   "github-app-push":
     "Give the GitHub App Contents, Pull requests and Issues write permission and accept the new permissions on the installation (docs/github-app.md).",
   "github-rate": "Wait for the GitHub rate limit to recover.",
@@ -25,6 +25,15 @@ const FIX = {
 } as const;
 
 type Row = keyof typeof FIX;
+
+const LABEL: Record<Row, string> = {
+  "github-app-installation": "GitHub App installation",
+  "github-app-push": "GitHub App push",
+  "github-rate": "GitHub rate",
+  "github-app-events": "GitHub App events",
+  "github-issues": "GitHub issues",
+};
+
 type Fact = { ok: boolean; detail: string };
 
 const eventsSchema = z.object({ events: z.array(z.string()) });
@@ -117,7 +126,7 @@ export async function gitHubHealth(
 
   return Object.entries(facts).map(([id, { ok, detail }]) => ({
     id,
-    label: id,
+    label: LABEL[id as Row],
     // Why: Work goes on without GitHub Issues, so its fix is only advice.
     ok: ok || id === "github-issues",
     detail,

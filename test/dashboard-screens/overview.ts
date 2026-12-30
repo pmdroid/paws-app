@@ -10,8 +10,7 @@ const ago = (ms: number) => new Date(Date.parse(SCREEN_NOW) - ms).toISOString();
 
 const setup: SetupResponse = {
   role: "admin",
-  linear: true,
-  github: true,
+  codeHost: true,
   issueVms: true,
   issueVmAllowance: true,
   agent: true,
@@ -32,7 +31,8 @@ function row(
     state,
     runId: null,
     branch: null,
-    links: [{ label: "Linear", href: `https://linear.app/acme/issue/${id}` }],
+    source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
+    links: [],
     currentPhase: {
       code: state,
       text: state,
@@ -202,6 +202,7 @@ const standalone = overviewOf({
 standalone.questions = [
   {
     id: "Q-review",
+    undeliveredTo: "Acme Tracker",
     title: question,
     itemId: reviewIssue,
     linkAsk: {
@@ -213,14 +214,17 @@ standalone.questions = [
     },
   },
 ];
-standalone.linearWebhook = {
-  warning: "Linear session webhooks aren't arriving; Paws is polling every minute",
-  lastVerifiedAt: ago(8 * HOUR),
-  fix: "Check the Paws webhook in Linear’s API settings.",
-};
+standalone.trackerAlerts = [
+  {
+    id: "issue-provider:linear",
+    label: "Linear",
+    text: "Linear session webhooks aren't arriving; Paws is polling every minute",
+    fix: "In Linear, open Settings > API > Applications > Paws and re-enable its webhook.",
+    lastOkAt: ago(8 * HOUR),
+  },
+];
 for (const issue of standalone.issues) {
   issue.repository = ["PAW-286", "PAW-278", "PAW-275"].includes(issue.id) ? other : repository;
-  issue.mode = issue.id === "PAW-286" ? "plan" : issue.id === "PAW-276" ? "answer" : "code";
   if (issue.id === "PAW-281") {
     Object.assign(issue, { workState: "paused", workItemId: "paused", version: 1 });
     issue.timeline = [
@@ -293,11 +297,11 @@ export default [
     api: { ...statusApi(busy), "/api/setup": setup, "/api/needs-input": needsInput },
   },
   {
-    name: "overview-standalone",
-    path: "/",
+    name: "issues-board",
+    path: "/issues",
     api: {
       ...statusApi(busy),
-      "/api/setup": { ...setup, linear: false },
+      "/api/setup": setup,
       "/api/overview": standalone,
       "/api/auth/session": standaloneSession,
       "/api/needs-input": {
@@ -315,7 +319,6 @@ export default [
       "/api/work": {
         canStart: true,
         repositories: [repository, other],
-        modes: ["code", "plan"],
       },
       "/api/work/proposals": {
         proposals: [
@@ -328,7 +331,6 @@ export default [
             proposedAt: Date.parse(SCREEN_NOW) - 3 * HOUR,
             title: "Add keyboard shortcuts for questions",
             brief: "Make exports usable from the keyboard.",
-            mode: "code",
             repository,
             version: 1,
           },
@@ -338,15 +340,13 @@ export default [
             proposedAt: Date.parse(SCREEN_NOW) - 26 * HOUR,
             title: "Audit slow checks",
             brief: "Review check timings.",
-            mode: "plan",
             repository: other,
             version: 1,
           },
         ],
       },
     },
-    // Why: The base dashboard shows a tally in place of the saved work rail.
-    ready: ".overview-proposal, .overview-tally",
+    ready: ".kb-view",
   },
   {
     name: "overview-quiet",

@@ -2,16 +2,14 @@
 set -euo pipefail
 export LC_ALL=C
 
-lib=${PAWS_ISSUE_VM_LIB:-/usr/local/lib/paws-issue-vm}
+lib=${PAWS_ISSUE_VM_LIB:-/var/lib/paws-issue-vm/host}
 state=${PAWS_ISSUE_VM_STATE:-/var/lib/paws-issue-vm-state}
-dev=${PAWS_ISSUE_VM_DEV:-/dev/paws-issue-vms}
+disks=${PAWS_ISSUE_VM_DISKS:-/var/lib/paws-issue-vm-disks}
 enroll=${PAWS_ISSUE_VM_ENROLL:-/var/lib/paws-runner/issue-vm-enroll}
 config=${PAWS_ISSUE_VM_CONFIG:-/etc/paws-runner/config.json}
 proc=${PAWS_ISSUE_VM_PROC:-/proc}
-network=${PAWS_ISSUE_VM_NETWORK:-/opt/paws-runner/current/deploy/linux/issue-vm-network.py}
-checks=${PAWS_ISSUE_VM_CHECKS:-/run/paws-issue-vm-sleep-check}
-check_port=7101
 user=paws-issue-vm
+runner=paws-runner
 id_pattern='^[0-7][0-9A-HJKMNP-TV-Z]{25}$'
 live='active|activating|deactivating|reloading|refreshing'
 
@@ -29,7 +27,9 @@ parse() {
   instance=$1
   dir=$state/$id
   seed=$state/seed-$id
-  disk=$dev/$id
+  disk=
+  local found=("$disks/$id"-*-*.qcow2)
+  if ((${#found[@]} == 1)) && [[ ${found[0]##*/} =~ ^$id-[1-9][0-9]{1,2}-[1-9][0-9]{0,2}\.qcow2$ ]]; then disk=${found[0]}; fi
   tap=pawsvm$slot
   host_ip=10.199.$slot.1
   guest_ip=10.199.$slot.2
@@ -66,27 +66,34 @@ EOF
 }
 
 user_data() {
-  local staged=$enroll/$id token= packages=
+  local staged=$enroll/$id token= packages= agents=
   local package install=:
   if [[ -e $staged || -L $staged ]]; then
     if [[ -f $staged && ! -L $staged ]]; then
       token=$(head -n 1 "$staged" | head -c 300)
       packages=$(sed -n '2p' "$staged" | head -c 10100)
+      agents=$(sed -n '3p' "$staged" | head -c 65)
     fi
-    rm -f "$staged"
   fi
   if [[ ! $token =~ ^[A-Za-z0-9_-]{16,256}$ || ! -f $config || -L $config ]]; then
+    rm -f "$staged"
     printf '#cloud-config\n{}\n'
     return
   fi
   for package in $packages; do
     [[ $package =~ ^[a-z0-9][a-z0-9+.-]{0,99}$ ]] || die "Invalid issue VM package"
   done
+  if [[ -n $agents ]]; then
+    [[ $agents =~ ^[a-f0-9]{64}$ ]] || die "Invalid issue VM agent list checksum"
+    agents="  - path: /etc/paws-runner/agents.sha256
+    content: \"$agents\\n\"
+    owner: root:root
+    permissions: \"0644\"
+"
+  fi
   if [[ -n $packages ]]; then
     install="(apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y -- $packages) >/run/paws-apt.log 2>&1 || { (printf 'PAWS_APT_FAILURE '; tail -c 240 /run/paws-apt.log | tr '[:cntrl:]' ' '; echo) >/dev/ttyS0; exit 1; }"
   fi
-  local hosts
-  hosts=$(python3 -I -B "$network" hosts "$config" | grep -E '^10\.199\.0\.[0-9]+ [a-z0-9.-]+$' | sed 's/^/      /') || hosts=
   cat <<EOF
 #cloud-config
 write_files:
@@ -100,52 +107,47 @@ write_files:
     content: $(printf '%s' "$token" | base64 -w0)
     owner: root:root
     permissions: "0600"
-  - path: /etc/hosts
-    append: true
-    content: |
-$hosts
-  - path: /etc/systemd/system/paws-runner.service.d/credentials.conf
-    content: |
-      [Service]
-      RuntimeDirectory=paws-runner/credentials
-      RuntimeDirectoryMode=0700
-      RuntimeDirectoryPreserve=no
-runcmd:
+${agents}runcmd:
   - [sh, -c, "$install; code=1; for try in \$(seq 40); do /opt/paws-runner/bin/paws-runner runner enroll --config /etc/paws-runner/config.json --name paws-vm-${id,,} --token-file /var/lib/paws-bootstrap/enrollment-token && code=0 && break; sleep 15; done; rm -f /var/lib/paws-bootstrap/enrollment-token; [ \$code -eq 0 ] && systemctl enable --now paws-runner.service"]
 EOF
 }
 
 prepare() {
-  [[ -e $disk ]] || die "No disk for $id at $disk"
+  [[ -n $disk && -f $disk && ! -L $disk ]] || die "No disk for $id in $disks"
   [[ -z $(others "$id-*") ]] || die "Issue VM $id already runs"
   [[ -z $(others "*-$slot-*-*") ]] || die "Slot $slot is taken"
   mkdir -p "$state"
   chmod 0711 "$state"
   mkdir -p "$dir"
-  chown "$user:$user" "$dir"
-  chmod 0700 "$dir"
-  rm -f "$dir/api.sock" "$dir/vsock.sock"
+  # Security: The runner daemon reads a failed package install from the guest's serial log, so its group may open that file by name and list nothing.
+  chown "$user:$runner" "$dir"
+  chmod 0710 "$dir"
+  rm -f "$dir/api.sock" "$dir/serial.log"
+  (umask 077 && : >"$dir/serial.log")
+  chown "$user:$runner" "$dir/serial.log"
+  chmod 0640 "$dir/serial.log"
   write_seed
-  chown "$user" "$(readlink -f "$disk")"
-  systemctl start "paws-issue-vm-network@$slot.service"
+  # Security: paws-runner owns the disk folder and could swap the file for a link, so chown never follows one.
+  chown -h "$user" "$disk"
+  rm -f "$dir/disk"
+  (umask 022 && printf '%s\n' "$disk" >"$dir/disk")
 }
 
 run() {
+  [[ -n $disk ]] || disk=$(<"$dir/disk")
   exec "$lib/cloud-hypervisor" --kernel "$lib/firmware.fd" \
-    --disk "path=$disk,image_type=raw" "path=$seed.img,readonly=on,image_type=raw" \
+    --disk "path=$disk,image_type=qcow2,backing_files=on" "path=$seed.img,readonly=on,image_type=raw" \
     --cpus "boot=$cpus" --memory "size=${memory}G" \
     --net "tap=$tap,ip=$host_ip,mask=255.255.255.0,mac=52:54:00:c7:00:$(printf %02x "$slot")" \
-    --vsock "cid=3,socket=$dir/vsock.sock" \
     --serial "file=$dir/serial.log" --console off --api-socket "path=$dir/api.sock"
 }
 
 clean() {
   if [[ -z $(others "$id-*") ]]; then
-    rm -f "$dir/api.sock" "$dir/vsock.sock"
+    rm -f "$dir/api.sock"
     rm -rf "$seed" "$seed.img"
-    if [[ -e $disk ]]; then chown root "$(readlink -f "$disk")"; fi
+    if [[ -n $disk && -f $disk && ! -L $disk ]]; then chown -h root "$disk"; fi
   fi
-  if [[ -z $(others "*-$slot-*-*") ]]; then systemctl stop "paws-issue-vm-network@$slot.service"; fi
 }
 
 unseed() {
@@ -154,7 +156,7 @@ unseed() {
   for _ in $(seq 600); do
     for fd in "$proc/$pid/fd/"*; do
       if [[ $(readlink "$fd" 2>/dev/null) == "$seed.img" ]]; then
-        rm -f "$seed.img"
+        rm -f "$seed.img" "$enroll/$id"
         return 0
       fi
     done
@@ -163,65 +165,13 @@ unseed() {
   done
 }
 
-ask_guest() {
-  python3 -I -B -c '
-import os, socket, sys
-
-try:
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(50)
-        os.chdir(os.path.dirname(sys.argv[1]))
-        s.connect(os.path.basename(sys.argv[1]))
-        s.sendall(b"CONNECT %d\n" % int(sys.argv[2]))
-        data = b""
-        while len(data) < 65536:
-            chunk = s.recv(4096)
-            if not chunk:
-                break
-            data += chunk
-except OSError as error:
-    sys.exit("The VM did not answer the sign-in check: %s" % (error.strerror or error))
-head, _, rest = data.partition(b"\n")
-if not head.startswith(b"OK "):
-    sys.exit("The VM did not answer the sign-in check")
-lines = rest.decode("utf-8", "replace").strip().split("\n")
-last = lines.pop() if lines[-1].startswith("paws-sleep-check-exit=") else ""
-said = " ".join(line.strip() for line in lines if line.strip())
-if not last:
-    sys.exit(said or "The sign-in check in the VM did not finish")
-if said:
-    print(said)
-sys.exit(0 if last == "paws-sleep-check-exit=0" else 1)
-' "$dir/vsock.sock" "$check_port"
-}
-
-sleep_check() {
-  local out=$checks/$instance.out text code=0
-  mkdir -p "$checks"
-  rm -f "$out"
-  if [[ -z $(systemctl list-units --all --plain --no-legend --no-pager "paws-issue-vm@$instance.service" |
-    awk -v live="^($live)\$" '$3 ~ live { print $1 }') ]]; then
-    text="Issue VM $instance is not running"
-    code=1
-  else
-    text=$(tail -c 65536 "$dir/serial.log" 2>/dev/null | sed -n 's/^.*\(PAWS_APT_FAILURE .*\)$/\1/p' | tail -n 1) || text=
-    if [[ -n $text ]]; then code=1; else text=$(ask_guest 2>&1) || code=$?; fi
-  fi
-  if [[ $code -ne 0 && -z $text ]]; then text="The sign-in check in the VM failed"; fi
-  printf '%s\n' "${text:0:300}" >"$out.tmp"
-  chmod 0644 "$out.tmp"
-  mv -f "$out.tmp" "$out"
-  if [[ -n $text ]]; then printf '%s\n' "$text" >&2; fi
-  return "$code"
-}
-
 case "${1:-}" in
-prepare | run | unseed | clean | sleep-check)
+prepare | run | unseed | clean)
   parse "${2:-}"
-  "${1/-/_}"
+  "$1"
   ;;
 *)
-  printf '%s\n' "Usage: vm.sh prepare|run|unseed|clean|sleep-check ID-SLOT-VCPUS-MEMORY_GB" >&2
+  printf '%s\n' "Usage: vm.sh prepare|run|unseed|clean ID-SLOT-VCPUS-MEMORY_GB" >&2
   exit 2
   ;;
 esac

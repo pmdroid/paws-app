@@ -1,5 +1,5 @@
+import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { cpSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -9,7 +9,6 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import {
   bindAgentAccount,
   createAgentAccount,
-  openPawsStore,
   PG_MIGRATIONS_FOLDER,
   pgSchema,
   postgresDb,
@@ -79,7 +78,6 @@ test("binding a signed-in Claude account lets the model refresh probe it and kee
     workspaceId: workspace,
     ownerUserId: userId,
     agent: "claude",
-    label: "claude",
     now,
   });
   await seedCredential(db, account.id, "claude", now);
@@ -95,8 +93,6 @@ test("binding a signed-in Claude account lets the model refresh probe it and kee
 
   const work = createRunnerWork({
     store: db,
-    keyId: "policy",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -174,7 +170,7 @@ test("the backfill adds policy rows for live bindings and keeps existing rows", 
     await sqlRun(old, statement);
   await client.close();
 
-  const migrated = await openPawsStore({ url: null, pgliteDir: dir });
+  const migrated = await openStoreWithAgents({ url: null, pgliteDir: dir });
   try {
     expect(await policies(migrated.store)).toEqual([
       { runner_id: "live", agent: "claude", virtual_finish: 0 },

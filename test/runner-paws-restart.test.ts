@@ -8,7 +8,7 @@ const CHILD_TIMEOUT_MS = 120_000;
 test.concurrent.skipIf(
   process.platform !== "linux" || process.getuid!() === 0 || process.getgid!() === 0,
 )(
-  "Paws.stop preserves a real runner mid-implementation, mid-review and mid-answer",
+  "Paws.stop preserves a real runner mid-implementation and mid-review",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-restart-e2e-"));
     try {

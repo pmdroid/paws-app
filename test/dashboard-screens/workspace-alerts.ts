@@ -1,3 +1,4 @@
+import { createGitHubCodeHost } from "../../packages/plugin-github/src/host";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const ago = (minutes: number) => Date.parse(SCREEN_NOW) - minutes * 60_000;
@@ -6,12 +7,12 @@ const ready = '#alert-settings :is([role="alert"], .settings-empty:not([role]))'
 
 const alerts = [
   {
-    id: "idle_capacity",
-    severity: "info",
-    title: "2 runner slots are free and nothing is queued",
-    detail: "No item has been queued for 30 minutes.",
+    id: "work_without_driver:item-2",
+    severity: "warning",
+    title: "ACME-205 has nothing scheduled to move it forward",
+    detail:
+      "Paws has no active job, runner, open question or recorded wait for this item. Check its activity.",
     since: ago(30),
-    count: 2,
   },
   {
     id: "repeated_failure:item-1",
@@ -20,6 +21,24 @@ const alerts = [
     detail: "Could not reach runner build-box: connection refused (192.0.2.14:22).",
     since: ago(42),
     count: 5,
+  },
+  {
+    id: "code_host_budget_low:7:core",
+    severity: "warning",
+    ...createGitHubCodeHost().texts.callsLow({
+      connection: "7",
+      resource: "core",
+      left: 212,
+      limit: 5_000,
+      until: "Oct 9, 22:40 UTC",
+      callers: [
+        { name: "checks", calls: 940 },
+        { name: "merge", calls: 310 },
+      ],
+    }),
+    since: ago(12),
+    count: 212,
+    plugin: "code-host:github",
   },
   {
     id: "test_timeouts",

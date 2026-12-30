@@ -1,5 +1,4 @@
 import { expect, mock, test } from "bun:test";
-import { generateKeyPairSync, sign } from "node:crypto";
 import {
   RunnerCommandSchema,
   RunnerRepositorySchema,
@@ -8,17 +7,13 @@ import {
   RUNNER_LONG_HELPER_PROMPT_BYTES,
   RunnerHelperResultSchema,
   runnerHelperLifetime,
-  signRunnerCommand,
-  StoredRunnerCommandSchema,
-  StoredRunnerResultSchema,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerCommand,
+  type RunnerAgentRules,
   type RunnerCommandVerifier,
 } from "./index";
-import { signPayload } from "./signature";
 
-const first = generateKeyPairSync("ed25519");
-const second = generateKeyPairSync("ed25519");
 const common = {
   id: "command-1",
   runnerId: "runner-1",
@@ -39,14 +34,33 @@ const run: RunnerCommand = {
   prompt: "Preserve rows. 雪",
 };
 
+const RULES = new Map<string, RunnerAgentRules>([
+  [
+    "claude",
+    { protocols: ["anthropic-messages"], fullRoute: false, reviews: true, routedReviews: false },
+  ],
+  [
+    "codex",
+    { protocols: ["openai-responses"], fullRoute: false, reviews: true, routedReviews: true },
+  ],
+  [
+    "opencode",
+    {
+      protocols: ["anthropic-messages", "openai-responses", "openai-chat"],
+      fullRoute: true,
+      reviews: false,
+      routedReviews: false,
+    },
+  ],
+]);
+
 function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandVerifier {
   const claimed = new Set<string>();
   return {
-    trustedKeys: new Map([["first", first.publicKey]]),
+    agentRules: (agent) => RULES.get(agent),
     runnerId: common.runnerId,
     workspaceId: common.workspaceId,
     now: 1500,
-    allowedRepositories: ["ACME/PROJECT"],
     claimCommand(id) {
       if (claimed.has(id)) return false;
       claimed.add(id);
@@ -56,12 +70,22 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandV
   };
 }
 
-function signed(command: RunnerCommand = run) {
-  return signRunnerCommand({ keyId: "first", privateKey: first.privateKey, command });
+function sent(command: RunnerCommand = run) {
+  return runnerCommandEnvelope(command);
+}
+
+/* Why: The message itself can carry any agent. What an agent can't do, the runner refuses. */
+function taken(input: unknown): boolean {
+  const parsed = RunnerCommandSchema.safeParse(input);
+  if (!parsed.success) return false;
+  const envelope = { ...sent(parsed.data), credential: { version: 1, files: [] } };
+  return checkRunnerCommand(envelope, context()).ok;
 }
 
 const route = {
-  method: "openrouter",
+  provider: "acme",
+  protocol: "openai-responses",
+  baseUrl: "https://acme.example/v1",
   agent: "codex",
   accountId: "account-ada",
   model: "recursive/flint-v1.1:free",
@@ -79,123 +103,124 @@ const routedReview = {
   reviewCommand: { base: "b".repeat(40) },
 } as const;
 
-test("routed commands require a sealed credential and results echo the signed pin", () => {
+test("routed commands require a delivered sign-in and results echo the pin", () => {
   const claimCommand = mock(() => true);
   const verifier = context({ claimCommand, accountBindings: new Set([account.bindingId]) });
-  const envelope = signed(routed);
-  for (const credential of [undefined, { version: 1 }, { version: 0, sealed: "YWJj" }]) {
-    expect(verifyRunnerCommand({ ...envelope, credential }, verifier)).toEqual({
+  const envelope = sent(routed);
+  for (const credential of [undefined, { version: 1 }, { version: 0, files: [] }]) {
+    expect(checkRunnerCommand({ ...envelope, credential }, verifier)).toEqual({
       ok: false,
       reason: "account_unavailable",
     });
   }
   expect(claimCommand).not.toHaveBeenCalled();
-  const signedTurn = { ...envelope, credential: { version: 1, sealed: "YWJj" } };
-  expect(verifyRunnerCommand(signedTurn, verifier)).toEqual({ ok: true, command: routed });
+  const turn = { ...envelope, credential: { version: 1, files: [] } };
+  expect(checkRunnerCommand(turn, verifier)).toEqual({
+    ok: true,
+    command: routed,
+  });
   expect(runnerAccountEchoed(routed, { account: structuredClone(account) })).toBe(true);
   for (const changed of [undefined, { ...route, revision: 8 }, { ...route, model: "other/x:free" }])
     expect(runnerAccountEchoed(routed, { account: { ...account, route: changed } })).toBe(false);
 });
 
-test("only fresh Claude and Codex implementation turns and native Codex reviews accept routes", () => {
+test("Claude and Codex take a route only for fresh turns, and OpenCode for any run or review", () => {
   const claude = {
     ...routed,
-    account: { ...account, route: { ...route, agent: "claude" } },
+    account: {
+      ...account,
+      route: { ...route, agent: "claude", protocol: "anthropic-messages" },
+    },
     profile: { agent: "claude", model: route.model },
   } as const;
-  const implementation = {
-    kind: "package",
-    package: "@pmdroid/paws-plugin-codex",
-    version: "1.0.0",
-    sha256: "f".repeat(64),
-  };
-  const pin = { name: "codex", version: "1.0.0", integrity: "sha512-" + "a".repeat(86) + "==" };
-  const program = {
-    id: "installed",
-    agent: "codex",
-    version: pin.version,
-    integrity: pin.integrity,
-    packages: [pin],
-    nativeVersion: null,
-    implementation,
-    program: {
-      package: pin.name,
-      command: "codex",
-      args: [],
-      limitPhrases: [],
-      restoresSessions: false,
-    },
-  };
   const provider = {
     providerId: "codex",
     runnerIntegrationId: "plugin",
-    implementationVersion: implementation.version,
-    implementation,
-    program,
+    implementationVersion: "1.0.0",
     settingsSnapshotId: "e".repeat(64),
   };
   const native = { accountId: account.accountId, bindingId: account.bindingId };
-  for (const allowed of [
-    { ...routed, account: native, provider },
-    { ...routedReview, account: native, agentPackage: program },
-  ])
-    expect(RunnerCommandSchema.safeParse(allowed).success).toBe(true);
-  for (const command of [claude, routed, routedReview])
-    expect(RunnerCommandSchema.parse(command)).toEqual(command);
+  // Invariant: Only another plugin's agent names its provider. Claude, Codex and OpenCode never do.
+  const own = { ...routed, account: native };
+  expect(taken(own)).toBe(true);
+  expect(taken({ ...own, provider })).toBe(false);
+  const sample = { ...own, profile: { agent: "sample-agent", model: null } };
+  const launch = { ...provider, providerId: "sample-agent" };
+  expect(RunnerCommandSchema.safeParse({ ...sample, provider: launch }).success).toBe(true);
+  const openCode = {
+    ...routed,
+    account: { ...account, route: { ...route, agent: "opencode", protocol: "openai-chat" } },
+    profile: { agent: "opencode", model: route.model },
+  } as const;
+  const hook = {
+    id: "shell",
+    event: "stop",
+    matcher: null,
+    command: "true",
+    timeoutSeconds: 1,
+    agents: ["codex"],
+    skill: null,
+  };
+  for (const command of [
+    claude,
+    routed,
+    routedReview,
+    openCode,
+    { ...openCode, hooks: [hook], resumeSessionId: "native" },
+    { ...openCode, type: "review" },
+  ]) {
+    expect(RunnerCommandSchema.parse(command) as unknown).toEqual(command);
+    expect(taken(command)).toBe(true);
+  }
   for (const command of [
     { ...routed, profile: { ...routed.profile, effort: "high" } },
     { ...routed, profile: { ...routed.profile, model: null } },
     { ...routed, profile: { ...routed.profile, model: "other/model:free" } },
     { ...routed, profile: claude.profile },
     { ...routed, account: { ...account, accountId: "other" } },
-    {
-      ...routed,
-      hooks: [
-        {
-          id: "shell",
-          event: "stop",
-          matcher: null,
-          command: "true",
-          timeoutSeconds: 1,
-          agents: ["codex"],
-          skill: null,
-        },
-      ],
-    },
+    { ...routed, hooks: [hook] },
     { ...routed, resumeSessionId: "native" },
     { ...routed, provider },
-    { ...routedReview, agentPackage: program },
+    { ...routedReview, version: "1.0.0" },
+    { ...openCode, profile: { ...openCode.profile, effort: "high" } },
+    { ...openCode, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...claude, type: "review", reviewCommand: routedReview.reviewCommand },
     { ...routedReview, reviewCommand: undefined },
     { ...common, type: "probe", account, profile: routed.profile },
     { ...common, type: "login_check", account, agent: route.agent },
   ])
-    expect(RunnerCommandSchema.safeParse(command).success).toBe(false);
+    expect(taken(command)).toBe(false);
 });
 
-test("the signed route has one exact free model and no provider settings", () => {
+test("a route names one model and one plain https address", () => {
+  expect(taken(routed)).toBe(true);
   for (const patch of [
     { method: "api-key" },
-    { baseUrl: "https://example.invalid" },
+    { provider: "Acme" },
+    { provider: "acme/other" },
+    { protocol: "openai-chat" },
+    ...[
+      "http://acme.example/v1",
+      "https://someone@acme.example/v1",
+      "https://someone:secret@acme.example/v1",
+      "https://acme.example/v1?to=other",
+      "https://acme.example/v1#other",
+      "https://acme.example/v1/",
+      "https://acme.example/v1 ",
+      "HTTPS://acme.example/v1",
+      "acme.example/v1",
+    ].map((baseUrl) => ({ baseUrl })),
     { revision: 0 },
     { revision: 1.5 },
-    ...[
-      "vendor/paid",
-      "openrouter/free:free",
-      "openrouter/auto:free",
-      "../x:free",
-      "x/y/z:free",
-      "x/y:free:free",
-      'x/y"\n:free',
-    ].map((model) => ({ model })),
+    ...["", "vendor/model name", 'x/y"\n', "m".repeat(201)].map((model) => ({ model })),
   ]) {
     const invalid = { ...route, ...patch };
     expect(
-      RunnerCommandSchema.safeParse({
+      taken({
         ...routed,
         profile: { ...routed.profile, model: invalid.model },
         account: { ...account, route: invalid },
-      }).success,
+      }),
     ).toBe(false);
   }
 });
@@ -213,13 +238,8 @@ const checks = {
   carried: ["lint"],
 } satisfies RunnerCommand;
 
-test("checks are accountless and their repository must be allowed", () => {
+test("checks are accountless", () => {
   expect(runnerCommandAccount(RunnerCommandSchema.parse(checks))).toBeNull();
-  expect(verifyRunnerCommand(signed(checks), context({ allowedRepositories: [] }))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/project",
-  });
   for (const field of [
     "profile",
     "account",
@@ -244,32 +264,6 @@ test.each<RunnerCommand>([
   { ...run, closeoutStopLimits: { refusals: 1, unavailable: 5 } },
   checks,
   { ...run, type: "review" },
-  {
-    ...run,
-    type: "task",
-    purpose: "answer",
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-  },
-  {
-    ...run,
-    type: "task",
-    purpose: "plan",
-    publishArtifacts: true,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-  },
-  {
-    ...run,
-    type: "task",
-    purpose: "plan",
-    tools: [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }],
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-  },
   {
     ...common,
     type: "helper",
@@ -311,15 +305,15 @@ test.each<RunnerCommand>([
   { ...common, type: "cancel", runId: "run-1", generation: 2 },
   { ...common, type: "upgrade", version: "1.2.3", sha256: "b".repeat(64) },
 ])("signed $type commands verify with their complete typed payload", (command) => {
-  expect(verifyRunnerCommand(signed(command), context())).toEqual({ ok: true, command });
+  expect(checkRunnerCommand(sent(command), context())).toEqual({ ok: true, command });
 });
 
 test.each(["policy", "rulecheck"])(
   "a signed run with closeoutChecks %s is rejected before admission",
   (closeoutChecks) => {
-    const envelope = signPayload("first", first.privateKey, { ...run, closeoutChecks });
+    const envelope = { payload: { ...run, closeoutChecks } };
     const claimCommand = mock(() => true);
-    expect(verifyRunnerCommand(envelope, context({ claimCommand }))).toEqual({
+    expect(checkRunnerCommand(envelope, context({ claimCommand }))).toEqual({
       ok: false,
       reason: "unsupported_closeout_checks",
     });
@@ -333,7 +327,7 @@ test("signed bot-only commit policies preserve an explicit absent credit", () =>
     credit: null,
   };
   const command = { ...run, commitPolicy };
-  expect(verifyRunnerCommand(signed(command), context())).toEqual({ ok: true, command });
+  expect(checkRunnerCommand(sent(command), context())).toEqual({ ok: true, command });
   expect(
     RunnerCommandSchema.safeParse({
       ...command,
@@ -369,42 +363,23 @@ test("a local repository travels under its own name", () => {
   expect(RunnerCommandSchema.safeParse(command).success).toBe(true);
 });
 
-test("signing is stable across object insertion order and absent optional fields", () => {
+test("an envelope is stable across object insertion order and absent optional fields", () => {
   const reordered = {
     ...run,
     repository: { baseSha: repository.baseSha, id: repository.id },
     profile: { model: null, agent: "claude" as const, effort: undefined },
   };
-  expect(signed(reordered)).toEqual(signed());
-  expect(verifyRunnerCommand(signed(reordered), context()).ok).toBe(true);
-});
-
-test("tampering with signed payload fails before consuming a command ID", () => {
-  let claims = 0;
-  const envelope = signed();
-  const payload = JSON.parse(Buffer.from(envelope.payload, "base64url").toString());
-  payload.prompt = "Different instructions";
-  expect(
-    verifyRunnerCommand(
-      { ...envelope, payload: Buffer.from(JSON.stringify(payload)).toString("base64url") },
-      context({
-        claimCommand: () => {
-          claims++;
-          return true;
-        },
-      }),
-    ),
-  ).toEqual({ ok: false, reason: "invalid_signature" });
-  expect(claims).toBe(0);
+  expect(sent(reordered)).toEqual(sent());
+  expect(checkRunnerCommand(sent(reordered), context()).ok).toBe(true);
 });
 
 test.each([{ runnerId: "other" }, { workspaceId: "other" }])(
-  "identity mismatch rejects an otherwise valid signature without burning replay state",
+  "identity mismatch rejects a command without burning replay state",
   (identity) => {
     let claims = 0;
     expect(
-      verifyRunnerCommand(
-        signed(),
+      checkRunnerCommand(
+        sent(),
         context({
           ...identity,
           claimCommand: () => {
@@ -423,26 +398,19 @@ test.each([
   { now: 2000, reason: "expired" },
   { now: Number.NaN, reason: "not_yet_valid" },
 ])("command time bounds reject $reason", ({ now, reason }) => {
-  expect(verifyRunnerCommand(signed(), context({ now }))).toEqual({ ok: false, reason });
-});
-
-test("repository authorization is separate from signer trust", () => {
-  expect(verifyRunnerCommand(signed(), context({ allowedRepositories: ["acme/another"] }))).toEqual(
-    { ok: false, reason: "repository_denied", repository: "acme/project" },
-  );
-});
-
-test("a runner without an allowlist accepts every repository", () => {
-  expect(verifyRunnerCommand(signed(), context({ allowedRepositories: undefined })).ok).toBe(true);
+  expect(checkRunnerCommand(sent(), context({ now }))).toEqual({ ok: false, reason });
 });
 
 test("atomic replay claims reject duplicate commands and fail closed on storage failure", () => {
   const verifier = context();
-  const envelope = signed();
-  expect(verifyRunnerCommand(envelope, verifier).ok).toBe(true);
-  expect(verifyRunnerCommand(envelope, verifier)).toEqual({ ok: false, reason: "replayed" });
+  const envelope = sent();
+  expect(checkRunnerCommand(envelope, verifier).ok).toBe(true);
+  expect(checkRunnerCommand(envelope, verifier)).toEqual({
+    ok: false,
+    reason: "replayed",
+  });
   expect(
-    verifyRunnerCommand(
+    checkRunnerCommand(
       envelope,
       context({
         claimCommand: () => {
@@ -451,28 +419,6 @@ test("atomic replay claims reject duplicate commands and fail closed on storage 
       }),
     ),
   ).toEqual({ ok: false, reason: "replay_unavailable" });
-});
-
-test("operator key rotation trusts both keys during overlap and denies the removed key", () => {
-  const envelope = signRunnerCommand({
-    keyId: "second",
-    privateKey: second.privateKey,
-    command: run,
-  });
-  const trustedKeys = new Map([
-    ["first", first.publicKey],
-    ["second", second.publicKey],
-  ]);
-  expect(verifyRunnerCommand(envelope, context({ trustedKeys })).ok).toBe(true);
-  trustedKeys.delete("second");
-  expect(verifyRunnerCommand(envelope, context({ trustedKeys }))).toEqual({
-    ok: false,
-    reason: "untrusted_key",
-  });
-  expect(verifyRunnerCommand({ ...signed(), signature: envelope.signature }, context())).toEqual({
-    ok: false,
-    reason: "invalid_signature",
-  });
 });
 
 test.each([
@@ -499,45 +445,32 @@ test.each([
   expect(RunnerRepositorySchema.safeParse({ ...repository, remoteUrl }).success).toBe(false);
 });
 
-test("valid signatures cannot authorize noncanonical JSON, unsupported payloads or envelope keys", () => {
-  const envelope = signed();
-  const bytes = Buffer.from(envelope.payload, "base64url");
-  const whitespace = Buffer.concat([Buffer.from(" "), bytes]);
-  const noncanonical = {
-    ...envelope,
-    payload: whitespace.toString("base64url"),
-    signature: sign(null, whitespace, first.privateKey).toString("base64url"),
-  };
-  expect(verifyRunnerCommand(noncanonical, context())).toEqual({
+test("noncanonical commands, unsupported payloads and unknown envelope keys are refused", () => {
+  const envelope = sent();
+  const extra = { ...run, profile: { ...profile, effort: undefined, extra: true } };
+  expect(checkRunnerCommand({ payload: extra }, context())).toEqual({
     ok: false,
-    reason: "noncanonical_payload",
+    reason: "invalid_payload",
   });
-  const unsupported = Buffer.from('{"type":"exec"}');
-  expect(
-    verifyRunnerCommand(
-      {
-        ...envelope,
-        payload: unsupported.toString("base64url"),
-        signature: sign(null, unsupported, first.privateKey).toString("base64url"),
-      },
-      context(),
-    ),
-  ).toEqual({ ok: false, reason: "invalid_payload" });
-  expect(verifyRunnerCommand({ ...envelope, credential: "fixture" }, context())).toEqual({
+  expect(checkRunnerCommand({ payload: { type: "exec" } }, context())).toEqual({
     ok: false,
-    reason: "invalid_envelope",
+    reason: "invalid_payload",
   });
-  expect(verifyRunnerCommand({ ...envelope, payload: `${envelope.payload}=` }, context())).toEqual({
-    ok: false,
-    reason: "invalid_envelope",
-  });
+  for (const invalid of [
+    { ...envelope, credential: "fixture" },
+    { ...envelope, signature: "fixture" },
+    { payload: "fixture" },
+    null,
+  ])
+    expect(checkRunnerCommand(invalid, context())).toEqual({
+      ok: false,
+      reason: "invalid_envelope",
+    });
 });
 
-test("signing refuses non-Ed25519 keys", () => {
-  const key = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  expect(() =>
-    signRunnerCommand({ keyId: "wrong", privateKey: key.privateKey, command: run }),
-  ).toThrow("Ed25519");
+test("a command that is too large is never put in an envelope", () => {
+  const prompt = "x".repeat(393_216);
+  expect(() => runnerCommandEnvelope({ ...run, prompt })).toThrow();
 });
 
 test("helper commands accept only bounded session-owned routing purposes", () => {
@@ -594,16 +527,16 @@ test("a review command names a Claude or Codex model and a base other than the c
     profile: { agent: "claude", model: "opus" },
     reviewCommand: { base: "b".repeat(40) },
   };
-  expect(RunnerCommandSchema.safeParse(review).success).toBe(true);
+  expect(taken(review)).toBe(true);
   for (const refused of [
-    { ...review, profile: { agent: "grok", model: "grok-4" } },
+    { ...review, profile: { agent: "opencode", model: "opencode/model" } },
     { ...review, profile: { agent: "claude", model: null } },
     { ...review, reviewCommand: { base: repository.baseSha } },
     { ...review, reviewCommand: { base: "main" } },
     { ...review, reviewCommand: { base: "b".repeat(40), prompt: "Also check docs" } },
     { ...review, type: "run" },
   ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
+    expect(taken(refused)).toBe(false);
 });
 
 test("a review command may carry the issue brief and earlier findings", () => {
@@ -662,47 +595,6 @@ test("a run command carries at most 16 well-formed Paws-defined tools within 32,
   expect(parses(wide(16))).toBe(true);
 });
 
-test("a repository summary helper names one repository and carries no tools or Slack thread", () => {
-  const helper = {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + 120_000,
-    sessionId: "summary-request",
-    sessionGeneration: 0,
-    purpose: "repository_summary",
-    profile,
-    prompt: "Summarise this README.",
-    summary: { repository: "acme/web" },
-  };
-  expect(RunnerCommandSchema.safeParse(helper).success).toBe(true);
-  for (const refused of [
-    { ...helper, summary: undefined },
-    { ...helper, summary: { repository: "acme" } },
-    { ...helper, summary: { repository: "acme/web/extra" } },
-    { ...helper, summary: { repository: "acme/web", token: "secret" } },
-    { ...helper, tools: [{ name: "linear_issue", description: "Read.", inputSchema: {} }] },
-    {
-      ...helper,
-      slack: {
-        requestId: "summary-request",
-        teamId: "T0ACME",
-        channelId: "C0GENERAL",
-        threadTs: "1795053091.151000",
-        memberUserId: "member-ada",
-        installGeneration: 0,
-      },
-    },
-    {
-      ...helper,
-      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
-    },
-    { ...helper, expiresAt: common.issuedAt + 120_001 },
-    { ...helper, prompt: "x".repeat(65_537) },
-    { ...helper, purpose: "classify", expiresAt: common.issuedAt + 60_000 },
-  ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
 test("a probe_distill helper runs under an account and carries no repositories or tools", () => {
   const distill = {
     ...common,
@@ -741,14 +633,7 @@ test("a signed probe_write helper names one repository and its probe path under 
     probe: { repository: "acme/web", path: ".agents/probes/no-raw-sql.ts" },
   };
   const bound = { now: 2000, accountBindings: new Set(["binding-ada"]) };
-  expect(
-    verifyRunnerCommand(signed(write), context({ ...bound, allowedRepositories: ["ACME/WEB"] })),
-  ).toEqual({ ok: true, command: write });
-  expect(verifyRunnerCommand(signed(write), context(bound))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/web",
-  });
+  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({ ok: true, command: write });
   for (const refused of [
     { ...write, account: undefined },
     { ...write, probe: undefined },
@@ -758,7 +643,6 @@ test("a signed probe_write helper names one repository and its probe path under 
     { ...write, probe: { repository: "acme/web", path: ".agents/probes/../x.ts" } },
     { ...write, probe: { repository: "acme/web", path: ".agents/probes/Rule.ts" } },
     { ...write, purpose: "probe_distill" },
-    { ...write, purpose: "repository_summary", summary: { repository: "acme/web" } },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
 });
@@ -821,6 +705,7 @@ test("run commands parse a Closeout focus with and without since", () => {
 test("run and checks commands carry a Closeout route and refuse a malformed one", () => {
   const closeoutRoute = {
     name: "config-only",
+    profile: "light",
     paths: ["config/**"],
     maxFiles: 2,
     maxLines: 10,
@@ -833,7 +718,8 @@ test("run and checks commands carry a Closeout route and refuse a malformed one"
     } as RunnerCommand);
     for (const refused of [
       { ...closeoutRoute, extra: true },
-      { ...closeoutRoute, review: "none" },
+      { ...closeoutRoute, profile: undefined },
+      { ...closeoutRoute, profile: "Light Checks" },
       { ...closeoutRoute, paths: Array.from({ length: 51 }, (_, i) => `p${i}/**`) },
       { ...closeoutRoute, paths: [] },
       { ...closeoutRoute, name: "Config Only" },
@@ -853,36 +739,25 @@ test("run commands accept optional Closeout skip lists", () => {
   expect(RunnerCommandSchema.safeParse({ ...run, carried: "lint" }).success).toBe(false);
 });
 
-test("a task carries offered tools under the host tool rules, and refuses any other key", () => {
-  const task = {
-    ...common,
-    type: "task",
-    runId: "run-1",
-    itemId: "item-1",
-    generation: 2,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "plan",
-    profile,
-    prompt: "Plan the project.",
+test("work carries offered tools under the host tool rules, and refuses any other key", () => {
+  const review = {
+    ...run,
+    type: "review",
     tools: [{ name: "consult_agent", description: "Ask another agent.", inputSchema: {} }],
   };
-  expect(RunnerCommandSchema.safeParse(task).success).toBe(true);
-  expect(RunnerCommandSchema.parse(task)).toEqual(task as RunnerCommand);
+  expect(RunnerCommandSchema.safeParse(review).success).toBe(true);
+  expect(RunnerCommandSchema.parse(review)).toEqual(review as RunnerCommand);
   for (const refused of [
-    { ...task, offeredTools: task.tools },
-    { ...task, tools: [{ name: "ask_team", description: "", inputSchema: {} }] },
-    { ...task, tools: [{ name: "Bad Name", description: "", inputSchema: {} }] },
+    { ...review, offeredTools: review.tools },
+    { ...review, tools: [{ name: "ask_team", description: "", inputSchema: {} }] },
+    { ...review, tools: [{ name: "Bad Name", description: "", inputSchema: {} }] },
   ]) {
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
     const claimCommand = mock(() => true);
-    expect(
-      verifyRunnerCommand(
-        signPayload("first", first.privateKey, refused),
-        context({ claimCommand }),
-      ),
-    ).toEqual({ ok: false, reason: "invalid_payload" });
+    expect(checkRunnerCommand({ payload: refused }, context({ claimCommand }))).toEqual({
+      ok: false,
+      reason: "invalid_payload",
+    });
     expect(claimCommand).not.toHaveBeenCalled();
   }
 });
@@ -919,34 +794,10 @@ test("a consult helper reads up to five repositories and carries no tools, conve
         installGeneration: 2,
       },
     },
-    { ...helper, summary: { repository: "acme/web" } },
     { ...helper, prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2 + 1) },
     { ...helper, expiresAt: common.issuedAt + 900_001 },
     { ...helper, repositories: ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"] },
     { ...helper, repositories: ["acme/web", "acme/web"] },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
-test("a stored review and its result from before the reviewer fallback was removed still load", () => {
-  const { prompt, ...rest } = run as Extract<RunnerCommand, { type: "run" }>;
-  const review = { ...rest, type: "review", prompt };
-  expect(RunnerCommandSchema.safeParse({ ...review, fallback: true }).success).toBe(false);
-  expect(StoredRunnerCommandSchema.parse({ ...review, fallback: true })).toEqual(
-    RunnerCommandSchema.parse(review),
-  );
-  const result = {
-    executionId: "01J00000000000000000000009",
-    commandId: "command-1",
-    role: "reviewer",
-    stopReason: "end_turn",
-    cancelled: false,
-    timedOut: false,
-    authRequired: false,
-    agentExited: true,
-    identity: { session: "s", model: "m", provider: "p" },
-  };
-  expect(
-    StoredRunnerResultSchema.parse({ ...result, identity: { ...result.identity, fallback: true } }),
-  ).toEqual(StoredRunnerResultSchema.parse(result));
 });

@@ -16,6 +16,8 @@ import type {
   PolicyImport,
   PolicyItem,
   PolicyPreview,
+  PolicyProfile,
+  PolicyProfiles,
   PolicyReview,
   PolicyVerify,
   PolicyRule,
@@ -276,6 +278,7 @@ function decodeDocument(value: unknown): PolicyDocument {
   if (value.rerun !== undefined) document.rerun = decodeRerun(value.rerun);
   if (value.review_first !== undefined)
     document.review_first = decodeReviewFirst(value.review_first);
+  if (value.profiles !== undefined) document.profiles = decodeProfiles(value.profiles);
   if (value.setup !== undefined) document.setup = decodeSetup(value.setup);
   return document;
 }
@@ -348,22 +351,30 @@ function decodeReviewFirst(value: unknown): ReviewFirstPolicy {
     : { since_reviews: expectStrings(value.since_reviews) };
 }
 
+function decodeProfiles(value: unknown): PolicyProfiles {
+  if (!isRecord(value)) throw new Error("document does not match the schema");
+  return Object.fromEntries(
+    Object.entries(value).map(([name, entry]) => {
+      if (!isRecord(entry)) throw new Error("document does not match the schema");
+      const profile: PolicyProfile = {};
+      if (entry.skip !== undefined) profile.skip = expectStrings(entry.skip);
+      if (entry.add !== undefined) profile.add = expectStrings(entry.add);
+      return [name, profile];
+    }),
+  );
+}
+
 function insideRoot(path: string): boolean {
   const normal = posix.normalize(path);
   return !path.startsWith("/") && normal !== ".." && !normal.startsWith("../");
 }
 
-function decodeDir(id: string, dir: string): string {
+function decodeDir(owner: string, dir: string): string {
   if (!insideRoot(dir) || dir === "." || dir.endsWith("/") || posix.normalize(dir) !== dir)
     throw new Error(
-      `item ${id}: dir ${dir} must be a normalized path inside the repository, such as apps/web`,
+      `${owner}: dir ${dir} must be a normalized path inside the repository, such as apps/web`,
     );
   return dir;
-}
-
-function inside(dir: string, path: string): boolean {
-  const normal = posix.normalize(path).replace(/\/+$/, "");
-  return normal === dir || normal.startsWith(`${dir}/`);
 }
 
 function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
@@ -412,13 +423,23 @@ function decodeImports(value: unknown): PolicyImport[] {
     if (!isRecord(entry) || typeof entry.path !== "string" || typeof entry.as !== "string") {
       throw new Error("document does not match the schema");
     }
-    return { path: entry.path, as: entry.as };
+    const decoded: PolicyImport = { path: entry.path, as: entry.as };
+    if (entry.paths !== undefined) decoded.paths = expectStrings(entry.paths);
+    if (entry.except !== undefined) decoded.except = expectStrings(entry.except);
+    if (entry.dir !== undefined)
+      decoded.dir = decodeDir(`import ${entry.as}`, expectString(entry.dir));
+    return decoded;
   });
 }
 
 function decodeItems(value: unknown): PolicyItem[] {
   if (!Array.isArray(value)) throw new Error("document does not match the schema");
-  return value.map(decodeItem);
+  return value.map((entry) => {
+    const item = decodeItem(entry);
+    if (isRecord(entry) && entry.after !== undefined) item.after = expectStrings(entry.after);
+    if (isRecord(entry) && entry.optional === true) item.optional = true;
+    return item;
+  });
 }
 
 function decodeItem(value: unknown): PolicyItem {
@@ -437,6 +458,7 @@ function decodeItem(value: unknown): PolicyItem {
     };
     if (paths !== undefined) item.paths = paths;
     if (value.except !== undefined) item.except = expectStrings(value.except);
+    if (value.run_in === "ci") item.run_in = "ci";
     if (value.ci !== undefined) item.ci = expectString(value.ci);
     if (recheck !== undefined) item.recheck = recheck;
     if (value.since !== undefined) {
@@ -447,13 +469,7 @@ function decodeItem(value: unknown): PolicyItem {
       item.since = since;
     }
     if (value.select !== undefined) item.select = decodeSelect(item, value.select);
-    if (value.dir !== undefined) item.dir = decodeDir(value.id, expectString(value.dir));
-    const dir = item.dir;
-    const outside = dir && item.select?.package_roots?.find((root) => !inside(dir, root));
-    if (outside)
-      throw new Error(
-        `item ${value.id}: select.package_roots entry ${outside} is outside dir ${dir}`,
-      );
+    if (value.dir !== undefined) item.dir = decodeDir(`item ${value.id}`, expectString(value.dir));
     if (value.parallel !== undefined) item.parallel = value.parallel === true;
     if (value.fast !== undefined) item.fast = expectBoolean(value.fast);
     if (isRecord(value.resources))
@@ -472,6 +488,8 @@ function decodeItem(value: unknown): PolicyItem {
       independence: decodeIndependence(value.independence),
       failOn: expectSeverity(value.failOn),
     };
+    if (value.issueMatch === "inform" || value.issueMatch === "block" || value.issueMatch === "off")
+      item.issueMatch = value.issueMatch;
     if (value.scope !== undefined) item.scope = expectReviewScope(value.scope);
     if (value.parallel !== undefined) item.parallel = value.parallel === true;
     if (value.minChangedLines !== undefined)

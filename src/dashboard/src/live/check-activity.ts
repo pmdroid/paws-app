@@ -15,7 +15,7 @@ import {
 } from "../../../db";
 import type { StatusCheck, StatusCheckWait, StatusVerdict } from "../contract";
 import { journalCaught } from "../journal";
-import { redactCloseoutText } from "../server/artifact";
+import { redactCloseoutText } from "../../../runner-transcripts";
 
 type EventRow =
   ReturnType<typeof runnerEventsAfterSteps> extends Steps<(infer Row)[]> ? Row : never;

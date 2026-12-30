@@ -49,7 +49,7 @@ const OPTIONAL_PARTS = {
   memberAccess: [],
   mergedSince: [],
   attach: [],
-  agentReadToken: [],
+  agentRead: [],
   health: [],
 } as const satisfies Partial<Record<keyof CodeHost, readonly string[]>>;
 
@@ -96,6 +96,7 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     branch: CONTRACT_BRANCH,
     expectedHead: await branchHead(CONTRACT_BRANCH),
     base: await defaultBranch(),
+    draft: true,
     title: "Contract change",
     body: "Opened by the shared test.",
   });
@@ -163,6 +164,14 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     if (first.outcome !== "opened") return `the first gave ${first.outcome}`;
     if (second.outcome !== "found") return `the second gave ${second.outcome}`;
     if (second.change.ref.number !== first.change.ref.number) return "the second is another change";
+    if (first.change.draft) {
+      if (!second.change.draft) return "opening twice changed the draft";
+      if (ready(await host.changes.markReady(first.change.ref)) !== "ready")
+        return "draft not ready";
+      if (ready(await host.changes.read(first.change.ref))?.draft) return "still a draft";
+    }
+    if (ready(await host.changes.markReady(first.change.ref)) !== "ready")
+      return "marking ready twice failed";
     const found = ready(await host.changes.find(repository, CONTRACT_BRANCH));
     return found.some(({ ref }) => ref.number === first.change.ref.number)
       ? null

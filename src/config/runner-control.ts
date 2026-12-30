@@ -3,33 +3,31 @@ import { join } from "node:path";
 import type { EnvSource, PawsEnv } from "./env";
 import type { PawsRole } from "./runtime";
 
+/* Invariant: Null when Paws serves runners no address: neither its HTTPS dashboard nor a private enrollment address, which may be plain HTTP. */
 export function loadRunnerControl(source: EnvSource, env: PawsEnv) {
-  const hostname = source.PAWS_RUNNER_HOST?.trim();
-  const rawUrl = source.PAWS_RUNNER_URL?.trim();
-  const keyPath = source.PAWS_RUNNER_TLS_KEY_PATH?.trim();
-  const certPath = source.PAWS_RUNNER_TLS_CERT_PATH?.trim();
   const enrollment = loadRunnerEnrollment(source, env);
   const caPath = source.PAWS_RUNNER_CA_PATH?.trim() || null;
-  if (!hostname) {
-    if (rawUrl || keyPath || certPath)
+  if (caPath && enrollment?.url.startsWith("http:"))
+    throw new Error(
+      "PAWS_RUNNER_CA_PATH needs an https PAWS_RUNNER_ENROLLMENT_URL: a plain HTTP address has no certificate to trust.",
+    );
+  const servesHttps = source.PAWS_PUBLIC_DASHBOARD === "1" || !!source.PAWS_TLS_CERT_PATH?.trim();
+  const publicUrl = servesHttps && env.publicUrl !== null ? URL.parse(env.publicUrl) : null;
+  if (enrollment === null && publicUrl?.protocol !== "https:") {
+    if (caPath)
       throw new Error(
-        "PAWS_RUNNER_URL, PAWS_RUNNER_TLS_KEY_PATH and PAWS_RUNNER_TLS_CERT_PATH require PAWS_RUNNER_HOST.",
-      );
-    if (enrollment || caPath)
-      throw new Error(
-        "PAWS_RUNNER_ENROLLMENT_HOST and PAWS_RUNNER_CA_PATH require PAWS_RUNNER_HOST.",
+        "PAWS_RUNNER_CA_PATH requires an HTTPS address: the public dashboard's PAWS_PUBLIC_URL or PAWS_RUNNER_ENROLLMENT_HOST.",
       );
     return null;
   }
-  return {
-    hostname: bindHost(hostname, "PAWS_RUNNER_HOST"),
-    port: bindPort(source.PAWS_RUNNER_PORT ?? "8788", "PAWS_RUNNER_PORT"),
-    url: rawUrl ? runnerOrigin(rawUrl, "PAWS_RUNNER_URL") : null,
-    tls: keyPath || certPath ? { keyPath: keyPath ?? "", certPath: certPath ?? "" } : null,
-    enrollment,
-    caPath,
-    root: runnerIdentityRoot(env.home),
-  };
+  return { enrollment, caPath, root: runnerIdentityRoot(env.home) };
+}
+
+/* Invariant: The address a network plugin gives this computer adds to the ones above. Port 8789 is the private enrollment address, 8787 the dashboard. */
+export function loadNetworkControl(source: EnvSource, env: PawsEnv) {
+  const port = bindPort(source.PAWS_RUNNER_NETWORK_PORT ?? "8791", "PAWS_RUNNER_NETWORK_PORT");
+  if (port === 0) throw new Error("PAWS_RUNNER_NETWORK_PORT must be an integer from 1 to 65535.");
+  return { port, control: { enrollment: null, caPath: null, root: runnerIdentityRoot(env.home) } };
 }
 
 function loadRunnerEnrollment(source: EnvSource, env: PawsEnv) {
@@ -41,7 +39,7 @@ function loadRunnerEnrollment(source: EnvSource, env: PawsEnv) {
       "PAWS_RUNNER_ENROLLMENT_HOST and PAWS_RUNNER_ENROLLMENT_URL must be set together.",
     );
   const url = runnerOrigin(rawUrl, "PAWS_RUNNER_ENROLLMENT_URL");
-  /* Why: An issue VM reaches the host through a relay, and Linux drops relayed packets to loopback unless route_localnet is on. */
+  /* Why: An issue VM reaches Paws through its gateway or the network. In the VM a loopback address is the VM itself, and the host drops packets routed to its loopback unless route_localnet is on. */
   if (isLoopback(bindHost(hostname, "PAWS_RUNNER_ENROLLMENT_HOST")))
     throw new Error(
       "PAWS_RUNNER_ENROLLMENT_HOST must be an address issue VMs can reach, not loopback.",
@@ -103,17 +101,18 @@ export function loadRunnerRoles(
   return { listener: null, dispatch: dispatches ? { root: runnerIdentityRoot(env.home) } : null };
 }
 
+/* Why: Local and on-premises installs often have no certificate between Paws and their runners, so the private address may be plain HTTP. Every runner token then crosses that network unencrypted. */
 function runnerOrigin(value: string, variable: string): string {
   const url = URL.parse(value);
   if (
     url === null ||
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && url.protocol !== "http:") ||
     url.username !== "" ||
     url.password !== "" ||
     url.pathname !== "/" ||
     url.search !== "" ||
     url.hash !== ""
   )
-    throw new Error(`${variable} must be an HTTPS origin.`);
+    throw new Error(`${variable} must be an HTTP or HTTPS origin.`);
   return url.origin;
 }

@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,16 +9,17 @@ import {
   listRunnerOverview,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerCapacity,
+  recordRunnerConversationsSteps,
   recordRunnerHostStatus,
   runnerHelperAvailability,
   runnerOccupancy,
 } from "../db";
-import { MINIMUM_RUNNER_VERSION, RUNNER_CONVERSATION_MS } from "../runner-protocol";
+import { RUNNER_CONVERSATION_MS } from "../runner-protocol";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../workspace";
 import { createRunnerHelpers } from ".";
 import { legacyHelper } from "../../test/legacy-runner-helper";
 import { sqlRun, tempStore } from "../../test/pglite";
+import { CURRENT_RUNNER_RELEASE } from "../../test/pglite-fixtures";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -58,17 +58,10 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
       teamId: "team",
       observedAtMs: now,
     });
-  await recordRunnerCapacity(db, "runner", 1, 1, conversations);
-  await recordRunnerHostStatus(
-    db,
-    "runner",
-    { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
-    now,
-  );
+  await db.run((q) => recordRunnerConversationsSteps(q, "runner", conversations));
+  await recordRunnerHostStatus(db, "runner", { runnerVersion: CURRENT_RUNNER_RELEASE }, now);
   const helpers = createRunnerHelpers({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     now: () => now,
   });
   const dispatch = async (

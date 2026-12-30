@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { throwawayEnvironment } from "../scripts/throwaway-environment";
+import { EXECUTION_TAG_ENV } from "../src/process";
 import { runProof } from "./proofs/harness";
 import firstAgent from "./proofs/standalone-first-agent";
 
@@ -19,6 +20,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
     root = throwaway.root;
     const { PATH: _path, ...env } = throwaway.env;
     Object.assign(process.env, env);
+    delete process.env[EXECUTION_TAG_ENV];
     const result = await runProof("standalone-first-agent", firstAgent, root);
     expect(result.assertions.filter((entry) => !entry.passed)).toEqual([]);
     expect(result.assertions.length).toBe(12);

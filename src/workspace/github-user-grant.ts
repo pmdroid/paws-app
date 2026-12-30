@@ -52,7 +52,7 @@ export function createGitHubUserGrants(options: {
   async function usable(workspaceId: string, userId: string) {
     let grant: StoredGrant | null;
     try {
-      const text = readSecretFile(file(workspaceId, userId), false);
+      const text = readSecretFile(file(workspaceId, userId));
       if (text === null) return null;
       grant = storedGrant(JSON.parse(text) as StoredGrant);
     } catch (caught) {
@@ -114,12 +114,15 @@ export function createGitHubUserGrants(options: {
       githubId: number,
       body: unknown,
       saveIdentity: () => Promise<void>,
+      wanted: () => Promise<boolean>,
     ) {
-      const grant = parseGrant(githubId, body, now());
-      if (grant === null) journalCaught(new Error(UNKEPT), "github-user-grant.link", null);
       return serial(workspaceId, userId, async () => {
         await saveIdentity();
-        if (grant !== null) await save(workspaceId, userId, grant);
+        // Security: Asked in the queue that also clears grants, so a person who turns it off meanwhile keeps none.
+        if (!(await wanted())) return clear(workspaceId, userId);
+        const grant = parseGrant(githubId, body, now());
+        if (grant === null) journalCaught(new Error(UNKEPT), "github-user-grant.link", null);
+        else await save(workspaceId, userId, grant);
       });
     },
     clear: (workspaceId: string, userId: string) =>

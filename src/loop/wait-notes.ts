@@ -1,22 +1,20 @@
 import {
-  isResponseTaskMode,
   JOB_KIND,
   ordinal,
   OUTBOX_ACTIVITY,
+  OWNER_CAP_WAIT,
   queueLine,
   RunnerModelUnavailable,
 } from "../core";
 import {
+  currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
-  failWorkItemSteps,
   fixRoundsSteps,
   getQueuePosition,
-  getTaskModeSteps,
   getWorkItemSteps,
   hasOpenItemJobSteps,
   latestRestartEventSteps,
   missingModelOptions,
-  queueWaitSince,
   usageLimitLine,
   type Db,
   type ItemRunnerVerdicts,
@@ -25,6 +23,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import { overlapLine, type ItemWait } from "../scheduler";
+import { askStoppedBlockersSteps } from "./stopped-blockers";
 import { queuedNoticeSteps } from "./fix-round-notice";
 import { questionSession } from "./item-reads";
 import { postSteps } from "./progress-posts";
@@ -41,14 +40,22 @@ export type WaitNoteState = {
     missing: RunnerModelUnavailable,
   ) => Steps<boolean>;
   readonly fixAttemptLimitSteps: (q: Q, item: WorkItemRecord, reason: string) => Steps<number>;
-  readonly queueStartTimeoutHours: () => number;
 };
 
 export async function noteWaits(
   state: WaitNoteState,
   waits: readonly ItemWait[],
   modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+  blocked: readonly string[] = [],
+  origin?: string | null,
 ): Promise<void> {
+  for (const id of blocked)
+    await state.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, id, true);
+      if (item?.state === "queued" && !item.cancelRequested)
+        yield* askStoppedBlockersSteps(q, item, state.now(), origin);
+    });
+
   const current = new Set(waits.map((wait) => wait.itemId));
   const faces = state.waitFaces();
   for (const itemId of faces.keys()) if (!current.has(itemId)) faces.delete(itemId);
@@ -71,7 +78,6 @@ function* noteWaitSteps(
   const item = yield* getWorkItemSteps(q, wait.itemId, wait.kind === "runner" && !!verdicts?.model);
   if (!item || item.version !== wait.version) return;
   if (wait.kind === "runner" && verdicts?.model) {
-    if (verdicts.awaitingModelAnswer) return;
     const options = missingModelOptions(verdicts.runners);
     if (
       options &&
@@ -86,15 +92,9 @@ function* noteWaitSteps(
   if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
     yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey);
     state.waitFaces().set(wait.itemId, face);
-    return;
+    if (!wait.restart) return;
   }
-  const mode = yield* getTaskModeSteps(q, item.id);
-  const progress = yield* sessionProgressSteps(
-    state,
-    q,
-    item,
-    isResponseTaskMode(mode) ? mode : "code",
-  );
+  const progress = yield* sessionProgressSteps(state, q, item);
   if (!progress) return;
   const name = item.key;
   if (wait.kind === "blocked") {
@@ -109,12 +109,13 @@ function* noteWaitSteps(
       true,
     );
   } else if (wait.kind === "runner" && wait.restart) {
+    const reason = wait.capped ? OWNER_CAP_WAIT : wait.noRunner;
     const limit = yield* state.fixAttemptLimitSteps(q, item, wait.restart);
     const restarted = yield* latestRestartEventSteps(q, item.id);
     if (restarted) yield* progress.restart(q, wait.restart, round, restarted.version, limit);
     yield* progress.restartWait(
       q,
-      `${name}: waiting for a runner to ${
+      `${name}: waiting${wait.capped ? "" : " for a runner"} to ${
         wait.restart === "ci"
           ? `fix CI (${round} of ${limit})`
           : wait.restart === "review"
@@ -122,15 +123,23 @@ function* noteWaitSteps(
             : wait.restart === "conflict"
               ? "resolve a merge conflict"
               : `fix Closeout findings (${round} of ${limit})`
-      }`,
+      }${reason ? ". " + reason : ""}`,
     );
-  } else if (wait.kind === "runner")
+  } else if (wait.kind === "runner" && wait.capped)
+    yield* progress.wait(
+      q,
+      "Wait for the owner to finish another task",
+      `${name}: ${OWNER_CAP_WAIT}`,
+    );
+  else if (wait.kind === "runner")
     yield* progress.wait(
       q,
       "Wait for a runner",
       wait.noRunner
         ? `${name}: ${wait.noRunner}`
-        : `${name}: ${ordinal(wait.position)} in line for a runner`,
+        : wait.position === null
+          ? `${name}: waiting for a runner`
+          : `${name}: ${ordinal(wait.position)} in line for a runner`,
     );
   else if (wait.kind === "paused")
     yield* progress.status(q, `${name}: paused by ${wait.by ?? "a workspace member"}`);
@@ -142,31 +151,27 @@ function* noteWaitSteps(
 
 export async function noteQueued(state: WaitNoteState, itemIds: readonly string[]): Promise<void> {
   const now = state.now();
-  const hours = state.queueStartTimeoutHours();
   for (const id of itemIds) {
     const item = await state.store.run((q) => getWorkItemSteps(q, id));
     if (!item || item.state !== "queued" || item.cancelRequested) continue;
     if (await state.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.start, item.id))) continue;
     const name = item.key;
-    if (
-      now - (await queueWaitSince(state.store, item.id, item.version, now)) >=
-      hours * 3_600_000
-    ) {
-      await state.store.transaction((q) =>
-        failWorkItemSteps(
-          q,
-          item,
-          "start_timeout",
-          `Paws couldn't start ${name} within ${hours === 1 ? "1 hour" : `${hours} hours`} because every runner slot stayed busy. Delegate it again to retry.`,
-          now,
-        ),
-      );
-      continue;
-    }
+    const wait = await state.store.run((q) => currentItemQueueWaitSteps(q, id));
+    const position = await getQueuePosition(state.store, item.id);
+    const queued = position?.waitingFor;
+    const reason =
+      wait && wait.line !== "Waiting for a free runner"
+        ? { kind: "runner" as const, text: wait.line }
+        : queued?.kind === "slots"
+          ? null
+          : queued;
+    const line = reason
+      ? reason.kind === "quota"
+        ? usageLimitLine(reason.agentLabel ?? reason.agent ?? "The agent", reason.until ?? null)
+        : reason.text.replace(/\.$/, "")
+      : "Waiting for a free runner";
     await state.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
     const sessionId = questionSession(item);
-    const position = await getQueuePosition(state.store, item.id);
-    const reason = position?.waitingFor?.kind === "slots" ? null : (position?.waitingFor ?? null);
     await state.store.transaction((q) =>
       enqueueOutboxOnceSteps(q, {
         target: OUTBOX_ACTIVITY.target,
@@ -177,11 +182,13 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
           sessionId,
           itemId: item.id,
           kind: "thought",
-          body: reason
-            ? reason.kind === "quota"
-              ? `Queued. ${usageLimitLine(reason.agent ?? "the agent", reason.until ?? null, reason.agentLabel)}. Paws starts ${name} when the quota is back or a runner can take it.`
-              : `Queued. ${reason.text.replace(/\.$/, "")}. Paws starts ${name} once a runner can take it.`
-            : `${position ? queueLine(position) : "Queued: every runner slot is busy."} Paws starts ${name} when a slot frees.`,
+          body: wait?.capped
+            ? `Queued. ${line}.`
+            : reason
+              ? reason.kind === "quota"
+                ? `Queued. ${line}. Paws starts ${name} when the quota is back or a runner can take it.`
+                : `Queued. ${line}. Paws starts ${name} once a runner can take it.`
+              : `${position ? queueLine(position) : "Queued. Waiting for a free runner."} Paws starts ${name} when a slot frees.`,
         },
         now,
       }),

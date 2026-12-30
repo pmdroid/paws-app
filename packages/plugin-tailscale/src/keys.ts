@@ -102,7 +102,7 @@ export function createTailnetKeys(options: TailnetKeysOptions): TailnetKeys {
           error.status < 500;
         throw new TailnetKeyError(
           refused
-            ? `Tailscale would not make an auth key for ${vm} with the OAuth client saved on Workspace › Runner VMs: ${error.message} Check it there.`
+            ? `Tailscale would not make an auth key for ${vm} with the OAuth client saved on the Tailscale page under Workspace › Plugins: ${error.message} An admin can check it there.`
             : `Paws could not reach Tailscale to make an auth key for ${vm}.`,
           refused ? "rejected" : "failed",
           { cause: error },

@@ -1,33 +1,29 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { executeRunnerCommand } from "../../src/runner-worker";
 import { RunnerJobSchema } from "../../src/runner-execution";
 import { RUNNER_ACCOUNT, signInRunnerAccount } from "../runner-account-home";
+import { sourceRepository } from "./source-repository";
 
 export async function probeRunnerUserAccess(root: string) {
   assert(process.getuid!() > 0);
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const source = join(root, "source");
+  const source = sourceRepository(root, { tracked: "source-original" });
   const home = join(root, "member-home");
   const cache = join(home, ".cache");
   const workRoot = join(root, "tasks");
-  for (const directory of [source, home, cache, workRoot]) mkdirSync(directory, { mode: 0o700 });
+  for (const directory of [home, cache, workRoot]) mkdirSync(directory, { mode: 0o700 });
   mkdirSync(join(home, ".codex"), { mode: 0o700 });
   writeFileSync(join(home, ".codex", "existing-login"), "synthetic-preserved-login");
   const accountHome = signInRunnerAccount(home, "claude");
-  writeFileSync(join(source, "tracked"), "source-original");
-  chmodSync(join(source, "tracked"), 0o440);
-  chmodSync(source, 0o550);
   const prepared: Promise<unknown>[] = [];
   const workspaces: string[] = [];
   for (const index of [1, 2]) {
     const executionId = "01J0000000000000000000000" + index;
-    const workspace = join(workRoot, executionId);
+    const workspace = join(workRoot, "run-" + index);
     const outputDirectory = join(root, "output-" + index);
-    mkdirSync(workspace, { mode: 0o700 });
-    chmodSync(workspace, 0o770);
-    mkdirSync(outputDirectory, { mode: 0o750 });
+    mkdirSync(outputDirectory, { mode: 0o700 });
     const external = join(cache, "host-file-" + index);
     writeFileSync(external, "host-readable");
     const trace = join(root, "agent-" + index + ".json");
@@ -50,7 +46,7 @@ export async function probeRunnerUserAccess(root: string) {
           { type: "fs_write", path: external, content: "host-write-" + index },
           {
             type: "fs_write",
-            path: join(workspace, "repository", "tracked"),
+            path: join(workspace, "tracked"),
             content: "private-copy-" + index,
           },
           {
@@ -82,37 +78,28 @@ export async function probeRunnerUserAccess(root: string) {
       executionId,
       command: {
         id: "command-" + index,
-        type: "task",
+        type: "run",
         runnerId: "runner",
         workspaceId: "workspace",
         runId: "run-" + index,
         itemId: "item-" + index,
         generation: 1,
-        sessionId: "session-" + index,
-        sessionGeneration: 1,
-        taskModeGeneration: 1,
-        purpose: "artifact",
         issuedAt: now,
         expiresAt: now + 60_000,
         profile: { agent: "claude", model: "fixture-model" },
         account: RUNNER_ACCOUNT,
-        prompt: "Create the requested artifact.",
-        repository: {
-          owner: "fixture",
-          repo: "source",
-          remoteUrl: "https://github.com/fixture/source.git",
-          baseSha: "a".repeat(40),
-        },
+        prompt: "Make the requested change.",
+        repository: source.repository,
+        checkpoint: false,
       },
     });
     prepared.push(
       executeRunnerCommand({
         job,
-        repositorySnapshot: source,
+        repositoryBundle: source.bundle,
         outputDirectory,
         workRoot,
         home,
-        resultsGid: process.getgid!(),
         launch: {
           command: process.execPath,
           args: [join(import.meta.dir, "../../src/acp/testing/fake-agent.ts"), trace, script],
@@ -131,18 +118,14 @@ export async function probeRunnerUserAccess(root: string) {
           ),
         );
         assert.equal(readFileSync(external, "utf8"), "host-write-" + index);
-        assert.equal(
-          readFileSync(join(workspace, "repository", "tracked"), "utf8"),
-          "private-copy-" + index,
-        );
+        assert.equal(readFileSync(join(workspace, "tracked"), "utf8"), "private-copy-" + index);
         return result;
       }),
     );
     workspaces.push(workspace);
   }
   await Promise.all(prepared);
-  chmodSync(source, 0o700);
-  assert.equal(readFileSync(join(source, "tracked"), "utf8"), "source-original");
+  assert.equal(readFileSync(join(source.path, "tracked"), "utf8"), "source-original");
   assert.equal(readFileSync(join(cache, "terminal-result"), "utf8"), "host-terminal");
   assert.equal(
     readFileSync(join(home, ".codex", "existing-login"), "utf8"),

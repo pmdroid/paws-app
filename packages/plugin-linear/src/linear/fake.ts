@@ -180,6 +180,7 @@ export function createFakeTracker(epics: readonly EpicSnapshot[] = []): FakeTrac
       );
       if (existing < 0) attachments.push(input);
       else attachments[existing] = input;
+      return input.id;
     },
     epics: byId,
     briefParents,

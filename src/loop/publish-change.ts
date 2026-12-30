@@ -7,7 +7,6 @@ import {
 } from "../git";
 import { journalCaught } from "../journal";
 import type { Change, ChangeRef, CodeHost, HostAnswer, RepositoryId } from "../plugins";
-import { PullRequestWithheldError } from "./publication";
 
 const BASE = "main";
 
@@ -31,6 +30,7 @@ export type PublishChangeInput = Readonly<{
   repository: RepositoryId;
   itemId: string;
   issue: string;
+  early?: boolean;
   closes?: boolean | string;
   title: string;
   description?: string;
@@ -51,6 +51,7 @@ export type PublishChangeInput = Readonly<{
 
 export type PublishedChange = Readonly<{
   outcome: "published";
+  draft?: boolean;
   branch: string;
   head: string;
   pull: { number: number; url: string; body: string };
@@ -63,20 +64,13 @@ export type PublishChangeResult =
   | Readonly<{ outcome: "merged"; number: number; url: string; commit: string | null }>
   | Readonly<{ outcome: "closed"; number: number }>
   | Readonly<{ outcome: "foreign"; number: number; url: string }>
-  | Readonly<{ outcome: "withheld"; number: number | null }>
   | Readonly<{ outcome: "nothing_to_open" }>;
 
-/* Invariant: Pushes and opens only what Closeout accepted. */
+/* Invariant: Only early CI publication may precede Closeout acceptance. */
 export async function publishChange(input: PublishChangeInput): Promise<PublishChangeResult> {
-  try {
-    return await (input.linkedPull === undefined
-      ? publishOwnChange(input)
-      : publishLinkedChange(input, input.linkedPull));
-  } catch (error) {
-    if (error instanceof PullRequestWithheldError)
-      return { outcome: "withheld", number: error.pullNumber };
-    throw error;
-  }
+  return input.linkedPull === undefined
+    ? publishOwnChange(input)
+    : publishLinkedChange(input, input.linkedPull);
 }
 
 async function publishOwnChange(input: PublishChangeInput): Promise<PublishChangeResult> {
@@ -103,28 +97,29 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
   const published = (change: Change, evidence: string): PublishedChange => ({
     outcome: "published",
     ...pushed,
+    ...(change.draft === undefined ? {} : { draft: change.draft }),
     pull: { number: change.ref.number, url: change.url, body: change.body },
     evidence,
   });
   if (input.recordedPull !== undefined) {
     const recorded = await recordedChange(input, input.recordedPull, branch);
     if (recorded && "outcome" in recorded) return recorded;
-    if (recorded) return published(await updated(recorded.ref, text.body), text.evidence);
+    if (recorded)
+      return published(
+        input.early ? recorded : await updated(recorded.ref, text.body),
+        text.evidence,
+      );
   }
-  const opened = await changes
-    .open({
-      repository,
-      branch,
-      expectedHead: head,
-      base: BASE,
-      title,
-      body: text.body,
-      ...(member ? { member } : {}),
-    })
-    .catch(async (error: unknown) => {
-      if (!(error instanceof PullRequestWithheldError) || error.pullNumber !== null) throw error;
-      throw new PullRequestWithheldError(await openNumber(input, branch));
-    });
+  const opened = await changes.open({
+    draft: true,
+    repository,
+    branch,
+    expectedHead: head,
+    base: BASE,
+    title,
+    body: text.body,
+    ...(member ? { member } : {}),
+  });
   switch (opened.outcome) {
     case "nothing_to_open":
       return { outcome: "nothing_to_open" };
@@ -152,7 +147,7 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
     if (input.ownPulls && !input.ownPulls.includes(ref.number))
       return { outcome: "foreign", number: ref.number, url: change.url };
     const { body, evidence } = refusedText ?? text;
-    return published(await updated(ref, body), evidence);
+    return published(input.early ? change : await updated(ref, body), evidence);
   }
   // Why: The pull request exists now. A failure here must not lose it, because the next try would take it for someone else's.
   const author = member && memberRefused === undefined ? member.login : null;
@@ -230,6 +225,13 @@ async function publishLinkedChange(
   const pushed = await input.push();
   const change = await read();
   if ("outcome" in change) return change;
+  if (input.early)
+    return {
+      outcome: "published",
+      ...pushed,
+      pull: { number, url: change.url, body: change.body },
+      evidence: "",
+    };
   const marker = publishedMarker(pushed.head);
   const comments = readyValue(await changes.comments(ref));
   if (!comments.some(({ body }) => body.includes(marker)))
@@ -261,15 +263,6 @@ async function mustApprove(
     "opening as the member",
   );
   return false;
-}
-
-async function openNumber(
-  { host, repository }: PublishChangeInput,
-  branch: string,
-): Promise<number | null> {
-  const found = await host.changes.find(repository, branch).catch(() => null);
-  if (found?.state !== "ready") return null;
-  return found.value.find(({ state }) => state === "open")?.ref.number ?? null;
 }
 
 function withOpenedBy(evidence: string, line: string | null): string {

@@ -17,13 +17,14 @@ export function createWorkspaceGitHubActivation(db: Db, home: string) {
   const path = (id: string) => join(home, "secrets", `github-connect-${id}`);
   function template(): ActiveGitHubApp {
     const app = loadGitHubAppCredentials(home);
-    if (!app) throw new Error("Save the GitHub App in Workspace > Integrations first.");
+    if (!app)
+      throw new Error("Save the GitHub App on the GitHub page in Workspace › Plugins first.");
     const { privateKeyPem, webhookSecret: _, ...rest } = app;
     if (!privateKeyPem) throw new Error("GitHub App key unavailable.");
     return { ...rest, privateKeyPem, generation: 0 };
   }
   function read<T>(id: string): T {
-    const value = readSecretFile(path(id), false);
+    const value = readSecretFile(path(id));
     if (!value) throw new Error("GitHub activation secret unavailable.");
     return JSON.parse(value) as T;
   }

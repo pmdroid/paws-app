@@ -22,6 +22,26 @@ describe("runtime MCP contract examples", () => {
     expect(work.wait?.text).toContain("4 of 4 slots busy");
   });
 
+  test("queued work whose issue VM is starting waits for that VM, not a slot", () => {
+    const work = summaryOf(
+      {
+        ...EXAMPLES.queued,
+        queue: undefined,
+        held: { reason: "slot", blockers: ["Waiting for its issue VM to be created"] },
+        doing: { kind: "vm", runners: [], since: EXAMPLES.queued.doing!.since },
+      },
+      now,
+    );
+    expect(WorkSummarySchema.parse(work)).toEqual(work);
+    expect(work.execution).toMatchObject({ state: "waiting", proof: null });
+    expect(work.wait).toEqual({
+      kind: "runner",
+      text: "Waits for its issue VM to start.",
+      until: null,
+      blockers: ["Waiting for its issue VM to be created"],
+    });
+  });
+
   test("executing work names its runner and the lease that proves it", () => {
     const work = summaryOf(EXAMPLES.executing, now);
     expect(work.execution).toMatchObject({

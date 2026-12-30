@@ -1,19 +1,38 @@
-import { SUPPORTED_AGENTS } from "../core";
-import { opencodeSession } from "../../packages/plugin-opencode/src/session";
-import { claudeSession } from "../../packages/plugin-claude/src/session";
-import { codexSession } from "../../packages/plugin-codex/src/session";
+import { claudeRunner } from "../../packages/plugin-claude/src/runner";
+import { codexRunner } from "../../packages/plugin-codex/src/runner";
+import { openCodeSide } from "../../packages/plugin-opencode/src/runner";
 
-import { validateAgentProvider } from "./agent-provider";
-import type { AgentProvider } from "./api";
+import type { RunnerAgentCredentialFiles, RunnerAgentRules } from "../runner-protocol";
+import { isOwnAgent, validateAgentProvider as checkAgentProvider } from "./agent-provider";
+import { signInEnd, withoutRenewal } from "./agent-sign-in";
+import type { AgentProvider, AgentRunnerSide } from "./api";
 import Ajv2020 from "ajv/dist/2020";
 import { z } from "zod";
 
 import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition } from "./api";
-import { oldSettingsField, VM_KEY_SLOT, vmKeyOf } from "./settings";
+import { isPluginHost, pluginAddress } from "./plugin-host";
+import { misplacedConfigSchema, settingsPart, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
 
-export { runSettingsOf, VM_KEY_SLOT, settingNames, settingScope, vmKeyOf } from "./settings";
-export { vmSettingsOf, vmSettingValues } from "./vm-settings";
+export { isPluginHost, pluginAddress } from "./plugin-host";
+export {
+  runSettingsOf,
+  VM_KEY_SLOT,
+  settingNames,
+  settingScope,
+  settingsPart,
+  TRACKER_BUTTONS,
+  vmKeyOf,
+  entrySlot,
+  movedSecret,
+  secretSlots,
+  settingEntries,
+  type EntrySecretSlot,
+  type SettingsEntry,
+} from "./settings";
+export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
+export { isPluginSettingsError } from "./settings-schema";
+export { validSettings } from "./settings-check";
 
 export {
   PLUGIN_API_VERSION,
@@ -23,6 +42,12 @@ export {
   type PluginSecretSlot,
   type PluginSettingsDeclaration,
   type PluginSettingsField,
+  type PluginAction,
+  type PluginActionContext,
+  type PluginActionResult,
+  type PluginFact,
+  type PluginActions,
+  type PluginSettingsStatus,
   type ConnectedApp,
   type JsonValue,
   type PluginDefinition,
@@ -32,6 +57,7 @@ export {
   type VmPluginSetupHost,
   type VmErrorCode,
   type VmExecResult,
+  type VmNetwork,
   type VmOperation,
   CodeHostError,
   isCodeHostError,
@@ -56,6 +82,7 @@ export {
   type IssueRequestOptions,
   type IssueSource,
   type IssueSourceHost,
+  type IssueSessionStart,
   type IssueSessionTarget,
   type StartedIssueSession,
   type IssueProjectScope,
@@ -86,6 +113,7 @@ const metadata = z.object({
   apiVersion: z.literal(PLUGIN_API_VERSION),
   implementationVersion: z.string().trim().min(1),
   needs: z.array(z.string().trim().min(1)),
+  hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
 });
 
 const NO_SETTINGS = { type: "object", additionalProperties: false };
@@ -104,13 +132,21 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       const fields = parsed.error.issues.map(({ path }) => path.join(".") || "registration");
       throw new Error(`Plugin "${name}" has invalid metadata: ${fields.join(", ")}.`);
     }
-    const old = oldSettingsField(definition);
-    if (old)
+    if (misplacedConfigSchema(definition))
       throw new Error(
-        `Plugin "${name}" declares its settings in "${old}", which this Paws doesn't read. Declare them in "settings" and build the plugin again.`,
+        `Plugin "${name}" declares its settings in "configSchema". Declare them in "settings".`,
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
+    if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
+      throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
+    const stray = definition.settings?.links?.find(
+      ({ url }) => !pluginAddress(url, definition.hosts),
+    );
+    if (stray)
+      throw new Error(
+        `Plugin "${name}" links "${stray.label}" to an address that isn't https on one of its hosts.`,
+      );
     if (definition.kind === "vm-provider" && !vmKeyOf(definition))
       throw new Error(`VM provider "${name}" needs a secret with the ID "${VM_KEY_SLOT}".`);
     if (
@@ -122,7 +158,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       throw new Error(`Invalid VM provider identity "${name}".`);
     const key = `${definition.kind}:${name}`;
     if (plugins.has(key)) throw new Error(`Duplicate plugin "${name}" (${definition.kind}).`);
-    const schema = definition.settings?.schema ?? definition.configSchema ?? NO_SETTINGS;
+    const own = definition.settings && settingsPart(definition.settings, "workspace");
+    const schema = own?.schema ?? definition.configSchema ?? NO_SETTINGS;
     let validate;
     let validateInput;
     try {
@@ -133,15 +170,16 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
         return compiled;
       };
       validate = compile(schema);
-      // Why: Beside its settings, an issue source describes its connection and a check its input. Paws would stop later on a broken one.
+      // Why: Beside its settings, a check describes its input. Paws would stop later on a broken one.
       validateInput = definition.settings ? compile(definition.configSchema ?? schema) : validate;
     } catch (error) {
       throw new Error(`Plugin "${name}" has an invalid config schema.`, { cause: error });
     }
-    // Why: A default may leave out what an admin has to fill in, but it must fit the schema.
-    const { defaults } = definition.settings ?? {};
-    if (defaults && !ajv.validate({ ...(schema as object), required: [] }, defaults))
-      throw new Error(`Plugin "${name}" has invalid settings.`);
+    // Why: Defaults and a preset may leave out what an admin has to fill in, but they must fit the schema.
+    const { defaults, presets = [], schema: whole } = definition.settings ?? {};
+    for (const values of [defaults, ...presets.map((preset) => preset.values)])
+      if (values && !ajv.validate({ ...whole, required: [] }, values))
+        throw new Error(`Plugin "${name}" has invalid settings.`);
     if (config !== undefined && !validateInput(config)) {
       throw new Error(`Plugin "${name}" has invalid startup config.`);
     }
@@ -169,13 +207,7 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
 
 export { checksStage } from "./builtins/checks";
 export { implementStage } from "./builtins/implement";
-export {
-  closeoutFocusPrompt,
-  closeoutPrompt,
-  hiddenPathsPrompt,
-  implementPrompt,
-  POST_UPDATE_PROMPT,
-} from "./builtins/implement/prompt";
+export { closeoutFocusPrompt, closeoutPrompt, implementPrompt } from "./builtins/implement/prompt";
 export { reviewStage } from "./builtins/review";
 
 export {
@@ -213,26 +245,79 @@ export {
 export { createFakeCodeHost, fakeCodeHostContext, type FakeHostCheck } from "./fake-code-host";
 
 export type * from "./agent-api";
+export type { OptionText } from "./option-text";
+export type * from "./agent-runner-api";
+export type * from "./inference-api";
+export { inferenceProviderProblem, takesKey } from "./inference-provider";
+export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
-export { agentSignIn } from "./agent-provider";
+export { codeHostGuide, type CodeHostGuide, type CodeHostSetupGuide } from "./code-host-guide";
+export {
+  agentProgramTarget,
+  agentSignIn,
+  isOwnAgent,
+  withSignIns,
+  type AgentWithSignIns,
+} from "./agent-provider";
+export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
+export { createFakeSettingsPlugin, type FakeSettingsPlugin } from "./fake-settings-plugin";
 export type * from "./exporter-api";
 
-const agentSessions = { claude: claudeSession, codex: codexSession, opencode: opencodeSession };
-export const sessionAgents = Object.keys(agentSessions) as (keyof typeof agentSessions)[];
-export function sessionFor<A extends keyof typeof agentSessions>(
+/* Security: These parts ship with the runner. An installed package is matched to them by its reserved
+ * agent ID and can't add a variable, a folder, an argument or a login file.
+ */
+const agentRunners = { claude: claudeRunner, codex: codexRunner, opencode: openCodeSide };
+export const runnerAgents = Object.keys(agentRunners) as (keyof typeof agentRunners)[];
+export function agentRunner<A extends keyof typeof agentRunners>(
   agent: A,
-): (typeof agentSessions)[A];
-export function sessionFor(
-  agent: string,
-): (typeof agentSessions)[keyof typeof agentSessions] | undefined;
-export function sessionFor(agent: string) {
-  return Object.hasOwn(agentSessions, agent)
-    ? agentSessions[agent as keyof typeof agentSessions]
+): (typeof agentRunners)[A];
+export function agentRunner(agent: string): AgentRunnerSide | undefined;
+export function agentRunner(agent: string): AgentRunnerSide | undefined {
+  return Object.hasOwn(agentRunners, agent)
+    ? agentRunners[agent as keyof typeof agentRunners]
     : undefined;
 }
+/* Security: What a command from Paws may ask of an agent that ships with the runner. */
+export function runnerAgentRules(agent: string): RunnerAgentRules | undefined {
+  const side = agentRunner(agent);
+  return (
+    side && {
+      protocols: side.route.protocols,
+      fullRoute: side.route.full,
+      reviews: side.review !== null,
+      routedReviews: !!side.review?.routed,
+    }
+  );
+}
+
+export const validateAgentProvider = (provider: AgentProvider) =>
+  checkAgentProvider(provider, runnerAgents);
+
+/* Invariant: All that the rest of Paws knows of an installed agent is what its plugin declares. */
+export function agentFacts(provider: AgentProvider) {
+  const { definition, label, hooks, review, reviewCommand, modelFamily } = provider;
+  const rules = runnerAgentRules(definition.name);
+  return {
+    label,
+    own: isOwnAgent(definition.name),
+    hooks,
+    review,
+    // Why: The runner side of a route ships with the runner, so only Paws' own agents have one.
+    route: rules ? { full: rules.fullRoute, reviews: rules.routedReviews } : null,
+    turnDatabase: !!agentRunner(definition.name)?.database,
+    ...(reviewCommand ? { reviewCommand } : {}),
+    ...(modelFamily ? { modelFamily } : {}),
+  };
+}
+
+const sides: readonly AgentRunnerSide[] = Object.values(agentRunners);
+export const unrenewableAccess = (files: RunnerAgentCredentialFiles) =>
+  withoutRenewal(sides, files);
+export const accessCredentialExpiry = (files: RunnerAgentCredentialFiles) =>
+  signInEnd(sides, files);
 
 export function createAgentProviderRegistry(options: {
   builtins: readonly AgentProvider[];
@@ -246,17 +331,11 @@ export function createAgentProviderRegistry(options: {
     validateAgentProvider(provider);
     const name = provider.definition.name;
     const builtin = options.builtins.includes(provider);
-    if (
-      name.length > 64 ||
-      name === "constructor" ||
-      name === "grok" ||
-      builtin !== SUPPORTED_AGENTS.some((id) => id === name)
-    )
+    if (name.length > 64 || name === "constructor" || builtin !== isOwnAgent(name))
       throw new Error(`Invalid or reserved agent provider "${name}".`);
     if (builtin || options.allowed.has(name)) available.set(name, provider);
   }
   return {
-    labels: () => new Map([...available].map(([name, p]) => [name, p.label])),
     list: () => registry.list().filter(({ name }) => available.has(name)),
     find: (id: string) => available.get(id),
     resolve(id: string) {
@@ -267,19 +346,24 @@ export function createAgentProviderRegistry(options: {
   };
 }
 
-/* Why: Only the runner uses it, to renew a Codex sign-in. */
-export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-export { defineApiKeySignIn } from "./key-check";
-
 export {
   runVmProviderContract,
   vmCapabilityProblem,
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
-export { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS } from "./shipped";
+export {
+  SETUP_PROVIDERS,
+  MOVED_PLUGINS,
+  shippedPluginLabel,
+  SHIPPED_PLUGIN_IDS,
+  usualAgentOf,
+} from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
+export type * from "./rulecheck-api";
+export type * from "./extension-api";
+export { rulecheckRunner } from "../../packages/plugin-rulecheck/src/runner";
 export { KNOWN_VMS, knownVm } from "./known-vms";
 export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";

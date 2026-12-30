@@ -1,3 +1,4 @@
+import { hasGuide } from "./onboarding";
 import { workspaceReader } from "./workspace-identity";
 import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
 import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
@@ -39,7 +40,6 @@ type Schedule = {
 
 export type NewWorkOptions = {
   repositories: string[];
-  modes: string[];
   proposals?: ProposedWork[];
   templates?: WorkTemplate[];
   schedules?: Schedule[];
@@ -48,7 +48,7 @@ export type NewWorkOptions = {
 };
 
 type LocalWork = {
-  codeRefusal: string | null;
+  refusal: string | null;
   missing: string[];
   empty: boolean;
   folders: LocalFolder[];
@@ -59,7 +59,6 @@ export type NewWorkFields = {
   brief: string;
   acceptanceCriteria: string;
   repository: string;
-  mode: string;
   proposedPriority?: ProposedPriority;
   /* Invariant: Files to attach to the work. They are sent with the form and kept before it starts. */
   files?: readonly File[];
@@ -73,7 +72,6 @@ export type ProposedWork = {
   brief: string;
   acceptanceCriteria: string | null;
   repository: string | null;
-  mode: string;
   proposedPriority?: ProposedPriority;
   proposedAt?: number;
   proposedBy?: string;
@@ -87,23 +85,7 @@ export type WorkTemplate = {
   brief: string;
   acceptanceCriteria: string | null;
   repository: string | null;
-  mode: string;
 };
-
-const MODE_LABELS: Record<string, string> = {
-  code: "Change code and open a pull request",
-  answer: "Answer a question",
-  artifact: "Make a file",
-  plan: "Write a plan",
-};
-
-// Why: Only work on a connected repository opens a pull request. Work on a folder doesn't.
-const modeLabel = (mode: string, folder: boolean): string =>
-  mode === "code" && folder ? "Change code" : (MODE_LABELS[mode] ?? mode);
-
-const onFolder = (repository: string | null, folders?: readonly LocalFolder[]): boolean =>
-  folders !== undefined &&
-  (repository === null ? folders.length > 0 : repository.startsWith("local:"));
 
 /* Why: An older issue names a folder the way people see it, so its name finds it too. */
 function offeredRepository(options: NewWorkOptions, wanted: string | null): string {
@@ -147,17 +129,12 @@ function newWorkDraftTarget(): DraftTarget {
   return { form: "new-work", targetId: "" };
 }
 
-function defaultNewWorkMode(options: NewWorkOptions): string {
-  return options.modes.includes("code") ? "code" : (options.modes[0] ?? "code");
-}
-
-function isNewWorkDraftEmpty(draft: NewWorkDraft, options: NewWorkOptions): boolean {
+function isNewWorkDraftEmpty(draft: NewWorkDraft): boolean {
   return (
     draft.title === "" &&
     draft.brief === "" &&
     draft.acceptanceCriteria === "" &&
     draft.repository === "" &&
-    draft.mode === defaultNewWorkMode(options) &&
     priorityOf(draft.proposedPriority) === "normal"
   );
 }
@@ -171,23 +148,21 @@ function readNewWorkDraft(options: NewWorkOptions): NewWorkDraft | null {
     const record = value as Record<string, unknown>;
     const text = (name: string) => (typeof record[name] === "string" ? record[name] : "");
     const repository = text("repository");
-    const mode = text("mode");
     const draft: NewWorkDraft = {
       title: text("title"),
       brief: text("brief"),
       acceptanceCriteria: text("acceptanceCriteria"),
       repository: offeredRepository(options, repository),
-      mode: options.modes.includes(mode) ? mode : defaultNewWorkMode(options),
       proposedPriority: priorityOf(record["proposedPriority"]),
     };
-    return isNewWorkDraftEmpty(draft, options) ? null : draft;
+    return isNewWorkDraftEmpty(draft) ? null : draft;
   } catch {
     return null;
   }
 }
 
-function writeNewWorkDraft(draft: NewWorkDraft, options: NewWorkOptions): void {
-  if (isNewWorkDraftEmpty(draft, options)) {
+function writeNewWorkDraft(draft: NewWorkDraft): void {
+  if (isNewWorkDraftEmpty(draft)) {
     writeTextDraft(newWorkDraftTarget(), null);
     return;
   }
@@ -198,7 +173,6 @@ function writeNewWorkDraft(draft: NewWorkDraft, options: NewWorkOptions): void {
       brief: draft.brief,
       acceptanceCriteria: draft.acceptanceCriteria,
       repository: draft.repository,
-      mode: draft.mode,
       proposedPriority: priorityOf(draft.proposedPriority),
     }),
   );
@@ -210,15 +184,13 @@ export function parseNewWorkOptions(body: unknown): NewWorkOptions | null {
   if (value["canStart"] !== true) return null;
   const strings = (entry: unknown): string[] =>
     Array.isArray(entry) ? entry.filter((item): item is string => typeof item === "string") : [];
-  const modes = strings(value["modes"]);
   const local = value["local"];
   return {
     repositories: strings(value["repositories"]),
-    modes: modes.length ? modes : ["code"],
     ...(record(local)
       ? {
           local: {
-            codeRefusal: typeof local["codeRefusal"] === "string" ? local["codeRefusal"] : null,
+            refusal: typeof local["refusal"] === "string" ? local["refusal"] : null,
             missing: strings(local["missing"]),
             empty: local["empty"] === true,
             folders: parseLocalFolders(local["folders"]),
@@ -246,7 +218,6 @@ function parsedProposal(value: unknown): ProposedWork | null {
     brief: text("brief") ?? "",
     acceptanceCriteria: text("acceptanceCriteria"),
     repository: text("repository"),
-    mode: text("mode") ?? "code",
     proposedPriority: priorityOf(value["proposedPriority"] ?? value["priority"]),
     ...(typeof value.proposedBy === "string" ? { proposedBy: value.proposedBy } : {}),
     ...(typeof value.proposedAt === "number" ? { proposedAt: value.proposedAt } : {}),
@@ -276,7 +247,6 @@ function parsedTemplate(value: unknown): WorkTemplate | null {
     brief: text("brief") ?? "",
     acceptanceCriteria: text("acceptanceCriteria"),
     repository: text("repository"),
-    mode: text("mode") ?? "code",
   };
 }
 
@@ -292,7 +262,7 @@ export function renderTemplateList(
   folders?: readonly LocalFolder[],
 ): string {
   const rows = templates.length
-    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(repositoryLabel(template.repository, folders))} · ${esc(modeLabel(template.mode, onFolder(template.repository, folders)))}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
+    ? `<ul role="list" class="flex min-w-0 flex-col gap-3">${templates.map((template) => `<li class="row" data-template-item="${esc(template.id)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(template.name)}</strong><span class="muted">${esc(template.title)}</span></div><p class="muted">${esc(repositoryLabel(template.repository, folders))}</p></div><div class="row wrap"><button type="button" class="btn sm" data-template-action="reuse">Reuse</button><button type="button" class="btn sm" data-template-action="edit">Edit</button><button type="button" class="btn sm" data-template-action="remove">Remove</button></div></li>`).join("")}</ul>`
     : `<p class="muted" data-templates-empty>No templates yet. Save this brief as a template to reuse it later.</p>`;
   return `<section data-templates aria-label="Task templates"><h3>Templates</h3>${rows}</section>`;
 }
@@ -307,7 +277,7 @@ export function renderProposalList(
       typeof proposal.proposedByName === "string" && proposal.proposedByName.length > 0
         ? `<p class="muted" data-proposal-proposer>Proposed by ${esc(proposal.proposedByName)}</p>`
         : "";
-    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(repositoryLabel(proposal.repository, folders))} · ${esc(modeLabel(proposal.mode, onFolder(proposal.repository, folders)))}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
+    return `<li class="row" data-proposal-item="${esc(proposal.itemId)}"><div class="flex min-w-0 flex-col gap-1"><div class="flex min-w-0 flex-wrap items-center gap-2"><strong>${esc(proposal.title)}</strong><span class="mono muted">${esc(proposal.key)}</span><span class="muted" data-proposal-priority>${esc(PRIORITY_LABELS[priority])}</span></div><p class="muted">${esc(repositoryLabel(proposal.repository, folders))}</p>${proposer}</div><div class="row wrap"><button type="button" class="btn sm primary" data-proposal-action="start">Start</button><button type="button" class="btn sm" data-proposal-action="edit">Edit</button><button type="button" class="btn sm" data-proposal-action="dismiss">Dismiss</button></div></li>`;
   };
   const ordered = [...proposals].sort(compareProposals);
   const rows = ordered.length
@@ -336,29 +306,29 @@ function renderSchedules(
       return `<li class="row" data-schedule-id="${esc(s.id)}"><div><strong>${esc(s.title)}</strong><p class="muted">${esc(s.state)} · ${esc(s.frequency)} at ${esc(s.localTime)} (${esc(s.timeZone)})</p><p>Next occurrence: ${esc(next)}</p>${s.failureReason ? `<p role="alert">${esc(s.failureReason)}</p>` : ""}</div><div class="row wrap">${buttons}</div></li>`;
     })
     .join("");
-  return `<section class="mt-4 flex flex-col gap-3" aria-label="Recurring proposals"><h3>Recurring proposals</h3><p class="muted">Save a new proposal each time. A person still has to start it.</p>${rows ? `<ul role="list" class="flex flex-col gap-3">${rows}</ul>` : '<p class="muted">No recurring proposals yet.</p>'}${choices ? `<div class="grid gap-2"><label class="grid gap-1">Saved proposal <select data-schedule-source>${choices}</select></label><label class="grid gap-1">Repeat <select data-schedule-frequency><option value="daily">Daily</option><option value="weekly">Weekly on today's local weekday</option></select></label><label class="grid gap-1">Local time <input type="time" value="09:00" data-schedule-time></label><label class="grid gap-1">Time zone <input data-schedule-zone value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label><button class="btn" type="button" data-schedule-action="create">Schedule proposal</button></div>` : ""}</section>`;
+  return `<section class="mt-4 flex flex-col gap-3" aria-label="Recurring work"><h3>Recurring work</h3><p class="muted">Add a backlog item each time. You decide when to start it.</p>${rows ? `<ul role="list" class="flex flex-col gap-3">${rows}</ul>` : '<p class="muted">No recurring work yet.</p>'}${choices ? `<div class="grid gap-2"><label class="grid gap-1">Backlog item <select data-schedule-source>${choices}</select></label><label class="grid gap-1">Repeat <select data-schedule-frequency><option value="daily">Daily</option><option value="weekly">Weekly on today's local weekday</option></select></label><label class="grid gap-1">Local time <input type="time" value="09:00" data-schedule-time></label><label class="grid gap-1">Time zone <input data-schedule-zone value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label><button class="btn" type="button" data-schedule-action="create">Schedule work</button></div>` : ""}</section>`;
 }
 
 const RUN_NEEDS: Record<string, string> = {
   agent: `<a href="${routeHref({ view: "settings", page: "agent-accounts" })}">an agent account</a>`,
-  machine: `<a href="${routeHref({ view: "workspace", page: "issue-vms" })}">a machine to run on</a>`,
+  machine: `<a href="${routeHref({ view: "workspace", page: "virtual-machines" })}">a machine to run on</a>`,
 };
 
 function renderMissing(local: LocalWork | undefined): string {
   const needs = (local?.missing ?? []).flatMap((need) => RUN_NEEDS[need] ?? []);
   return needs.length
-    ? `<p class="ds-hint">You can save work for later now. To run it, Paws still needs ${needs.join(" and ")}.</p>`
+    ? `<p class="ds-hint">You can add work to the backlog now. To run it, Paws still needs ${needs.join(" and ")}.</p>`
     : "";
 }
 
 function repositoryHint({ local, repositories }: NewWorkOptions): string {
-  if (local?.codeRefusal)
-    return "This Paws has no repository yet. Add a folder of this computer below, or connect GitHub in Workspace › Integrations.";
+  if (local && local.refusal !== null)
+    return "Paws changes code, so it needs a repository. Add a folder of this computer below, or connect a code host in Workspace › Plugins.";
   const later = "Leave it on Choose later and Paws asks which one to use.";
   if (!local?.folders.length) return later;
   return repositories.length
-    ? `Only committed work of a folder is copied. ${later}`
-    : `Only committed work is copied. ${later}`;
+    ? `In a repository, Paws opens a pull request. In a folder, it copies the committed work and changes the copy, not your folder. ${later}`
+    : `Paws copies the committed work and changes the copy, not your folder. ${later}`;
 }
 
 /* Why: The only choice there is starts selected. */
@@ -377,25 +347,7 @@ function repositoryOptions({ repositories, local }: NewWorkOptions): string {
   return `<option value=""${only ? "" : " selected"}>Choose later</option>${rows.join("")}`;
 }
 
-function modeHint({ local, repositories }: NewWorkOptions): string {
-  if (!local) return "";
-  if (local.codeRefusal !== null) return local.codeRefusal;
-  if (!local.folders.length) return "Paws opens a pull request in the repository.";
-  return repositories.length
-    ? "In a repository, Paws opens a pull request. In a folder, code is changed in Paws' copy, not in your folder."
-    : "Code is changed in Paws' copy, not in your folder.";
-}
-
-const modeOptions = (options: NewWorkOptions): string =>
-  options.modes
-    .map(
-      (mode) =>
-        `<option value="${esc(mode)}"${mode === defaultNewWorkMode(options) ? " selected" : ""}>${esc(modeLabel(mode, (options.local?.folders.length ?? 0) > 0))}</option>`,
-    )
-    .join("");
-
 export function renderNewWork(options: NewWorkOptions): string {
-  const modeNote = modeHint(options);
   const priorities = PROPOSED_PRIORITIES.map(
     (priority) =>
       `<option value="${esc(priority)}"${priority === "normal" ? " selected" : ""}>${esc(PRIORITY_LABELS[priority])}</option>`,
@@ -404,16 +356,16 @@ export function renderNewWork(options: NewWorkOptions): string {
     settingsRow({ label, controlId: `new-work-${name}`, ...(hint ? { hint } : {}) }, control);
   const field = (name: string, hint = true) =>
     `id="new-work-${name}" name="${name}"${hint ? ` aria-describedby="new-work-${name}-hint"` : ""}`;
-  const proposals = renderProposalList(options.proposals ?? [], options.local?.folders);
+
   const templates = renderTemplateList(options.templates ?? [], options.local?.folders);
   return renderWorkPanel({
     id: NEW_WORK_PANEL,
     title: "New work",
     submit: "Start work",
     actions:
-      '<button type="button" class="btn" data-new-work-discard hidden>Discard draft</button><button type="button" class="btn" data-new-work-save>Save for later</button><button type="button" class="btn" data-new-work-template>Save as template</button>',
+      '<button type="button" class="btn" data-new-work-discard hidden>Discard draft</button><button type="button" class="btn" data-new-work-save>Add to backlog</button><button type="button" class="btn" data-new-work-template>Save as template</button>',
     rows: [
-      `<div class="work-panel-note" data-new-work-missing>${renderMissing(options.local)}</div>`,
+      `<div data-backlog-edit></div><div class="work-panel-note" data-new-work-missing>${renderMissing(options.local)}</div>`,
       row(
         "Title",
         "title",
@@ -442,15 +394,9 @@ export function renderNewWork(options: NewWorkOptions): string {
         ? `<div data-new-work-folders>${renderLocalFolders(options.local.folders)}</div>`
         : "",
       row(
-        "Mode",
-        "mode",
-        modeNote,
-        `<select ${field("mode", modeNote !== "")}>${modeOptions(options)}</select>`,
-      ),
-      row(
         "Priority",
         "proposedPriority",
-        "Higher priority saved proposals are listed first. This does not change how work runs.",
+        "Priority sets the order in the backlog on the Issues board.",
         `<select ${field("proposedPriority")}>${priorities}</select>`,
       ),
       row(
@@ -465,7 +411,7 @@ export function renderNewWork(options: NewWorkOptions): string {
         NEW_WORK_FILES_HINT,
         `<input type="file" ${field("file")} multiple /><ul class="work-panel-files" role="list" data-new-work-files></ul>`,
       ),
-      `<div data-new-work-proposals>${proposals}</div>`,
+      ``,
       `<div data-new-work-templates>${templates}</div>`,
       `<div data-new-work-schedules>${renderSchedules(options.proposals ?? [], options.schedules ?? [])}</div>`,
     ].join(""),
@@ -490,7 +436,6 @@ export function newWorkBody(fields: NewWorkFields, clientToken: string) {
     brief: fields.brief,
     acceptanceCriteria: fields.acceptanceCriteria.trim() ? fields.acceptanceCriteria : null,
     repository: fields.repository || null,
-    mode: fields.mode || "code",
     proposedPriority: priorityOf(fields.proposedPriority),
   };
 }
@@ -501,14 +446,15 @@ function proposalFieldBody(fields: NewWorkFields) {
     brief: fields.brief.trim(),
     acceptanceCriteria: fields.acceptanceCriteria.trim() || null,
     repository: fields.repository.trim() || null,
-    mode: fields.mode || "code",
     proposedPriority: priorityOf(fields.proposedPriority),
   };
 }
 
 export type NewWorkSubmit = ((
   fields: NewWorkFields,
-) => Promise<{ ok: true; key: string } | { ok: false; error: string }>) & {
+) => Promise<
+  { ok: true; key: string; admission?: "queued" | "accepted" } | { ok: false; error: string }
+>) & {
   reset(): void;
 };
 
@@ -548,7 +494,12 @@ export function createNewWorkSubmit(
         if (typeof answerRecord["key"] !== "string")
           return { ok: false as const, error: "Paws returned no work item." };
         clientToken = null;
-        return { ok: true as const, key: answerRecord["key"] };
+        const admission = answerRecord["admission"];
+        return {
+          ok: true as const,
+          key: answerRecord["key"],
+          ...(admission === "queued" || admission === "accepted" ? ({ admission } as const) : {}),
+        };
       } catch (error) {
         journalCaught(error, "new-work.submit.fetch", null);
         return { ok: false as const, error: "Could not reach Paws. Try again." };
@@ -611,13 +562,11 @@ async function postProposal(
 
 function templateReuse(template: WorkTemplate, options: NewWorkOptions): NewWorkFields {
   const repository = offeredRepository(options, template.repository);
-  const mode = template.mode;
   return {
     title: template.title,
     brief: template.brief,
     acceptanceCriteria: template.acceptanceCriteria ?? "",
     repository,
-    mode,
   };
 }
 
@@ -737,7 +686,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       const next = {
         ...fields,
         repository: offeredRepository(options, fields.repository),
-        mode: options.modes.includes(fields.mode) ? fields.mode : defaultNewWorkMode(options),
       };
       loadFields(form, next);
       form.dispatchEvent(new Event("input", { bubbles: true }));
@@ -795,7 +743,8 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   /* Why: A local Paws with no work yet opens here, because nothing else on it can be used first. */
   function openFirst(): void {
-    if (openedFirst || !local || !visible || !options?.local?.empty || changes > 0) return;
+    if (hasGuide() || openedFirst || !local || !visible || !options?.local?.empty || changes > 0)
+      return;
     openedFirst = true;
     root?.querySelector<HTMLElement>(".work-panel")?.showPopover();
   }
@@ -819,8 +768,8 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   function savedStatus(): string {
     return options?.local?.missing.length
-      ? "Saved for later. It can start once Paws has what it needs to run."
-      : "Saved for later.";
+      ? "Added to backlog. It can start once Paws has what it needs to run."
+      : "Added to backlog.";
   }
 
   function showStatus(message: string): void {
@@ -857,11 +806,10 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         brief: field("brief"),
         acceptanceCriteria: field("acceptanceCriteria"),
         repository: field("repository"),
-        mode: field("mode"),
         proposedPriority: priorityOf(field("proposedPriority")),
       };
-      writeNewWorkDraft(draft, options);
-      if (discard) discard.hidden = isNewWorkDraftEmpty(draft, options);
+      writeNewWorkDraft(draft);
+      if (discard) discard.hidden = isNewWorkDraftEmpty(draft);
     };
     form?.addEventListener("input", saveDraft);
     form?.addEventListener("change", saveDraft);
@@ -1000,8 +948,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
   }
 
   function paintProposals(): void {
-    const list = root?.querySelector<HTMLElement>("[data-new-work-proposals]");
-    if (list) renderMarkup(list, renderProposalList(proposals, options?.local?.folders));
     paintSchedules();
     if (root) onProposalsChanged?.();
   }
@@ -1102,11 +1048,11 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   function loadFields(
     form: HTMLFormElement,
-    fields: Pick<NewWorkFields, "title" | "brief" | "acceptanceCriteria" | "repository" | "mode">,
+    fields: Pick<NewWorkFields, "title" | "brief" | "acceptanceCriteria" | "repository">,
     name?: string,
   ): void {
     if (name !== undefined) setField(form, "templateName", name);
-    for (const key of ["title", "brief", "acceptanceCriteria", "repository", "mode"] as const)
+    for (const key of ["title", "brief", "acceptanceCriteria", "repository"] as const)
       setField(form, key, fields[key]);
     const file = form.querySelector<HTMLInputElement>('input[type="file"]');
     if (file) file.value = "";
@@ -1147,14 +1093,10 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         ? parseNewWorkOptions(await optionResponse.json().catch(() => null))
         : null;
       if (fresh === null) {
-        showError("Could not check your repositories and modes. Try again.");
+        showError("Could not check your repositories. Try again.");
         return;
       }
       if (!local || root?.querySelector("form") !== form) return;
-      if (!fresh.modes.includes(template.mode)) {
-        showError("This template's mode is no longer available. Your draft has not changed.");
-        return;
-      }
       templateChanges++;
       templates = freshTemplates;
       paintTemplates();
@@ -1162,10 +1104,11 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       const fields = templateReuse(template, fresh);
       paintChoices(form, fresh);
       editing = null;
+      showBacklogEdit();
       editingTemplate = edit ? template : null;
       loadFields(form, fields, edit ? template.name : "");
       setField(form, "proposedPriority", "normal");
-      if (!edit) writeNewWorkDraft({ ...fields, proposedPriority: "normal" }, fresh);
+      if (!edit) writeNewWorkDraft({ ...fields, proposedPriority: "normal" });
       const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
       if (discard) discard.hidden = edit;
       showStatus(edit ? "Editing template." : "Template loaded. Review it before starting.");
@@ -1201,7 +1144,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
           brief: text("brief"),
           acceptanceCriteria: text("acceptanceCriteria").trim() || null,
           repository: text("repository") || null,
-          mode: text("mode") || "code",
         },
       );
       if (!result.ok) return showError(result.error);
@@ -1241,12 +1183,8 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
   function paintChoices(form: HTMLFormElement, shown: NewWorkOptions): void {
     const repository = repositorySelect(form);
     if (repository) repository.innerHTML = repositoryOptions(shown);
-    const mode = form.querySelector<HTMLSelectElement>('[name="mode"]');
-    if (mode) mode.innerHTML = modeOptions(shown);
     const repositoryNote = form.querySelector("#new-work-repository-hint");
     if (repositoryNote) repositoryNote.textContent = repositoryHint(shown);
-    const modeNote = form.querySelector("#new-work-mode-hint");
-    if (modeNote) modeNote.textContent = modeHint(shown);
   }
 
   function folderPicker(): HTMLElement | null {
@@ -1318,16 +1256,9 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       const fresh = await fetchOptions();
       if (!fresh?.local || root?.querySelector("form") !== form) return;
       const kept = result.folder?.id ?? repositorySelect(form)?.value ?? "";
-      const modeKept = form.querySelector<HTMLSelectElement>('[name="mode"]')?.value ?? "";
-      const codeIsNew = !options?.modes.includes("code") && fresh.modes.includes("code");
       options = fresh;
       paintChoices(form, fresh);
       setField(form, "repository", offeredRepository(fresh, kept));
-      setField(
-        form,
-        "mode",
-        !codeIsNew && fresh.modes.includes(modeKept) ? modeKept : defaultNewWorkMode(fresh),
-      );
       renderMarkup(section, renderLocalFolders(fresh.local.folders), { preserveEdits: false });
       paintProposals();
       paintTemplates();
@@ -1350,6 +1281,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     editingTemplate = null;
     setField(form, "templateName", "");
     editing = proposal;
+    showBacklogEdit();
     const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
     if (discard) discard.hidden = true;
     const select = repositorySelect(form);
@@ -1375,7 +1307,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     set("brief", proposal.brief);
     set("acceptanceCriteria", proposal.acceptanceCriteria ?? "");
     set("repository", proposal.repository ?? "");
-    set("mode", proposal.mode);
     set("proposedPriority", priorityOf(proposal.proposedPriority));
     const file = form.querySelector<HTMLInputElement>('input[type="file"]');
     if (file) file.value = "";
@@ -1385,8 +1316,21 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     form.querySelector<HTMLElement>('[name="title"]')?.focus();
   }
 
+  function showBacklogEdit() {
+    const slot = root?.querySelector<HTMLElement>("[data-backlog-edit]");
+    const save = root?.querySelector<HTMLButtonElement>("[data-new-work-save]");
+    if (save) save.textContent = editing ? "Save changes" : "Add to backlog";
+    if (slot)
+      renderMarkup(
+        slot,
+        editing
+          ? `<div class="backlog-editing" data-proposal-item="${esc(editing.itemId)}"><strong>Editing ${esc(editing.key)}</strong><button type="button" data-proposal-action="dismiss">Remove from backlog</button></div>`
+          : "",
+      );
+  }
   function clearEditing(): void {
     editing = null;
+    showBacklogEdit();
     const form = root?.querySelector<HTMLFormElement>("form");
     for (const old of form?.querySelectorAll("option[data-proposal-repository]") ?? [])
       old.remove();
@@ -1419,7 +1363,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       brief: text("brief"),
       acceptanceCriteria: text("acceptanceCriteria"),
       repository: text("repository"),
-      mode: text("mode"),
       proposedPriority: priorityOf(text("proposedPriority") || text("priority")),
       files: data
         .getAll("file")
@@ -1458,7 +1401,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
           brief: target.brief,
           acceptanceCriteria: target.acceptanceCriteria,
           repository: target.repository,
-          mode: target.mode,
           proposedPriority: priorityOf(target.proposedPriority),
         };
         let current = target;
@@ -1477,7 +1419,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         }
         if (kind === "save") {
           if (editing?.itemId === target.itemId) clearEditing();
-          showStatus(savedStatus());
+          showStatus("Backlog item updated.");
           return;
         }
         const started = await postProposal({
@@ -1503,6 +1445,19 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       editingTemplate = null;
       closeWorkPanel(NEW_WORK_PANEL);
       await open(result.key);
+      if (result.admission) {
+        const notice = document.createElement("div");
+        notice.className =
+          "fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg border bg-background px-4 py-3 text-sm shadow-md";
+        notice.setAttribute("role", "status");
+        notice.textContent =
+          result.key +
+          (result.admission === "queued"
+            ? " accepted and queued."
+            : " accepted. Open the issue for its current status.");
+        document.body.append(notice);
+        setTimeout(() => notice.remove(), 5000);
+      }
     } finally {
       if (submitButton) submitButton.textContent = submitLabel;
       setBusy(false);
@@ -1529,7 +1484,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       updateProposal(result.proposal, true);
       if (editing?.itemId === itemId) clearEditing();
       if (action === "dismiss") {
-        showStatus("Dismissed.");
+        showStatus("Removed from backlog.");
         return;
       }
       showFiles([]);

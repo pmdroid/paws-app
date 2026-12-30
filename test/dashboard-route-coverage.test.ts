@@ -1,12 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { ALIAS_KINDS } from "../src/dashboard/src/aliases";
 import { matchRoute, routePath } from "../src/dashboard/src/client/route";
-import {
-  SETTINGS_PAGES,
-  WORKSPACE_PAGES,
-  settingsPageRoute,
-} from "../src/dashboard/src/client/settings-pages";
+import { SETTINGS_PAGES, settingsPageRoute } from "../src/dashboard/src/client/settings-pages";
 import { startDashboardFixture, type DashboardFixture } from "./dashboard-fixture";
 import {
   DASHBOARD_ROUTES,
@@ -31,7 +26,7 @@ describe("dashboard route coverage", () => {
     const unmapped = sourceRoutes(ROOT)
       .filter(
         ({ file, path }) =>
-          file !== "src/server/hoot-integration.ts" || path !== "/auth/paws/callback",
+          file !== "src/server/app-configuration.ts" || path !== "/auth/paws/callback",
       )
       .filter(
         (route) =>
@@ -63,7 +58,7 @@ describe("dashboard route coverage", () => {
   });
 
   test("SPA heads match matchRoute and each entry opens its view", () => {
-    const heads = [...routeHeads(ROOT), ...ALIAS_KINDS].sort();
+    const heads = routeHeads(ROOT).sort();
     const mapped = [...new Set(pages.map((entry) => head(entry.pattern)))].sort();
     expect(mapped).toEqual(heads);
     for (const entry of pages)
@@ -75,14 +70,9 @@ describe("dashboard route coverage", () => {
 
   test("settings entries are the settings registry", () => {
     const entries = DASHBOARD_ROUTES.filter((entry) => entry.surface === "settings");
-    const mapped = entries
-      .filter((entry) => entry.disposition !== "alias")
-      .map((entry) => entry.pattern);
-    expect(mapped).toEqual(SETTINGS_PAGES.map((page) => routePath(settingsPageRoute(page.id))));
-    const moved = entries
-      .filter((entry) => entry.disposition === "alias")
-      .map((entry) => entry.pattern);
-    expect(moved).toEqual(WORKSPACE_PAGES.map((page) => `/settings/${page.id}`));
+    expect(entries.map((entry) => entry.pattern)).toEqual(
+      SETTINGS_PAGES.map((page) => routePath(settingsPageRoute(page.id))),
+    );
   });
 
   test("HTML entrypoints are mapped", () => {

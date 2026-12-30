@@ -5,7 +5,7 @@ import { exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
 import { hetznerCatalogue } from "../packages/plugin-hetzner/src/catalogue";
 import { hetznerVmDefinition } from "../packages/plugin-hetzner/src/plugin";
 import type { VmProviderCatalogue } from "../src/core";
-import { ownVms, type BoatVm, type ExeDevVm } from "../src/issue-vm/own-vms";
+import { ownVms, type ImageVm, type PreparedVm } from "../src/issue-vm/own-vms";
 import { buildIssueVmProviders } from "../src/issue-vm/resources";
 
 export { boatVmDefinition, exeDevVmDefinition };
@@ -19,8 +19,8 @@ export const TEST_VMS: readonly VmProviderCatalogue[] = buildIssueVmProviders(
 );
 export const testVm = (id: string) => TEST_VMS.find((vm) => vm.id === id)!;
 
-export const testOwnVms = (adapters: { exeDev: ExeDevVm["adapter"]; boat: BoatVm["adapter"] }) =>
+export const testOwnVms = (adapters: { exeDev: ImageVm["adapter"]; boat: PreparedVm["adapter"] }) =>
   ownVms({
-    exeDev: { ...exeDev, adapter: adapters.exeDev },
-    boat: { ...boat, adapter: adapters.boat },
+    imageVms: [{ ...exeDev, adapter: adapters.exeDev }],
+    preparedVms: [{ ...boat, adapter: adapters.boat }],
   });

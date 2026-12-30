@@ -32,7 +32,7 @@ test("clearing a leased job's wait bookkeeping preserves its item-version fence 
     const item = await insertQueuedItem(db, { now: 1_000 });
     const id = await enqueueJob(db, {
       queue: "run.reverify",
-      payload: { itemId: item.id, verificationWaitSince: 10 },
+      payload: { itemId: item.id, verificationWaitRunId: "run" },
       now: 1_000,
     });
     const job = (await claimNextJob(db, {

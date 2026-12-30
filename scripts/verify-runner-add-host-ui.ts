@@ -34,8 +34,6 @@ const server = Bun.serve({
         name: "build-box",
         config: {
           controlPlaneUrl: "https://paws.example.com",
-          runnerApiUrl: "https://paws.example.com:8788",
-          allowedRepositories: ["acme/app", "acme/api"],
         },
       });
     }
@@ -97,7 +95,6 @@ try {
     [1440, 390].map(() => ({
       name: "build-box",
       kind: "vm_host",
-      vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
     })),
   );
   expect(errors).toEqual([]);

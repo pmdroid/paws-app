@@ -62,8 +62,7 @@ export function webhookSetupMarkup(options: {
   revealed: WebhookSetupIssue | null;
   blocked: boolean;
   note: string;
-  /* Why: Only an installed Hoot plugin makes its own steps useful. */
-  hoot: boolean;
+  receiverHints: readonly { invite: string; issued: string }[];
 }) {
   const {
     invite,
@@ -75,8 +74,10 @@ export function webhookSetupMarkup(options: {
     revealed,
     blocked,
     note,
-    hoot,
+    receiverHints,
   } = options;
+  // Security: A single-use token goes to one receiver. Never direct a person to paste it into several apps.
+  const receiver = receiverHints.length === 1 ? receiverHints[0] : undefined;
   const locked = blocked ? " disabled" : "";
   const canCreate = invite === null && !revealed && eventTypes.length > 0;
   return `<section aria-label="Connect a receiver">${settingsSection("Connect a receiver")}${tokenRow()}${canCreate ? form() : ""}</section>`;
@@ -87,14 +88,14 @@ export function webhookSetupMarkup(options: {
         {
           label: "New setup token",
           controlId: "webhook-setup-token",
-          hint: `${hoot ? "Paste it into Hoot under Connections → Paws." : "Give it to the service that receives the events."} Paws won’t show it again.`,
+          hint: `${receiver?.issued ?? "Give it to the service that receives the events."} Paws won’t show it again.`,
         },
         `<input id="webhook-setup-token" type="text" autocomplete="off" spellcheck="false" readonly aria-describedby="webhook-setup-token-hint"><p class="ds-hint">Expires ${esc(timestamp(revealed.expiresAt))}</p>${settingsButtons('<button class="btn primary" type="button" data-webhook-setup-copy>Copy token</button><button class="btn" type="button" data-webhook-setup-dismiss>Done</button>')}${note}`,
       );
     return settingsRow(
       {
         label: "Setup token",
-        hint: `${hoot ? "Paste a one-time token into Hoot under Connections → Paws." : "Give a one-time token to the service that receives the events."} Its callback is verified before Paws sends any events. The token cannot create or change issues.`,
+        hint: `${receiver?.invite ?? "Give a one-time token to the service that receives the events."} Its callback is verified before Paws sends any events. The token cannot create or change issues.`,
       },
       tokenState() + (canCreate ? "" : note),
     );
@@ -135,12 +136,12 @@ export function webhookSetupMarkup(options: {
         },
         "<span>All projects</span>",
       )}${settingsRow(
-        { label: "Events", hint: "The receiver gets only the events you select." },
+        { label: "Events", help: "The receiver gets only the events you select." },
         `<div class="settings-checks" role="group" aria-label="Events">${events}</div>`,
       )}${settingsInput({
         id: "webhook-setup-origin",
         label: "Callback origin (optional)",
-        hint: "Restrict setup to the receiver’s HTTPS origin, without a path or query.",
+        help: "Restrict setup to the receiver’s HTTPS origin, without a path or query.",
         attributes: `name="callbackOrigin" type="url" autocomplete="off" placeholder="https://receiver.example.com" value="${esc(draft.callbackOrigin)}"${locked}`,
       })}${settingsSubmitRow(`${note}${settingsButtons(`<button class="btn primary" type="submit"${locked}>Create setup token</button>`)}`)}</form>`,
     );

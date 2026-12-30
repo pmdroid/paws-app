@@ -1,16 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { rmSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { rmSync } from "node:fs";
 import { eq } from "drizzle-orm";
-import { useSettingsStore, vmProviderTokenPath } from "../src/config";
-import { writeSecretFile } from "../src/credentials";
+import { useSettingsStore } from "../src/config";
 import { putWorkspaceUser, syncWorkspaceMember } from "../src/db";
 import { boatVmDefinition } from "../packages/plugin-boat/src/plugin";
 import { exeDevVmDefinition } from "../packages/plugin-exe-dev/src/plugin";
-import {
-  hetznerVmDefinition,
-  hetznerVmTokenDefinition,
-} from "../packages/plugin-hetzner/src/plugin";
+import { hetznerVmDefinition } from "../packages/plugin-hetzner/src/plugin";
 import { PluginConfigError, type SetupVmPlugin } from "../src/plugins";
 import { definePlugin } from "../src/plugins/api";
 import { handlePluginSettings, type PluginAdministration } from "../src/settings";
@@ -43,7 +38,6 @@ type VmPluginSetup = SetupVmPlugin["setup"];
 
 const origin = "http://127.0.0.1:8787";
 const setupBase = {
-  firstKeyOnly: false,
   ready: true,
   size: null,
   note: () => "",
@@ -153,16 +147,13 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
   expect(await refused(await save("boat", { values: { size: "big" } }))).toContain(
     "no such setting",
   );
-  // Why: The key is saved with the other VM keys, never through the settings of a provider that Paws stores.
-  await refused(await save("boat", { values: {}, secrets: { token: "private-marker" } }));
-  await refused(
-    await send("POST", {
-      id: "vm-provider:boat",
-      slot: "token",
-      version: 0,
-      secret: "private-marker",
-    }),
+  const key = { id: "vm-provider:boat", slot: "token", version: 0 };
+  expect(await refused(await send("POST", { ...key, secret: "private marker" }))).toContain(
+    "Enter a key without spaces.",
   );
+  expect((await send("POST", { ...key, secret: "private-marker" }, "u2")).status).toBe(403);
+  expect((await send("POST", { ...key, secret: "private-marker" })).status).toBe(200);
+  expect(JSON.stringify(await entry("boat"))).not.toContain("private-marker");
   expect((await save("removed", { values: {} })).status).toBe(400);
   expect((await entry("boat")).workspace).toEqual({});
 
@@ -174,10 +165,8 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
     409,
   );
   expect((await save("exe-dev", { values: { exeDevImage: true } })).status).toBe(200);
-  expect(await entry("boat", "u2")).toMatchObject({
-    canEdit: false,
-    workspace: { snapshot: "bsh_1" },
-  });
+  expect(await entry("boat")).toMatchObject({ workspace: { snapshot: "bsh_1" } });
+  expect(await entry("boat", "u2")).toBeUndefined();
   const audited = await db.run((q) =>
     q.all(
       q.orm
@@ -192,7 +181,7 @@ test("VM provider settings check declared fields, name the wrong one and refuse 
     workspaceId,
     subject: "Updated settings of vm-provider:boat",
   });
-  expect(JSON.stringify(audited)).not.toContain("bsh_1");
+  expect(JSON.stringify(audited)).not.toMatch(/bsh_1|private-marker/);
   // Why: The role in the session can be older than the one in the workspace.
   await db.transaction(function* (q) {
     const member = q.t.workspaceMember;
@@ -355,28 +344,4 @@ test("one provider whose settings can't be read leaves the other forms open", as
   expect(await entry("exe-dev")).toMatchObject({ canEdit: true });
   expect((await entry("exe-dev")).problem).toBeUndefined();
   expect((await save("exe-dev", { values: (await entry("exe-dev")).workspace })).status).toBe(200);
-});
-
-test("an operator profile takes only the first key", async () => {
-  const saves: unknown[] = [];
-  const setup: VmPluginSetup = {
-    ...setupBase,
-    firstKeyOnly: true,
-    async save(values) {
-      saves.push(values);
-      return null;
-    },
-  };
-  const { home, entry, save } = await forms([{ definition: hetznerVmTokenDefinition, setup }]);
-  expect((await save("hetzner", { values: {}, secrets: { token: "first" } })).status).toBe(200);
-  expect(saves).toEqual([{ token: "first" }]);
-  mkdirSync(dirname(vmProviderTokenPath(home, "hetzner")), { recursive: true });
-  writeSecretFile(vmProviderTokenPath(home, "hetzner"), "first");
-  expect(await entry("hetzner")).toMatchObject({ canEdit: false });
-  const second = await save("hetzner", { values: {}, secrets: { token: "second" } });
-  expect(second.status).toBe(400);
-  expect(await second.json()).toEqual({
-    error: "The operator of this Paws manages these settings.",
-  });
-  expect(saves).toHaveLength(1);
 });

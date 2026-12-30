@@ -5,6 +5,8 @@ import {
   Bug,
   Building2,
   ChartColumn,
+  FolderGit2,
+  Briefcase,
   GitPullRequestArrow,
   LayoutDashboard,
   ListTodo,
@@ -31,19 +33,14 @@ import {
   type IssueListItem,
   type ItemState,
   type MergeQueueResponse,
+  type StatusItemSource,
 } from "../contract";
 import { journalCaught } from "../journal";
 import { itemLabel, safeHref } from "./format";
-import { NAVIGATION, PAGES } from "./navigation";
+import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
 import { issueSearchText } from "./issue-filter";
 import { parseRoute, routePath, type Route } from "./route";
-import {
-  userSettingsPages,
-  workspacePages,
-  hasLinearPlugin,
-  settingsAreEditable,
-  settingsPageRoute,
-} from "./settings-pages";
+import { openableSettingsPages, settingsPageRoute } from "./settings-pages";
 import { PAGE_SHORTCUTS, typing } from "./shortcuts";
 import { GridRow, KeyboardFooter, StatusGlyph } from "./ui/design";
 
@@ -59,7 +56,7 @@ export type PaletteItem = {
   icon?: LucideIcon;
   detail?: string;
   shortcut?: string;
-  linearUrl?: string;
+  source?: StatusItemSource;
   run?(): void;
 };
 
@@ -77,35 +74,31 @@ const PAGE_ICONS = {
   runners: Server,
   notebooks: BookOpen,
   costs: ChartColumn,
+  repositories: FolderGit2,
+  projects: Briefcase,
 };
 
-const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map((view) => {
-  const shortcut = PAGE_SHORTCUTS.find((entry) => entry.route.view === view)?.keys;
-  return {
-    group: "Pages",
-    title: PAGES[view].title,
-    path: routePath({ view, id: null } as Route),
-    issue: null,
-    icon: PAGE_ICONS[view],
-    ...(shortcut === undefined ? {} : { shortcut }),
-  };
-});
-
-const settingsPages = () => [
-  ...userSettingsPages(),
-  ...(settingsAreEditable() ? workspacePages() : []),
-];
+const viewItems = (): PaletteItem[] =>
+  NAVIGATION.flatMap((group) => group.views)
+    .filter(visiblePage)
+    .map((view) => {
+      const shortcut = PAGE_SHORTCUTS.find((entry) => entry.route.view === view)?.keys;
+      return {
+        group: "Pages",
+        title: pageTitle(view),
+        path: routePath({ view, id: null } as Route),
+        issue: null,
+        icon: PAGE_ICONS[view],
+        ...(shortcut === undefined ? {} : { shortcut }),
+      };
+    });
 
 function settingsItems(needle: string): PaletteItem[] {
   const has = (text: string) => text.toLowerCase().includes(needle);
-  return settingsPages().flatMap((page) => {
+  return openableSettingsPages().flatMap((page) => {
     const route = settingsPageRoute(page.id);
     const title = `${PAGES[route.view].title} · ${page.name}`;
-    const section = has(title)
-      ? undefined
-      : (page.sections as readonly string[]).find(
-          (name) => has(name) && (hasLinearPlugin() || !name.startsWith("Linear")),
-        );
+    const section = has(title) ? undefined : page.sections.find(has);
     if (!has(title) && !has(page.description) && section === undefined) return [];
     return [
       {
@@ -132,7 +125,7 @@ function issueItem(issue: IssueListItem, group: PaletteGroup): PaletteItem {
     code: issue.id,
     state: issue.state,
     detail: itemLabel(issue.state),
-    ...(issue.linearUrl === undefined ? {} : { linearUrl: issue.linearUrl }),
+    ...(issue.source === undefined ? {} : { source: issue.source }),
   };
 }
 
@@ -226,7 +219,7 @@ export function paletteItems(
 ): PaletteItem[] {
   const text = query.trim();
   const needle = text.toLowerCase();
-  const pages = VIEW_ITEMS.filter((item) => item.title.toLowerCase().includes(needle));
+  const pages = viewItems().filter((item) => item.title.toLowerCase().includes(needle));
   const settings = settingsItems(needle);
   const run = actions.filter((item) => item.title.toLowerCase().includes(needle));
   if (!needle) return [...pages, ...run, ...settings];
@@ -253,8 +246,8 @@ export function paletteItems(
       : [];
   const work = [...typed, ...issues, ...pulls];
   const named = [
-    ...VIEW_ITEMS.map((item) => item.title),
-    ...settingsPages().map((page) => page.name),
+    ...viewItems().map((item) => item.title),
+    ...openableSettingsPages().map((page) => page.name),
   ];
   return named.some((name) => name.toLowerCase().startsWith(needle))
     ? [...pages, ...settings, ...work, ...run]
@@ -314,7 +307,7 @@ function pageHasFilter(route: Route): boolean {
     route.view === "workspace" ||
     [
       ...document.querySelectorAll<HTMLInputElement>(
-        ".ds-filter-field input, input[data-merge-search]",
+        ".ds-filter-field input, .il-search input, input[data-merge-search]",
       ),
     ].some((field) => !field.disabled && field.getClientRects().length > 0)
   );
@@ -411,11 +404,11 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
       document.getElementById(`${listbox}-${current}`)?.scrollIntoView?.({ block: "nearest" });
   }, [open, listbox, current]);
 
-  const choose = (item: PaletteItem | undefined, inLinear = false) => {
+  const choose = (item: PaletteItem | undefined, inTracker = false) => {
     if (!item) return;
-    if (inLinear && item.linearUrl) {
+    if (inTracker && item.source?.url) {
       setOpen(false);
-      const href = safeHref(item.linearUrl);
+      const href = safeHref(item.source.url);
       if (href) window.open(href, "_blank", "noopener,noreferrer");
       return;
     }
@@ -555,8 +548,8 @@ export function CommandPalette({ onNavigate }: { onNavigate(path: string): void 
               shortcuts={[
                 ["↑↓", "move"],
                 ["↵", "open"],
-                ...(items[current]?.linearUrl
-                  ? ([[modifier("↵"), "open in Linear"]] as const)
+                ...(items[current]?.source?.url
+                  ? ([[modifier("↵"), `open in ${items[current].source.label}`]] as const)
                   : []),
               ]}
             />

@@ -47,6 +47,18 @@ export const standaloneSession = {
   setup: { repositories: 2, complete: true },
 };
 
+export const localSession = {
+  mode: "local",
+  signIn: null,
+  role: "admin",
+  userId: "owner",
+  csrfToken: "",
+  user: { name: "Owner", email: "owner@paws.invalid" },
+  workspaceId: "workspace",
+  workspaces: [{ id: "workspace", name: "Paws", role: "admin" }],
+  setup: { repositories: 1, complete: true, local: true },
+};
+
 export const SCREEN_NOW = "2026-10-09T22:15:00.000Z";
 
 const GIB = 1024 ** 3;
@@ -72,7 +84,6 @@ function runner(id: string, name: string, cpuPercent: number) {
     os: { id: "ubuntu", version: "24.04" },
     version: "1.2.0",
     idle: false,
-    agents: [{ agent: "claude", state: "signed-in" }],
   };
 }
 
@@ -112,7 +123,10 @@ export function pluginEntry(
   const workspace = { ...(own.workspace as Record<string, unknown> | undefined) };
   return {
     id: `vm-provider:${id}`,
+    package: `@acme/paws-${id}`,
     version: "1.0.0",
+    state: "running",
+    runningVersion: "1.0.0",
     label,
     schemaVersion: settings.schemaVersion,
     schema: settings.schema,

@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
@@ -43,6 +44,7 @@ test("question handoff preserves selection labels and their values for freeform 
 function attach(db: Db) {
   const clock = new FakeClock(NOW + 1_000);
   return attachOrchestrator({
+    readRepositoryConfig: fixtureRepositoryConfig,
     store: db,
     jobs: new JobLoop(db, clock),
     outbox: new OutboxDispatcher(db, clock),
@@ -229,8 +231,8 @@ test("a runner wait asked before a restart is answered by the next process witho
         q,
         { itemId: item.id, runId, sessionId: item.sessionId },
         "runner-wait",
-        "Move the task to another runner, or keep waiting?",
-        { options: ["Move to another runner", "Keep waiting"], now: NOW },
+        "Keep waiting?",
+        { options: ["Keep waiting"], now: NOW },
       ),
     );
     expect(wait.status).toBe("asked");

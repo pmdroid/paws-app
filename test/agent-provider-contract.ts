@@ -4,8 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runAgent } from "../src/acp";
-import type { AgentProvider } from "../src/plugins";
-import { isImplementer } from "../src/config";
+import { agentRunner, type AgentProvider } from "../src/plugins";
 
 export async function runAgentProviderContract(
   provider: AgentProvider,
@@ -13,7 +12,7 @@ export async function runAgentProviderContract(
   protocolVersion: number = PROTOCOL_VERSION,
 ) {
   const agent = provider.runnerIntegrationId;
-  if (!isImplementer(agent)) throw new Error("Unavailable runner integration");
+  if (!agentRunner(agent)) throw new Error("Unavailable runner integration");
   const root = await mkdtemp(join(tmpdir(), "provider-"));
   try {
     const trace = join(root, "trace.json"),

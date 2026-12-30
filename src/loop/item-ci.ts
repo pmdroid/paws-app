@@ -18,8 +18,7 @@ import {
 } from "../db";
 import type { CodeHost, HostCall, HostRun, Known } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
-import { CI_WORKFLOW, newestRun } from "./candidate-ci";
-import { ciBranch, worktreeBranch } from "./sources";
+import { worktreeBranch } from "./sources";
 
 const suite = z.object({
   id: z.number(),
@@ -77,7 +76,7 @@ function deliverySuite(event: string, payload: unknown): ItemCiSuite | null {
 type BranchItem = Parameters<typeof worktreeBranch>[0];
 
 function branchItems<T extends BranchItem>(items: readonly T[], ref: string | null): T[] {
-  return items.filter((item) => ref === ciBranch(item) || ref === worktreeBranch(item));
+  return items.filter((item) => ref === worktreeBranch(item));
 }
 
 export function* enqueueItemCiSteps(
@@ -138,19 +137,16 @@ export async function recordItemCi(
     AbortSignal.timeout(ITEM_CI_DEADLINE_MS),
     ...(abort ? [abort] : []),
   ]);
-  const runs = known(await host.checkRuns.runs(repository, head, { signal })).filter(
-    (run) => run.workflow.split("@")[0] === CI_WORKFLOW && (!branch || run.branch === branch),
-  );
-  for (const event of ["push", "change"] as const) {
-    const run = newestRun(runs.filter((one) => one.event === event && recorded(one, openItems)));
-    if (run) await recordRun(store, host, repository, run, openItems, { signal });
+  const runs = known(await host.checkRuns.runs(repository, head, { signal }));
+  for (const run of runs) {
+    if (run.event === "change" && (!branch || run.branch === branch) && recorded(run, openItems))
+      await recordRun(store, host, repository, run, openItems, { signal });
   }
 }
 
 type OpenItem = BranchItem & { id: string };
 
 function recorded(run: HostRun, items: readonly OpenItem[]): boolean {
-  if (run.event === "push") return run.branch?.startsWith("paws-ci/") === true;
   return (
     run.branch?.startsWith("paws/") === true ||
     items.some((item) => item.linkedPull?.headBranch === run.branch)
@@ -179,7 +175,7 @@ async function recordRun(
   const completedAt = run.completedAt === null ? null : isoTime(run.completedAt);
   const row: Omit<CiRun, "itemId"> = {
     head: run.commit,
-    kind: run.event === "push" ? "candidate" : "pull_request",
+    kind: "pull_request",
     runId,
     attempt: run.attempt,
     ...runResult(run, cancelled.size > 0 && cancelled.size === ownFailures.length),

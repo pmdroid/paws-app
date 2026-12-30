@@ -7,9 +7,7 @@ import {
   noteRunnerSeenSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
-  recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
-  recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   type Q,
 } from "../src/db";
@@ -47,49 +45,38 @@ describePglite((connect) => {
       "go",
     ]);
 
-    const agents = (sessions: number) => [
+    const agents = (error: string) => [
       { agent: "claude", version: "1.0.0", status: "current" as const },
-      { agent: "claude", version: "1.1.0", status: "waiting" as const, sessions },
-      { agent: "claude", version: "1.2.0", status: "waiting" as const, sessions: 9 },
+      { agent: "codex", version: "1.1.0", status: "failed" as const, error },
     ];
-    const stored = (q: Q) =>
-      q.all(
-        q.orm
-          .select({
-            version: q.t.runnerAgent.version,
-            sessions: q.t.runnerAgent.sessions,
-            reportedAt: q.t.runnerAgent.reportedAt,
-          })
-          .from(q.t.runnerAgent)
-          .orderBy(q.t.runnerAgent.version),
-      );
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(2), 10));
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(2), 20));
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(1), 30));
-    expect(await db.run(stored)).toEqual([
-      { version: "1.0.0", sessions: null, reportedAt: 10 },
-      { version: "1.1.0", sessions: 1, reportedAt: 30 },
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No answer"), 10));
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No answer"), 20));
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No space"), 30));
+    const claude = {
+      ...{ agent: "claude", name: "Claude", version: "1.0.0", status: "current" as const },
+      ...{ error: null, reportedAt: 10 },
+    };
+    expect(await db.run((q) => listRunnerAgentsSteps(q, "box"))).toEqual([
+      claude,
+      {
+        ...{ agent: "codex", name: "Codex", version: "1.1.0", status: "failed" },
+        ...{ error: "No space", reportedAt: 30 },
+      },
     ]);
-    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents(1).slice(0, 1), 40));
-    expect((await db.run((q) => listRunnerAgentsSteps(q, "box")))[0]).toMatchObject({
-      current: "1.0.0",
-      reportedAt: 10,
-    });
-    expect(await db.run(stored)).toHaveLength(1);
+    await db.run((q) => recordRunnerAgentsSteps(q, "box", agents("No space").slice(0, 1), 40));
+    expect(await db.run((q) => listRunnerAgentsSteps(q, "box"))).toEqual([claude]);
   });
 
-  test("a repeated host, capacity, repository and account report leaves the stored rows", async () => {
+  test("a repeated host and account report leaves the stored rows", async () => {
     const db = await connected(connect);
     const host = (cpuPercent: number) => ({ cpuPercent, runnerVersion: "1.2.3" });
     const capability = (bindingId: string) => ({
       protocol: 1,
       bindings: [{ bindingId, agent: "claude" as const }],
     });
-    function* heartbeat(q: Q, at: number, cpu: number, repositories: string[], binding: string) {
+    function* heartbeat(q: Q, at: number, cpu: number, binding: string) {
       yield* noteRunnerSeenSteps(q, "box", at);
       yield* recordRunnerHostStatusSteps(q, "box", host(cpu), at);
-      yield* recordRunnerCapacityWakingSteps(q, "box", 2, 4, 1, at);
-      yield* recordRunnerRepositoriesSteps(q, "box", repositories, at);
       yield* recordRunnerAccountCapabilitySteps(q, "box", capability(binding), at);
     }
     const stored = (q: Q) =>
@@ -97,31 +84,23 @@ describePglite((connect) => {
         q.orm
           .select({
             host: q.t.runnerHostStatus.reportedAt,
-            repositories: q.t.runnerRepositories.reportedAt,
             accounts: q.t.runnerAccountCapability.reportedAt,
           })
           .from(q.t.runnerHostStatus)
-          .innerJoin(
-            q.t.runnerRepositories,
-            eq(q.t.runnerRepositories.runnerId, q.t.runnerHostStatus.runnerId),
-          )
           .innerJoin(
             q.t.runnerAccountCapability,
             eq(q.t.runnerAccountCapability.runnerId, q.t.runnerHostStatus.runnerId),
           ),
       );
-    await db.run((q) => heartbeat(q, 10, 5, ["acme/app"], "work"));
-    await db.run((q) => heartbeat(q, 20, 5, ["acme/app"], "work"));
-    expect(await db.run(stored)).toEqual([{ host: 10, repositories: 10, accounts: 10 }]);
+    await db.run((q) => heartbeat(q, 10, 5, "work"));
+    await db.run((q) => heartbeat(q, 20, 5, "work"));
+    expect(await db.run(stored)).toEqual([{ host: 10, accounts: 10 }]);
     const [runner] = await db.run((q) => listRunnerOverviewSteps(q, "acme", 20));
     expect(runner?.metrics?.reportedAt).toBe(20);
-    expect(runner?.concurrency).toMatchObject({ applied: 2, ceiling: 4 });
 
-    await db.run((q) => heartbeat(q, 30, 7, ["acme/app", "acme/api"], "home"));
-    expect(await db.run(stored)).toEqual([{ host: 30, repositories: 30, accounts: 30 }]);
-    await db.run((q) => recordRunnerCapacityWakingSteps(q, "box", 3, 4, 1, 40));
+    await db.run((q) => heartbeat(q, 30, 7, "home"));
+    expect(await db.run(stored)).toEqual([{ host: 30, accounts: 30 }]);
     const [after] = await db.run((q) => listRunnerOverviewSteps(q, "acme", 40));
     expect(after?.metrics?.cpuPercent).toBe(7);
-    expect(after?.concurrency).toMatchObject({ applied: 3, ceiling: 4 });
   });
 });

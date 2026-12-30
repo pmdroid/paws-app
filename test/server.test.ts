@@ -38,6 +38,7 @@ describe("server", () => {
 
       const runners = await fetch(`${base}/api/runners`);
       expect(runners.status).toBe(200);
+      expect(runners.headers.get("cache-control")).toBe("no-store");
       expect(await runners.json()).toEqual({
         runners: [],
         setupRequired: true,

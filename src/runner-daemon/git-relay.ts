@@ -3,9 +3,9 @@ import { GIT_READ_BODY_LIMIT, type GitReadTarget } from "../runner-protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { request } from "node:https";
 import type { AddressInfo } from "node:net";
 import { pipeline } from "node:stream/promises";
+import { pawsRequest, proxyRefusal } from "./transport";
 
 // Security: The URL holds a random password, works for one target only and stops with close().
 export interface GitRelay {
@@ -31,23 +31,74 @@ function refuse(response: ServerResponse, status: number): void {
   response.writeHead(status, { "cache-control": "no-store", connection: "close" }).end();
 }
 
-async function boundedBody(incoming: IncomingMessage): Promise<Buffer | null> {
+export async function boundedBody(
+  incoming: IncomingMessage,
+  limit = GIT_READ_BODY_LIMIT,
+): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of incoming as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > GIT_READ_BODY_LIMIT) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
 }
 
-export function createGitRelay(options: {
+export interface PawsConnection {
   origin: string;
   serverCa?: string;
-  identity(): { key: string; certificate: string };
-  grant(target: GitReadTarget): Promise<string | null>;
-}): GitRelay {
+  token(): string;
+}
+
+export async function askPaws(
+  paws: PawsConnection,
+  input: {
+    method: "GET" | "POST";
+    path: string;
+    headers: Record<string, string>;
+    grant: string | null;
+    body?: Buffer;
+    signal: AbortSignal;
+  },
+): Promise<IncomingMessage> {
+  const { body, grant } = input;
+  const started = performance.now();
+  const outgoing = pawsRequest(
+    {
+      origin: paws.origin,
+      path: input.path,
+      method: input.method,
+      token: paws.token(),
+      ...(paws.serverCa ? { serverCa: paws.serverCa } : {}),
+      ...(grant === null ? {} : { runGrant: grant }),
+    },
+    {
+      reuse: false,
+      signal: input.signal,
+      headers: { ...input.headers, ...(body ? { "content-length": body.length } : {}) },
+    },
+  );
+  outgoing.setTimeout(ANSWER_IDLE_MS, () => outgoing.destroy(new Error("Paws sent nothing.")));
+  const answered = once(outgoing, "response") as Promise<[IncomingMessage]>;
+  outgoing.end(body);
+  const [answer] = await answered;
+  outgoing.on("error", (error) => answer.destroy(error));
+  const refused = proxyRefusal(
+    { ...input, origin: paws.origin },
+    answer,
+    Math.round(performance.now() - started),
+  );
+  if (refused) {
+    outgoing.destroy();
+    throw refused;
+  }
+  return answer;
+}
+
+export function createGitRelay(
+  options: PawsConnection & { grant(target: GitReadTarget): Promise<string | null> },
+): GitRelay {
   async function ask(
     target: GitReadTarget,
     step: (typeof STEPS)[number],
@@ -59,31 +110,18 @@ export function createGitRelay(options: {
     if (body === null) return refuse(response, 413);
     // Why: A grant lives at most a minute and one clone takes several requests, so each asks anew.
     const grant = await options.grant(target);
-    const { key, certificate } = options.identity();
     const passed = ["content-type", "content-encoding", "git-protocol"].flatMap((name) => {
       const value = incoming.headers[name];
       return typeof value === "string" ? [[name, value] as const] : [];
     });
-    const outgoing = request(new URL(`${targetPath(target)}${step.path}`, options.origin), {
+    const answer = await askPaws(options, {
       method: step.method,
-      agent: false,
-      rejectUnauthorized: true,
-      minVersion: "TLSv1.3",
-      key,
-      cert: certificate,
+      path: `${targetPath(target)}${step.path}`,
+      headers: Object.fromEntries(passed),
+      grant,
+      ...(body ? { body } : {}),
       signal,
-      ...(options.serverCa ? { ca: options.serverCa } : {}),
-      headers: {
-        ...Object.fromEntries(passed),
-        ...(grant === null ? {} : { authorization: `Bearer ${grant}` }),
-        ...(body ? { "content-length": body.length } : {}),
-      },
     });
-    outgoing.setTimeout(ANSWER_IDLE_MS, () => outgoing.destroy(new Error("Paws sent nothing.")));
-    const answered = once(outgoing, "response") as Promise<[IncomingMessage]>;
-    outgoing.end(body);
-    const [answer] = await answered;
-    outgoing.on("error", (error) => answer.destroy(error));
     const type = answer.headers["content-type"];
     response.writeHead(answer.statusCode ?? 502, {
       "cache-control": "no-store",

@@ -27,13 +27,13 @@ import {
   validWorkspaceCsrf,
   type WorkspaceMode,
 } from "../workspace";
+import { mapLimited } from "../core";
 import { journalCaught } from "../journal";
 import { GITHUB_APP_CALLBACK, gitHubAppMissing } from "../workspace";
-import type { GitHubSetupCalls } from "../plugins";
+import type { GitHubSetupCalls, HostRepositorySetup, RepositoryWithoutAccess } from "../plugins";
 import { gitHubSetupOrigin } from "./github-setup-origin";
 import {
   createGitHubStatusCache,
-  everyLimited,
   type GitHubStatus,
   type GitHubStatusCache,
 } from "./github-status-cache";
@@ -44,7 +44,7 @@ import {
   hash,
   newGitHubOAuthSecret,
   authorizeHostedGitHubUser,
-  GitHubSetupRefusedError,
+  SetupRefusedError,
   type ActiveGitHubApp,
 } from "../auth";
 import { join } from "node:path";
@@ -58,7 +58,9 @@ import {
   savedGitHubWebhookSecrets,
 } from "../config";
 import { refreshStoredSecrets, storedSecrets } from "../credentials";
-import { readWorkspaceJson } from "../workspace";
+import { ContractResponseError, readBody, send } from "../http-contract";
+import { JsonBodyError } from "../webhook-body";
+import { gitHubContracts as contracts } from "./http-contracts";
 import { dashboardUrl } from "../dashboard-links";
 
 const START = "/api/workspaces/github-connect";
@@ -81,6 +83,9 @@ export function createHostedGitHubConnect(options: {
   /* Why: GitHub reaches a local Paws at another address than its owner does. Null when it has none. */
   webhookOrigin?: string | null;
   github: GitHubSetupCalls;
+  repositories: HostRepositorySetup;
+  /* Invariant: The dashboard page where the connection started. */
+  page: string;
   fetch?: typeof fetch;
   now?: () => number;
   cache?: GitHubStatusCache;
@@ -131,27 +136,27 @@ export function createHostedGitHubConnect(options: {
     };
     function* deniedSteps(q: Q): Steps<Response> {
       yield* auditSteps(q, "access.denied");
-      return Response.json(
-        (yield* administratorSteps(q))
-          ? { code: "reauth_required", error: "Sign in again to connect GitHub." }
-          : {
-              code: "admin_required",
-              error: "Ask a workspace admin to install and connect the GitHub App.",
-            },
-        { status: 403 },
+      const body = (yield* administratorSteps(q))
+        ? { code: "reauth_required", error: "Sign in again to connect GitHub." }
+        : {
+            code: "admin_required",
+            error: "Ask a workspace admin to install and connect the GitHub App.",
+          };
+      const contract = Object.values(contracts).find(
+        ({ path, method }) => path === url.pathname && method === request.method,
       );
+      return contract ? send(contract, 403, body) : Response.json(body, { status: 403 });
     }
     const denied = () => store.run(deniedSteps);
     async function rotateWebhookSecret(): Promise<Response> {
-      const reply = (body: unknown, status = 200) =>
-        Response.json(body, { status, headers: { "cache-control": "no-store" } });
       await refreshStoredSecrets();
       const app = loadGitHubAppCredentials(options.home);
-      if (!app?.privateKeyPem) return reply({ error: "Set up the GitHub App first." }, 409);
+      if (!app?.privateKeyPem)
+        return send(contracts.rotate, 409, { error: "Set up the GitHub App first." });
       if (storedSecrets() === null)
-        return reply({ error: "The database secret store is unavailable." }, 503);
+        return send(contracts.rotate, 503, { error: "The database secret store is unavailable." });
       const signingApp = { ...app, privateKeyPem: app.privateKeyPem };
-      const send = async (secret: string) => {
+      const saveAtGitHub = async (secret: string) => {
         try {
           const signal = AbortSignal.timeout(30000);
           return await options.github.saveWebhookSecret(signingApp, secret, signal);
@@ -162,7 +167,7 @@ export function createHostedGitHubConnect(options: {
       };
       const saved = savedGitHubWebhookSecrets(options.home);
       const refused = () =>
-        reply({ error: "A previous rotation is still pending. Try again." }, 409);
+        send(contracts.rotate, 409, { error: "A previous rotation is still pending. Try again." });
       if (saved.rotatingUntil > now()) return refused();
       const until = now() + 120000;
       let state: Record<"webhookSecret" | "pendingWebhookSecret", string | null> = saved;
@@ -183,17 +188,19 @@ export function createHostedGitHubConnect(options: {
       try {
         const pending = state.pendingWebhookSecret;
         const settled = { webhookSecret: pending, pendingWebhookSecret: null };
-        if (pending !== null && !((await send(pending)) && (await save(settled, true))))
+        if (pending !== null && !((await saveAtGitHub(pending)) && (await save(settled, true))))
           return refused();
         const next = randomBytes(32).toString("hex");
         if (!(await save({ webhookSecret: state.webhookSecret, pendingWebhookSecret: next }, true)))
-          return reply({ error: "Paws could not save the new webhook secret. Try again." }, 503);
-        if (!(await send(next)))
-          return reply({ error: "GitHub refused the new secret. Retry." }, 502);
+          return send(contracts.rotate, 503, {
+            error: "Paws could not save the new webhook secret. Try again.",
+          });
+        if (!(await saveAtGitHub(next)))
+          return send(contracts.rotate, 502, { error: "GitHub refused the new secret. Retry." });
         if (!(await save({ webhookSecret: next, pendingWebhookSecret: null }, false)))
-          return reply({ error: "Rotation is pending. Retry." }, 503);
+          return send(contracts.rotate, 503, { error: "Rotation is pending. Retry." });
         await audit("github.webhook_secret.rotated");
-        return reply({ rotated: true });
+        return send(contracts.rotate, 200, { rotated: true });
       } finally {
         await save(state, false);
       }
@@ -212,10 +219,8 @@ export function createHostedGitHubConnect(options: {
       const stored = await store.run((q) => readSecretSteps(q, GITHUB_APP_RECORD));
       await refreshStoredSecrets();
       const previous = loadGitHubAppCredentials(options.home);
-      const reply = (body: unknown, status = 200) =>
-        Response.json(body, { status, headers: { "cache-control": "no-store" } });
       if (request.method === "GET")
-        return reply({
+        return send(contracts.settings, 200, {
           configured: previous !== null,
           needsPrivateKey: !previous?.privateKeyPem,
           needsWebhookSecret: !previous?.webhookSecret,
@@ -235,14 +240,17 @@ export function createHostedGitHubConnect(options: {
       )
         return denied();
       if (storedSecrets() === null)
-        return reply({ error: "The database secret store is unavailable." }, 503);
+        return send(contracts.configure, 503, {
+          error: "The database secret store is unavailable.",
+        });
       const webhook = savedGitHubWebhookSecrets(options.home);
       if (webhook.rotatingUntil > now())
-        return reply({ error: "Finish rotating the webhook secret first." }, 409);
+        return send(contracts.configure, 409, {
+          error: "Finish rotating the webhook secret first.",
+        });
       let input: GitHubAppFields;
       try {
-        const body = await readWorkspaceJson(request);
-        if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+        const body = await readBody(contracts.configure, request, 16 * 1024);
         input = validateGitHubAppFields({
           ...(previous && {
             privateKeyPem: previous.privateKeyPem,
@@ -252,40 +260,34 @@ export function createHostedGitHubConnect(options: {
           ...body,
         });
       } catch {
-        return reply(
-          {
-            error:
-              "Enter an App ID, RSA private key in PEM format, webhook secret, OAuth client ID and client secret.",
-          },
-          400,
-        );
+        return send(contracts.configure, 400, {
+          error:
+            "Enter an App ID, RSA private key in PEM format, webhook secret, OAuth client ID and client secret.",
+        });
       }
       if (previous && input.clientId !== previous.clientId)
-        return reply({ error: "Use the same OAuth client ID." }, 409);
+        return send(contracts.configure, 409, { error: "Use the same OAuth client ID." });
       if (previous?.webhookSecret && input.webhookSecret !== previous.webhookSecret)
-        return reply({ error: "Rotate the webhook secret separately." }, 409);
+        return send(contracts.configure, 409, { error: "Rotate the webhook secret separately." });
       try {
         const app = await options.github.registration(
           { appId: input.appId, privateKeyPem: input.privateKeyPem },
           AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
         );
         if (app.appId !== input.appId || app.clientId !== input.clientId)
-          return reply(
-            { error: "The App ID and OAuth client ID must belong to the same GitHub App." },
-            400,
-          );
+          return send(contracts.configure, 400, {
+            error: "The App ID and OAuth client ID must belong to the same GitHub App.",
+          });
       } catch (error) {
+        if (error instanceof ContractResponseError) throw error;
         if (isCodeHostError(error) && error.code === "refused")
-          return reply(
-            {
-              error: [input.privateKeyPem, input.clientSecret, input.webhookSecret].reduce(
-                (text, secret) => text.replaceAll(secret, "[redacted]"),
-                error.message,
-              ),
-            },
-            400,
-          );
-        return reply({ error: "GitHub could not be reached. Try again." }, 503);
+          return send(contracts.configure, 400, {
+            error: [input.privateKeyPem, input.clientSecret, input.webhookSecret].reduce(
+              (text, secret) => text.replaceAll(secret, "[redacted]"),
+              error.message,
+            ),
+          });
+        return send(contracts.configure, 503, { error: "GitHub could not be reached. Try again." });
       }
       const proposed = {
         fields: input,
@@ -306,15 +308,15 @@ export function createHostedGitHubConnect(options: {
               return yield* deniedSteps(q);
             yield* saveGitHubAppSteps(q, proposed, join(options.home, "secrets"), now());
             yield* auditSteps(q, "github.app.configured");
-            return reply({ configured: true });
+            return send(contracts.configure, 200, { configured: true });
           });
           await refreshStoredSecrets();
           return response;
-        } catch {
-          return reply(
-            { error: "Could not save the GitHub App. Reload Integrations and try again." },
-            409,
-          );
+        } catch (error) {
+          if (error instanceof ContractResponseError) throw error;
+          return send(contracts.configure, 409, {
+            error: "Could not save the GitHub App. Reload the page and try again.",
+          });
         }
       }
       if (!(await permitted())) return denied();
@@ -325,8 +327,12 @@ export function createHostedGitHubConnect(options: {
         secretsDir: join(options.home, "secrets"),
         now: now(),
       });
-      if (start.status !== 303) return start;
-      const response = reply({ redirect: start.headers.get("location") });
+      if (start.status !== 303) {
+        const failure = send(contracts.configure, start.status, await start.json());
+        failure.headers.set("retry-after", start.headers.get("retry-after")!);
+        return failure;
+      }
+      const response = send(contracts.configure, 200, { redirect: start.headers.get("location") });
       response.headers.set("set-cookie", start.headers.get("set-cookie")!);
       return response;
     }
@@ -349,14 +355,11 @@ export function createHostedGitHubConnect(options: {
         app = activation.template();
       } catch (caughtError1) {
         journalCaught(caughtError1, "github-connect.createHostedGitHubConnect.template", null);
-        return Response.json(
-          {
-            status: "setup_required",
-            canManage: true,
-            requiresSignIn: !(await permitted()),
-          },
-          { headers: { "cache-control": "no-store" } },
-        );
+        return send(contracts.status, 200, {
+          status: "setup_required",
+          canManage: true,
+          requiresSignIn: !(await permitted()),
+        });
       }
       const workspaceId = access!.principal.workspaceId;
       const scope = JSON.stringify(await repositoriesOf(workspaceId));
@@ -368,20 +371,17 @@ export function createHostedGitHubConnect(options: {
         JSON.stringify([scope, connection?.installation_id, connection?.generation, app]),
       );
       const reply = async (github: GitHubStatus) =>
-        Response.json(
-          {
-            ...github,
-            canManage: true,
-            requiresSignIn: !(await permitted()),
-            lastDelivery: await store.run(latestGitHubDeliverySteps),
-          },
-          { headers: { "cache-control": "no-store" } },
-        );
+        send(contracts.status, 200, {
+          ...github,
+          canManage: true,
+          requiresSignIn: !(await permitted()),
+          lastDelivery: await store.run(latestGitHubDeliverySteps),
+        });
       const cached = cache.get(workspaceId, key, now());
       if (cached) return reply(cached);
       try {
         const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)]);
-        const discovered = await options.github.discover(app, repositories, signal);
+        const discovered = await options.repositories.discover(app, repositories, signal);
         const expected = repositories.map((name) => name.toLowerCase()).sort();
         const approved: unknown = connection ? JSON.parse(connection.repositories) : null;
         let connected = Boolean(
@@ -394,46 +394,49 @@ export function createHostedGitHubConnect(options: {
               .sort(),
           ) === JSON.stringify(expected),
         );
-        if (connected) {
+        let withoutAccess: readonly RepositoryWithoutAccess[] = discovered.withoutAccess;
+        if (connected && !withoutAccess.length) {
           const check = options.github.check((repository) => activation.resolve(repository));
-          connected = await everyLimited(repositories, 8, (repository) =>
+          const passed = await mapLimited(repositories, 8, (repository) =>
             check(repository, "write", signal),
           );
+          withoutAccess = repositories.flatMap((repository, index) =>
+            passed[index] ? [] : [{ repository, missingPermissions: [] }],
+          );
+          connected = !withoutAccess.length;
         }
         if (!(await signedIn())) return await denied();
         if (
           JSON.stringify(await repositoriesOf(workspaceId)) !== scope ||
           JSON.stringify(activation.template()) !== JSON.stringify(app)
         )
-          return Response.json(
-            { error: "Workspace access changed. Refresh to check GitHub again." },
-            { status: 409 },
-          );
+          return send(contracts.status, 409, {
+            error: "Workspace access changed. Refresh to check GitHub again.",
+          });
         return await reply(
           cache.set(workspaceId, key, now(), {
             status: !repositories.length
               ? "needs_repositories"
               : !discovered.installed
                 ? "needs_installation"
-                : !discovered.permissions
+                : discovered.withoutAccess.length
                   ? "needs_access"
                   : connected
                     ? "connected"
                     : "needs_connection",
             installationUrl: discovered.installationUrl,
             repositoryCount: repositories.length,
+            withoutAccess,
           }),
         );
       } catch (caughtError2) {
+        if (caughtError2 instanceof ContractResponseError) throw caughtError2;
         journalCaught(caughtError2, "github-connect.createHostedGitHubConnect.any", null);
         if (!(await signedIn())) return denied();
-        return Response.json(
-          {
-            error:
-              "GitHub access could not be checked. Try again or ask a workspace admin to review the App installation.",
-          },
-          { status: 503 },
-        );
+        return send(contracts.status, 503, {
+          error:
+            "GitHub access could not be checked. Try again or ask a workspace admin to review the App installation.",
+        });
       }
     }
     if (!(await permitted())) return denied();
@@ -444,45 +447,19 @@ export function createHostedGitHubConnect(options: {
         !validWorkspaceCsrf(request, access!.session)
       )
         return denied();
-      const reader = request.body?.getReader();
-      if (!reader) return Response.json({ error: "Choose an installation ID." }, { status: 400 });
-      const chunks: Uint8Array[] = [];
-      let length = 0;
-      for (;;) {
-        const next = await reader.read();
-        if (next.done) break;
-        length += next.value.byteLength;
-        if (length > 4096) {
-          await reader.cancel();
-          break;
-        }
-        chunks.push(next.value);
-      }
-      const body = Buffer.concat(chunks).toString("utf8");
-      if (length > 4096)
-        return Response.json({ error: "Invalid installation intent." }, { status: 400 });
-      let installationId: unknown;
+      if (!request.body)
+        return send(contracts.connect, 400, { error: "Choose an installation ID." });
+      let installationId: string | null | undefined;
       try {
-        const input: unknown = JSON.parse(body);
-        if (
-          typeof input !== "object" ||
-          input === null ||
-          Array.isArray(input) ||
-          Object.keys(input).some((key) => key !== "installationId")
-        )
-          throw new Error();
-        installationId = (input as { installationId?: unknown }).installationId;
-        if (
-          installationId !== undefined &&
-          (typeof installationId !== "string" || !/^[1-9][0-9]{0,19}$/.test(installationId))
-        )
-          throw new Error();
+        const json = new Request(request, { headers: { "content-type": "application/json" } });
+        ({ installationId } = await readBody(contracts.connect, json, 4096));
       } catch (caughtError3) {
+        if (caughtError3 instanceof JsonBodyError && caughtError3.reason === "size")
+          return send(contracts.connect, 400, { error: "Invalid installation intent." });
         journalCaught(caughtError3, "github-connect.createHostedGitHubConnect.parse", null);
-        return Response.json(
-          { error: "The connection request is invalid. Refresh and try again." },
-          { status: 400 },
-        );
+        return send(contracts.connect, 400, {
+          error: "The connection request is invalid. Refresh and try again.",
+        });
       }
       if (!(await permitted())) return denied();
       const initialRepositories = await repositoriesOf(access!.principal.workspaceId);
@@ -491,21 +468,19 @@ export function createHostedGitHubConnect(options: {
       if (installationId === undefined) {
         const repositories = [...new Set(initialRepositories.map((entry) => entry.repository))];
         if (!repositories.length)
-          return Response.json(
-            { error: "Ask a workspace admin to add repositories first." },
-            { status: 409 },
-          );
+          return send(contracts.connect, 409, {
+            error: "Ask a workspace admin to add repositories first.",
+          });
         try {
           discoveredApp = activation.template();
         } catch (caughtError4) {
           journalCaught(caughtError4, "github-connect.createHostedGitHubConnect.template", null);
-          return Response.json(
-            { error: gitHubAppMissing(options.mode === "local") },
-            { status: 503 },
-          );
+          return send(contracts.connect, 503, {
+            error: gitHubAppMissing(options.mode === "local"),
+          });
         }
         try {
-          const discovered = await options.github.discover(
+          const discovered = await options.repositories.discover(
             discoveredApp,
             repositories,
             AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
@@ -515,51 +490,40 @@ export function createHostedGitHubConnect(options: {
             JSON.stringify(await repositoriesOf(access!.principal.workspaceId)) !== initialScope ||
             JSON.stringify(activation.template()) !== JSON.stringify(discoveredApp)
           )
-            return Response.json(
-              { error: "Workspace access changed. Refresh and try again." },
-              { status: 409 },
-            );
-          if (!discovered.installed || !discovered.permissions)
-            return Response.json(
-              { installationUrl: discovered.installationUrl },
-              { headers: { "cache-control": "no-store" } },
-            );
+            return send(contracts.connect, 409, {
+              error: "Workspace access changed. Refresh and try again.",
+            });
+          if (!discovered.installed || discovered.withoutAccess.length)
+            return send(contracts.connect, 200, { installationUrl: discovered.installationUrl });
           installationId = discovered.installationId;
         } catch (caughtError5) {
+          if (caughtError5 instanceof ContractResponseError) throw caughtError5;
           journalCaught(caughtError5, "github-connect.createHostedGitHubConnect.discover", null);
           if (!(await permitted())) return denied();
-          return Response.json(
-            {
-              error:
-                "GitHub access could not be checked. Try again or ask a workspace admin to review the App installation.",
-            },
-            { status: 503 },
-          );
+          return send(contracts.connect, 503, {
+            error:
+              "GitHub access could not be checked. Try again or ask a workspace admin to review the App installation.",
+          });
         }
       }
       if (typeof installationId !== "string")
-        return Response.json({ error: "Install the GitHub App first." }, { status: 409 });
+        return send(contracts.connect, 409, { error: "Install the GitHub App first." });
       const repositories = [...new Set(initialRepositories.map((entry) => entry.repository))];
       if (!repositories.length)
-        return Response.json(
-          { error: "An owner must approve workspace repositories first." },
-          { status: 409 },
-        );
+        return send(contracts.connect, 409, {
+          error: "An owner must approve workspace repositories first.",
+        });
       let app: ActiveGitHubApp;
       try {
         app = activation.template();
       } catch (caughtError6) {
         journalCaught(caughtError6, "github-connect.createHostedGitHubConnect.template", null);
-        return Response.json(
-          { error: gitHubAppMissing(options.mode === "local") },
-          { status: 503 },
-        );
+        return send(contracts.connect, 503, { error: gitHubAppMissing(options.mode === "local") });
       }
       if (discoveredApp && JSON.stringify(app) !== JSON.stringify(discoveredApp))
-        return Response.json(
-          { error: "GitHub setup changed. Refresh and try again." },
-          { status: 409 },
-        );
+        return send(contracts.connect, 409, {
+          error: "GitHub setup changed. Refresh and try again.",
+        });
       const secret = newGitHubOAuthSecret();
       const intent: Intent = {
         app,
@@ -572,10 +536,9 @@ export function createHostedGitHubConnect(options: {
         await activation.save(secret.id, intent);
       } catch (caught) {
         journalCaught(caught, "github-connect.createHostedGitHubConnect.save", null);
-        return Response.json(
-          { error: "Paws could not save the GitHub connection. Try again." },
-          { status: 503 },
-        );
+        return send(contracts.connect, 503, {
+          error: "Paws could not save the GitHub connection. Try again.",
+        });
       }
       const started = { inserted: false };
       try {
@@ -584,10 +547,9 @@ export function createHostedGitHubConnect(options: {
           const workspaceId = access!.principal.workspaceId;
           const scope = JSON.stringify(yield* listWorkspaceRepositoriesSteps(q, workspaceId));
           if (scope !== initialScope)
-            return Response.json(
-              { error: "Workspace access changed. Refresh and try again." },
-              { status: 409 },
-            );
+            return send(contracts.connect, 409, {
+              error: "Workspace access changed. Refresh and try again.",
+            });
           yield* ensureGithubConnectionSteps(q, workspaceId);
           const generation = (yield* githubConnectionSteps(q, workspaceId))!.generation;
           yield* insertGithubOAuthSteps(q, {
@@ -602,17 +564,14 @@ export function createHostedGitHubConnect(options: {
           });
           yield* auditSteps(q, "github.connect.started");
           started.inserted = true;
-          return Response.json(
-            {
-              authorizationUrl: githubAppAuthorization({
-                clientId: app.clientId,
-                redirectUri: origin + CALLBACK,
-                state: secret.state,
-                verifier: secret.verifier,
-              }),
-            },
-            { headers: { "cache-control": "no-store" } },
-          );
+          return send(contracts.connect, 200, {
+            authorizationUrl: githubAppAuthorization({
+              clientId: app.clientId,
+              redirectUri: origin + CALLBACK,
+              state: secret.state,
+              verifier: secret.verifier,
+            }),
+          });
         });
       } catch (error) {
         started.inserted = false;
@@ -651,13 +610,17 @@ export function createHostedGitHubConnect(options: {
         signal,
         ...(options.fetch ? { fetch: options.fetch } : {}),
       });
-      const refused = await options.github.verify(
+      const refused = await options.repositories.verify(
         { ...intent.app, installationId: intent.installationId },
         intent.repositories,
         human.token,
         signal,
       );
-      if (refused) throw new GitHubSetupRefusedError(refused.reason, refused.repository);
+      if (refused)
+        throw new SetupRefusedError(refused.reason, refused.repository, {
+          label: "GitHub",
+          app: "GitHub App",
+        });
       const secretId = randomUUID();
       await activation.save(secretId, { ...intent.app, installationId: intent.installationId });
       const response = await store.transaction(function* (q) {
@@ -697,7 +660,7 @@ export function createHostedGitHubConnect(options: {
         return new Response(null, {
           status: 303,
           headers: {
-            location: dashboardUrl(origin, "/settings/integrations"),
+            location: dashboardUrl(origin, options.page),
             "cache-control": "no-store",
           },
         });
@@ -710,7 +673,7 @@ export function createHostedGitHubConnect(options: {
       return Response.json(
         {
           error:
-            caughtError7 instanceof GitHubSetupRefusedError
+            caughtError7 instanceof SetupRefusedError
               ? caughtError7.message
               : "GitHub connection could not be verified. Start again.",
         },

@@ -92,7 +92,8 @@ async function install(args: string[], env: Record<string, string>) {
     readFileSync(script, "utf8")
       .replaceAll("/usr/share/keyrings", join(env.HOME!, "keyrings"))
       .replaceAll("/etc/apt/sources.list.d", join(env.HOME!, "sources"))
-      .replaceAll("/etc/yum.repos.d", join(env.HOME!, "yum.repos.d")),
+      .replaceAll("/etc/yum.repos.d", join(env.HOME!, "yum.repos.d"))
+      .replaceAll("/etc/paws-runner", join(env.HOME!, "paws-runner")),
   );
   const child = Bun.spawn(["/bin/sh", copy, ...args], {
     env,
@@ -402,6 +403,44 @@ test("installer adds the rootless Docker tools before the package when Docker ac
   );
 });
 
+test("installer gives a VM host no Docker access for agents and refuses a machine with both markers", async () => {
+  const name = "paws-runner_1.2.3_amd64.deb";
+  const body = "package";
+  await withRelease(
+    {
+      [`/download/v1.2.3/${name}`]: body,
+      [`/download/v1.2.3/${name}.sha256`]: checksum(name, body),
+    },
+    "/tag/v1.2.3",
+    async (origin, directory, aptLog, installed) => {
+      const env = envFor(origin, directory, aptLog, installed);
+      const installs = () =>
+        readFileSync(aptLog, "utf8")
+          .split("\n")
+          .filter((line) => line.startsWith("install "));
+      const markers = join(directory, "paws-runner");
+      mkdirSync(markers);
+      writeFileSync(join(markers, "vm-host"), "");
+      writeExecutable(join(directory, "bin"), "dockerd", "#!/bin/sh\nexit 0\n");
+      const granted = await install(["--runner", "--docker-access", "1.2.3"], env);
+      expect(granted.code).not.toBe(0);
+      expect(granted.stderr).toContain("A VM host runs no agents");
+      expect(existsSync(aptLog)).toBe(false);
+      expect((await install(["--runner", "1.2.3"], env)).code).toBe(0);
+      expect(installs()).toEqual([`install -y ${conffileOptions} paws-runner=1.2.3`]);
+      expect(readFileSync(`${aptLog}.docker`, "utf8").trim()).toBe("unset");
+      rmSync(aptLog);
+      writeFileSync(join(markers, "issue-vm"), "");
+      const both = await install(["--runner", "1.2.3"], env);
+      expect(both.code).not.toBe(0);
+      expect(both.stderr).toContain("A machine is a VM host or an issue VM");
+      expect(existsSync(aptLog)).toBe(false);
+      rmSync(join(markers, "vm-host"));
+      expect((await install(["--runner", "--docker-access", "1.2.3"], env)).code).toBe(0);
+    },
+  );
+});
+
 test("the installer's Docker prompt offers rootless Docker for agent jobs, not the docker group", () => {
   const text = readFileSync(script, "utf8");
   const start = text.indexOf("/dev/tty");
@@ -410,9 +449,7 @@ test("the installer's Docker prompt offers rootless Docker for agent jobs, not t
   expect(end).toBeGreaterThan(start);
   const prompt = text.slice(start, end);
   expect(prompt).toContain("Set up rootless Docker for agent jobs? [y/N]");
-  expect(prompt).toContain(
-    "runs as the account agents run as (paws-agent by default), not as root",
-  );
+  expect(prompt).toContain("runs as paws-runner, the account agents run as, not as root");
   expect(prompt).not.toContain("Add the paws-runner service account to the docker group");
 });
 
@@ -521,7 +558,7 @@ test("installer refuses a runner on a dnf host and an empty dnf repository key",
       const env = { ...envFor(origin, directory, aptLog, installed), PATH: bin };
       const runner = await install(["--runner"], env);
       expect(runner.code).not.toBe(0);
-      expect(runner.stderr).toContain("There is no paws-runner RPM yet");
+      expect(runner.stderr).toContain("There is no paws-runner RPM");
       const empty = await install([], env);
       expect(empty.code).not.toBe(0);
       expect(empty.stderr).toContain("Empty repository key");
@@ -581,4 +618,15 @@ test("RPM smoke checks retry only Fedora updates metadata drift and still requir
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test("guided installation cannot change a runner or silently choose another owner", async () => {
+  await withRelease({}, "/tag/1.0.0", async (origin, directory, aptLog, installed) => {
+    const env = envFor(origin, directory, aptLog, installed);
+    for (const args of [["--setup", "--runner"], ["--setup", "--team-setup"], ["--setup"]]) {
+      const result = await install(args, env);
+      expect(result.code).toBe(1);
+      expect(existsSync(aptLog)).toBe(false);
+    }
+  });
 });

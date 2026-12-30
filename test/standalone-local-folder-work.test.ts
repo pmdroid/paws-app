@@ -21,12 +21,11 @@ import { holdForPolicyOutage } from "../src/loop/policy-outage";
 import { queueWaitingFor } from "../src/loop/queue-waiting-for";
 import { repositoryAnswer } from "../src/loop/repository-selection";
 import { itemRunnerVerdictsOutcomeSteps } from "../src/runner-placement";
-import { createAgentReadTokens } from "../src/runner-repository-access";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { folderState, gitIn, ownersFolder } from "./local-folder";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const actor = { workspaceId: "01JZFOLDERS00000000000000W", userId: "01JZFOLDERS00000000000000U" };
 const FOLDER = "local:01MAS1AN6PFM13C1SRYKEESW02";
@@ -104,6 +103,10 @@ test("the owner adds and removes a folder, and no answer or log line says where 
     201,
     { id: expect.stringMatching(/^local:[0-9A-Z]{26}$/), name: "widgets", branch: "master" },
   ]);
+  const listed = await send("GET");
+  expect(listed.status).toBe(200);
+  expect(listed.body).toEqual({ folders: [added.body] });
+  expect(listed.text).not.toContain(root);
   const again = await send("POST", "", { path });
   expect([again.status, again.body.reason]).toEqual([400, "taken"]);
   const broken = await ownersFolder(join(root, "broken"));
@@ -115,6 +118,7 @@ test("the owner adds and removes a folder, and no answer or log line says where 
   const id = encodeURIComponent(added.body.id);
   expect((await send("DELETE", `/${id}`)).status).toBe(200);
   expect((await send("DELETE", `/${id}`)).status).toBe(404);
+  expect((await send("GET")).body).toEqual({ folders: [] });
   expect((await send("DELETE", "/%zz")).status).toBe(404);
   expect(folderState(path)).toEqual(before);
   const said = JSON.stringify([
@@ -155,7 +159,10 @@ test("a request that is not the owner's own changes nothing", async () => {
   const { path } = await ownersFolder(join(owner.root, "widgets"));
   for (const csrf of [null, "another-token"])
     expect((await owner.send("POST", "", { path }, csrf)).status).toBe(403);
-  expect((await owner.send("GET")).status).toBe(405);
+  expect(await owner.send("GET")).toMatchObject({ status: 200, body: { folders: [] } });
+  expect((await owner.send("GET", "/inspect")).status).toBe(405);
+  expect((await owner.send("POST", "/inspect", { path }, null)).status).toBe(403);
+  expect((await owner.send("PUT", "/inspect", { path }, null)).status).toBe(403);
   expect((await owner.send("GET", "/browse")).status).toBe(405);
   expect((await owner.send("POST", "/browse", { path: null }, null)).status).toBe(403);
   for (const body of [{ path: 7 }, {}, []])
@@ -163,9 +170,15 @@ test("a request that is not the owner's own changes nothing", async () => {
   expect((await owner.send("POST", "", { path: 7 })).status).toBe(400);
   expect((await owner.send("POST", "", { path, branch: ["master"] })).status).toBe(400);
   const member = await api({ role: "member" });
+  expect((await member.send("GET")).status).toBe(403);
+  expect((await member.send("POST", "/inspect", { path })).status).toBe(403);
+  expect((await member.send("PUT", "/inspect", { path })).status).toBe(403);
   expect((await member.send("POST", "", { path })).status).toBe(403);
   expect((await member.send("POST", "/browse", { path: null })).status).toBe(403);
   const nobody = await api(null);
+  expect((await nobody.send("GET")).status).toBe(401);
+  expect((await nobody.send("POST", "/inspect", { path })).status).toBe(401);
+  expect((await nobody.send("PUT", "/inspect", { path })).status).toBe(401);
   expect((await nobody.send("POST", "", { path })).status).toBe(401);
   expect((await nobody.send("POST", "/browse", { path: null })).status).toBe(401);
   for (const { root } of [owner, member, nobody])
@@ -210,7 +223,10 @@ test("work that no runner takes says the folder's name", async () => {
       "slots",
     ).text;
   expect(await waiting()).toBe("No runner can take widgets: it has no issue VM yet");
-  await pair("agentbox", 1, [REPOSITORY]);
+  const runnerId = await pair("agentbox");
+  await seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, runnerId)),
+  );
   expect(await waiting()).toContain("widgets");
   expect(await waiting()).not.toContain("local:");
 });
@@ -238,19 +254,4 @@ test("a folder without usable settings is asked about by its name and its own br
   const shown = JSON.stringify([question, await listOutbox(db)]);
   expect(shown).not.toContain("/home/ada");
   expect(question?.body).not.toContain("local:");
-});
-
-test("an agent on a folder gets no GitHub token, and GitHub is not asked for one", async () => {
-  const asked: string[] = [];
-  const tokens = createAgentReadTokens({
-    tokenFor: async (repository) => {
-      asked.push(repository);
-      return { state: "refused", message: "not reachable" };
-    },
-    revoke: async () => {},
-  });
-  const work = { commandId: "command", itemId: "item", runId: "run", repository: FOLDER };
-  expect(await tokens.open(work)).toBe(false);
-  expect(asked).toEqual([]);
-  expect(await tokens.tokens("command")).toEqual([]);
 });

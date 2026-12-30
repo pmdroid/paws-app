@@ -1,24 +1,24 @@
+import { TEST_AGENTS } from "./agent-facts";
 import { afterAll, beforeAll, beforeEach, describe } from "bun:test";
 import { and, asc, eq, is, sql } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
-import type { TaskMode } from "../src/core";
 import {
   bindAgentAccount,
+  bindWorkItemRepository,
   createAgentAccount,
+  insertIssueVmSteps,
   listAgentBindings,
   latestModelCatalogSteps,
+  postgresDb,
   recordRunnerAccountCapability,
   saveAgentModelCatalog,
   pgSchema,
   type Db,
   type Q,
 } from "../src/db";
-import {
-  MINIMUM_RUNNER_VERSION,
-  RUNNER_OPENCODE_MEMORY_PROTOCOL,
-  type RunnerCodingAgent,
-} from "../src/runner-protocol";
+import { RUNNER_MEMORY_ACCOUNT_PROTOCOL } from "../src/runner-protocol";
 import { rows, tempStore } from "./pglite";
+import { TEST_VMS } from "./vm-providers";
 
 export type PgliteTestDb = { db: Db; close(): Promise<void> };
 
@@ -67,14 +67,14 @@ export function* insertWorkItemSteps(q: Q, id: string, now = 0) {
 export function* insertWorkStartSteps(
   q: Q,
   itemId: string,
-  input: { workspaceId: string; userId: string; mode?: TaskMode },
+  input: { workspaceId: string; userId: string },
 ) {
   yield* q.exec(
     q.orm.insert(q.t.workStart).values({
       itemId,
       workspaceId: input.workspaceId,
       idempotencyKey: `start:${itemId}`,
-      mode: input.mode ?? "code",
+      mode: "code",
       proposedBy: input.userId,
       proposedAt: 0,
       startedBy: input.userId,
@@ -208,7 +208,7 @@ export const sealedCredentialSecret =
       .insert(q.t.secret)
       .values({ name: `agent-account-${accountId}`, ciphertext, updatedAt: now });
 
-export const CURRENT_RUNNER_RELEASE = MINIMUM_RUNNER_VERSION.join(".");
+export const CURRENT_RUNNER_RELEASE = "0.1.149";
 
 export function currentRunnerHost(q: Q, runnerId: string, reportedAt = 0) {
   return q.orm
@@ -249,8 +249,7 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
       const account = await createAgentAccount(db, {
         ownerUserId: row.ownerUserId,
         workspaceId: row.workspaceId,
-        agent: row.agent as RunnerCodingAgent,
-        label: row.runnerId + "-" + row.agent,
+        agent: row.agent,
         now: row.now,
       });
       await seedCredential(db, account.id, row.agent, row.now);
@@ -266,6 +265,45 @@ export async function bindFixtureAccounts(db: Db, runnerId?: string, agent?: str
   }
 }
 
+/* Why: Some tests share an issue VM's runner between items, which Paws never does. The runner gets the
+ * sign-ins that its VM's row names, so each such runner needs a row that names every agent.
+ */
+export async function shareIssueVmRunners(db: Db) {
+  await db.transaction(function* (q) {
+    const { runner, issueVm, workItem } = q.t;
+    const runners = yield* q.all(
+      q.orm.select().from(runner).where(eq(runner.isolation, "issue_vm")),
+    );
+    for (const { id: runnerId, workspaceId, ownerUserId } of runners) {
+      const own = q.orm.select().from(issueVm).where(eq(issueVm.runnerId, runnerId));
+      if ((yield* q.all(own)).length) continue;
+      const itemId = `vm-of-${runnerId}`;
+      // Why: Tests take the first item as their own, so this one is the newest.
+      yield* insertWorkItemSteps(q, itemId, 9_000_000_000_000);
+      yield* q.exec(
+        q.orm.update(workItem).set({ state: "cancelled" }).where(eq(workItem.id, itemId)),
+      );
+      const id = yield* insertIssueVmSteps(q, {
+        workspaceId,
+        itemId,
+        memberUserId: ownerUserId,
+        provider: "host",
+        spec: {
+          vcpus: 1,
+          memoryGb: 1,
+          diskGb: null,
+          packages: [],
+          probeProfiles: ["claude", "codex", "opencode"].map((agent) => ({ agent, model: null })),
+        },
+        now: 0,
+      });
+      yield* q.exec(
+        q.orm.update(issueVm).set({ runnerId, state: "deleted" }).where(eq(issueVm.id, id)),
+      );
+    }
+  });
+}
+
 export async function reportFixtureBindings(
   db: Db,
   workspaceId: string,
@@ -276,7 +314,7 @@ export async function reportFixtureBindings(
     db,
     runnerId,
     {
-      protocol: RUNNER_OPENCODE_MEMORY_PROTOCOL,
+      protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL,
       bindings: (await listAgentBindings(db, workspaceId))
         .filter((b) => b.runnerId === runnerId && b.removedAt === null)
         .map((b) => ({ bindingId: b.id, agent: b.agent })),
@@ -343,4 +381,20 @@ export function blockIssues(db: Db, ...edges: (readonly [blocker: string, blocke
       })),
     ),
   );
+}
+
+/* Why: Work whose repository isn't known yet is placed with any installed agent. */
+export function withInstalledAgents(db: Db, ids = ["claude", "codex"]): Db {
+  return postgresDb(db.orm, TEST_AGENTS, TEST_VMS, undefined, () =>
+    ids.map((id) => ({ id, label: TEST_AGENTS().get(id)?.label ?? id, version: "1.0.0" })),
+  );
+}
+
+/* Why: Paws takes the agents from a repository, so a run can't start without one. */
+export async function bindFixtureRepository(db: Db, itemId: string): Promise<void> {
+  await bindWorkItemRepository(db, itemId, {
+    owner: "acme",
+    repo: "widgets",
+    remoteUrl: "https://github.com/acme/widgets.git",
+  });
 }

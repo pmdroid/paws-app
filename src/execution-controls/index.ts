@@ -32,6 +32,9 @@ import {
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { ContractBodyError, readBody, send } from "../http-contract";
+import { executionContracts as contracts } from "./http-contracts";
+export { executionContracts, HTTP_CONTRACTS } from "./http-contracts";
 import { journalCaught } from "../journal";
 import { CommandBus, TERMINAL_WORK_ITEM_STATES, type WorkCommand } from "../core";
 import { actorRefusalSteps } from "../work-start";
@@ -514,78 +517,46 @@ export function createExecutionControls(input: {
       sessionIds: readonly string[],
     ): Promise<Response | null> {
       const url = new URL(request.url);
-      if (url.pathname !== "/api/execution-controls") return null;
+      if (url.pathname !== contracts.read.path) return null;
+      const contract = request.method === "GET" ? contracts.read : contracts.apply;
       if (request.method !== "GET" && request.method !== "POST")
-        return Response.json({ error: "Use GET or POST." }, { status: 405 });
-      let body: Record<string, unknown> = {};
+        return send(contract, 405, { error: "Use GET or POST." });
+      let body;
       if (request.method === "POST") {
         try {
-          const reader = request.body?.getReader();
-          if (!reader || !request.headers.get("content-type")?.startsWith("application/json"))
-            throw new Error();
-          const chunks: Uint8Array[] = [];
-          let size = 0;
-          for (;;) {
-            const part = await reader.read();
-            if (part.done) break;
-            size += part.value.byteLength;
-            if (size > 4096) {
-              await reader.cancel();
-              throw new Error();
-            }
-            chunks.push(part.value);
-          }
-          body = JSON.parse(await new Blob(chunks).text());
-          if (
-            !body ||
-            typeof body !== "object" ||
-            Array.isArray(body) ||
-            Object.keys(body).some(
-              (key) => !["itemId", "action", "target", "workItemId", "version"].includes(key),
-            )
-          )
-            throw new Error();
+          body = await readBody(contracts.apply, request, 4096);
         } catch (caughtError1) {
-          journalCaught(caughtError1, "execution-controls.handle.getReader", null);
-          return Response.json(
-            { error: "Send an itemId and action as bounded JSON." },
-            { status: 400 },
-          );
+          journalCaught(caughtError1, "execution-controls.handle.readBody", null);
+          const issue =
+            caughtError1 instanceof ContractBodyError ? caughtError1.issues[0] : undefined;
+          const invalidSnapshot =
+            issue?.code === "invalid_union" &&
+            issue.errors.every((errors) => errors.every((error) => error.path.length > 0));
+          return send(contract, 400, {
+            error: invalidSnapshot
+              ? "Send the itemId, workItemId and version the page shows."
+              : "Send an itemId and action as bounded JSON.",
+          });
         }
       }
-      const retryRef =
-        request.method === "POST" && body["action"] === "retry"
-          ? parseDeadDeliveryRef(body["target"])
-          : null;
-      if (request.method === "POST" && body["action"] === "retry" && retryRef === null)
-        return Response.json(
-          { error: "Send the dead delivery to retry as outbox:<id> or job:<id>." },
-          { status: 400 },
-        );
+      const retryRef = body?.action === "retry" ? parseDeadDeliveryRef(body.target) : null;
+      if (body?.action === "retry" && retryRef === null)
+        return send(contract, 400, {
+          error: "Send the dead delivery to retry as outbox:<id> or job:<id>.",
+        });
       const itemId =
         retryRef !== null
           ? await store.run((q) => deadDeliveryItemIdSteps(q, retryRef))
-          : request.method === "GET"
-            ? url.searchParams.get("itemId")
-            : body["itemId"];
+          : body
+            ? body.itemId
+            : url.searchParams.get("itemId");
       const resolved =
         typeof itemId === "string"
           ? await store.run((q) => authorizedSteps(q, itemId, principal, sessionIds))
           : null;
       let item = resolved;
-      if (request.method === "POST" && retryRef === null) {
-        const workItemId = body["workItemId"];
-        const version = body["version"];
-        if (
-          typeof itemId !== "string" ||
-          typeof workItemId !== "string" ||
-          typeof version !== "number" ||
-          !Number.isSafeInteger(version)
-        )
-          return Response.json(
-            { error: "Send the itemId, workItemId and version the page shows." },
-            { status: 400 },
-          );
+      if (body && body.action !== "retry") {
+        const { workItemId, version } = body;
         const pinned =
           resolved?.id === workItemId
             ? resolved
@@ -596,17 +567,13 @@ export function createExecutionControls(input: {
                   : null;
               });
         if ((pinned === null && resolved !== null) || (pinned && pinned.version !== version))
-          return Response.json(
-            { error: "The item changed since the page loaded. Refresh the run and try again." },
-            { status: 409 },
-          );
+          return send(contract, 409, {
+            error: "The item changed since the page loaded. Refresh the run and try again.",
+          });
         item = pinned;
       }
       if (!item && request.method === "GET")
-        return Response.json(
-          { available: true, itemId, actions: [] },
-          { headers: { "Cache-Control": "no-store" } },
-        );
+        return send(contract, 200, { available: true, itemId, actions: [] });
       if (!item) {
         await audit({
           workspaceId: principal.workspaceId,
@@ -615,20 +582,16 @@ export function createExecutionControls(input: {
           subject: "execution-controls",
           now: now(),
         });
-        return Response.json(
-          { error: "This item is not available to your workspace membership." },
-          { status: 403 },
-        );
+        return send(contract, 403, {
+          error: "This item is not available to your workspace membership.",
+        });
       }
       if (retryRef !== null) {
         if (!(await store.transaction((q) => retryDeadDeliverySteps(q, item.id, retryRef, now()))))
-          return Response.json(
-            {
-              error:
-                "This delivery is no longer stopped, or belongs to an earlier state of the issue. Refresh the run.",
-            },
-            { status: 409 },
-          );
+          return send(contract, 409, {
+            error:
+              "This delivery is no longer stopped, or belongs to an earlier state of the issue. Refresh the run.",
+          });
         await audit({
           workspaceId: principal.workspaceId,
           userId: principal.userId,
@@ -636,26 +599,20 @@ export function createExecutionControls(input: {
           subject: item.id,
           now: now(),
         });
-        return Response.json({ applied: true, itemId: item.id, action: "retry" });
+        return send(contract, 200, { applied: true, itemId: item.id, action: "retry" });
       }
       const port = input.getPort(principal.workspaceId);
       const { actions, blocked } = await actionsFor(item, principal);
       if (request.method === "GET")
-        return Response.json(
-          {
-            available: port !== null,
-            itemId,
-            actions: port ? actions : [],
-            ...(blocked ? { notice: CLEANUP_BLOCKED_NOTICE } : {}),
-          },
-          { headers: { "Cache-Control": "no-store" } },
-        );
-      const action = body["action"];
+        return send(contract, 200, {
+          available: port !== null,
+          itemId,
+          actions: port ? actions : [],
+          ...(blocked ? { notice: CLEANUP_BLOCKED_NOTICE } : {}),
+        });
+      const action = body?.action;
       if (!port)
-        return Response.json(
-          { error: "Execution controls are not ready. Try again." },
-          { status: 503 },
-        );
+        return send(contract, 503, { error: "Execution controls are not ready. Try again." });
       if (action === "clear_stuck_agent" && !(await store.run((q) => vouchesSteps(q, principal)))) {
         await audit({
           workspaceId: principal.workspaceId,
@@ -664,38 +621,24 @@ export function createExecutionControls(input: {
           subject: `execution.clear_stuck_agent:${item.id}`,
           now: now(),
         });
-        return Response.json(
-          { error: "Only a workspace admin can clear a stuck agent." },
-          { status: 403 },
-        );
+        return send(contract, 403, { error: "Only a workspace admin can clear a stuck agent." });
       }
       if (typeof action !== "string" || !actions.includes(action))
-        return Response.json(
-          { error: "This action is no longer available. Refresh the run." },
-          { status: 409 },
-        );
+        return send(contract, 409, {
+          error: "This action is no longer available. Refresh the run.",
+        });
       const performed = await perform(item, action, principal, sessionIds);
       if (performed === "queued")
-        return Response.json(
-          { applied: false, queued: true, itemId: item.id, action },
-          { status: 202 },
-        );
+        return send(contract, 202, { applied: false, queued: true, itemId: item.id, action });
       if (performed === "unavailable")
-        return Response.json(
-          { error: "Execution controls are not ready. Try again." },
-          { status: 503 },
-        );
+        return send(contract, 503, { error: "Execution controls are not ready. Try again." });
       if (performed === "failed")
-        return Response.json(
-          { error: "Execution cleanup could not be confirmed. Refresh the run." },
-          { status: 503 },
-        );
+        return send(contract, 503, {
+          error: "Execution cleanup could not be confirmed. Refresh the run.",
+        });
       if (performed === "changed")
-        return Response.json(
-          { error: "The item changed. Refresh the run and try again." },
-          { status: 409 },
-        );
-      return Response.json({ applied: true, itemId: item.id, action });
+        return send(contract, 409, { error: "The item changed. Refresh the run and try again." });
+      return send(contract, 200, { applied: true, itemId: item.id, action });
     },
   };
 }

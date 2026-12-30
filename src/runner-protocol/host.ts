@@ -1,14 +1,11 @@
 import { z } from "zod";
-import { runnerReleaseAtLeast } from "./lease";
-import type { RunnerVersion } from "./versions";
 
 const bytes = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const load = z.number().nonnegative().max(1_000_000);
-export const RunnerReleaseVersionSchema = z
+const releaseVersion = z
   .string()
   .max(32)
   .regex(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/);
-const releaseVersion = RunnerReleaseVersionSchema;
 const miseVersion = z
   .string()
   .max(32)
@@ -38,9 +35,6 @@ export const RunnerStrayProcessSchema = z.object({
 
 export type RunnerStrayProcess = z.infer<typeof RunnerStrayProcessSchema>;
 
-export const RUNNER_AGENT_USERS = ["runner", "paws-agent"] as const;
-export type RunnerAgentUser = (typeof RUNNER_AGENT_USERS)[number];
-
 /* Security: Host sample a runner sends with its heartbeat. The runner leaves out each field it
  * cannot read.
  */
@@ -59,11 +53,19 @@ export const RunnerHostStatusSchema = z.object({
   runnerVersion: releaseVersion.optional(),
   miseVersion: miseVersion.optional(),
   strayProcesses: z.array(RunnerStrayProcessSchema).max(20).optional(),
-  agentUser: z.enum(RUNNER_AGENT_USERS).optional(),
   healthFailure: z.string().min(1).max(500).nullable().optional(),
 });
 
 export type RunnerHostStatus = z.infer<typeof RunnerHostStatusSchema>;
+
+/* Security: What an issue VM's runner says is left on it before it may sleep. Paws sleeps the VM
+ * only when the list is empty, so the guest can at most keep its own VM awake.
+ */
+export const RunnerSignInsSchema = z.strictObject({
+  left: z.array(z.string().min(1).max(200)).max(20),
+});
+
+export type RunnerSignIns = z.infer<typeof RunnerSignInsSchema>;
 
 export const RunnerFilesystemSchema = z.object({
   mount: z
@@ -106,11 +108,9 @@ export function miseVersionFromOutput(output: string): string | null {
   return parsed.success ? parsed.data : null;
 }
 
-export function pendingUpgradeVersion(running: string, manifest: unknown): string | null {
-  const parsed = releaseVersion.safeParse((manifest as { version?: unknown } | null)?.version);
-  if (!parsed.success) return null;
-  const packaged = parsed.data.split(".").map(Number) as unknown as RunnerVersion;
-  return runnerReleaseAtLeast(running, packaged) ? null : parsed.data;
+export function releaseVersionFromFile(content: string): string | null {
+  const parsed = releaseVersion.safeParse(content.trim());
+  return parsed.success ? parsed.data : null;
 }
 
 export function releaseVersionFromPath(path: string): string | null {

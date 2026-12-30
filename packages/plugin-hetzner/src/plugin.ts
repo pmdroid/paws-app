@@ -1,15 +1,17 @@
 import { hetznerCatalogue } from "./catalogue";
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import {
   definePlugin,
   PLUGIN_API_VERSION,
-  type PluginSettingsDeclaration,
+  pluginSettings,
   type ProviderVmRef,
   type ProviderVmState,
   type VmAdapter,
   type VmProviderPlugin,
   type VmCreateSpec,
   type VmLifecycleReporter,
+  type VmNetwork,
 } from "../../../src/plugins/api";
 import {
   createHetznerTransport,
@@ -27,6 +29,8 @@ import { createHetznerFirewall, type HetznerFirewallClaims } from "./firewall";
 import { createHetznerFirstBoot, type HetznerFirstBootConfig } from "./first-boot";
 
 const OWNER = "paws-installation";
+// Why: A Cloud Firewall with no rules drops new inbound traffic and lets all outbound traffic through.
+const HETZNER_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };
 const OPERATION = "paws-create";
 const FIRST_BOOT_ISSUANCE = "paws-first-boot";
 const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
@@ -34,54 +38,59 @@ const OWNER_VALUE = /^[A-Za-z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/;
 const IMAGE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 const CLOUD_INIT_LIMIT = 32 * 1024;
 
-const cloudName = { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,62}$" } as const;
+const cloudName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
+const values = z.strictObject({
+  location: cloudName.meta({
+    title: "Location",
+    description: "The Hetzner location for new VMs, such as fsn1, nbg1, hel1, ash or hil.",
+  }),
+  serverType: cloudName.meta({
+    title: "Server type",
+    description:
+      "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory, disk and hourly price from Hetzner each time you save.",
+  }),
+  firewallId: z
+    .string()
+    .regex(/^(?:[1-9][0-9]{0,15})?$/)
+    .optional()
+    .meta({
+      title: "Existing firewall ID (optional)",
+      description:
+        "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
+    }),
+  placement: z.boolean().optional().meta({
+    title: "Allow new Hetzner issue VMs",
+    description: "Turning this off stops new VMs and still cleans up existing ones.",
+  }),
+});
+const secrets = (description: string) =>
+  z.strictObject({
+    token: z.string().meta({
+      title: "Hetzner Cloud API token",
+      description,
+      credentialKind: "api-token",
+    }),
+  });
+
+const LINKS = [
+  {
+    label: "Create an API token",
+    url: "https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/",
+  },
+];
 
 export const hetznerVmSettings = {
-  schemaVersion: 1,
-  scope: "installation",
+  ...pluginSettings({
+    schemaVersion: 1,
+    scope: "installation",
+    values,
+    secrets: secrets(
+      "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
+    ),
+    links: LINKS,
+  }),
   restartRequired: true,
-  schema: {
-    type: "object",
-    additionalProperties: false,
-    properties: {
-      location: cloudName,
-      serverType: cloudName,
-      firewallId: { type: "string", pattern: "^(?:[1-9][0-9]{0,15})?$" },
-      placement: { type: "boolean" },
-    },
-    required: ["location", "serverType"],
-  },
-  secrets: [
-    {
-      id: "token",
-      credentialKind: "api-token",
-      label: "Hetzner Cloud API token",
-      help: "A read and write token from a Hetzner Cloud project used only by this Paws. Paws checks it with Hetzner when you save.",
-    },
-  ],
-  fields: [
-    {
-      id: "location",
-      label: "Location",
-      help: "The Hetzner location for new VMs, such as fsn1, nbg1, hel1, ash or hil.",
-    },
-    {
-      id: "serverType",
-      label: "Server type",
-      help: "The Hetzner server type for each issue VM, such as cpx31. Paws reads its CPU, memory, disk and hourly price from Hetzner each time you save.",
-    },
-    {
-      id: "firewallId",
-      label: "Existing firewall ID (optional)",
-      help: "Leave empty and Paws creates its own Cloud Firewall that blocks inbound traffic. Or give the ID of a firewall with no rules.",
-    },
-    {
-      id: "placement",
-      label: "Allow new Hetzner issue VMs",
-      help: "Turning this off stops new VMs and still cleans up existing ones.",
-    },
-  ],
-} as const satisfies PluginSettingsDeclaration;
+};
 
 export type HetznerServerTypeFacts = Readonly<{
   size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }>;
@@ -222,30 +231,14 @@ export const hetznerVmDefinition = definePlugin({
     recheckWake: false,
     reuseSleeping: false,
     label: "Hetzner Cloud",
+    onlyAdminServers: true,
   },
   name: "hetzner",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
+  implementationVersion: "0.3.0",
   needs: [],
+  hosts: ["docs.hetzner.com"],
   settings: hetznerVmSettings,
-});
-
-/* Why: An installation configured with PAWS_HETZNER_ISSUE_VM keeps its operator profile; the
- * dashboard only installs the first token for it.
- */
-export const hetznerVmTokenDefinition = definePlugin({
-  ...hetznerVmDefinition,
-  settings: {
-    schemaVersion: 1,
-    scope: "installation",
-    schema: { type: "object", additionalProperties: false, properties: {} },
-    secrets: [
-      {
-        ...hetznerVmSettings.secrets[0],
-        help: "Install the first token for the operator profile. Rotate existing credentials through the operator's secret store.",
-      },
-    ],
-  },
 });
 
 export type HetznerVmConfig = {
@@ -750,7 +743,7 @@ export function createHetznerVmPlugin(
     });
   }
 
-  function verifyInbound(name: string) {
+  function verifyNetwork(name: string): Promise<VmNetwork> {
     return within("firewall", async (http) => {
       const server = await byName(http, name, "firewall");
       if (server === null)
@@ -760,6 +753,7 @@ export function createHetznerVmPlugin(
         throw new HetznerVmError("firewall", "firewall", "Hetzner firewall is not applied.");
       }
       if (config.firewallId !== undefined) await firewall(http);
+      return HETZNER_NETWORK;
     });
   }
 
@@ -847,13 +841,10 @@ export function createHetznerVmPlugin(
         await powerOn(http, server, "wake");
       });
     },
-    closeInbound: verifyInbound,
-    verifyInbound,
+    verifyNetwork,
   } satisfies VmAdapter & {
     inventoryOwnedAllocation: typeof inventoryOwnedAllocation;
     deleteOwnedAllocation: typeof deleteOwnedAllocation;
-    closeInbound(name: string): Promise<void>;
-    verifyInbound(name: string): Promise<void>;
     createFirstBoot(
       name: string,
       spec: HetznerVmCreateSpec,
@@ -868,18 +859,32 @@ export function createHetznerVmPlugin(
     message: string;
     facts: Array<{ name: string; text: string; level: "ok" | "error" }>;
   }> {
+    const working = (message: string, rules: string) => ({
+      state: "working" as const,
+      message,
+      facts: [
+        { name: "key", text: "Hetzner Cloud accepted the key", level: "ok" as const },
+        { name: "firewall", text: rules, level: "ok" as const },
+      ],
+    });
     try {
       await within("firewall", firewall);
-      return {
-        state: "working",
-        message: "Hetzner accepted the key and the approved firewall has no rules.",
-        facts: [
-          { name: "key", text: "Hetzner Cloud accepted the key", level: "ok" },
-          { name: "firewall", text: "Empty rules: deny new inbound traffic", level: "ok" },
-        ],
-      };
+      return working(
+        "Hetzner accepted the key and the approved firewall has no rules.",
+        "Empty rules: deny new inbound traffic",
+      );
     } catch (error) {
       const code = error instanceof HetznerVmError ? error.code : "provider";
+      // Why: Paws creates its own firewall with the first server, so a new key has none yet.
+      if (
+        code === "missing" &&
+        config.firewallId === undefined &&
+        (await options.firewallClaims?.read()) === null
+      )
+        return working(
+          "Hetzner accepted the key. Paws creates its firewall with the first server.",
+          "Paws creates it with the first server",
+        );
       const state =
         code === "no_token" || code === "unauthorized"
           ? "rejected"
@@ -937,8 +942,6 @@ export function createHetznerVmPlugin(
       sleep: true,
       exec: false,
       snapshot: false,
-      closeInbound: true,
-      inbound: "deny-public",
       startupData: true,
     } as const,
     adapter,

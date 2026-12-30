@@ -2,48 +2,38 @@ import { bindingReadinessSteps } from "./account-health";
 import { isWorkspaceAdmin } from "../workspace";
 import {
   workspaceAgent,
+  agentLabel,
   runnerAgentPinSteps,
-  listAgentBindingsSteps,
+  runnerAgentReportSteps,
+  servingAccountsSteps,
+  runnerAgentBindingsSteps,
   connectedRepositoryTeamIdsSteps,
   delegatedLinearUserIdSteps,
   eligibleRunnerRowsSteps,
-  getWorkItemRepositoryChoiceSteps,
   getWorkItemRepositorySteps,
-  getWorkItemSteps,
-  listRepositoryCandidatesSteps,
   itemOwnerScopeRowSteps,
   lastItemRunnerSteps,
   ownerAgentSignInSteps,
   ownerHasSignedInAgentAccountSteps,
   runnerFilesystemsSteps,
   runnerHostVersionSteps,
-  runnerIsVmHostSteps,
   runnerNameSteps,
-  runnerRepositoryRefusalSteps,
-  runnerUpgradingToSteps,
   RUNNER_ONLINE_MS,
   standaloneTeamId,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceUserIdForLinearUserSteps,
+  type AccountHolder,
+  type AgentUse,
   type PlacementRefusalCode,
   type Q,
   type RunnerVerdictsMissing,
   type Steps,
   workAccountPolicySteps,
 } from "../db";
-import {
-  filesystemAlmostFull,
-  MINIMUM_RUNNER_VERSION,
-  runnerReleaseAtLeast,
-} from "../runner-protocol";
-import type {
-  EligibleRunner,
-  EligibleRunnerReason,
-  EligibleRunnersInput,
-  RepositoryRefusal,
-} from "./index";
-import { repositoryIdOf, type RunnerSetupNeed } from "../core";
+import { filesystemAlmostFull, runnerReleaseAtLeast } from "../runner-protocol";
+import type { EligibleRunner, EligibleRunnerReason, EligibleRunnersInput } from "./index";
+import { repositoryIdOf, type AgentSignInNeed, type RunnerSetupNeed } from "../core";
 
 export { RUNNER_ONLINE_MS };
 
@@ -61,44 +51,41 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
   );
   const runners: EligibleRunner[] = [];
   for (const { status, revokedAt, lastSeenAt, ...runner } of rows) {
-    let upgradingTo: string | null = null;
     let diskFull: string | undefined;
+    let missing: EligibleRunner["program"];
     const reason = yield* reasonSteps();
     runners.push({
       ...runner,
       eligible: reason === "issue-vm",
       reason,
       ...(reason === "agent-removed" && { missingAgent: input.agent }),
-      ...(upgradingTo === null ? {} : { upgradingTo }),
       ...(diskFull && { diskFull }),
+      ...(missing && { program: missing }),
     });
     function* reasonSteps(): Steps<EligibleRunnerReason> {
       if (revokedAt !== null || status === "revoked") return "revoked";
-      if (yield* runnerIsVmHostSteps(q, runner.id)) return "vm-host";
-      const refusal = policy.runnerRefusal(runner);
-      if (refusal) return refusal;
+      // Invariant: Work runs only in a VM made for it. Any other runner is a VM host.
+      if (runner.isolation !== "issue_vm") return "vm-host";
       const member = yield* workspaceMemberSteps(q, input.workspaceId, runner.ownerId);
       if (!workspaceMemberUsable(member)) return "owner-inactive";
       if (!isWorkspaceAdmin(member.role) && !member.teamIds.includes(input.teamId))
         return "owner-not-in-team";
       if ((lastSeenAt ?? 0) <= at - RUNNER_ONLINE_MS) return "offline";
       if (status !== "active") return "paused";
-      upgradingTo = yield* runnerUpgradingToSteps(q, runner.id);
-      if (upgradingTo !== null) return "upgrading";
       const provider = input.agent && workspaceAgent(q, input.workspaceId, input.agent);
       if (input.agent && !provider) return "agent-removed";
       const program = provider && provider.program;
-      if (input.purpose !== "prepare" || program) {
-        if (
-          !runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
-        )
-          return "outdated";
-        if (
-          input.agent &&
-          program &&
-          !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
-        )
-          return "program-unavailable";
+      if (
+        input.agent &&
+        program &&
+        !(yield* runnerAgentPinSteps(q, input.workspaceId, runner.id, input.agent))
+      ) {
+        const report = yield* runnerAgentReportSteps(q, runner.id, input.agent);
+        missing = {
+          name: `${agentLabel(q, input.agent)} ${report?.version ?? program.version}`,
+          error: report?.error ?? null,
+        };
+        return "program-unavailable";
       }
       if (input.purpose !== "prepare") {
         for (const filesystem of yield* runnerFilesystemsSteps(q, runner.id))
@@ -108,8 +95,14 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
           let expired = false;
           let healthy = false;
           let signInsOnDisk = false;
-          for (const binding of yield* listAgentBindingsSteps(q, input.workspaceId)) {
-            if (binding.runnerId !== runner.id || binding.agent !== input.agent) continue;
+          const { agent } = input;
+          const bound = yield* runnerAgentBindingsSteps(q, {
+            workspaceId: input.workspaceId,
+            runnerId: runner.id,
+            agent,
+          });
+          const use = { agent, provider: input.provider };
+          for (const { binding } of yield* servingAccountsSteps(q, bound, use, policy.payer)) {
             const readiness = yield* bindingReadinessSteps(q, { bindingId: binding.id, now: at });
             if (
               readiness.ready ||
@@ -119,7 +112,7 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
                 "exhausted",
                 "provider-restricted",
                 "unsupported-model",
-                "runner-fault",
+                "runtime-unavailable",
               ].includes(readiness.reason)
             )
               healthy = true;
@@ -138,16 +131,16 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
 
 export function eligibleReasonText({
   reason,
-  upgradingTo,
   diskFull,
   missingAgent,
-}: Pick<EligibleRunner, "reason" | "upgradingTo" | "diskFull" | "missingAgent">): string {
+  program,
+}: Pick<EligibleRunner, "reason" | "diskFull" | "missingAgent" | "program">): string {
   if (reason === "agent-removed") return "Agent not installed: " + missingAgent;
-  if (reason === "program-unavailable")
-    return "Update the runner and install the selected agent program";
-  if (reason === "upgrading") return `upgrading to ${upgradingTo}`;
+  if (reason === "program-unavailable" && program)
+    return program.error
+      ? `Could not install ${program.name}: ${program.error.replace(/\.$/, "")}. Trying again.`
+      : `Installing ${program.name}`;
   if (reason === "disk-full" && diskFull) return diskFull;
-  if (reason === "outdated") return `Upgrade this runner to ${MINIMUM_RUNNER_VERSION.join(".")}`;
   if (reason === "auth-expired") return "sign-in expired";
   if (reason === "sign-ins-on-disk")
     return "the issue VM keeps sign-ins on disk; its account homes are not on a tmpfs";
@@ -155,54 +148,79 @@ export function eligibleReasonText({
 }
 
 const ELIGIBLE_REFUSAL_CODES: Partial<Record<EligibleRunnerReason, PlacementRefusalCode>> = {
-  "not-yours": "not_yours",
   "agent-not-signed-in": "not_signed_in",
   "auth-expired": "auth_expired",
   offline: "offline",
   paused: "paused",
-  upgrading: "upgrading",
 };
 
 export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefusalCode {
   return ELIGIBLE_REFUSAL_CODES[reason] ?? "other";
 }
 
-function* runnerNameOrIdSteps(q: Q, runnerId: string) {
-  return (yield* runnerNameSteps(q, runnerId)) ?? runnerId;
+function* runnerDisplayNameSteps(q: Q, runnerId: string) {
+  return (yield* runnerNameSteps(q, runnerId)) ?? "the runner";
+}
+
+function* signInNeedSteps(
+  q: Q,
+  payer: AccountHolder,
+  { agent, provider }: AgentUse,
+): Steps<AgentSignInNeed | null> {
+  const use = { agent, ...(provider ? { provider } : {}) };
+  const { signedIn, expired, key } = yield* ownerAgentSignInSteps(q, payer, use);
+  const type = payer.types[agent];
+  if (!signedIn)
+    return {
+      reason: "no-agent-account",
+      ...use,
+      ...(type ? { type } : {}),
+      ...(payer.workspace ? { workspace: true } : {}),
+    };
+  if (!expired) return null;
+  return {
+    reason: "sign-in-expired",
+    ...use,
+    ...(key ? { key } : {}),
+    ...(payer.workspace ? { workspaceKey: true } : {}),
+  };
+}
+
+export function* itemSignInNeedSteps(
+  q: Q,
+  itemId: string,
+  use: AgentUse,
+): Steps<AgentSignInNeed | null> {
+  const owner = yield* itemOwnerScopeSteps(q, itemId);
+  if (!owner) return null;
+  const { payer } = yield* workAccountPolicySteps(q, {
+    workspaceId: owner.workspaceId,
+    requesterId: owner.ownerUserId,
+    itemId,
+  });
+  return yield* signInNeedSteps(q, payer, use);
 }
 
 export function* runnerSetupNeedSteps(
   q: Q,
   runners: readonly EligibleRunner[],
   owner: { workspaceId: string; ownerUserId: string | null; itemId?: string },
-  agent: string,
+  { agent, provider }: { agent: string; provider?: string },
 ): Steps<RunnerSetupNeed | null> {
   const policy = yield* workAccountPolicySteps(q, {
     workspaceId: owner.workspaceId,
     requesterId: owner.ownerUserId,
     itemId: owner.itemId,
   });
-  const { payer } = policy;
-  const type = payer.types[agent];
-  if (owner.ownerUserId && !(yield* ownerHasSignedInAgentAccountSteps(q, payer, agent)))
-    return {
-      reason: "no-agent-account",
-      agent,
-      ...(type ? { type } : {}),
-      ...(payer.workspace ? { workspace: true } : {}),
-    };
+  const use = { agent, ...(provider ? { provider } : {}) };
+  const need = yield* signInNeedSteps(q, policy.payer, use);
+  if (owner.ownerUserId && need?.reason === "no-agent-account") return need;
   if (runners.some((runner) => runner.eligible)) return null;
-  const usable = (runner: EligibleRunner) => policy.runnerRefusal(runner) === null;
-  if (runners.some((runner) => usable(runner) && runner.reason === "auth-expired")) {
-    const { expiredLabel } = yield* ownerAgentSignInSteps(q, payer, agent);
-    if (expiredLabel)
-      return {
-        reason: "sign-in-expired",
-        agent,
-        accountLabel: expiredLabel,
-        ...(payer.workspace ? { workspaceKey: true } : {}),
-      };
-  }
+  if (
+    need?.reason === "sign-in-expired" &&
+    runners.some((runner) => runner.reason === "auth-expired")
+  )
+    return need;
   const signIn = runners.find(
     (runner) =>
       policy.carriesPayer(runner) &&
@@ -212,16 +230,10 @@ export function* runnerSetupNeedSteps(
     return {
       reason: "agent-not-signed-in",
       runnerId: signIn.id,
-      runnerName: yield* runnerNameOrIdSteps(q, signIn.id),
-      agent,
+      runnerName: yield* runnerDisplayNameSteps(q, signIn.id),
+      ...use,
     };
-  if (
-    runners.some(
-      (runner) =>
-        usable(runner) &&
-        ["offline", "paused", "outdated", "upgrading", "disk-full"].includes(runner.reason),
-    )
-  )
+  if (runners.some((runner) => ["offline", "paused", "disk-full"].includes(runner.reason)))
     return null;
   return { reason: "no-runner" };
 }
@@ -274,7 +286,7 @@ export function* itemOwnerScopeOutcomeSteps(
   return { workspaceId: scope.workspaceId, teamId: scope.teamId, ownerUserId };
 }
 
-type ItemRunnerInput = { itemId: string; agent: string; now?: number };
+type ItemRunnerInput = { itemId: string; agent: string; provider?: string; now?: number };
 
 function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
   const scope = yield* itemOwnerScopeSteps(q, input.itemId);
@@ -282,6 +294,7 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
   const runners = yield* eligibleRunnersSteps(q, {
     ...scope,
     agent: input.agent,
+    provider: input.provider,
     purpose: "work",
     ...(input.now === undefined ? {} : { now: input.now }),
   });
@@ -297,7 +310,7 @@ function* itemWorkRunnersSteps(q: Q, input: ItemRunnerInput) {
 export function* itemOwnerHasEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
   const found = yield* itemWorkRunnersSteps(q, input);
   if (!found) return null;
-  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.policy.payer, input.agent)))
+  if (!(yield* ownerHasSignedInAgentAccountSteps(q, found.policy.payer, input)))
     return "no-agent-account" as const;
   return found.runners.some((runner) => runner.eligible);
 }
@@ -310,7 +323,7 @@ export function* itemOwnerRunnerSetupNeedSteps(q: Q, input: ItemRunnerInput) {
         q,
         found.runners,
         { ...found.scope, itemId: input.itemId },
-        input.agent,
+        input,
       );
 }
 
@@ -323,7 +336,7 @@ export function* itemOwnerEligibleRunnerSteps(q: Q, input: ItemRunnerInput) {
       named.push({
         id: runner.id,
         own: found.policy.carriesPayer(runner),
-        name: yield* runnerNameOrIdSteps(q, runner.id),
+        name: yield* runnerDisplayNameSteps(q, runner.id),
       });
   named.sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
   return named[0] ? { id: named[0].id, name: named[0].name } : null;
@@ -344,11 +357,7 @@ export function* itemRepositoryRunnerSteps(q: Q, input: { itemId: string; now?: 
     purpose: "prepare",
     ...(input.now === undefined ? {} : { now: input.now }),
   }))
-    if (
-      runner.eligible &&
-      runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), MINIMUM_RUNNER_VERSION)
-    )
-      eligible.push(runner);
+    if (runner.eligible) eligible.push(runner);
   const runner =
     eligible.find((candidate) => candidate.id === last?.runnerId) ??
     eligible.find(policy.carriesPayer) ??
@@ -357,8 +366,6 @@ export function* itemRepositoryRunnerSteps(q: Q, input: { itemId: string; now?: 
 }
 
 const OUT_OF_SCOPE = new Set<EligibleRunnerReason>([
-  "not-yours",
-  "personal",
   "revoked",
   "owner-inactive",
   "owner-not-in-team",
@@ -370,71 +377,17 @@ export function isInRunnerScope(reason?: EligibleRunnerReason): boolean {
   return reason === undefined || !OUT_OF_SCOPE.has(reason);
 }
 
-function* itemRepositoryRunnersSteps(q: Q, input: { itemId: string; now?: number }) {
-  const scope = yield* itemOwnerScopeSteps(q, input.itemId);
-  const binding = yield* getWorkItemRepositorySteps(q, input.itemId);
-  if (!scope || !binding) return null;
-  const runners = (yield* eligibleRunnersSteps(q, {
-    ...scope,
-    agent: "",
-    purpose: "prepare",
-    ...(input.now === undefined ? {} : { now: input.now }),
-  })).filter((runner) => !OUT_OF_SCOPE.has(runner.reason));
-  return { repository: repositoryIdOf(binding), runners };
-}
-
-export function* itemRepositoryAllowedOnSteps(
-  q: Q,
-  input: { itemId: string; runnerId: string; now?: number },
-) {
-  const found = yield* itemRepositoryRunnersSteps(q, input);
-  return (
-    found !== null &&
-    found.runners.some((runner) => runner.id === input.runnerId) &&
-    (yield* runnerRepositoryRefusalSteps(q, input.runnerId, found.repository)) === null
-  );
-}
-
-function* itemReleaseRepositoriesSteps(q: Q, itemId: string): Steps<string[]> {
-  const binding =
-    (yield* getWorkItemRepositorySteps(q, itemId)) ??
-    (yield* getWorkItemRepositoryChoiceSteps(q, itemId));
-  if (binding) return [repositoryIdOf(binding)];
-  const item = (yield* getWorkItemSteps(q, itemId)) ?? { sessionKey: null };
-  return (yield* listRepositoryCandidatesSteps(q, item, [])).map(repositoryIdOf);
-}
-
 export function* itemRunnerOnReleaseSteps(q: Q, itemId: string, tag: string): Steps<boolean> {
   const match = tag.match(/^v?(\d+)\.(\d+)\.(\d+)$/);
   const scope = match && (yield* itemOwnerScopeSteps(q, itemId));
   if (!match || !scope) return false;
   const release = [Number(match[1]), Number(match[2]), Number(match[3])] as const;
-  const repositories = yield* itemReleaseRepositoriesSteps(q, itemId);
   const runners = yield* eligibleRunnersSteps(q, { ...scope, agent: "", purpose: "prepare" });
-  for (const runner of runners) {
-    if (!runner.eligible) continue;
-    if (!runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), release)) continue;
-    if (repositories.length === 0) return true;
-    for (const repository of repositories)
-      if ((yield* runnerRepositoryRefusalSteps(q, runner.id, repository)) === null) return true;
-  }
+  for (const runner of runners)
+    if (
+      runner.eligible &&
+      runnerReleaseAtLeast(yield* runnerHostVersionSteps(q, runner.id), release)
+    )
+      return true;
   return false;
-}
-
-export function* itemRepositoryRefusalsSteps(q: Q, input: { itemId: string; now?: number }) {
-  const found = yield* itemRepositoryRunnersSteps(q, input);
-  if (!found || found.runners.length === 0) return null;
-  const { repository, runners } = found;
-  const refusals: RepositoryRefusal[] = [];
-  for (const runner of runners) {
-    const refusal = yield* runnerRepositoryRefusalSteps(q, runner.id, repository);
-    if (refusal === null) return null;
-    refusals.push({
-      runnerId: runner.id,
-      runnerName: yield* runnerNameOrIdSteps(q, runner.id),
-      code: refusal.list === "admin" ? "repository_admin" : "repository_host",
-      allowed: refusal.allowed,
-    });
-  }
-  return { repository, refusals };
 }

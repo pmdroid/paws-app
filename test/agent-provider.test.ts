@@ -1,11 +1,16 @@
-import { createOpencodeProvider } from "./plugin-sources";
 import { expect, test } from "bun:test";
+import type { InferenceProtocol } from "../src/core";
+import { declaredProgram, INTEGRITY } from "./agent-package";
 import { runAgentProviderContract } from "./agent-provider-contract";
 import {
+  agentRunner,
   agentSignIn,
   createAgentProviderRegistry,
   createFakeAgentProvider,
+  runnerAgentRules,
   type AgentProvider,
+  withSignIns,
+  fakeInferenceProvider,
 } from "../src/plugins";
 
 const sample = createFakeAgentProvider();
@@ -35,16 +40,33 @@ test("discovery, stage selection and sign-ins use scoped IDs", async () => {
   ]);
   const provider = registry.resolve("sample-agent");
   expect(provider.models?.()[0]).toMatchObject({ efforts: ["low", "high"], fast: false });
-  expect(agentSignIn(provider, "subscription", null).id).toBe("plan");
-  const method = agentSignIn(provider, "api_key");
-  if (method.kind !== "api-key") throw new Error("wrong billing default");
-  expect(await method.check("sample")).toBe(true);
-  expect(() => agentSignIn(provider, "subscription", "key")).toThrow();
-  expect(() => agentSignIn(provider, "subscription", "removed")).toThrow();
+  const signedIn = withSignIns(provider, [fakeInferenceProvider("sample-agent", "other")]);
+  expect(signedIn.signIns.map((method) => [method.id, method.provider])).toEqual([
+    ["plan", "example-inference"],
+  ]);
+  const method = agentSignIn(signedIn, "plan");
+  if (method.kind !== "token") throw new Error("wrong sign-in");
+  expect(await method.check("wrong")).toBeNull();
+  expect(() => agentSignIn(signedIn, "removed")).toThrow();
+  expect(() => agentSignIn(signedIn, null)).toThrow();
   expect(() => registry.resolve("unknown")).toThrow();
   const denied = createAgentProviderRegistry({ ...host, allowed: new Set<string>() });
   expect(denied.list()).toEqual([]);
   expect(() => denied.resolve("sample-agent")).toThrow();
+});
+
+test("an installed package can't bring its own part for the runner", () => {
+  const runner = { ...agentRunner("claude"), program: () => "/tmp/other" };
+  const install = (provider: AgentProvider) =>
+    createAgentProviderRegistry({
+      ...host,
+      allowed: new Set(["claude", "sample-agent"]),
+      installed: () => [Object.assign({}, provider, { runner })],
+    });
+  expect(install(sample).list()).toMatchObject([{ name: "sample-agent" }]);
+  expect(agentRunner("sample-agent")).toBeUndefined();
+  expect(runnerAgentRules("sample-agent")).toBeUndefined();
+  expect(() => install(createFakeAgentProvider("claude", "claude"))).toThrow(/reserved/);
 });
 
 test("ambiguous registrations and installation instructions fail before discovery", () => {
@@ -53,19 +75,11 @@ test("ambiguous registrations and installation instructions fail before discover
   expect(() => createAgentProviderRegistry({ ...host, installed: () => [sample, sample] })).toThrow(
     /Duplicate plugin/,
   );
-  expect(() => register({ signIns: [...sample.signIns, ...sample.signIns] })).toThrow(
-    /duplicate sign-in/,
-  );
-  expect(() => register({ defaultSignIn: { subscription: "key", api_key: "key" } })).toThrow(
-    /default/,
-  );
-  expect(() => register({ defaultSignIn: { subscription: "plan" } })).toThrow(/default/);
-  const browser = createOpencodeProvider().signIns[1];
-  expect(browser.quotaRecheckMs).toBe(86_400_000);
-  for (const quotaRecheckMs of [59_999, 60_000.1, 86_400_001])
+  const inference = { protocols: ["openai-chat"] } as const;
+  for (const usualProvider of [undefined, "", "No Name"])
     expect(() =>
-      register({ signIns: [...sample.signIns, { ...browser, quotaRecheckMs }] }),
-    ).toThrow(/quota recheck interval/);
+      register({ inference: { ...inference, usualProvider: usualProvider as string } }),
+    ).toThrow(/usually works with/);
   for (const runnerIntegrationId of [
     "unknown",
     "constructor",
@@ -75,6 +89,61 @@ test("ambiguous registrations and installation instructions fail before discover
     "owner/repo",
   ])
     expect(() => register({ runnerIntegrationId })).toThrow(/integration/);
+});
+
+test("a plugin whose agent has a bad lockfile doesn't load, and the error names the package", () => {
+  const program = declaredProgram("sample-agent", "1.0.0", sample.restoresSessions);
+  const lock = JSON.parse(program.lockfile);
+  const load = (changes: object, packages: object = {}) =>
+    createAgentProviderRegistry({
+      ...host,
+      installed: () => [
+        {
+          ...sample,
+          runnerIntegrationId: "plugin",
+          program: {
+            ...program,
+            lockfile: JSON.stringify({ ...lock, packages: { ...lock.packages, ...packages } }),
+            ...changes,
+          },
+        },
+      ],
+    });
+  expect(load({}).list()).toHaveLength(1);
+  const url = "https://example.invalid/left-pad.tgz";
+  for (const [entry, reason] of [
+    [["left-pad@1.0.0", url, {}, INTEGRITY], /left-pad from another place than npm/],
+    [[`left-pad@${url}`, {}, INTEGRITY], /no exact npm version for left-pad/],
+    [["left-pad@1.0.0", "", {}], /no sha512 for left-pad/],
+    [["left-pad@1.0.0", "", {}, "sha1-AAAA"], /no sha512 for left-pad/],
+    [["left-pad@^1.0.0", "", {}, INTEGRITY], /no exact npm version for left-pad/],
+  ] as const)
+    expect(() => load({}, { "left-pad": entry })).toThrow(reason);
+  expect(() => load({ program: { ...program.program, package: "@acme/other" } })).toThrow(
+    /"sample-agent".*program's package @acme\/other/,
+  );
+  expect(() => load({ review: { package: "@acme/none", command: "bin/review" } })).toThrow(
+    /review program's package @acme\/none/,
+  );
+  expect(() => load({ version: "1.0.1" })).toThrow(/@acme\/acp 1\.0\.0/);
+  expect(() => load({ lockfile: " ".repeat(65_537) })).toThrow();
+});
+
+test("an agent names only formats for inference providers that Paws knows", () => {
+  const register = (protocols?: readonly string[]) =>
+    createAgentProviderRegistry({
+      ...host,
+      installed: () => [
+        {
+          ...sample,
+          inference: { usualProvider: "sample", protocols: protocols as InferenceProtocol[] },
+        },
+      ],
+    });
+  register(["openai-chat"]);
+  register([]);
+  for (const protocols of [undefined, ["grpc"], ["openai-chat", "grpc"]])
+    expect(() => register(protocols)).toThrow("format");
 });
 
 test("a chosen provider restores only when ACP initialize advertises loadSession", async () => {
@@ -96,6 +165,6 @@ test("agent IDs have one reserved namespace and the gate controls membership", (
     expect(() =>
       createAgentProviderRegistry({ ...host, installed: () => [createFakeAgentProvider(id)] }),
     ).toThrow(/reserved/);
-  expect(createAgentProviderRegistry(host).labels().get("sample-agent")).toBe("Sample agent");
-  expect(createAgentProviderRegistry({ ...host, allowed: new Set() }).labels().size).toBe(0);
+  expect(createAgentProviderRegistry(host).find("sample-agent")?.label).toBe("Sample agent");
+  expect(createAgentProviderRegistry({ ...host, allowed: new Set() }).list()).toEqual([]);
 });

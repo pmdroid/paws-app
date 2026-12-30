@@ -51,6 +51,7 @@ export type Readiness = (
   failedRuns?: ReadonlyMap<string, CheckRun>;
   waitingChecks?: { name: string; url: string | null }[];
   onlyCancelled?: true;
+  missingChecks?: string[];
   unresolvedThreads?: number;
   passed?: PassedCheck[];
   main?: MainCi;

@@ -1,7 +1,7 @@
 export { answerer, canAnswer, type AnswerableQuestion, type Answerer } from "./answerers";
 export { itemReviewDecisionsSteps } from "./review-decisions";
 export type { QuestionOption } from "./channel";
-export { elicitationBody, handoffNote } from "./note";
+export { handoffNote } from "../core";
 export {
   LINK_ASK_ACTIONS,
   LINK_ASK_ANCHORS,
@@ -83,7 +83,6 @@ export {
   type VisualReviewAnswer,
   type VisualReviewCarry,
   type VisualReviewKind,
-  type VisualReviewShown,
   type VisualReviewOutcome,
 } from "./visual-review";
 export {
@@ -92,3 +91,4 @@ export {
   type NeedsInputItem,
   type NeedsInputList,
 } from "./needs-input-route";
+export { HTTP_CONTRACTS, answerContract, linkContract, needsInputContract } from "./http-contracts";

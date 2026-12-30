@@ -112,7 +112,14 @@ export function resolvePluginInputs(
       // Why: An admin needs the settings form before supplying the first required value.
       if (
         mode === "settings" &&
-        ["agent-provider", "agent-tool", "event-source", "secrets-provider"].includes(kind) &&
+        [
+          "agent-provider",
+          "agent-tool",
+          "event-source",
+          "secrets-provider",
+          "inference-provider",
+          "issue-provider",
+        ].includes(kind) &&
         !Object.hasOwn(workspace, pluginId) &&
         !Object.hasOwn(repository?.values ?? {}, pluginId)
       )

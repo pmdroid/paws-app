@@ -1,8 +1,8 @@
+import { runnerAgentRules } from "../../src/plugins";
 import { answeredCandidate } from "../published-candidate";
 import assert from "node:assert/strict";
-import { createPublicKey, generateKeyPairSync, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { and, asc, count, eq } from "drizzle-orm";
 import {
   beginImplementRun,
@@ -12,15 +12,11 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  saveTaskMode,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../../src/runner-identity";
 import {
-  runnerReleaseAtLeast,
-  verifyRunnerCommand,
+  checkRunnerCommand,
   RunnerResultSchema,
-  MINIMUM_RUNNER_VERSION,
   type RunnerCommand,
   type RunnerResult,
 } from "../../src/runner-protocol";
@@ -52,15 +48,11 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       tokenHash: workspaceTokenHash(bootstrap),
       now,
     });
-    const authorityRoot = join(root, "issuer");
-    const authority = await initializeRunnerAuthority(authorityRoot);
     const control = createRunnerControl({
       store: db,
-      authority,
       disconnect() {},
     });
-    const client = await createRunnerKey(join(root, "client"));
-    const pending = { name: "Result channel proof", csr: client.csr };
+    const pending = { name: "Result channel proof" };
     const runnerId = (
       await control.enroll({
         ...pending,
@@ -103,22 +95,18 @@ export async function probeRunnerResults(root: string, observe: Observe) {
         teamId: "team",
       }),
     );
-    const keys = generateKeyPairSync("ed25519");
     const work = createRunnerWork({
       store: db,
-      keyId: "fixture",
-      privateKey: keys.privateKey,
       eventKey: Buffer.alloc(32, 7),
     });
     const results = createRunnerResults({ store: db, work });
     let generation = 0;
     function verify(envelope: unknown) {
-      const verified = verifyRunnerCommand(envelope, {
-        trustedKeys: new Map([["fixture", createPublicKey(keys.privateKey)]]),
+      const verified = checkRunnerCommand(envelope, {
+        agentRules: runnerAgentRules,
         runnerId,
         workspaceId: workspace.id,
         now: Date.now(),
-        allowedRepositories: ["fixture/repository"],
         claimCommand: () => true,
       });
       assert(verified.ok);
@@ -185,8 +173,7 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       toolReport,
     );
     await work.finish(run.id, generation);
-    for (const type of ["run", "review", "task"] as const) {
-      if (type === "task") await saveTaskMode(db, item.id, "answer");
+    for (const type of ["run", "review"] as const) {
       const fields = {
         id: workspaceId(),
         runnerId,
@@ -199,17 +186,11 @@ export async function probeRunnerResults(root: string, observe: Observe) {
         profile: { agent: "codex" as const, model: "scripted" },
         prompt: "Result fixture",
       };
-      const command: Extract<RunnerCommand, { type: "run" | "review" | "task" }> =
-        type === "task"
-          ? {
-              ...fields,
-              type,
-              sessionId: "result-session",
-              sessionGeneration: 0,
-              taskModeGeneration: 0,
-              purpose: "answer",
-            }
-          : { ...fields, type, repository };
+      const command: Extract<RunnerCommand, { type: "run" | "review" }> = {
+        ...fields,
+        type,
+        repository,
+      };
       const assignment = await work.assign(command);
       assert.equal(verify(assignment.envelope).type, type);
       const access = {
@@ -229,11 +210,7 @@ export async function probeRunnerResults(root: string, observe: Observe) {
         cancelled: false,
         authRequired: false,
         agentExited: true,
-        ...(type === "run"
-          ? { candidateSha: "b".repeat(40) }
-          : type === "review"
-            ? { reviewText: "[]" }
-            : {}),
+        ...(type === "run" ? { candidateSha: "b".repeat(40) } : { reviewText: "[]" }),
       };
       if (type === "review") {
         assert.equal(
@@ -375,34 +352,19 @@ export async function probeRunnerResults(root: string, observe: Observe) {
         { sequence: 4, answer: "B" },
       ]);
       assert.deepEqual(await results.answers({ ...access, after: 4 }), []);
-      if (type === "run" || type === "task") {
-        const [major, minor, patch] = MINIMUM_RUNNER_VERSION;
-        assert.equal(runnerReleaseAtLeast("0.1.147", MINIMUM_RUNNER_VERSION), false);
-        const oldVersion = type === "run" ? "0.1.11" : [major, minor, patch - 1].join(".");
-        const supportedVersion = type === "run" ? "0.1.12" : MINIMUM_RUNNER_VERSION.join(".");
-        if (type === "run") {
-          assert.equal(await results.deliverFollowUp(item.id, "Also cover the empty state"), false);
-          await seed(db, (q) =>
-            q.orm
-              .insert(q.t.runnerHostStatus)
-              .values({ runnerId, runnerVersion: oldVersion, reportedAt: Date.now() }),
-          );
-        } else {
-          await db.run(function* (q) {
-            yield* q.exec(
-              q.orm
-                .update(q.t.runnerHostStatus)
-                .set({ runnerVersion: oldVersion })
-                .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
-            );
-          });
-        }
+      if (type === "run") {
+        assert.equal(await results.deliverFollowUp(item.id, "Also cover the empty state"), false);
+        await seed(db, (q) =>
+          q.orm
+            .insert(q.t.runnerHostStatus)
+            .values({ runnerId, runnerVersion: "0.1.11", reportedAt: Date.now() }),
+        );
         assert.equal(await results.deliverFollowUp(item.id, "Also cover the empty state"), false);
         await db.run(function* (q) {
           yield* q.exec(
             q.orm
               .update(q.t.runnerHostStatus)
-              .set({ runnerVersion: supportedVersion })
+              .set({ runnerVersion: "0.1.12" })
               .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
           );
         });
@@ -458,11 +420,7 @@ export async function probeRunnerResults(root: string, observe: Observe) {
           wrongRole: 403,
           questionAnswers: [{ sequence: 2, answer: "A" }],
           outOfOrderAnswersDeliveredInQuestionOrder: true,
-          ...(type === "review"
-            ? { unicodeReviewBytes: 900000, escapedSizeChecked: true }
-            : type === "task"
-              ? { followUpRequiresTaskCapableRunner: true }
-              : {}),
+          ...(type === "review" ? { unicodeReviewBytes: 900000, escapedSizeChecked: true } : {}),
           oversized: { status: 403, pulls, cancelled },
         },
       );
@@ -475,7 +433,7 @@ export async function probeRunnerResults(root: string, observe: Observe) {
       );
       return { results: stored!.count, answers: answers!.count };
     });
-    assert.deepEqual(receipts, { results: 4, answers: 9 });
+    assert.deepEqual(receipts, { results: 3, answers: 6 });
     observe("result and answer receipts persist", true, receipts);
   } finally {
     await close();

@@ -1,3 +1,4 @@
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { expect, spyOn, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -103,6 +104,7 @@ test("the orchestrator dispatches after the transition's transaction has resolve
   try {
     const clock = new FakeClock(1_000);
     const orchestrator = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
       store,
       clock,
       jobs: new JobLoop(db, clock),
@@ -175,7 +177,7 @@ test("dispatch reports the ready items it left waiting", async () => {
   }
 });
 
-test("dispatch rewrites queue positions without a savepoint", async () => {
+test("dispatch isolates both candidates and adds no savepoint for queue positions", async () => {
   const { db, close } = await tempStore();
   try {
     await insertQueuedItem(db, { id: "first", now: 1 });
@@ -185,7 +187,7 @@ test("dispatch rewrites queue positions without a savepoint", async () => {
     await saveQueuePositions(db, ["second"], { busy: 1, total: 1 }, 1000);
     const counted = countSavepoints(db);
     expect(await scheduler.dispatch(counted.store, { ...options, now: 1001 })).toEqual([]);
-    expect(counted.count()).toBe(0);
+    expect(counted.count()).toBe(2);
     expect(await listQueuePositions(db)).toEqual([]);
   } finally {
     await close();

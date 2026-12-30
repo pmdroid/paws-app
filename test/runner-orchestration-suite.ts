@@ -7,7 +7,10 @@ import { probeRunnerOrchestration } from "./local/runner-orchestration";
 
 export const RUNNER_ORCHESTRATION_PARTS = [
   { scenarios: ["success", "error", "cancelled"], observations: 7 },
-  { scenarios: ["reassigned", "stale", "merge"], observations: 6 },
+  {
+    scenarios: ["reassigned", "stale", "merge", "runner-wait", "runner-replacement"],
+    observations: 9,
+  },
   {
     scenarios: [
       "unavailable",

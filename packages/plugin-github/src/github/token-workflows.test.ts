@@ -126,7 +126,7 @@ test.each([201, 403, 404, 422])(
       metrics.drain(Infinity).map(({ name, labels, count }) => ({ name, labels, count })),
     ).toEqual(
       status === 404
-        ? [{ name: "github.installation_missing", labels: { installation: id }, count: 1 }]
+        ? [{ name: "code_host.connection_missing", labels: { connection: id }, count: 1 }]
         : [],
     );
   },

@@ -46,26 +46,6 @@ export function workItemSourceLabels(labels: readonly unknown[] | null | undefin
     .slice(0, MAX_WORK_ITEM_LABELS);
 }
 
-/* Invariant: Why a project or labels that a person typed cannot be kept, or null when they can. Values a source fills are kept as they come. */
-export function workItemScopeProblem(input: {
-  project?: { id?: string | null; name?: string | null } | null;
-  labels?: readonly unknown[] | null;
-}): string | null {
-  const project = workItemProject(input.project);
-  if (input.project?.name?.trim() && project === null) return "A project name needs a project id";
-  if (project && project.id.length > MAX_WORK_ITEM_PROJECT_LENGTH)
-    return `A project id is at most ${MAX_WORK_ITEM_PROJECT_LENGTH} characters`;
-  if (project?.name && project.name.length > MAX_WORK_ITEM_PROJECT_LENGTH)
-    return `A project name is at most ${MAX_WORK_ITEM_PROJECT_LENGTH} characters`;
-  if (input.labels?.some((label) => typeof label !== "string")) return "Labels must be text";
-  const labels = workItemLabels(input.labels);
-  if (labels.length > MAX_WORK_ITEM_LABELS)
-    return `A work item keeps at most ${MAX_WORK_ITEM_LABELS} labels`;
-  if (labels.some((label) => label.length > MAX_WORK_ITEM_LABEL_LENGTH))
-    return `A label is at most ${MAX_WORK_ITEM_LABEL_LENGTH} characters`;
-  return null;
-}
-
 export function hasWorkItemLabel(labels: readonly string[], name: string): boolean {
   const wanted = name.trim().toLowerCase();
   return labels.some((label) => label.trim().toLowerCase() === wanted);

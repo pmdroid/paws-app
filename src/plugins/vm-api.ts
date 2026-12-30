@@ -1,4 +1,5 @@
 import type {
+  PluginActions,
   PluginDefinition,
   PluginSettingsDeclaration,
   VmAdapter,
@@ -7,6 +8,9 @@ import type {
 } from "./api";
 
 import type { VmCatalogue, VmCapacity, VmProviderCatalogue } from "../core";
+
+/* Why: `reuseSleeping` says whether an issue's VM sleeps between its turns and wakes for the next
+ * one. When false, Paws deletes it instead. No VM ever moves to another issue. */
 export type VmLifecyclePolicy = Pick<
   VmProviderCatalogue,
   "namePrefix" | "recheckWake" | "reuseSleeping"
@@ -23,9 +27,7 @@ export interface VmSnapshots {
 
 /* Why: A plugin whose one form serves the whole installation. The plugin keeps and checks the settings, and Paws decides who may open the form. */
 export type VmPluginSetup = Readonly<{
-  // Why: The operator manages the settings, so the form only takes the first key.
-  firstKeyOnly: boolean;
-  // Invariant: False without usable settings. Paws then starts no driver, and an open bill stays open.
+  // Invariant: False without usable settings or an open VM that it can still delete. Paws then starts no driver, and an open bill stays open.
   ready: boolean;
   size: Readonly<{ vcpus: number; memoryGb: number; diskGb: number }> | null;
   // Invariant: Paws passes the text saved as "setup", under its lock, right before it opens a bill. False stops the create.
@@ -40,7 +42,7 @@ export type VmPluginSetup = Readonly<{
   ): Promise<string | null>;
 }>;
 
-export interface VmProviderPlugin {
+export interface VmProviderPlugin extends Partial<PluginActions> {
   setup?: VmPluginSetup;
   snapshots?: VmSnapshots;
   // Invariant: Only first-boot plugins may set this. Read before a create, its paid request and its power-on. False stops new VMs, never the cleanup of existing ones.
@@ -66,7 +68,6 @@ export interface VmProviderPlugin {
   }>;
   capabilities: Readonly<{ sleep: boolean; exec: boolean; snapshot: boolean }>;
   adapter: VmAdapter & {
-    verifyInbound?(name: string): Promise<void>;
     createFirstBoot?(
       name: string,
       spec: VmCapacity & Pick<VmCreateSpec, "options"> & { startupData: string },

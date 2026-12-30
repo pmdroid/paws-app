@@ -5,6 +5,7 @@ import { interpretRepositoryAnswer } from "./repository-selection";
 import { createIntakeHelper } from "./intake-helper";
 import { tempStore } from "../../test/pglite";
 import { tempHome } from "../../test/helpers";
+import { savedProviderKey } from "../../test/saved-provider-key";
 
 test("a repository answer is read with a checked helper answer, without a runner, VM or agent account", async () => {
   const { db: store, close } = await tempStore();
@@ -50,13 +51,14 @@ test("a repository answer is read with a checked helper answer, without a runner
       });
     expect(await select()).toBeNull();
     expect(prompts).toHaveLength(0);
+    await savedProviderKey(store, secretsDir, { workspaceId, provider: "north", key: "mock-key" });
     const response = await manageHelpers(
       new Request("http://localhost/api/settings/helpers", {
         method: "PUT",
-        body: JSON.stringify({ revision: 0, key: "mock-key" }),
+        body: JSON.stringify({ revision: 0, provider: "north", model: "north-small" }),
       }),
       { workspaceId, userId: "admin", role: "admin", teamIds: [], authenticatedAt: 1 },
-      { store, secretsDir, check: async () => true },
+      { store, secretsDir },
     );
     expect(response.ok).toBe(true);
     expect(await select()).toBeNull();

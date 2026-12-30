@@ -1,58 +1,161 @@
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
+import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
 
-const states = {
-  "no-key": "No key saved. Add a provider key to start using helpers.",
-  ready: "Ready. You can change the model or monthly limit below.",
-  off: "Off. Turn helpers on to resume calls.",
-  refused: "The provider refused this key. Replace it to resume calls.",
-  limit: "Monthly limit reached. Raise the limit or wait until next month.",
+type Provider = {
+  embeddings: boolean;
+  name: string;
+  label: string;
+  models: string[];
+  state: ProviderState;
 };
+type ProviderState =
+  | "ready"
+  | "refused"
+  | "used-up"
+  | "no-key"
+  | "provider-off"
+  | "not-installed"
+  | "takes-no-key";
 type Helpers = {
   status: keyof typeof states;
-  configured: boolean;
-  provider: string;
+  provider: string | null;
+  /* Why: The chosen provider's own name, or its ID when its plugin is gone. */
+  label: string | null;
   model: string;
+  embeddingModel: string | null;
   revision: number;
   enabled: boolean;
   used: number;
   limit: number;
+  providers: Provider[];
 };
-const models = { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter" };
-const row = (id: string, label: string, hint: string, control: string) =>
-  settingsRow({ label, controlId: "helper-" + id, hint }, control);
+const link = (page: "plugins" | "required-accounts", text: string) =>
+  `<a href="${routeHref({ view: "workspace", page })}">${text}</a>`;
+const accounts = () => link("required-accounts", "Agent accounts");
+const every = new Intl.ListFormat("en", { type: "conjunction" });
 
-function fields(data: Helpers, replacing: boolean) {
-  const offerKey = !data.configured || replacing;
+/* Why: Every running provider is listed, so an admin sees what the missing ones need. */
+const missing: Partial<Record<ProviderState, string>> = {
+  "no-key": "needs a workspace key",
+  "provider-off": "off in this workspace",
+  "takes-no-key": "takes no API key",
+};
+const usable = ({ state }: Provider) => !missing[state];
+function needs({ providers }: Helpers): string {
+  const named = (state: ProviderState) =>
+    providers.filter((entry) => entry.state === state).map(({ label }) => label);
+  const line = (labels: string[], one: string, more: string, rest: string) =>
+    labels.length ? `${esc(every.format(labels))} ${labels.length === 1 ? one : more} ${rest}` : "";
+  return [
+    line(
+      named("no-key"),
+      "needs",
+      "need",
+      `an API key of the workspace first. Save one under ${accounts()}. A plan login isn't enough.`,
+    ),
+    line(
+      named("provider-off"),
+      "is",
+      "are",
+      `off in this workspace. Turn providers on under ${link("plugins", "Plugins")}.`,
+    ),
+    line(named("takes-no-key"), "takes", "take", "only a plan login, so helpers can't use it."),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const states = {
+  "no-provider": (data: Helpers) =>
+    data.providers.some(usable)
+      ? "Not set up. Choose a provider and a model to start using helpers."
+      : data.providers.length
+        ? `No provider can run helpers yet. ${needs(data)}`
+        : `No provider is installed and on. Add one under ${link("plugins", "Plugins")}.`,
+  "no-key": ({ label }: Helpers) =>
+    `The workspace has no ${esc(label!)} key. Save one under ${accounts()}, or choose another provider.`,
+  "provider-off": ({ label }: Helpers) =>
+    `${esc(label!)} is off in this workspace. Turn it on under ${link("plugins", "Plugins")}, or choose another provider.`,
+  "not-installed": ({ label }: Helpers) =>
+    `The plugin of ${esc(label!)} isn't installed. Add it under ${link("plugins", "Plugins")}, or choose another provider.`,
+  ready: () => "Ready. You can change the model or monthly limit below.",
+  off: () => "Off. Turn helpers on to resume calls.",
+  refused: ({ label }: Helpers) =>
+    `${esc(label!)} refused the workspace's key. Replace it under ${accounts()} to resume calls.`,
+  "used-up": ({ label }: Helpers) =>
+    `The workspace's ${esc(label!)} key has no credit left. Add credit with the provider, or replace the key under ${accounts()}. Paws checks the key again every 10 minutes.`,
+  limit: () => "Monthly limit reached. Raise the limit or wait until next month.",
+};
+const row = (id: string, label: string, help: string, control: string, hint?: string) =>
+  settingsRow({ label, controlId: "helper-" + id, help, hint }, control);
+
+const modelOptions = (data: Helpers, provider: string | null) =>
+  (data.providers.find(({ name }) => name === provider)?.models ?? [])
+    .map((model) => `<option value="${esc(model)}"></option>`)
+    .join("");
+
+function choices({ provider, label, providers }: Helpers) {
+  const offered = providers.some(({ name }) => name === provider);
+  const option = (value: string, text: string, rest = "") =>
+    `<option value="${esc(value)}"${rest}>${esc(text)}</option>`;
+  const told = ({ label: name, state }: Provider) =>
+    missing[state] ? `${name} (${missing[state]})` : name;
+  return [
+    offered ? "" : option(provider ?? "", label ?? "Choose a provider", " selected"),
+    ...providers.map((entry) =>
+      option(
+        entry.name,
+        told(entry),
+        entry.name === provider ? " selected" : usable(entry) ? "" : " disabled",
+      ),
+    ),
+  ].join("");
+}
+
+function fields(data: Helpers) {
+  const empty = data.provider === null && !data.providers.some(usable);
+  const wanting = empty ? "" : needs(data);
   return `<form id="helper-form"><fieldset class="settings-agents">
   ${settingsSection("Background helpers")}
   ${settingsRow(
     {
-      label: "Optional workspace key",
-      hint: "Helpers choose the kind of work and repository, describe repositories, group findings and suggest rules. This key never pays for coding or review.",
+      label: "Workspace key",
+      hint: "The workspace pays for helper calls.",
+      help: "Helpers choose the kind of work and repository, group findings and suggest rules. The workspace's provider key pays for them even when members pay for coding. Without helpers, new work starts as a code task and Paws asks which repository to use.",
     },
-    `<p role="status">${states[data.status]}</p><p class="ds-hint">Without a key, new work starts as a code task and Paws asks which repository to use.</p>`,
+    `<p role="status">${states[data.status](data)}</p>`,
   )}
+  ${
+    empty
+      ? ""
+      : `${row("provider", "Provider", "Every installed provider. Helpers need an API key of the workspace.", `<select id="helper-provider" required>${choices(data)}</select>${wanting && `<p class="ds-hint">${wanting}</p>`}`)}
+  ${row("model", "Model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, data.provider)}</datalist>`)}
   ${row(
-    "provider",
-    "Provider",
-    "Changing providers requires a new key.",
-    `<select id="helper-provider" ${offerKey ? "" : "disabled"}>${Object.entries(models)
-      .map(
-        ([id, label]) =>
-          `<option value="${id}" ${data.provider === id ? "selected" : ""}>${label}</option>`,
-      )
-      .join("")}</select>`,
+    "embedding",
+    "Session search",
+    "The provider receives cleaned passages from past and future sessions and search queries. Calls count toward the monthly limit.",
+    `<select id="helper-embedding" ${!data.embeddingModel && !data.providers.some((p) => p.name === data.provider && p.embeddings) ? "disabled" : ""}>
+    <option value="">Keyword search only</option>
+    ${["openai/text-embedding-3-small", "text-embedding-3-small"].map((model) => `<option value="${model}"${data.embeddingModel === model ? " selected" : ""}>${model}</option>`).join("")}
+  </select>`,
+    "Embeddings send session text to the provider. Switching to keyword search erases stored embeddings.",
   )}
-  ${row("model", "Model", "Use the model ID from your provider.", `<input id="helper-model" type="text" required maxlength="200" value="${esc(data.model)}">`)}
-  ${row("key", "API key", "Paws never displays a saved key.", offerKey ? `<input id="helper-key" type="password" autocomplete="new-password" maxlength="4096" required>${replacing ? '<button type="button" class="btn compact" data-action="cancel">Cancel</button>' : ""}` : `<button type="button" id="helper-key" class="btn compact" data-action="replace">Replace</button> <button type="button" class="btn compact" data-action="remove">Remove</button> <button type="button" class="btn compact" data-action="check">Check key</button>`)}
-  ${row("limit", "Monthly token limit", `${data.used.toLocaleString("en-US")} tokens used this month. Resets on the first day of the month (UTC).`, `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`)}
-  ${row("enabled", "Enable helpers", "Turn off calls without deleting the key.", `<input type="checkbox" id="helper-enabled" ${data.enabled ? "checked" : ""}> <button type="submit" class="btn primary">Save helpers</button>`)}
+  ${row("limit", "Monthly token limit", "Coding and review don't count. Resets on the first day of the month (UTC).", `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`, `${data.used.toLocaleString("en-US")} tokens used this month`)}
+  ${row("enabled", "Enable helpers", "Turn off helper calls. Coding and review keep using the key.", `<input type="checkbox" id="helper-enabled" ${data.enabled ? "checked" : ""}> <button type="submit" class="btn primary">Save helpers</button>`)}`
+  }
   </fieldset></form>`;
 }
+
+const refusals: Record<string, string> = {
+  "no-key": "This provider is off or has no workspace key. Choose another one.",
+  model: "Choose one of the provider's models.",
+  embedding: "Choose a provider with a compatible embedding endpoint.",
+  invalid: "Check the model and monthly limit.",
+};
 
 export function mountHelpers(root: HTMLElement, engine: string) {
   const reader = workspaceReader();
@@ -66,14 +169,15 @@ export function mountHelpers(root: HTMLElement, engine: string) {
     root.dataset.engine === engine &&
     workspaceReader() === reader;
   let saved: Helpers | undefined;
-  const paint = (message = "", replace = false) => {
+  const input = (id: string) => root.querySelector<HTMLInputElement>("#helper-" + id)!;
+  const paint = (message = "") => {
     if (!current()) return;
     renderMarkup(
       root,
       (saved
-        ? fields(saved, replace)
+        ? fields(saved)
         : '<button type="button" class="btn" data-action="retry">Retry loading helpers</button>') +
-        `<p role="status">${esc(message)}</p>`,
+        `<p role="status" data-result>${esc(message)}</p>`,
       { preserveEdits: false },
     );
   };
@@ -81,7 +185,7 @@ export function mountHelpers(root: HTMLElement, engine: string) {
     const lock = root.querySelector("fieldset");
     if (lock?.disabled || !current()) return;
     if (lock) lock.disabled = true;
-    const unavailable = "Could not reach the helper service or provider. Try again.";
+    const unavailable = "Could not reach Paws. Try again.";
     try {
       const response = await fetch(new URL("/api/settings/helpers", engine), {
         method,
@@ -114,14 +218,12 @@ export function mountHelpers(root: HTMLElement, engine: string) {
       }
       const data = await response.json();
       if (!response.ok) {
-        paint(
-          data.error === "refused"
-            ? "The provider refused the new key. Enter another key."
-            : response.status === 400
-              ? "Check the model, key and monthly limit."
-              : unavailable,
-          !!saved?.configured && "key" in patch,
-        );
+        // Why: What the admin typed stays, so one wrong value doesn't cost the others.
+        const result = root.querySelector("[data-result]");
+        if (lock && result) {
+          lock.disabled = false;
+          result.textContent = refusals[data.error] ?? unavailable;
+        } else paint(unavailable);
         return;
       }
       saved = data;
@@ -131,30 +233,30 @@ export function mountHelpers(root: HTMLElement, engine: string) {
     }
   };
   root.onclick = (event) => {
-    const action = (event.target as Element).closest<HTMLElement>("[data-action]")?.dataset.action;
-    if (action === "replace" || action === "cancel") paint("", action === "replace");
-    if (action === "retry") void send();
-    if (action === "check") void send("POST");
-    if (action === "remove" && confirm("Remove the workspace helper key?")) void send("DELETE");
+    if ((event.target as Element).closest('[data-action="retry"]')) void send();
   };
   root.onchange = (event) => {
-    if ((event.target as Element).id === "helper-provider")
-      root.querySelector<HTMLInputElement>("#helper-model")!.value = "";
+    if ((event.target as Element).id !== "helper-provider" || !saved) return;
+    input("model").value = "";
+    input("embedding").value = "";
+    input("embedding").disabled = !saved.providers.some(
+      (p) => p.name === input("provider").value && p.embeddings,
+    );
+    renderMarkup(
+      root.querySelector<HTMLElement>("#helper-models")!,
+      modelOptions(saved, input("provider").value),
+    );
   };
   root.onsubmit = (event) => {
     event.preventDefault();
-    const input = (id: string) => root.querySelector<HTMLInputElement>("#helper-" + id)!;
-    const key = root.querySelector<HTMLInputElement>("input#helper-key");
-    const token = key?.value.trim();
-    if (key) key.value = "";
     void send(
       "PUT",
       {
         provider: input("provider").value,
         model: input("model").value.trim(),
+        embeddingModel: input("embedding").value || null,
         limit: input("limit").valueAsNumber,
         enabled: input("enabled").checked,
-        ...(key ? { key: token } : {}),
       },
       "Helper settings saved.",
     );

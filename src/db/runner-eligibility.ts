@@ -1,4 +1,5 @@
 import { itemKeySql } from "./item-key";
+import { agentAccountNameSql } from "./agent-account-name";
 import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { agentCredentialSecretJoin } from "./agent-account-credentials";
 import type { Q } from "./db";
@@ -130,9 +131,7 @@ export function* runnerUsageListSteps(
         outcome: u.outcome,
         outputBytes: u.outputBytes,
         placementReason: u.placementReason,
-        accountPolicyRevision: u.accountPolicyRevision,
-        accountFallback: u.accountFallback,
-        accountLabel: a.label,
+        accountLabel: agentAccountNameSql(q),
         accountNamed: c.named,
         identifier: itemKeySql(w),
         title: w.title,
@@ -165,10 +164,8 @@ export function* bindingReadinessRowSteps(q: Q, bindingId: string) {
         accountId: b.accountId,
         agent: a.agent,
         signInMethod: a.signInMethod,
-        modelPin: a.modelPin,
         routeRevision: a.routeRevision,
         credential: s.ciphertext,
-        refreshLease: c.refreshLease,
         bindingRemoved: b.removedAt,
         accountRemoved: a.removedAt,
         enabled: a.enabled,

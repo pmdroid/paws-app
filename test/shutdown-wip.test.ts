@@ -9,7 +9,6 @@ import {
   ensureLinearSession,
   getWorkItem,
   insertQueuedItem,
-  saveTaskMode,
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
 import { startPaws } from "../src/index";
@@ -59,17 +58,16 @@ describe("shutdown", () => {
       PAWS_HOST: "127.0.0.1",
     });
     try {
-      const answer = await insertQueuedItem(paws.store, { id: "answer", sessionKey: "session" });
+      const waiting = await insertQueuedItem(paws.store, { id: "waiting", sessionKey: "session" });
       await ensureLinearSession(paws.store, {
         sessionId: "session",
-        issueId: answer.linearIssueId,
+        issueId: waiting.linearIssueId,
         creatorId: "human",
       });
-      await bindLinearSessionTask(paws.store, "session", answer.delegationId);
-      await saveTaskMode(paws.store, answer.id, "answer");
+      await bindLinearSessionTask(paws.store, "session", waiting.delegationId);
       await enqueueJob(paws.store, {
         queue: JOB_KIND.start,
-        payload: { itemId: answer.id },
+        payload: { itemId: waiting.id },
       });
       const ticked = async () =>
         (
@@ -86,7 +84,7 @@ describe("shutdown", () => {
         ).length > 0;
       for (let i = 0; i < 2_000 && !(await ticked()); i += 5) await Bun.sleep(5);
       expect(await ticked()).toBe(true);
-      expect((await getWorkItem(paws.store, answer.id))?.state).toBe("queued");
+      expect((await getWorkItem(paws.store, waiting.id))?.state).toBe("queued");
       expect(existsSync(evidence)).toBe(false);
       expect(existsSync(`${evidence}.descendant`)).toBe(false);
       await insertQueuedItem(paws.store, { id: "ENG-21", branchName: "paws/eng-21" });
@@ -94,10 +92,10 @@ describe("shutdown", () => {
       const stopping = paws.stop();
       expect(paws.stop()).toBe(stopping);
       await stopping;
-      await expect(getWorkItem(paws.store, answer.id)).rejects.toThrow();
+      await expect(getWorkItem(paws.store, waiting.id)).rejects.toThrow();
       await withHomeStore(home, async (store) => {
         expect((await getWorkItem(store, "ENG-21"))?.state).toBe("recovering");
-        expect((await getWorkItem(store, answer.id))?.state).toBe("queued");
+        expect((await getWorkItem(store, waiting.id))?.state).toBe("queued");
       });
     } finally {
       await paws.stop();

@@ -3,7 +3,8 @@ import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { FakeScript } from "../src/acp/testing/script";
 import { FakeClock } from "../src/core";
-import { JobLoop, listOutbox, OutboxDispatcher } from "../src/db";
+import { getWorkItem, JobLoop, listOutbox, OutboxDispatcher } from "../src/db";
+import { sessionTimelineSteps } from "../src/dashboard/src/live/session";
 import { KEEPALIVE_MS, LINEAR_STALE_MS } from "../src/loop";
 import { createLinearSessionProgress } from "../src/loop/session-progress";
 import { attachTestWork, postedTexts, testIssue } from "./start-work";
@@ -105,14 +106,7 @@ test("the running keepalive names the agent's current plan step and leaves no li
     const item = await orchestrator.startIssue();
     const line = async () =>
       (
-        await createLinearSessionProgress(
-          db,
-          item.sessionId!,
-          item.key,
-          () => clock.now(),
-          "code",
-          item.id,
-        )
+        await createLinearSessionProgress(db, item.sessionId!, item.key, () => clock.now(), item.id)
       ).keepalive(null);
     running = tickWithRestartsPg(jobs, orchestrator, db);
     await waitUntil(() => ticks.length > 0, { timeoutMs: 10_000, what: "the keepalive timer" });
@@ -122,6 +116,20 @@ test("the running keepalive names the agent's current plan step and leaves no li
       what: "the agent's first update",
     });
     const shown = await postedTexts(db);
+    // Why: The page keeps an agent's update by its source key, so this reads the key that a real update is stored with.
+    const record = (await getWorkItem(db, item.id))!;
+    const page = await db.run((q) =>
+      sessionTimelineSteps(q, { ...record, linearIssueId: "issue-25" }),
+    );
+    expect(page.activities.map((entry) => entry.body)).toEqual([
+      "Found the cause in the scheduler.",
+    ]);
+    // Invariant: The page also reads the activity rows of the outbox, so the same update there would show twice.
+    expect(
+      (await listOutbox(db)).filter(
+        (row) => row.op === "activity" && JSON.stringify(row.payload).includes("Found the cause"),
+      ),
+    ).toEqual([]);
     expect(await line()).toBe("Implementing ENG-25.");
     clock.advance(KEEPALIVE_MS);
     ticks[0]!();

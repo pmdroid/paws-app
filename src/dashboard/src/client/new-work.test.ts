@@ -21,7 +21,6 @@ const fields: NewWorkFields = {
   brief: "Add a colour sort.",
   acceptanceCriteria: "",
   repository: "acme/widgets",
-  mode: "code",
 };
 
 type Sent = { path: string; init: RequestInit };
@@ -41,33 +40,31 @@ const json = (body: unknown, status: number) => async () => Response.json(body, 
 
 describe("New work form", () => {
   test("is offered only to a person who may start work", () => {
-    expect(parseNewWorkOptions({ canStart: false, repositories: ["a/b"], modes: [] })).toBeNull();
+    expect(parseNewWorkOptions({ canStart: false, repositories: ["a/b"] })).toBeNull();
     expect(parseNewWorkOptions(null)).toBeNull();
-    expect(
-      parseNewWorkOptions({ canStart: true, repositories: ["acme/widgets"], modes: ["code"] }),
-    ).toEqual({ repositories: ["acme/widgets"], modes: ["code"] });
+    expect(parseNewWorkOptions({ canStart: true, repositories: ["acme/widgets"] })).toEqual({
+      repositories: ["acme/widgets"],
+    });
   });
 
   test("lists every repository with Choose later first, and escapes names", () => {
     const html = renderNewWork({
       repositories: ["acme/<b>gadgets", "acme/widgets"],
-      modes: ["code", "plan"],
     });
     expect(html).toContain('<option value="" selected>Choose later</option>');
     expect(html).toContain("acme/&lt;b&gt;gadgets");
     expect(html).not.toContain("<b>gadgets");
-    expect(html).toContain('<option value="code" selected>');
-    expect(html).toContain("Write a plan");
+    expect(html).not.toContain('name="mode"');
   });
 
   test("preselects the only repository", () => {
-    const html = renderNewWork({ repositories: ["acme/widgets"], modes: ["code"] });
+    const html = renderNewWork({ repositories: ["acme/widgets"] });
     expect(html).toContain('<option value="">Choose later</option>');
     expect(html).toContain('<option selected value="acme/widgets">');
   });
 
   test("offers the proposal priority and orders proposals high to low, then key", () => {
-    const html = renderNewWork({ repositories: ["acme/widgets"], modes: ["code"] });
+    const html = renderNewWork({ repositories: ["acme/widgets"] });
     expect(html).toContain("Priority");
     expect(html).toContain('<option value="high">High</option>');
     expect(html).toContain('<option value="normal" selected>Normal</option>');
@@ -82,7 +79,6 @@ describe("New work form", () => {
           brief: "b",
           acceptanceCriteria: null,
           repository: null,
-          mode: "code",
           proposedPriority: "low",
           proposedByName: "Bo",
         },
@@ -94,7 +90,6 @@ describe("New work form", () => {
           brief: "b",
           acceptanceCriteria: null,
           repository: null,
-          mode: "code",
           proposedPriority: "normal",
           proposedByName: "Bo",
         },
@@ -106,7 +101,6 @@ describe("New work form", () => {
           brief: "b",
           acceptanceCriteria: null,
           repository: null,
-          mode: "code",
           proposedPriority: "high",
           proposedByName: "Ada",
         },
@@ -143,7 +137,6 @@ describe("New work form", () => {
       brief: "Add a colour sort.",
       acceptanceCriteria: null,
       repository: "acme/widgets",
-      mode: "code",
       proposedPriority: "normal",
     });
   });
@@ -200,7 +193,7 @@ describe("New work form", () => {
   });
 
   test("offers a file field that takes several files", () => {
-    const html = renderNewWork({ repositories: [], modes: ["code"] });
+    const html = renderNewWork({ repositories: [] });
     expect(html).toMatch(/<input type="file" [^>]*name="file"[^>]* multiple/);
   });
 });
@@ -237,7 +230,6 @@ describe("New work panel", () => {
         : Response.json({
             canStart: true,
             repositories: ["acme/web"],
-            modes: ["code"],
           })) as unknown as typeof fetch;
   });
 
@@ -297,10 +289,10 @@ describe("New work panel", () => {
   });
 
   describe("on a local Paws", () => {
-    const REFUSAL = "Changing code needs a repository.";
+    const REFUSAL = "Paws changes code, so it needs a repository.";
     type Folder = { id: string; name: string; branch: string };
     let local: {
-      codeRefusal: string | null;
+      refusal: string | null;
       missing: string[];
       empty: boolean;
       folders: Folder[];
@@ -314,7 +306,7 @@ describe("New work panel", () => {
 
     beforeEach(() => {
       local = {
-        codeRefusal: REFUSAL,
+        refusal: REFUSAL,
         missing: ["agent", "machine"],
         empty: true,
         folders: [],
@@ -342,8 +334,7 @@ describe("New work panel", () => {
             { status: 201 },
           );
         if (String(url) !== "/api/work") return await answer(url, init);
-        const modes = [...(local.codeRefusal ? [] : ["code"]), "answer", "artifact", "plan"];
-        return Response.json({ canStart: true, repositories, modes, local });
+        return Response.json({ canStart: true, repositories, local });
       }) as unknown as typeof fetch;
       (window.HTMLElement.prototype as unknown as { showPopover: () => void }).showPopover = () =>
         void shown++;
@@ -357,10 +348,10 @@ describe("New work panel", () => {
       if (init?.method === "DELETE") {
         const id = decodeURIComponent(String(url).split("/").at(-1)!);
         local.folders = local.folders.filter((folder) => folder.id !== id);
-        if (!local.folders.length) local.codeRefusal = REFUSAL;
+        if (!local.folders.length) local.refusal = REFUSAL;
         return Response.json({ ok: true });
       }
-      local.codeRefusal = null;
+      local.refusal = null;
       local.folders = [...local.folders, WIDGETS];
       return Response.json(WIDGETS, { status: 201 });
     }
@@ -379,7 +370,7 @@ describe("New work panel", () => {
     const press = (root: HTMLElement, selector: string) =>
       root.querySelector<HTMLButtonElement>(selector)!.click();
 
-    test("a folder that is added is chosen at once, and code can be started on it", async () => {
+    test("a folder that is added is chosen at once, and work can start on it", async () => {
       const { root } = await mounted();
       root.querySelector<HTMLInputElement>('[name="title"]')!.value = "Sort widgets";
       root.querySelector<HTMLInputElement>("[data-folder-path]")!.value = " /home/ada/widgets ";
@@ -397,8 +388,7 @@ describe("New work panel", () => {
         value: WIDGETS.id,
         options: ["Choose later", "widgets (branch master)"],
       });
-      expect(choices(root, "mode").value).toBe("code");
-      expect(choices(root, "mode").options).toContain("Change code");
+      expect(root.textContent).not.toContain(REFUSAL);
       expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Sort widgets");
       expect(root.querySelector<HTMLInputElement>("[data-folder-path]")!.value).toBe("");
       press(root, "[data-new-work-discard]");
@@ -407,11 +397,10 @@ describe("New work panel", () => {
 
     test("with a GitHub repository, the form says where Paws opens a pull request", async () => {
       repositories = ["acme/web"];
-      local.codeRefusal = null;
+      local.refusal = null;
       const alone = await mounted();
       expect(choices(alone.root, "repository").options).toEqual(["Choose later", "acme/web"]);
-      expect(alone.root.textContent).toContain("Paws opens a pull request in the repository.");
-      expect(choices(alone.root, "mode").options).not.toContain("Change code");
+      expect(alone.root.textContent).not.toContain(REFUSAL);
       local.folders = [WIDGETS];
       const { root } = await mounted();
       expect(choices(root, "repository").options).toEqual([
@@ -420,7 +409,6 @@ describe("New work panel", () => {
         "widgets (branch master)",
       ]);
       expect(root.textContent).toContain("In a repository, Paws opens a pull request.");
-      expect(choices(root, "mode").options).toContain("Change code");
     });
 
     test("a folder that Paws refuses shows the reason and keeps what was typed", async () => {
@@ -540,8 +528,8 @@ describe("New work panel", () => {
       expect(root.querySelector('[data-folder-action="browse"]')).not.toBeNull();
     });
 
-    test("removing the last folder takes code away again", async () => {
-      local = { codeRefusal: null, missing: [], empty: false, folders: [WIDGETS, SITE] };
+    test("removing the last folder says again that a repository is needed", async () => {
+      local = { refusal: null, missing: [], empty: false, folders: [WIDGETS, SITE] };
       const { root } = await mounted();
       expect(choices(root, "repository")).toEqual({
         value: "",
@@ -556,9 +544,8 @@ describe("New work panel", () => {
       });
       await until(() => statusOf(root)?.startsWith("Removed") === true);
       press(root, `[data-local-folder="${SITE.id}"] button`);
-      await until(() => choices(root, "mode").value === "answer");
+      await until(() => root.textContent?.includes(REFUSAL) === true);
       expect(choices(root, "repository").options).toEqual(["Choose later"]);
-      expect(root.textContent).toContain(REFUSAL);
     });
 
     test("saved work shows its folder's name, also after the folder was removed", () => {
@@ -567,7 +554,7 @@ describe("New work panel", () => {
           [{ ...fields, itemId: "1", key: "PAWS-1", version: 0, repository }] as never,
           [WIDGETS],
         );
-      expect(shownFor(WIDGETS.id)).toContain("widgets · Change code");
+      expect(shownFor(WIDGETS.id)).toContain("widgets");
       expect(shownFor("local:01GONE")).toContain("A folder that was removed");
       expect(shownFor("local:01GONE")).not.toContain("local:01GONE");
     });
@@ -575,13 +562,10 @@ describe("New work panel", () => {
     const missing = (root: HTMLElement) =>
       root.querySelector<HTMLElement>("[data-new-work-missing]")!;
 
-    test("the form starts on a question and says why code is not offered", async () => {
+    test("without a folder the form says that work needs a repository", async () => {
       const { root } = await mounted();
-      const mode = root.querySelector<HTMLSelectElement>('[name="mode"]')!;
-      expect(mode.value).toBe("answer");
-      expect([...mode.options].map((option) => option.value)).not.toContain("code");
       expect(root.textContent).toContain(REFUSAL);
-      expect(root.textContent).toContain("This Paws has no repository yet.");
+      expect(root.textContent).toContain("Add a folder of this computer below");
     });
 
     test("it opens by itself once while nothing was saved or started", async () => {
@@ -603,14 +587,14 @@ describe("New work panel", () => {
       ]);
       expect(links).toEqual([
         ["an agent account", "/settings/agent-accounts"],
-        ["a machine to run on", "/workspace/issue-vms"],
+        ["a machine to run on", "/workspace/virtual-machines"],
       ]);
       root.querySelector<HTMLTextAreaElement>('[name="brief"]')!.value = "Saved brief";
       root.querySelector<HTMLButtonElement>("[data-new-work-save]")!.click();
       const status = root.querySelector<HTMLElement>("[data-panel-status]")!;
       await until(() => status.textContent !== "");
       expect(status.textContent).toBe(
-        "Saved for later. It can start once Paws has what it needs to run.",
+        "Added to backlog. It can start once Paws has what it needs to run.",
       );
       local = { ...local, missing: [] };
       const toggle = Object.assign(new Event("toggle"), { newState: "open" });
@@ -638,7 +622,6 @@ describe("New work panel", () => {
         brief: "Private brief",
         acceptanceCriteria: "",
         repository: "acme/web",
-        mode: "code",
       };
       const initial = globalThis.fetch;
       globalThis.fetch = (async (input: URL | string) =>
@@ -674,7 +657,6 @@ describe("New work panel", () => {
         brief: "Shared brief",
         acceptanceCriteria: "",
         repository: "acme/web",
-        mode: "code",
       };
       const initial = globalThis.fetch;
       const versions: number[] = [];
@@ -693,6 +675,7 @@ describe("New work panel", () => {
       proposal.version = 1;
       form.mount(root, ENGINE, "live");
       await until(() => form.saved?.[0]?.version === 1);
+      form.openProposal(proposal.itemId, "edit");
       root.querySelector<HTMLButtonElement>('[data-proposal-action="dismiss"]')!.click();
       await until(() => versions.length > 0);
       expect(versions).toEqual([1]);
@@ -723,7 +706,6 @@ describe("New work panel", () => {
             return true;
           },
           repositories: ["alice/private"],
-          modes: ["code"],
         }),
       } as Response);
       await parsed.promise;
@@ -744,7 +726,6 @@ describe("New work panel", () => {
       brief: "Old brief",
       acceptanceCriteria: "Old criteria",
       repository: "gone/repo",
-      mode: "code",
     };
     const calls: Record<string, unknown>[] = [];
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
@@ -763,12 +744,12 @@ describe("New work panel", () => {
         return Response.json(proposal);
       }
       if (url.endsWith("/api/work"))
-        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+        return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     const select = root.querySelector<HTMLSelectElement>('[name="repository"]')!;
     expect(select.value).toBe("gone/repo");
     expect(
@@ -797,7 +778,6 @@ describe("New work panel", () => {
       brief: "Review widgets",
       acceptanceCriteria: null,
       repository: "acme/web",
-      mode: "plan",
     };
     const schedule = {
       id: "schedule-1",
@@ -815,7 +795,7 @@ describe("New work panel", () => {
       const url = String(input);
       if (url.endsWith("/api/work/proposals")) return Response.json({ proposals: [proposal] });
       if (url.endsWith("/api/work"))
-        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+        return Response.json({ canStart: true, repositories: ["acme/web"] });
       if (init?.method === "POST" || init?.method === "PATCH") {
         writes.push({ url, body: JSON.parse(init.body as string) });
         current = init.method === "POST" ? schedule : { ...schedule, state: "paused" };
@@ -857,7 +837,6 @@ describe("New work panel", () => {
       brief: "Old brief",
       acceptanceCriteria: "Old criteria",
       repository: "acme/web",
-      mode: "code",
     };
     const calls: Record<string, unknown>[] = [];
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
@@ -880,12 +859,12 @@ describe("New work panel", () => {
         );
       }
       if (url.endsWith("/api/work"))
-        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+        return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-2" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.value).toBe("Old title");
     const panel = root.querySelector<HTMLElement>(".work-panel")!;
     const closed = new Event("toggle") as Event & { newState?: string };
@@ -911,7 +890,6 @@ describe("New work panel", () => {
       brief: "Old brief",
       acceptanceCriteria: null,
       repository: "acme/web",
-      mode: "code",
       proposedPriority: "low",
       proposedByName: "Ada",
     };
@@ -937,16 +915,16 @@ describe("New work panel", () => {
         );
       }
       if (url.endsWith("/api/work"))
-        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+        return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
-    const { root } = await mounted();
-    await until(() => root.querySelector("[data-proposal-item]") !== null);
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="edit"]')!.click();
+    const { root, form } = await mounted();
+    await until(() => form.saved?.length === 1);
+    form.openProposal(proposal.itemId, "edit");
     const priority = root.querySelector<HTMLSelectElement>('[name="proposedPriority"]')!;
     expect(priority.value).toBe("low");
     priority.value = "high";
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    form.openProposal(proposal.itemId, "start");
     await until(() => calls.length > 0);
     await until(() => root.querySelector<HTMLElement>("[data-panel-error]")!.hidden === false);
     expect(priority.value).toBe("high");
@@ -958,7 +936,7 @@ describe("New work panel", () => {
     });
 
     allowRevision = true;
-    root.querySelector<HTMLButtonElement>('[data-proposal-action="start"]')!.click();
+    form.openProposal(proposal.itemId, "start");
     await until(() => opened.length === 1);
     expect(calls).toHaveLength(3);
     expect(calls[1]).toMatchObject({ action: "revise", version: 0 });
@@ -983,7 +961,6 @@ describe("New work panel", () => {
         return Response.json({
           canStart: true,
           repositories: [fields.repository],
-          modes: ["code"],
         });
       }
       if (url.endsWith("/api/work") && init?.method === "POST") return send(url, init);
@@ -1025,7 +1002,6 @@ describe("New work panel", () => {
         brief: fields.brief,
         acceptanceCriteria: null,
         repository: fields.repository,
-        mode: fields.mode,
       });
   });
 
@@ -1033,7 +1009,6 @@ describe("New work panel", () => {
     const template = { id: "tpl-1", name: "Widget sort", ...fields, repository: "acme/new" };
     let canStart = true;
     let checks = 0;
-    let modes = ["code"];
     globalThis.fetch = (async (input: URL | string, init?: RequestInit) => {
       expect(init?.method ?? "GET").toBe("GET");
       const url = String(input);
@@ -1044,7 +1019,6 @@ describe("New work panel", () => {
       return Response.json({
         canStart,
         repositories: checks === 1 ? ["acme/old"] : ["acme/new"],
-        modes,
       });
     }) as unknown as typeof fetch;
     const { root } = await mounted();
@@ -1057,13 +1031,8 @@ describe("New work panel", () => {
     await until(() => checks === 2 && !title.disabled);
     expect(title.value).toBe("My unsent draft");
     canStart = true;
-    modes = ["answer"];
     root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
     await until(() => checks === 3 && !title.disabled);
-    expect(title.value).toBe("My unsent draft");
-    modes = ["code"];
-    root.querySelector<HTMLButtonElement>('[data-template-action="reuse"]')!.click();
-    await until(() => checks === 4 && !title.disabled);
     expect(title.value).toBe(fields.title);
     expect(repository.value).toBe("acme/new");
     expect([...repository.options].map((option) => option.value)).toEqual(["", "acme/new"]);
@@ -1079,7 +1048,7 @@ describe("New work panel", () => {
       if (url.endsWith("/api/work/proposals") && init?.method === "POST")
         return new Promise<Response>((resolve) => (finish = resolve));
       if (url.endsWith("/api/work"))
-        return Response.json({ canStart: true, repositories: ["acme/web"], modes: ["code"] });
+        return Response.json({ canStart: true, repositories: ["acme/web"] });
       return Response.json({ key: "PAWS-1" }, { status: 201 });
     }) as unknown as typeof fetch;
     const { root } = await mounted();
@@ -1103,7 +1072,6 @@ describe("New work panel", () => {
           brief: "Saved brief",
           acceptanceCriteria: null,
           repository: "acme/web",
-          mode: "code",
         },
         { status: 201 },
       ),
@@ -1111,4 +1079,18 @@ describe("New work panel", () => {
     await until(() => root.querySelector<HTMLInputElement>('[name="title"]')!.value === "");
     expect(root.querySelector<HTMLInputElement>('[name="title"]')!.disabled).toBe(false);
   });
+});
+
+test("new work exposes the server's queued admission separately from a refusal", async () => {
+  const { send } = stubFetch([
+    json({ error: "Missing repository" }, 400),
+    json({ key: "PAWS-1", created: true, admission: "queued" }, 201),
+  ]);
+  const submit = createNewWorkSubmit(
+    send,
+    () => "csrf",
+    () => "token",
+  );
+  expect(await submit(fields)).toEqual({ ok: false, error: "Missing repository" });
+  expect(await submit(fields)).toEqual({ ok: true, key: "PAWS-1", admission: "queued" });
 });

@@ -7,13 +7,11 @@ export type AnswerableQuestion =
   | { kind: "clarification" }
   | { kind: "repository" }
   | { kind: "runner-wait" }
-  | { kind: "runner-repository" }
   | { kind: "time-limit" }
   | { kind: "closeout-help" }
   | { kind: "ci-help" }
   | { kind: "visual-review" }
   | { kind: "github-auth"; actorId: string }
-  | { kind: "plan-approval" }
   | { kind: "split" }
   | { kind: "link"; allowedIds: readonly string[] }
   | { kind: "push-outage" }

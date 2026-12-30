@@ -10,7 +10,6 @@ import { boundResultSubmissions } from "./bound-runner-account";
 import { writeFixturePolicy } from "./helpers";
 import { boundHeartbeat } from "./bound-runner-account";
 import { boundPlacementAccounts } from "./bound-runner-account";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,7 +31,6 @@ import {
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import { createRunnerPlacement } from "../src/runner-placement";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -97,10 +95,8 @@ async function capacity(mixed: boolean) {
   await seedTestWorkspace(db, [REPOSITORY]);
   const runnerRow = (q: Q, id: string, values: Partial<typeof q.t.runner.$inferInsert>) =>
     q.exec(q.orm.update(q.t.runner).set(values).where(eq(q.t.runner.id, id)));
-  const issuer = join(root, "issuer");
   const control = createRunnerControl({
     store: db,
-    authority: await initializeRunnerAuthority(issuer),
     disconnect() {},
   });
   const owner = {
@@ -113,7 +109,6 @@ async function capacity(mixed: boolean) {
   const pair = async (name: string) => {
     const enrollment = {
       name,
-      csr: (await createRunnerKey(join(root, name))).csr,
     };
     const { runnerId } = await control.enroll({
       ...enrollment,
@@ -156,8 +151,6 @@ async function capacity(mixed: boolean) {
   await boundPlacementAccounts(db);
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: generateKeyPairSync("ed25519").privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => workNow(),
   });
@@ -175,10 +168,10 @@ async function capacity(mixed: boolean) {
   });
   await work.acknowledge(busyRunner, "cancel-other");
   workNow = Date.now;
-  await work.heartbeat(busyRunner, 1, {}, undefined, undefined, undefined, undefined, [
+  await work.heartbeat(busyRunner, {}, undefined, undefined, [
     { runId: otherRun.id, generation: 1 },
   ]);
-  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id, 1);
+  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id);
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
@@ -266,11 +259,9 @@ async function capacity(mixed: boolean) {
   const runner = (async () => {
     while (!sim.stopped) {
       await db.run((q) => runnerRow(q, busyRunner, { lastSeenAt: Date.now() }));
-      await work.heartbeat(freeRunner, 1);
+      await work.heartbeat(freeRunner);
       for (const envelope of await work.commands(freeRunner)) {
-        const command = JSON.parse(
-          Buffer.from(envelope.payload, "base64url").toString(),
-        ) as RunnerCommand;
+        const command = envelope.payload as RunnerCommand;
         if (handled.has(command.id)) continue;
         handled.add(command.id);
         await work.acknowledge(freeRunner, command.id);

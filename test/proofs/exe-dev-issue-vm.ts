@@ -9,6 +9,7 @@ import {
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
   noteRunnerSeenSteps,
+  recordRunnerSignInsSteps,
   type Q,
 } from "../../src/db";
 import {
@@ -48,16 +49,13 @@ export default {
     "src/provisioning/bootstrap.ts",
   ],
   summary:
-    "An exe.dev issue VM sleeps after merge, wakes for another issue, expires when idle, and keeps standalone placement when a release image is unavailable.",
+    "An exe.dev issue VM works for one issue only, wakes for its next turn, is deleted once the issue is finished, and keeps standalone placement when a release image is unavailable.",
   clock,
   agent: () => [],
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    await seedSettings(
-      db,
-      '[issue_vm]\nper_member = 5\n[vm_sizes.exe-dev]\ncpu = 8\nmemory_gb = 16\ndisk_gb = 256\npool = "schnell"\n',
-    );
+    await seedSettings(db, "[issue_vm]\nper_member = 5\n");
     const home = process.env.PAWS_HOME!;
     writeSecretFile(vmProviderTokenPath(home, "exe-dev"), "fake-token");
     const exeDev = createFakeExeDev();
@@ -65,7 +63,7 @@ export default {
     const bootstrap = createFakeBootstrap({
       runnerVersion,
       async enroll(name) {
-        const runnerId = await pair(name, 1, [REPOSITORY]);
+        const runnerId = await pair(name);
         await db.run((q) => noteRunnerSeenSteps(q, runnerId, now));
         return { runnerId, workspaceId: workspace.id };
       },
@@ -127,6 +125,10 @@ export default {
         issueVm: placement(false, 4, diskGb, packages),
       });
     const vm = (id = "first") => db.run((q) => latestItemIssueVmSteps(q, id));
+    const signedOut = async (id: string) => {
+      const runnerId = (await vm(id))?.runnerId;
+      if (runnerId) await db.run((q) => recordRunnerSignInsSteps(q, runnerId, [], now));
+    };
     await queue("first");
     await db.transaction(placement(true));
     proof.expect("a disabled provider creates no VM", (await vm()) === null);
@@ -140,7 +142,7 @@ export default {
     const row = (await vm())!;
     const name = issueVmName(row.id, "exe-dev");
     exeDev.scriptExec(name, ACCOUNT_HOMES_TMPFS_COMMAND, {});
-    exeDev.scriptExec(name, /apt-get install .* -- binutils|runner sleep-check/, {});
+    exeDev.scriptExec(name, /apt-get install .* -- binutils/, {});
     exeDev.scriptExec(name, /^if \[ -s \/tmp\/paws-iv-packages/, [
       { stdout: "running\n" },
       { stdout: "exited 0\n" },
@@ -193,37 +195,51 @@ export default {
     now += hour;
     await setState("first", "merged");
     await sweep();
+    proof.expect(
+      "a VM whose runner hasn't said that no sign-in is left stays awake",
+      (await vm())?.state === "awake" && (await vm())?.want === "asleep",
+    );
+    await signedOut("first");
+    await sweep();
     proof.expect("merge puts the VM to sleep", (await vm())?.state === "asleep");
-    now += 60_000;
     await queue("second");
     await place();
-    const reused = await vm("second");
+    const second = await vm("second");
     proof.expect(
-      "the next item takes ownership and resets the idle timer",
-      reused?.id === row.id &&
-        reused.stateAt === now &&
-        reused.want === "awake" &&
-        (await vm()) === null,
-      reused,
+      "the next item gets a VM of its own while the merged item's VM still sleeps",
+      second !== null && second.id !== row.id && (await vm())?.state === "asleep",
+      second,
     );
+    const secondName = issueVmName(second!.id, "exe-dev");
+    exeDev.scriptExec(secondName, ACCOUNT_HOMES_TMPFS_COMMAND, {});
+    exeDev.scriptExec(secondName, /apt-get install .* -- binutils/, {});
+    exeDev.scriptExec(secondName, /^if \[ -s \/tmp\/paws-iv-packages/, { stdout: "exited 0\n" });
     await sweep();
     proof.expect(
-      "the existing VM wakes without repeating issue VM bootstrap",
-      (await vm("second"))?.state === "awake" &&
-        exeDev.calls.some((call) => call.operation === "resumeVm") &&
-        exeDev.calls.filter((call) => call.operation === "createVm").length === 1 &&
-        Bun.deepEquals(starts, ["issue-vm"]),
+      "the merged item's VM is deleted at the next sweep",
+      (await vm())?.state === "deleted" &&
+        exeDev.calls.some((call) => call.operation === "deleteVm" && call.vm === name),
     );
     now += hour;
+    await setState("second", "awaiting_input");
+    await signedOut("second");
+    await sweep();
+    now += 60_000;
+    await setState("second", "queued");
+    await db.transaction((q) => placement()(q, "second"));
+    await sweep();
+    proof.expect(
+      "an item that waited for an answer wakes its own VM without repeating its setup",
+      (await vm("second"))?.id === second!.id &&
+        (await vm("second"))?.state === "awake" &&
+        exeDev.calls.some((call) => call.operation === "resumeVm") &&
+        exeDev.calls.filter((call) => call.operation === "createVm").length === 2 &&
+        Bun.deepEquals(starts, ["issue-vm", "issue-vm"]),
+    );
     await setState("second", "cancelled");
     await sweep();
-    now += hour;
     await sweep();
-    proof.expect(
-      "the reassigned VM is deleted after an hour asleep",
-      (await vm("second"))?.state === "deleted" &&
-        exeDev.calls.some((call) => call.operation === "deleteVm"),
-    );
+    proof.expect("a cancelled item's VM is deleted too", (await vm("second"))?.state === "deleted");
     const spend = await db.run((q) => issueVmSpendSteps(q, { workspaceId: workspace.id, at: now }));
     proof.expect("the two awake hours cost $0.42", spend.spentUsd === 0.42, spend);
     writeSecretFile(vmProviderTokenPath(home, "boat"), "fake-boat-token");

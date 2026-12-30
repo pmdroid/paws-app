@@ -11,7 +11,6 @@ import {
   type Db,
 } from "../src/db";
 import { createRunnerControl, createRunnerHttp } from "../src/runner-control";
-import { createRunnerKey, initializeRunnerAuthority } from "../src/runner-identity";
 import {
   issueWorkspaceBootstrap,
   workspaceId,
@@ -32,7 +31,6 @@ async function fixture() {
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const { db, close } = await tempStore();
   cleanups.push(close);
-  const authority = await initializeRunnerAuthority(join(root, "issuer"));
   const adminId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "admin",
@@ -92,7 +90,6 @@ async function fixture() {
   });
   const control = createRunnerControl({
     store: db,
-    authority,
     disconnect: () => {},
     now: () => NOW,
   });
@@ -108,8 +105,7 @@ async function fixture() {
       [],
     );
   const enroll = async (token: string, name: string) => {
-    const key = await createRunnerKey(join(root, name));
-    const { runnerId } = await control.enroll({ token, name, csr: key.csr });
+    const { runnerId } = await control.enroll({ token, name });
     await control.setStatus(principal(adminId), runnerId, "active");
     return runnerId;
   };
@@ -144,47 +140,17 @@ const runnerRows = (db: Db, runnerId: string) =>
     };
   });
 
-test("an admin's vm_host token enrolls a VM host with its size and no agent bindings", async () => {
+test("an admin's vm_host token enrolls a VM host with no agent bindings", async () => {
   const { db, adminId, mint, enroll } = await fixture();
-  const response = await mint(adminId, {
-    name: "rack-1",
-    kind: "vm_host",
-    vmHost: { vmVcpus: 4, vmMemoryGb: 8, slotCap: 3 },
-  });
+  const response = await mint(adminId, { name: "rack-1", kind: "vm_host" });
   expect(response?.status).toBe(200);
   const { token } = (await response!.json()) as { token: string };
   const runnerId = await enroll(token, "rack-1");
   const { vmHost, bindings } = await runnerRows(db, runnerId);
-  expect(vmHost).toMatchObject({
-    vmVcpus: 4,
-    vmMemoryGb: 8,
-    vmDiskGb: 30,
-    reserveVcpus: 4,
-    reserveMemoryGb: 8,
-    slotCap: 3,
-    updatedBy: adminId,
-  });
+  expect(vmHost).toMatchObject({ updatedBy: adminId });
   expect(bindings).toEqual([]);
   await db.transaction((q) => bindToOwnerRunnersSteps(q, "account", NOW));
   expect((await runnerRows(db, runnerId)).bindings).toEqual([]);
-});
-
-test("an earlier personal token can still be used once within ten minutes", async () => {
-  const { db, adminId, control, principal, enroll } = await fixture();
-  const { token, expiresAt } = await control.createEnrollment(principal(adminId), {
-    name: "laptop",
-  });
-  expect(expiresAt).toBe(NOW + 600000);
-  const runnerId = await enroll(token, "laptop");
-  const { vmHost, bindings } = await runnerRows(db, runnerId);
-  await expect(enroll(token, "again")).rejects.toThrow();
-  expect(vmHost).toBeUndefined();
-  expect(bindings.map((binding) => binding.accountId)).toEqual(["account"]);
-  expect((await rows(db)).enrollments[0]).toMatchObject({
-    kind: "personal",
-    userId: adminId,
-    vmHostSettings: null,
-  });
 });
 
 test("a member asking for a vm_host token gets 403 and an audit row, and nothing is stored", async () => {
@@ -200,32 +166,39 @@ test("a member asking for a vm_host token gets 403 and an audit row, and nothing
   expect(audits).toMatchObject([{ userId: memberId, subject: "vm_host" }]);
 });
 
-test("an invalid vmHost size is refused with the parser's message", async () => {
-  const { db, adminId, mint } = await fixture();
-  const response = await mint(adminId, {
-    name: "rack-1",
-    kind: "vm_host",
-    vmHost: { vmVcpus: 99 },
-  });
-  expect(response?.status).toBe(400);
-  expect(await response!.json()).toEqual({ error: "vmVcpus must be a whole number from 1 to 32." });
-  expect((await rows(db)).enrollments).toEqual([]);
+test("an enrollment request without kind vm_host is refused for admins and members, and nothing is stored", async () => {
+  const { db, adminId, memberId, mint } = await fixture();
+  for (const id of [adminId, memberId])
+    for (const body of [
+      { name: "laptop" },
+      { name: "laptop", kind: "personal" },
+      { name: "laptop", kind: "vm_host", ownerUserId: id },
+    ]) {
+      const response = await mint(id, body);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toEqual({
+        error: 'A runner enrollment needs "kind": "vm_host".',
+      });
+    }
+  expect(await rows(db)).toMatchObject({ enrollments: [], audits: [] });
 });
 
-test("personal enrollment is refused for admins and members, including the old default", async () => {
-  const { db, adminId, memberId, mint } = await fixture();
-  for (const id of [adminId, memberId]) {
-    const response = await mint(id, { name: "laptop", kind: "personal" });
-    expect(response?.status).toBe(id === adminId ? 400 : 403);
-    expect(await response!.text()).toContain(
-      "a VM host for microVMs or a cloud provider for issue VMs",
-    );
-  }
-  expect((await mint(adminId, { name: "laptop" }))?.status).toBe(400);
-  for (const ownerUserId of ["", "unknown"]) {
-    expect((await mint(adminId, { name: "laptop", ownerUserId }))?.status).toBe(400);
-  }
-  expect((await rows(db)).enrollments).toEqual([]);
-
-  expect((await rows(db)).audits).toMatchObject([{ userId: memberId, subject: "personal" }]);
+test("runner status updates appear in the list with host warnings", async () => {
+  const { adminId, mint, enroll, principal, control } = await fixture();
+  const created = await mint(adminId, { name: "rack", kind: "vm_host" });
+  const { token } = (await created!.json()) as { token: string };
+  const id = await enroll(token, "rack");
+  const http = createRunnerHttp(control, { hostWarnings: () => ["Low memory"] });
+  const browser = (path: string, init?: RequestInit) =>
+    http.browser(new Request(`https://localhost/api/runners${path}`, init), principal(adminId), []);
+  const paused = await browser(`/${id}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "paused" }),
+  });
+  expect(await paused!.json()).toEqual({ ok: true });
+  const listed = await browser("");
+  expect(await listed!.json()).toMatchObject({
+    runners: [{ id, status: "paused", hostWarnings: ["Low memory"] }],
+  });
 });

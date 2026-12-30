@@ -6,6 +6,7 @@ type SchemaObject = {
 };
 
 export type PolicySchemaDocument = SchemaObject & {
+  properties: { imports: { items: SchemaObject } };
   $defs: Readonly<Record<string, unknown>> & {
     item: { oneOf: readonly { $ref: string }[] };
     setupStep: SchemaObject;
@@ -13,12 +14,13 @@ export type PolicySchemaDocument = SchemaObject & {
 };
 
 export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.
-- top level: requires specVersion="0.1"; optional description, retry, imports, items, setup, rerun, review_first
-- items[] kind "command": requires id, gate="beforePR", exec, timeoutSeconds; optional except, paths, ci, recheck, since, select, dir, parallel, fast, resources
-- items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional scope, parallel, minChangedLines, except, paths, recheck
-- items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval, except, paths, recheck
-- items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, except, paths, recheck
-- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional except, paths, recheck
+- top level: requires specVersion="0.1"; optional description, retry, imports, items, setup, rerun, review_first, profiles
+- imports[]: requires path, as; optional paths, except, dir
+- items[] kind "command": requires id, gate="beforePR", exec, timeoutSeconds; optional after, optional, except, paths, ci, recheck, since, select, dir, parallel, fast, resources
+- items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional issueMatch=inform|block|off, scope, parallel, minChangedLines, after, optional, except, paths, recheck
+- items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval, after, optional, except, paths, recheck
+- items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, after, optional, except, paths, recheck
+- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional after, optional, except, paths, recheck
 - setup[]: requires id, exec, timeoutSeconds; optional except, paths`;
 
 export function summarizePolicySchema(schema: PolicySchemaDocument): string {
@@ -30,6 +32,7 @@ export function summarizePolicySchema(schema: PolicySchemaDocument): string {
   return [
     "Closeout policy schema (.agents/closeout.yaml). No other keys or kinds exist.",
     `- top level: ${fields(schema)}`,
+    `- imports[]: ${fields(schema.properties.imports.items)}`,
     ...kinds,
     `- setup[]: ${fields(schema.$defs.setupStep)}`,
   ].join("\n");

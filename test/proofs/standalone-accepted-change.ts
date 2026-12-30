@@ -78,8 +78,7 @@ export default {
       const added = await paws.send("/api/local-repositories", { path });
       const start = async (title: string): Promise<string> => {
         const work = { clientToken: title, title, brief: "Do it.", acceptanceCriteria: "" };
-        return (await paws.send("/api/work", { ...work, repository: added.id, mode: "code" }))
-          .itemId;
+        return (await paws.send("/api/work", { ...work, repository: added.id })).itemId;
       };
       const read = async (itemId: string): Promise<WorkItemRecord> =>
         (await store.run((q) => getWorkItemSteps(q, itemId)))!;

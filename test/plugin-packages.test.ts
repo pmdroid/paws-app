@@ -74,9 +74,25 @@ describe("plugin packages", () => {
     expect(read(folder, "dist/paws-plugin.json")).toBe(first);
   });
 
+  test("a package says which settings it has, so its page needs no running plugin", async () => {
+    const folder = sample();
+    writeFileSync(
+      join(folder, "src/index.ts"),
+      `const settings = { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: { enabled: { type: "boolean", title: "Export" }, folder: { type: "string", title: "Folder" } }, additionalProperties: false }, defaults: { folder: "costs" }, repoOverrideKeys: [], secrets: [] };
+export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "files", apiVersion: 1, implementationVersion: "1.2.0", needs: [], settings } });`,
+    );
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(JSON.parse(read(folder, "dist/paws-plugin.json"))).toMatchObject({
+      settings: {
+        defaults: { folder: "costs" },
+        schema: { properties: { folder: { title: "Folder" } } },
+      },
+    });
+  });
+
   test("a package carries the licenses of the libraries it bundles", async () => {
     const folder = sample();
-    const entry = `export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;
+    const entry = `export default () => ({ monitoring: { open() {}, check() {} }, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [] } });`;
     const library = join(folder, "node_modules/@acme/colors");
     mkdirSync(library, { recursive: true });
     writeFileSync(join(library, "index.js"), "export const red = () => 'red';");
@@ -190,6 +206,27 @@ describe("plugin packages", () => {
     });
   });
 
+  test("the manifest names the sites that a plugin may open, and hides none", async () => {
+    const folder = sample();
+    const source = (hosts: string[], rest = "") =>
+      writeFileSync(
+        join(folder, "src/index.ts"),
+        `export default () => ({ costs: { extension: "csv", export() {} }${rest}, definition: { kind: "exporter", name: "colors", apiVersion: 1, implementationVersion: "1.2.0", needs: [], hosts: ${JSON.stringify(hosts)}, settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: { enabled: { type: "boolean", title: "Export" } } }, actions: [{ id: "test", label: "Test", kind: "check" }] } } });`,
+      );
+    source(["app.sample.example"]);
+    expect((await paws("build", folder)).text).toContain("runAction");
+    source(["app.sample.example"], ", async runAction() {}");
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(JSON.parse(read(folder, "dist/paws-plugin.json"))).toMatchObject({
+      hosts: ["app.sample.example"],
+    });
+    edit(folder, "dist/paws-plugin.json", (manifest) => delete manifest.hosts);
+    expect(await paws("check", folder)).toEqual({
+      code: 1,
+      text: "The plugin's code and its manifest differ in: hosts.",
+    });
+  });
+
   test("the build refuses a wrong version, a reserved ID and an incomplete plugin", async () => {
     const version = sample();
     edit(version, "package.json", (value) => (value.version = "2.0.0"));
@@ -200,7 +237,7 @@ describe("plugin packages", () => {
     const write = (folder: string, name: string, rest: string, kind = "issue-provider") =>
       writeFileSync(
         join(folder, "src/index.ts"),
-        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${kind === "issue-provider" ? ", configSchema: true" : ""} }${rest} });`,
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [] }${rest} });`,
       );
     const reserved = sample();
     write(
@@ -212,6 +249,25 @@ describe("plugin packages", () => {
       `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
+    // Why: A Closeout file says only "accessibility", so another plugin must not take that name under any kind.
+    const stage = ["stage", "", 'phase: "verify", run() {}'];
+    const extension = ["extension", ", configSchema: true", "check: { run() {} }"];
+    for (const [name, [kind, options, parts]] of [
+      ["accessibility", stage],
+      ["rulecheck", extension],
+      ["linear", extension],
+      ["claude", extension],
+      ["review", extension],
+    ] as const) {
+      writeFileSync(
+        join(reserved, "src/index.ts"),
+        `export default () => ({ definition: { kind: "${kind}", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: []${options} }, ${parts} });`,
+      );
+      expect((await paws("build", reserved)).text).toContain(
+        `The ID "${name}" belongs to one of Paws' own plugins.`,
+      );
+    }
+
     const incomplete = sample();
     write(incomplete, "half", ', label: "Half", start() {}');
     expect((await paws("build", incomplete)).text).toContain(
@@ -219,18 +275,66 @@ describe("plugin packages", () => {
     );
     write(incomplete, "half", ', costs: { extension: "../csv" }', "exporter");
     expect((await paws("build", incomplete)).text).toContain(
-      "Missing: costs.export, costs.extension.",
+      'Missing: costs.export, costs.extension, the setting "enabled".',
     );
-    write(incomplete, "half", ", monitoring: { open() {} }", "exporter");
-    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.check.");
+    write(incomplete, "half", ", monitoring: {}", "exporter");
+    expect((await paws("build", incomplete)).text).toContain("Missing: monitoring.open.");
     write(incomplete, "half", "", "exporter");
-    expect((await paws("build", incomplete)).text).toContain("Missing: costs or monitoring.");
+    expect((await paws("build", incomplete)).text).toContain(
+      "Missing: costs, monitoring or alerts.",
+    );
 
+    write(incomplete, "half", ', alerts: { kind: "chat", services: [] }', "exporter");
+    expect((await paws("build", incomplete)).text).toContain("alert destination owner");
+    write(incomplete, "alert-email", ', alerts: { kind: "email", fields: [] }', "exporter");
+    expect((await paws("build", incomplete)).text).toContain("email settings or delivery");
+    write(
+      incomplete,
+      "alert-chat",
+      ', alerts: { kind: "chat", services: [{id:"one",label:"One"}],webhook:{label:"URL",hint:"Use HTTPS"},format(){} }',
+      "exporter",
+    );
+    expect((await paws("build", incomplete)).text).toContain(
+      'The ID "alert-chat" belongs to one of Paws',
+    );
     const outside = sample();
     edit(outside, "package.json", (value) => {
       value.paws = { label: "Outside", entry: "../plugin-package/src/index.ts" };
     });
     expect((await paws("build", outside)).text).toContain("is outside the plugin folder");
+  });
+
+  test("settings that JSON can't express are refused with their name, in the build and in the check", async () => {
+    const folder = sample();
+    const write = (rule: string) =>
+      writeFileSync(
+        join(folder, "src/index.ts"),
+        `import { z } from "zod";
+import { pluginSettings } from "../../../../src/plugins/api";
+const values = z.strictObject({ enabled: z.boolean().meta({ title: "Export" }), folder: z.string()${rule}.meta({ title: "Folder" }) });
+const settings = pluginSettings({ schemaVersion: 1, scope: "workspace", values });
+export default () => ({ costs: { extension: "csv", export() {} }, definition: { kind: "exporter", name: "files", apiVersion: 1, implementationVersion: "1.2.0", needs: [], settings } });`,
+      );
+    const refused = {
+      code: 1,
+      text: `Plugin settings, "folder": JSON Schema has no match for .refine(). Check it in the plugin's own code.`,
+    };
+    edit(folder, "package.json", (value) => {
+      value.paws = { label: "Files", entry: "src/index.ts" };
+    });
+    write("");
+    expect(await paws("build", folder)).toMatchObject({ code: 0 });
+    expect(await paws("check", folder)).toMatchObject({ code: 0 });
+
+    write(".refine((path) => path !== '/')");
+    expect(await paws("build", folder)).toEqual(refused);
+
+    const built = await Bun.build({ entrypoints: [join(folder, "src/index.ts")], target: "bun" });
+    const code = new Uint8Array(await built.outputs[0]!.arrayBuffer());
+    writeFileSync(join(folder, "dist/plugin.js"), code);
+    const sha256 = new Bun.CryptoHasher("sha256").update(code).digest("hex");
+    edit(folder, "dist/paws-plugin.json", (manifest) => (manifest.sha256 = sha256));
+    expect(await paws("check", folder)).toEqual(refused);
   });
 
   test("a failed contract check fails the command", async () => {

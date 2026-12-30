@@ -1,9 +1,9 @@
 export default [
   "core",
+  "http-contract",
   "journal",
   "db",
   "workspace",
-  "runner-identity",
   "runner-protocol",
   "runner-placement",
   "vm-hosts",

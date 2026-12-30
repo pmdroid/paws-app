@@ -1,5 +1,6 @@
 import {
   insertRunnerTranscriptSteps,
+  transcriptReadySteps,
   listRunnerTranscriptsSteps,
   runnerTranscriptSteps,
   sealRunnerTranscriptSteps,
@@ -51,7 +52,7 @@ export function createRunnerTranscripts(options: {
   });
   function* authorizeSteps(q: Q, access: Access, generation: number) {
     const { command } = yield* work.authorizeSteps(q, { ...access, generation });
-    if (command.type !== "run" && command.type !== "review" && command.type !== "task") denied();
+    if (command.type !== "run" && command.type !== "review") denied();
     return command;
   }
   function read(runId: string, generation: number) {
@@ -125,6 +126,7 @@ export function createRunnerTranscripts(options: {
         if (value.sealedSize !== finish.sizeBytes || value.sha256 !== finish.sha256) denied();
         const uri = `paws-run-file:transcript/${transcript.prefix}`;
         yield* setRunnerTranscriptUriSteps(q, access.runId, finish.generation, uri);
+        if (!value.uri) yield* transcriptReadySteps(q, value.commandId, Date.now());
         return { uri };
       });
     },

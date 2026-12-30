@@ -1,23 +1,37 @@
-import { createNetworkHost } from "./settings";
+import { embedSessions, indexSessions, refreshSessions } from "./session-search";
+import {
+  codeHostAccountLink,
+  createNetworkHost,
+  opensPullRequestsAsMember,
+  pluginButtonsOf,
+  readInstallationPlugin,
+} from "./settings";
 import { createExtensions } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
+  createNewVmRunnerRelease,
   createVmPluginHost,
   ownVms,
+  guardVmBootstrap,
 } from "./issue-vm";
 import { mcpConnectionLive } from "./mcp-oauth";
-import { vmProviderKeyName } from "./settings";
 import { workspaceWebhookDeliverer } from "./workspace-webhooks";
 import { alertDeliverer } from "./alert-destinations";
-import { costExportEnabled, registerCostExport } from "./cost-export";
+import {
+  costExportButtons,
+  costExportEnabled,
+  costExportOn,
+  registerCostExport,
+} from "./cost-export";
+import { createRepositoryChecksHandler } from "./repository-checks";
 import { registerInfraCosts } from "./infra-costs";
-import { registerModelPrices } from "./model-prices";
+import { refreshModelPricesSoon, registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
-import { createAccountUsage, createAgentAuth, createSignInPolicy } from "./agent-auth";
+import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
+import { browserSetup, deploymentSettings, pendingLink, seedPreset } from "./first-run";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
-import { createRepositorySummaries } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -30,13 +44,19 @@ import {
   startAgain,
   watchForRestart,
 } from "./restart";
+import { trackerButtons } from "./issue-sources";
 import { shutdownPaws, stopPawsComponents } from "./shutdown";
 import { journalCaught } from "./journal";
 import { workScheduleJobHandler } from "./work-start";
 import { handleUnhandledRejection } from "./process";
 import { runRunnerCli } from "./runner-cli";
 import { installedRunnerVersion } from "./runner-control";
-import { createAccountManagement, recheckWorkspaceKeys } from "./account-management";
+import {
+  agentAccountChecks,
+  createAccountManagement,
+  recheckWorkspaceKeys,
+  shareProviderKeys,
+} from "./account-management";
 import { X509Certificate } from "node:crypto";
 import { join } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -44,20 +64,13 @@ import { hostname, tmpdir } from "node:os";
 import {
   createVmProviderChecks,
   vmPluginKeyChecks,
+  vmPluginPageChecks,
   VM_PROVIDER_CHECK_EVERY_MS,
   VM_PROVIDER_CHECK_JOB,
 } from "./vm-provider-checks";
 import { latestRunnerRelease } from "./provisioning";
 
-import {
-  envelopeSubkey,
-  loadSecretKey,
-  storeSecretKeys,
-  useDatabaseSecrets,
-  completeSecretStart,
-  migrateAgentCredentials,
-  readAgentCredentialSteps,
-} from "./credentials";
+import { envelopeSubkey, loadSecretKey, storeSecretKeys, useDatabaseSecrets } from "./credentials";
 import { ArtifactRejectedError, mirrorPath } from "./acp";
 import { createRunnerModelCatalog, repositoryProfileSteps } from "./runner-models";
 import {
@@ -92,27 +105,22 @@ import {
   sealGitHubAppFields,
   loadGitHubAppCredentials,
   gitHubWebhookSecret,
-  integrationEnvironment,
-  linearOrGitHubCredential,
   loadRuntime,
   startupSettings,
   loadEnv,
   loadSettings,
-  readInstallationAgents,
-  isImplementer,
   savedVmProviderKeys,
   readVmProviderToken,
   resolveTimeLimits,
+  loadNetworkControl,
   loadRunnerRoles,
   loadRunnerControl,
   pawsPaths,
   readMergeSettings,
   readQueueSettings,
-  MERGE_OVERRIDES_IGNORED,
   signInModeOf,
   type SignInSetting,
   useSettingsStore,
-  SETTINGS_CONVERSION,
   SETTINGS_SECTIONS,
   type EnvSource,
   type PawsEnv,
@@ -125,8 +133,7 @@ import {
   JOB_KIND,
   type IssueClosedEvent,
   repositoryIdOf,
-  storedCommitPolicy,
-  githubHttpsUrl,
+  hostedRepository,
   parseGitHubRemote,
   cachedRepositoryPermission,
   isLocalRepository,
@@ -135,12 +142,8 @@ import {
   workspaceMemberUsable,
   journal,
   UnknownDatabaseError,
-  readSettingSteps,
-  updateSettingSteps,
-  convertConfigSettingsSteps,
   settingSectionsStore,
   openPawsStore,
-  duplicateAgentAccountsSteps,
   PgliteInUseError,
   type PawsStore,
   prepareShutdown,
@@ -168,12 +171,11 @@ import {
   whileJobSlotReleased,
   shortenRecurringJob,
   maintainPglite,
-  jobRunAtByKeySteps,
   getPullRequestDraftSteps,
   issueVmByIdSteps,
+  releaseNetworkIssueVmHoldsSteps,
   getWorkItemRepositorySteps,
-  listSkillsSteps,
-  openOldPathLinearItemsSteps,
+  type AgentUse,
   type Db,
   clearUsagePausesSteps,
   heartbeatInstanceSteps,
@@ -186,14 +188,18 @@ import {
   takeOverGoneRuns,
   enqueueRunnerSetupChecks,
   failedWorkspaceKeysSteps,
+  lastScheduledCostExportSteps,
+  vmProviderChecksSteps,
+  workspacePluginSwitchesSteps,
   githubBlobCache,
-  leftoverMachinesSteps,
   postgresDb,
   observeDb,
   onCommittedTransition,
   standaloneWorkspace,
   anyWorkspace,
   ISSUE_SOURCE_TARGET,
+  pluginAtWorkSteps,
+  usedAlertDestinationsSteps,
   pluginPackagesSteps,
 } from "./db";
 import {
@@ -206,35 +212,57 @@ import {
   recordQueueDepths,
   setGauge,
 } from "./metrics";
-import { doctorChecks, realProbe, withSourceChecks } from "./doctor";
 import {
+  checkStoredAt,
+  codeHostEventRows,
+  costExportRows,
+  createPluginCheckCache,
+  doctorChecks,
+  groupPluginChecks,
+  pluginHealthRows,
+  telemetryRows,
+  realProbe,
+  runningPlugins,
+  storedPluginCheckRows,
+  withSourceChecks,
+  type DoctorCheck,
+  type InstalledPlugin,
+} from "./doctor";
+import {
+  agentFacts,
+  codeHostGuide,
   runSettingsOf,
   vmKeyOf,
   type AgentProvider,
+  type InferenceProvider,
   type IssueProviderInstance,
   type IssueSource,
+  type NetworkComputerHost,
   type PluginInstallation,
 } from "./plugins";
-import { movePluginSettingsSteps, startupPluginSettingsSteps } from "./plugin-settings";
+import { createNetworkAddress, networkLabel } from "./network";
+import { startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,
   createNpmRegistry,
+  createNamedPluginInstall,
   createPluginPackages,
   handlePluginPackages,
-  installedPluginChecks,
-  takeOwnAgents,
+  liveAgents,
   missingStage,
   movedPluginChecks,
   pluginsOffChecks,
   pluginSetup,
   runPluginCli,
+  shownPlugins,
   startInstalledPlugins,
   takeInstalledVms,
 } from "./plugin-packages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
+  stoppedGitHubIssues,
   createSourceWiring,
 } from "./source-wiring";
 import {
@@ -284,7 +312,6 @@ import {
   pluginSettings,
   refreshCloseoutPolicySummary,
   reportIssueVmPhaseSteps,
-  createLinearArtifactReader,
   repositoryAtPath,
   closeClosedIssueTasks,
   type Orchestrator,
@@ -299,12 +326,14 @@ import {
   listedRepository,
   repositoryGrant,
   createRepositoryGit,
-  importLinearUploadManifests,
-  backfillRunProfiles,
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
+  verifyStageInfo,
+  installedRulecheck,
+  RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
+import { registerLiveness } from "./liveness";
 import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
@@ -333,6 +362,7 @@ import {
   enabledIssueVmProviders,
   pluginVmId,
   VM_SNAPSHOT_EVERY_MS,
+  createIssueVmNetworkCheck,
   createVmSnapshots,
   runVmSnapshots,
   createIssueVmSweep,
@@ -345,9 +375,10 @@ import {
   buildIssueVmProviders,
   vmAllocationChecks,
   issueVmDriverProblem,
+  type IssueVmBootstrapSource,
   type IssueVmDrivers,
 } from "./issue-vm";
-import { createAdmission, registerScheduler } from "./scheduler";
+import { createAdmission, registerRecoveryJobs, registerScheduler } from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -358,8 +389,6 @@ import {
   createRunnerHostRefusals,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
-  itemRepositoryAllowedOnSteps,
-  itemRepositoryRefusalsSteps,
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
@@ -367,16 +396,16 @@ import {
   codeHostChecks,
   createGitHubSetupPages,
   connectedAppRoutes,
-  createHootIntegration,
-  hootChecks,
+  appChecks,
   createIssueVmDebug,
-  hootSetup,
   parseIssueVmDebugScope,
   startServer,
   startWebhookServer,
   type WebhookReceivers,
   type WebhookServer,
   type TlsServer,
+  startHostAddresses,
+  createNetworkSetup,
 } from "./server";
 import { createStorageUsage } from "./storage-usage";
 import {
@@ -385,8 +414,7 @@ import {
   createTelemetry,
   exportItemTraces,
   itemTransitionLogs,
-  readTelemetrySettings,
-  telemetryHeader,
+  telemetryFacts,
 } from "./telemetry";
 import { handleVmHostRunnerRequest } from "./vm-hosts";
 import { sweepTemporaryFiles } from "./storage-cleanup";
@@ -396,19 +424,11 @@ import {
   COST_BUDGET_JOB,
   createCostsHandler,
 } from "./costs";
-import { createRunnerHostMetrics } from "./runner-host-metrics";
 import { itemReviews } from "./dashboard";
 import {
-  createSkillResolver,
-  createSkillUpdates,
-  repairSkillBundles,
-  SKILL_BUNDLE_LIMIT,
-  SKILL_UPDATE_INTERVAL,
-} from "./skills";
-import {
-  loadPublicTls,
+  loadEnrollmentTls,
+  loadLocalDashboardTls,
   loadRunnerCa,
-  loadRunnerTls,
   publicTlsProxy,
   validatePublicTls,
   reloadPublicTls,
@@ -425,7 +445,6 @@ import {
   type WorkspacePrincipal,
 } from "./workspace";
 import {
-  ensureRunnerCoordinator,
   openRunnerCoordinator,
   openRunnerServices,
   type RunnerHttp,
@@ -487,13 +506,7 @@ import {
   SharedStorageError,
   storageModeOf,
   verifySharedKey,
-  type SharedObjects,
 } from "./shared-storage";
-import {
-  backfillSharedStorage,
-  formatStorageBackfillReport,
-  storageBackfillComplete,
-} from "./storage-backfill";
 import {
   createRemoteAgentRunner,
   fetchRunnerCandidate,
@@ -514,7 +527,6 @@ export type PawsProcess = {
   reloadTls: (pairs: TlsRenewal) => Promise<boolean>;
   ready: Promise<void>;
   stop: () => Promise<void>;
-  sharedObjects: SharedObjects | null;
 };
 
 export type StartOptions = {
@@ -526,6 +538,8 @@ export type StartOptions = {
   >;
   /* Invariant: Agents to use besides the installed packages, for tests. Without it only installed packages bring agents. */
   ownAgents?: readonly AgentProvider[];
+  /* Invariant: Inference providers to use besides the installed packages, for tests. */
+  inferenceProviders?: readonly InferenceProvider[];
   issueProviders?: readonly IssueProviderInstance[];
   /* Invariant: The code host to use in place of the installed package, for tests. Without it only the package brings one. */
   gitHub?: CodeHostEngine;
@@ -545,10 +559,13 @@ export type StartOptions = {
   healthStatfs?: (path: string) => { bavail: number; blocks: number; bsize: number };
   /* Why: Stops this Paws and starts it again. Without it the dashboard says how to restart by hand. */
   restart?: () => void;
+  /* Invariant: How Paws asks a network plugin for this computer's address, for tests. */
+  networkAddress?: { run?: NetworkComputerHost["run"]; everyMs?: number };
 };
 
+const RUNNER_ADDRESS_MISSING =
+  "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, PAWS_RUNNER_ENROLLMENT_URL, or a network plugin that gives this computer an address.";
 const LOOPBACK = "127.0.0.1";
-const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
@@ -560,22 +577,28 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
       ? undefined
       : publicDashboard
         ? validatePublicTls(envSource)
-        : loadPublicTls(envSource);
+        : loadLocalDashboardTls(envSource);
   const { listener: runnerConfig, dispatch: runnerDispatch } = loadRunnerRoles(
     envSource,
     settings.env,
     settings.role,
     execution,
   );
-  if (execution === "remote" && runnerDispatch === null)
-    throw new Error("Remote execution requires runner HTTPS.");
-  if (runnerConfig !== null && !publicDashboard && runnerConfig.enrollment === null)
-    throw new Error(
-      "Runner control requires the public HTTPS dashboard or PAWS_RUNNER_ENROLLMENT_HOST.",
-    );
-  const runnerTls = runnerConfig === null ? undefined : loadRunnerTls(runnerConfig, tls, proxy);
+  // Why: Only one process may listen at the network's address, and a shared Paws can have several.
+  const networkControl =
+    settings.role === "all" && storageModeOf(envSource) !== "shared"
+      ? loadNetworkControl(envSource, settings.env)
+      : null;
+  // Why: Without a database there is no network plugin either, so Paws refuses before it opens a file.
+  const mayHaveNetwork =
+    networkControl !== null &&
+    !installedPluginsOff(envSource) &&
+    (settings.databaseUrl !== null || existsSync(pawsPaths(settings.env.home).pgliteDir));
+  if (execution === "remote" && runnerDispatch === null && !mayHaveNetwork)
+    throw new Error(RUNNER_ADDRESS_MISSING);
+  const enrollmentTls = loadEnrollmentTls(envSource, runnerConfig?.enrollment ?? null);
   const runnerAddress = loadRunnerControl(envSource, settings.env);
-  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, runnerTls);
+  const runnerCa = loadRunnerCa(runnerAddress?.caPath ?? null, enrollmentTls ?? tls);
   if (publicDashboard) {
     const origin = settings.publicUrl === null ? null : new URL(settings.publicUrl);
     if (
@@ -597,7 +620,8 @@ function checkStartup(envSource: EnvSource, execution: string | undefined) {
     tls,
     runnerConfig,
     runnerDispatch,
-    runnerTls,
+    networkControl,
+    enrollmentTls,
     runnerAddress,
     runnerCa,
   };
@@ -618,12 +642,11 @@ async function modeAtStart(
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
-  const { secretsDir } = paths;
+  await seedPreset(store, paths.home);
   const start = await decideWorkspaceMode({
     store,
     local: input.signIn === "local",
     publicDashboard: input.publicDashboard,
-    credential: async () => linearOrGitHubCredential(secretsDir),
   });
   if ("mode" in start) {
     // Security: An existing workspace must never receive another first-admin link.
@@ -657,18 +680,13 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 }
 
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
-  const envSource = source ?? process.env;
+  const deploymentSource = deploymentSettings(source ?? process.env);
+  let envSource = deploymentSource;
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
-  const ignoredVmSizes = Object.keys(envSource).filter((key) => key.startsWith("PAWS_MEMBER_VM_"));
-  if (ignoredVmSizes.length)
-    journal(`member_vm_settings_ignored variables=${ignoredVmSizes.sort().join(",")}`);
   const execution = envSource.PAWS_EXECUTION;
-  if (execution === "local") throw new Error("Paws places work on a remote runner.");
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
-  const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, runnerConfig, runnerDispatch, runnerTls } = startup;
-  const { runnerAddress, runnerCa } = startup;
+  let startup = checkStartup(envSource, execution);
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
@@ -686,9 +704,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     await openPawsStore({ url: databaseUrl, pgliteDir: paths.pgliteDir }),
     databaseUrl,
     paths.secretsDir,
-    true,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
+  const networkSetup = await createNetworkSetup({
+    store: database.store,
+    deployment: deploymentSource,
+    shared: storageMode === "shared" || startup.settings.role !== "all",
+    run: options?.networkAddress?.run,
+    validate: (candidate) => {
+      checkStartup(candidate, execution);
+    },
+  }).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  if (networkSetup.source !== deploymentSource) {
+    envSource = networkSetup.source;
+    startup = checkStartup(envSource, execution);
+  }
+  const { publicDashboard, proxy, tls, enrollmentTls } = startup;
+  const { runnerAddress, runnerCa } = startup;
   let runtime = await loadSecretRuntime(envSource, paths).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -700,34 +735,30 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   );
   if (closedReason !== null && components.web) console.warn(closedReason);
-  const localWebhooks = runtime.localWebhooks;
-  if (localWebhooks !== null && !local) {
+  const webhookAddress = runtime.webhookAddress;
+  // Security: A local dashboard has no sign-in, so its webhooks need a port of their own.
+  if (webhookAddress !== null && webhookAddress.port === null && local) {
     await database.close();
-    throw new Error("PAWS_WEBHOOK_PORT is only for a local Paws, which has no sign-in.");
+    throw new Error("A local Paws takes webhooks only on PAWS_WEBHOOK_PORT. Set it too.");
   }
+  // Why: Where services send webhooks. A local dashboard's own address is never one.
+  const webhookOrigin = webhookAddress?.url ?? (local ? null : runtime.publicUrl);
+  const hostWebhookOrigin =
+    networkSetup.policy && !networkSetup.policy.permits("/webhooks/github") ? null : webhookOrigin;
   const githubSignIn = publicDashboard;
-  if (runnerConfig !== null) {
-    const ensured = await ensureRunnerCoordinator(runnerConfig.root).catch(
-      async (error: unknown) => {
-        await database.close().catch(() => undefined);
-        throw error;
-      },
-    );
-    if (ensured.created)
-      journal(`Runner authority initialized. Command key: ${ensured.signingKeys[0].keyId}`);
-  }
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
-  const placeOnRunner = runnerDispatch !== null;
   const recordDbCall = observeDbCalls({ log: journal });
   const snapshotJobs = new Map<string, NonNullable<ReturnType<typeof createVmSnapshots>>>();
+  const newVmRunner = createNewVmRunnerRelease({
+    installed: installedRunnerVersion(),
+    latest: () => latestRunnerRelease(),
+  });
   const vmHost = createVmPluginHost({
     store: database.store,
     home: paths.home,
-    source: envSource,
     publicUrl: runnerAddress?.enrollment?.url ?? runtime.publicUrl,
     serverCa: runnerCa,
-    runnerAddress,
-    runnerVersion: installedRunnerVersion(),
+    runnerRelease: newVmRunner,
     vmId: async (provider, name) =>
       snapshotJobs.get(provider)?.vmId(name) ?? (await pluginVmId(database.store, provider, name)),
   });
@@ -748,71 +779,56 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     githubPeople: githubSignIn || local,
     codeHost: options?.gitHub !== undefined,
     runsCodeHost: (plugin) => codeHostEngineOf(plugin) !== null,
+    busy: (plugin) => store.run((q) => pluginAtWorkSteps(q, plugin, Date.now())),
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
   const { knownVm } = await import("./plugins");
-  const hasLinear = [...startedPlugins.issueSources, ...(options?.issueSources ?? [])].some(
-    ({ definition }) => definition.name === "linear",
-  );
   /* Invariant: Null when Paws has no code host. Everything that needs one says so. */
   const codeHostEngine =
     options?.gitHub ?? (startedPlugins.codeHost ? codeHostEngineOf(startedPlugins.codeHost) : null);
-  const {
-    boat: boatVm,
-    exeDev: exeDevVm,
-    setupVms,
-    ownAgents,
-    ...installedPlugins
-  } = takeInstalledVms(takeOwnAgents(startedPlugins, options?.ownAgents));
-  const agentProviders = installedPlugins.agentProviders.length
-    ? {
-        installed: () => [
-          ...(options?.agentProviders?.installed?.() ?? []),
-          ...installedPlugins.agentProviders,
-        ],
-        allowed: new Set([
-          ...(options?.agentProviders?.allowed ?? []),
-          ...installedPlugins.agentProviders.map(({ definition }) => definition.name),
-        ]),
-      }
-    : options?.agentProviders;
-  let agentLabels: ReadonlyMap<string, string> | undefined;
-  let agentPlugins: ReturnType<typeof import("./plugins").createAgentProviderRegistry> | undefined;
-  const pluginAgent = (agent: string) => agentPlugins?.find(agent);
-  const agentProvider = (agent: string) =>
-    ownAgents.find(({ definition }) => definition.name === agent) ?? pluginAgent(agent);
+  const { imageVms, preparedVms, setupVms, ...installedPlugins } = takeInstalledVms(startedPlugins);
+  const agents = liveAgents(installedPlugins, {
+    own: options?.ownAgents,
+    providers: options?.inferenceProviders,
+    added: options?.agentProviders,
+  });
+  const { own: ownAgents, providers: inferenceProviders, find: agentProvider } = agents;
   const agentPrograms = {
     forWorkspace: () => ({
       resolve(id: string) {
-        const found = agentPlugins?.find(id);
+        const found = agents.findAdded(id);
         if (!found) throw new Error("Unknown agent provider.");
         return found;
       },
     }),
   };
-  const hootApp = installedPlugins.connectedApps?.find(
-    (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
-  );
-  const hoot = hootSetup(envSource, hootApp !== undefined);
-  if (hoot.problem !== null) journal(hoot.problem);
-  const { config: hootConfig } = hoot;
-  const exporter = costExporter(installedPlugins);
-  const monitoring = monitoringExporter(installedPlugins);
-  const ownVmPlugins = [exeDevVm, boatVm, ...setupVms].filter((plugin) => plugin !== null);
+  const connectedApps = installedPlugins.connectedApps ?? [];
+  const costExport = () => costExporter(installedPlugins);
+  const monitoringPlugin = () => monitoringExporter(installedPlugins);
+  const ownVmPlugins = [...imageVms, ...preparedVms, ...setupVms];
   const vmCatalogues = buildIssueVmProviders(installedPlugins.vmProviders, ownVmPlugins);
-  const installedAgents = () => [
-    ...ownAgents,
-    ...(agentPlugins?.list().map(({ name }) => agentPlugins!.resolve(name)) ?? []),
+  const factsNow = () =>
+    new Map(agents.list().map((entry) => [entry.definition.name, agentFacts(entry)] as const));
+  let facts = factsNow();
+  const trackers = [
+    ...(options?.issueSources ?? []),
+    ...installedPlugins.issueSources,
+    ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
   ];
+  const catalogued = ({ definition, label, endpoints = {} }: InferenceProvider) => ({
+    name: definition.name,
+    label,
+    endpoints,
+  });
   const providersStore = postgresDb(
     database.store.orm,
-    agentProviders ? () => agentLabels : undefined,
+    () => facts,
     vmCatalogues,
-    createSignInPolicy(agentProvider),
-    () =>
-      installedAgents()
+    createSignInFacts(agentProvider),
+    (_workspaceId, assigned) =>
+      (assigned ? agents.list() : agents.forNewWork())
         .map((provider) => ({
           id: provider.definition.name,
           label: provider.label,
@@ -820,43 +836,46 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...providerProgramPin(provider),
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
+    {
+      agent: (id) => agentProvider(id)?.inference,
+      get providers() {
+        return agents.providersForNewWork().map(catalogued);
+      },
+      get leaving() {
+        const current = agents.providersForNewWork();
+        return agents.providers.filter((entry) => !current.includes(entry)).map(catalogued);
+      },
+    },
+    new Map(trackers.map(({ definition, label }) => [definition.name, label])),
+    trackerSessionReader(trackers.map(({ definition }) => definition)),
   );
   const store = observeDb(providersStore, (ms, site) => {
     recordDuration("db.transaction", {}, ms);
     recordDbCall(ms, site);
   });
-  // Why: The Linear plugin finds work by its install, so work the removed old Linear path started hears nothing more from Linear. Startup names it and goes on, so nobody is locked out.
-  const oldPathWork = await store.run((q) => openOldPathLinearItemsSteps(q, 10));
-  if (oldPathWork.length > 0)
-    console.warn(
-      `The old Linear path started this open work, and this release no longer has it, so Linear updates no longer reach it. Finish or stop it in Paws: ${oldPathWork.join(", ")}.`,
-    );
-  const leftover = await store.transaction((q) => leftoverMachinesSteps(q, Date.now()));
-  if (leftover.vms.length > 0)
-    console.warn(
-      `Paws no longer manages VMs made for single members. Delete these at their provider if they still exist, because they can cost money: ${leftover.vms.join(", ")}.`,
-    );
-  if (leftover.runners.length > 0)
-    console.warn(
-      `Personal runners take no work and Paws no longer lists them. Turn one into a VM host under Workspace › Issue VMs, or remove it on its page: ${leftover.runners.map(({ id, name }) => `${name} (/dashboard/runners/${id})`).join(", ")}.`,
-    );
-  const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], [
-    runnerAddress?.url ?? null,
-    runnerAddress?.enrollment?.url ?? runtime.publicUrl,
-  ]);
+  const activeNetwork = await networks.activate(store, installedPlugins.networks ?? [], {
+    enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
+    publicUrl: runtime.publicUrl,
+  });
   const network = activeNetwork.plugin;
   const networkId = "network:" + activeNetwork.settings.network;
+  const networkControl = network?.computer ? startup.networkControl : null;
+  const runnerConfig = startup.runnerConfig ?? networkControl?.control ?? null;
+  const runnerDispatch =
+    startup.runnerDispatch ?? (networkControl && { root: networkControl.control.root });
+  const placeOnRunner = runnerDispatch !== null;
+  if (execution === "remote" && !placeOnRunner) {
+    await database.close().catch(() => undefined);
+    throw new Error(RUNNER_ADDRESS_MISSING);
+  }
   const s3 = await Promise.try(() =>
     options?.runnerTranscriptObjects ? null : loadRunnerTranscriptS3(paths.home),
   ).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
   });
-  const sharedObjects = await Promise.try(async () => {
-    if (storageMode === "local") return null;
-    const objects = requireSharedObjects(paths.home, paths.secretsDir);
-    await objects.check();
-    return objects;
+  await Promise.try(async () => {
+    if (storageMode === "shared") await requireSharedObjects(paths.home, paths.secretsDir).check();
   }).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -867,14 +886,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? loadRunnerTranscriptStores(paths.home, s3)
       : undefined;
   const transcriptObjects = transcriptStorage?.objects;
-  await importLinearUploadManifests(store, paths.secretsDir);
-  const linearArtifactObjects = () => sharedObjects;
   await store.run(clearUsagePausesSteps);
-  for (const duplicate of await store.run(duplicateAgentAccountsSteps))
-    journal(
-      `Member ${duplicate.ownerUserId} has ${duplicate.count} ${duplicate.agent} accounts in workspace ${duplicate.workspaceId}. Remove all but one.`,
-    );
-  const sourceEnv = integrationEnvironment(envSource);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
       role: runtime.role,
@@ -885,15 +897,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
   );
   bindInstance(store, instance.id);
-  try {
-    await store.transaction(function* (q) {
-      yield* convertConfigSettingsSteps(q, SETTINGS_CONVERSION);
-      yield* movePluginSettingsSteps(q);
-    });
-  } catch (error) {
-    await database.close();
-    throw error;
-  }
   const savedSettings = await useSettingsStore(
     paths.home,
     settingSectionsStore(store, SETTINGS_SECTIONS),
@@ -905,31 +908,31 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const registry = pluginModule.createPluginRegistry(
       ownVmPlugins.map(({ definition }) => ({ definition })),
     );
-    if (agentProviders) {
-      agentPlugins = pluginModule.createAgentProviderRegistry({
-        ...agentProviders,
-        builtins: [],
-      });
-      agentLabels = agentPlugins.labels();
-    }
-    const installations = [
+    const installationsNow = (): PluginInstallation[] => [
       ...(options?.pluginInstallations ?? []),
-      ...(agentPlugins?.list().flatMap(({ name }) => {
-        const provider = agentPlugins!.resolve(name);
-        return providerProgramPin(provider).program === null
-          ? []
-          : [{ definition: provider.definition }];
-      }) ?? []),
+      ...agents.added.flatMap((provider) =>
+        providerProgramPin(provider).program === null ? [] : [{ definition: provider.definition }],
+      ),
+      ...ownAgents.flatMap(({ definition }) => (runSettingsOf(definition) ? [{ definition }] : [])),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
+      ...inferenceProviders.map(({ definition }) => ({ definition })),
       ...((githubSignIn || local) && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
+    // Invariant: Whoever holds this list sees the plugins that run now.
+    const installations = installationsNow();
+    let installed = pluginModule.createPluginRegistry(installations);
     return {
       ...registry,
       vms: ownVmPlugins,
-      installed: pluginModule.createPluginRegistry(installations),
+      installed: () => installed,
       installations,
+      refresh() {
+        const next = installationsNow();
+        installed = pluginModule.createPluginRegistry(next);
+        installations.splice(0, installations.length, ...next);
+      },
     };
   }).catch(async (error: unknown) => {
     savedSettings.release();
@@ -949,6 +952,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     void refreshTelemetry?.().catch((error: unknown) =>
       journalCaught(error, "index.startPaws.refreshTelemetry", null),
     );
+    // Why: Another process of this Paws may have installed or removed a plugin.
+    void installedPlugins
+      .sync()
+      .catch((error: unknown) => journalCaught(error, "index.startPaws.syncPlugins", null));
   }, SETTINGS_REFRESH_MS);
   settingsTimer.unref?.();
   let repositorySweep: ReturnType<typeof setInterval> | undefined;
@@ -957,11 +964,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     clearInterval(repositorySweep);
     savedSettings.release();
   };
-  try {
-    if (loadSettings(paths.home).ignoredMergeOverrides) journal(MERGE_OVERRIDES_IGNORED);
-  } catch (error) {
-    journalCaught(error, "index.startPaws.ignoredMergeOverrides", null);
-  }
   const appActivation = createWorkspaceGitHubActivation(store, runtime.env.home);
   const hostContext = createCodeHostContext({
     db: store,
@@ -975,17 +977,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       store,
       home: runtime.env.home,
       github: codeHostEngine.setup(),
+      host: () => codeHost,
       repositories: (connection, call) =>
         codeHost!.host(hostContext, connection).repositories(call),
       workspace: async () => {
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
-      localWebhookOrigin: localWebhooks?.url ?? null,
+      ...(webhookAddress !== null || local || networkSetup.policy
+        ? { webhookOrigin: hostWebhookOrigin }
+        : {}),
     });
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
   );
+  await startHostAddresses(store, codeHost);
   if (setupPages) {
     repositorySweep = setInterval(
       () =>
@@ -1028,8 +1034,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerAccess: RunnerRepositoryAccessOptions = {
     ...(options?.runnerRepositoryAccess ?? {
-      agentReadToken: gitHub?.access.agentReadToken,
-      revokeToken: gitHub?.revokeToken,
+      agentRead: gitHub?.access.agentRead,
     }),
     granted: repositoryGrant({ store, codeHost: repositoryHost }),
     listed: listedRepository(store),
@@ -1063,10 +1068,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   );
   useGitReader(repositoryReader);
   if (components.worker) {
-    /* Invariant: Before this instance's runs can move to another one, store the profiles only its
-     * home has.
-     */
-    await backfillRunProfiles(store, paths.home);
     await recoverOnStartup(store, Date.now(), undefined, instance.id, { role: runtime.role });
   }
   const abort = new AbortController();
@@ -1093,14 +1094,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (answer.state !== "ready") throw new Error(answer.message);
         return answer.value.map((found) => {
           const [owner, repo] = found.id.split("/") as [string, string];
-          const remoteUrl = githubHttpsUrl(owner, repo);
-          return {
-            owner,
-            repo,
-            remoteUrl,
-            defaultBranch: found.defaultBranch,
-            private: found.private,
-          };
+          const repository = hostedRepository(owner, repo);
+          if (!repository) throw new Error(`${codeHost.label} gave no address for ${found.id}.`);
+          return { ...repository, defaultBranch: found.defaultBranch, private: found.private };
         });
       }),
     );
@@ -1113,24 +1109,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
-  const signInChecks = {
-    restoreForRun,
-    apiKeySteps: function* (q: Q, accountId: string) {
-      const stored = yield* readAgentCredentialSteps(q, paths.secretsDir, accountId);
-      return stored?.blob?.includes(".paws/api-key.json") ?? false;
-    },
-  };
-  const repositorySummaries = createRepositorySummaries({
-    store,
-    codeHost: repositoryHost,
-    readConfig: readRepositoryConfig,
-    secretsDir: paths.secretsDir,
-  });
   const probeCollection = createProbeCollection({
     store,
+    plugin: () => extensions.suggestions,
+    clientId: async () => (await workspace?.access)?.clientId() ?? "",
     pawsRoot: paths.home,
     secretsDir: paths.secretsDir,
     locate: (name) => {
+      if (isLocalRepository(name))
+        return {
+          repository: { owner: name, repo: "", remoteUrl: "" },
+          local: { path: mirrorPath(paths.home, name, ""), ref: "refs/heads/main" },
+        };
       const binding = repositoryBinding(name);
       const host = repositoryHost(name);
       if (!binding || !host) return null;
@@ -1152,10 +1142,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       queue: "repository.catalog.refresh",
       everyMs: 600_000,
       atStartup: true,
-      run: async (signal) => {
+      run: async () => {
         // Why: Without a code host there is nothing to read, and the saved repositories must stay.
         if (codeHost) await refreshRepositoryCatalog(store, listCatalog);
-        await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
   const pluginPackages = createPluginPackages({
@@ -1166,50 +1155,21 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       installedPlugins.starts.get(name)?.some(({ problem }) => problem === null) ?? false,
     usedExporters: async () => {
       const used = [];
+      const exporter = costExport();
       if (
         (exporter?.definition.name ?? "parquet") === "parquet" &&
-        (await costExportEnabled(store, paths.home))
+        (await costExportEnabled(store, exporter))
       )
         used.push("parquet");
-      if (
-        (monitoring?.definition.name ?? "opentelemetry") === "opentelemetry" &&
-        (await readTelemetrySettings(store)).enabled
-      )
-        used.push("opentelemetry");
+      for (const kind of await store.run(usedAlertDestinationsSteps)) used.push(`alert-${kind}`);
       return used;
     },
   });
   for (const { detail } of movedPluginChecks(await pluginPackages.moved())) journal(detail);
-  const skillRegistry = {
-    store,
-    root: paths.skillsDir,
-    resolver: createSkillResolver(),
-    objects: s3
-      ? createS3RunFileObjects("skill bundle", { ...s3, maxBytes: SKILL_BUNDLE_LIMIT })
-      : undefined,
-  };
-  const skillUpdates = createSkillUpdates({
-    repair: (skills) => repairSkillBundles(skillRegistry, skills),
-    store: {
-      read: async () =>
-        JSON.parse(
-          (await store.run((q) => readSettingSteps(q, SKILL_UPDATES_KEY))) ?? "{}",
-        ) as Record<string, string>,
-      write: (commits) =>
-        store.transaction((q) =>
-          updateSettingSteps(q, SKILL_UPDATES_KEY, () => JSON.stringify(commits)),
-        ),
-    },
-  });
-  periodic.push({
-    queue: "skills.updates.check",
-    everyMs: SKILL_UPDATE_INTERVAL,
-    run: async () => {
-      await skillUpdates.check(await store.run(listSkillsSteps));
-    },
-  });
   const webhooks = runtime.webhooks;
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
+  const pullRequestsAsMember = (workspaceId: string, userId: string) =>
+    opensPullRequestsAsMember(store, codeHost, workspaceId, userId);
   const vmSizeSettings = () => loadSettings(paths.home).vmSizes;
   if (githubSignIn) {
     try {
@@ -1220,8 +1180,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         console.log('Paws is ready for its first admin. Run "paws setup-link" for the setup link.');
       }
       workspace = startWorkspaceAccess({
-        linearMissing: !hasLinear,
         codeHostMissing: codeHost === null,
+        codeHost: codeHostGuide(codeHost),
+        pullRequestsAsMember,
         store,
         publicUrl: runtime.publicUrl!,
         clientId: "",
@@ -1245,7 +1206,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
         onMemberRevoked: async () => {
           await runnerReady;
-          await runnerHttp?.control.expireConnections();
+          await runnerHttp?.endRevokedRequests();
         },
         interruptItem: async (itemId) => {
           await orchestrator?.interruptItem(itemId);
@@ -1260,8 +1221,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }
   } else if (local) {
     workspace = startLocalWorkspaceAccess({
-      linearMissing: !hasLinear,
       codeHostMissing: codeHost === null,
+      codeHost: codeHostGuide(codeHost),
+      pullRequestsAsMember,
       githubAttributionClient: githubAppClient,
       store,
       secretsDir: paths.secretsDir,
@@ -1270,6 +1232,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     });
   }
+  const commitCredit = (member: Awaited<ReturnType<typeof delegatorCommitCredit>>) =>
+    member && { login: member.login, name: member.name, email: member.email };
   const commitPolicyForItem = async (
     item: WorkItemRecord,
     chosen?: RepositoryBinding | null,
@@ -1282,7 +1246,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     const bot = readyValue(await repositoryAccess.bot(repositoryIdOf(selected)));
     const policy = options?.commitPolicyForItem
       ? await options.commitPolicyForItem(item)
-      : storedCommitPolicy({ bot, credit: await delegatorCommitCredit(store, item.id) });
+      : { bot, credit: commitCredit(await delegatorCommitCredit(store, item.id)) };
     if (!Bun.deepEquals(bot, policy.bot)) throw new Error("Attribution App bot authority changed");
     return policy;
   };
@@ -1359,16 +1323,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const telemetry = createTelemetry({
     version: installedPawsVersion() ?? "unknown",
     instanceId: instance.id,
-    exporter: monitoring,
+    exporter: monitoringPlugin(),
   });
-  await telemetry.apply(await readTelemetrySettings(store), telemetryHeader.read(paths.home));
-  refreshTelemetry = () => telemetry.refresh(store, paths.home);
+  refreshTelemetry = async () => {
+    const monitoring = monitoringPlugin();
+    telemetry.use(monitoring);
+    if (monitoring)
+      await telemetry.refresh(store, () =>
+        readInstallationPlugin(store, paths.secretsDir, monitoring.definition),
+      );
+  };
+  await refreshTelemetry?.().catch((error: unknown) =>
+    journalCaught(error, "index.startPaws.telemetry", null),
+  );
   const stopTelemetry = () => {
     refreshTelemetry = undefined;
     return telemetry.shutdown();
   };
   const stopTransitionLogs = onCommittedTransition(itemTransitionLogs(telemetry));
-  const runnerHostMetrics = createRunnerHostMetrics({ store });
   let latestRunner = { at: 0, version: Promise.resolve<string | null>(null) };
   const latestRunnerVersion = () => {
     if (Date.now() - latestRunner.at > 15 * 60_000)
@@ -1377,23 +1349,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   };
   const runnerModels = createRunnerModelCatalog({
     store,
-    secretsDir: paths.secretsDir,
-    agents: installedAgents,
+    agents: agents.list,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
-    ...(agentPlugins
-      ? {
-          providerPilot: {
-            ...agentPrograms,
-            credentials: { refresh: (id: string) => agentAuth.refresh(id) },
-          },
-        }
-      : {}),
+    renewSignIn: (id: string) => agentAuth.renew(id),
+    providerPilot: {
+      ...agentPrograms,
+      credentials: { refresh: (id: string) => agentAuth.refresh(id) },
+    },
     db: store,
     agents: ownAgents,
     discoverModels: false,
     modelCatalog: runnerModels,
-    defaultProfiles: () => readInstallationAgents(paths.home).profiles,
     checkSignIn: false,
     root,
     repositoryAccess: runnerAccess,
@@ -1425,26 +1392,33 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...runnerServiceOptions(runnerConfig.root),
       hostWarnings: runnerHostRefusals.lines,
       latestRunnerVersion,
-      hostname: runnerConfig.hostname,
-      port: runnerConfig.port,
-      tls: runnerTls!,
-      skillsRoot: paths.skillsDir,
-      skillObjects: skillRegistry.objects,
-      publicUrl: runtime.publicUrl,
-      runnerUrl: runnerConfig.url,
+      publicUrl: runnerAddress === null ? null : runtime.publicUrl,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
-        listener: { ...runnerConfig.enrollment, tls: runnerTls! },
+        listener: { ...runnerConfig.enrollment, tls: enrollmentTls ?? null },
       },
       serverCa: runnerCa,
-      storageReports: async (request, runnerId) =>
-        (await storageUsage.fetch(request, runnerId)) ?? runnerHostMetrics.fetch(request, runnerId),
+      storageReports: (request, runnerId) => storageUsage.fetch(request, runnerId),
       issueVms: (request, runnerId) => handleVmHostRunnerRequest(request, runnerId, store),
       observeRequest: (labels, ms) => recordDuration("http.request", labels, ms),
     });
     runnerHttp = coordinator.http;
     return coordinator;
   };
+  const networkAddress =
+    networkControl && network?.computer
+      ? createNetworkAddress({
+          label: networkLabel(network.definition.name),
+          computer: network.computer.bind(network),
+          port: networkControl.port,
+          async listen(address) {
+            await runnerReady;
+            return runnerHttp!.openNetworkListener(address);
+          },
+          onReady: () => store.run(releaseNetworkIssueVmHoldsSteps),
+          ...options?.networkAddress,
+        })
+      : null;
   const runnerReady =
     runnerDispatch === null
       ? Promise.resolve(undefined)
@@ -1457,11 +1431,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           runner = value;
           return value;
         });
+  // Why: An admin restarts Paws after a change to the network, so what stopped the VMs before may be gone.
+  await store.run(releaseNetworkIssueVmHoldsSteps);
+  void networkAddress?.refresh();
   if (runnerDispatch !== null)
     void runnerReady.catch((caughtError1) => {
       journalCaught(caughtError1, "index.startPaws", null);
       return undefined;
     });
+  const doctorCache = createPluginCheckCache();
+  const PLUGIN_CHECK_MS = 10_000;
   const vmProviderChecks = createVmProviderChecks({
     networkRevision: networks.revision,
     db: store,
@@ -1469,8 +1448,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     checks: {
       ...vmPluginKeyChecks(
         paths.home,
-        [exeDevVm, boatVm].filter((plugin) => plugin !== null),
-        installedPlugins.vmProviders,
+        [...imageVms, ...preparedVms],
+        [...setupVms.filter(({ setup }) => setup.ready), ...installedPlugins.vmProviders],
       ),
       ...(network?.check
         ? {
@@ -1484,7 +1463,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const installedVms = installedPlugins.vmProviders;
   const startupPlugins = await store.run(startupPluginSettingsSteps);
-  for (const plugin of [...(boatVm ? [boatVm] : []), ...installedVms]) {
+  for (const plugin of [...preparedVms, ...installedVms]) {
     const id = plugin.definition.name;
     const job = createVmSnapshots({
       startupSettings: startupPlugins,
@@ -1492,24 +1471,26 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       plugin,
       bootstrap: () => issueVmBootstrap(id),
       agents: () => {
-        const names = agentPlugins?.list().map((agent) => agent.name) ?? [];
-        return agentRequestFile(agentPrograms, names);
+        return agentRequestFile(agents.forNewWork());
       },
       readToken: () => readVmProviderToken(paths.home, id),
       enabled: () => issueVmProviders().includes(id),
-      controlPlaneUrl: runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? null,
+      controlPlaneUrl: () =>
+        runtime.publicUrl ?? runnerAddress?.enrollment?.url ?? networkAddress?.state().url ?? null,
+      checkNetwork: () => checkIssueVmNetwork(id),
     });
     if (job && !snapshotJobs.has(id)) snapshotJobs.set(id, job);
   }
   const issueVmDrivers = createIssueVmDrivers(store, options?.issueVmDrivers, {
-    ...ownVms({ exeDev: exeDevVm, boat: boatVm }),
+    ...ownVms({ imageVms, preparedVms }),
     readToken: (provider) => readVmProviderToken(paths.home, provider),
     bootstrap: (provider) => issueVmBootstrap(provider),
+    checkNetwork: (provider) => checkIssueVmNetwork(provider),
     installed: {
       providers: installedVms,
       startupSettings: startupPlugins,
       bootstrap: (plugin) => issueVmBootstrap(plugin.definition.name),
-      runnerVersion: installedRunnerVersion() ?? undefined,
+      runnerVersion: newVmRunner.current()?.version,
     },
     setupVms,
     preparedSnapshots: (id) => snapshotJobs.get(id)?.prepared,
@@ -1526,7 +1507,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...enabledIssueVmProviders(issueVmDrivers, paths.home, vmSizeSettings()),
           ...setupVms.filter((vm) => vm.canPlace()).map(({ definition }) => definition.name),
         ];
-  const issueVmBootstrap = createIssueVmBootstrap({
+  const issueVmSource: IssueVmBootstrapSource = {
     network,
     direct: activeNetwork.settings.direct,
     previewTag: async (name) => {
@@ -1541,19 +1522,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       return file.preview ? (envSource.PAWS_PREVIEW_VM_TAG ?? "tag:paws-vm") : null;
     },
     providers: [
-      ...(exeDevVm ? [{ id: "exe-dev", execVm: exeDevVm.adapter.exec }] : []),
-      ...(boatVm ? [{ id: "boat", execVm: boatVm.adapter.exec }] : []),
-      ...installedVms.flatMap(({ definition, adapter }) =>
+      ...[...imageVms, ...preparedVms, ...installedVms].flatMap(({ definition, adapter }) =>
         typeof adapter.exec === "function"
           ? [{ id: definition.name, execVm: adapter.exec.bind(adapter) }]
           : [],
       ),
     ],
-    guardBootstrap: async (id, name, action) => {
-      if (id !== "boat") return action();
-      if (!boatVm) throw new Error("The Boat plugin is missing.");
-      return boatVm.adapter.bootstrap.withBootstrapFirewall(name, action);
-    },
+    guardBootstrap: guardVmBootstrap([...ownVmPlugins, ...installedVms]),
     installer: () => {
       try {
         return readFileSync(assetPath("deploy/linux/install.sh"), "utf8");
@@ -1569,21 +1544,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
     publicUrl: runtime.publicUrl,
     enrollmentUrl: runnerAddress?.enrollment?.url ?? null,
-    runnerUrl: runnerAddress?.url ?? null,
     serverCa: runnerCa,
-    latestRelease: () => latestRunnerRelease(),
+    runnerRelease: () => newVmRunner.resolve(),
+    ...(networkAddress ? { networkAddress: networkAddress.state } : {}),
+    // Why: A listener only for the network doesn't open PAWS_PUBLIC_URL to runners.
     runnerControl: async () => {
       await runnerReady;
-      if (runnerHttp)
-        return { port: runnerHttp.port, serverVersion: runnerHttp.control.serverVersion() };
-      return runnerConfig === null && runnerDispatch?.root
-        ? { serverVersion: installedRunnerVersion() }
-        : null;
+      return startup.runnerConfig === null
+        ? Boolean(startup.runnerDispatch?.root)
+        : runnerHttp !== undefined;
     },
+  };
+  const issueVmBootstrap = createIssueVmBootstrap(issueVmSource);
+  const checkIssueVmNetwork = createIssueVmNetworkCheck({
+    store,
+    source: issueVmSource,
+    direct: activeNetwork.settings.direct,
+    refresh: networkAddress?.refresh,
+    checks: vmProviderChecks,
   });
   const placement = createRunnerPlacement({
     store,
-    ...signInChecks,
     canCreateIssueVmSteps: (q, input) =>
       canCreateIssueVmSteps(q, { ...input, providers: issueVmProviders() }),
   });
@@ -1592,9 +1573,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     secretsDir: paths.secretsDir,
     providers: ownAgents,
-    plugins: pluginAgent,
+    plugins: agents.findAdded,
   });
-  await agentAuth.backfillMethods();
   periodic.push({
     queue: "agent.auth.refresh",
     everyMs: 60_000,
@@ -1615,15 +1595,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   periodic.push({
     queue: "agent.workspace-key.recheck",
     everyMs: 60_000,
-    run: () =>
-      recheckWorkspaceKeys({ store, secretsDir: paths.secretsDir, provider: agentProvider }),
+    run: () => recheckWorkspaceKeys(providerKeys),
   });
+  const providerKeys = {
+    store,
+    secretsDir: paths.secretsDir,
+    inferenceProviders,
+    agents: agents.list,
+  };
+  await shareProviderKeys(providerKeys);
   const accountManagement = createAccountManagement({
     store,
     agentAuth,
     secretsDir: paths.secretsDir,
     providers: ownAgents,
-    plugins: pluginAgent,
+    plugins: agents.findAdded,
+    agents: agents.list,
+    inferenceProviders,
     canRunWork: ({ workspaceId, userId }) =>
       store.run((q) =>
         canCreateIssueVmSteps(q, {
@@ -1633,14 +1621,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           at: Date.now(),
         }),
       ),
-    requiredAgents: () => {
-      const { profiles } = readInstallationAgents(paths.home);
-      return profiles
-        ? [profiles.implementer.agent, profiles.reviewer.agent]
-        : installedAgents()
-            .map(({ definition }) => definition.name)
-            .filter(isImplementer);
-    },
   });
   const onlyAt = (expected: string | null): AllowedPositions => ({
     absent: expected === null,
@@ -1750,6 +1730,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       journalCaught(caughtError5, "index.stopRunner", null);
     });
     await runner?.stop();
+    await networkAddress?.stop();
   }
   type StopGroups = Parameters<typeof stopPawsComponents>[0]["groups"];
   const issueVmSweep = createIssueVmSweep(store, {
@@ -1794,20 +1775,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   const ready = Promise.all([workspace?.access, runnerReady, remote]).then(() => {
     if (runnerStopping) throw new Error("Paws is stopping.");
   });
-  void ready
-    .then(() => completeSecretStart(paths.secretsDir))
-    .catch((caughtError6) => {
-      journalCaught(
-        caughtError6,
-        "index.startPaws.ready",
-        null,
-        runnerStopping &&
-          caughtError6 instanceof Error &&
-          caughtError6.message === "Paws is stopping."
-          ? "shutdown interrupted startup"
-          : undefined,
-      );
-    });
+  void ready.catch((caughtError6) => {
+    journalCaught(
+      caughtError6,
+      "index.startPaws.ready",
+      null,
+      runnerStopping &&
+        caughtError6 instanceof Error &&
+        caughtError6.message === "Paws is stopping."
+        ? "shutdown interrupted startup"
+        : undefined,
+    );
+  });
   let jobLoop: JobLoop | null = null;
   const releases = gitHub?.releases(repositoryBinding) ?? (async () => null);
   const deployed = (mergeSha: string) => runningDeployIncludes(deployLag, mergeSha);
@@ -1821,20 +1800,25 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     deliverIssueUpdate,
     sourceProjectOverview,
     sourceRepositoryHints,
-    linearSessionStarterFor,
+    issueStarts,
     sourceRepositorySuggestions,
     linearSource,
-    trackerInstall,
   } = await createSourceWiring({
     store,
     paths,
     // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
-    env: localWebhooks === null ? sourceEnv : { PAWS_WEBHOOKS: "1", ...sourceEnv },
+    env:
+      networkSetup.policy && !networkSetup.policy.tracker
+        ? { ...envSource, PAWS_WEBHOOKS: "0" }
+        : webhookAddress === null
+          ? envSource
+          : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
+    webhookUrl: webhookAddress?.url ?? null,
     ...(local
       ? {
           local: {
-            webhookUrl: localWebhooks?.url ?? null,
+            webhookUrl: webhookAddress?.url ?? null,
             dashboardUrl: () =>
               `${server.protocol}://127.0.0.1:${components.web ? server.port : env.port}`,
           },
@@ -1858,10 +1842,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     linearWebhooks: true,
   });
   const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
-  if (installedPlugins.extensions?.some((p) => "poll" in p && p.poll))
-    periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
-  const forWorkspace = (id: string) =>
-    pluginSettings(store, async () => id, { installations: vmPlugins.installations });
+  periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
+  const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
+    pluginSettings(store, async () => id, {
+      installations: [...vmPlugins.installations, ...stopped],
+      saving: issueSources.savingSteps,
+    });
   const githubIssues =
     (githubSignIn || local) && codeHostEngine && issueTracker
       ? createGitHubIssueRoutes(
@@ -1870,9 +1856,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           githubIssueCredentials(store, paths.home, resolveApp),
           codeHostEngine.issues(),
           issueTracker,
+          networkSetup.verifyHostDelivery,
         )
       : undefined;
-  await githubIssues?.start((id) => forWorkspace(id).stored("issue-provider:github-issues"));
+  await githubIssues?.start();
   const webhookReceivers: WebhookReceivers = {
     ...(codeHost && codeHostEngine && gitHub && setupPages
       ? {
@@ -1928,6 +1915,54 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     issueIntake: intakeWebhooks,
     webhooks: () => webhooks || gitHubWebhookSecret(paths.home) !== null,
   };
+  const stagesNow = () => [
+    ...verifyRegistrations(
+      BUILTIN_VERIFY_STAGES,
+      options?.verifyStages ?? [],
+      installedPlugins.stages,
+    ),
+  ];
+  // Invariant: Whoever holds these lists sees the plugins that run now.
+  const verifyStages = stagesNow();
+  const requireRulecheckAdapter = envSource.PAWS_RULECHECK_ADAPTER === "required";
+  const runPluginsNow = () => {
+    const allowed = new Set(
+      agents
+        .list()
+        .flatMap(({ signIns }) =>
+          signIns.flatMap((method) =>
+            method.kind === "browser" && method.neededSetting ? [method.provider] : [],
+          ),
+        ),
+    );
+    return vmPlugins.installations.filter(
+      ({ definition }) =>
+        runSettingsOf(definition) &&
+        !["network", "event-source", "agent-tool", "secrets-provider"].includes(definition.kind) &&
+        (definition.kind !== "inference-provider" || allowed.has(definition.name)),
+    );
+  };
+  const runPlugins = runPluginsNow();
+  installedPlugins.onChange(() => {
+    agents.refresh();
+    facts = factsNow();
+    vmPlugins.refresh();
+    runPlugins.splice(0, runPlugins.length, ...runPluginsNow());
+    verifyStages.splice(0, verifyStages.length, ...stagesNow());
+    extensions.refresh();
+    doctorCache.forget();
+  });
+  installedPlugins.onChange(() => shareProviderKeys(providerKeys));
+  installedPlugins.onChange(() => refreshTelemetry?.());
+  installedPlugins.onChange(() => refreshModelPricesSoon(store));
+  const whyStageMissing = async (id: string) =>
+    missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
+  const whyStageOff = async (id: string, workspaceId: string) =>
+    (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off.includes(
+      `extension:${id}`,
+    )
+      ? "which is turned off for this workspace. An admin can turn it on under Workspace › Plugins."
+      : undefined;
   let server: TlsServer;
   let webhookServer: WebhookServer | null = null;
   try {
@@ -1935,46 +1970,58 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(linearPath ? { linearPath } : {}),
       issueSources,
       healthOnly: !components.web,
-      ...(issueVmDebugScope && linearSource
+      ...(issueVmDebugScope
         ? {
             issueVmDebug: createIssueVmDebug({
               scope: issueVmDebugScope,
-              install: trackerInstall,
+              installs: issueSources.activeIn,
               store,
             }),
           }
         : {}),
-      connectedApp: connectedAppRoutes(
-        store,
-        installedPlugins.connectedApps ?? [],
-        envSource,
-        paths.secretsDir,
-      ),
-      hootInstalled: hootApp !== undefined,
-      ...(hootConfig && hootApp
-        ? {
-            hootIntegration: createHootIntegration({
-              config: hootConfig,
-              secretsDir: paths.secretsDir,
-              app: hootApp,
-              store,
-            }),
-          }
-        : {}),
+      connectedApp: connectedAppRoutes(store, connectedApps, envSource, paths.secretsDir),
+      receiverHints: () => connectedApps.flatMap(({ app }) => app.setup?.webhook ?? []),
       role: runtime.role,
       storageUsage,
-      telemetry,
       deployLag,
       costs: createCostsHandler(store),
-      costExportStorage: s3,
-      costExporter: exporter,
+      repositoryChecks: createRepositoryChecksHandler({
+        store,
+        rulecheckProblem: () =>
+          requireRulecheckAdapter && !installedRulecheck(verifyStages)
+            ? RULECHECK_INSTALL
+            : undefined,
+        mirror: (name) => {
+          const [owner, repo = ""] = name.split("/", 2);
+          return mirrorPath(paths.home, owner ?? "", repo);
+        },
+        readConfig: readRepositoryConfig,
+        plugin: async (check, workspaceId) => {
+          const start = [...installedPlugins.starts.values()]
+            .flat()
+            .find(
+              (entry) =>
+                (entry.kind === "stage" || entry.kind === "extension") &&
+                entry.pluginId === check.stage.id,
+            );
+          return {
+            ...(await verifyStageInfo(verifyStages, check, {
+              missing: whyStageMissing,
+              off: (id) => whyStageOff(id, workspaceId),
+            })),
+            ...(start && start.problem === null ? { version: start.version } : {}),
+          };
+        },
+      }),
       issueVmProviders,
+      networkSetup: (request, workspaceId, personal) =>
+        networkSetup.handler(request, workspaceId, personal, networkAddress?.state().url ?? null),
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
         return {
           codeHost: codeHost ? "ready" : pluginSetup(installedPlugins, stored, "code-host"),
           agent: pluginSetup(
-            { ...installedPlugins, agentProviders: installedAgents() },
+            { ...installedPlugins, agentProviders: agents.list() },
             stored,
             "agent-provider",
           ),
@@ -1986,18 +2033,127 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         };
       },
       doctor: async (scope) => {
-        let sourceChecks: { name: string; ok: boolean; detail: string; fix?: string }[] = [];
+        /* Why: The checks of plugins that bring their own (agent tools, secrets, event sources),
+         * the exporters' last results and the agents' accounts, for this workspace.
+         */
+        const doctorPluginRows = async (
+          workspaceId: string | null,
+          fresh: boolean,
+          plugins: readonly InstalledPlugin[],
+          off: ReadonlySet<string>,
+          checkedAt: Map<string, number>,
+        ): Promise<DoctorCheck[]> => {
+          if (workspaceId === null) return [];
+          const running = plugins.filter(
+            (plugin) => plugin.problem === null && !off.has(`${plugin.kind}:${plugin.pluginId}`),
+          );
+          const runs = new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]);
+          const own = await Promise.all(
+            running.map(async (plugin) => {
+              const id = `${plugin.kind}:${plugin.pluginId}`;
+              const run = runs.get(id);
+              if (!run) return [];
+              try {
+                const { value, at } = await doctorCache.read(
+                  `plugin:${workspaceId}:${id}`,
+                  fresh,
+                  () => run(workspaceId, AbortSignal.timeout(PLUGIN_CHECK_MS), new Map()),
+                );
+                checkedAt.set(id, at);
+                return pluginHealthRows(id, value);
+              } catch (error) {
+                journalCaught(error, "index.doctor.pluginCheck", null);
+                return [
+                  {
+                    name: `${plugin.pluginId}-check`,
+                    label: "Setup check",
+                    owner: id,
+                    ok: true,
+                    warn: true,
+                    detail: "the plugin's check didn't finish",
+                  },
+                ];
+              }
+            }),
+          );
+          const rows: DoctorCheck[] = own.flat();
+          const monitoring = monitoringPlugin();
+          if (monitoring) {
+            const status = telemetry.status();
+            rows.push(
+              ...telemetryRows(`exporter:${monitoring.definition.name}`, {
+                enabled: telemetry.settings().enabled,
+                error: status.error,
+                signals: [status.metrics, status.logs, status.traces],
+              }),
+            );
+          }
+          const exporter = costExport();
+          if (exporter) {
+            const last = await store.run((q) => lastScheduledCostExportSteps(q, workspaceId));
+            rows.push(
+              ...costExportRows(`exporter:${exporter.definition.name}`, {
+                enabled: await costExportOn(store, exporter, workspaceId),
+                storage: s3 !== null,
+                last: last ?? null,
+              }),
+            );
+          }
+          try {
+            rows.push(
+              ...(await agentAccountChecks({
+                store,
+                secretsDir: paths.secretsDir,
+                workspaceId,
+                now: Date.now(),
+                agents: running
+                  .filter((plugin) => plugin.kind === "agent-provider")
+                  .map((plugin) => {
+                    const provider = agentProvider(plugin.pluginId) ?? null;
+                    return {
+                      id: plugin.pluginId,
+                      label: provider?.label ?? plugin.label,
+                      provider,
+                    };
+                  }),
+              })),
+            );
+          } catch (error) {
+            journalCaught(error, "index.doctor.agentAccounts", null);
+          }
+          return rows;
+        };
+        const workspaceId = scope?.workspaceId ?? null;
+        const fresh = scope?.fresh === true;
+        const checkedAt = new Map<string, number>();
+        let sourceChecks: DoctorCheck[] = [];
         try {
-          sourceChecks = (await issueSources.health(scope?.workspaceId ?? null)).map((row) => ({
-            name: row.label,
+          const { value, at } = await doctorCache.read(`sources:${workspaceId}`, fresh, () =>
+            issueSources.health(workspaceId),
+          );
+          checkedAt.set("issue-provider", at);
+          sourceChecks = value.map((row) => ({
+            name: row.id,
+            label: row.label,
+            owner: `issue-provider:${row.source}`,
             ok: row.ok,
             detail: row.detail ?? (row.ok ? "ok" : "needs attention"),
+            ...(row.level === "warn" ? { warn: true } : row.level === "note" ? { note: true } : {}),
             ...(row.fix === null ? {} : { fix: row.fix }),
           }));
         } catch (error) {
           journalCaught(error, "index.doctor.issueSources", null);
         }
-        const pluginChecks = installedPluginChecks(installedPlugins);
+        const stored = await store.run((q) => vmProviderChecksSteps(q));
+        for (const [id, at] of checkStoredAt(stored)) checkedAt.set(id, at);
+        const storedRows = storedPluginCheckRows(stored);
+        const storedNames = new Set(stored.map(({ name }) => name));
+        const plugins = runningPlugins(installedPlugins.starts);
+        const off = new Set(
+          workspaceId === null
+            ? []
+            : (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off,
+        );
         const movedChecks = movedPluginChecks(await pluginPackages.moved(scope?.workspaceId));
         const failedKeys = await store.run((q) =>
           failedWorkspaceKeysSteps(q, scope?.workspaceId ?? undefined),
@@ -2008,7 +2164,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ok: false,
             detail,
           })),
-          ...(await hootChecks(store, hoot)),
+          ...(await appChecks(store, connectedApps, envSource)),
           ...(await vmAllocationChecks(
             store,
             Object.keys(issueVmDrivers),
@@ -2017,49 +2173,76 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ...movedChecks,
           ...pluginsOffChecks(installedPlugins, await pluginPackages.list()),
         ];
-        const codeHostHealth = (chosen: readonly string[]) =>
-          codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
-            workspaceId: scope?.workspaceId ?? null,
-            repositories: chosen,
-          });
+        const codeHostHealth = async (chosen: readonly string[]) => {
+          const { value, at } = await doctorCache.read(
+            `code-host:${workspaceId}:${chosen.join(",")}`,
+            fresh,
+            () =>
+              codeHostChecks(codeHost && { plugin: codeHost, context: hostContext }, {
+                workspaceId,
+                repositories: chosen,
+              }),
+          );
+          checkedAt.set("code-host", at);
+          return value;
+        };
+        const ownChecks = await doctorPluginRows(workspaceId, fresh, plugins, off, checkedAt);
+        const codeHostEvents = (installedPlugins.extensions ?? []).flatMap((plugin) =>
+          plugin.definition.kind === "event-source" && "codeHostEvent" in plugin
+            ? [`event-source:${plugin.definition.name}`]
+            : [],
+        );
+        const grouped = (rows: readonly DoctorCheck[]) =>
+          groupPluginChecks({ rows: [...rows, ...ownChecks], plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
-          async (probe) => [
-            ...withSourceChecks(
-              [
-                ...doctorChecks(probe, {
-                  deployLagUnavailable: await deployLagUnavailable(deployLag),
-                }),
-                ...keyChecks,
-                ...pluginChecks,
-              ],
-              sourceChecks,
+          async (probe) =>
+            grouped(
+              withSourceChecks(
+                [
+                  // Why: A provider's own key check says more than a key file that is there.
+                  ...doctorChecks(probe, {
+                    deployLagUnavailable: await deployLagUnavailable(deployLag),
+                  }).filter((row) => !(row.ok && storedNames.has(row.name))),
+                  ...keyChecks,
+                  ...storedRows,
+                  ...codeHostEvents.flatMap((owner) =>
+                    codeHostEventRows(owner, {
+                      codeHost: probe.facts.codeHost?.label ?? null,
+                      delivery: probe.facts.githubDelivery ?? null,
+                    }),
+                  ),
+                ],
+                sourceChecks,
+              ),
             ),
-          ],
-          (error: unknown) => [
-            {
-              name: "doctor",
-              ok: false,
-              detail: error instanceof Error ? error.message : String(error),
-            },
-            ...keyChecks,
-            ...pluginChecks,
-            ...sourceChecks,
-          ],
+          (error: unknown) =>
+            grouped([
+              {
+                name: "doctor",
+                ok: false,
+                detail: error instanceof Error ? error.message : String(error),
+              },
+              ...keyChecks,
+              ...storedRows,
+              ...sourceChecks,
+            ]),
         );
       },
       vmPluginCatalogue: () => {
         const entries = [];
         for (const { kind, name: id } of [
           ...vmPlugins.list(),
-          ...vmPlugins.installed.list().filter(({ name }) => !knownVm(name)),
+          ...vmPlugins
+            .installed()
+            .list()
+            .filter(({ name }) => !knownVm(name)),
         ]) {
           if (kind !== "vm-provider") continue;
           const builtin = vmPlugins.resolveInstalled(kind, id);
-          const definition = builtin ?? vmPlugins.installed.resolveInstalled(kind, id);
+          const definition = builtin ?? vmPlugins.installed().resolveInstalled(kind, id);
           const vm = definition?.vm;
           const plugin = installedVms.find((p) => p.definition.name === id);
-          const key = definition && vmKeyOf(definition);
-          if (!key) continue;
+          if (!definition || !vmKeyOf(definition)) continue;
           const label = vm?.label ?? id;
           const own = setupVms.find((entry) => entry.definition.name === id);
           if (own) {
@@ -2087,24 +2270,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             label,
             canPlace: !!driver && !note,
             note,
-            credential: {
-              key: vmProviderKeyName(id),
-              label: key.label,
-              help: key.help ?? "Connect this VM provider.",
-            },
           });
         }
         return entries;
       },
-      vmProviderChecks: {
-        canCheck: vmProviderChecks.canCheck,
-        run: (name, signal) => vmProviderChecks.runVmProviderCheck(name, signal),
-        nextCheckAt: () => store.run((q) => jobRunAtByKeySteps(q, VM_PROVIDER_CHECK_JOB)),
-      },
+      alertAdapter: installedPlugins.alertAdapter,
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
-      linearMissing: !hasLinear,
       riskApproval: async (itemId) => orchestrator?.riskDisplay(itemId) ?? null,
       riskSettingsChanged: () => orchestrator?.refreshRiskDisplaySettings(),
       hostname: env.host,
@@ -2119,7 +2292,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...(workspace ? { workspaceAccess: workspace.access } : {}),
       closed: closedReason,
       runnerModels: runnerModels.browser,
-      installedAgents,
+      installedAgents: agents.forNewWork,
       agentAccounts: accountManagement,
       localRepositories,
       ...(runnerConfig === null
@@ -2131,6 +2304,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 : Promise.resolve(
                     Response.json({ error: "Runner control is starting." }, { status: 503 }),
                   ),
+            runnerApi: (request: Request, timeout: (seconds: number) => void) =>
+              runnerHttp
+                ? runnerHttp.api(request, timeout)
+                : Promise.resolve(new Response(null, { status: 503 })),
             runnerControl: async (
               request: Request,
               principal: WorkspacePrincipal,
@@ -2143,7 +2320,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
       port: env.port,
       linearWebhookReady: async () => (await linearSource?.webhookReady?.()) ?? false,
-      ...webhookReceivers,
+      ...networkSetup.watch(webhookReceivers, "dashboard"),
       db: store,
       store,
       jobLoop: roleRunsJobs(runtime.role) ? () => jobLoop?.liveness() ?? null : undefined,
@@ -2155,11 +2332,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       statusEnv: envSource,
       closeoutHome: paths.home,
       readAgentTranscript: async (runId) => (await runnerReady)?.transcripts?.readAccepted(runId),
+      trackerAlerts: issueSources.alerts,
       checkActivity: {
         openEvent: async (row) => (await runnerReady)?.work.openEvent(row),
         reviewerPlacement: (itemId, profile, now) =>
           store.run((q) =>
-            itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }, signInChecks),
+            itemRunnerVerdictsSteps(q, store, { itemId, ...profile, now }, { restoreForRun }),
           ),
       },
       evidenceDir: paths.evidenceDir,
@@ -2194,6 +2372,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           principal,
           sessionIds,
           send: async (input) => (orchestrator ? orchestrator.sendFromPaws(input) : "rejected"),
+          freshIssue: issueIntake.freshIssue,
           queue: !roleRunsJobs(runtime.role),
         }),
       needsInput: (request, principal, sessionIds) =>
@@ -2210,19 +2389,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
       }),
-      readLinearArtifact: createLinearArtifactReader({
-        store,
-        secretsDir: paths.secretsDir,
-        objects: linearArtifactObjects,
-      }),
-      linearSessionStarterFor,
-      skillSettings: {
-        home: paths.home,
-        root: skillRegistry.root,
-        resolver: skillRegistry.resolver,
-        objects: skillRegistry.objects,
-        updates: skillUpdates,
-      },
+      issueStarts,
       agentSettings: {
         pluginPackages: (request, context) =>
           handlePluginPackages(request, {
@@ -2242,21 +2409,102 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         plugins: {
           availableSources: issueSources.available,
           installations: vmPlugins.installations,
+          packages: async () => shownPlugins(installedPlugins, await pluginPackages.list()),
           vms: vmPlugins.vms,
           networks: installedPlugins.networks,
+          inferenceProviders,
           forWorkspace,
-          githubIssues,
-          ...(installedPlugins.extensions?.length
-            ? {
-                inspectRepository: async (workspaceId: string, repository: string) =>
-                  extensions.inspectRepository(
-                    workspaceId,
-                    repository,
-                    await readRepositoryConfig(repository),
-                  ),
-              }
-            : {}),
-          checks: new Map([...extensions.checks, ...(options?.pluginChecks ?? [])]),
+          repositoryRows: new Map([
+            ["issue-provider:github-issues", githubIssues?.rows ?? stoppedGitHubIssues],
+          ]),
+          get probeProvider() {
+            const plugin = extensions.suggestions;
+            return plugin ? "agent-tool:" + plugin.definition.name : undefined;
+          },
+          get inspectRepository() {
+            if (!installedPlugins.extensions?.length) return;
+            return async (workspaceId: string, repository: string) =>
+              extensions.inspectRepository(
+                workspaceId,
+                repository,
+                await readRepositoryConfig(repository),
+              );
+          },
+          get checks() {
+            return new Map<string, import("./settings").PluginCheckRun>([
+              ...extensions.checks,
+              ...vmPluginPageChecks(vmProviderChecks, store),
+              ...(options?.pluginChecks ?? []),
+            ]);
+          },
+          vmKeyChanged: (provider) => vmProviderChecks.runVmProviderCheck(provider),
+          saved: async (id) => {
+            doctorCache.forget();
+            const monitoring = monitoringPlugin();
+            if (monitoring && id === `exporter:${monitoring.definition.name}`)
+              await refreshTelemetry?.().catch((error: unknown) =>
+                journalCaught(error, "index.savedTelemetry", null),
+              );
+          },
+          changed: issueSources.settingsChanged,
+          get actions() {
+            const exporter = costExport();
+            const monitoring = monitoringPlugin();
+            return pluginButtonsOf([
+              ...(installedPlugins.extensions ?? []),
+              ...(installedPlugins.networks ?? []),
+              ...inferenceProviders,
+              ...ownVmPlugins,
+              ...installedVms,
+              ...agents.list(),
+              issueTracker,
+              ...trackerButtons(issueSources),
+              codeHost ?? undefined,
+              ...(exporter ? [{ ...exporter, ...costExportButtons(store, s3, exporter) }] : []),
+              ...(monitoring
+                ? [
+                    {
+                      definition: monitoring.definition,
+                      runAction: monitoring.runAction,
+                      settingsStatus: async () => ({ facts: telemetryFacts(telemetry) }),
+                    },
+                  ]
+                : []),
+            ]);
+          },
+          accountLinks: (request) =>
+            codeHostAccountLink(codeHost, async (workspaceId, userId) =>
+              (await workspace!.access).githubAccount(request, { workspaceId, userId }),
+            ),
+          addresses: async (workspaceId, id, dashboard) => {
+            const [kind, name] = id.split(":");
+            if (kind === "issue-provider") {
+              const endpoints = await issueSources.addresses(workspaceId, name!, dashboard);
+              const hook = endpoints["webhook-url"];
+              return networkSetup.policy &&
+                hook &&
+                !networkSetup.policy.permits(new URL(hook).pathname)
+                ? { ...endpoints, "webhook-url": null }
+                : endpoints;
+            }
+            if (kind === "code-host")
+              return {
+                "webhook-url":
+                  hostWebhookOrigin &&
+                  (!networkSetup.policy || networkSetup.policy.permits("/webhooks/github"))
+                    ? new URL("/webhooks/github", hostWebhookOrigin).href
+                    : null,
+              };
+            return !networkSetup.policy &&
+              kind === "event-source" &&
+              webhookOrigin &&
+              webhookReceivers.webhooks()
+              ? {
+                  "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, webhookOrigin)
+                    .href,
+                }
+              : {};
+          },
         },
         readRunValues: async (identifier, workspaceId) =>
           (await orchestrator?.readRunValues(identifier, workspaceId)) ?? null,
@@ -2288,11 +2536,17 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   // Invariant: Connected installs register with intake before it starts, so their first poll runs.
   await issueSources.start().catch((error: unknown) => startFailed(error, startedServer));
   // Why: Only a started source knows its webhook secret, so an earlier delivery would be refused.
-  if (localWebhooks !== null && components.web)
+  if (webhookAddress?.port != null && components.web)
     try {
-      webhookServer = startWebhookServer(localWebhooks.port, webhookReceivers);
+      webhookServer = startWebhookServer(
+        webhookAddress.port,
+        networkSetup.watch(webhookReceivers, "dedicated"),
+        networkSetup.policy,
+      );
     } catch (error) {
-      return startFailed(error, startedServer);
+      if (!networkSetup.policy) return startFailed(error, startedServer);
+      networkSetup.policy.failed();
+      journalCaught(error, "networkSetup.listener", null);
     }
   issueIntake.start();
   if (roleRunsJobs(runtime.role)) blockerHolds.start();
@@ -2343,6 +2597,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       created.outbox.setTargetHandler(
         "alert",
         alertDeliverer({
+          alertAdapter: installedPlugins.alertAdapter,
           store,
           secretsDir: paths.secretsDir,
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -2356,19 +2611,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(PUBLISH_BUNDLE_JOB, async (job, context) => {
-        const authority = await runnerReady;
-        const bundles = authority?.runBundles;
-        if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
-        const publish: PublishReceipt = async (stored, target) => {
-          const receipt = await bundles.receipt(stored.id, stored.workspaceId);
-          if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishBundle(receipt, { bundles, ...target });
-        };
-        await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
-          authority.work.scopeSteps(q, runId, workspaceId),
-        )(job, context);
-      });
+      created.jobs.register(
+        PUBLISH_BUNDLE_JOB,
+        async (job, context) => {
+          const authority = await runnerReady;
+          const bundles = authority?.runBundles;
+          if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
+          const publish: PublishReceipt = async (stored, target) => {
+            const receipt = await bundles.receipt(stored.id, stored.workspaceId);
+            if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
+            await publishBundle(receipt, { bundles, ...target });
+          };
+          await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
+            authority.work.scopeSteps(q, runId, workspaceId),
+          )(job, context);
+        },
+        60 * 60_000,
+      );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });
@@ -2394,9 +2653,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return codeHost && selected && hostFor(selected, "read");
         }),
       );
-      created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
-      created.jobs.register(JOB_KIND.vmSnapshots, (_job, context) =>
-        whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
+      created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep(), 60 * 60_000);
+      created.jobs.register(
+        JOB_KIND.vmSnapshots,
+        (_job, context) => whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
+        90 * 60_000,
       );
       await enqueueJobOnce(store, {
         queue: JOB_KIND.vmSnapshots,
@@ -2404,10 +2665,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: VM_SNAPSHOT_EVERY_MS,
         now: Date.now(),
       });
-      created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {
-        const vmId = issueVmAdvanceJobVm(job.payload);
-        if (vmId !== null) await issueVmSweep.start(vmId);
-      });
+      created.jobs.register(
+        ISSUE_VM_ADVANCE_JOB,
+        async (job) => {
+          const vmId = issueVmAdvanceJobVm(job.payload);
+          if (vmId !== null) await issueVmSweep.start(vmId);
+        },
+        60 * 60_000,
+      );
       await enqueueJobOnce(store, {
         queue: ISSUE_VM_SWEEP_JOB,
         jobKey: ISSUE_VM_SWEEP_JOB,
@@ -2415,25 +2680,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       const attached = attachOrchestrator({
-        verifyStages: verifyRegistrations(
-          BUILTIN_VERIFY_STAGES,
-          options?.verifyStages ?? [],
-          installedPlugins.stages,
-        ),
-        missingStage: async (id) =>
-          missingStage(installedPlugins, await store.run(pluginPackagesSteps), id),
+        verifyStages,
+        requireRulecheckAdapter,
+        missingStage: whyStageMissing,
+        stageOff: whyStageOff,
         extensions,
         pluginHost: {
-          installations: vmPlugins.installations.filter(
-            ({ definition }) =>
-              runSettingsOf(definition) &&
-              !["network", "event-source", "agent-tool", "secrets-provider"].includes(
-                definition.kind,
-              ),
-          ),
+          installations: runPlugins,
           granted: options?.pluginGrant,
         },
-        accountChecks: signInChecks,
         store,
         instanceId: instance.id,
         jobs: created.jobs,
@@ -2446,9 +2701,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror, commit) =>
-          readMirrorRepositoryConfig(mirror, repositoryReader, commit),
+        readRepositoryConfig: (mirror, commit, signal) =>
+          readMirrorRepositoryConfig(mirror, repositoryReader, commit, signal),
+        installNamedPlugins: createNamedPluginInstall({
+          packages: pluginPackages,
+          installed: installedPlugins,
+        }),
         readDescriptionConfig: readRepositoryConfig,
+        sessionClientId: async () => (workspace ? (await workspace.access).clientId() : ""),
         repositoryProfile: function* (q, itemId, role, profile, repository) {
           try {
             return yield* repositoryProfileSteps(q, placement, itemId, role, profile, repository);
@@ -2475,12 +2735,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               remoteFollowUp: async (itemId: string, body: string, key?: string) =>
                 (await runnerReady)?.results.deliverFollowUp(itemId, body, key) ?? false,
               runnerPlacement: placement,
-              ownerHasRunner: (q: Q, itemId: string, agent: string, now: number) =>
-                itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now }),
+              ownerHasRunner: (q: Q, itemId: string, use: AgentUse, now: number) =>
+                itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
               itemRunners: (
                 q: Q,
                 itemId: string,
-                profile: { agent: string; model?: string | null },
+                profile: AgentUse & { model?: string | null },
                 now: number,
                 repository?: { owner: string; repo: string },
               ) =>
@@ -2488,9 +2748,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   q,
                   store,
                   { itemId, ...profile, now, repository },
-                  signInChecks,
+                  { restoreForRun },
                 ),
               onRunnerHostRefusals: runnerHostRefusals.report,
+              issueVmRunner: () => newVmRunner.current(),
               issueVm: function* (q, itemId, now, opts) {
                 const scope = yield* itemOwnerScopeSteps(q, itemId);
                 if (scope === null) return null;
@@ -2521,14 +2782,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
-              runnerSetupNeed: (itemId: string, agent: string, now: number) =>
-                store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, agent, now })),
-              eligibleRunner: (itemId: string, agent: string, now: number) =>
-                store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, agent, now })),
-              repositoryRefusals: (itemId: string, now: number) =>
-                store.run((q) => itemRepositoryRefusalsSteps(q, { itemId, now })),
-              repositoryAllowedOn: (itemId: string, runnerId: string, now: number) =>
-                store.run((q) => itemRepositoryAllowedOnSteps(q, { itemId, runnerId, now })),
+              canCreateIssueVm: (itemId: string, at: number) =>
+                store.run(function* (q) {
+                  const scope = yield* itemOwnerScopeSteps(q, itemId);
+                  return (
+                    scope !== null &&
+                    (yield* canCreateIssueVmSteps(q, {
+                      workspaceId: scope.workspaceId,
+                      memberUserId: scope.ownerUserId,
+                      providers: issueVmProviders(),
+                      at,
+                      requireSlot: true,
+                    }))
+                  );
+                }),
+              runnerSetupNeed: (itemId: string, use: AgentUse, now: number) =>
+                store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
+              eligibleRunner: (itemId: string, use: AgentUse, now: number) =>
+                store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
               runnerSignIn: async (runId: string, agent: string, signal: AbortSignal) => {
                 const [placed, coordinator] = await Promise.all([
                   runRunnerAvailability(store, runId),
@@ -2579,7 +2850,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : {}),
         admission,
         journal,
-        runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
         scheduling: async () => ({ ownerCap: ownerCap(paths.home) }),
         commitPolicyForItem,
@@ -2626,6 +2896,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         githubForRepository: (selected) => gitHub?.repository(selected) ?? null,
         codeHostForRepository: (selected) => hostFor(selected),
         codeHostMissing: codeHost === null,
+        codeHostLabel: codeHost?.label,
         githubMirrors: false,
         caps: {
           maxAwakeMs: runtime.maxAwakeMs,
@@ -2650,7 +2921,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         await runQueuedAnswer(store, job, (input) => attached.answerFromPaws(input));
       });
       created.jobs.register(SESSION_MESSAGE_JOB, async (job) => {
-        await runQueuedSessionMessage(store, job, (input) => attached.sendFromPaws(input));
+        await runQueuedSessionMessage(
+          store,
+          job,
+          (input) => attached.sendFromPaws(input),
+          Date.now,
+          issueIntake.freshIssue,
+        );
       });
       await registerFindingGrouping(created.jobs, {
         groupingTime: () => loadSettings(paths.home).findingsGroupingTime ?? "06:00",
@@ -2658,8 +2935,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         run: (workspaceId, signal) =>
           findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
       });
-      await registerScheduler(created.jobs, () => attached.reconcileExecution());
+      await registerRecoveryJobs(created.jobs, () => attached.requestExecution());
+      await registerScheduler(created.jobs, (signal) => attached.reconcileExecution(signal));
       await enqueueRunnerSetupChecks(store, Date.now());
+      created.jobs.register("runner_setup.recheck", () => attached.recheckRunnerSetup());
+      await enqueueJobOnce(store, {
+        queue: "runner_setup.recheck",
+        jobKey: "runner_setup.recheck",
+        recurringEveryMs: 60_000,
+        now: Date.now(),
+      });
       created.jobs.register("conversation.block.release", () => attached.releaseCleanupBlocks());
       await enqueueJobOnce(store, {
         queue: "conversation.block.release",
@@ -2697,7 +2982,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         const workspaceId = await readAlertExportWorkspaceId(store);
         await exportAlerts(store, telemetry, Date.now(), {
           workspaceId,
-          agents: readInstallationAgents(paths.home).profiles,
+          codeHost: codeHost ?? undefined,
         });
       });
       await enqueueJobOnce(store, {
@@ -2754,16 +3039,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
       });
       await enqueueCloseoutPolicyRefresh(store, Date.now());
-      created.jobs.register("closeout.stall", () => attached.recoverStalledCloseout());
-      await enqueueJobOnce(store, {
-        queue: "closeout.stall",
-        jobKey: "closeout.stall",
-        recurringEveryMs: 60_000,
-        now: Date.now(),
+      await registerLiveness(created.jobs, () => attached.requestExecution(), {
+        codeHostMissing: codeHost === null,
+        closeout: attached.closeoutMonitor(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
-      created.jobs.register("worktree.sweep", (_job, context) =>
-        attached.sweepWorktrees(context.signal),
+      created.jobs.register(
+        "worktree.sweep",
+        (_job, context) => attached.sweepWorktrees(context.signal),
+        60 * 60_000,
       );
       await enqueueJobOnce(store, {
         queue: "worktree.sweep",
@@ -2771,49 +3055,90 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: 3_600_000,
         now: Date.now(),
       });
-      created.jobs.register(RUNNER_TRANSCRIPT_ENCRYPT_JOB, (_job, context) =>
-        encryptRunnerTranscripts({
-          store,
-          stores: (transcriptStorage ?? loadRunnerTranscriptStores(runtime.env.home)).stores,
-          key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
-          signal: AbortSignal.any([context.signal, abort.signal]),
-        }).then(({ converted, skipped }) =>
-          journal(
-            `runner transcripts encrypted: ${converted} chunks sealed, ${skipped} unreadable`,
-          ),
-        ),
-      );
-      created.jobs.register(RUNNER_EVENT_ENCRYPT_JOB, (_job, context) =>
-        encryptRunnerEvents({
-          db: store,
-          key: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
-          signal: AbortSignal.any([context.signal, abort.signal]),
-        }).then(({ sealed }) => journal(`runner events encrypted: ${sealed} events sealed`)),
-      );
-      created.jobs.register(RUNNER_EVENT_PRUNE_JOB, async (_job, context) => {
-        const signal = AbortSignal.any([context.signal, abort.signal]);
-        const { deleted } = await pruneRunnerEvents({ store, signal });
-        if (deleted) journal(`runner events pruned: ${deleted} events deleted`);
-        const logs = await pruneCloseoutLogs({
-          store,
-          storage: closeoutLogs,
-          signal,
-          remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
-        });
-        if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
-        for (const [label, prune] of [
-          ["loop queues", pruneLoopQueues],
-          ["runner tables", pruneRunnerTables],
-        ] as const) {
-          const pruned = Object.entries(await prune({ store, signal })).filter(
-            ([, rows]) => rows > 0,
-          );
-          if (pruned.length)
-            journal(
-              `${label} pruned: ${pruned.map(([table, rows]) => `${rows} ${table}`).join(", ")}`,
-            );
-        }
+      const sessionSearch = (signal: AbortSignal) => ({
+        store,
+        signal,
+        readConfig: readRepositoryConfig,
+        log: journal,
+        secretsDir: paths.secretsDir,
+        env: envSource,
+        async download(runId: string, generation: number) {
+          const transcripts = (await runnerReady)?.transcripts;
+          if (!transcripts) throw new Error("Transcript storage is unavailable.");
+          return transcripts.download(runId, generation);
+        },
       });
+      periodic.push(
+        {
+          queue: "session-search.index",
+          everyMs: 60_000,
+          run: (signal) => indexSessions(sessionSearch(signal)),
+        },
+        {
+          queue: "session-search.embed",
+          everyMs: 60_000,
+          run: (signal) => embedSessions(sessionSearch(signal)),
+        },
+        {
+          queue: "session-search.refresh",
+          everyMs: 86_400_000,
+          atStartup: true,
+          run: (signal) => refreshSessions(sessionSearch(signal)),
+        },
+      );
+      created.jobs.register(
+        RUNNER_TRANSCRIPT_ENCRYPT_JOB,
+        (_job, context) =>
+          encryptRunnerTranscripts({
+            store,
+            stores: (transcriptStorage ?? loadRunnerTranscriptStores(runtime.env.home)).stores,
+            key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
+            signal: AbortSignal.any([context.signal, abort.signal]),
+          }).then(({ converted, skipped }) =>
+            journal(
+              `runner transcripts encrypted: ${converted} chunks sealed, ${skipped} unreadable`,
+            ),
+          ),
+        60 * 60_000,
+      );
+      created.jobs.register(
+        RUNNER_EVENT_ENCRYPT_JOB,
+        (_job, context) =>
+          encryptRunnerEvents({
+            db: store,
+            key: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
+            signal: AbortSignal.any([context.signal, abort.signal]),
+          }).then(({ sealed }) => journal(`runner events encrypted: ${sealed} events sealed`)),
+        60 * 60_000,
+      );
+      created.jobs.register(
+        RUNNER_EVENT_PRUNE_JOB,
+        async (_job, context) => {
+          const signal = AbortSignal.any([context.signal, abort.signal]);
+          const { deleted } = await pruneRunnerEvents({ store, signal });
+          if (deleted) journal(`runner events pruned: ${deleted} events deleted`);
+          const logs = await pruneCloseoutLogs({
+            store,
+            storage: closeoutLogs,
+            signal,
+            remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
+          });
+          if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
+          for (const [label, prune] of [
+            ["loop queues", pruneLoopQueues],
+            ["runner tables", pruneRunnerTables],
+          ] as const) {
+            const pruned = Object.entries(await prune({ store, signal })).filter(
+              ([, rows]) => rows > 0,
+            );
+            if (pruned.length)
+              journal(
+                `${label} pruned: ${pruned.map(([table, rows]) => `${rows} ${table}`).join(", ")}`,
+              );
+          }
+        },
+        60 * 60_000,
+      );
       await enqueueJobOnce(store, {
         queue: RUNNER_EVENT_PRUNE_JOB,
         jobKey: RUNNER_EVENT_PRUNE_JOB,
@@ -2822,10 +3147,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
-      await registerModelPrices(store, created.jobs, { agents: installedAgents });
-      await registerCostExport(store, created.jobs, paths.home, s3, exporter);
+      await registerModelPrices(store, created.jobs, {
+        agents: agents.list,
+        providers: inferenceProviders,
+      });
+      await registerCostExport(store, created.jobs, s3, costExport);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
-        await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
+        await probeCollection.run(
+          job.payload,
+          AbortSignal.any([context.signal, abort.signal]),
+          job.id,
+        );
+      });
+      created.jobs.register("probes.review", async (job) => {
+        await probeCollection.review(job.payload as Parameters<typeof probeCollection.review>[0]);
       });
       const alone = !(await store.run((q) =>
         jobInstanceElsewhereSteps(q, instance.id, Date.now()),
@@ -2918,7 +3253,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     server,
     webhookServer,
     ready,
-    sharedObjects,
     async reloadTls(pairs) {
       const failures: unknown[] = [];
       const publicPair =
@@ -2926,11 +3260,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (publicPair !== undefined)
         await server.reloadTls(publicPair).catch((error: unknown) => failures.push(error));
       const runnerPair =
-        pairs.runnerTls !== undefined && runnerConfig !== null ? pairs.runnerTls : undefined;
+        pairs.runnerTls !== undefined && enrollmentTls !== undefined ? pairs.runnerTls : undefined;
       if (runnerPair !== undefined) {
         try {
           await runnerReady;
-          if (runnerHttp === undefined) throw new Error("Runner listener is unavailable.");
+          if (runnerHttp === undefined) throw new Error("Runner control is unavailable.");
           await runnerHttp.reloadTls(runnerPair);
         } catch (error) {
           failures.push(error);
@@ -3060,28 +3394,19 @@ function ownerCap(home: string): number | null {
 }
 
 function repositoryBinding(value: string | null): RepositoryBinding | null {
-  if (value === null) return null;
-  const slash = value.indexOf("/");
-  if (slash <= 0 || slash !== value.lastIndexOf("/")) return null;
-  const owner = value.slice(0, slash);
-  const repo = value.slice(slash + 1);
-  try {
-    return { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
-  } catch (caughtError12) {
-    journalCaught(caughtError12, "index.repositoryBinding.githubHttpsUrl", null);
-    return null;
-  }
+  const [owner, repo, ...rest] = value?.split("/") ?? [];
+  return owner && repo && rest.length === 0 ? hostedRepository(owner, repo) : null;
 }
 
 const CLI_HELP = `usage: paws
 
 Commands:
   paws                          start Paws on 127.0.0.1:8787
+  paws setup                    guide a fresh installation on loopback
   paws install secrets          print the public URL and the browser setup link
   paws setup-link               print the browser setup link
   paws admin-link [email]       print a link that signs in an admin once
   paws runner <command>         enroll and run a remote runner
-  paws storage backfill         copy this host's Linear files to shared storage
   paws plugin build <folder>    build a plugin package from its source folder
   paws plugin check <folder>    load a built plugin package and run its contract
   paws plugin pack <folder>     build a plugin and pack it into one file
@@ -3100,8 +3425,12 @@ export async function setupLinkMain(
   }
   try {
     const paths = pawsPaths(loadEnv(source).home);
-    const publicUrl = loadEnv(source).publicUrl;
-    print(await withSecretStore(source, async () => setupLink(paths.secretsDir, publicUrl), null));
+    const privateLink = pendingLink(paths.home);
+    const publicUrl = loadEnv(deploymentSettings(source)).publicUrl;
+    print(
+      privateLink ??
+        (await withSecretStore(source, async () => setupLink(paths.secretsDir, publicUrl), null)),
+    );
     return 0;
   } catch (error) {
     journalCaught(error, "paws setup-link failed.", null);
@@ -3168,66 +3497,20 @@ function sealedEvidenceObjects(paths: { home: string; secretsDir: string }): Evi
   };
 }
 
-export async function storageBackfillMain(
-  argv: string[],
-  source: EnvSource,
-  print: (text: string) => void = console.log,
-): Promise<number> {
-  if (argv.length !== 0) {
-    console.error("usage: paws storage backfill");
-    return 1;
-  }
-  try {
-    if (source.PAWS_SECRET_KEY) process.env.PAWS_SECRET_KEY ??= source.PAWS_SECRET_KEY;
-    requireSharedSettings(source, databaseUrlOf(source));
-    const paths = pawsPaths(loadEnv(source).home);
-    const database = await openCommandStore(source, "Storage");
-    if (database === null) {
-      console.error("Set PAWS_DATABASE_URL to the shared deployment's database.");
-      return 1;
-    }
-    try {
-      await verifySharedKey(paths.secretsDir);
-      const objects = requireSharedObjects(paths.home, paths.secretsDir);
-      await objects.check();
-      print(`Copying files from ${paths.home} to ${objects.where}.`);
-      const report = await backfillSharedStorage({
-        store: database.store,
-        secretsDir: paths.secretsDir,
-        objects,
-      });
-      print(formatStorageBackfillReport(report));
-      return storageBackfillComplete(report) ? 0 : 1;
-    } finally {
-      await database.close();
-    }
-  } catch (error) {
-    if (error instanceof SharedStorageError) {
-      console.error(error.message);
-      return 1;
-    }
-    journalCaught(error, "paws storage backfill failed. Run it again to continue.", null);
-    return 1;
-  }
-}
-
 async function withDatabaseSecrets(
   opened: PawsStore,
   url: string | null,
   secretsDir: string,
-  service = false,
   verify?: () => Promise<void>,
 ): Promise<PawsStore> {
   try {
     const secrets = await useDatabaseSecrets(opened.store, secretsDir, {
       files: url === null ? [SETUP_TOKEN_FILE] : [],
-      ...(service ? { deleteRetired: { now: Date.now() } } : {}),
     });
     await verify?.().catch(async (error: unknown) => {
       await secrets.close();
       throw error;
     });
-    await migrateAgentCredentials(opened.store, secretsDir);
     return {
       store: opened.store,
       close: async () => {
@@ -3298,8 +3581,6 @@ if (import.meta.main || compiled()) {
         withSecretStore(merged, work, null),
       ),
     );
-  if (command === "storage" && argv[1] === "backfill")
-    process.exit(await storageBackfillMain(argv.slice(2), process.env));
   if (command === "plugin")
     process.exit(
       await runPluginCli(argv.slice(1), console.log, console.error, async () => {
@@ -3312,7 +3593,8 @@ if (import.meta.main || compiled()) {
     );
   if (command === "admin-link") process.exit(await adminLinkMain(argv.slice(1), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
-  const unknown = argv.find((arg) => arg !== "--no-tunnel");
+  const setupRequested = command === "setup" && argv.length === 1;
+  const unknown = setupRequested ? undefined : argv.find((arg) => arg !== "--no-tunnel");
   if (unknown) {
     console.error(`Unknown option ${unknown}.\n\n${CLI_HELP}`);
     process.exit(1);
@@ -3323,6 +3605,7 @@ if (import.meta.main || compiled()) {
       exit: (code) => process.exit(code),
     }),
   );
+  const firstRun = await browserSetup(process.env, setupRequested);
   const starting = startPaws(process.env, {
     refreshRepositories: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
@@ -3377,6 +3660,15 @@ if (import.meta.main || compiled()) {
     await new Promise<never>(() => {});
   }
   const origin = `${paws.server.protocol}://${paws.server.hostname}:${paws.server.port}`;
+  if (firstRun) {
+    const { settings } = firstRun.selected;
+    const target =
+      settings.access === "team"
+        ? setupLink(pawsPaths(loadEnv().home).secretsDir, settings.origin)
+        : dashboardUrl(origin);
+    if (target.startsWith("http")) firstRun.listener.ready(target);
+    else firstRun.listener.failed();
+  }
   /* Why: One write so a piped reader cannot observe the ready line before the dashboard line
    * exists.
    */

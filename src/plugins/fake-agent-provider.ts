@@ -16,37 +16,9 @@ export function createFakeAgentProvider(
     label: "Sample agent",
     runnerIntegrationId,
     restoresSessions: true,
+    hooks: false,
+    review: null,
     models: () => [{ id: "sample", label: "Sample", efforts: ["low", "high"], fast: false }],
-    defaultSignIn: { subscription: "plan", api_key: "key" },
-    signIns: [
-      {
-        kind: "token",
-        id: "plan",
-        billing: "subscription",
-        help: "Paste the sample token.",
-        async check(token) {
-          return token === "sample"
-            ? { files: [{ path: "sample.json", data: "e30=" }], expiresAt: 0 }
-            : null;
-        },
-        runnerFiles: ({ expiresAt }) => [
-          {
-            path: ".paws/agent-credential.json",
-            data: Buffer.from(
-              JSON.stringify({ agent: name, accessToken: "sample", expiresAt, fields: {} }),
-            ).toString("base64"),
-          },
-        ],
-      },
-      {
-        kind: "api-key",
-        id: "key",
-        billing: "api_key",
-        vendor: "Sample",
-        async check(key) {
-          return key === "sample";
-        },
-      },
-    ],
+    inference: { usualProvider: "example-inference", protocols: ["openai-responses"] },
   };
 }

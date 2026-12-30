@@ -1,19 +1,20 @@
 import { bundledAgents } from "../installed-agents-fixture";
+import { providerKey } from "../provider-key-fixture";
 import { statusApi, type Screen } from "./screen";
 
 const payer = {
   payer: "member",
   machines: true,
   keys: [
-    { agent: "claude", required: true, state: "ready" },
-    { agent: "codex", required: true, state: "missing" },
+    providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
+    providerKey("openai", "missing", ["Codex", "OpenCode"]),
   ],
 };
 
 const screens = [
   {
     name: "workspace-required-accounts",
-    path: "/workspace/required-accounts",
+    path: "/workspace/agent-accounts",
     widths: [1440, 390],
     ready: "#work-payer-settings fieldset, [data-readiness] table",
     api: {
@@ -37,6 +38,14 @@ export default [
   ...screens,
   {
     ...screens[0]!,
+    name: "workspace-required-accounts-add",
+    async act(page) {
+      await page.locator('#work-payer-settings [data-key-action="add"]').click();
+      await page.locator('#work-payer-settings input[type="password"]').first().waitFor();
+    },
+  },
+  {
+    ...screens[0]!,
     name: "workspace-required-accounts-workspace-pays",
     api: {
       ...screens[0]!.api,
@@ -44,10 +53,20 @@ export default [
         ...payer,
         payer: "workspace",
         keys: [
-          { agent: "claude", required: true, state: "ready" },
-          { agent: "codex", required: true, state: "refused" },
+          providerKey("anthropic", "used-up", ["Claude", "OpenCode"]),
+          providerKey("openai", "refused", ["Codex", "OpenCode"]),
+          providerKey("openrouter", "off", ["Claude", "Codex", "OpenCode"]),
         ],
       },
+    },
+  },
+  {
+    ...screens[0]!,
+    name: "workspace-required-accounts-confirm",
+    widths: [1440, 1024, 390],
+    act: async (page) => {
+      await page.getByRole("button", { name: "Let the workspace pay" }).click();
+      await page.getByRole("alert").getByRole("button", { name: "Cancel" }).waitFor();
     },
   },
   {

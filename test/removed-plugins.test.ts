@@ -6,6 +6,8 @@ import { join } from "node:path";
 import {
   createAgentAccount,
   commitIssueProviderEventsSteps,
+  changeWorkspaceWebhooksSteps,
+  workspaceWebhooksSteps,
   issueProviderEventKey,
   issueProviderEventSteps,
   openVmAllocationsSteps,
@@ -18,18 +20,21 @@ import {
 import { ISSUE_VM_SWEEP_JOB, issueVmName } from "../src/issue-vm";
 import { setJournalSink } from "../src/journal";
 import { vmProviderTokenPath } from "../src/config";
-import { writeSecretFile } from "../src/credentials";
+import { sealSecret } from "../src/credentials";
 import { startPaws } from "../src/index";
 import { itemProfilesSteps } from "../src/loop/workspace-agent";
 import { runPluginCli } from "../src/plugin-packages";
+import { parseRepositoryConfig } from "../src/repository-config";
 import { BOAT_ENDPOINT } from "../packages/plugin-boat/src/plugin";
 import { BOAT_SANDBOX, createFakeBoatApi } from "./fake-boat-api";
 import { createFakeExeDevApi } from "./fake-exe-dev-api";
-import { writeInstallationAgents } from "./fixture-agents";
-import { migratedHome, withHomeStore } from "./helpers";
+import { agentsYaml } from "./fixture-agents";
+import { migratedHome, saveHomeSecret, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { insertWorkItem, seed, seedCredential } from "./pglite-fixtures";
+import { createJiraIssueSource } from "./plugin-sources";
+import { saveTracker } from "./trackers";
 import { waitFor } from "./wait-for";
 
 const closers: (() => Promise<void> | void)[] = [];
@@ -99,6 +104,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   expect(await first.failing()).toEqual([]);
   expect(JSON.stringify(await first.read("/api/settings/issue-sources"))).not.toContain("Jira");
   expect((await first.hoot()).status).toBe(404);
+  expect(await first.read("/api/settings/webhooks")).toMatchObject({ receiverHints: [] });
   const { workspaceId, userId } = first.session;
   const digest = sha(["paws-hoot-token-v3", workspaceId, CALLBACK, TOKEN].join("\0"));
   const now = Date.now();
@@ -110,10 +116,17 @@ test("Paws starts without the packages of plugins in use, names each one, and go
       instance: "jira",
       state: "connected",
       accountId: JIRA,
-      config: { site: "acme", email: "paws@example.test", apiToken: "token", startLabel: "paws" },
       createdAt: now,
       updatedAt: now,
     }),
+  );
+  await saveTracker(
+    first.paws.store,
+    { plugins: [createJiraIssueSource()], settingsChanged: async () => {} },
+    (name, value) => sealSecret(join(home, "secrets"), name, value),
+    workspaceId,
+    "jira",
+    { site: "acme", email: "paws@example.test", apiToken: "token", startLabel: "paws" },
   );
   const grant = {
     installation: digest,
@@ -123,8 +136,29 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     secret: null,
   };
   await first.paws.store.transaction(function* (q) {
-    yield* updateSettingSteps(q, `github-issues.v1:${workspaceId}`, () => '["acme/web"]', now);
+    const checked = JSON.stringify([{ repository: "acme/web" }]);
+    yield* updateSettingSteps(q, `github-issues.v2:${workspaceId}`, () => checked, now);
+    yield* q.exec(
+      q.orm
+        .insert(q.t.workspaceGithubConnection)
+        .values({ workspaceId, repositories: '["acme/web"]' }),
+    );
     yield* putHootStateSteps(q, "grant", sha(GRANT), grant, now);
+    yield* changeWorkspaceWebhooksSteps(q, workspaceId, () => ({
+      rows: [
+        {
+          id: "existing-subscription",
+          url: "https://hoot.example.test/webhook",
+          projectId: null,
+          events: ["pull_request.merged"],
+          revision: 2,
+          enabled: true,
+          verified: true,
+          encryptedSecret: "sealed",
+        },
+      ],
+      value: null,
+    }));
     yield* setIssueSourceValueSteps(q, "jira", "value", "account", JIRA, now);
     const event = { instance: "jira", eventId: "label", externalId: "10001", key: "PAS-7" };
     yield* commitIssueProviderEventsSteps(
@@ -148,6 +182,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     PAWS_HOOT_TOKEN_SHA256: digest,
   };
   const without = await running(env);
+  expect(await without.read("/api/settings/webhooks")).toMatchObject({ receiverHints: [] });
   const named = (await without.failing()).map(({ detail }) => detail).join("\n");
   for (const name of ["jira", "github-issues", "hoot"])
     expect(named).toContain(`install @pmdroid/paws-plugin-${name}`);
@@ -166,14 +201,28 @@ test("Paws starts without the packages of plugins in use, names each one, and go
 
   await installFromSource(home, ["jira", "github-issues", "hoot"]);
   const installed = await running(env);
+  expect(await installed.read("/api/settings/webhooks")).toMatchObject({
+    receiverHints: [{ invite: expect.stringContaining("Hoot") }],
+  });
+  expect(
+    await installed.paws.store.run((q) => workspaceWebhooksSteps(q, workspaceId)),
+  ).toMatchObject([
+    {
+      id: "existing-subscription",
+      enabled: true,
+      verified: true,
+      revision: 2,
+      encryptedSecret: "sealed",
+    },
+  ]);
   // Why: This home has no GitHub plugin, which GitHub Issues works through.
   expect(
     (await installed.failing())
-      .filter(({ name }) => name.startsWith("Plugin "))
+      .filter(({ name }) => name.startsWith("plugin:"))
       .map(({ name, detail }) => `${name}: ${detail}`),
-  ).toEqual([expect.stringMatching(/plugin-github-issues: .*needs the GitHub plugin/)]);
+  ).toEqual([expect.stringMatching(/github-issues: .*needs the GitHub plugin/)]);
   expect((await installed.failing()).map(({ detail }) => detail).join("\n")).not.toContain(
-    "no longer ships",
+    "isn't installed, but this Paws uses it",
   );
   // Why: Paws looks up the person who set the label before it starts work.
   await waitFor(() => jiraCalls.includes("/rest/api/3/user"));
@@ -186,44 +235,55 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   ).toEqual(grant);
 }, 60_000);
 
+const installCodex = async (db: Db) => {
+  for (const name of ["codex", "openai"]) await installPackagedPlugin(db, name);
+};
+
 test("work and accounts of an agent without its package wait, and go on once it is installed", async () => {
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const env = localEnv(home);
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
-  writeInstallationAgents(home, {
-    implementer: { agent: "codex", model: null },
-    reviewer: { agent: "claude", model: null },
-  });
+  await withHomeStore(home, installCodex);
   const first = await running(env);
   const { workspaceId, userId } = first.session;
   const { id } = await createAgentAccount(first.paws.store, {
     workspaceId,
     ownerUserId: userId,
     agent: "codex",
-    label: "Codex",
     now: 1,
   });
   await seedCredential(first.paws.store, id, "codex");
-  const question = {
-    clientToken: "question-1",
-    title: "Which database should a small shop use?",
-    brief: "Compare two options.",
+  await seed(
+    first.paws.store,
+    (q) =>
+      q.orm.insert(q.t.repositoryCatalog).values({
+        ...{ repository: "acme/widgets", owner: "acme", repo: "widgets", refreshedAt: 1 },
+        ...{ remoteUrl: "https://git.example.invalid/acme/widgets.git", defaultBranch: "main" },
+      }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId, repository: "acme/widgets", teamId: "" }),
+  );
+  const work = {
+    clientToken: "work-1",
+    title: "Sort widgets by colour",
+    brief: "Add a colour sort.",
     acceptanceCriteria: "",
-    repository: null,
-    mode: "answer",
+    repository: "acme/widgets",
   };
   const created = await first.request("/api/work", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(question),
+    body: JSON.stringify(work),
   });
   expect(created.status).toBe(201);
   const { itemId } = (await created.json()) as { itemId: string };
+  const codex = { agent: "codex", model: "implement-model" };
+  const review = { ...codex, model: "review-model" };
+  const file = parseRepositoryConfig(agentsYaml({ implementer: codex, reviewer: review }));
   const agents = ({ paws }: typeof first) =>
-    paws.store.run((q) =>
-      itemProfilesSteps(q, itemId, undefined, { home, readsRepositories: true }),
-    );
+    paws.store.run((q) => itemProfilesSteps(q, itemId, file));
   const accounts = ({ paws }: typeof first) =>
     paws.store.run((q) =>
       q.all(
@@ -249,7 +309,7 @@ test("work and accounts of an agent without its package wait, and go on once it 
   expect(await accounts(without)).toEqual([{ id, agent: "codex" }]);
   await without.stop();
 
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  await withHomeStore(home, installCodex);
   const installed = await running(env);
   expect(await agents(installed)).toMatchObject(chosen);
   expect(await accounts(installed)).toEqual([{ id, agent: "codex" }]);
@@ -277,7 +337,7 @@ test.each<keyof typeof sleepingVms>(["exe-dev", "boat"])(
     const vm = sleepingVms[provider](name);
     const home = await migratedHome();
     closers.push(() => rmSync(home, { recursive: true, force: true }));
-    writeSecretFile(vmProviderTokenPath(home, provider), "saved-key");
+    await saveHomeSecret(vmProviderTokenPath(home, provider), "saved-key", home);
     const first = await running(localEnv(home));
     const { workspaceId, userId } = first.session;
     await insertWorkItem(first.paws.store, "PAS-7");

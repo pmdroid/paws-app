@@ -2,8 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { readSecretFile, refreshStoredSecrets, removeSecret, saveSecret } from "../credentials";
 import type { AlertDestinationKind } from "../db";
-import { chatSchema } from "./chat";
-import { emailSchema } from "./email";
+import { chatSchema, emailSchema } from "./schemas";
 
 const schemas = { chat: chatSchema, email: emailSchema };
 type Stored = { [K in AlertDestinationKind]: ReturnType<(typeof schemas)[K]["parse"]> };
@@ -18,7 +17,7 @@ export async function readDestination<K extends AlertDestinationKind>(
 ) {
   // Why: Another Paws process may have saved the destination a moment ago.
   await refreshStoredSecrets();
-  const text = readSecretFile(pathOf(dir, workspaceId, kind), false);
+  const text = readSecretFile(pathOf(dir, workspaceId, kind));
   return text === null ? null : (schemas[kind].parse(JSON.parse(text)) as Stored[K]);
 }
 

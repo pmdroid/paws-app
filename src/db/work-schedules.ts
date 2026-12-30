@@ -1,11 +1,14 @@
 import { and, eq } from "drizzle-orm";
 import type { Q, Steps } from "./db";
+import { CODE } from "./tasks";
 import type { workSchedule as workScheduleTable } from "./schema-pg";
 
 type Row = typeof workScheduleTable.$inferSelect;
-export type WorkScheduleRecord = Row;
+export type WorkScheduleRecord = Omit<Row, "mode">;
 
 export type InsertWorkSchedule = Omit<WorkScheduleRecord, "state" | "failureReason">;
+
+const scheduleOf = ({ mode: _mode, ...row }: Row): WorkScheduleRecord => row;
 
 export function* insertWorkScheduleSteps(
   q: Q,
@@ -14,10 +17,10 @@ export function* insertWorkScheduleSteps(
   const row = yield* q.one(
     q.orm
       .insert(q.t.workSchedule)
-      .values({ ...input, state: "active", failureReason: null })
+      .values({ ...input, mode: CODE, state: "active", failureReason: null })
       .returning(),
   );
-  return row!;
+  return scheduleOf(row!);
 }
 
 export function* workScheduleSteps(
@@ -27,7 +30,7 @@ export function* workScheduleSteps(
 ): Steps<WorkScheduleRecord | null> {
   const query = q.orm.select().from(q.t.workSchedule).where(eq(q.t.workSchedule.id, id));
   const row = yield* q.one(lock ? query.for("update") : query);
-  return row ?? null;
+  return row ? scheduleOf(row) : null;
 }
 
 export function* workSchedulesForUserSteps(
@@ -43,7 +46,7 @@ export function* workSchedulesForUserSteps(
       .where(and(eq(table.workspaceId, workspaceId), eq(table.userId, userId)))
       .orderBy(table.id),
   );
-  return rows;
+  return rows.map(scheduleOf);
 }
 
 export function* updateWorkScheduleSteps(
@@ -54,5 +57,5 @@ export function* updateWorkScheduleSteps(
   const row = yield* q.one(
     q.orm.update(q.t.workSchedule).set(patch).where(eq(q.t.workSchedule.id, id)).returning(),
   );
-  return row ?? null;
+  return row ? scheduleOf(row) : null;
 }

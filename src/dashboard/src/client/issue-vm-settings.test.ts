@@ -1,16 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { createDebugSettings } from "./debug-settings";
 import { createIssueVmSettings } from "./issue-vm-settings";
-import {
-  renderSettingsPage,
-  setSettingsAdmin,
-  settingsRedirect,
-  shownSettingsPage,
-} from "./settings-pages";
+import { renderSettingsPage, setSettingsAdmin, shownSettingsPage } from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
 import { settleReactWork } from "./settle-react";
 import { unmountReactRoots } from "./react-roots";
+import { createVmTest } from "./vm-test";
 
 const ENGINE = "http://127.0.0.1:8787";
 const DEBUG_PATH = "/api/settings/issue-vm/debug";
@@ -41,6 +36,8 @@ let others: Record<string, unknown>[];
 let failingDeletes: Record<string, unknown>[];
 let vms: Record<string, unknown>[];
 let providerKeySet: boolean;
+let providers: Record<string, unknown>[] | null;
+let network: Record<string, unknown> | undefined;
 let debug: ((body: unknown) => Response | Promise<Response>) | null;
 
 const member = () => ({
@@ -53,7 +50,7 @@ const member = () => ({
 });
 
 beforeEach(() => {
-  window = new Window({ url: `${ENGINE}/workspace/issue-vms` });
+  window = new Window({ url: `${ENGINE}/workspace/virtual-machines` });
   for (const name of GLOBALS) {
     saved.set(name, (globalThis as Record<string, unknown>)[name]);
     (globalThis as Record<string, unknown>)[name] =
@@ -68,6 +65,7 @@ beforeEach(() => {
     month: "2026-11",
     spentUsd: 40,
     monthlyLimitUsd: 50,
+    memberMonthlyLimitUsd: 50,
     catalog: {
       checkedAt: "2026-12-06",
       labels: { "acme-vm": "Acme VMs", harbor: "harbor", hetzner: "Hetzner Cloud" },
@@ -85,18 +83,13 @@ beforeEach(() => {
   failingDeletes = [];
   vms = [];
   providerKeySet = true;
+  providers = null;
+  network = undefined;
   host = {
     runnerId: RUNNER,
     vmHost: true,
-    settings: {
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: null,
-    },
-    slots: { slots: 6, reason: "cpu" },
+    cpuCount: 16,
+    memoryTotalBytes: 64 * 1024 ** 3,
   };
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
@@ -107,7 +100,7 @@ beforeEach(() => {
       return Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (path === DEBUG_PATH) {
       if (!debug) return new Response(null, { status: 404 });
-      if (method === "GET") return Response.json({ enabled: true });
+      if (method === "GET") return Response.json({ enabled: true, tracker: "Example Tracker" });
       expect(new Headers(init?.headers).get("x-paws-csrf")).toBe("token-1");
       return debug(body);
     }
@@ -122,29 +115,34 @@ beforeEach(() => {
       }
       return Response.json(limits);
     }
+    if (path === "/api/settings/restart")
+      return Response.json({ refusal: null, instance: "one", live: ["one"], working: 0 });
     if (path === "/api/settings/issue-vm/provider-order")
       return Response.json(method === "PUT" ? body : ["acme-vm", "harbor", "hetzner"]);
-    if (path === "/api/settings/vm-providers")
-      return Response.json({
-        plugins: [
-          { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: providerKeySet } },
-          { id: "harbor", label: "harbor", canPlace: true, status: { set: providerKeySet } },
-        ],
-      });
+    if (path === "/api/settings/vm-providers") {
+      const plugins = providers ?? [
+        { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: providerKeySet } },
+        { id: "harbor", label: "harbor", canPlace: true, status: { set: providerKeySet } },
+      ];
+      if (method === "PUT" && body.direct) network = { ...network, settings: body };
+      if (method === "PUT" && body.provider)
+        providers = plugins.map((plugin) =>
+          plugin.id === body.provider
+            ? { ...plugin, status: { ...(plugin.status as object), off: body.off } }
+            : plugin,
+        );
+      return Response.json({ plugins: providers ?? plugins, network });
+    }
     if (path === "/api/settings/issue-vm/spend") {
       if (method === "PUT")
         spend = {
           ...spend,
-          ...(body.monthlyLimitUsd === undefined ? {} : { monthlyLimitUsd: body.monthlyLimitUsd }),
-          snapshots: { ...(spend.snapshots as object), ...body.snapshots },
+          ...body,
         };
       return Response.json(spend);
     }
     if (path === "/api/settings/issue-vm/members")
       return Response.json({
-        defaultLimit: limits.perMember,
-        workspaceMax: limits.workspaceMax,
-        deleteAfterHours: limits.deleteAfterHours,
         failingDeletes,
         members: [member(), ...others],
       });
@@ -165,12 +163,6 @@ beforeEach(() => {
     if (path === "/api/runners/issue-vms") return Response.json({ vms });
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
-    if (path === `/api/runners/${RUNNER}/vm-host` && method === "PUT")
-      host = {
-        ...host,
-        settings: body,
-        slots: { slots: Math.floor(12 / body.vmVcpus), reason: "cpu" },
-      };
     return Response.json(host);
   }) as typeof fetch;
 });
@@ -188,10 +180,10 @@ const settle = async () => {
   await settleReactWork();
 };
 
-async function mount(admin = true) {
-  setSettingsAdmin(admin);
+async function mount() {
+  setSettingsAdmin(true);
   window.document.body.innerHTML = `${renderSettingsPage(
-    shownSettingsPage({ view: "workspace", page: "issue-vms" })!,
+    shownSettingsPage({ view: "workspace", page: "virtual-machines" })!,
   )}<div id="page-chrome"></div>`;
   const root = window.document.querySelector("#issue-vm-settings") as unknown as HTMLElement;
   createIssueVmSettings().mount(root, ENGINE);
@@ -199,11 +191,11 @@ async function mount(admin = true) {
   return root;
 }
 
-async function mountDebug(admin = true) {
-  setSettingsAdmin(admin);
-  window.document.body.innerHTML = renderSettingsPage("debug");
-  const root = window.document.querySelector("#debug-settings");
-  createDebugSettings().mount(root as unknown as HTMLElement | null, ENGINE);
+async function mountDebug() {
+  setSettingsAdmin(true);
+  window.document.body.innerHTML = renderSettingsPage("virtual-machines");
+  const root = window.document.querySelector("#test-vm");
+  createVmTest().mount(root as unknown as HTMLElement | null, ENGINE);
   await settle();
   return window.document.body as unknown as HTMLElement;
 }
@@ -255,10 +247,10 @@ test("an admin sees the mockup's groups in order, with the default beside each l
     "Deleted after 1 hour",
   ]);
   expect(
-    ["perMember", "workspaceMax", "deleteAfterHours", "spend-limit"].map(
+    ["perMember", "workspaceMax", "deleteAfterHours", "spend-limit", "member-spend-limit"].map(
       (id) => root.querySelector(`#issue-vm-${id}-default`)?.textContent,
     ),
-  ).toEqual(["Default 2", "Default 10", "Default 1 hour", "Default 50"]);
+  ).toEqual(["Default 2", "Default 10", "Default 1 hour", "Default 50", "Default 50"]);
   expect(root.querySelectorAll("details[open]").length).toBe(0);
   expect(window.document.querySelectorAll("#workspace-save #issue-vm-save")).toHaveLength(1);
   expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("");
@@ -286,6 +278,13 @@ test("one save sends only the settings that changed", async () => {
   ]);
   expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("80.00");
   expect(root.textContent).toContain("$40.00 of $80.00");
+  type(root, "#issue-vm-member-spend-limit", "25");
+  await save(root);
+  expect(puts().slice(2)).toEqual([
+    { method: "PUT", path: "/api/settings/issue-vm/spend", body: { memberMonthlyLimitUsd: 25 } },
+  ]);
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-member-spend-limit")!.value).toBe("25.00");
+  expect(root.textContent).toContain("$40.00 of $80.00");
 });
 
 test("a saved value outside the usual choices stays selectable", async () => {
@@ -302,14 +301,12 @@ test("Discard puts every saved field back", async () => {
   const root = await mount();
   type(root, "#issue-vm-perMember", "7");
   type(root, "#issue-vm-spend-limit", "9");
-  type(root, `#vm-host-${RUNNER}-vmVcpus`, "8");
   root
     .querySelector("#issue-vm-settings-form")!
     .dispatchEvent(new window.Event("reset", { bubbles: true, cancelable: true }) as never);
   await settle();
   expect(root.querySelector<HTMLSelectElement>("#issue-vm-perMember")!.value).toBe("2");
   expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("50.00");
-  expect(root.querySelector<HTMLInputElement>(`#vm-host-${RUNNER}-vmVcpus`)!.value).toBe("2");
   await save(root);
   expect(puts()).toEqual([]);
 });
@@ -329,9 +326,9 @@ test("a refused save keeps the edit and says what was already saved", async () =
   expect(feedback()).toBe("Issue VM settings saved.");
 });
 
-test("an unreadable or blank monthly limit does not send a PUT", async () => {
+test.each(["spend-limit", "member-spend-limit"])("a blank %s does not send a PUT", async (id) => {
   const root = await mount();
-  type(root, "#issue-vm-spend-limit", "");
+  type(root, `#issue-vm-${id}`, "");
   await save(root);
   expect(feedback()).toBe("Enter the monthly limit in US dollars.");
   expect(puts()).toEqual([]);
@@ -342,7 +339,7 @@ test("an issue VM Paws could not delete shows its failure, and none shows no sec
   failingDeletes = [
     { id: "01KVM", itemId: "PAS-9", memberUserId: "user-2", failure: "The VM host refused" },
   ];
-  const root = await mount(false);
+  const root = await mount();
   const failed = root.querySelector('[data-vm-delete-failing="01KVM"]');
   expect(failed?.textContent).toBe("01KVM for PAS-9 (Robin): The VM host refused");
   expect(failed?.closest('[role="alert"]')?.textContent).toContain("keeps retrying");
@@ -396,11 +393,9 @@ test("Issue VMs in use lists each VM with its state, place, size and age", async
 
 test("an unknown spend does not show an empty usage bar or a zero balance", async () => {
   spend = { ...spend, spentUsd: null };
-  for (const admin of [true, false]) {
-    const root = await mount(admin);
-    expect(root.querySelector("[data-spend-unknown]")?.textContent).toContain("on hold");
-    expect(root.textContent).not.toContain("$0.00 of");
-  }
+  const root = await mount();
+  expect(root.querySelector("[data-spend-unknown]")?.textContent).toContain("on hold");
+  expect(root.textContent).not.toContain("$0.00 of");
 });
 
 test("an unavailable provider keeps a recovery path in the issue VM table", async () => {
@@ -455,31 +450,31 @@ test("without a grant, Extra usage names the member using the most", async () =>
   expect(root.querySelector("#issue-vm-members .ds-fold-value")?.textContent).toBe("1 member");
 });
 
-test("an admin changes a host's VM size and sees the new slots", async () => {
+test("a VM host shows its machine and its VMs in use, with no size to fill in", async () => {
+  const vm = {
+    provider: "host",
+    memberName: "Robin",
+    failure: null,
+    spec: { vcpus: 2, memoryGb: 4 },
+    stateSince: Date.now(),
+  };
+  vms = [
+    { ...vm, identifier: "PAS-1", title: "PAS-1", hostRunnerName: "goldbox", state: "awake" },
+    { ...vm, identifier: "PAS-2", title: "PAS-2", hostRunnerName: "goldbox", state: "failed" },
+    { ...vm, identifier: "PAS-3", title: "PAS-3", hostRunnerName: null, state: "awake" },
+  ];
   const root = await mount();
-  const slots = () => root.querySelector(`[data-slots="${RUNNER}"]`)?.textContent;
-  expect(slots()).toBe("6 slots, limited by vCPU · each VM 2 vCPU / 4 GB / 30 GB disk");
-  const size = () => root.querySelector<HTMLSelectElement>(`#vm-host-size-${RUNNER}`)!;
-  expect(size().selectedOptions[0]?.textContent).toBe("2 vCPU / 4 GB / 30 GB disk");
-  size().value = "4/8/60";
-  change(size());
-  await save(root);
-  expect(puts().map((call) => call.body)).toEqual([
-    { vmVcpus: 4, vmMemoryGb: 8, vmDiskGb: 60, reserveVcpus: 4, reserveMemoryGb: 8 },
-  ]);
-  expect(slots()).toBe("3 slots, limited by vCPU · each VM 4 vCPU / 8 GB / 60 GB disk");
+  const shown = root.querySelector(`[data-vm-host="${RUNNER}"]`)!;
+  expect(shown.textContent).toBe("Machine16 vCPU / 64 GB memoryIssue VMs1 in use");
+  expect(shown.querySelector("input, select")).toBeNull();
 });
 
-test("a host size typed by hand shows as a custom size and is checked before it is sent", async () => {
+test("a VM host that has not reported its machine says so", async () => {
+  host = { ...host, cpuCount: null, memoryTotalBytes: null };
   const root = await mount();
-  const vcpus = `#vm-host-${RUNNER}-vmVcpus`;
-  type(root, vcpus, "3");
-  root.querySelector(vcpus)!.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
-  expect(root.querySelector<HTMLSelectElement>(`#vm-host-size-${RUNNER}`)!.value).toBe("custom");
-  type(root, vcpus, "99");
-  await save(root);
-  expect(feedback()).toBe("CPUs per VM on goldbox must be a whole number from 1 to 32.");
-  expect(puts()).toEqual([]);
+  expect(root.querySelector(`[data-vm-host="${RUNNER}"]`)!.textContent).toContain(
+    "not reported its CPUs and memory yet",
+  );
 });
 
 test("a revoked runner is neither listed as a VM host nor offered as a new one", async () => {
@@ -489,7 +484,7 @@ test("a revoked runner is neither listed as a VM host nor offered as a new one",
       ? Response.json({ runners: [{ id: RUNNER, name: "goldbox", status: "revoked" }] })
       : listing(input, init)) as typeof fetch;
   const root = await mount();
-  expect(root.querySelector("[data-host-size]")).toBeNull();
+  expect(root.querySelector("[data-vm-host]")).toBeNull();
   expect(root.querySelector("#vm-host-add")).toBeNull();
   expect(root.textContent).not.toContain("goldbox");
 });
@@ -508,7 +503,7 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
         ],
       });
     if (path.endsWith("/vm-host") && init?.method === "PUT") {
-      calls.push({ method: "PUT", path, body: JSON.parse(String(init.body)) });
+      calls.push({ method: "PUT", path, body: init.body });
       return Response.json(host);
     }
     if (path.endsWith("/vm-host"))
@@ -523,48 +518,16 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
     ]),
   ).toEqual([[RUNNER, "goldbox"]]);
   await submit(root, "[data-add-host]");
-  expect(puts()).toEqual([{ method: "PUT", path: `/api/runners/${RUNNER}/vm-host`, body: {} }]);
-  expect(root.querySelector(`[data-slots="${RUNNER}"]`)).not.toBeNull();
-});
-
-test("a member sees values, their own grant and VMs, and nothing to change", async () => {
-  grant = { id: "grant1", memberUserId: "user-2", limit: 4, endsAt: Date.parse("2099-02-01") };
-  spend = { ...spend, prices: { "acme-vm": 0.0525, harbor: 0.036 } };
-  const root = await mount(false);
-  expect(sections(root)).toEqual([
-    "Who may use them",
-    "Cost",
-    "Your issue VMs",
-    "Cloud providers",
-    "VM sizes",
+  expect(puts()).toEqual([
+    { method: "PUT", path: `/api/runners/${RUNNER}/vm-host`, body: undefined },
   ]);
-  expect(row(root, "Each member")).toBe("2 at once");
-  expect(row(root, "Whole workspace")).toBe("10 at once");
-  expect(row(root, "Sleeping VMs")).toBe("Deleted after 1 hour");
-  expect(row(root, "Your grant")).toBe("4 at once until 2099-02-01");
-  expect(row(root, "Workspace defaults")).toBe(
-    "Acme VMs 1 vCPU / 2 GB / 25 GB disk$0.0525/hrharbor 4 vCPU / 8 GB / 51 GB disk$0.036/hr",
-  );
-  expect(root.textContent).toContain("Members only see their own issue VMs.");
-  expect(window.document.querySelector("#settings-head-actions")?.textContent).toBe("View only");
-  expect(window.document.querySelector(".settings-lede")?.textContent).toContain(
-    "A workspace admin sets who may use them",
-  );
-  expect(root.querySelectorAll("input, select, button, form").length).toBe(0);
-  expect(window.document.querySelector("#issue-vm-save")).toBeNull();
-  expect(calls.every((call) => call.method === "GET")).toBe(true);
-  expect(calls.map((call) => call.path).toSorted()).toEqual([
-    "/api/runners/issue-vms",
-    "/api/settings/issue-vm/members",
-    "/api/settings/issue-vm/provider-order",
-    "/api/settings/issue-vm/spend",
-  ]);
+  expect(root.querySelector(`[data-vm-host="${RUNNER}"]`)).not.toBeNull();
 });
 
 test("Cost shows the month against the limit, the usual prices and every size", async () => {
   spend = { ...spend, prices: { "acme-vm": 0.0525, harbor: 0.036 } };
   const root = await mount();
-  expect(row(root, "This month")).toBe("November 2026$40.00 of $50.00");
+  expect(row(root, "Everyone this month")).toBe("November 2026$40.00 of $50.00");
   expect(root.querySelector(".settings-usage-fill")?.getAttribute("width")).toBe("80.00");
   expect(row(root, "Hourly prices")).toBe("Acme VMs$0.0525/hrharbor$0.036/hr");
   const prices = root.querySelector("#issue-vm-prices")!;
@@ -606,19 +569,11 @@ test("Cost keeps the prices when no VM provider plugin can start a VM", async ()
   expect(root.querySelector('[data-price="harbor"]')).not.toBeNull();
 });
 
-test("a spent budget stays visible to admins and members", async () => {
+test("a spent budget stays visible to admins", async () => {
   spend = { ...spend, spentUsd: 50 };
-  for (const admin of [true, false])
-    expect((await mount(admin)).querySelector("[data-spend-exhausted]")?.textContent).toContain(
-      "monthly limit is reached",
-    );
-});
-
-test("a member refused the spend sees the rest of the page and no error", async () => {
-  failing.add("GET /api/settings/issue-vm/spend");
-  const root = await mount(false);
-  expect(sections(root)).toEqual(["Who may use them", "Your issue VMs", "Cloud providers"]);
-  expect(root.querySelector('[role="alert"]')).toBeNull();
+  expect((await mount()).querySelector("[data-spend-exhausted]")?.textContent).toContain(
+    "monthly limit is reached",
+  );
 });
 
 test("each failed read says so in its own group", async () => {
@@ -649,16 +604,6 @@ test("a runner whose VM host lookup failed is not offered as a new host", async 
   const root = await mount();
   expect(root.querySelector("#vm-host-add")).toBeNull();
   expect(root.querySelector('[role="alert"]')?.textContent).toContain("Paws is restarting.");
-});
-
-test("members may open Issue VMs but no other workspace page", () => {
-  setSettingsAdmin(false);
-  expect(shownSettingsPage({ view: "workspace", page: "issue-vms" })).toBe("issue-vms");
-  expect(shownSettingsPage({ view: "workspace", page: "merging" })).toBe("account");
-  expect(settingsRedirect("/workspace/issue-vms")).toBeNull();
-  expect(settingsRedirect("/settings/issue-vms")).toBe("/workspace/issue-vms");
-  expect(settingsRedirect("/workspace/merging")).toBe("/settings/account");
-  expect(renderSettingsPage("issue-vms")).toContain('id="issue-vm-settings"');
 });
 
 test("a rejected grant keeps the chosen member, and a saved one clears the form", async () => {
@@ -728,11 +673,11 @@ test("a search for a collapsed grant field opens Add grant", async () => {
 
 test("admins can change placement order without editing provider configuration", async () => {
   const root = await mount();
-  const providers = root.querySelector("#vm-sizes")!;
-  expect(providers.querySelector('[data-vm-provider="harbor"] a')?.getAttribute("href")).toEndWith(
+  const cards = root.querySelector("#vm-sizes")!;
+  expect(cards.querySelector('[data-vm-provider="harbor"] a')?.getAttribute("href")).toEndWith(
     "/workspace/plugins/vm-provider/harbor",
   );
-  expect(providers.querySelector("select, input")).toBeNull();
+  expect(cards.querySelector("select, input:not([type=checkbox])")).toBeNull();
   await press(root, '[aria-label="Move harbor up"]');
   expect(puts()).toEqual([
     {
@@ -743,41 +688,139 @@ test("admins can change placement order without editing provider configuration",
   ]);
   expect(root.querySelector("ol li")?.textContent).toContain("1. harbor");
   expect(root.querySelector("[data-note=order]")?.textContent).toContain("moved to position 1");
-  expect(providers.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
-    "On for new VMsSettings",
+  expect(cards.querySelector('[data-vm-provider="harbor"]')?.textContent).toBe(
+    "On for new VMsMake new VMs hereharbor",
   );
   expect(calls.some(({ path }) => path.endsWith("/vm-sizes"))).toBe(false);
-  const memberView = await mount(false);
-  expect(memberView.querySelector("#vm-sizes")).toBeNull();
-  expect(memberView.querySelector("ol li")?.textContent).toBe("1. Acme VMs");
-  expect(memberView.querySelector("[data-move]")).toBeNull();
 });
 
-test("the old Member VMs page opens the VM sizes section", () => {
-  for (const admin of [true, false]) {
-    setSettingsAdmin(admin);
-    expect(settingsRedirect("/workspace/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
-    expect(settingsRedirect("/settings/member-vm")).toBe("/workspace/issue-vms#vm-sizes");
-  }
-});
-
-test("Issue VMs never loads the Debug tool", async () => {
-  debug = () => Response.json({});
+test("an admin turns a provider off and on, and sees why one can't be used", async () => {
+  providers = [
+    { id: "acme-vm", label: "Acme VMs", canPlace: true, status: { set: true } },
+    {
+      ...{ id: "harbor", label: "harbor", canPlace: true },
+      status: { set: true, check: { state: "rejected", message: "harbor refused the key." } },
+    },
+    {
+      ...{ id: "hetzner", label: "Hetzner Cloud", canPlace: false, managed: true },
+      ...{ note: "Restart Paws to apply the settings.", status: { set: true, off: false } },
+    },
+    {
+      ...{ id: "lagoon", label: "Lagoon", canPlace: false, installed: false },
+      status: { set: true, off: false },
+    },
+  ];
   const root = await mount();
-  expect(root.querySelector("#issue-vm-debug")).toBeNull();
-  expect(calls.some((call) => call.path === DEBUG_PATH)).toBe(false);
+  const card = (id: string) => root.querySelector(`[data-vm-provider="${id}"]`)!;
+  const toggle = (id: string) => root.querySelector<HTMLInputElement>(`[data-provider-on="${id}"]`);
+  expect(card("harbor").querySelector('[role="alert"]')?.textContent).toBe(
+    "harbor refused the key.",
+  );
+  expect(card("hetzner").textContent).toContain("Restart Paws to apply the settings.");
+  expect(card("lagoon").closest(".ds-setting")?.textContent).toContain(
+    "Its key and settings are kept.",
+  );
+  expect([toggle("hetzner"), toggle("lagoon")]).toEqual([null, null]);
+  const turn = async (checked: boolean) => {
+    toggle("acme-vm")!.checked = checked;
+    change(toggle("acme-vm"));
+    await settle();
+  };
+  await turn(false);
+  expect(card("acme-vm").textContent).toContain("Off for new VMs");
+  expect(card("acme-vm").textContent).toContain(
+    "Paws still cleans up the VMs it already made here.",
+  );
+  expect(toggle("acme-vm")!.checked).toBe(false);
+  await turn(true);
+  expect(card("acme-vm").textContent).toContain("On for new VMs");
+  expect(puts().map(({ body }) => body)).toEqual([
+    { provider: "acme-vm", off: true },
+    { provider: "acme-vm", off: false },
+  ]);
+  failing.add("PUT /api/settings/vm-providers");
+  await turn(false);
+  expect(toggle("acme-vm")!.checked).toBe(true);
+  expect(card("acme-vm").querySelector('[role="alert"]')?.textContent).toContain(
+    "Paws is restarting.",
+  );
 });
 
-test("debug capability is hidden when disabled and is not queried for a member", async () => {
+test("an admin chooses the network, its private networks and the preview host", async () => {
+  network = {
+    ...{ active: "example", choices: ["auto", "direct", "example"] },
+    next: { network: "example", reason: "An admin chose Example." },
+    automatic: "example",
+    settings: { network: "direct", direct: { private: ["10.8.0.0/24"], preview_host: null } },
+    check: { ok: true, detail: "Direct" },
+    reach: { vm: "paws-vm-1", ok: true, at: 1 },
+    ...{ setup: null, preview: null },
+  };
+  const root = await mount();
+  expect(sections(root).at(-1)).toBe("Network");
+  expect(row(root, "Network")).toContain("paws-vm-1 reached Paws");
+  expect(root.querySelector('a[href$="/workspace/plugins/network/example"]')).not.toBeNull();
+  type(root, "#issue-vm-network", "example");
+  type(root, "#issue-vm-network-private", "10.8.0.0/24, *.wg.example");
+  type(root, "#issue-vm-network-preview", " 10.8.0.12 ");
+  await save(root);
+  expect(puts()).toEqual([
+    {
+      method: "PUT",
+      path: "/api/settings/vm-providers",
+      body: {
+        network: "example",
+        direct: { private: ["10.8.0.0/24", "*.wg.example"], preview_host: "10.8.0.12" },
+      },
+    },
+  ]);
+  expect(feedback()).toBe("Issue VM settings saved. Restart Paws to apply the network.");
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-network-preview")!.value).toBe(
+    "10.8.0.12",
+  );
+});
+
+test("the network that applies after a restart is named with its reason and a restart button", async () => {
+  network = {
+    ...{ active: "direct", choices: ["auto", "direct", "example"], automatic: "example" },
+    next: { network: "example", reason: "Example is installed and has its key." },
+    settings: { network: "auto", direct: { private: [], preview_host: null } },
+    check: { ok: true, detail: "Direct" },
+    ...{ setup: null, reach: null, preview: null },
+  };
+  const root = await mount();
+  const select = root.querySelector<HTMLSelectElement>("#issue-vm-network")!;
+  expect([...select.options].map(({ text }) => text)).toEqual([
+    "Automatic (Example)",
+    "Direct",
+    "Example",
+  ]);
+  expect(select.value).toBe("auto");
+  for (const text of ["Runs nowDirect", "After a restartExample", "Example is installed and has"])
+    expect(row(root, "Network")).toContain(text);
+  await settleReactWork();
+  expect(root.querySelector("#issue-vm-network-restart button")?.textContent).toBe("Restart Paws");
+});
+
+test("a chosen network whose plugin is gone stays chosen and is named", async () => {
+  network = {
+    ...{ active: "direct", choices: ["auto", "direct"], automatic: "direct" },
+    next: { network: "direct", reason: "An admin chose Example, but its plugin isn't installed." },
+    settings: { network: "example", direct: { private: [], preview_host: null } },
+    check: { ok: true, detail: "Direct" },
+    ...{ setup: null, reach: null, preview: null },
+  };
+  const root = await mount();
+  const select = root.querySelector<HTMLSelectElement>("#issue-vm-network")!;
+  expect(select.selectedOptions[0]!.text).toBe("Example (not installed)");
+  expect(row(root, "Network")).toContain("its plugin isn't installed");
+  expect(root.querySelector("#issue-vm-network-restart")).toBeNull();
+});
+
+test("the VM test is off when it isn't set up", async () => {
   const root = await mountDebug();
   expect(root.querySelector("#issue-vm-debug")).toBeNull();
   expect(root.textContent).toContain("Not enabled for this workspace");
-  const capabilityChecks = calls.filter((call) => call.path === DEBUG_PATH).length;
-  debug = () => Response.json({});
-  const memberRoot = await mountDebug(false);
-  expect(memberRoot.querySelector("#debug-settings")).toBeNull();
-  expect(settingsRedirect("/workspace/debug")).toBe("/settings/account");
-  expect(calls.filter((call) => call.path === DEBUG_PATH)).toHaveLength(capabilityChecks);
 });
 
 test("an admin checks and refreshes the real test issue status without starting a VM", async () => {
@@ -786,7 +829,8 @@ test("an admin checks and refreshes the real test issue status without starting 
     expect(body).toEqual({ identifier: "TEST-123" });
     return Response.json({
       identifier: "TEST-123",
-      linearUrl: "https://linear.app/example/issue/TEST-123",
+      url: "https://issues.example.test/TEST-123",
+      tracker: "Example Tracker",
       delegated,
       ...(delegated
         ? {
@@ -814,7 +858,7 @@ test("an admin checks and refreshes the real test issue status without starting 
   expect(panel().textContent).toContain("Not delegated to Paws");
   expect(panel().textContent).toContain("Refresh status");
   expect(panel().querySelector("a")?.getAttribute("href")).toBe(
-    "https://linear.app/example/issue/TEST-123",
+    "https://issues.example.test/TEST-123",
   );
   delegated = true;
   await submit(root, "[data-vm-debug]");
@@ -841,12 +885,15 @@ test("editing the identifier invalidates an older response and its links", async
   pending.resolve(
     Response.json({
       identifier: "TEST-123",
-      linearUrl: "https://linear.app/example/issue/TEST-123",
+      url: "https://issues.example.test/TEST-123",
+      tracker: "Example Tracker",
       delegated: true,
     }),
   );
   await settle();
-  expect(root.querySelector("#issue-vm-debug")?.textContent).not.toContain("Open in Linear");
+  expect(root.querySelector("#issue-vm-debug")?.textContent).not.toContain(
+    "Open in Example Tracker",
+  );
   expect(root.querySelector<HTMLInputElement>("#issue-vm-test-identifier")?.value).toBe("TEST-124");
 });
 
@@ -854,7 +901,8 @@ test("tracking errors and unsafe response links do not leave a misleading run li
   debug = () =>
     Response.json({
       identifier: "TEST-123",
-      linearUrl: "https://linear.app.example.test/issue/TEST-123",
+      url: "http://issues.example.test/TEST-123",
+      tracker: "Example Tracker",
       pawsUrl: "//example.test/dashboard/issues/TEST-123",
       delegated: true,
     });

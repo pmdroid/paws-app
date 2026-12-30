@@ -29,7 +29,7 @@ export const RunnerResultSchema = z.strictObject({
   sessionId: z.string().max(512).optional(),
   account: RunnerAccountSchema.optional(),
   errorMessage: z.string().max(16384).optional(),
-  failureReason: z.enum(["out_of_memory", "worker_stalled"]).optional(),
+  failureReason: z.enum(["out_of_memory", "worker_stalled", "preparation_failed"]).optional(),
   identity: z
     .strictObject({
       session: z.string().max(512),
@@ -112,21 +112,14 @@ export const RunnerResultSchema = z.strictObject({
 
 export type RunnerResult = z.infer<typeof RunnerResultSchema>;
 
-/* Why: Stored results can hold a failed push from when runners pushed themselves, and a mark from
- * when reviews had a fallback agent. */
-export const StoredRunnerResultSchema = z.preprocess((stored) => {
-  if (typeof stored !== "object" || stored === null) return stored;
-  const result: Record<string, unknown> = { ...stored };
-  delete result.pushFailure;
-  if (typeof result.identity === "object" && result.identity !== null) {
-    const identity: Record<string, unknown> = { ...result.identity };
-    delete identity.fallback;
-    result.identity = identity;
-  }
-  return result;
-}, RunnerResultSchema);
-
 export const AGENT_SIGNED_OUT = /(?:Not logged in|Invalid API key) · Please run \/login/;
+
+export const agentNotReadyMessage = (agent: string) =>
+  `The installed ${agent} program is not ready, or asks for more than Paws allows.`;
+
+export function agentNotReady(agent: string, message: string | undefined): boolean {
+  return message === agentNotReadyMessage(agent);
+}
 
 export function withSignedOutAuth<T extends { authRequired: boolean; errorMessage?: string }>(
   result: T,

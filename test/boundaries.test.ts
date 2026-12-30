@@ -8,7 +8,7 @@ const PACKAGES = new URL("../packages/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
 const BOUNDARIES = new URL("./boundaries/", import.meta.url).pathname;
 
-const UNCHECKED = ["account-management", "probe-collector", "rulecheck-shadow"];
+const UNCHECKED = ["account-management", "rulecheck-shadow"];
 
 type ModuleName = string;
 
@@ -30,7 +30,7 @@ describe("module boundaries", () => {
     expect(nodeImports).toEqual([]);
   });
 
-  test("only the settings migration and the drivers of its own VMs name a VM provider of Paws", () => {
+  test("settings, dashboard and issue VMs name no VM provider of Paws", () => {
     const named = ["config", "settings", "issue-vm", "dashboard"]
       .flatMap((module) => walk(join(SRC, module)))
       .filter((file) => !relative(SRC, file).startsWith(join("dashboard", "dist")))
@@ -39,11 +39,17 @@ describe("module boundaries", () => {
       )
       .map((file) => relative(SRC, file))
       .sort();
-    expect(named).toEqual([
-      join("config", "vm-options-migration.ts"),
-      join("issue-vm", "index.ts"),
-      join("issue-vm", "own-vms.ts"),
-    ]);
+    expect(named).toEqual([]);
+  });
+
+  test("no rule in src depends on the name of a VM provider", () => {
+    const name = /["'](boat|hetzner|exe-dev)["']/.source;
+    const compares = new RegExp(`([!=]==?|case|includes\\()\\s*${name}|${name}\\s*[!=]==?`);
+    const files = walk(SRC)
+      .filter((file) => /(?<!\.test)\.tsx?$/.test(file))
+      .filter((file) => compares.test(readFileSync(file, "utf8")))
+      .map((file) => relative(SRC, file));
+    expect(files).toEqual([]);
   });
 
   test("every src directory has a boundary file and every boundary file names a src directory", () => {
@@ -332,12 +338,12 @@ describe("plugin import boundary", () => {
   test("Paws ships none of its plugins", () => {
     const file = join(SRC, "plugins/index.ts");
     let source = readFileSync(file, "utf8");
-    // Why: Runners still start their own copy of each agent, and it needs these parts.
+    // Why: Runners need their own agent launchers and the pinned Rulecheck CLI protocol.
     for (const part of [
-      "claude/src/session",
-      "codex/src/session",
-      "opencode/src/session",
-      "codex/src/plugin",
+      "claude/src/runner",
+      "codex/src/runner",
+      "opencode/src/runner",
+      "rulecheck/src/runner",
     ]) {
       expect(source).toContain(`"../../packages/plugin-${part}"`);
       source = source.replace(`"../../packages/plugin-${part}"`, `"runner"`);

@@ -9,6 +9,8 @@ export type RunnerSetupHold = {
   reason: RunnerSetupNeed["reason"];
   runnerId: string | null;
   agent: string | null;
+  provider: string | null;
+  workspacePays: boolean;
   runId: string | null;
   since: number;
   notifiedAt: number | null;
@@ -22,6 +24,8 @@ function holdColumns(q: Q) {
     reason: sql<RunnerSetupHold["reason"]>`${runnerSetupHold.reason}`,
     runnerId: runnerSetupHold.runnerId,
     agent: runnerSetupHold.agent,
+    provider: runnerSetupHold.provider,
+    workspacePays: runnerSetupHold.workspacePays,
     runId: runnerSetupHold.runId,
     since: runnerSetupHold.since,
     notifiedAt: runnerSetupHold.notifiedAt,
@@ -60,6 +64,8 @@ type HoldInput = {
   reason: RunnerSetupHold["reason"];
   runnerId?: string | null;
   agent?: string | null;
+  provider?: string | null;
+  workspacePays?: boolean;
   runId?: string | null;
   now: number;
 };
@@ -71,6 +77,8 @@ export function* holdForRunnerSetupSteps(q: Q, input: HoldInput): Steps<RunnerSe
     reason: input.reason,
     runnerId: input.runnerId ?? null,
     agent: input.agent ?? null,
+    provider: input.provider ?? null,
+    workspacePays: input.workspacePays ?? false,
   };
   yield* q.exec(
     q.orm
@@ -78,7 +86,12 @@ export function* holdForRunnerSetupSteps(q: Q, input: HoldInput): Steps<RunnerSe
       .values({ itemId: input.itemId, ...hold, runId: input.runId ?? null, since: input.now })
       .onConflictDoUpdate({
         target: runnerSetupHold.itemId,
-        set: { ...hold, runId: sql`COALESCE(excluded.run_id,${runnerSetupHold.runId})` },
+        set: {
+          ...hold,
+          runId: sql`COALESCE(excluded.run_id,${runnerSetupHold.runId})`,
+          // Why: A person has to hear when the work waits for something else than they were told.
+          notifiedAt: sql`CASE WHEN (${runnerSetupHold.reason}, ${runnerSetupHold.runnerId}, ${runnerSetupHold.agent}, ${runnerSetupHold.provider}, ${runnerSetupHold.workspacePays}) IS NOT DISTINCT FROM (excluded.reason, excluded.runner_id, excluded.agent, excluded.provider, excluded.workspace_pays) THEN ${runnerSetupHold.notifiedAt} END`,
+        },
       }),
   );
   return (yield* getRunnerSetupHoldSteps(q, input.itemId))!;
@@ -124,6 +137,19 @@ export function* releaseRunnerSetupHoldSteps(q: Q, itemId: string, now?: number)
         }),
     );
   return true;
+}
+
+// Why: The run that a hold stopped goes on once the hold ends, so its agents and providers still count.
+export function* runnerSetupKeepsRunSteps(q: Q, itemId: string, runId: string): Steps<boolean> {
+  const { runnerSetupResume } = q.t;
+  if ((yield* getRunnerSetupHoldSteps(q, itemId))?.runId === runId) return true;
+  const row = yield* q.one(
+    q.orm
+      .select({ runId: runnerSetupResume.runId })
+      .from(runnerSetupResume)
+      .where(eq(runnerSetupResume.itemId, itemId)),
+  );
+  return row?.runId === runId;
 }
 
 export function* takeRunnerSetupResumeSteps(q: Q, itemId: string, runId: string): Steps<boolean> {

@@ -1,5 +1,6 @@
 import type { IssueDetailResponse, StatusCloseoutAttempt } from "../contract";
 import { esc, safeHref } from "./format";
+import { viewOnCodeHost } from "./running-code-host";
 import { statusGlyph } from "./ui/design-markup";
 import { detailGlyph } from "./issue-detail";
 
@@ -74,7 +75,7 @@ export function ciRunsSection(runs: CiRuns): string {
             <code class="font-mono" title="${esc(run.head)}">${esc(run.head.slice(0, 7))}</code>
             <span>Attempt ${run.attempt}</span>
             ${ciTime(run)}
-            ${href ? `<a class="issue-text-action" href="${esc(href)}">View on GitHub</a>` : ""}
+            ${href ? `<a class="issue-text-action" href="${esc(href)}">${viewOnCodeHost()}</a>` : ""}
           </div>
           ${failedJobs(run)}
         </li>`;
@@ -116,7 +117,7 @@ export function ciRunsRail(runs: CiRuns): string {
               )
               .join("")}</ul>`
           : "";
-      return `<div class="issue-fold-row" role="listitem" data-ci-run="${failed ? "failed" : running ? "running" : passed ? "passed" : "other"}">${glyph}<span class="issue-fold-label">${run.kind === "candidate" ? "Candidate" : "Pull request"} <code title="${esc(run.head)}">${esc(run.head.slice(0, 7))}</code></span><small>${esc(state)}${run.attempt > 1 ? ` · attempt ${run.attempt}` : ""}</small></div>${href || jobs ? `<div class="issue-fold-note">${jobs}${href ? `<a class="issue-text-action" href="${esc(href)}">View on GitHub</a>` : ""}</div>` : ""}`;
+      return `<div class="issue-fold-row" role="listitem" data-ci-run="${failed ? "failed" : running ? "running" : passed ? "passed" : "other"}">${glyph}<span class="issue-fold-label">${run.kind === "candidate" ? "Candidate" : "Pull request"} <code title="${esc(run.head)}">${esc(run.head.slice(0, 7))}</code></span><small>${esc(state)}${run.attempt > 1 ? ` · attempt ${run.attempt}` : ""}</small></div>${href || jobs ? `<div class="issue-fold-note">${jobs}${href ? `<a class="issue-text-action" href="${esc(href)}">${viewOnCodeHost()}</a>` : ""}</div>` : ""}`;
     })
     .join("")}</div></section>`;
 }

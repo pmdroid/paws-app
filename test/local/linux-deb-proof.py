@@ -11,7 +11,6 @@ ROOT = pathlib.Path("/proof")
 spec = importlib.util.spec_from_file_location("source", ROOT / "source.py")
 source = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(source)
-source.installer.release.COMMAND_ENV = {**source.installer.release.COMMAND_ENV, "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
 run = source.run
 
 
@@ -19,40 +18,11 @@ def main():
     if os.getuid() != 0 or pathlib.Path("/opt/paws-runner").exists():
         raise RuntimeError("Use a fresh disposable root namespace")
     source.provision_tools()
-    fixture = ROOT / "systemctl-fixture.py"
-    original_fixture = fixture.read_text()
-    fixture.write_text(original_fixture.replace('elif args[0] not in ("list-units","stop","daemon-reload","enable","disable"): sys.exit(1)', '''elif args[0]=="is-enabled":
- enabled=pathlib.Path("/proof/enabled-services.json")
- if not enabled.exists() or args[-1] not in json.loads(enabled.read_text()): sys.exit(1)
- print("enabled")
-elif args[0]=="is-active":
- services=json.loads(pathlib.Path("/proof/active-services.json").read_text())
- sys.exit(0 if args[-1] in services else 3)
-elif args[0] in ("start","stop"):
- path=pathlib.Path("/proof/active-services.json")
- services=set(json.loads(path.read_text()))
- names={name for name in args[1:] if name!="--"}
- services=services|names if args[0]=="start" else services-names
- path.write_text(json.dumps(sorted(services)))
-elif args[0]=="daemon-reload" and pathlib.Path("/proof/reload-unavailable").exists(): sys.exit(1)
-elif args[0] not in ("list-units","daemon-reload","enable","disable"): sys.exit(1)'''))
-    assert fixture.read_text() != original_fixture, "the proof's systemctl states replace the fixture's catch-all"
-    services = ROOT / "active-services.json"
-    services.write_text("[]")
     observations = []
     with tempfile.TemporaryDirectory(prefix="paws-deb-proof-") as temporary:
         root = pathlib.Path(temporary)
-        manifest = root / "manifest.json"
-        artifact = ROOT / "package/artifact.tar"
+        first = source.build(root, "0.1.1")
         original = json.loads((ROOT / "package/manifest.json").read_text())
-        def build(version, success=True):
-            manifest.write_text(json.dumps({**original, "version": version}))
-            output = root / version
-            run(["/usr/bin/python3", "-I", "-B", str(ROOT / "deb-package.py"), "--manifest", str(manifest), "--artifact", str(artifact), "--output", str(output)], success)
-            return next(output.glob("*.deb"), None)
-        def install(package, success=True):
-            return run(["/usr/bin/dpkg", "--force-depends", "--install", str(package)], success)
-        first = build("0.1.1")
         architecture = {"linux-x64": "amd64", "linux-arm64": "arm64"}[original["platform"]]
         assert run(["/usr/bin/dpkg-deb", "--field", str(first), "Architecture"]).strip() == architecture
         depends = run(["/usr/bin/dpkg-deb", "--field", str(first), "Depends"])
@@ -60,112 +30,60 @@ elif args[0] not in ("list-units","daemon-reload","enable","disable"): sys.exit(
         with first.open("rb") as completed:
             digest = hashlib.file_digest(completed, "sha256").hexdigest()
         assert first.with_suffix(".deb.sha256").read_text() == f"{digest}  {first.name}\n"
-        install(first)
-        assert run(["/opt/paws-runner/bin/bun", "--version"]).strip() == "1.4.4"
-        runner_bin = pathlib.Path("/opt/paws-runner/bin/paws-runner")
-        assert runner_bin.is_symlink() and os.readlink(runner_bin) == "../current/bin/paws-runner" and runner_bin.read_bytes() == source.installer.release.RUNNER_LAUNCHER
-        assert "ExecStart=/opt/paws-runner/bin/paws-runner runner daemon --config /etc/paws-runner/config.json\n" in pathlib.Path("/etc/systemd/system/paws-runner.service").read_text()
-        assert "ExecStart=/opt/paws-runner/bin/paws-runner runner worker --execution-id %i\n" in pathlib.Path("/etc/systemd/system/paws-agent@.service").read_text()
-        assert run(["/opt/paws-runner/bin/claude", "--version"]).strip()
-        assert run(["/opt/paws-runner/bin/codex", "--version"]).strip()
+        contents = run(["/usr/bin/dpkg-deb", "--contents", str(first)])
+        assert "./opt/paws-runner/VERSION" in contents and "./usr/lib/systemd/system/paws-runner.service" in contents and "artifact.tar" not in contents
+        observations.append({"name": "the package carries the runner's files, its units in /usr/lib and no second archive", "passed": True})
+        marker = pathlib.Path("/etc/paws-runner/vm-host")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        source.install(first)
+        source.assert_installed("0.1.1", "vm-host")
         runner = pwd.getpwnam("paws-runner")
-        agent = pwd.getpwnam("paws-agent")
         markers = []
-        for account in (runner, agent):
-            path = pathlib.Path(account.pw_dir) / "preserved-proof"
+        for directory in ("/var/lib/paws-runner", "/var/lib/paws-agent"):
+            path = pathlib.Path(directory) / "preserved-proof"
             path.write_text("preserved local identity state")
             path.chmod(0o600)
-            os.chown(path, account.pw_uid, account.pw_gid)
+            os.chown(path, runner.pw_uid, runner.pw_gid)
             markers.append(path)
         config = pathlib.Path("/etc/paws-runner/config.json")
         config.write_text("{}")
         config.chmod(0o640)
         os.chown(config, 0, runner.pw_gid)
-        observations.append({"name": "native Debian package installs real Bun and provider launchers with separate accounts", "passed": True})
-        inode = pathlib.Path("/opt/paws-runner/current").resolve().stat().st_ino
-        install(first)
-        assert pathlib.Path("/opt/paws-runner/current").resolve().stat().st_ino == inode
-        observations.append({"name": "same-version dpkg reinstall preserves the runtime inode", "passed": True})
-        active = ["paws-runner.service"]
-        services.write_text(json.dumps(active))
-        run(["/usr/bin/python3", "-I", "-B", "/usr/lib/paws-runner-package/deb-control.py", "configure"])
-        assert set(json.loads(services.read_text())) == set(active)
-        observations.append({"name": "direct postinst reconfiguration restores active services without a preceding prerm", "passed": True})
-        for operation, abort in (("upgrade", "abort-upgrade"), ("remove", "abort-remove"), ("deconfigure", "abort-deconfigure"), ("upgrade", "failed-upgrade")):
-            run(["/bin/sh", "/var/lib/dpkg/info/paws-runner.prerm", operation, "0.1.2"])
-            assert json.loads(services.read_text()) == []
-            script = "postrm" if abort == "failed-upgrade" else "postinst"
-            run(["/bin/sh", "/var/lib/dpkg/info/paws-runner." + script, abort, "0.1.2"])
-            assert set(json.loads(services.read_text())) == set(active)
-        observations.append({"name": "real package maintainer abort paths restore previously active services", "passed": True})
-        second = build("0.1.2")
-        worker = ROOT / "active-worker"
-        worker.write_text("paws-agent@01K00000000000000000000000.service")
-        install(second, False)
-        assert pathlib.Path("/opt/paws-runner/current").resolve().name == "0.1.1"
-        assert set(json.loads(services.read_text())) == set(active)
-        worker.unlink()
-        observations.append({"name": "actual dpkg upgrade refuses active execution without stopping its daemon", "passed": True})
-        recorded = pathlib.Path("/var/lib/paws-runner-install/release.json")
-        previous = json.loads(recorded.read_text())
-        previous["releaseKeyFingerprint"] = "previous-ed25519-fingerprint"
-        recorded.write_text(json.dumps(previous))
-        install(second)
-        assert json.loads(recorded.read_text())["releaseKeyFingerprint"] == "apt"
-        assert pathlib.Path("/opt/paws-runner/current").resolve().name == "0.1.2"
-        assert set(json.loads(services.read_text())) == set(active)
+        source.systemctl_calls()
+        observations.append({"name": "a fresh install on a VM host", "passed": True})
+        source.install(first)
+        source.assert_installed("0.1.1", "vm-host")
+        assert source.systemctl_calls()[-1] == ["try-restart", "--", "paws-runner.service"]
+        observations.append({"name": "a reinstall of the same release puts the same files in place and restarts a running runner", "passed": True})
+        second = source.build(root, "0.1.2")
+        source.install(second)
+        source.assert_installed("0.1.2", "vm-host")
+        calls = source.systemctl_calls()
+        assert calls[-1] == ["try-restart", "--", "paws-runner.service"], calls
+        assert not any(call[0] in ("stop", "disable") for call in calls), calls
         assert all(path.read_text() == "preserved local identity state" for path in markers)
-        assert json.loads(config.read_text()) == {"agentUser": "paws-agent"}
+        assert json.loads(config.read_text()) == {}
         assert (config.stat().st_uid, config.stat().st_gid, config.stat().st_mode & 0o7777) == (0, runner.pw_gid, 0o640)
-        observations.append({"name": "upgrade restarts previously active services and preserves configuration and agent state", "passed": True})
-        enabled = ROOT / "enabled-services.json"
-        enabled.write_text(json.dumps(active))
-        services.write_text("[]")
-        install(second)
-        assert set(json.loads(services.read_text())) == set(active)
-        enabled.unlink()
-        services.write_text("[]")
-        install(second)
-        assert json.loads(services.read_text()) == []
-        services.write_text(json.dumps(active))
-        observations.append({"name": "reinstall starts an enabled runner that was stopped and leaves a disabled stopped runner alone", "passed": True})
-        original_groups = source.add_docker_group()
-        try:
-            configured = json.loads(run(["/usr/bin/python3", "-I", "-B", "/usr/lib/paws-runner-package/deb-control.py", "configure"], env={"PAWS_RUNNER_DOCKER_ACCESS": "grant"}).strip().splitlines()[-1])
-            assert configured["docker"]["status"] == "absent" and configured["docker"]["dockerGroup"]["status"] == "group-kept", configured["docker"]
-            assert source.docker_group_members() == ["paws-runner"] and set(json.loads(services.read_text())) == set(active)
-            assert not source.installer.DOCKER_UNIT.exists()
-            observations.append({"name": "package configuration without Docker Engine sets up no daemon and leaves a docker group membership Paws did not add", "passed": True})
-            source.installer.write_atomic(source.installer.DOCKER_GROUP_GRANT, json.dumps({"added": True}).encode(), 0o600)
-            install(second)
-            assert source.docker_group_members() == [] and not source.installer.DOCKER_GROUP_GRANT.exists()
-            assert set(json.loads(services.read_text())) == set(active)
-            observations.append({"name": "an upgrade removes the docker group membership Paws recorded adding", "passed": True})
-        finally:
-            pathlib.Path("/etc/group").write_text(original_groups)
-        refused = run(["/bin/sh", "-c", f"/usr/bin/dpkg --force-depends --install {first} 2>&1 || true"])
-        assert "Release version must advance the installed version" in refused, refused
-        assert run(["/usr/bin/dpkg-query", "--show", "--showformat", "${Status} ${Version}", "paws-runner"]) == "install ok installed 0.1.2"
-        assert pathlib.Path("/opt/paws-runner/current").resolve().name == "0.1.2"
-        assert set(json.loads(services.read_text())) == set(active)
-        observations.append({"name": "dpkg downgrade fails before stopping the installed release", "passed": True})
-        unavailable = ROOT / "reload-unavailable"
-        unavailable.touch()
+        observations.append({"name": "an upgrade between two releases on a VM host replaces the files, keeps configuration and state, and restarts the runner", "passed": True})
         run(["/usr/bin/dpkg", "--remove", "paws-runner"])
-        unavailable.unlink()
+        calls = source.systemctl_calls()
+        assert ["disable", "--now", "--", "paws-runner.service", "paws-runner-agents.path", "paws-runner-packages.path"] in calls, calls
         assert not pathlib.Path("/opt/paws-runner").exists()
-        assert json.loads(services.read_text()) == []
+        assert not pathlib.Path("/usr/lib/systemd/system/paws-runner.service").exists()
         assert all(path.exists() for path in markers) and config.exists()
-        observations.append({"name": "removal stops services and removes runtime despite unavailable systemd reload, preserving local state", "passed": True})
-        install(second)
-        assert pathlib.Path("/opt/paws-runner/current").resolve().name == "0.1.2"
+        observations.append({"name": "removal stops the runner, removes its files and keeps local state and configuration", "passed": True})
+        source.install(second)
+        source.assert_installed("0.1.2", "vm-host")
         run(["/usr/bin/dpkg", "--purge", "paws-runner"])
-        assert not config.exists() and all(path.exists() for path in markers)
+        assert not config.exists() and not pathlib.Path("/var/lib/paws-runner-install").exists() and all(path.exists() for path in markers)
         observations.append({"name": "reinstall after removal succeeds and purge removes configuration without deleting agent state", "passed": True})
-        artifact.write_bytes(artifact.read_bytes() + b"tampered")
-        run(["/usr/bin/python3", "-I", "-B", str(ROOT / "deb-package.py"), "--manifest", str(manifest), "--artifact", str(artifact), "--output", str(root / "invalid")], False)
+        tampered = root / "tampered.tar"
+        tampered.write_bytes((ROOT / "package/artifact.tar").read_bytes() + b"tampered")
+        manifest = root / "manifest-0.1.2.json"
+        run(["/usr/bin/python3", "-I", "-B", str(ROOT / "deb-package.py"), "--manifest", str(manifest), "--artifact", str(tampered), "--output", str(root / "invalid")], False)
         assert not list((root / "invalid").glob("*.deb"))
-        observations.append({"name": "invalid payload digest produce no Debian package", "passed": True})
+        observations.append({"name": "an archive that differs from its manifest produces no package", "passed": True})
     print(json.dumps({"observations": observations, "systemctlLifecycle": "recording fixture", "packageManager": "real dpkg with dependency resolution bypassed in disposable namespace", "architecture": architecture}))
 
 

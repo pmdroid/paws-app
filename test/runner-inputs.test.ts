@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { join } from "node:path";
 import { readFileSync, readdirSync, rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
@@ -8,13 +9,12 @@ import { accountSafeEvent } from "../src/runner-worker/account-events";
 import { checkoutInputs, targetEnvironments } from "../src/runner-worker/secrets";
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
 import {
   RunnerCommandSchema,
   RunnerInputFileSchema,
   RunnerInputFilesSchema,
-  signRunnerCommand,
-  verifyRunnerCommand,
+  runnerCommandEnvelope,
+  checkRunnerCommand,
   type RunnerCommand,
 } from "../src/runner-protocol";
 
@@ -119,6 +119,15 @@ test("a signed run contains only secret metadata and the worker isolates targets
     preview: { TEST_DB: "value-for-preview" },
     agent: { TEST_AGENT: "value-for-agent" },
   });
+  for (const name of ["ANTHROPIC_BASE_URL", "OPENCODE_CONFIG_PROJECT_DISABLE"]) {
+    const secrets = { fileId: 0, targets: { [name]: ["agent"] } };
+    const values = Buffer.from(JSON.stringify({ [name]: "0" }));
+    expect(() =>
+      targetEnvironments(RunnerCommandSchema.parse({ ...input, secrets }), [
+        { mimeType, bytes: values },
+      ]),
+    ).toThrow("reserved run secret");
+  }
   expect(
     RunnerCommandSchema.safeParse({ ...input, secrets: { ...input.secrets, fileId: 1 } }).success,
   ).toBe(false);
@@ -137,27 +146,16 @@ test("a signed run contains only secret metadata and the worker isolates targets
   if (both.type !== "run") throw new Error("Expected run");
   expect(checkoutInputs(both, ["photo", "skills", "secret"])).toEqual(["photo"]);
 });
-test("input metadata is signed with the exact run and repository authority", () => {
-  const keys = generateKeyPairSync("ed25519");
-  const envelope = signRunnerCommand({ keyId: "key", privateKey: keys.privateKey, command });
+test("input metadata reaches the runner unchanged and only on agent work", () => {
+  const envelope = runnerCommandEnvelope(command);
   const context = {
-    trustedKeys: new Map([["key", keys.publicKey]]),
+    agentRules: runnerAgentRules,
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,
-    allowedRepositories: ["fixture/repo"],
     claimCommand: () => true,
   };
-  const verified = verifyRunnerCommand(envelope, context);
-  expect(verified.ok).toBe(true);
-  const modified = JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8"));
-  modified.inputFiles[0].sha256 = "c".repeat(64);
-  expect(
-    verifyRunnerCommand(
-      { ...envelope, payload: Buffer.from(JSON.stringify(modified)).toString("base64url") },
-      context,
-    ),
-  ).toEqual({ ok: false, reason: "invalid_signature" });
+  expect(checkRunnerCommand(envelope, context)).toEqual({ ok: true, command });
   expect(RunnerCommandSchema.safeParse({ ...command, type: "review" }).success).toBe(true);
   expect(
     RunnerCommandSchema.safeParse({
@@ -208,32 +206,13 @@ test("private input storage recovers Unicode manifests, directory faults and int
   expect(proof.observations.every((value: { passed: boolean }) => value.passed)).toBe(true);
 });
 
-test("skill bundle purpose and digest are bound to a signed implementation command", () => {
+test("a skill bundle is named only by an implementation command", () => {
   const skills = {
     ...command,
     skillsInputId: 0,
     inputFiles: [{ ...file, mimeType: "application/vnd.paws.skills+json" }],
   };
-  const keys = generateKeyPairSync("ed25519");
-  const envelope = signRunnerCommand({
-    keyId: "key",
-    privateKey: keys.privateKey,
-    command: skills,
-  });
-  const changed = { ...skills, skillsInputId: undefined };
-  expect(
-    verifyRunnerCommand(
-      { ...envelope, payload: Buffer.from(JSON.stringify(changed)).toString("base64url") },
-      {
-        trustedKeys: new Map([["key", keys.publicKey]]),
-        runnerId: "runner",
-        workspaceId: "workspace",
-        now: 2,
-        allowedRepositories: ["fixture/repo"],
-        claimCommand: () => true,
-      },
-    ),
-  ).toEqual({ ok: false, reason: "invalid_signature" });
+  expect(RunnerCommandSchema.safeParse(skills).success).toBe(true);
   expect(RunnerCommandSchema.safeParse({ ...skills, type: "review" }).success).toBe(false);
   expect(RunnerCommandSchema.safeParse({ ...skills, skillsInputId: 1 }).success).toBe(false);
   expect(RunnerCommandSchema.safeParse({ ...command, skillsInputId: 0 }).success).toBe(false);

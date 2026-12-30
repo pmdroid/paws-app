@@ -61,15 +61,15 @@ function segmentMatches(pattern: string, text: string): boolean {
   while (textIndex < textChars.length) {
     const patternChar = patternChars[patternIndex];
     const textChar = textChars[textIndex];
-    if (patternIndex < patternChars.length && (patternChar === "?" || patternChar === textChar)) {
-      patternIndex += 1;
-      textIndex += 1;
-      continue;
-    }
     if (patternIndex < patternChars.length && patternChar === "*") {
       star = patternIndex;
       starText = textIndex;
       patternIndex += 1;
+      continue;
+    }
+    if (patternIndex < patternChars.length && (patternChar === "?" || patternChar === textChar)) {
+      patternIndex += 1;
+      textIndex += 1;
       continue;
     }
     if (star === undefined) return false;

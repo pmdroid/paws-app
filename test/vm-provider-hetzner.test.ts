@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import {
   enrollRunnerSteps,
   insertPluginPackageSteps,
@@ -23,17 +24,18 @@ import {
   updateSettingSteps,
   vmAllocationForUpdateSteps,
 } from "../src/db";
-import { createIssueVmSweep, recordIssueVmSteps } from "../src/issue-vm";
+import { createIssueVmSweep, createNewVmRunnerRelease, recordIssueVmSteps } from "../src/issue-vm";
 import { createCloudIssueVmDrivers } from "../src/issue-vm/cloud";
 import { vmSetupKey } from "../src/issue-vm/plugin-setup";
 import { startInstalledPlugins, takeInstalledVms } from "../src/plugin-packages";
+import type { SetupVmPlugin } from "../src/plugins";
 import { createHetznerVmPlugin as sourceHetzner } from "../packages/plugin-hetzner/src/plugin";
-import { MINIMUM_RUNNER_VERSION } from "../src/runner-protocol";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { hetznerHost } from "./hetzner-setup";
 import { packagedPlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import { pluginPage } from "./plugin-page";
+import { CURRENT_RUNNER_RELEASE, seed } from "./pglite-fixtures";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 
 const vm = "paws-vm-hetzner-fixture";
@@ -60,6 +62,7 @@ type Server = {
   };
 };
 type FixtureOptions = {
+  token?: string;
   name?: string;
   onPowerOn?(startupData: string): Promise<void>;
   missingFirewall?: boolean;
@@ -78,6 +81,7 @@ type FixtureOptions = {
   wrongManagedClaim?: boolean;
   firewallCreateGate?: { entered(): void; proceed: Promise<void> };
   loseFirewallResponse?: "before" | "after";
+  noPricing?: boolean;
 };
 
 type Kind = "source" | "package";
@@ -90,7 +94,7 @@ beforeAll(async () => {
 });
 
 function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
-  const { name: vmName = vm } = fail;
+  const { name: vmName = vm, token = "fixture-only-token" } = fail;
   let startupData = "";
   const calls: Array<{ path: string; method: string | undefined; body?: unknown }> = [];
   let server: Server | null = null;
@@ -101,9 +105,11 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
 
   async function fetch(url: string, init: RequestInit): Promise<Response> {
     const parsed = new URL(url);
+    const checksum = /\/releases\/download\/.+\/(.+\.deb)\.sha256$/.exec(parsed.pathname);
+    if (checksum) return new Response(`${"b".repeat(64)}  ${checksum[1]}`);
     expect(parsed.origin).toBe("https://api.hetzner.cloud");
     expect(init.redirect).toBe("error");
-    expect(new Headers(init.headers).get("authorization")).toBe("Bearer fixture-only-token");
+    expect(new Headers(init.headers).get("authorization")).toBe(`Bearer ${token}`);
     const path = parsed.pathname.replace(/^\/v1/, "") + parsed.search;
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
     calls.push({ path, method: init.method, body });
@@ -159,8 +165,29 @@ function hetznerApi(fail: FixtureOptions = {}, kind: Kind = "source") {
                 : [],
           },
         });
+      case "GET /pricing":
+        if (fail.noPricing)
+          return Response.json({ error: { code: "unavailable" } }, { status: 503 });
+        return Response.json({
+          pricing: {
+            currency: "USD",
+            server_types: [
+              { name: "cpx22", prices: [{ location: "hel1", price_hourly: { gross: "0.040" } }] },
+            ],
+            primary_ips: [
+              { type: "ipv4", prices: [{ location: "hel1", price_hourly: { gross: "0.002" } }] },
+            ],
+          },
+        });
       case "GET /server_types?name=cpx22":
-        return Response.json({ server_types: [{ name: "cpx22", cores: 2, memory: 4, disk: 80 }] });
+        return Response.json({
+          server_types: [
+            {
+              ...{ name: "cpx22", cores: 2, memory: 4, disk: 80, architecture: "x86" },
+              prices: [{ location: "hel1" }],
+            },
+          ],
+        });
       case "POST /servers": {
         if (fail.createError) {
           return Response.json(
@@ -277,7 +304,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   test("Hetzner creates an unbooted server and verifies the firewall before first boot", async () => {
     const w = fixture();
     const { adapter, capabilities } = w.open();
-    expect(capabilities).toMatchObject({ exec: false, sleep: true, closeInbound: true });
+    expect(capabilities).toMatchObject({ exec: false, sleep: true });
     expect(Object.keys(adapter)).not.toContain("exec");
     expect(await adapter.status(vm)).toBe("missing");
     expect(await adapter.create(vm, { startupData: cloudInit, cpu: 2 }, "slot-1")).toEqual({
@@ -309,7 +336,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
       "GET /firewalls/900",
       "POST /servers/75/actions/poweron",
     ]);
-    await adapter.closeInbound(vm);
+    expect(await adapter.verifyNetwork(vm)).toEqual({ inbound: "closed", outbound: "open" });
     expect(await adapter.status(vm)).toBe("running");
     await adapter.sleep(vm);
     await adapter.sleep(vm);
@@ -327,7 +354,11 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     const config = { ...options, firewallId: undefined };
     const plugin = w.open(config);
     const { adapter } = plugin;
-    expect(await plugin.checkKey()).toMatchObject({ state: "limited" });
+    // Why: Paws makes this firewall with the first server, so a key without one is fine.
+    expect(await plugin.checkKey()).toMatchObject({
+      state: "working",
+      facts: [{ name: "key" }, { text: "Paws creates it with the first server" }],
+    });
     expect(await adapter.status(vm)).toBe("missing");
     expect(w.count("POST", "/firewalls")).toBe(0);
     await adapter.create(vm, { startupData: cloudInit }, "slot-1");
@@ -340,7 +371,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     });
     expect(server?.body).not.toHaveProperty("networks");
     const restarted = w.open(config).adapter;
-    await restarted.closeInbound(vm);
+    await restarted.verifyNetwork(vm);
     await restarted.delete(vm);
     await restarted.create(vm, { startupData: cloudInit }, "slot-2");
     expect(w.count("POST", "/firewalls")).toBe(1);
@@ -529,7 +560,6 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     runnerVersion: "0.1.133",
     runnerSha256: { amd64: "b".repeat(64) },
     controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com:443",
     serverCa: null,
     now: () => now,
   };
@@ -539,9 +569,10 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     runnerVersion: bootstrapConfig.runnerVersion,
     generation: 1,
     enrollment: { token: "synthetic_enrollment_not_a_secret_00001", expiresAt: now + 600_000 },
+    agentsSha256: "c".repeat(64),
   };
 
-  // Why: Skill hooks run scripts from the account homes, and noexec refuses them.
+  // Why: Agents run scripts and tools from their account homes, and noexec refuses them.
   test("all issue VM setup paths give account homes 256 MiB of temporary storage that can run scripts", () => {
     const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
     for (const script of [
@@ -549,7 +580,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
       readFileSync(join(import.meta.dir, "../deploy/issue-vm/provision.sh"), "utf8"),
       readFileSync(join(import.meta.dir, "../src/provisioning/bootstrap.ts"), "utf8"),
     ]) {
-      expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0770");
+      expect(script).toContain("tmpfs $homes tmpfs nosuid,nodev,size=256m,mode=0700");
       expect(script).not.toContain("noexec");
     }
   });
@@ -565,16 +596,23 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     const integrity = data.indexOf("sha256sum --strict --check --status");
     const installRunner = data.indexOf('install "$deb"');
     const checkMount = data.indexOf('findmnt -n -o FSTYPE --mountpoint "$homes"');
-    const checkRuntime = data.indexOf('findmnt -n -o FSTYPE -T "$runtime"');
     const checkDocker = data.indexOf("grep -Fq name=rootless");
     const enroll = data.indexOf("runner enroll");
     expect(integrity).toBeGreaterThan(0);
     expect(installRunner).toBeGreaterThan(integrity);
     expect(checkMount).toBeGreaterThan(installRunner);
-    expect(checkRuntime).toBeGreaterThan(checkMount);
-    expect(checkDocker).toBeGreaterThan(checkRuntime);
+    expect(checkDocker).toBeGreaterThan(checkMount);
     expect(enroll).toBeGreaterThan(checkDocker);
     expect(data.indexOf('systemctl enable --now "$unit"')).toBeGreaterThan(enroll);
+    const list = data.indexOf(
+      'install -o root -g root -m 0644 "$work/agents.sha256" /etc/paws-runner/agents.sha256',
+    );
+    expect(data).toContain(`printf '%s\\n' ${"c".repeat(64)} > "$work/agents.sha256"`);
+    expect(list).toBeGreaterThan(enroll);
+    expect(list).toBeLessThan(data.indexOf('systemctl enable --now "$unit"'));
+    expect(runnerBootstrap!.render({ ...bootContext, agentsSha256: null })).not.toContain(
+      "agents.sha256",
+    );
     expect(data).not.toMatch(/full-upgrade|fixture-only-token|vsock|ssh.service/);
     expect(data).toContain('--token-file "$work/token"');
     expect(data).toContain('rm -f "$work/token"');
@@ -615,6 +653,9 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
         enrollment: { ...bootContext.enrollment, token: "$()SYNTHETIC_NOT_IN_ERROR" },
       }),
     ).toThrow("approved release or create deadline");
+    expect(() => runnerBootstrap!.render({ ...bootContext, agentsSha256: "$(reboot)" })).toThrow(
+      "approved release or create deadline",
+    );
     expect(w.calls).toEqual([]);
   });
 
@@ -734,8 +775,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           "cmd=${0##*/}",
           'printf "%s\\n" "$cmd" >> "$LOG"',
           'case "$cmd" in',
-          'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-u paws-agent") [[ "$FAILURE" != shared_uid ]] && echo 901 || echo 900;; "-g paws-agent") echo 902;; "-g paws-runner") echo 903;; *) exit 7;; esac;;',
-          'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*credentials*) [[ "$FAILURE" != disk_credentials ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
+          'id) case "$*" in "-u") echo 0;; "-u paws-runner") echo 900;; "-g paws-runner") [[ "$FAILURE" != root_group ]] && echo 903 || echo 0;; *) exit 7;; esac;;',
+          'findmnt) case "$*" in *FSTYPE*accounts*) [[ "$FAILURE" != mount ]] && echo tmpfs || echo ext4;; *FSTYPE*) echo tmpfs;; *OPTIONS*) [[ "$FAILURE" != setuid_homes ]] && echo rw,nosuid,nodev || echo rw,nodev;; *) exit 7;; esac;;',
           "dpkg) echo amd64;;",
           'date) if [[ "$FAILURE" == expired ]]; then echo 1800000600; elif [[ "$FAILURE" == slow ]] && grep -q apt-get "$LOG"; then echo 1800000595; elif [[ "$FAILURE" == near ]]; then echo 1800000590; else echo 1800000000; fi;;',
           'timeout) [[ "$1" != --kill-after=5 ]] || shift; if [[ "$FAILURE" == near && "$2" != systemctl ]]; then test "$1" -le 5; fi; shift; exec "$@";;',
@@ -746,8 +787,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
           'dpkg-query) echo "installed 0.1.133";;',
           "install) :;;",
           "mountpoint) exit 0;;",
-          'stat) case "$*" in *accounts*) echo "900:902:770";; *credentials*) echo "900:903:700";; *) exit 7;; esac;;',
-          'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *" -p RuntimeDirectory "*) echo paws-runner/credentials;; *" -p RuntimeDirectoryMode "*) echo 0700;; *" -p RuntimeDirectoryPreserve "*) echo no;; *) :;; esac;;',
+          'stat) case "$*" in *accounts*) echo "900:903:700";; *) exit 7;; esac;;',
+          'systemctl) case "$*" in *" -p User "*) echo paws-runner;; *) :;; esac;;',
           "runuser) echo '[\"name=rootless\"]';;",
           'paws-runner) [[ "$*" == *"--token-file "* ]]; test -s "${!#}"; [[ "$FAILURE" != replay ]];;',
           "*) exit 7;;",
@@ -804,7 +845,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     expect(result.stderr).toBe("Paws first boot completed; waiting for runner check-in.\n");
     expect(result.leftovers).toEqual([]);
     expect(result.calls).toContain(
-      "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ntimeout\nsystemctl",
+      "runuser\ndate\ninstall\ndate\ntimeout\npaws-runner\ninstall\ntimeout\nsystemctl",
     );
   });
 
@@ -820,9 +861,8 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
   for (const [failure, stage] of [
     ["expired", "prepare"],
     ["timeout", "packages"],
-    ["disk_credentials", "hardening"],
     ["setuid_homes", "hardening"],
-    ["shared_uid", "hardening"],
+    ["root_group", "hardening"],
     ["install", "packages"],
     ["checksum", "runner"],
     ["version", "runner"],
@@ -947,7 +987,7 @@ afterEach(async () => {
 });
 
 const asBuilt = (code: string) => code;
-const runnerVersion = MINIMUM_RUNNER_VERSION.join(".");
+const runnerVersion = CURRENT_RUNNER_RELEASE;
 const savedSetup = JSON.stringify({
   installationId: "paws-0123456789abcdef",
   serverType: "cpx22",
@@ -962,11 +1002,7 @@ const savedSetup = JSON.stringify({
 });
 
 /* Why: Everything a running Paws uses, with a fake Hetzner behind the global fetch. */
-async function switching(
-  fail: FixtureOptions = {},
-  saved: string | null = savedSetup,
-  operatorProfile?: string,
-) {
+async function switching(fail: FixtureOptions = {}, saved: string | null = savedSetup) {
   const { db, close } = await tempStore();
   closers.push(close);
   const home = mkdtempSync(join(tmpdir(), "paws-hetzner-switch-"));
@@ -996,13 +1032,7 @@ async function switching(
         runnerId,
         name: `paws-vm-${vmId.toLowerCase()}`,
         now: at,
-        certificate: {
-          fingerprint: "fixture",
-          serial: "1",
-          pem: "fixture",
-          notBefore: at,
-          notAfter: at + 300_000,
-        },
+        runnerTokenHash: "fixture",
       });
       yield* noteRunnerSeenSteps(q, runnerId, at);
       yield* recordRunnerHostStatusSteps(q, runnerId, { runnerVersion }, at);
@@ -1012,9 +1042,12 @@ async function switching(
   const spy = spyOn(globalThis, "fetch").mockImplementation(api.fetch as typeof fetch);
   closers.push(() => spy.mockRestore());
 
-  const source = { PAWS_HETZNER_ISSUE_VM: operatorProfile };
-  const host = hetznerHost(db, { home, runnerVersion, source });
-  await host("hetzner").setup!.saveKey("fixture-only-token");
+  const runnerRelease = createNewVmRunnerRelease({
+    installed: runnerVersion,
+    latest: async () => runnerVersion,
+  });
+  const host = hetznerHost(db, { home, runnerRelease });
+  if (fail.token === undefined) await host("hetzner").setup!.saveKey("fixture-only-token");
   const install = async (change: (code: string) => string = asBuilt) => {
     const dist = join(import.meta.dir, "../packages/plugin-hetzner/dist");
     const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
@@ -1079,13 +1112,18 @@ async function switching(
     api,
     db,
     host,
+    page: (plugin: SetupVmPlugin) => pluginPage(db, home, workspace.id, () => ({ vms: [plugin] })),
     install,
     start,
     row: () => db.run((q) => issueVmByIdSteps(q, vmId)),
     bill: () => db.run((q) => vmAllocationForUpdateSteps(q, vmId)),
     setting: (name: string) => db.run((q) => readSettingSteps(q, name)),
-    save: (text: string) =>
-      db.transaction((q) => updateSettingSteps(q, "vm-provider.hetzner.setup", () => text)),
+    save: (text: string | null) =>
+      text === null
+        ? seed(db, (q) =>
+            q.orm.delete(q.t.setting).where(eq(q.t.setting.key, "vm-provider.hetzner.setup")),
+          )
+        : db.transaction((q) => updateSettingSteps(q, "vm-provider.hetzner.setup", () => text)),
     release: () => db.transaction((q) => releaseIssueVmSteps(q, { id: vmId, now: Date.now() })),
   };
 }
@@ -1135,6 +1173,39 @@ test("a server stays known and keeps its cost record without the package, which 
   expect(w.api.count("DELETE", "/servers/75")).toBe(1);
   expect(await w.setting("vm-provider.hetzner.setup")).toBe(savedSetup);
   expect(await w.setting("hetzner.firewall.claim.paws-0123456789abcdef")).toBe(claim);
+});
+
+test("the key saved on Hetzner's page makes the next server, which is booked until it is deleted, also with Hetzner off", async () => {
+  const w = await switching({ token: "page-token" }, null);
+  await w.install();
+  const first = await w.start();
+  const page = await w.page(first.plugin);
+  const id = "vm-provider:hetzner";
+  const form = { location: "hel1", serverType: "cpx22", placement: true };
+  const unchecked = await page.save(id, form);
+  expect(await unchecked.json()).toEqual({ error: expect.stringContaining("token") });
+  const saved = await page.save(id, form, { token: "page-token" });
+  expect({ status: saved.status, body: await saved.text() }).toMatchObject({ status: 200 });
+  expect(JSON.stringify(await page.entry(id))).not.toContain("page-token");
+
+  const now = await w.start();
+  await now.sweep();
+  expect((await w.row())?.state).toBe("awake");
+  expect(await w.bill()).toMatchObject({
+    ...{ serverId: "75", hourlyUsdMicros: 42_000 },
+    ...{ startedAt: expect.any(Number), endedAt: null },
+  });
+
+  const replaced = await page.save(id, form, { token: "second-token" });
+  expect(await replaced.json()).toEqual({ error: expect.stringContaining("still open") });
+  expect((await page.save(id, { ...form, placement: false })).status).toBe(200);
+  const off = await w.start();
+  expect(off.plugin.canPlace()).toBe(false);
+  expect(await w.release()).toBe(true);
+  for (let pass = 1; pass < 4; pass++) await off.sweep(() => Date.now() + pass * 600_000);
+  expect((await w.row())?.state).toBe("deleted");
+  expect(await w.bill()).toMatchObject({ cleanup: "deleted", endedAt: expect.any(Number) });
+  expect(w.api.count("DELETE", "/servers/75")).toBe(1);
 });
 
 test("a server whose create reply was lost is found and deleted after a restart", async () => {
@@ -1228,37 +1299,47 @@ test.each([
   },
 );
 
-test("the operator's own settings start a server and delete it after a restart", async () => {
-  const { serverHourlyUsdMicros, primaryIpv4HourlyUsdMicros, ...rest } = JSON.parse(savedSetup);
-  const profile = JSON.stringify({
-    ...rest,
-    image: "ubuntu-24.04",
-    runnerSha256: { amd64: rest.runnerSha256 },
-    architecture: undefined,
-    controlPlaneUrl: "https://paws.example.com",
-    runnerApiUrl: "https://runner.example.com",
-    quote: {
-      currency: "USD",
-      location: "hel1",
-      serverType: "cpx22",
-      serverHourlyUsdMicros,
-      primaryIpv4HourlyUsdMicros,
-      hourlyCeilingUsdMicros: 50_000,
-      expiresAt: Date.now() + 300_000,
-    },
-  });
-  const w = await switching({}, null, profile);
-  await w.install();
-  await (await w.start()).sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", endedAt: null });
-  const { plugin, sweep } = await w.start();
-  expect(plugin.setup).toMatchObject({ firstKeyOnly: true, ready: true });
-  expect(plugin.setup.note()).toBe("Token configured.");
-  expect(await w.release()).toBe(true);
-  await sweep();
-  await sweep();
-  expect(await w.bill()).toMatchObject({ serverId: "75", cleanup: "deleted" });
-});
+test.each([
+  ["no saved settings", null],
+  [
+    "settings for another account",
+    JSON.stringify({ ...JSON.parse(savedSetup), installationId: "paws-fedcba9876543210" }),
+  ],
+])(
+  "a server made with earlier settings is deleted with %s, and then the page takes new ones",
+  async (_name, later) => {
+    const w = await switching();
+    await w.install();
+    await (await w.start()).sweep();
+    const open = await w.bill();
+    expect(open).toMatchObject({ installationId: "paws-0123456789abcdef", serverId: "75" });
+
+    await w.save(later);
+    const after = await w.start();
+    expect(after.plugin.canPlace()).toBe(false);
+    expect(after.plugin.setup.note()).toContain("from earlier settings is still open");
+    const page = await w.page(after.plugin);
+    const id = "vm-provider:hetzner";
+    const form = { location: "hel1", serverType: "cpx22", placement: true };
+    const early = await page.save(id, form, { token: "other-token" });
+    expect(await early.json()).toEqual({ error: expect.stringContaining("still open") });
+
+    expect(await w.release()).toBe(true);
+    for (let pass = 1; pass < 4; pass++) await after.sweep(() => Date.now() + pass * 600_000);
+    expect((await w.row())?.state).toBe("deleted");
+    expect(await w.bill()).toMatchObject({
+      ...open,
+      endedAt: expect.any(Number),
+      cleanup: "deleted",
+    });
+    expect(w.api.count("POST", "/servers")).toBe(1);
+    expect(w.api.count("DELETE", "/servers/75")).toBe(1);
+
+    const saved = await page.save(id, form);
+    expect({ status: saved.status, body: await saved.text() }).toMatchObject({ status: 200 });
+    expect((await w.start()).plugin.canPlace()).toBe(true);
+  },
+);
 
 test("settings that a newer version extended still work, so its server can be deleted", async () => {
   const w = await switching({}, JSON.stringify({ ...JSON.parse(savedSetup), later: true }));

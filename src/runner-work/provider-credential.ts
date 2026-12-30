@@ -31,7 +31,7 @@ export function* providerCredentialSteps(
   const { account, provider, workspaceId, runnerId } = command;
   if (!account || !provider) throw new RunnerWorkFencedError();
   const { accountId, bindingId } = account;
-  const { program: _program, settingsSnapshotId: _snapshot, ...identity } = provider;
+  const { settingsSnapshotId: _snapshot, ...identity } = provider;
   const { providerId: agent } = identity;
   const installed = pilot.forWorkspace(workspaceId)?.resolve(agent);
   const route = yield* runnerAccountRouteSteps(q, accountId);
@@ -42,15 +42,15 @@ export function* providerCredentialSteps(
     throw new RunnerWorkFencedError();
   const raw = yield* readAgentAuthSteps(q, accountId);
   try {
-    const method = agentSignIn(installed, route.auth, route.method);
     const files = JSON.parse(stored.blob);
     const policy = { provider: identity, publicFields: {} };
-    if (method.kind === "api-key") {
+    if (route.auth === "api_key") {
       const [file] = keyFile.parse(files);
       const view = [{ path: PROVIDER_ACCESS_FILE, data: file.data }];
       const access = providerAccess({ ...policy, auth: "api-key" }, view, now);
       return { access };
     }
+    const method = agentSignIn(installed, route.method);
     if (method.kind === "token") {
       const view = method.runnerFiles({ files, expiresAt: now + TOKEN_ACCESS_MS });
       const access = providerAccess({ ...policy, auth: "access-only" }, view, now);

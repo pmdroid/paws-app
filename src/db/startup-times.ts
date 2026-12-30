@@ -11,7 +11,6 @@ export type StartupVmRow = {
   packagesAt: number | null;
   tokenMintedAt: number | null;
   enrolledAt: number | null;
-  reusedAt: number | null;
   awakeAt: number[];
 };
 
@@ -25,7 +24,7 @@ export type StartupItemRow = {
   runs: { createdAt: number; commandAt: number | null; firstEventAt: number | null }[];
 };
 
-const STARTUP_EVENTS = ["dispatched", "cancel", "start_timed_out", "run_failed"];
+const STARTUP_EVENTS = ["dispatched", "cancel", "work_failed", "run_failed"];
 
 const latest = <K>(rows: { key: K; at: number | string | null }[]) =>
   new Map(rows.flatMap(({ key, at }) => (at === null ? [] : [[key, Number(at)] as const])));
@@ -120,16 +119,6 @@ export function* startupItemsSteps(
       .where(inArray(v.itemId, itemIds)),
   );
   const vmIds = q.orm.select({ id: v.id }).from(v).where(inArray(v.itemId, itemIds));
-  const audit = q.t.workspaceAccessAudit;
-  const reused = latest(
-    yield* q.all(
-      q.orm
-        .select({ key: audit.subject, at: min(audit.createdAt) })
-        .from(audit)
-        .where(and(eq(audit.action, "issue_vm_reused"), gte(audit.createdAt, window.from)))
-        .groupBy(audit.subject),
-    ),
-  );
   const n = q.t.runnerEnrollment;
   const enrolled = latest(
     yield* q.all(
@@ -186,10 +175,9 @@ export function* startupItemsSteps(
     events: events.filter((event) => event.itemId === item.id),
     vms: vms
       .filter((vm) => vm.itemId === item.id)
-      .map(({ id, itemId, ...vm }) => ({
+      .map(({ id, itemId: _, ...vm }) => ({
         ...vm,
         enrolledAt: enrolled.get(id) ?? null,
-        reusedAt: reused.get(`${id}:${itemId}`) ?? null,
         awakeAt: awake.filter((row) => row.issueVmId === id).map((row) => row.at),
       })),
     runs: runs

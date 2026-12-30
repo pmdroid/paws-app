@@ -1,7 +1,4 @@
-import { secretFileExists, uncopiedSecretFile } from "../credentials";
 import { journalCaught } from "../journal";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { DEFAULT_MAX_AWAKE_MS } from "../core";
 import { loadEnv, type EnvSource, type PawsEnv } from "./env";
 import { emptyConfigFile, loadSettings, type PawsConfigFile } from "./file";
@@ -22,22 +19,16 @@ export type RuntimeConfig = {
   publicUrl: string | null;
   maxAwakeMs: number;
   webhooks: boolean;
-  localWebhooks: LocalWebhooks | null;
+  webhookAddress: WebhookAddress | null;
   databaseUrl: string | null;
 };
 
-/* Invariant: Where a local Paws takes signed webhooks: a port of its own on this computer, and the public address that leads there. */
-export type LocalWebhooks = Readonly<{ port: number; url: string }>;
-
-const RETIRED_CONFIG_FILE = "config.toml";
-
-export const CONFIG_FILE_RETIRED = `Set PAWS_DATABASE_URL in the service environment; ${RETIRED_CONFIG_FILE} is no longer read`;
+/* Invariant: The public address that GitHub, trackers and other services send webhooks to. A port is a listener of its own on this computer that takes only signed webhooks; without one they reach the dashboard's port. */
+export type WebhookAddress = Readonly<{ port: number | null; url: string }>;
 
 export function startupSettings(source: EnvSource = process.env) {
   const env = loadEnv(source);
   const url = optional(source, "PAWS_DATABASE_URL");
-  if (url === null && existsSync(join(env.home, RETIRED_CONFIG_FILE)))
-    throw new Error(CONFIG_FILE_RETIRED);
   return {
     env,
     role: readRole(optional(source, "PAWS_ROLE")),
@@ -92,22 +83,21 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
     publicUrl: optional(source, "PAWS_PUBLIC_URL"),
     maxAwakeMs: maxAwakeMsFrom(source),
     webhooks: resolveWebhooks(source),
-    localWebhooks: localWebhooksOf(source, env.port),
+    webhookAddress: webhookAddressOf(source, env.port),
     databaseUrl,
   };
 }
 
 /* Security: The dashboard's port is refused, because whoever reaches a local dashboard is its owner. */
-function localWebhooksOf(source: EnvSource, dashboardPort: number): LocalWebhooks | null {
+function webhookAddressOf(source: EnvSource, dashboardPort: number): WebhookAddress | null {
   const port = optional(source, "PAWS_WEBHOOK_PORT");
   const address = optional(source, "PAWS_WEBHOOK_URL");
   if (port === null && address === null) return null;
-  if (port === null || address === null)
-    throw new Error("Set PAWS_WEBHOOK_PORT and PAWS_WEBHOOK_URL together.");
-  const number = Number(port);
-  if (!Number.isInteger(number) || number < 0 || number > 65535)
+  if (address === null) throw new Error("PAWS_WEBHOOK_PORT needs PAWS_WEBHOOK_URL.");
+  const number = port === null ? null : Number(port);
+  if (number !== null && (!Number.isInteger(number) || number < 0 || number > 65535))
     throw new Error(`PAWS_WEBHOOK_PORT must be an integer from 0 to 65535, got ${port}`);
-  if (number !== 0 && number === dashboardPort)
+  if (number !== null && number !== 0 && number === dashboardPort)
     throw new Error("PAWS_WEBHOOK_PORT must differ from the dashboard's port.");
   const url = URL.parse(address);
   if (url?.protocol !== "https:" || url.username !== "" || url.href !== `${url.origin}/`)
@@ -118,40 +108,6 @@ function localWebhooksOf(source: EnvSource, dashboardPort: number): LocalWebhook
 
 export function maxAwakeMsFrom(source: EnvSource = process.env): number {
   return positiveInt(optional(source, "PAWS_MAX_AWAKE_MS")) ?? DEFAULT_MAX_AWAKE_MS;
-}
-
-// Security: Older installed plugins may otherwise read these variables before saved settings.
-export function integrationEnvironment(env: EnvSource): EnvSource {
-  const clean = { ...env };
-  for (const key of [
-    "GITHUB_APP_ID",
-    "PAWS_GITHUB_CLIENT_ID",
-    "PAWS_GITHUB_CLIENT_SECRET",
-    "GITHUB_APP_PRIVATE_KEY_PATH",
-    "GITHUB_WEBHOOK_SECRET",
-    "GITHUB_APP_INSTALLATION_ID",
-    "LINEAR_CLIENT_ID",
-    "LINEAR_CLIENT_SECRET",
-    "LINEAR_WEBHOOK_SECRET",
-  ])
-    delete clean[key];
-  return clean;
-}
-
-// Security: These files identify a former sign-in. Local owners can save both Apps in Integrations.
-const LEGACY_SIGN_IN_FILES = [
-  "linear-oauth.json",
-  "linear-browser-client.json",
-  "linear-setup-pending",
-];
-
-export function linearOrGitHubCredential(secretsDir: string): string | null {
-  return (
-    LEGACY_SIGN_IN_FILES.find((name) => {
-      const path = join(secretsDir, name);
-      return secretFileExists(path) || uncopiedSecretFile(path);
-    }) ?? null
-  );
 }
 
 export type SignInSetting = "github" | "local";

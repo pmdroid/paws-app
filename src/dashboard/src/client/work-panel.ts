@@ -2,7 +2,7 @@ import { esc } from "./format";
 import { statusGlyph } from "./ui/design-markup";
 
 export const NEW_WORK_PANEL = "new-work-panel";
-export const SESSION_START_PANEL = "linear-session-panel";
+export const ISSUE_START_PANEL = "issue-start-panel";
 
 type WorkPanel = {
   id: string;

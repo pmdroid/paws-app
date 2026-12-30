@@ -9,6 +9,7 @@ import {
   text,
   unique,
 } from "drizzle-orm/pg-core";
+import type { PolicyOutageReason } from "../../core";
 import { jsonb } from "./types";
 import { sql } from "drizzle-orm";
 import { question } from "./asks";
@@ -69,6 +70,7 @@ export const closeoutStep = pgTable(
     laneWaitMs: integer("lane_wait_ms"),
     tokens: bigint({ mode: "number" }),
     reviewFailOn: text("review_fail_on"),
+    issueMatch: jsonb("issue_match").$type<import("../../core").ReviewedMatch>(),
     reviewPreExisting: text("review_pre_existing"),
     failedTests: jsonb("failed_tests"),
     testSelection: jsonb("test_selection"),
@@ -636,6 +638,7 @@ export const closeoutPolicyOutage = pgTable("closeout_policy_outage", {
   repository: text().primaryKey(),
   startedAt: bigint("started_at", { mode: "number" }).notNull(),
   error: text().notNull(),
+  reason: text().$type<PolicyOutageReason>().notNull().default("unreadable"),
   policyPath: text("policy_path").notNull(),
   path: text().notNull().default(".agents/closeout.yaml"),
   mainSha: text("main_sha").notNull(),

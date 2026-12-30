@@ -9,12 +9,14 @@ const BUILD = "01K7BUILD00000000000000001";
 const HOSTS = ["01K7VMHOST0000000000000001", "01K7VMHOST0000000000000002"] as const;
 const OTHER = "01K7STUDIO0000000000000001";
 
-const agent = (name: string, current: string) => ({
-  agent: name,
-  current,
+const agent = (id: string, name: string, version: string) => ({
+  agent: id,
+  name,
+  version,
+  status: "current",
+  error: null,
   reportedAt: minutes(4),
 });
-const signedIn = (...names: string[]) => names.map((name) => ({ agent: name, state: "signed-in" }));
 const session = (
   runId: string,
   identifier: string,
@@ -45,8 +47,8 @@ const metrics = (
 
 const os = { id: "ubuntu", version: "24.04" };
 const version = "0.1.114";
-const claude = agent("claude", "2.1.7");
-const codex = agent("codex", "0.61.0");
+const claude = agent("claude", "Claude", "2.1.7");
+const codex = agent("codex", "Codex", "0.61.0");
 const runners = [
   {
     id: BUILD,
@@ -58,7 +60,6 @@ const runners = [
     hasRunWork: true,
     os,
     version,
-    agentUser: "paws-agent",
     idle: false,
     slots: { used: 1, total: 1 },
     metrics: metrics(12, [31, 8], [32, 19], [480, 312], 2.41),
@@ -71,26 +72,7 @@ const runners = [
         minutes(28),
       ),
     ],
-    agents: signedIn("claude", "codex"),
     codingAgents: [claude, codex],
-    skills: [
-      {
-        name: "release-notes",
-        version: "1.4.0",
-        installedVersion: "1.4.0",
-        state: "up_to_date",
-        error: null,
-        reportedAt: minutes(4),
-      },
-      {
-        name: "api-review",
-        version: "2.0.1",
-        installedVersion: "2.0.0",
-        state: "out_of_date",
-        error: null,
-        reportedAt: minutes(4),
-      },
-    ],
     runtimes: [
       {
         tool: "node",
@@ -147,18 +129,17 @@ const runners = [
     slots: { used: 0, total: 2 },
     metrics: metrics(33, [2, 4], [16, 12], [240, 96], 0.08),
     running: [],
-    agents: [{ agent: "claude", state: "signed-in" }],
     codingAgents: [claude],
   },
 ];
 
-const host = (id: string, name: string, status: string, used: number, total: number) => ({
+const host = (id: string, name: string, status: string, vmsInUse: number) => ({
   id,
   name,
   status,
   online: true,
-  slots: { used, total },
-  vm: { vcpus: 4, memoryGb: 8, diskGb: 40 },
+  vmsInUse,
+  hasRoom: true,
   addedBy: "Aisha Khan",
 });
 
@@ -166,7 +147,6 @@ const listing = {
   runners,
   serverVersion: version,
   latestRunnerVersion: version,
-  minimumRunnerVersion: "0.1.100",
   workspaceReady: true,
 };
 
@@ -191,7 +171,7 @@ const usage = (
   outcome,
   startedAt,
   endedAt: startedAt + length * 60_000,
-  accountLabel: "Work",
+  accountLabel: "Claude · Aisha Khan",
   accountNamed: true,
 });
 
@@ -199,14 +179,10 @@ const api = {
   ...statusApi(),
   "/api/runners": listing,
   "/api/vm-hosts": {
-    hosts: [
-      host(HOSTS[0], "vm-host-01", "active", 1, 4),
-      host(HOSTS[1], "vm-host-02", "draining", 0, 2),
-    ],
-    grant: null,
+    hosts: [host(HOSTS[0], "vm-host-01", "active", 1), host(HOSTS[1], "vm-host-02", "draining", 0)],
   },
-  "/api/settings/issue-vm/members": { defaultLimit: 2, members: [] },
   "/api/runners/issue-vms": {
+    allowance: { inUse: 1, limit: 2, grantEndsAt: null },
     vms: [
       {
         state: "awake",
@@ -273,8 +249,8 @@ const api = {
 const noRunners = {
   ...api,
   "/api/runners": { ...listing, runners: [] },
-  "/api/vm-hosts": { hosts: [], grant: null },
-  "/api/runners/issue-vms": { vms: [] },
+  "/api/vm-hosts": { hosts: [] },
+  "/api/runners/issue-vms": { allowance: { inUse: 0, limit: 2, grantEndsAt: null }, vms: [] },
   "/api/settings/vm-providers": {
     plugins: [{ id: "exe-dev", canPlace: true, status: { set: true } }],
   },
@@ -293,7 +269,6 @@ async function addRunner(page: Page) {
         name: "build-02",
         config: {
           controlPlaneUrl: "https://paws.example.com",
-          runnerApiUrl: "https://paws.example.com:8788",
         },
       },
     }),
@@ -330,7 +305,7 @@ export default [
           r.id === HOSTS[0] ? { ...r, status: "draining", idle: true } : r,
         ),
       },
-      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1, 4)], grant: null },
+      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1)] },
     },
     widths: [1440, 390],
   },

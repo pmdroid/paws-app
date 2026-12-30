@@ -1,7 +1,9 @@
+export { liveAgents, type LiveAgents } from "./agents";
 export { packPluginPackage } from "./build";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
 export { createPluginPackages } from "./install";
+export { createNamedPluginInstall } from "./named";
 export {
   createFakeNpmRegistry,
   createNpmRegistry,
@@ -9,9 +11,8 @@ export {
   type NpmRegistry,
   type RegistryFetch,
 } from "./registry";
+export { shownPlugins } from "./shown";
 export {
-  installedPluginChecks,
-  takeOwnAgents,
   missingStage,
   costExporter,
   monitoringExporter,
@@ -23,3 +24,4 @@ export {
   startInstalledPlugins,
   takeInstalledVms,
 } from "./startup";
+export { HTTP_CONTRACTS, packageContracts } from "./http-contracts";

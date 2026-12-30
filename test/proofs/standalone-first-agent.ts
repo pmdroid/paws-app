@@ -1,166 +1,95 @@
-import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
-import { JOB_KIND } from "../../src/core";
 import {
   getWorkItemSteps,
   listOpenQuestions,
   listWorkItems,
-  standaloneTeamId,
-  type Q,
+  pluginPackagesSteps,
 } from "../../src/db";
-import { startPaws } from "../../src/index";
-import { ISSUE_VM_SWEEP_JOB } from "../../src/issue-vm";
 import { setupLink } from "../../src/onboarding";
-import { WORKSPACE_COOKIE } from "../../src/workspace";
+import { readAgentList } from "../../src/runner-protocol";
 import { openRunnerAgents } from "../../src/runner-runtime";
-import { installPackage, packaged } from "../agent-package";
-import { agentsYaml, writeInstallationAgents } from "../fixture-agents";
+import { declaredProgram, installPackage } from "../agent-package";
+import { agentsYaml } from "../fixture-agents";
 import { migratedHome, withHomeStore } from "../helpers";
-import { installPackagedPlugin } from "../packaged-plugin";
 import { runPluginCli } from "../../src/plugin-packages";
 import { ADMIN_TRAILER, gitForGitHub, gitHubOverFetch } from "./fixtures/github-over-fetch";
+import {
+  connectGitHub,
+  openWithGitHub,
+  PUBLIC,
+  type OpenedWithGitHub,
+} from "./fixtures/standalone-github";
 import { machineEnv, reachable, spaced, waitCalmly } from "./fixtures/standalone-paws";
 import { startVmHost, type PawsAddresses } from "./fixtures/standalone-vms";
 import type { Proof } from "./harness";
 
-const PUBLIC = "https://paws.example";
 const PRICES = ["https://models.dev", "https://openrouter.ai"];
-const PACKAGE = { package: "@acme/paws-sample-agent", version: "0.2.0" };
 const GITHUB = "@pmdroid/paws-plugin-github";
 const COUNT = `echo 12 > widgets.txt && git add -A && git commit -q -m 'Count widgets per shelf' -m '${ADMIN_TRAILER}'`;
-const { implementation: _package, ...PROGRAM } = packaged("sample-agent");
-const CODE = `
+const AGENT = `
 import { createFakeAgentProvider } from "${import.meta.resolve("../../src/plugins")}";
 const agent = createFakeAgentProvider("sample-agent", "plugin");
 export default () => ({
   ...agent,
   restoresSessions: false,
-  program: ${JSON.stringify(PROGRAM)},
+  program: ${JSON.stringify(declaredProgram("sample-agent"))},
   definition: {
     ...agent.definition,
     settings: { schemaVersion: 1, scope: "workspace", schema: { type: "object", properties: {} } },
   },
 });`;
 
-function packed() {
+const PROVIDER = `
+import { fakeInferenceProvider } from "${import.meta.resolve("../../src/plugins")}";
+const provider = fakeInferenceProvider("sample-agent");
+export default () => ({
+  ...provider,
+  definition: { ...provider.definition, implementationVersion: "0.2.0" },
+});`;
+
+async function packed(id: string, kind: string, name: string, code: string) {
+  const version = "0.2.0";
   const manifest = {
-    ...{ format: 1, ...PACKAGE, id: "sample-agent", kind: "agent-provider" },
-    ...{ label: "Sample agent", apiVersion: 1, needs: [], entry: "plugin.js" },
-    sha256: createHash("sha256").update(CODE).digest("hex"),
+    ...{ format: 1, package: `@acme/${name}`, version, id, kind },
+    ...{ label: "Sample", apiVersion: 1, needs: [], entry: "plugin.js" },
+    sha256: createHash("sha256").update(code).digest("hex"),
   };
   const files = {
-    "package/package.json": JSON.stringify({ name: PACKAGE.package, version: PACKAGE.version }),
+    "package/package.json": JSON.stringify({ name: `@acme/${name}`, version }),
     "package/paws-plugin.json": JSON.stringify(manifest),
-    "package/plugin.js": CODE,
+    "package/plugin.js": code,
   };
-  return new Bun.Archive(files, { compress: "gzip" }).bytes();
+  // Why: An archive holds the time it was made, so each one has its own checksum.
+  const archive = await new Bun.Archive(files, { compress: "gzip" }).bytes();
+  return { package: `@acme/${name}`, name, version, archive };
 }
 
-// Why: An archive holds the time it was made, so each one has its own checksum.
-const ARCHIVE = await packed();
+// Why: An agent signs in through its provider, so that one comes first.
+const PACKAGES = [
+  await packed("example-inference", "inference-provider", "paws-sample-provider", PROVIDER),
+  await packed("sample-agent", "agent-provider", "paws-sample-agent", AGENT),
+];
 
 function npm(url: URL): Response | null {
   if (url.origin !== "https://registry.npmjs.org") return null;
-  if (decodeURIComponent(url.pathname) === `/${PACKAGE.package}`)
-    return Response.json({
-      name: PACKAGE.package,
-      time: { [PACKAGE.version]: "2026-11-01T00:00:00Z" },
-      versions: {
-        [PACKAGE.version]: {
-          dist: { integrity: `sha512-${createHash("sha512").update(ARCHIVE).digest("base64")}` },
-        },
-      },
-    });
-  return url.pathname === `/${PACKAGE.package}/-/paws-sample-agent-${PACKAGE.version}.tgz`
-    ? new Response(ARCHIVE)
-    : new Response(null, { status: 404 });
-}
-
-const pending = ({ t }: Q, queue: string) =>
-  and(eq(t.job.queue, queue), eq(t.job.status, "pending"));
-
-async function open(env: Record<string, string>) {
-  const paws = await startPaws(env);
-  let cookie = "";
-  let csrf = "";
-  const ask = (path: string, init: RequestInit = {}) =>
-    fetch(`http://127.0.0.1:${paws.server.port}${path}`, {
-      redirect: "manual",
-      ...init,
-      headers: {
-        ...{ host: new URL(PUBLIC).host, origin: PUBLIC, "x-paws-csrf": csrf, cookie },
-        ...(init.headers as Record<string, string>),
-      },
-    });
-  const session = async () => {
-    const found = (await (await ask("/api/auth/session")).json()) as Record<string, string>;
-    csrf = found["csrfToken"] ?? "";
-    return { workspaceId: found["workspaceId"]!, userId: found["userId"]! };
-  };
-  return {
-    ...paws,
-    ask,
-    session,
-    async signIn(path: string, fields?: Record<string, string>) {
-      const begun = fields
-        ? await ask("/setup", {
-            method: "POST",
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-              ...fields,
-              token: new URL(path, PUBLIC).searchParams.get("token")!,
-            }).toString(),
-          })
-        : await ask(path);
-      const state = new URL(begun.headers.get("location")!).searchParams.get("state");
-      cookie = begun.headers.get("set-cookie")!.split(";")[0]!;
-      const done = await ask(`/auth/github/callback?state=${state}&code=fixture`);
-      cookie = done.headers
-        .getSetCookie()
-        .find((value) => value.startsWith(`${WORKSPACE_COOKIE}=`))!
-        .split(";")[0]!;
-      return await session();
-    },
-    async send(path: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
-      const answer = await ask(path, {
-        method,
-        headers: { "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  for (const { package: id, name, version, archive } of PACKAGES) {
+    if (decodeURIComponent(url.pathname) === `/${id}`) {
+      const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+      return Response.json({
+        name: id,
+        time: { [version]: "2026-11-01T00:00:00Z" },
+        versions: { [version]: { dist: { integrity } } },
       });
-      const text = await answer.text();
-      assert(answer.ok, `${method} ${path}: ${answer.status} ${text}`);
-      return JSON.parse(text);
-    },
-    // Why: The scheduler looks every 30 seconds. The proof has it look now instead of waiting.
-    async look() {
-      for (const queue of [JOB_KIND.schedulerTick, ISSUE_VM_SWEEP_JOB, "runner.models.refresh"])
-        await paws.store.run((q) =>
-          q.exec(q.orm.update(q.t.job).set({ runAt: Date.now() }).where(pending(q, queue))),
-        );
-    },
-  };
-}
-type Opened = Awaited<ReturnType<typeof open>>;
-
-async function connectGitHub({ ask, send }: Opened, workspaceId: string) {
-  const setup = "/api/workspaces/github-setup";
-  const { authorizationUrl } = await send(setup, {});
-  const state = new URL(authorizationUrl).searchParams.get("state");
-  const back = await ask(`/auth/github-app/callback?state=${state}&code=fixture`);
-  assert.equal(back.status, 303, await back.text());
-  const { setupId, installationId, repositories } = await send(setup);
-  const mappings = repositories.map(({ repository }: { repository: string }) => ({
-    ...{ repository, teamId: standaloneTeamId(workspaceId) },
-  }));
-  await send(setup, { setupId, installationId, mappings }, "PUT");
+    }
+    if (url.pathname === `/${id}/-/${name}-${version}.tgz`) return new Response(archive);
+  }
+  return new Response(null, { status: 404 });
 }
 
 // Why: The computer's own installer runs as root on a real VM. Here it only writes what that one leaves behind.
 function installer(root: string) {
-  mkdirSync(join(root, "opt/agents"), { recursive: true });
   const agents = openRunnerAgents({
     ...{ base: join(root, "opt"), requests: join(root, "requests.json") },
     status: join(root, "status.json"),
@@ -168,9 +97,9 @@ function installer(root: string) {
   const done = new Set<string>();
   return {
     ...agents,
-    apply(targets: Parameters<typeof agents.apply>[0]) {
-      agents.apply(targets);
-      for (const target of targets as ReturnType<typeof packaged>[]) {
+    apply(list?: string) {
+      agents.apply(list);
+      for (const target of list === undefined ? [] : readAgentList(list)) {
         if (target.agent !== "sample-agent" || done.has(target.id)) continue;
         done.add(target.id);
         installPackage(root, target);
@@ -185,16 +114,20 @@ const AGENTS = {
 };
 
 type Closers = (() => Promise<unknown>)[];
-async function addMachine({ send }: Opened, root: string, memberUserId: string, closers: Closers) {
+async function addMachine(
+  { send }: OpenedWithGitHub,
+  root: string,
+  memberUserId: string,
+  closers: Closers,
+) {
   const accounts = "/api/runners/agent-accounts";
-  const account = await send(accounts, { agent: "sample-agent", label: "Sample" });
+  const account = await send(accounts, { agent: "sample-agent" });
   await send(`${accounts}/${account.id}/token`, { token: "sample" }, "PUT");
   // Why: Paws wants a signed-in reviewer before any code work, also where no review is asked.
-  const reviewer = await send(accounts, { agent: "claude", label: "Reviewer" });
+  const reviewer = await send(accounts, { agent: "claude" });
   await send(`${accounts}/${reviewer.id}/token`, { token: "sk-ant-oat01-fixture" }, "PUT");
   const offered = await send("/api/runners/enrollments", {
     ...{ name: "Home server", kind: "vm_host" },
-    vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
   });
   const host = await startVmHost({
     ...{ root, token: offered.token, paws: offered.config as PawsAddresses, agents: installer },
@@ -212,6 +145,7 @@ async function addMachine({ send }: Opened, root: string, memberUserId: string, 
 
 export default {
   covers: [
+    "packages/plugin-anthropic/src/**",
     "packages/plugin-claude/src/**",
     "packages/plugin-codex/src/**",
     "packages/plugin-github/src/**",
@@ -220,10 +154,11 @@ export default {
     "src/plugins/**",
     "src/loop/workspace-agent.ts",
     "test/proofs/fixtures/github-over-fetch.ts",
+    "test/proofs/fixtures/standalone-github.ts",
     "test/proofs/fixtures/standalone-vms.ts",
   ],
   summary:
-    "Paws starts with no plugin. Its first admin signs in with GitHub. With the GitHub plugin installed and Paws restarted, the admin connects a repository and saves work, which waits. The admin installs an agent's package and restarts Paws, and that agent's work on the same item is merged",
+    "Paws starts with no plugin. Its first admin signs in with GitHub. With the GitHub plugin installed and Paws restarted, the admin connects a repository and saves work, which waits. Paws installs the reviewer that paws.yaml names and its provider. The admin installs another agent's package and its provider's, and without a restart that agent's work on the same item is merged",
   // Why: The proof's fake model provider signs in only Claude and the sample agent.
   files: { ".agents/paws.yaml": agentsYaml(AGENTS) },
   agent: () => [],
@@ -249,7 +184,6 @@ export default {
     const closers: Closers = [];
     try {
       const home = await migratedHome(join(root, "paws"));
-      writeInstallationAgents(home, AGENTS);
       const env: Record<string, string> = {
         ...machineEnv(root, home, process.env.PATH!),
         PAWS_SIGN_IN: "github",
@@ -257,9 +191,7 @@ export default {
         PAWS_PUBLIC_TLS: "proxy",
         PAWS_PUBLIC_URL: PUBLIC,
       };
-      const setupOf = async (paws: Opened) => (await paws.send("/api/setup")).plugins?.agent;
-
-      const empty = await open(env);
+      const empty = await openWithGitHub(env);
       closers.push(empty.stop);
       const link = new URL(setupLink(join(home, "secrets"), PUBLIC));
       const admin = await empty.signIn(link.pathname + link.search, github.fields);
@@ -267,7 +199,7 @@ export default {
       const { codeHost } = (await empty.send("/api/setup")).plugins;
       const listed = (await empty.send("/api/settings/plugin-packages")).available;
       const offered = listed.some(({ package: name }: { package: string }) => name === GITHUB);
-      const connecting = await empty.ask("/api/workspaces/github-setup", { method: "POST" });
+      const connecting = await empty.ask("/api/workspaces/repository-setup", { method: "POST" });
       proof.expect(
         "the first admin of an empty Paws gets in and is asked to install the GitHub plugin",
         entered.setup.complete && codeHost === "missing" && offered && !connecting.ok,
@@ -290,18 +222,18 @@ export default {
       );
       proof.expect("paws plugin install takes the GitHub plugin", added === 0, said);
 
-      const first = await open(env);
+      const first = await openWithGitHub(env);
       closers.push(first.stop);
       await first.signIn("/auth/github");
       await connectGitHub(first, admin.workspaceId);
       const { itemId } = await first.send("/api/work", {
         ...{ clientToken: "first", title: "Count widgets per shelf", acceptanceCriteria: "" },
         brief: "Write the shelf count to widgets.txt.",
-        ...{ repository: "acme/widgets", mode: "code" },
+        ...{ repository: "acme/widgets" },
       });
-      const itemOf = async (paws: Opened) =>
+      const itemOf = async (paws: OpenedWithGitHub) =>
         (await paws.store.run((q) => getWorkItemSteps(q, itemId)))!;
-      const askedOf = async (paws: Opened) =>
+      const askedOf = async (paws: OpenedWithGitHub) =>
         (await listOpenQuestions(paws.store)).find((asks) => asks.itemId === itemId);
       const lookFirst = spaced(first.look);
       await waitCalmly(proof, "Paws asks about the missing agent", async () => {
@@ -311,7 +243,6 @@ export default {
       const { state: saved, currentRunId } = await itemOf(first);
       const asked = await askedOf(first);
       const before = {
-        setup: await setupOf(first),
         asks: asked?.body.includes(
           "names sample-agent as the implementer, and that agent isn't installed",
         ),
@@ -321,42 +252,47 @@ export default {
       proof.expect(
         "work saved in a Paws without an agent waits and names the missing one",
         Bun.deepEquals(before, {
-          ...{ setup: "missing", asks: true, saved: "queued", currentRunId: null },
+          ...{ asks: true, saved: "queued", currentRunId: null },
         }),
         before,
       );
 
-      await first.send("/api/settings/plugin-packages", PACKAGE);
-      const installed = await setupOf(first);
-      proof.expect("the installed package waits for a restart", installed === "restart", installed);
-      await first.stop();
-      closers.shift();
+      const own = (await first.store.run(pluginPackagesSteps)).map(({ pluginId }) => pluginId);
+      proof.expect(
+        "Paws installs its own agent that paws.yaml names, with the provider it needs",
+        own.includes("claude") && own.includes("anthropic") && !own.includes("sample-agent"),
+        own,
+      );
 
-      // Why: The reviewer is another agent, and its plugin is a package too.
-      await withHomeStore(home, (db) => installPackagedPlugin(db, "claude"));
-
-      const again = await open(env);
-      closers.push(again.stop);
-      await again.signIn("/auth/github");
-      const ready = await setupOf(again);
-      proof.expect("after the restart Paws has its agent", ready === "ready", ready);
-      const host = await addMachine(again, root, admin.userId, closers);
-      const look = spaced(again.look);
+      for (const { package: name, version } of PACKAGES)
+        await first.send("/api/settings/plugin-packages", { package: name, version });
+      const { plugins } = await first.send("/api/settings/plugin-packages");
+      const started = plugins.filter(({ package: name }: { package: string }) =>
+        PACKAGES.some((entry) => entry.package === name),
+      );
+      proof.expect(
+        "the installed agent and its provider run without a restart",
+        started.length === 2 &&
+          started.every(({ state }: { state: string }) => state === "running"),
+        started,
+      );
+      const host = await addMachine(first, root, admin.userId, closers);
+      const look = spaced(first.look);
       await waitCalmly(
         proof,
         "the work is merged",
         async () => {
           await look();
-          return ["merged", "failed", "manual", "cancelled"].includes((await itemOf(again)).state);
+          return ["merged", "failed", "manual", "cancelled"].includes((await itemOf(first)).state);
         },
         150_000,
       );
-      const { state } = await itemOf(again);
-      const items = (await listWorkItems(again.store)).length;
+      const { state } = await itemOf(first);
+      const items = (await listWorkItems(first.store)).length;
       proof.expect(
         "the saved work is merged, and no other work was made",
         state === "merged" && items === 1,
-        { state, items },
+        { state, items, asks: (await askedOf(first))?.body },
       );
       const commands = host.ran.flatMap(({ command }) =>
         "profile" in command ? [{ type: command.type, agent: command.profile.agent }] : [],

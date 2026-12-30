@@ -1,6 +1,8 @@
+import { SAMPLE_AGENTS } from "./agent-facts";
 import { afterEach, expect, mock, test } from "bun:test";
 import { asc, eq } from "drizzle-orm";
 import {
+  aggregateAgentCostsSteps,
   itemAgentSpendSteps,
   listItemAgentUsageSteps,
   postgresDb,
@@ -109,29 +111,113 @@ const usage = (input: number, output: number, total: number, amount: number) => 
 });
 
 describePglite((connect) => {
-  test("an OpenRouter alias cannot borrow a native price or turn a missing charge into zero", async () => {
+  test("work through a provider costs what that provider asks, never what the maker asks", async () => {
     const { db, submit } = await fixture(connect);
-    await seed(db, (q) =>
-      q.orm.insert(q.t.modelsDevPrice).values({
-        agent: "claude",
-        model: "opus",
-        inputMicros: 1_000_000,
-        cachedReadMicros: 0,
-        outputMicros: 0,
-        fetchedAt: 0,
+    const offer = {
+      provider: "openrouter",
+      label: "Model",
+      tools: true,
+      protocols: ["anthropic-messages" as const],
+      listed: false,
+      fetchedAt: 0,
+    };
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.modelsDevPrice).values(
+          ["maker/model:free", "maker/unlisted:free", "maker/open:free"].map((model) => ({
+            agent: "claude",
+            model,
+            inputMicros: 1_000_000,
+            cachedReadMicros: 100_000,
+            outputMicros: 5_000_000,
+            fetchedAt: 0,
+          })),
+        ),
+      (q) =>
+        q.orm.insert(q.t.inferenceModel).values([
+          { ...offer, model: "maker/model:free", inputMicros: 2_000_000, outputMicros: 9_000_000 },
+          {
+            ...offer,
+            provider: "other",
+            model: "maker/model:free",
+            inputMicros: 7_000_000,
+            outputMicros: 7_000_000,
+          },
+          { ...offer, model: "maker/zero:free", inputMicros: 0, outputMicros: 0 },
+          { ...offer, model: "maker/open:free" },
+        ]),
+    );
+    const tokens = { input: 100, cachedRead: 10, cachedWrite: 1, output: 20, total: 131 };
+    let generation = 0;
+    const turn = async (model: string, routed: boolean, cost?: number) => {
+      const command = runCommand(++generation) as Extract<RunnerCommand, { type: "run" }>;
+      if (routed)
+        command.account!.route = {
+          accountId: "account",
+          agent: "claude",
+          provider: "openrouter",
+          protocol: "anthropic-messages",
+          baseUrl: "https://openrouter.ai/api",
+          revision: 1,
+          model,
+        };
+      await submit(command, {
+        // Why: The agent's own name for the model must not pick the price.
+        identity: { session: `s${generation}`, model: routed ? "opus" : model, provider: "any" },
+        usage: {
+          tokens,
+          ...(cost === undefined ? {} : { cost: { amount: cost, currency: "USD" } }),
+        },
+      });
+      const rows = await db.run((q) => listItemAgentUsageSteps(q, ["item"]));
+      const row = rows.find(({ commandId }) => commandId === command.id)!;
+      return { cost: row.costMicros, estimate: row.estimateMicros, estimable: row.estimable };
+    };
+    expect(await turn("maker/model:free", false)).toEqual({
+      cost: null,
+      estimate: 202,
+      estimable: true,
+    });
+    // Why: The provider names no cache price, so all 111 input tokens cost $2 and 20 output $9.
+    expect(await turn("maker/model:free", true)).toEqual({
+      cost: null,
+      estimate: 402,
+      estimable: true,
+    });
+    expect(await turn("maker/model:free", true, 0.5)).toEqual({
+      cost: 500_000,
+      estimate: null,
+      estimable: false,
+    });
+    expect(await turn("maker/zero:free", true)).toEqual({
+      cost: null,
+      estimate: 0,
+      estimable: true,
+    });
+    for (const model of ["maker/open:free", "maker/unlisted:free"])
+      expect(await turn(model, true)).toEqual({ cost: null, estimate: null, estimable: false });
+    expect((await usageRows(db)).slice(0, 2)).toMatchObject([
+      { model: "maker/model:free", provider: null },
+      { model: "maker/model:free", provider: "openrouter" },
+    ]);
+    expect(await db.run(seenAgentModelsSteps)).toEqual([
+      { agent: "claude", model: "maker/model:free" },
+    ]);
+
+    const costs = await db.run((q) =>
+      aggregateAgentCostsSteps(q, {
+        workspaceId: "workspace",
+        from: "1970-01-01",
+        to: "1970-01-01",
+        group: "agent",
+        filters: {},
       }),
     );
-    const tokens = { input: 32, output: 0, total: 32 };
-    for (const [index, provider] of ["openrouter", "OpenRouter", "anthropic"].entries()) {
-      const identity = { session: "s" + index, model: "opus", provider };
-      const cost = index === 0 ? { amount: 0, currency: "USD" } : undefined;
-      await submit(runCommand(index + 1), { identity, usage: { tokens, cost } });
-    }
-    const rows = await db.run((q) => listItemAgentUsageSteps(q, ["item"]));
-    const turn = (id: number) => rows.find((row) => row.commandId === "command-" + id);
-    expect(turn(1)).toMatchObject({ costMicros: 0, estimateMicros: null, estimable: false });
-    expect(turn(2)).toMatchObject({ costMicros: null, estimateMicros: null, estimable: false });
-    expect(turn(3)).toMatchObject({ costMicros: null, estimateMicros: 32, estimable: true });
+    expect(costs.filter(({ total }) => !total)).toEqual([
+      expect.objectContaining({ currency: "USD", micros: 500_604, estimatedMicros: 604, turns: 4 }),
+      expect.objectContaining({ currency: null, estimatedMicros: 0, turns: 2, unreported: 2 }),
+    ]);
   });
 
   test("metrics count positive session deltas once per turn", async () => {
@@ -323,7 +409,7 @@ describePglite((connect) => {
 
   test("a plugin agent's turn is counted and listed under its own name", async () => {
     const { db } = await fixture(connect);
-    const store = postgresDb(db.orm, () => new Map([["sample-agent", "Sample agent"]]));
+    const store = postgresDb(db.orm, SAMPLE_AGENTS);
     await store.run((q) =>
       recordAgentUsageSteps(q, () => undefined, {
         runId: "run",

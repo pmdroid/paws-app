@@ -1,10 +1,9 @@
-import { MINIMUM_RUNNER_VERSION } from "../../src/runner-protocol";
 import { probeRunnerPlacement } from "../local/runner-placement";
 import { eq } from "drizzle-orm";
-import { seed, seedCredential } from "../pglite-fixtures";
+import { CURRENT_RUNNER_RELEASE, seed, seedCredential } from "../pglite-fixtures";
 import * as data from "../../src/db";
 import { createRunnerPlacement } from "../../src/runner-placement";
-import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 export default {
   covers: ["src/runner-placement/**", "src/db/agent-account*.ts", "src/runner-backend/**"],
@@ -12,7 +11,7 @@ export default {
   agent: () => [],
   async run({ store: db, expect }) {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    const runnerId = await pair("bound", 1, [REPOSITORY]);
+    const runnerId = await pair("bound");
     await queue("bound-work");
     await seed(db, (q) =>
       q.orm.delete(q.t.runnerAgentPolicy).where(eq(q.t.runnerAgentPolicy.runnerId, runnerId)),
@@ -27,22 +26,8 @@ export default {
     const binding = (await data.listAgentBindings(db, workspace.id)).find(
       (b) => b.runnerId === runnerId,
     )!;
-    for (const runnerVersion of [null, "0.1.83"]) {
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.runnerHostStatus)
-          .set({ runnerVersion })
-          .where(eq(q.t.runnerHostStatus.runnerId, runnerId)),
-      );
-      expect("outdated runner refuses work", (await placement.candidates(request)).length === 0);
-    }
-    await data.recordRunnerHostStatus(
-      db,
-      runnerId,
-      { runnerVersion: MINIMUM_RUNNER_VERSION.join(".") },
-      NOW,
-    );
-    expect("minimum runner accepts work", (await placement.candidates(request)).length === 1);
+    await data.recordRunnerHostStatus(db, runnerId, { runnerVersion: CURRENT_RUNNER_RELEASE }, NOW);
+    expect("a current runner accepts work", (await placement.candidates(request)).length === 1);
     await probeRunnerPlacement(process.env.TMPDIR!, expect);
     for (const [index, source] of (["login_check", "sign_in"] as const).entries()) {
       await data.recordAccountObservation(db, {
@@ -85,7 +70,6 @@ export default {
       ownerUserId: userId,
       ...at,
       agent: "claude",
-      label: "alternate",
     });
     await seedCredential(db, a.id, "claude", NOW);
     const alternate = await data.bindAgentAccount(db, {

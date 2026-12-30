@@ -190,21 +190,17 @@ inspect() {
   [ -z "$(ls -A "$root/var/lib/cloud/instances" 2>/dev/null)" ] || fail "cloud-init instances are left"
   [ ! -e "$root/etc/netplan/50-cloud-init.yaml" ] || fail "the build's network config is left"
   [ ! -e "$root/etc/paws-runner/config.json" ] || fail "a runner enrollment is left"
+  [ ! -e "$root/etc/paws-runner/agents.sha256" ] || fail "the agent list of another VM is left"
   [ -f "$root/etc/paws-runner/issue-vm" ] || fail "the issue VM marker is missing"
   [ -z "$(ls -A "$root/var/lib/paws-runner" 2>/dev/null)" ] || fail "runner state is left in /var/lib/paws-runner"
   [ -z "$(find "$root/root" "$root/home" -name authorized_keys 2>/dev/null)" ] || fail "an authorized_keys file is left"
-  [ -z "$(find "$root/var/lib/docker" "$root/var/lib/paws-agent-docker" "$root/var/lib/paws-runner-docker" -name engine-id 2>/dev/null)" ] || fail "a Docker engine id is left"
-  local release=$root/opt/paws-runner/releases/$PAWS_RUNNER_VERSION/bin/paws-runner
-  if [ ! -f "$release" ] || [ -L "$release" ] || [ ! -x "$release" ]; then
-    fail "paws-runner $PAWS_RUNNER_VERSION is missing"
+  [ -z "$(find "$root/var/lib/docker" "$root/var/lib/paws-runner-docker" -name engine-id 2>/dev/null)" ] || fail "a Docker engine id is left"
+  local runner=$root/opt/paws-runner/bin/paws-runner
+  if [ ! -f "$runner" ] || [ -L "$runner" ] || [ ! -x "$runner" ]; then
+    fail "paws-runner is missing"
   fi
-  case $(readlink "$root/opt/paws-runner/current" 2>/dev/null) in
-    "/opt/paws-runner/releases/$PAWS_RUNNER_VERSION"|"releases/$PAWS_RUNNER_VERSION") ;;
-    *) fail "the runner's current release is not $PAWS_RUNNER_VERSION" ;;
-  esac
-  [ "$(readlink "$root/opt/paws-runner/bin/paws-runner" 2>/dev/null)" = ../current/bin/paws-runner ] || fail "the paws-runner command does not point at the current release"
+  [ "$(cat "$root/opt/paws-runner/VERSION" 2>/dev/null)" = "$PAWS_RUNNER_VERSION" ] || fail "the installed runner is not $PAWS_RUNNER_VERSION"
   grep -qx 'vm.overcommit_memory = 1' "$root/etc/sysctl.d/90-paws-overcommit.conf" 2>/dev/null || fail "vm.overcommit_memory is not set to 1"
-  [ -L "$root/etc/systemd/system/sockets.target.wants/paws-sleep-check.socket" ] || fail "the sign-in check socket is not enabled"
   [ -x "$root/usr/local/bin/kind" ] || fail "kind is missing"
   [ -x "$root/usr/bin/dockerd" ] || fail "Docker Engine is missing"
   [ "$failed" -eq 0 ]
@@ -287,8 +283,9 @@ check() {
     esac
   done
   [ -f "$image" ] || die "No image at $image"
-  local repo
-  repo=$(git -C "$here" rev-parse --show-toplevel) || die "check runs knip on the paws-app checkout around $here, which is not a Git checkout"
+  need ssh ssh-keygen
+  local repo=
+  if command -v git >/dev/null 2>&1; then repo=$(git -C "$here" rev-parse --show-toplevel 2>/dev/null) || repo=; fi
   local sums
   sums=$(dirname "$image")/SHA256SUMS
   if [ -f "$sums" ]; then
@@ -336,21 +333,27 @@ ls /etc/ssh/ssh_host_ed25519_key.pub >/dev/null
 [ -z "$(sudo ls -A /var/lib/paws-runner)" ]
 homes=/var/lib/paws-agent/.paws-accounts
 sudo findmnt -rn --mountpoint "$homes" --types tmpfs >/dev/null
-[ "$(sudo stat -c %u:%g:%a -- "$homes")" = "$(id -u paws-runner):$(id -g paws-agent):770" ]
+[ "$(sudo stat -c %u:%g:%a -- "$homes")" = "$(id -u paws-runner):$(id -g paws-runner):700" ]
 docker run --rm busybox true
-sudo runuser -u paws-agent -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null
+sudo runuser -u paws-runner -- docker --host unix:///run/paws-agent-docker/docker.sock info >/dev/null
 kind create cluster --name paws-check --wait 180s
 docker exec paws-check-control-plane kubectl get nodes
 kind delete cluster --name paws-check
 [ "$(cat /proc/sys/vm/overcommit_memory)" = 1 ]
 EOF
-  git -C "$repo" archive --format=tar HEAD | ssh "${ssh_options[@]}" "paws@$guest_ip" 'rm -rf paws-app && mkdir paws-app && tar -x -C paws-app'
-  ssh "${ssh_options[@]}" "paws@$guest_ip" 'cd paws-app && /opt/paws-runner/bin/bun install --frozen-lockfile && /opt/paws-runner/bin/bun --bun run knip'
+  local checked="Docker and a kind cluster"
+  if [ -n "$repo" ]; then
+    git -C "$repo" archive --format=tar HEAD | ssh "${ssh_options[@]}" "paws@$guest_ip" 'rm -rf paws-app && mkdir paws-app && tar -x -C paws-app'
+    ssh "${ssh_options[@]}" "paws@$guest_ip" 'cd paws-app && /opt/paws-runner/bin/bun install --frozen-lockfile && /opt/paws-runner/bin/bun --bun run knip'
+    checked="Docker, a kind cluster and knip"
+  else
+    printf 'Skipped knip: %s is not in a paws-app checkout\n' "$here"
+  fi
   ssh "${ssh_options[@]}" "paws@$guest_ip" sudo systemctl --no-block poweroff || true
   wait "$vm_pid" || true
   vm_pid=""
   rm -rf "$dir"
-  printf '%s boots to SSH, runs Docker, a kind cluster and knip\n' "$image"
+  printf '%s boots to SSH, runs %s\n' "$image" "$checked"
 }
 
 [ $# -ge 1 ] || { usage >&2; exit 1; }
@@ -362,5 +365,5 @@ case $command in
   *) usage >&2; exit 1 ;;
 esac
 [ "$(id -u)" -eq 0 ] || die "Run base-disk.sh as root: it creates a tap device, NAT rules and loop devices"
-need curl git sha256sum qemu-img mkfs.vfat mcopy losetup nft ip sysctl timeout ssh ssh-keygen
+need curl sha256sum qemu-img mkfs.vfat mcopy losetup nft ip sysctl timeout
 "$command" "$@"

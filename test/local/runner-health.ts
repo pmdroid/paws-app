@@ -1,6 +1,6 @@
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { request } from "node:https";
 import { join } from "node:path";
@@ -13,20 +13,17 @@ import {
 import { createRunnerControl } from "../../src/runner-control";
 import { createRunnerHealth } from "../../src/runner-health";
 import {
-  createRunnerKey,
-  initializeRunnerAuthority,
-  startRunnerListener,
-} from "../../src/runner-identity";
-import {
   RunnerHealthResultSchema,
   RUNNER_RESULT_BODY_LIMIT,
-  verifyRunnerCommand,
+  RUNNER_TOKEN_HEADER,
+  checkRunnerCommand,
   type RunnerHealthResult,
 } from "../../src/runner-protocol";
 import { createRunnerWork } from "../../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import { pgliteServer } from "../pglite";
 import { signInFixtureRunner } from "../pglite-fixtures";
+import { serveRunners, storedRunners } from "../runner-address";
 import { eq } from "drizzle-orm";
 
 export async function probeRunnerHealth(
@@ -73,18 +70,14 @@ export async function probeRunnerHealth(
     teamIds: [],
     now,
   });
-  const authorityRoot = join(root, "issuer");
-  const authority = await initializeRunnerAuthority(authorityRoot);
   now = Date.now();
-  let listener: Awaited<ReturnType<typeof startRunnerListener>> | undefined;
+  let listener: Awaited<ReturnType<typeof serveRunners>> | undefined;
   const control = createRunnerControl({
     store: db,
-    authority,
-    disconnect: (fingerprint) => listener?.revoke(fingerprint),
+    disconnect: (runnerId) => listener?.disconnect(runnerId),
     now: () => now,
   });
-  const client = await createRunnerKey(join(root, "client"));
-  const enrollment = { name: "Health proof", csr: client.csr };
+  const enrollment = { name: "Health proof" };
   const identity = await control.enroll({
     ...enrollment,
     token: (await control.createEnrollment(principal, enrollment)).token,
@@ -97,18 +90,14 @@ export async function probeRunnerHealth(
     );
   });
   assert.equal(identity.status, "approved");
-  if (identity.status !== "approved") throw new Error("Expected approved fixture identity");
   for (const agent of ["codex", "claude"]) await signInFixtureRunner(db, runnerId, agent);
   const bound = await runnerNamedBindings(db, runnerId, workspace.id);
   const accountOf = (agent: string) => {
     const binding = bound.find((row) => row.agent === agent)!;
     return { accountId: binding.accountId, bindingId: binding.bindingId };
   };
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "health-fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -185,12 +174,11 @@ export async function probeRunnerHealth(
     assert.equal((await health.list(principal, runnerId)).lastSeenAt, now);
     for (const agent of ["codex", "claude"]) await signInFixtureRunner(db, runnerId, agent);
     const pending = await health.request(principal, runnerId, requestInput);
-    const verified = verifyRunnerCommand((await work.commands(runnerId))[0], {
-      trustedKeys: new Map([["health-fixture", signing.publicKey]]),
+    const verified = checkRunnerCommand((await work.commands(runnerId))[0], {
+      agentRules: runnerAgentRules,
       runnerId,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: [],
       accountBindings: new Set([accountOf("codex").bindingId]),
       claimCommand: () => true,
     });
@@ -198,35 +186,21 @@ export async function probeRunnerHealth(
     assert.equal(verified.command.type, "probe");
     assert.equal(verified.command.id, pending.commandId);
     observe(
-      "health commands are signed and authenticated heartbeats update persisted last-seen time",
+      "health commands are addressed to the runner and authenticated heartbeats update persisted last-seen time",
       true,
       {
         commandId: pending.commandId,
         lastSeenAt: (await health.list(principal, runnerId)).lastSeenAt,
       },
     );
-    listener = await startRunnerListener({
-      tls: { ...server, ca: authority.certificate },
+    listener = await serveRunners({
+      tls: server,
       now: () => now,
-      async authorize(peer) {
-        try {
-          await control.authenticate(peer);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      async fetch(input, peer) {
-        return (
-          (await health.fetch(input, (await control.authenticate(peer)).id)) ??
-          new Response(null, { status: 404 })
-        );
-      },
+      ...storedRunners(db),
+      route: async (input, runner) =>
+        (await health.fetch(input, runner.id)) ?? new Response(null, { status: 404 }),
     });
-    const clientKey = readFileSync(client.keyPath, "utf8");
-    const clientCertificate = identity.certificate;
-    assert(clientCertificate);
-    function send(body: unknown, certificate: string | null = clientCertificate) {
+    function send(body: unknown, token: string | null = identity.runnerToken) {
       return new Promise<{ status: number; value: unknown }>((resolve, reject) => {
         const text = JSON.stringify(body);
         const outgoing = request(
@@ -235,11 +209,11 @@ export async function probeRunnerHealth(
             port: listener!.port,
             path: "/v1/health",
             ca: server.cert,
-            ...(certificate ? { cert: certificate, key: clientKey } : {}),
             agent: false,
             method: "POST",
             timeout: 3000,
             headers: {
+              ...(token ? { [RUNNER_TOKEN_HEADER]: token } : {}),
               "content-type": "application/json",
               "content-length": String(Buffer.byteLength(text)),
             },
@@ -306,7 +280,7 @@ export async function probeRunnerHealth(
     assert.equal((await send({ ...result, models: [] })).status, 403);
     assert.equal((await send({ ...result, commandId: workspaceId() })).status, 403);
     await assert.rejects(health.submit(workspaceId(), result));
-    await assert.rejects(() => send(result, null));
+    assert.equal((await send(result, null)).status, 403);
     assert.equal((await send({ ...result, errorMessage: "x".repeat(131_072) })).status, 403);
     let pulls = 0;
     let cancelled = false;
@@ -344,7 +318,7 @@ export async function probeRunnerHealth(
     );
     assert.deepEqual(await health.read(runnerId, pending.commandId), result);
     observe(
-      "actual mTLS health delivery enforces immutable receipts, command binding and bounded public fields",
+      "health delivery enforces immutable receipts, command binding and bounded public fields",
       true,
       {
         duplicate: true,
@@ -419,7 +393,7 @@ export async function probeRunnerHealth(
     await control.setStatus(principal, runnerId, "revoked");
     await assert.rejects(health.submit(runnerId, { ...result, commandId: fresh.commandId }));
     await assert.rejects(health.read(runnerId, fresh.commandId));
-    await assert.rejects(() => send({ ...result, commandId: fresh.commandId }));
+    assert.equal((await send({ ...result, commandId: fresh.commandId })).status, 403);
     observe(
       "expired health commands and revoked runner identities cannot publish or recover results",
       true,

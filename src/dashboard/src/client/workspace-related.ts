@@ -9,6 +9,7 @@ import { journalCaught } from "../journal";
 import { loadAgents, pastAgentName } from "./agents";
 import { accountState, type CentralAccount } from "./agent-account-settings";
 import { esc } from "./format";
+import { providerKeyState, type ProviderKey } from "./provider-keys";
 import { createRunnerPresence } from "./runner-presence";
 import { settingsAreEditable, type WorkspacePage } from "./settings-pages";
 import { settingsTime } from "./settings-time";
@@ -32,31 +33,31 @@ async function read<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-async function audit() {
+async function audit(compact: boolean) {
   const { entries } = await read<{ entries: AuditEntry[] }>("/api/workspaces/audit");
   const last = entries[0];
-  return contextSection(
-    "Latest change",
+  const content =
     (last
       ? `<p>${esc(last.action.replaceAll(/[._]/g, " "))} · ${esc(last.subject)}</p><small>${esc(last.actorName ?? last.actorId ?? "Paws")} · ${settingsTime(last.createdAt)}</small>`
       : "<p>No changes recorded yet.</p>") +
-      contextLink("View audit history", { view: "workspace", page: "audit" }),
-  );
+    contextLink("View audit history", { view: "workspace", page: "audit" });
+  return compact ? content : contextSection("Latest change", content);
 }
 
 async function accountSummary() {
-  const [{ accounts }] = await Promise.all([
-    read<{ accounts: CentralAccount[] }>("/api/runners/agent-accounts"),
+  const [{ accounts, providers = [] }] = await Promise.all([
+    read<{ accounts: CentralAccount[]; providers?: ProviderKey[] }>("/api/runners/agent-accounts"),
     loadAgents(location.href),
   ]);
-  return (
-    accounts
-      .map((account) => {
-        const [state, label] = accountState(account);
-        return `<div class="ws-account"><div><b>${esc(pastAgentName(account.agent))}</b><small>${esc(account.label)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
-      })
-      .join("") || "<p>No accounts connected.</p>"
-  );
+  const line = (name: string, detail: string, state: string, label: string) =>
+    `<div class="ws-account"><div><b>${esc(name)}</b><small>${esc(detail)}</small></div><span data-state="${state}">${esc(label)}</span></div>`;
+  const lines = accounts.map((account) => {
+    const [state, label] = accountState(account);
+    return line(pastAgentName(account.agent), "Your sign-in", state, label);
+  });
+  for (const key of providers)
+    if (key.saved) lines.push(line(key.label, "Provider key", ...providerKeyState(key)));
+  return lines.join("") || "<p>No accounts connected.</p>";
 }
 
 function itemUsage(root: Element, issue: IssueDetailResponse) {
@@ -107,9 +108,16 @@ export function createWorkspaceRelated() {
     workspaceContext(root, "", "audit");
     show("");
     if (page !== "audit" && editable && workspaceUserId()) {
-      void audit()
+      void audit(page === "plugins")
         .then((html) => {
-          if (current()) workspaceContext(root, html, "audit");
+          if (current())
+            workspaceContext(
+              root,
+              page === "plugins"
+                ? `<details class="ws-audit-details"><summary>Latest change</summary>${html}</details>`
+                : html,
+              "audit",
+            );
         })
         .catch((error) => {
           journalCaught(error, "workspace-related.audit", null);
@@ -142,38 +150,6 @@ export function createWorkspaceRelated() {
         show(contextSection("Available capacity", summary + link));
       }).refresh();
     }
-    if (page === "integrations") {
-      const providers = contextSection(
-        "Providers",
-        contextLink("Plugins", { view: "workspace", page: "plugins" }),
-      );
-      show(providers);
-      void read<{ status: string; repositoryCount?: number } | null>(
-        "/api/workspaces/github-connect",
-      )
-        .then((data) => {
-          if (!data?.status) return;
-          const count = data.repositoryCount;
-          show(
-            contextSection(
-              "GitHub App",
-              `<p>${esc(data.status.replaceAll("_", " "))}</p>` +
-                (count == null ? "" : contextFacts([["Repositories", count]])),
-            ) + providers,
-          );
-        })
-        .catch((error) => journalCaught(error, "workspace-related.github", null));
-    }
-    if (page === "plugins")
-      show(
-        contextSection(
-          "Plugin access",
-          "<p>Review package permissions before installing a plugin in this workspace.</p>" +
-            (editable
-              ? contextLink("Integrations", { view: "workspace", page: "integrations" })
-              : ""),
-        ),
-      );
     if (page === "brief" || page === "item-limits") {
       const heading = page === "brief" ? "Preview context" : "Example issue";
       const link =

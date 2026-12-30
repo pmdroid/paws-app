@@ -1,22 +1,36 @@
+import { createHmac } from "node:crypto";
+import { rmSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import ciMain from "../packages/plugin-ci-main/src/plugin";
+import sentry from "../packages/plugin-sentry/src/plugin";
+import { sealSecret } from "../src/credentials";
 import {
   getWorkItemSteps,
   mcpStartRequestSteps,
   openMcpStartRequestSteps,
+  proposedWorkSteps,
+  replaceSecretSteps,
   workStartForKeySteps,
+  workStartSteps,
   type Db,
 } from "../src/db";
+import { createExtensions } from "../src/extensions";
+import { pluginSettings, riskApprovalFor } from "../src/loop";
+import type { CodeHost } from "../src/plugins";
+import { bindingName } from "../src/settings";
 import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
   handleWorkRequest,
-  saveAndStartWork,
   saveWork,
+  startWorkFromIssue,
+  PROJECT_ROUTES_PATH,
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
   WORK_SCHEDULES_PATH,
 } from "../src/work-start";
+import { scratchDirectory } from "./local/scratch";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -109,10 +123,9 @@ const form = {
   brief: "Add a colour sort to the widget list.",
   acceptanceCriteria: "",
   repository: "acme/widgets",
-  mode: "code",
 };
 
-test("a member sees every connected repository and the modes", async () => {
+test("a member sees every connected repository", async () => {
   const store = await openStore();
   const response = (await handleWorkRequest(get(), { store, principal: ADA }))!;
   expect(response.status).toBe(200);
@@ -120,7 +133,6 @@ test("a member sees every connected repository and the modes", async () => {
     canStart: true,
     reason: null,
     repositories: ["Acme/Gadgets", "acme/widgets"],
-    modes: ["code", "answer", "artifact", "plan"],
   });
 });
 
@@ -130,6 +142,7 @@ test("a member starts work from the form and gets the key of its session page", 
   expect(response.status).toBe(201);
   const started = (await response.json()) as { itemId: string; key: string; created: boolean };
   expect(started.created).toBe(true);
+  expect(started).toMatchObject({ admission: "queued" });
   expect(started.key).toMatch(/^PAWS-\d+$/);
   const [item] = await store.run((q) => q.all(q.orm.select().from(q.t.workItem)));
   expect(item).toMatchObject({ id: started.itemId, state: "queued", ownerUserId: "ada" });
@@ -223,7 +236,6 @@ const draft = {
   brief: "Add a colour sort.",
   acceptanceCriteria: "Grey last.",
   repository: "acme/widgets",
-  mode: "code",
 };
 
 test("proposals refuse outsiders and bad CSRF, and recheck repository and approval", async () => {
@@ -253,7 +265,6 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
   const approval = await saveWork(store, {
     actor: ADA,
     ...form,
-    mode: "code",
     idempotencyKey: "mcp-like",
     needsApproval: true,
     now: 2,
@@ -266,6 +277,126 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
   expect((await call(revise, mine)).status).toBe(200);
   expect((await call({ itemId: id, version: 1, action: "start" }, mine)).status).toBe(409);
 });
+
+async function sentryProposal(store: Db, dir: string) {
+  const source = sentry();
+  const id = "event-source:sentry";
+  await pluginSettings(store, async () => "workspace", { installations: [source] }).update(
+    "admin",
+    id,
+    0,
+    {
+      organization: "acme",
+      start_as: "bea",
+      projects: { web: { repository: "acme/widgets", min_events: 1 } },
+    },
+  );
+  const name = bindingName("workspace", id, "client-secret", "sentry-client-secret");
+  const key = "synthetic-test-string";
+  await store.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
+  const body = JSON.stringify({
+    action: "created",
+    data: {
+      issue: { id: "124", level: "error", title: "Broke", count: "2", project: { slug: "web" } },
+    },
+  });
+  const signature = createHmac("sha256", key).update(body).digest("hex");
+  const delivered = await createExtensions(store, dir, [source]).webhook(
+    "workspace",
+    "sentry",
+    new Request("https://paws.test", {
+      method: "POST",
+      body,
+      headers: { "sentry-hook-signature": signature },
+    }),
+  );
+  expect(delivered.status).toBe(200);
+}
+
+async function ciProposal(store: Db, dir: string) {
+  const source = ciMain();
+  await pluginSettings(store, async () => "workspace", { installations: [source] }).update(
+    "admin",
+    "event-source:ci-main",
+    0,
+    { start_as: "bea" },
+  );
+  const commit = "a".repeat(40);
+  const repository = "acme/widgets";
+  const ready = <T>(value: T) => ({ state: "ready" as const, value });
+  const host = {
+    files: { resolve: async () => ready({ commit }) },
+    checks: async () => ({ known: true, value: [{ name: "test", state: "failed", url: null }] }),
+    repositories: async () => ready([{ id: repository, defaultBranch: "main" }]),
+  } as unknown as CodeHost;
+  await createExtensions(store, dir, [source]).codeHostEvent(
+    "workspace",
+    { kind: "checks", repository, commit } as never,
+    host,
+    async () => ({ vm: { packages: [] } }),
+  );
+}
+
+test.each([
+  ["Sentry", sentryProposal],
+  ["a failed CI run", ciProposal],
+])(
+  "a member starts work that %s proposed, and the start approves no merge",
+  async (_name, propose) => {
+    const store = await openStore();
+    const dir = scratchDirectory("paws-start-");
+    try {
+      await propose(store, dir);
+      const [proposal] = await store.run((q) => proposedWorkSteps(q, "workspace"));
+      const { itemId, version } = proposal!;
+      const start = { itemId, version, action: "start" };
+      expect((await call(start, { store, principal: OLA })).status).toBe(403);
+      expect(
+        (await call({ ...start, version: version + 1 }, { store, principal: ADA })).status,
+      ).toBe(409);
+      expect((await store.run((q) => workStartSteps(q, itemId)))?.approvedBy).toBeNull();
+
+      const started = await call(start, { store, principal: ADA });
+      expect(started.status).toBe(201);
+      expect(await store.run((q) => workStartSteps(q, itemId))).toMatchObject({
+        proposedBy: "bea",
+        approvedBy: "ada",
+        approvedVersion: version,
+        startedBy: "ada",
+      });
+      expect(await store.run((q) => getWorkItemSteps(q, itemId))).toMatchObject({
+        state: "queued",
+      });
+      const merge = { itemId, head: "a".repeat(40), samePatch: async () => true };
+      expect(await riskApprovalFor(store, { ...merge, publicUrl: "https://paws.test" })).toBe(
+        "missing",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["mcp:grant:event-source:sentry", "event-sourced", "unknown:event-source:sentry"])(
+  "Start refuses work saved under the key %s until a person approves it",
+  async (idempotencyKey) => {
+    const store = await openStore();
+    const saved = await saveWork(store, {
+      actor: ADA,
+      ...form,
+      idempotencyKey,
+      needsApproval: true,
+      now: 2,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    const start = { itemId: saved.item.id, version: 0, action: "start" };
+    const refused = await call(start, { store, principal: ADA });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: "This work waits for an approval before it starts.",
+    });
+  },
+);
 
 test("saved proposals rank by priority, clear to normal, and keep the proposer", async () => {
   const store = await openStore();
@@ -326,7 +457,6 @@ test("proposal list hides follow-ups whose origin the member cannot see", async 
       actor: ADA,
       ...form,
       repository: null,
-      mode: "code",
       idempotencyKey: `proposal:${key}`,
     });
   const origin = await save("origin");
@@ -368,7 +498,7 @@ test("dismissal needs the proposer or an admin and advances the version", async 
   );
 });
 
-test("saved proposal tokens never collide with immediate keys and legacy starts replay", async () => {
+test("saved proposal tokens never collide with immediate keys", async () => {
   const store = await openStore();
   const saved = await call(
     { ...draft, clientToken: "form-files:clash" },
@@ -388,56 +518,6 @@ test("saved proposal tokens never collide with immediate keys and legacy starts 
       )
     ).status,
   ).toBe(200);
-
-  const legacy = await saveAndStartWork(store, {
-    actor: ADA,
-    ...form,
-    mode: "code",
-    idempotencyKey: "legacy-token",
-    now: 5,
-  });
-  if (!legacy.ok) throw new Error(legacy.refusal.message);
-  const retried = await handleWorkRequest(
-    post({ ...form, clientToken: "legacy-token", title: "Legacy retry" }),
-    { store, principal: ADA },
-  );
-  expect(retried!.status).toBe(200);
-  expect(((await retried!.json()) as { itemId: string }).itemId).toBe(legacy.item.id);
-  expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toHaveLength(2);
-  const privateStep = await saveWork(store, {
-    actor: ADA,
-    ...form,
-    mode: "code",
-    idempotencyKey: "plan:private:1",
-  });
-  if (!privateStep.ok) throw new Error(privateStep.refusal.message);
-  await seed(store, (q) =>
-    q.orm.insert(q.t.itemFiledIssue).values({
-      itemId: legacy.item.id,
-      sourceKind: "item",
-      sourceRef: privateStep.item.id,
-      identifier: privateStep.item.key,
-      title: "Private",
-      started: false,
-      filedAt: 6,
-    }),
-  );
-  const replay = await handleWorkRequest(post({ ...form, clientToken: "plan:private:1" }), {
-    store,
-    principal: ADA,
-    sessionIds: [],
-  });
-  expect(replay!.status).toBe(201);
-  expect(((await replay!.json()) as { itemId: string }).itemId).not.toBe(privateStep.item.id);
-  expect(
-    (
-      await store.run((q) =>
-        q.one(
-          q.orm.select().from(q.t.workStart).where(eq(q.t.workStart.itemId, privateStep.item.id)),
-        ),
-      )
-    )?.startedAt,
-  ).toBeNull();
 });
 
 test("an immediate token naming a saved proposal starts its own brief", async () => {
@@ -488,7 +568,6 @@ test("a text-only edit keeps a saved repository that is no longer connected", as
         brief: draft.brief,
         acceptanceCriteria: draft.acceptanceCriteria,
         repository: "Acme/Gadgets",
-        mode: "code",
       },
     },
     { store, principal: ADA },
@@ -638,7 +717,6 @@ const templateDraft = {
   brief: "Add a colour sort.",
   acceptanceCriteria: "Grey last.",
   repository: "Acme/Gadgets",
-  mode: "code",
 };
 const templateRequest = (path: string, method: string, body?: unknown, headers = {}) =>
   new Request(`http://paws.test${path}`, {
@@ -677,7 +755,7 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   });
   expect(created.status).toBe(201);
   const template = (await created.json()) as Record<string, unknown> & { id: string };
-  expect(Object.keys(template)).toHaveLength(7);
+  expect(Object.keys(template)).toHaveLength(6);
   expect(template).toMatchObject(templateDraft);
   expect(template.id).not.toBe("forged");
   expect(await store.run((q) => q.all(q.orm.select().from(q.t.workItem)))).toEqual([]);
@@ -703,11 +781,10 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   await missing("PUT", { store, principal: BEA, session });
   const foreignMalformed = await send(updatePath, "PUT", {}, { store, principal: BEA, session });
   expect(foreignMalformed.status).toBe(404);
-  expect((await send(templatesPath, "POST", { ...templateDraft, mode: 42 })).status).toBe(400);
+  expect((await send(templatesPath, "POST", { ...templateDraft, name: 42 })).status).toBe(400);
   const updated = await send(updatePath, "PUT", {
     ...templateDraft,
     name: "Renamed",
-    mode: "plan",
   });
   expect(updated.status).toBe(200);
   await store.run((q) =>
@@ -741,4 +818,138 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   );
   expect((await send(updatePath, "DELETE")).status).toBe(200);
   await missing("PUT");
+});
+
+test("routing uses project identity, current membership and a revisioned installation, separately from team access", async () => {
+  const store = await openStore();
+  const admin = principal("ada", "admin");
+  const source = "tracker";
+  const repo = "Acme/Gadgets";
+  const instance = "installed-source";
+  const installId = "installation";
+  await seed(
+    store,
+    (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "admin" })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    (q) =>
+      q.orm.insert(q.t.issueSourceInstall).values({
+        source,
+        workspaceId: "workspace",
+        createdAt: 1,
+        updatedAt: 1,
+        id: installId,
+        accountId: "org",
+        state: "connected",
+        instance,
+        connectedAt: 1,
+      }),
+  );
+  const discoverProjects = async () => ({
+    source,
+    label: "Tracker",
+    accountId: "org",
+    installId,
+    connectedAt: 1,
+    items: [{ id: "project", name: "Example" }],
+    next: "more",
+  });
+  const edit = {
+    source,
+    projectId: "project",
+    installId,
+    connectedAt: 1,
+    cursor: null,
+    repository: repo,
+    enabled: true,
+    expectedRevision: 0,
+  };
+  const routeRequest = async (actor: WorkspacePrincipal, body?: unknown) => {
+    const request = new Request(
+      "http://paws.test" + PROJECT_ROUTES_PATH,
+      body
+        ? {
+            method: "PUT",
+            body: JSON.stringify(body),
+            headers: { "content-type": "application/json" },
+          }
+        : {},
+    );
+    return (await handleWorkRequest(request, { store, principal: actor, discoverProjects }))!;
+  };
+  expect((await routeRequest(BEA)).status).toBe(403);
+  expect((await routeRequest(BEA, edit)).status).toBe(403);
+  expect((await routeRequest(admin, { ...edit, projectId: "team" })).status).toBe(409);
+  expect((await routeRequest(admin, { ...edit, repository: "unlisted/repo" })).status).toBe(403);
+  expect((await routeRequest(admin, edit)).status).toBe(200);
+  expect((await routeRequest(admin, edit)).status).toBe(409);
+  expect(await (await routeRequest(admin)).json()).toMatchObject({
+    revision: 1,
+    next: "more",
+    projects: [{ id: "project", name: "Example", repository: repo }],
+  });
+  const input = {
+    instance,
+    eventKey: "tick-one",
+    issue: { provider: source, externalId: "123", key: "X-1" },
+    brief: {
+      key: "X-1",
+      title: "Do work",
+      description: null,
+      team: { id: "team", name: "Team" },
+      project: { id: "project", name: "Renamed" },
+    },
+    owner: { workspaceId: "workspace", userId: "ada" },
+  };
+  expect(
+    (await startWorkFromIssue(store, { ...input, owner: { ...input.owner, userId: "bea" } })).kind,
+  ).toBe("refused");
+  expect((await startWorkFromIssue(store, input)).kind).toBe("started");
+  const rows = await store.run((q) => q.all(q.orm.select().from(q.t.workStart)));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.repository?.toLowerCase()).toBe(repo.toLowerCase());
+  const moved = {
+    ...input,
+    eventKey: "tick-two",
+    issue: { provider: source, externalId: "456", key: "X-2" },
+    brief: { ...input.brief, key: "X-2", project: { id: "unbound", name: "Renamed" } },
+  };
+  expect((await startWorkFromIssue(store, moved)).kind).toBe("started");
+  const movedItem = await store.run((q) =>
+    q.one(
+      q.orm
+        .select()
+        .from(q.t.workStart)
+        .where(eq(q.t.workStart.idempotencyKey, instance + ":tick-two")),
+    ),
+  );
+  expect(movedItem?.repository).toBeNull();
+  const remove = { ...edit, expectedRevision: 1, enabled: false };
+  const competing = await Promise.all([routeRequest(admin, remove), routeRequest(admin, remove)]);
+  expect(competing.map(({ status }) => status).sort()).toEqual([200, 409]);
+  const audit = await store.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
+  expect(
+    audit
+      .map(({ action }) => action)
+      .filter((action) => action.startsWith("project."))
+      .sort(),
+  ).toEqual(["project.route_removed", "project.route_set"]);
+  expect((await routeRequest(admin, { ...edit, expectedRevision: 2 })).status).toBe(200);
+  await seed(store, (q) =>
+    q.orm.delete(q.t.workspaceRepository).where(eq(q.t.workspaceRepository.repository, repo)),
+  );
+  const removed = {
+    ...input,
+    eventKey: "tick-three",
+    issue: { provider: source, externalId: "789", key: "X-3" },
+    brief: { ...input.brief, key: "X-3" },
+  };
+  expect((await startWorkFromIssue(store, removed)).kind).toBe("refused");
+  await seed(store, (q) => q.orm.update(q.t.issueSourceInstall).set({ connectedAt: 2 }));
+  expect((await routeRequest(admin)).status).toBe(409);
+  expect((await routeRequest(admin, { ...edit, expectedRevision: 1, enabled: false })).status).toBe(
+    409,
+  );
 });

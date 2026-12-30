@@ -1,4 +1,4 @@
-import { JOB_KIND, ulid, type TaskMode } from "../core";
+import { JOB_KIND, ulid } from "../core";
 import * as db from "../db";
 import { actorRefusalSteps, saveWorkSteps, type StartActor, type StartRefusal } from "./start";
 
@@ -205,7 +205,6 @@ export async function createWorkSchedule(
       brief: brief.description ?? "",
       acceptanceCriteria: brief.acceptanceCriteria ?? null,
       repository: start.repository,
-      mode: start.mode,
       nextOccurrence: next.at,
     });
     yield* db.enqueueJobOnceSteps(q, occurrenceJob(id, next, now));
@@ -317,7 +316,6 @@ export async function runWorkScheduleOccurrence(
       brief: schedule.brief,
       acceptanceCriteria: schedule.acceptanceCriteria,
       repository: schedule.repository,
-      mode: schedule.mode as TaskMode,
       idempotencyKey: `schedule:${schedule.id}:${occurrence.localDate}`,
       needsApproval: true,
       now,

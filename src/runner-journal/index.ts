@@ -3,7 +3,20 @@ import { ulid } from "../core";
 import { chmodSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Changes } from "bun:sqlite";
-import { and, eq, gt, gte, inArray, isNull, lt, ne, notExists, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
@@ -16,17 +29,15 @@ import {
   RunnerActivitySchema,
   RunnerPermissionSchema,
   RunnerCommandSchema,
-  StoredRunnerCommandSchema,
   RunnerEventSchema,
   RunnerPreviewReviewSchema,
-  RunnerTestPermitEventSchema,
   RECALL_LIMITS,
   HostToolArgumentsSchema,
   HostToolNameSchema,
   RunnerRememberOperationsSchema,
   RunnerRepositoryNameSchema,
   RunnerResultSchema,
-  StoredRunnerResultSchema,
+  type RunnerPreparation,
   type RunnerResult,
   type RunnerCommand,
   withoutJournalTime,
@@ -34,7 +45,7 @@ import {
 import { ddl } from "./ddl";
 import { cleanup, delivery, execution, publication, resultDelivery, termination } from "./schema";
 
-export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "task" | "checks" }>;
+export type WorkCommand = Extract<RunnerCommand, { type: "run" | "review" | "checks" }>;
 export type Execution = { id: string; command: WorkCommand; phase: string };
 const HandOverSchema = z.strictObject({
   sequence: z.number().int().nonnegative(),
@@ -69,7 +80,6 @@ const question = z.strictObject({
 const policyRequest = z.strictObject({
   type: z.literal("closeout_policy"),
   requestId: z.uuid(),
-  includeRulecheckMode: z.literal(true).optional(),
   offset: z
     .number()
     .int()
@@ -81,8 +91,6 @@ const policyRequest = z.strictObject({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
 });
-
-const testPermitRequest = RunnerTestPermitEventSchema.extend({ requestId: z.uuid() }).strict();
 
 const ciRerunRequest = z.strictObject({
   type: z.literal("ci_rerun"),
@@ -154,6 +162,12 @@ export type TerminalExecution = {
   command: { id: string; runId: string; generation: number; itemId: string };
 };
 
+const terminationCommand = z.object({
+  id: z.string(),
+  runId: z.string(),
+  generation: z.number(),
+  itemId: z.string(),
+});
 const TERMINAL_PHASES = ["complete", "interrupted"];
 const payloadRunId = sql<string>`json_extract(${execution.payload},'$.runId')`;
 const payloadGeneration = sql<number>`json_extract(${execution.payload},'$.generation')`;
@@ -162,7 +176,6 @@ const ANSWERED_TYPES = [
   "artifact",
   "closeout_policy",
   "ci_rerun",
-  "test_permit",
   "remember",
   "recall",
   "tool",
@@ -189,6 +202,13 @@ export function openExecutionJournal(root: string) {
   ddl(db);
   const orm = drizzle(db);
   const store = sqliteDb(db);
+  // Why: Work this runner cannot read cannot go on or be delivered. Paws still hears that it stopped.
+  const unreadable = unreadableExecutions();
+  orm
+    .update(resultDelivery)
+    .set({ accepted: 1 })
+    .where(inArray(resultDelivery.executionId, unreadable))
+    .run();
   // Invariant: Recover a crash between recording Paws's decision and changing the execution phase.
   orm
     .update(execution)
@@ -208,17 +228,44 @@ export function openExecutionJournal(root: string) {
       ),
     )
     .run();
+  orm
+    .update(execution)
+    .set({ phase: "interrupted" })
+    .where(and(notInArray(execution.phase, TERMINAL_PHASES), inArray(execution.id, unreadable)))
+    .run();
+  function unreadableExecutions(): string[] {
+    const undelivered = orm
+      .select({ id: resultDelivery.executionId, payload: resultDelivery.payload })
+      .from(resultDelivery)
+      .where(inArray(resultDelivery.accepted, [0, 3]))
+      .all();
+    const results = undelivered
+      .filter(({ payload }) => !RunnerResultSchema.safeParse(JSON.parse(payload)).success)
+      .map(({ id }) => id);
+    const open = orm
+      .select({ id: execution.id, payload: execution.payload })
+      .from(execution)
+      .where(
+        or(
+          notInArray(execution.phase, TERMINAL_PHASES),
+          inArray(
+            execution.id,
+            undelivered.map(({ id }) => id),
+          ),
+        ),
+      )
+      .all();
+    const commands = open
+      .filter(({ payload }) => !RunnerCommandSchema.safeParse(JSON.parse(payload)).success)
+      .map(({ id }) => id);
+    return [...new Set([...results, ...commands])];
+  }
   const unterminated = notExists(
     orm.select(one).from(termination).where(eq(termination.commandId, execution.commandId)),
   );
   function parseExecution(row: { id: string; payload: string; phase: string }) {
-    const command = StoredRunnerCommandSchema.parse(JSON.parse(row.payload));
-    if (
-      command.type !== "run" &&
-      command.type !== "review" &&
-      command.type !== "task" &&
-      command.type !== "checks"
-    )
+    const command = RunnerCommandSchema.parse(JSON.parse(row.payload));
+    if (command.type !== "run" && command.type !== "review" && command.type !== "checks")
       throw new Error("Invalid persisted work command");
     return { id: row.id, command, phase: row.phase } satisfies Execution;
   }
@@ -253,7 +300,7 @@ export function openExecutionJournal(root: string) {
       .get();
     return (
       row && {
-        result: StoredRunnerResultSchema.parse(JSON.parse(row.payload)),
+        result: RunnerResultSchema.parse(JSON.parse(row.payload)),
         ...(row.publishedSha === null ? {} : { publishedSha: row.publishedSha }),
         ...(row.refused === null ? {} : { refused: row.refused }),
         ...(row.handOver === null
@@ -291,15 +338,9 @@ export function openExecutionJournal(root: string) {
         .where(and(inArray(execution.phase, TERMINAL_PHASES), unterminated))
         .orderBy(rowid(execution))
         .all()
-        .map(parseExecution)
-        .map(({ id, command }) => ({
-          id,
-          command: {
-            id: command.id,
-            runId: command.runId,
-            generation: command.generation,
-            itemId: command.itemId,
-          },
+        .map((row) => ({
+          id: row.id,
+          command: terminationCommand.parse(JSON.parse(row.payload)),
         }));
     },
     terminationPending(runId: string, generation: number) {
@@ -438,7 +479,7 @@ export function openExecutionJournal(root: string) {
         .all()
         .map(({ payload, ...row }) => ({
           ...row,
-          result: StoredRunnerResultSchema.parse(JSON.parse(payload)),
+          result: RunnerResultSchema.parse(JSON.parse(payload)),
         }));
     },
     saveResult(id: string, result: RunnerResult, failure = false) {
@@ -516,7 +557,7 @@ export function openExecutionJournal(root: string) {
         .get();
       return (
         row && {
-          result: StoredRunnerResultSchema.parse(JSON.parse(row.payload)),
+          result: RunnerResultSchema.parse(JSON.parse(row.payload)),
           failure: Boolean(row.failure),
         }
       );
@@ -557,12 +598,7 @@ export function openExecutionJournal(root: string) {
     },
     admit(command: WorkCommand, now: number): Execution | null {
       const parsed = RunnerCommandSchema.parse(command);
-      if (
-        parsed.type !== "run" &&
-        parsed.type !== "review" &&
-        parsed.type !== "task" &&
-        parsed.type !== "checks"
-      )
+      if (parsed.type !== "run" && parsed.type !== "review" && parsed.type !== "checks")
         throw new Error("Work command is required");
       if (
         orm
@@ -674,7 +710,6 @@ export function openExecutionJournal(root: string) {
           const asked = question.safeParse(raw);
           const artifactRequest = artifact.safeParse(raw);
           const policy = policyRequest.safeParse(raw);
-          const testPermit = testPermitRequest.safeParse(raw);
           const ciRerun = ciRerunRequest.safeParse(raw);
           const remember = rememberRequest.safeParse(raw);
           const recall = recallRequest.safeParse(raw);
@@ -704,17 +739,12 @@ export function openExecutionJournal(root: string) {
           } else if (remember.success) {
             event = { type: "remember", operations: remember.data.operations };
             requestId = remember.data.requestId;
-          } else if (testPermit.success) {
-            const { requestId: association, ...request } = testPermit.data;
-            event = request;
-            requestId = association;
           } else if (ciRerun.success) {
             event = { type: "ci_rerun", reason: ciRerun.data.reason };
             requestId = ciRerun.data.requestId;
           } else if (policy.success) {
             event = {
               type: "closeout_policy",
-              ...(policy.data.includeRulecheckMode ? { includeRulecheckMode: true } : {}),
               ...(policy.data.offset === undefined ? {} : { offset: policy.data.offset }),
               ...(policy.data.hash === undefined ? {} : { hash: policy.data.hash }),
             };
@@ -764,16 +794,6 @@ export function openExecutionJournal(root: string) {
               if (!parsed.success || parsed.data.type !== "hook_failed")
                 throw new Error("Invalid runner hook failure");
               event = parsed.data;
-            } else if (
-              raw &&
-              typeof raw === "object" &&
-              "type" in raw &&
-              raw.type === "github_read_failed"
-            ) {
-              const parsed = RunnerEventSchema.safeParse(raw);
-              if (!parsed.success || parsed.data.type !== "github_read_failed")
-                throw new Error("Invalid runner GitHub read failure");
-              event = parsed.data;
             } else if (raw && typeof raw === "object" && "type" in raw && raw.type === "reply") {
               const parsed = RunnerEventSchema.safeParse(raw);
               if (!parsed.success || parsed.data.type !== "reply")
@@ -786,7 +806,11 @@ export function openExecutionJournal(root: string) {
               event = parsed.data;
             } else if (raw && typeof raw === "object" && "type" in raw && raw.type === "progress") {
               const parsed = RunnerEventSchema.safeParse(raw);
-              if (!parsed.success || parsed.data.type !== "progress")
+              if (
+                !parsed.success ||
+                parsed.data.type !== "progress" ||
+                parsed.data.preparation !== undefined
+              )
                 throw new Error("Invalid runner progress");
               event = parsed.data;
             } else if (
@@ -906,6 +930,29 @@ export function openExecutionJournal(root: string) {
             .where(eq(execution.id, id)),
         );
       });
+    },
+    preparation(id: string, preparation: RunnerPreparation, text: string) {
+      const sequence =
+        orm
+          .select({ last: sql<number>`COALESCE(MAX(${delivery.sequence}),0)` })
+          .from(delivery)
+          .where(eq(delivery.executionId, id))
+          .get()!.last + 1;
+      orm
+        .insert(delivery)
+        .values({
+          executionId: id,
+          sequence,
+          payload: JSON.stringify(
+            RunnerEventSchema.parse({
+              type: "progress",
+              notice: true,
+              text: text.slice(0, 500),
+              preparation,
+            }),
+          ),
+        })
+        .run();
     },
     pending(id: string) {
       return orm

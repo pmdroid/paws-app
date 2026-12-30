@@ -82,7 +82,6 @@ async function setup() {
     actor: { workspaceId: "workspace", userId: "ada" },
     title: "Summarise the report",
     brief: "Read the attached report and write a summary.",
-    mode: "artifact",
     idempotencyKey: "start-ada",
     now: 1_000,
   });

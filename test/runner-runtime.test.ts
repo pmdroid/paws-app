@@ -7,6 +7,8 @@ import { openDatabase } from "../src/runner-journal";
 import { openExecutionJournal } from "../src/runner-journal";
 import { openRunnerRuntime } from "../src/runner-runtime";
 import type { RunnerCommand } from "../src/runner-protocol";
+import { sourceRepository } from "./local/source-repository";
+import { waitFor } from "./wait-for";
 
 test("shutdown during a cancellation acknowledgment cannot admit another pending run", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-runtime-stop-"));
@@ -61,8 +63,8 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       async start() {
         calls.push("start");
@@ -83,7 +85,7 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
         };
       },
       async pollCommands() {
-        return { commands, rejected: [], deniedRepositories: [] };
+        return { commands, rejected: [] };
       },
       pendingCommands: () => commands,
       async acknowledgeCommand(id) {
@@ -105,9 +107,6 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
       },
       async postResult() {
         return { duplicate: false };
-      },
-      async renewCertificate() {
-        return paired;
       },
       async uploadTranscript() {
         throw new Error("Transcript upload must not begin after shutdown");
@@ -147,6 +146,7 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
 for (const failure of ["hung", "rejected"] as const)
   test(`a ${failure} stop holds capacity and heartbeat ownership across restart until termination`, async () => {
     const root = mkdtempSync(join(tmpdir(), "paws-runtime-stuck-"));
+    const source = sourceRepository(root);
     const now = Date.now();
     const paired = {
       phase: "paired" as const,
@@ -157,7 +157,7 @@ for (const failure of ["hung", "rejected"] as const)
     };
     const run = (id: string, runId: string): RunnerCommand => ({
       id,
-      type: "task",
+      type: "run",
       runId,
       itemId: `item-${runId}`,
       generation: 1,
@@ -165,10 +165,7 @@ for (const failure of ["hung", "rejected"] as const)
       workspaceId: "workspace",
       issuedAt: now,
       expiresAt: now + 60_000,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
+      repository: source.repository,
       profile: { agent: "claude", model: null },
       prompt: "Implement the assigned issue",
     });
@@ -178,10 +175,9 @@ for (const failure of ["hung", "rejected"] as const)
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     let release!: () => void;
     const termination = new Promise<void>((resolve) => {
       release = resolve;
@@ -194,12 +190,12 @@ for (const failure of ["hung", "rejected"] as const)
       root,
       repositoryRoot: join(root, "repositories"),
       home: root,
-      concurrency: 1,
+      networkGit: source.networkGit,
       stopWaitMs: 50,
       cleanupRetryMs: 1,
       onError: (error) => errors.push(error.message),
       spool,
-      results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+      results: { root: join(root, "results"), runnerUid: 1002 },
       broker: {
         async start() {
           calls.push("start");
@@ -214,7 +210,7 @@ for (const failure of ["hung", "rejected"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+        async heartbeat(_runtimes, _agents, live, terminated) {
           reports.push([...(live ?? [])]);
           terminations.push([...(terminated ?? [])]);
           return {
@@ -223,7 +219,7 @@ for (const failure of ["hung", "rejected"] as const)
           };
         },
         async pollCommands() {
-          return { commands, rejected: [], deniedRepositories: [] };
+          return { commands, rejected: [] };
         },
         pendingCommands: () => commands,
         async acknowledgeCommand(id) {
@@ -240,9 +236,6 @@ for (const failure of ["hung", "rejected"] as const)
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadTranscript() {
           throw new Error("unused");
@@ -295,9 +288,7 @@ for (const failure of ["hung", "rejected"] as const)
         await runtime.tick();
       }
       expect(calls).toContain("ack:second");
-      for (let i = 0; i < 100 && calls.filter((call) => call === "start").length < 2; i++)
-        await Bun.sleep(5);
-      expect(calls.filter((call) => call === "start")).toHaveLength(2);
+      await waitFor(() => calls.filter((call) => call === "start").length === 2);
       await runtime.tick();
       expect(terminations.at(-1)).toContainEqual({
         runId: "run-a",
@@ -341,8 +332,8 @@ test("command rejections are reported once", async () => {
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     onError: (error) => errors.push(error.message),
     broker: {
       async start() {
@@ -359,8 +350,7 @@ test("command rejections are reported once", async () => {
       async pollCommands() {
         return {
           commands: [],
-          rejected: ["repository_denied" as const, "unsupported_closeout_checks" as const],
-          deniedRepositories: ["fixture/denied"],
+          rejected: ["unsupported_closeout_checks" as const],
         };
       },
       pendingCommands: () => [],
@@ -377,9 +367,6 @@ test("command rejections are reported once", async () => {
       async postResult() {
         return { duplicate: false };
       },
-      async renewCertificate() {
-        return paired;
-      },
       async uploadTranscript() {
         throw new Error("unused");
       },
@@ -394,122 +381,7 @@ test("command rejections are reported once", async () => {
   try {
     await runtime.tick();
     await runtime.tick();
-    expect(errors).toEqual([
-      'Runner refused a run command. closeoutChecks only accepts "full".',
-      "Runner refused a run for fixture/denied. Add it to allowedRepositories in the runner config.",
-    ]);
-  } finally {
-    await runtime.stop();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("lowering concurrency or falling below the minimum version holds back new work and lets running work continue", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-runtime-concurrency-"));
-  const now = Date.now();
-  const paired = {
-    phase: "paired" as const,
-    runnerId: "runner",
-    workspaceId: "workspace",
-    fingerprint: "fixture",
-    expiresAt: now + 3_600_000,
-  };
-  const run = (id: string, runId: string): RunnerCommand => ({
-    id,
-    type: "run",
-    runId,
-    itemId: `item-${runId}`,
-    generation: 1,
-    runnerId: "runner",
-    workspaceId: "workspace",
-    issuedAt: now,
-    expiresAt: now + 60_000,
-    repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
-    profile: { agent: "claude", model: null },
-    prompt: "Implement the assigned issue",
-  });
-  let limit = 2;
-  let behind = false;
-  let commands: RunnerCommand[] = [run("first", "run-a"), run("second", "run-b")];
-  const calls: string[] = [];
-  const runtime = await openRunnerRuntime({
-    root,
-    repositoryRoot: join(root, "repositories"),
-    home: root,
-    concurrency: () => limit,
-    stopWaitMs: 50,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
-    broker: {
-      async start() {
-        return { alreadyAdmitted: false };
-      },
-      async stop(id) {
-        calls.push(`stop:${id}`);
-      },
-    },
-    daemon: {
-      ...acceptedBundles(),
-      status: () => paired,
-      belowMinimum: () => behind,
-      async heartbeat() {
-        return {
-          leases: commands.map((command) => ({
-            runId: (command as { runId: string }).runId,
-            generation: 1,
-            expiresAt: now + 60_000,
-          })),
-          fenced: [],
-        };
-      },
-      async pollCommands() {
-        return { commands, rejected: [], deniedRepositories: [] };
-      },
-      pendingCommands: () => commands,
-      async acknowledgeCommand(id) {
-        calls.push(`ack:${id}`);
-      },
-      async issueRunGrant() {
-        return { token: Buffer.alloc(32, 1).toString("base64url"), expiresAt: now + 60_000 };
-      },
-      async sendEvent() {
-        return { duplicate: false };
-      },
-      async answers() {
-        return { answers: [] };
-      },
-      async postResult() {
-        return { duplicate: false };
-      },
-      async renewCertificate() {
-        return paired;
-      },
-      async uploadTranscript() {
-        throw new Error("unused");
-      },
-      async finishTranscript() {
-        throw new Error("unused");
-      },
-      async uploadArtifact() {
-        return { ok: true };
-      },
-    },
-  });
-  try {
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second"]);
-    limit = 1;
-    commands = [...commands, run("third", "run-c")];
-    await runtime.tick();
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second"]);
-    behind = true;
-    limit = 3;
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second"]);
-    behind = false;
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second", "ack:third"]);
+    expect(errors).toEqual(['Runner refused a run command. closeoutChecks only accepts "full".']);
   } finally {
     await runtime.stop();
     rmSync(root, { recursive: true, force: true });
@@ -528,7 +400,7 @@ test("an execution an older release ended is confirmed only after the broker sto
   };
   const historical: RunnerCommand = {
     id: "old-work",
-    type: "task",
+    type: "run",
     runId: "old-run",
     itemId: "item-old",
     generation: 1,
@@ -536,12 +408,9 @@ test("an execution an older release ended is confirmed only after the broker sto
     workspaceId: "workspace",
     issuedAt: now,
     expiresAt: now + 60_000,
-    sessionId: "session",
-    sessionGeneration: 1,
-    taskModeGeneration: 1,
-    purpose: "answer",
+    repository: { id: "fixture/repository", baseSha: "0".repeat(40) },
     profile: { agent: "claude", model: null },
-    prompt: "Answer",
+    prompt: "Implement the assigned issue",
   };
   const seeded = openExecutionJournal(root);
   seeded.phase(seeded.admit(historical, now)!.id, "interrupted");
@@ -569,8 +438,8 @@ test("an execution an older release ended is confirmed only after the broker sto
     root,
     repositoryRoot: join(root, "repositories"),
     home: root,
-    spool: { root: join(root, "spool"), runnerUid: 1001, agentGid: 1002 },
-    results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+    spool: { root: join(root, "spool"), runnerUid: 1001 },
+    results: { root: join(root, "results"), runnerUid: 1002 },
     broker: {
       async start() {
         throw new Error("unused");
@@ -583,13 +452,13 @@ test("an execution an older release ended is confirmed only after the broker sto
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+      async heartbeat(_runtimes, _agents, live, terminated) {
         reports.push([...(live ?? [])]);
         terminations.push([...(terminated ?? [])]);
         return { leases: [], fenced: [], terminated: [...(terminated ?? [])] };
       },
       async pollCommands() {
-        return { commands: pending, rejected: [], deniedRepositories: [] };
+        return { commands: pending, rejected: [] };
       },
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {
@@ -606,9 +475,6 @@ test("an execution an older release ended is confirmed only after the broker sto
       },
       async postResult() {
         throw new Error("A historical execution must not report a new result");
-      },
-      async renewCertificate() {
-        return paired;
       },
       async uploadTranscript() {
         throw new Error("unused");
@@ -656,23 +522,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       fingerprint: "fixture",
       expiresAt: now + 3_600_000,
     };
-    const run = (id: string, runId: string): RunnerCommand => ({
-      id,
-      type: "task",
-      runId,
-      itemId: `item-${runId}`,
-      generation: 1,
-      runnerId: "runner",
-      workspaceId: "workspace",
-      issuedAt: now,
-      expiresAt: now + 60_000,
-      sessionId: "session",
-      sessionGeneration: 1,
-      taskModeGeneration: 1,
-      purpose: "answer",
-      profile: { agent: "claude", model: null },
-      prompt: "Implement the assigned issue",
-    });
     const git = async (...args: string[]) => {
       const proc = Bun.spawnSync(["git", ...args]);
       if (proc.exitCode) throw new Error(proc.stderr.toString());
@@ -693,25 +542,29 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       "fixture",
     );
     const sha = await git("-C", source, "rev-parse", "HEAD");
-    const review = {
-      ...run("first", "run-a"),
+    const review: RunnerCommand = {
+      id: "first",
       type: "review",
+      runId: "run-a",
+      itemId: "item-run-a",
+      generation: 1,
+      runnerId: "runner",
+      workspaceId: "workspace",
+      issuedAt: now,
+      expiresAt: now + 60_000,
       repository: { id: "fixture/repository", baseSha: sha },
+      profile: { agent: "claude", model: null },
+      prompt: "Review the assigned issue",
     };
-    delete (review as Record<string, unknown>).sessionId;
-    delete (review as Record<string, unknown>).sessionGeneration;
-    delete (review as Record<string, unknown>).taskModeGeneration;
-    delete (review as Record<string, unknown>).purpose;
-    let commands: RunnerCommand[] = [review as RunnerCommand];
+    let commands: RunnerCommand[] = [review];
     let leased = ["run-a"];
     const calls: string[] = [];
     const spool = {
       root: join(root, "spool"),
       runnerUid: process.getuid!(),
-      agentGid: process.getgid!(),
     };
     mkdirSync(spool.root);
-    chmodSync(spool.root, 0o750);
+    chmodSync(spool.root, 0o700);
     const reports: { runId: string; generation: number }[][] = [];
     const terminations: { runId: string; generation: number; commandId: string }[][] = [];
     const errors: string[] = [];
@@ -719,7 +572,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       root,
       repositoryRoot: join(root, "repositories"),
       home: root,
-      concurrency: 1,
       networkGit: async (input) => {
         if (input.operation === "clone") await git("clone", "--mirror", source, input.dest!);
         else await git("--git-dir", input.dest!, "fetch", source);
@@ -730,7 +582,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       cleanupRetryMs: 1,
       onError: (error) => errors.push(error.message),
       spool,
-      results: { root: join(root, "results"), agentUid: 1002, resultsGid: 1003 },
+      results: { root: join(root, "results"), runnerUid: 1002 },
       broker: {
         async start() {
           calls.push("start");
@@ -743,7 +595,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+        async heartbeat(_runtimes, _agents, live, terminated) {
           if (link === "timeout") throw new Error("control plane timed out");
           reports.push([...(live ?? [])]);
           terminations.push([...(terminated ?? [])]);
@@ -757,7 +609,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
           };
         },
         async pollCommands() {
-          return { commands, rejected: [], deniedRepositories: [] };
+          return { commands, rejected: [] };
         },
         pendingCommands: () => commands,
         async acknowledgeCommand(id) {
@@ -774,9 +626,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
         },
         async postResult() {
           return { duplicate: false };
-        },
-        async renewCertificate() {
-          return paired;
         },
         async uploadTranscript() {
           throw new Error("unused");

@@ -128,6 +128,6 @@ export function* currentVmSessionSteps(
   if (!accountId) return !command.named;
   if (command.accountId !== accountId || !command.named || command.at === null) return false;
   const current = yield* agentCredentialCiphertextSteps(q, accountId);
-  const replaced = yield* readSettingSteps(q, `opencode-sign-in:${accountId}`);
+  const replaced = yield* readSettingSteps(q, `agent-sign-in:${accountId}`);
   return !!current?.ciphertext && Number(replaced) < command.at;
 }

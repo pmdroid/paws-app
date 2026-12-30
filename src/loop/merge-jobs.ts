@@ -1,7 +1,13 @@
 import { journalCaught } from "../journal";
-import { TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
+import { type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
+  markedReadySteps,
   armCiWakeSteps,
+  mergeWaitsSteps,
+  saveMergeWaitSteps,
+  parkVerificationSteps,
+  enqueueJobOnceSteps,
+  type NewJob,
   ciWaitingJobsSteps,
   getJob,
   githubDeliveryRecordedSteps,
@@ -57,16 +63,36 @@ export async function waitForMergeTurn(
   job: Job,
   now: number,
   delayMs = MERGE_OWNER_POLL_MS,
+  wait?: "github_missing" | "github_unavailable" | { reason: MergeReason; line: string },
 ): Promise<"parked" | "lost"> {
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, {
-      runAt: now + delayMs,
-      payload: payloadRecord(job.payload),
+  if (job.queue === JOB_KIND.reverify && typeof wait === "string")
+    return (await store.transaction((q) =>
+      parkVerificationSteps(q, job, now, now + delayMs, { reason: wait }),
+    ))
+      ? "parked"
+      : "lost";
+  const runAt = now + delayMs;
+  const payload = payloadRecord(job.payload);
+  return store.transaction(function* (q) {
+    const parked = yield* parkLeasedJobSteps(q, job, {
+      runAt,
+      payload,
       attempts: job.attempts - 1,
       now,
-    }),
-  );
-  return parked ? "parked" : "lost";
+    });
+    if (!parked) return "lost";
+    if (
+      typeof wait === "object" &&
+      job.queue === JOB_KIND.merge &&
+      typeof payload.itemId === "string"
+    ) {
+      const repository = yield* getWorkItemRepositorySteps(q, payload.itemId);
+      yield* saveMergeWaitSteps(q, payload.itemId, wait.reason, wait.line, now, runAt, {
+        repository: repository && repositoryIdOf(repository),
+      });
+    }
+    return "parked";
+  });
 }
 
 const GITHUB_RATE_LIMIT_MARGIN_MS = 30_000;
@@ -91,15 +117,10 @@ export async function waitForGitHubRateLimit(
   const runAt = githubRateLimitRunAt(resetAt, now, job.id);
   const { pushOutage: _, ...payload } = payloadRecord(job.payload);
   delete payload.ciWaitChecks;
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, {
-      runAt,
-      payload: { ...payload, mergeWait: { reason: "rate_limit", message, at: now, until: runAt } },
-      attempts: job.attempts - 1,
-      now,
-    }),
-  );
-  return parked ? "parked" : "lost";
+  return waitForMergeTurn(store, { ...job, payload }, now, runAt - now, {
+    reason: "rate_limit",
+    line: message,
+  });
 }
 
 export async function waitForRunnerSlot(
@@ -109,9 +130,24 @@ export async function waitForRunnerSlot(
   delayMs: number,
   capacityWait: RunnerCapacityWaitState,
 ): Promise<"parked" | "lost"> {
+  const payload = { ...payloadRecord(job.payload), capacityWait };
+  if (job.queue === JOB_KIND.reverify) {
+    const reason = capacityWait.runnerFault
+      ? "verification_runner_fault"
+      : capacityWait.reason
+        ? "model_not_offered"
+        : capacityWait.runnerIds.length
+          ? "no_free_capacity"
+          : "no_runner";
+    return (await store.transaction((q) =>
+      parkVerificationSteps(q, job, now, now + delayMs, { reason }, payload),
+    ))
+      ? "parked"
+      : "lost";
+  }
   return (await parkLeasedJob(store, job, {
     runAt: now + delayMs,
-    payload: { ...payloadRecord(job.payload), capacityWait },
+    payload,
     attempts: job.attempts - 1,
     now,
   }))
@@ -194,6 +230,22 @@ export async function acceptGitHubDelivery(
   const appLogin = pushed ? (comments?.appLogin(repositoryIdOf(pushed)) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
     if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
+    if (delivery.event === "pull_request") {
+      const payload = payloadRecord(body);
+      const { action } = payload;
+      const number = payloadRecord(payload.pull_request).number;
+      const fullName = payloadRecord(payload.repository).full_name;
+      if (
+        (action === "ready_for_review" || action === "converted_to_draft") &&
+        typeof number === "number" &&
+        typeof fullName === "string"
+      ) {
+        const [owner, repo] = fullName.split("/");
+        const item = owner && repo ? yield* itemForPullSteps(q, owner, repo, number) : null;
+        // Invariant: Converting a ready PR back to draft leaves the next ready mark to a person.
+        if (item) yield* markedReadySteps(q, item.id, number, now, action === "converted_to_draft");
+      }
+    }
     const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait, trust);
     const comment = recordComment ? yield* recordComment(q) : null;
     const moved = mainMove(delivery.event, body);
@@ -226,7 +278,8 @@ export async function acceptGitHubDelivery(
             (item !== null && facts.branches.has(worktreeBranch(item))) ||
             (bound !== null &&
               repositoryIdOf(bound).toLowerCase() === moved?.repository.toLowerCase());
-      if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
+      if (matches && !(item && (yield* waitsForRateLimit(q, item.id, now))))
+        yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     const woken: number[] = [];
     for (const waiting of hasFacts ? yield* ciWaitingJobsSteps(q) : []) {
@@ -247,7 +300,7 @@ export async function acceptGitHubDelivery(
     };
   });
   if (accepted === null) return false;
-  if (accepted.ready) emitJobReady(store);
+  if (accepted.ready || accepted.outside?.jobReady) emitJobReady(store);
   for (const jobId of accepted.woken) for (const wake of ciWakes.get(jobId) ?? []) wake();
   if (accepted.outside?.running && followUp)
     await Promise.resolve(
@@ -349,9 +402,9 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
   return { shas: strings(shas), branches: strings(branches) };
 }
 
-function waitsForRateLimit(payload: Record<string, unknown>, now: number): boolean {
-  const wait = payloadRecord(payload.mergeWait);
-  return wait.reason === "rate_limit" && typeof wait.until === "number" && now < wait.until;
+function* waitsForRateLimit(q: Q, itemId: string, now: number) {
+  const wait = (yield* mergeWaitsSteps(q, [itemId])).get(itemId);
+  return wait?.reason === "rate_limit" && wait.lookAt !== null && now < wait.lookAt;
 }
 
 async function deliveryTrust(store: Db, event: string, body: unknown, filter: PullCommentFilter) {
@@ -422,7 +475,13 @@ export type VerificationOwner = { version: number; runId: string | null };
 
 function* applyCloseoutAcceptanceSteps(
   q: Q,
-  { itemId, expected, head, now }: Omit<VerifiedMerge, "summary"> & { expected: VerificationOwner },
+  {
+    itemId,
+    expected,
+    head,
+    now,
+    reviewJob,
+  }: Omit<VerifiedMerge, "summary"> & { expected: VerificationOwner; reviewJob?: NewJob },
 ) {
   const current = yield* getWorkItemSteps(q, itemId);
   if (
@@ -436,12 +495,15 @@ function* applyCloseoutAcceptanceSteps(
     return false;
   // Why: A local item is finished here. Its owner still has to accept the branch, so `delivered_head` stays null.
   if (current.delivery === "local_branch") {
-    if (yield* completeWithoutPullSteps(q, itemId, now, "verifying"))
+    if (yield* completeWithoutPullSteps(q, itemId, now, "verifying")) {
       yield* markCloseoutAcceptedSteps(q, itemId, head);
+      if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
+    }
     return false;
   }
   if (current.state === "verifying")
     yield* applyWorkItemEventSteps(q, current.id, "closeout_accepted");
+  if (reviewJob) yield* enqueueJobOnceSteps(q, reviewJob);
   return true;
 }
 
@@ -450,6 +512,7 @@ export async function acceptCloseout(
   input: {
     itemId: string;
     expected: VerificationOwner;
+    reviewJob?: NewJob;
     base: string;
     head: string;
     summary: string;
@@ -478,9 +541,8 @@ export async function acceptCloseout(
       reverifyJobId: input.reverifyJobId,
     });
   });
-  if (accepted === null) return null;
-  if (accepted.armed) emitJobReady(store);
-  return accepted.id;
+  if (accepted?.armed || input.reviewJob) emitJobReady(store);
+  return accepted?.id ?? null;
 }
 
 export const SLOW_CI_REASON = "ci_slow";

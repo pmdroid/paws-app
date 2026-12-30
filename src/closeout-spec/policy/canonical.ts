@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   SPEC_VERSION,
   type PolicyFile,
+  type PolicyProfiles,
   type ResolvedRequirement,
   type ResolvedRule,
   type ResolvedSetup,
@@ -30,6 +31,7 @@ export function policyCanonicalJson(policy: {
   retry?: RetryPolicy;
   rerun?: RerunPolicy;
   review_first?: ReviewFirstPolicy;
+  profiles?: PolicyProfiles;
 }): string {
   const body: Record<string, unknown> = {
     specVersion: SPEC_VERSION,
@@ -53,6 +55,7 @@ export function policyCanonicalJson(policy: {
   }
   if (policy.rerun !== undefined) body.rerun = policy.rerun;
   if (policy.review_first !== undefined) body.review_first = policy.review_first;
+  if (policy.profiles !== undefined) body.profiles = policy.profiles;
   if (policy.setup.length > 0) body.setup = policy.setup.map(setupJson);
   if (policy.rules !== undefined && policy.rules.length > 0)
     body.rules = policy.rules.map(ruleJson);
@@ -63,14 +66,23 @@ export function recheckDigest(policy: {
   files: readonly PolicyFile[];
   items: readonly ResolvedRequirement[];
   rules?: readonly ResolvedRule[];
+  profiles?: PolicyProfiles;
 }): string {
   const items = policy.items.filter((item) => "recheck" in item && item.recheck === true);
   const rules = (policy.rules ?? []).filter((rule) => rule.recheck === true);
   if (items.length === 0 && rules.length === 0) return "";
+  const ids = new Set(items.map((item) => item.id));
+  const profiles = Object.entries(policy.profiles ?? {}).flatMap(([name, profile]) => {
+    const skip = (profile.skip ?? []).filter((id) => ids.has(id));
+    const add = (profile.add ?? []).filter((id) => ids.has(id));
+    return skip.length + add.length > 0 ? [[name, { skip, add }] as const] : [];
+  });
   const body = {
+    ...(profiles.length > 0 ? { profiles: Object.fromEntries(profiles) } : {}),
     items: items.map((item) => {
       const json = requirementJson(item);
       delete json.fast;
+      delete json.after;
       if (item.kind !== "review" || "supported" in item) return json;
       const dir = item.skill.slice(0, item.skill.lastIndexOf("/") + 1);
       return {
@@ -115,6 +127,15 @@ function compareUtf16(left: string, right: string): number {
 }
 
 function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
+  // Why: A profile changes an item for one change only, so the digest reads it as the file has it.
+  const filed = item.added === undefined ? item : { ...item, ...item.added };
+  const json = kindJson(filed);
+  if (filed.after !== undefined) json.after = filed.after;
+  if (filed.optional === true) json.optional = true;
+  return json;
+}
+
+function kindJson(item: ResolvedRequirement): Record<string, unknown> {
   if ("supported" in item) {
     return withPaths(
       { id: item.id, kind: item.kind, gate: item.gate, supported: false },
@@ -130,6 +151,7 @@ function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
         gate: item.gate,
         exec: item.exec,
         timeoutSeconds: item.timeoutSeconds,
+        ...(item.run_in ? { run_in: item.run_in } : {}),
         ...(item.ci !== undefined ? { ci: item.ci } : {}),
         ...(item.recheck === true ? { recheck: true } : {}),
         ...(item.since !== undefined ? { since: item.since } : {}),
@@ -196,6 +218,7 @@ function requirementJson(item: ResolvedRequirement): Record<string, unknown> {
         differentModel: item.independence.differentModel,
       },
       failOn: item.failOn,
+      ...(item.issueMatch !== undefined ? { issueMatch: item.issueMatch } : {}),
       ...(item.scope !== undefined ? { scope: item.scope } : {}),
       ...(item.parallel !== undefined ? { parallel: item.parallel } : {}),
       ...(item.minChangedLines !== undefined ? { minChangedLines: item.minChangedLines } : {}),

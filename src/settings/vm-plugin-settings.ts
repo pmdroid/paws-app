@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { vmProviderTokenPath } from "../config";
-import { secretFileExists } from "../credentials";
 import type { Db } from "../db";
 import {
   pluginIdOf,
@@ -15,6 +13,7 @@ import {
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
+  settingsPart,
   vmSettingValues,
   type JsonValue,
   type PluginDefinition,
@@ -29,9 +28,10 @@ export type VmPluginForm = {
   definition: PluginDefinition;
   // Why: A plugin that keeps its own settings checks its key together with them, so one form takes both.
   secrets: readonly PluginSecretSlot[];
-  canEdit(): boolean;
   // Invariant: `fits` is false when Paws would leave out one of these values, or misses a required one, when it makes a VM.
   read(workspaceId: string): Promise<{ revision: number; values: PluginValues; fits: boolean }>;
+  // Invariant: What a save would store, or the same refusal, without saving it.
+  check(values: Record<string, unknown>): PluginValues;
   save(input: {
     workspaceId: string;
     expectedRevision: number;
@@ -91,20 +91,19 @@ function checked(
   return next;
 }
 
-function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
+function setupForm(plugin: Required<VmFormPlugin>): VmPluginForm {
   const { definition, setup } = plugin;
-  const { name, settings } = definition;
+  const settings = settingsPart(definition.settings, "workspace");
   // Why: The plugin stores its settings in its own format, so what the form showed stands for its revision.
   const revisionOf = (values: unknown) =>
     Number.parseInt(
       createHash("sha256").update(JSON.stringify(values)).digest("hex").slice(0, 12),
       16,
     );
-  const canEdit = () => !(setup.firstKeyOnly && secretFileExists(vmProviderTokenPath(home, name)));
   return {
     definition,
     secrets: settings.secrets ?? [],
-    canEdit,
+    check: (values) => checked(definition, settings, values),
     async read() {
       const shown = await setup.values();
       const names = settingNames(settings);
@@ -116,8 +115,6 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
       return { revision: revisionOf(shown), values, fits: true };
     },
     async save({ expectedRevision, values, secrets }) {
-      if (!canEdit())
-        throw new PluginConfigError("The operator of this Paws manages these settings.");
       const shown = await setup.values();
       if (revisionOf(shown) !== expectedRevision)
         throw new PluginConfigError("Plugin settings revision conflict");
@@ -135,15 +132,15 @@ function setupForm(home: string, plugin: Required<VmFormPlugin>): VmPluginForm {
 }
 
 /* Why: One form for a VM provider, whether Paws or the plugin stores its settings. */
-export function vmPluginForm(store: Db, home: string, plugin: VmFormPlugin): VmPluginForm {
+export function vmPluginForm(store: Db, plugin: VmFormPlugin): VmPluginForm {
   const { definition, setup } = plugin;
-  if (setup) return setupForm(home, { definition, setup });
-  const { settings } = definition;
+  if (setup) return setupForm({ definition, setup });
+  const settings = settingsPart(definition.settings, "workspace");
   const names = settingNames(settings);
   return {
     definition,
     secrets: [],
-    canEdit: () => true,
+    check: (values) => checked(definition, settings, values),
     async read(workspaceId) {
       const { revision, values } = await store.run((q) =>
         readPluginSettingsSteps(q, { definition, workspaceId }),

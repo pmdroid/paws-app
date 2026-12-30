@@ -1,6 +1,8 @@
-import { and, asc, desc, eq, gt, isNull, lt, notExists, sql } from "drizzle-orm";
+import { startOnboardingSteps } from "./onboarding";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
+import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
 import { claimWorkspaceModeSteps } from "./workspace-mode";
@@ -149,14 +151,6 @@ export function* workspaceUserIdForLinearUserSteps(q: Q, linearUserId: string) {
   return row?.id ?? null;
 }
 
-export function* workspaceUserContactSteps(q: Q, userId: string) {
-  const { workspaceUser: u } = q.t;
-  const row = yield* q.one(
-    q.orm.select({ name: u.name, email: u.email }).from(u).where(eq(u.id, userId)),
-  );
-  return row ?? null;
-}
-
 export function* workspaceMemberSteps(q: Q, workspaceId: string, userId: string) {
   const { workspaceMember: m, workspaceUser: u, workspaceUserTeam: team } = q.t;
   const row = yield* q.one(
@@ -238,7 +232,10 @@ export function* syncWorkspaceMemberSteps(q: Q, input: WorkspaceMemberSync) {
         },
       }),
   );
-  if (!input.active) yield* endRevokedRunnerAuthoritySteps(q, input.now);
+  if (!input.active) {
+    yield* endRevokedRunnerAuthoritySteps(q, input.now);
+    yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
+  }
   const memberTeams = and(
     eq(workspaceUserTeam.workspaceId, input.workspaceId),
     eq(workspaceUserTeam.userId, input.userId),
@@ -338,6 +335,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       active: 1,
       checkedAt: input.now,
     }),
+  );
+  yield* startOnboardingSteps(
+    q,
+    { workspaceId: input.id, userId: input.userId, role: "admin" },
+    input.now,
   );
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: input.id,
@@ -489,24 +491,49 @@ export function* listWorkspaceAuditSteps(q: Q, workspaceId: string, before: numb
   return { entries, nextBefore: rows.length > 50 ? entries.at(-1)!.id : null };
 }
 
-export async function listWorkspaceAudit(store: Db, workspaceId: string, before: number) {
-  return store.run((q) => listWorkspaceAuditSteps(q, workspaceId, before));
-}
-
-export function* workspaceInLinearOrganizationSteps(
+/* Why: An entry names a plugin by its ID between other words, or by its package with a version. */
+export function* listPluginAuditSteps(
   q: Q,
   workspaceId: string,
-  organizationId: string | null,
+  plugin: { id: string; package: string | null },
 ) {
-  if (organizationId === null) return false;
-  const { workspace: w } = q.t;
-  const row = yield* q.one(
+  const { workspaceAccessAudit: audit, workspaceUser: user } = q.t;
+  const actions = [
+    "settings.plugins",
+    "plugin.installed",
+    "plugin.removed",
+    "agent.default_provider",
+  ];
+  const rows = yield* q.all(
     q.orm
-      .select({ id: w.id })
-      .from(w)
-      .where(and(eq(w.id, workspaceId), eq(w.linearOrganizationId, organizationId))),
+      .select({
+        id: audit.id,
+        actorId: audit.userId,
+        actorName: user.name,
+        subject: audit.subject,
+        action: audit.action,
+        createdAt: audit.createdAt,
+      })
+      .from(audit)
+      .leftJoin(user, eq(user.id, audit.userId))
+      .where(and(eq(audit.workspaceId, workspaceId), inArray(audit.action, actions)))
+      .orderBy(desc(audit.id))
+      .limit(500),
   );
-  return row !== undefined;
+  const { package: name } = plugin;
+  return rows
+    .filter(({ subject }) => {
+      const words = subject.split(/:? /);
+      return (
+        words.includes(plugin.id) ||
+        (name !== null && (words[0] === name || words[0]!.startsWith(`${name}@`)))
+      );
+    })
+    .slice(0, 20);
+}
+
+export async function listWorkspaceAudit(store: Db, workspaceId: string, before: number) {
+  return store.run((q) => listWorkspaceAuditSteps(q, workspaceId, before));
 }
 
 export function workspaceMemberUsable<
@@ -574,10 +601,6 @@ export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
     q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
   );
   return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
-}
-
-export async function workspaceOrganizationIds(store: Db, limit: number): Promise<string[]> {
-  return store.run((q) => workspaceOrganizationIdsSteps(q, limit));
 }
 
 export function* listWorkspaceIdsSteps(q: Q) {

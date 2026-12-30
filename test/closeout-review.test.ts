@@ -8,15 +8,24 @@ import {
   createFakeReviewCommandRunner,
   createReviewCommandRunner,
   findingsJsonSchema,
-  parseReviewEvents,
-  reaskArgv,
-  reviewArgv,
+  parseReviewEvents as parseEvents,
   runReviewCommand,
   type Finding,
-  type ReviewCommandAgent,
   type ReviewCommandRequest,
   type ReviewCommandRunner,
 } from "../src/closeout-spec";
+import { agentRunner } from "../src/plugins";
+
+type ReviewCommandAgent = "claude" | "codex";
+const reviewer = (agent: ReviewCommandAgent) => agentRunner(agent);
+const parseReviewEvents = (agent: ReviewCommandAgent, stdout: string) =>
+  parseEvents(reviewer(agent).review, stdout);
+type Launch = Parameters<ReturnType<typeof reviewer>["review"]["start"]>[0];
+const reviewArgv = ({ agent, ...input }: Launch & { agent: ReviewCommandAgent }) =>
+  reviewer(agent).review.start(input);
+type Reask = Parameters<ReturnType<typeof reviewer>["review"]["askAgain"]>[0];
+const reaskArgv = ({ agent, ...input }: Reask & { agent: ReviewCommandAgent }) =>
+  reviewer(agent).review.askAgain(input);
 
 const BASE = "a".repeat(40);
 const HEAD = "b".repeat(40);
@@ -111,7 +120,15 @@ describe("runReviewCommand runs the agent's review command", () => {
     agent: ReviewCommandAgent,
     model: string,
     extra: { base?: string; instructions?: string } = {},
-  ) => runReviewCommand(runner, { agent, model, base: BASE, head: HEAD, cwd, ...extra });
+  ) =>
+    runReviewCommand(runner, {
+      agent: reviewer(agent),
+      model,
+      base: BASE,
+      head: HEAD,
+      cwd,
+      ...extra,
+    });
 
   const execution = (command: string, exit: number, output: string) => ({
     type: "item.completed",
@@ -349,7 +366,9 @@ describe("runReviewCommand runs the agent's review command", () => {
     expect(runner.calls).toHaveLength(2);
     expect(runner.calls[1]!.argv.slice(0, 4)).toEqual(["claude", "-p", "--resume", "claude-1"]);
     expect(runner.calls[1]!.argv).toContain("--json-schema");
-    expect(runner.calls[1]!.argv.at(-1)).toContain("Reply again with only a JSON array");
+    expect(runner.calls[1]!.argv.at(-1)).toContain(
+      "Reply with a JSON object containing the findings array",
+    );
     expect(outcome).toEqual({
       ok: true,
       producer: { session: "claude-1", model: "claude-model", provider: "anthropic" },
@@ -627,7 +646,7 @@ test("an unconfirmed review exit survives an unwritable schema directory", async
   try {
     await expect(
       runReviewCommand(runner, {
-        agent: "codex",
+        agent: reviewer("codex"),
         model: "model",
         base: BASE,
         head: HEAD,
@@ -641,4 +660,29 @@ test("an unconfirmed review exit survives an unwritable schema directory", async
       await rm(directory, { recursive: true });
     }
   }
+});
+
+test("an unreadable match is asked for once in the same session and preserves valid findings", async () => {
+  const acceptance = { hash: "d".repeat(64), scenarios: [{ id: "scenario-1", text: "Retry" }] };
+  const report = finding("P1", "Fix me");
+  const runner = createFakeReviewCommandRunner([
+    ok(codexEvents("thread-1", JSON.stringify({ findings: [report], issueMatch: {} }))),
+    ok(codexEvents("thread-1", JSON.stringify({ findings: [], issueMatch: "invalid" }))),
+  ]);
+  const result = await runReviewCommand(runner, {
+    agent: reviewer("codex"),
+    model: "test",
+    base: BASE,
+    head: HEAD,
+    cwd: tmpdir(),
+    acceptance,
+  });
+  expect(runner.calls).toHaveLength(2);
+  expect(runner.calls[1]?.argv).toContain("thread-1");
+  expect(runner.calls[1]?.argv.at(-1)).toContain("issueMatch");
+  expect(result).toMatchObject({
+    ok: true,
+    findings: [report],
+    issueMatch: { hash: acceptance.hash, points: [], notAskedFor: [], notChecked: 1 },
+  });
 });

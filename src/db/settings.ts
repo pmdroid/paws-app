@@ -1,9 +1,7 @@
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Db } from "./db";
 import { enqueueJobSteps } from "./jobs";
-
-export const CONFIG_SETTINGS_KEY = "config.toml";
 
 export function* readSettingSteps(q: Q, key: string) {
   const { setting } = q.t;
@@ -22,6 +20,25 @@ export function* readSettingsByPrefixSteps(q: Q, prefix: string) {
       .where(like(setting.key, prefix.replace(/[\\%_]/g, "\\$&") + "%")),
   );
   return new Map(rows.map(({ key, value }) => [key, value]));
+}
+
+/* Why: Finds every row that mentions a text, also in its value, so nothing that names a plugin is missed. */
+export function* settingsNamingSteps(q: Q, text: string) {
+  const { setting } = q.t;
+  const pattern = `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+  return yield* q.all(
+    q.orm
+      .select({ key: setting.key, value: setting.value })
+      .from(setting)
+      .where(or(like(setting.key, pattern), like(setting.value, pattern)))
+      .orderBy(asc(setting.key)),
+  );
+}
+
+/* Invariant: The value and its time stay. Fails when the new key is taken. */
+export function* renameSettingSteps(q: Q, from: string, to: string) {
+  const { setting } = q.t;
+  yield* q.exec(q.orm.update(setting).set({ key: to }).where(eq(setting.key, from)));
 }
 
 /* Invariant: Holds the row until the transaction ends, so a reader and a writer of one setting take turns. */
@@ -139,15 +156,6 @@ export function* updateSettingSectionsSteps(
   now = Date.now(),
 ) {
   yield* lockSettingSectionsSteps(q);
-  yield* writeLockedSectionsSteps(q, names, change, now);
-}
-
-function* writeLockedSectionsSteps(
-  q: Q,
-  names: readonly string[],
-  change: (stored: Sections) => Sections,
-  now: number,
-) {
   const stored = yield* readSettingSectionsSteps(q, names);
   const next = change(stored);
   for (const name of names) {
@@ -166,31 +174,6 @@ function sectionJson(value: unknown): string | null {
       ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : entry,
   );
-}
-
-export type SettingsConversion = {
-  names: readonly string[];
-  sectionsOf: (text: string) => Sections;
-  upgrade: (sections: Sections) => Sections;
-};
-
-export function* convertConfigSettingsSteps(
-  q: Q,
-  conversion: SettingsConversion,
-  now = Date.now(),
-) {
-  yield* lockSettingSectionsSteps(q);
-  const text = yield* readSettingSteps(q, CONFIG_SETTINGS_KEY);
-  const sections = text === null ? null : conversion.sectionsOf(text);
-  yield* writeLockedSectionsSteps(
-    q,
-    conversion.names,
-    (stored) => conversion.upgrade(sections ?? stored),
-    now,
-  );
-  if (text === null) return false;
-  yield* deleteSettingSteps(q, CONFIG_SETTINGS_KEY);
-  return true;
 }
 
 export function settingSectionsStore(store: Db, names: readonly string[]) {

@@ -1,4 +1,4 @@
-import { evidenceModel } from "../../core";
+import { evidenceModel, sameModel } from "../../core";
 import {
   SPEC_VERSION,
   STALE_POLICY_EVIDENCE,
@@ -34,7 +34,7 @@ import { evidenceAttemptKey } from "../retry";
 import { probeArgv, probeArtifactPath } from "../rule-result";
 import { isSinceArgv } from "../since";
 import { isPreExisting, type ChangedLines } from "../review/changed";
-import { routeSkips, type CloseoutRoute } from "./route";
+import { skipReason } from "./profile";
 import { POLICY_SCHEMA_SUMMARY } from "../policy/schema-summary";
 import { anyPathMatches } from "./paths";
 import { producerTrusted, type EvaluateTrust } from "./trust";
@@ -66,9 +66,8 @@ export type EvaluateRequest = {
   policyUnread?: true;
   candidatePolicyError?: string;
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
-  route?: CloseoutRoute;
-  routeHighRiskGlobs?: readonly string[];
 };
 
 export const POLICY_VALID_ID = "policy-valid";
@@ -133,11 +132,6 @@ export function evaluate(
   const taskError = retryTaskError(policy, taskOf(request));
   if (taskError !== undefined) return blocked(taskError);
 
-  const skips = routeSkips(request.route, policy.items, request.gate, {
-    paths: request.changedPaths,
-    lines: request.changedLines,
-    baseHighRiskGlobs: request.routeHighRiskGlobs,
-  });
   const items: DecisionItem[] = [];
   let setupFailed = false;
   let pathsUnreadable = false;
@@ -153,7 +147,7 @@ export function evaluate(
   }
   for (const item of policy.items) {
     if (item.gate !== request.gate) continue;
-    let result = judgeItem(item, policy, records, request, trust, skips);
+    let result = judgeItem(item, policy, records, request, trust);
     if (result.message === "changed paths are unavailable") pathsUnreadable = true;
     if (
       setupFailed &&
@@ -202,6 +196,7 @@ export function evaluate(
 export function decide(items: readonly DecisionItem[]): DecisionName {
   if (items.some((item) => BLOCKING.includes(item.state))) return "blocked";
   if (items.some((item) => item.state === "failed")) return "rejected";
+  if (items.some((item) => item.state === "waiting")) return "blocked";
   return "accepted";
 }
 
@@ -211,8 +206,9 @@ function judgeItem(
   records: readonly EvidenceRecord[],
   request: EvaluateRequest,
   trust: EvaluateTrust | undefined,
-  skips?: ReadonlyMap<string, string>,
 ): DecisionItem {
+  const skipped = "optional" in item || "skipped" in item ? skipReason(item) : undefined;
+  if (skipped !== undefined) return row(item, "skipped", skipped);
   const paths = item.paths;
   if (paths !== undefined && paths.length > 0) {
     if (request.changedPaths == null) {
@@ -234,8 +230,6 @@ function judgeItem(
       `${request.changedLines} changed lines, under minChangedLines ${item.minChangedLines}`,
     );
   }
-  const routed = isReview(item) ? skips?.get(item.id) : undefined;
-  if (routed !== undefined) return row(item, "skipped", routed);
   if (isUnsupported(item)) {
     return row(item, "unsupported", `kind ${item.kind} is not supported`);
   }
@@ -598,7 +592,7 @@ export function turnMessage(at: number): string {
 
 export function ciMessage(ci: CiProvenance): string {
   const checks = ci.checks.map((check) => `\`${check.name}\` ${check.conclusion}`).join(", ");
-  return `from CI run ${ci.run ?? "(no link)"}: ${checks}`;
+  return `from CI run ${ci.run ?? "(no link)"}: ${checks}${ci.log ? "\n" + ci.log : ""}`;
 }
 
 function judgeRule(
@@ -657,18 +651,39 @@ function judgeReview(
   const blocking = blockingFindings(record, request);
   const preExisting = preExistingNote(record.findings.length - blocking.length);
   const finding = record.carried ? undefined : failingFinding(blocking, item.failOn);
-  if (finding) {
+  const acceptance = request.acceptanceJudgement;
+  const match = record.issueMatch;
+  const missing =
+    item.issueMatch === "block" && acceptance && match?.hash === acceptance.hash
+      ? acceptance.points.flatMap((point) => {
+          const answer = match.points.find((entry) => entry.id === point.id);
+          return !point.settled && answer?.verdict === "missing"
+            ? [`Missing acceptance point ${JSON.stringify(point.text)} — ${answer.reason}`]
+            : [];
+        })
+      : [];
+  if (finding || missing.length)
     return row(
       item,
       "failed",
-      `finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`,
+      [
+        ...(finding
+          ? [`finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`]
+          : []),
+        ...missing,
+      ].join("\n"),
       attempt,
     );
-  }
   const failure = reviewIndependenceFailure(item.independence, request.candidate, record.producer);
   if (failure) return row(item, "independence", `reviewer does not satisfy ${failure}`, attempt);
-  if (record.carried) return row(item, "passed", carriedMessage(record.carried.head), attempt);
-  return row(item, "passed", `review findings satisfy the policy${preExisting}`, attempt);
+  const { model, requestedThrough } = record.producer;
+  const through = requestedThrough
+    ? `. Reviewed with ${model}, requested through ${requestedThrough}.`
+    : "";
+  const passed = record.carried
+    ? carriedMessage(record.carried.head)
+    : `review findings satisfy the policy${preExisting}`;
+  return row(item, "passed", passed + through, attempt);
 }
 
 function blockingFindings(record: ReviewRecord, request: EvaluateRequest): readonly Finding[] {
@@ -713,7 +728,7 @@ export function reviewIndependenceFailure(
       !producer.provider.trim() ||
       !implementation ||
       !review ||
-      implementation === review
+      sameModel(implementation, review)
     )
       return "differentModel";
   }

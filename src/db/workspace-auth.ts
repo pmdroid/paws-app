@@ -107,10 +107,6 @@ export function* listWorkspaceMembersSteps(q: Q, workspaceId: string) {
   return rows as ((typeof rows)[number] & { role: WorkspaceRole })[];
 }
 
-export async function listWorkspaceMembers(store: Db, workspaceId: string) {
-  return store.run((q) => listWorkspaceMembersSteps(q, workspaceId));
-}
-
 export function* requireWorkspaceAdminSteps(
   q: Q,
   workspaceId: string,
@@ -259,10 +255,6 @@ export function* listWorkspaceRepositoriesSteps(q: Q, workspaceId: string) {
   );
 }
 
-export async function listWorkspaceRepositories(store: Db, workspaceId: string) {
-  return store.run((q) => listWorkspaceRepositoriesSteps(q, workspaceId));
-}
-
 export function* memberRepositoriesSteps(
   q: Q,
   workspaceId: string,
@@ -304,7 +296,7 @@ export function* distinctWorkspaceRepositoriesSteps(q: Q) {
 
 export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
   const { workspaceMember: m, workspaceUser: u } = q.t;
-  const columns = { id: u.id, linearUserId: u.linearUserId, name: u.name };
+  const columns = { id: u.id, trackerId: u.linearUserId, name: u.name };
   if (workspaceId === null) return yield* q.all(q.orm.select(columns).from(u));
   return yield* q.all(
     q.orm
@@ -336,7 +328,7 @@ export function* holdGitHubAdminSteps(q: Q, workspaceId: string, userId: string,
   if (!admin) throw new Error("The same active GitHub administrator is required.");
 }
 
-/* Security: The owner of a local Paws never signs in with GitHub, so the account that they linked under Your account names them. In a Paws with sign-in a link starts no work. */
+/* Security: The owner of a local Paws never signs in with GitHub, so the account that they linked under Connections names them. In a Paws with sign-in a link starts no work. */
 function* linkedLocalOwnerSteps(q: Q, workspaceId: string, githubId: number) {
   const { workspaceUser: user, verifiedGithubAttribution: link } = q.t;
   return yield* q.one(

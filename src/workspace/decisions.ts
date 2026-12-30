@@ -1,7 +1,9 @@
 import { journalCaught } from "../journal";
 import { changeDecision, decisionAnswers, listDecisions } from "../decisions";
 import { type WorkspaceSession, type Db } from "../db";
-import { readWorkspaceJson } from "./administration";
+import { ContractBodyError, ContractResponseError, readBody, send } from "../http-contract";
+import { workspaceContracts as routes } from "./http-contracts";
+import { JsonBodyError } from "../webhook-body";
 import { requestWorkspaceSession, validWorkspaceCsrf, type WorkspacePrincipal } from "./session";
 
 export async function handleDecisions(
@@ -16,11 +18,9 @@ export async function handleDecisions(
   },
 ): Promise<Response | null> {
   if (new URL(request.url).pathname !== "/api/workspaces/decisions") return null;
-  const json = (body: unknown, status = 200) =>
-    Response.json(body, { status, headers: { "cache-control": "no-store" } });
   const actor = { ...options.principal, clientId: options.clientId };
   if (request.method === "GET")
-    return json({
+    return send(routes.decisions, 200, {
       decisions: await listDecisions(
         options.store,
         actor,
@@ -28,48 +28,42 @@ export async function handleDecisions(
       ),
       answers: await decisionAnswers(options.store, actor),
     });
-  if (request.method !== "POST") return json({ error: "Use GET or POST." }, 405);
+  if (request.method !== "POST")
+    return Response.json(
+      { error: "Use GET or POST." },
+      { status: 405, headers: { "cache-control": "no-store" } },
+    );
   if (
     request.headers.get("origin") !== options.origin ||
     !validWorkspaceCsrf(request, options.session)
   )
-    return json({ error: "CSRF token required." }, 403);
+    return send(routes.decide, 403, { error: "CSRF token required." });
   try {
-    const body = await readWorkspaceJson(request);
-    if (
-      !body ||
-      typeof body !== "object" ||
-      Array.isArray(body) ||
-      Object.keys(body).some(
-        (key) =>
-          !["questionId", "id", "revision", "retire", "statement", "scopeGlobs", "tags"].includes(
-            key,
-          ),
-      )
-    )
-      throw new Error("Choose a confirmed answer or an existing decision.");
-    const value = body as Record<string, unknown>;
-    if (
-      (value["id"] !== undefined && typeof value["id"] !== "string") ||
-      (value["questionId"] !== undefined && typeof value["questionId"] !== "string") ||
-      (value["revision"] !== undefined && !Number.isSafeInteger(value["revision"])) ||
-      (value["retire"] !== undefined && typeof value["retire"] !== "boolean")
-    )
-      throw new Error("Invalid decision fields.");
+    const value = await readBody(routes.decide, request, 16 * 1024);
     const current = await requestWorkspaceSession(options.store, request, options.now());
     if (
       !current ||
       current.principal.workspaceId !== actor.workspaceId ||
       current.principal.userId !== actor.userId
     )
-      return json({ error: "Sign in again before saving a decision." }, 401);
+      return send(routes.decide, 401, { error: "Sign in again before saving a decision." });
     const id = await changeDecision(options.store, actor, value, options.now());
-    return json({ id });
+    return send(routes.decide, 200, { id });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "decisions.handleDecisions.readWorkspaceJson", null);
-    return json(
-      { error: error instanceof Error ? error.message : "The decision could not be saved." },
-      400,
-    );
+    let message = error instanceof Error ? error.message : "The decision could not be saved.";
+    if (error instanceof ContractBodyError && error.issues.length)
+      message = error.issues.some((issue) => !issue.path.length)
+        ? "Choose a confirmed answer or an existing decision."
+        : "Invalid decision fields.";
+    if (error instanceof JsonBodyError)
+      message =
+        error.reason === "type"
+          ? "Expected JSON"
+          : error.reason === "missing"
+            ? "Missing body"
+            : "Request too large";
+    return send(routes.decide, 400, { error: message });
   }
 }

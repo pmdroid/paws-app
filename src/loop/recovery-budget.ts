@@ -1,11 +1,11 @@
-import { isImplementer } from "../config";
 import type { StoredQuestion } from "../questions";
+import { agentFacts, type Q } from "../db";
 import type { RecoveryBudgetExhausted } from "../core";
 
 export const RETRY_ANOTHER_AGENT = "Retry on another agent";
 export const RECOVERY_BUDGET_REASON = "recovery_budget";
 
-export function recoveryRetryAgent(question: StoredQuestion) {
+export function recoveryRetryAgent(q: Pick<Q, "agentProviders">, question: StoredQuestion) {
   const option = question.options.find(
     (entry) => typeof entry !== "string" && entry.label === RETRY_ANOTHER_AGENT,
   );
@@ -14,7 +14,7 @@ export function recoveryRetryAgent(question: StoredQuestion) {
   if (answer !== option.value.toLowerCase() && answer !== RETRY_ANOTHER_AGENT.toLowerCase())
     return undefined;
   const agent = option.value.slice(RETRY_ANOTHER_AGENT.length + 2, -1);
-  return isImplementer(agent) ? agent : undefined;
+  return agentFacts(q, agent) ? agent : undefined;
 }
 
 export function recoveryBudgetQuestion(

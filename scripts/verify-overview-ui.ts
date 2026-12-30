@@ -8,6 +8,7 @@ import { chromium, expect } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { handleStatusRequest } from "../src/dashboard";
+import { gitHubSession } from "../test/dashboard-screens/code-host";
 import { localSessionResponse } from "../test/local-session";
 
 const directory = process.argv[2];
@@ -59,7 +60,8 @@ const extra = (id: string, title: string, patch: Partial<StatusItem>): StatusIte
   branch: null,
   timeline: [],
   pr: null,
-  links: [{ label: "Linear", href: `https://linear.app/acme/issue/${id}` }],
+  source: { label: "Linear", url: `https://linear.app/acme/issue/${id}` },
+  links: [],
   ...patch,
 });
 
@@ -126,7 +128,6 @@ const server = Bun.serve({
       return Response.json({
         canStart: true,
         repositories: ["acme/platform"],
-        modes: ["code", "plan"],
       });
     if (path === "/api/work/proposals" && request.method === "GET")
       return Response.json({
@@ -136,7 +137,6 @@ const server = Bun.serve({
             key: "PAW-121",
             title: "Audit slow checks",
             brief: "Review check timings.",
-            mode: "plan",
             repository: "acme/platform",
             version: 1,
           },
@@ -170,119 +170,72 @@ try {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto(origin());
-    await expect(page.getByRole("heading", { level: 2, name: /Needs you/ })).toBeVisible();
-    if (!before) {
-      await expect(page.locator("h1")).toHaveCount(1);
-      await expect(page.getByRole("heading", { name: "Intake", exact: true })).toHaveCount(0);
-      await expect(page.getByText("requests left this hour")).toHaveCount(0);
-      const stats = page.getByRole("region", { name: "Last 24 hours" });
-      await expect(stats.locator("dd")).toHaveText(["63", "57 min", "8 h 14 min"]);
-      await expect(stats.getByRole("table")).toHaveCount(0);
-      await expect(stats.locator(".merged-duration-bar")).toHaveCSS("height", "8px");
-      await expect(stats.getByRole("listitem")).toHaveText([
-        "Queued 62 min",
-        "Closeout 45 min",
-        "Working 34 min",
-        "Awaiting input 9 min",
-        "Merge queue 7 min",
-      ]);
-      const segments = await stats.locator(".merged-duration-segment").all();
-      const bounds = await Promise.all(segments.map((segment) => segment.boundingBox()));
-      expect(bounds[0]!.width / bounds[2]!.width).toBeCloseTo(62 / 34, 2);
-      await expect(page.locator(".ds-group")).toHaveText([
-        "Needs you2",
-        "In flight3",
-        "Merge queue1",
-        "Queued2",
-        "Finished2",
-      ]);
-      await expect(page.locator("[data-overview-count]")).toHaveText(["2", "3", "1", "2", "2"]);
-      await expect(page.getByRole("link", { name: "Answer question: ENG-101" })).toHaveAttribute(
-        "href",
-        "/dashboard/issues/ENG-101#issue-questions",
-      );
-      await expect(page.locator("#attention-heading + .ds-row")).toHaveAttribute(
-        "data-selected",
-        "true",
-      );
-      await expect(page.locator(".overview-home")).toContainText(
-        "How long should export download links stay valid?",
-      );
-      if (width === 1440) {
-        await page.getByRole("button", { name: "Expand menu" }).click();
-        await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toBeVisible();
-        await page.getByRole("button", { name: "Collapse menu" }).click();
-        const search = page.getByRole("searchbox", { name: "Search work" });
-        await page.keyboard.press("/");
-        await expect(search).toBeFocused();
-        await search.fill(byId("ENG-102").title);
-        await expect(page.locator(".overview-grid")).toHaveCount(1);
-        await search.fill("");
-        const status = page.locator(".overview-filters button").filter({ hasText: "In flight" });
-        await status.click();
-        await expect(page.locator(".overview-grid")).toHaveCount(3);
-        await status.blur();
-        await page.keyboard.press("j");
-        await expect(
-          page.locator(".overview-grid[data-selected=true] [data-overview-open]"),
-        ).toHaveText("ENG-105");
-        await page.locator("#flight-heading button").click();
-        await expect(page.locator(".overview-grid")).toHaveCount(0);
-        await page.locator(".overview-filters button").filter({ hasText: "All" }).click();
-        await expect(page.locator(".overview-grid")).toHaveCount(10);
-        await page.locator('.overview-filters button[aria-pressed="true"]').blur();
-        await expect(page.getByText("2 of 3 slots busy")).toBeVisible();
-        await page.locator(".overview-proposal button").first().click();
-        const panel = page.locator("#new-work-panel");
-        await expect(panel).toBeVisible();
-        await expect(panel.locator('input[name="title"]')).toHaveValue("Audit slow checks");
-        await page.keyboard.press("Escape");
-        await expect(panel).toBeHidden();
-        await page.locator(".overview-proposal button").first().blur();
-      }
-      await expect
-        .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-        .toBe(true);
+    if (before) {
+      await expect(page.getByRole("heading", { level: 2, name: /Needs you/ })).toBeVisible();
+      await page.screenshot({
+        path: join(directory, prefix + "-overview-" + width + "-" + scheme + ".png"),
+      });
+      await page.close();
+      continue;
     }
-    if (!before && width === 390)
-      await page.getByRole("region", { name: "Last 24 hours" }).scrollIntoViewIfNeeded();
+    const inbox = page.locator(".inbox");
+    const first = inbox.locator(".inbox-item").first();
+    await expect(first).toBeVisible();
+    if (width === 390) await first.click();
+    const reader = inbox.locator(".inbox-reader");
+    const transcript = reader.locator(".inbox-native");
+    await expect(transcript).toBeVisible();
+    const disclosure = reader.getByRole("button", { name: "Expand issue details" });
+    const body = reader.locator("#inbox-details-body");
+    await expect(body).toBeHidden();
+    const bounds = await transcript.boundingBox();
+    await disclosure.click();
+    await expect(body).toBeVisible();
+    expect(await transcript.boundingBox()).toEqual(bounds);
+    await page.keyboard.press("Escape");
+    await expect(body).toBeHidden();
+    await reader.getByRole("button", { name: "Mark as unread" }).click();
+    await expect(reader.getByRole("button", { name: "Mark as read" })).toBeVisible();
+    if (width === 390) {
+      await reader.getByRole("button", { name: "Back to inbox" }).click();
+      await expect(first).toBeVisible();
+    } else {
+      const next = inbox.locator(".inbox-item").nth(1);
+      await next.click();
+      await expect(next).toHaveAttribute("aria-current", "true");
+      await expect(transcript).toBeVisible();
+      await expect(reader.locator(".inbox-head code")).toHaveText(
+        (await next.getAttribute("data-thread")) ?? "",
+      );
+      await first.click();
+      await expect(transcript).toBeVisible();
+    }
     await page.screenshot({
-      path: join(directory, `${prefix}-overview-${width}-${scheme}.png`),
-      fullPage: before,
+      path: join(directory, prefix + "-inbox-" + width + "-" + scheme + ".png"),
     });
-    if (!before && width === 1440 && scheme === "light") {
-      const current = page.locator('.overview-grid[data-selected="true"]');
-      const id = () => current.locator("[data-overview-open]");
-      const first = await id().textContent();
-      const second = await page.locator("[data-overview-open]").nth(1).textContent();
-      await page.keyboard.press("j");
-      await expect(id()).toHaveText(second!);
-      byId("ENG-107").state = "merge_queue";
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await expect(page.locator('[data-overview-count="merge"]')).toHaveText("2");
-      await expect(page.locator(".ds-nav-count").filter({ hasText: /^2$/ })).toHaveCount(1);
-      await expect(id()).toHaveText(second!);
-      byId("ENG-107").state = "queued";
-      await page.keyboard.press("k");
-      await expect(id()).toHaveText(first!);
-      await page.keyboard.press("Enter");
-      await expect(page).toHaveURL(new RegExp(`/issues/${first}$`));
-      for (const [keys, path] of [
-        [["a"], "/issues/ENG-103#issue-questions"],
-        [["g", "i"], "/issues"],
-        [["g", "m"], "/merge-queue"],
-      ] as const) {
-        await page.goto(origin());
-        await expect(current).toBeVisible();
-        for (const key of keys) await page.keyboard.press(key);
-        await expect(page).toHaveURL(new RegExp(`${path}$`));
-      }
-      await expect(page.locator("#content")).toContainText("Rate-limit export downloads");
-      await expect(page.locator(".ds-nav-count").filter({ hasText: /^1$/ })).toHaveCount(1);
-      await page.goto(origin());
-      await expect(current).toBeVisible();
-      await page.keyboard.press("?");
-      await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
+    const board = origin() + "/issues";
+    await page.goto(board);
+    await expect(page.locator(".kb-view")).toBeVisible();
+    const proposal = page.getByRole("button", { name: "Edit backlog item PAW-121" });
+    await expect(proposal).toBeAttached();
+    await page.screenshot({
+      path: join(directory, prefix + "-issues-" + width + "-" + scheme + ".png"),
+    });
+    if (width === 1440) {
+      await proposal.click();
+      const panel = page.locator("#new-work-panel");
+      await expect(panel.locator('input[name="title"]')).toHaveValue("Audit slow checks");
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Show backlog" }).click();
+      await expect(proposal).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.getByRole("searchbox", { name: "Search work" }).fill("ENG-105");
+      await expect(page.locator(".kb-card")).toHaveCount(1);
+      await expect(page.locator(".kb-card")).toContainText("Rate-limit export downloads");
+    }
+    if (width === 1440 && scheme === "light") {
       const paused = overviewOf(full);
       const item = paused.issues.find((issue) => issue.id === "ENG-102")!;
       Object.assign(item, {
@@ -293,17 +246,20 @@ try {
         repository: "acme/platform",
       });
       await page.route("**/api/overview", (route) => route.fulfill({ json: paused }));
+      await page.route("**/api/execution-controls?*", (route) =>
+        route.fulfill({ json: { available: true, actions: ["resume"] } }),
+      );
       let submitted: unknown;
       await page.route("**/api/execution-controls", (route) => {
         submitted = route.request().postDataJSON();
         return route.fulfill({ json: { applied: false, queued: true } });
       });
-      await page.goto(origin());
-      await page.getByLabel("Filter by repository").selectOption("acme/platform");
+      await page.goto(board);
+      await page.getByRole("searchbox", { name: "Search work" }).fill("ENG-102");
       await expect(page.locator(".overview-grid")).toHaveCount(1);
       await page.getByRole("button", { name: "Resume: ENG-102" }).click();
       await expect(
-        page.getByRole("status").filter({ hasText: "Resume requested for ENG-102." }),
+        page.getByRole("status").filter({ hasText: "Request sent for ENG-102." }),
       ).toBeVisible();
       expect(submitted).toEqual({
         itemId: "paused-item",
@@ -312,7 +268,7 @@ try {
         action: "resume",
       });
       Object.assign(item, { workItemId: "failed-item", workState: "failed", version: 8 });
-      await page.goto(origin());
+      await page.goto(board);
       await page.getByRole("button", { name: "Retry: ENG-102" }).click();
       await expect(
         page.getByRole("status").filter({ hasText: "Retry requested for ENG-102." }),
@@ -325,22 +281,29 @@ try {
       });
     }
     if (!before && width === 390) {
-      full.linearWebhook = {
-        warning: "Linear has missed webhook deliveries.",
-        fix: "Check webhook settings in Linear.",
-        lastVerifiedAt: at(40),
-      };
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      full.trackerAlerts = [
+        {
+          id: "issue-provider:orbit",
+          label: "Orbit",
+          text: "Orbit has missed webhook deliveries.",
+          fix: "Check webhook settings in Orbit.",
+          lastOkAt: at(40),
+        },
+      ];
+      await page.goto(board);
       const alerts = page.getByRole("alert", { name: "Issue tracker alerts" });
-      const webhook = alerts.locator("#overview-webhook");
-      const integrations = webhook.getByRole("link", { name: "Open integrations" });
-      await expect(webhook.locator("summary")).toHaveText("Linear webhooks are delayed.");
-      await expect(integrations).toBeHidden();
+      const webhook = alerts.locator("[data-tracker-alert]");
+      const pluginLink = webhook.getByRole("link", { name: "Open Orbit" });
+      await expect(webhook.locator("summary")).toHaveText("Orbit has missed webhook deliveries.");
+      await expect(pluginLink).toBeHidden();
       await webhook.locator("summary").click();
-      await expect(integrations).toHaveAttribute("href", "/dashboard/workspace/integrations");
-      await expect(alerts).toContainText("Linear has missed webhook deliveries.");
+      await expect(pluginLink).toHaveAttribute(
+        "href",
+        "/dashboard/workspace/plugins/issue-provider/orbit",
+      );
+      await expect(alerts).toContainText("Check webhook settings in Orbit.");
       await expect(alerts).not.toContainText("requests left this hour");
-      await expect(integrations).toBeVisible();
+      await expect(pluginLink).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
@@ -357,7 +320,7 @@ try {
         review: { failedRounds: 2, openFindings: 9 },
       };
       await page.route("**/api/overview", (route) => route.fulfill({ json: review }));
-      await page.goto(origin());
+      await page.goto(board);
       const row = page
         .locator(".overview-grid")
         .filter({ has: page.locator('[data-overview-open="ENG-103"]') });
@@ -376,10 +339,11 @@ try {
           .locator(".overview-title > span")
           .evaluate(
             (title) =>
-              title.clientHeight <= Math.ceil(2 * parseFloat(getComputedStyle(title).lineHeight)),
+              title.clientHeight <= Math.ceil(3 * parseFloat(getComputedStyle(title).lineHeight)),
           ),
       ).toBe(true);
-      await page.goto(`${origin()}/workspace/performance`);
+      await page.route("**/api/auth/session", (route) => route.fulfill({ json: gitHubSession }));
+      await page.goto(`${origin()}/workspace/health`);
       const services = page.getByRole("region", { name: "GitHub", exact: true });
       await expect(services).toContainText("GitHub rate limit");
       await expect(page.locator('[data-perf-budget="linear"]')).toHaveCount(0);

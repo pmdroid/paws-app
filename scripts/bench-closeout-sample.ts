@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { listWorkItemEventRows, listWorkItemsByStates } from "../src/db";
-import { createFakeCiRuns } from "../packages/plugin-github/src/github";
-import { CI_TEST_SHARDS } from "../src/loop/candidate-ci";
+import { fakeMergeReadiness } from "../packages/plugin-github/src/github";
+import { CI_TEST_SHARDS } from "../test/ci-shards";
 import { runProof } from "../test/proofs/harness";
 
 export const workloads = ["narrow", "full-suite", "in-turn-pass", "without-test"] as const;
@@ -39,6 +39,7 @@ items:
     timeoutSeconds: 20
     select: { runner: bun, full_on: ["scripts/**"] }
     ci: "test (*)"
+${workload === "full-suite" ? "    run_in: ci" : ""}
 `,
       agent(input) {
         assert.equal(input.purpose, "implement");
@@ -60,32 +61,30 @@ items:
             ],
             cwd,
           },
-          ...(workload === "without-test" ? [] : [{ type: "run_check" as const, id: "test" }]),
+          ...(workload === "without-test" || workload === "full-suite"
+            ? []
+            : [{ type: "run_check" as const, id: "test" }]),
         ];
       },
       async run(proof) {
         let readyAt = Infinity;
-        const fakeCi = createFakeCiRuns();
+
         const request = proof.github.client.request.bind(proof.github.client);
         proof.github.client.request = async (req) => {
-          const sha = /\/actions\/runs\?head_sha=([a-f0-9]+)/.exec(req.path)?.[1];
-          if (sha) {
-            if (!Number.isFinite(readyAt)) readyAt = performance.now() + ciDelay;
-            const status = performance.now() >= readyAt ? "completed" : "in_progress";
-            fakeCi.runs.splice(0, fakeCi.runs.length, {
-              id: 1,
-              head_sha: sha,
-              head_branch: "paws-ci/benchmark",
-              status,
-              conclusion: status === "completed" ? "success" : null,
-              jobs: CI_TEST_SHARDS.map((name) => ({
+          const response = await request(req);
+          if (req.path === "/graphql" && workload === "full-suite") {
+            const body = response.body as ReturnType<typeof fakeMergeReadiness>;
+            const rollup = body?.data?.repository?.object?.statusCheckRollup;
+            if (rollup) {
+              if (!Number.isFinite(readyAt)) readyAt = performance.now() + ciDelay;
+              rollup.contexts.nodes = CI_TEST_SHARDS.map((name) => ({
                 name,
-                status,
-                conclusion: status === "completed" ? "success" : null,
-              })),
-            });
+                conclusion: performance.now() >= readyAt ? "SUCCESS" : null,
+                detailsUrl: "https://github.com/acme/app/actions/runs/1/job/1",
+              }));
+            }
           }
-          return fakeCi.respond(req) ?? request(req);
+          return response;
         };
         await proof.start();
         const terminal = await proof.waitFor(
@@ -105,7 +104,7 @@ items:
           JSON.stringify(await proof.transitions()),
         );
         assert.equal(proof.launches.length, 1);
-        if (workload !== "without-test") {
+        if (workload !== "without-test" && workload !== "full-suite") {
           const [test] = proof.closeoutReports();
           assert(
             test?.startsWith("test passed.") ||

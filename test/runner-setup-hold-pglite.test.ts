@@ -33,25 +33,35 @@ describePglite((open) => {
       );
       await db.run((q) => markRunnerSetupNotifiedSteps(q, "second", 6));
       await db.run((q) => markRunnerSetupNotifiedSteps(q, "second", 7));
-      const held = await db.run((q) =>
-        holdForRunnerSetupSteps(q, {
-          itemId: "second",
-          ownerUserId: "u",
-          reason: "agent-not-signed-in",
-          runnerId: "box",
-          agent: "codex",
-          now: 8,
-        }),
-      );
+      expect(await db.run((q) => getRunnerSetupHoldSteps(q, "second"))).toMatchObject({
+        notifiedAt: 6,
+      });
+      const signIn = (now: number) =>
+        db.run((q) =>
+          holdForRunnerSetupSteps(q, {
+            itemId: "second",
+            ownerUserId: "u",
+            reason: "agent-not-signed-in",
+            runnerId: "box",
+            agent: "codex",
+            now,
+          }),
+        );
+      // Why: The person was told about a runner, not about this sign-in.
+      expect(await signIn(8)).toMatchObject({ notifiedAt: null });
+      await db.run((q) => markRunnerSetupNotifiedSteps(q, "second", 8));
+      const held = await signIn(9);
       expect(held).toEqual({
         itemId: "second",
         ownerUserId: "u",
         reason: "agent-not-signed-in",
         runnerId: "box",
         agent: "codex",
+        provider: null,
+        workspacePays: false,
         runId: "run",
         since: 5,
-        notifiedAt: 6,
+        notifiedAt: 8,
       });
       await db.run((q) =>
         holdForRunnerSetupSteps(q, {

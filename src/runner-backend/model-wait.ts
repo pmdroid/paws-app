@@ -16,11 +16,7 @@ export function busyRunners(rejected: readonly PlacementRefusal[]): string[] {
 
 export const EXCLUDED_AFTER_FAILURE = "excluded after failed attempt";
 
-const TEMPORARY_CODES = new Set<PlacementRefusal["code"]>([
-  ...BUSY_CODES,
-  "upgrading",
-  "model_not_offered",
-]);
+const TEMPORARY_CODES = new Set<PlacementRefusal["code"]>([...BUSY_CODES, "model_not_offered"]);
 
 export function waitsOutRefusals(rejected: readonly PlacementRefusal[]): boolean {
   const waitable = rejected.filter(({ detail }) => detail !== EXCLUDED_AFTER_FAILURE);
@@ -48,8 +44,6 @@ export function modelMissWait(
   detail: string,
 ): RunnerCapacityWait {
   const waitFor = [...new Set([...busyRunners(rejected), ...offered])];
-  if (!waitFor.length && rejected.some(({ code }) => code === "upgrading"))
-    return new RunnerCapacityWait([], undefined, [detail]);
   return waitFor.length
     ? new RunnerCapacityWait(waitFor, undefined, [], false, accountLimits(rejected, offered))
     : new RunnerCapacityWait([], undefined, [detail], true);

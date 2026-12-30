@@ -67,6 +67,13 @@
   text-wrap: pretty;
   font-size: var(--t-body);
 }
+/* Two pages share the name "Agent accounts", so the line above the title says whose they are. */
+.settings-page .page-owner {
+  margin: 0;
+  color: var(--g7);
+  font-size: var(--t-meta);
+  line-height: 18px;
+}
 .extra-buttons {
   flex-wrap: wrap;
 }
@@ -556,46 +563,14 @@ a.adm-row:hover {
 .adm-appearance h2 {
   margin-bottom: 9px;
 }
-.personal-settings #workspace-access #account-settings:not([hidden]) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(305px, 24vw, 460px);
-  column-gap: clamp(26px, 3vw, 68px);
-  align-items: start;
-}
-.personal-settings #account-settings:not(:has(.adm-profile)) {
-  grid-template-columns: minmax(0, 1fr);
-}
-.personal-settings #account-settings > section {
-  grid-column: 1;
-  min-width: 0;
-}
-.personal-settings #account-settings.profile-only > section {
-  display: none;
-}
-.personal-settings #content:has(#agent-account-settings) {
-  position: relative;
-}
-.personal-settings .profile-only .adm-profile {
-  position: absolute;
-  top: 135px;
-  right: 0;
-  width: clamp(305px, 24vw, 460px);
-  grid-area: auto;
-}
-.personal-settings .acct-page > :not(:first-child) {
-  margin-right: calc(clamp(305px, 24vw, 460px) + clamp(26px, 3vw, 68px));
-}
 @media (max-width: 950px) {
-  .adm-columns,
-  .personal-settings #workspace-access #account-settings:not([hidden]) {
+  .adm-columns {
     display: flex;
     flex-direction: column;
     align-items: stretch;
     gap: 0;
   }
-  .adm-columns > aside,
-  .personal-settings .adm-profile,
-  .personal-settings .profile-only .adm-profile {
+  .adm-columns > aside {
     order: 5;
     width: auto;
     position: static;
@@ -758,10 +733,6 @@ a.adm-row:hover {
 .personal-settings .acct-group .ds-settings-section {
   padding-inline: 0;
 }
-.personal-settings .acct-add > summary {
-  background: var(--accent);
-  color: var(--g0);
-}
 #app div.extra-page:has(> #content .evidence-list) {
   padding-inline: var(--workspace-pad);
 }
@@ -789,17 +760,7 @@ a.adm-row:hover {
 .proof-page .proof-foot [data-slot="button"] {
   min-height: 33px;
 }
-.personal-settings #account-settings > section > div {
+.personal-settings #account-settings > section > div,
+.personal-settings #connections-settings section > div {
   gap: 0;
-}
-.personal-settings .profile-only .adm-profile {
-  top: 154px;
-}
-.personal-settings #account-settings.profile-only {
-  height: 0;
-}
-@media (max-width: 950px) {
-  .personal-settings #account-settings.profile-only {
-    height: auto;
-  }
 }

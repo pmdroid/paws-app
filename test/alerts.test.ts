@@ -1,14 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { agentQuotaExhausted, readAlerts, sharedCheckFailures } from "../src/alerts";
+import { codeHostCallsLow } from "../src/alerts/alerts";
+import { FakeClock, JOB_KIND } from "../src/core";
 import {
-  agentQuotaExhausted,
-  orphanedBlockers,
-  readAlerts,
-  sharedCheckFailures,
-} from "../src/alerts";
-import { insertMetricMinutesSteps, setWorkspacePayerSteps, type Db, type Q } from "../src/db";
+  enqueueJob,
+  insertMetricMinutesSteps,
+  setWorkspacePayerSteps,
+  type Db,
+  type Q,
+} from "../src/db";
+import { createGitHubCodeHost } from "../packages/plugin-github/src/host/github";
+import { createFakeCodeHost, type CodeHostPlugin } from "../src/plugins";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { NOW as RUNNER_NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 10, 26, 6, 0, 0);
@@ -29,6 +35,60 @@ async function store(): Promise<Db> {
 async function ids(db: Db) {
   return (await readAlerts(db, NOW)).map((alert) => alert.id);
 }
+
+test("work_without_driver warns in the owning workspace after one quiet minute and clears when work resumes", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { workspace, queue } = await workspaceWithRunners(db);
+  const clock = new FakeClock(RUNNER_NOW);
+  const host = createFakeCodeHost().plugin;
+  const warnings = async (workspaceId = workspace.id) =>
+    (await readAlerts(db, clock.now(), undefined, workspaceId, host)).filter(({ id }) =>
+      id.startsWith("work_without_driver:"),
+    );
+  await queue("stuck");
+  await queue("healthy");
+  await enqueueJob(db, {
+    queue: JOB_KIND.start,
+    payload: { itemId: "healthy" },
+    now: clock.now(),
+    runAt: clock.now() + 10 * MINUTE,
+  });
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    {
+      id: "work_without_driver:stuck",
+      severity: "warning",
+      since: RUNNER_NOW,
+      title: expect.stringContaining("stuck"),
+    },
+  ]);
+  expect(await warnings("other")).toEqual([]);
+  expect(
+    (await readAlerts(db, clock.now(), undefined, workspace.id)).map(({ id }) => id),
+  ).not.toContain("work_without_driver:stuck");
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      itemId: "stuck",
+      version: 1,
+      at: clock.now(),
+      fromState: "queued",
+      toState: "queued",
+      event: "progress",
+    }),
+  );
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    { id: "work_without_driver:stuck", since: RUNNER_NOW + MINUTE },
+  ]);
+  await enqueueJob(db, { queue: JOB_KIND.start, payload: { itemId: "stuck" }, now: clock.now() });
+  clock.advance(MINUTE);
+  expect(await warnings()).toEqual([]);
+});
 
 function requests(db: Db, route: string, status_class: string, counts: number[]) {
   return db.run((q) =>
@@ -62,8 +122,8 @@ test("installation token 404s raise one critical alert per installation until th
       q,
       rows.map(({ installation, age, count }) => ({
         minute: NOW - age * MINUTE,
-        name: "github.installation_missing",
-        labels: { installation },
+        name: "code_host.connection_missing",
+        labels: { connection: installation },
         count,
         sum: count,
         max: 1,
@@ -72,13 +132,17 @@ test("installation token 404s raise one critical alert per installation until th
       })),
     ),
   );
-  const missing = async (now: number) =>
-    (await readAlerts(db, now)).filter(({ id }) => id.startsWith("github_installation_missing:"));
+  const missing = async (now: number, host?: CodeHostPlugin) =>
+    (await readAlerts(db, now, undefined, undefined, host)).filter(({ id }) =>
+      id.startsWith("code_host_connection_missing:"),
+    );
+  const gitHub = createGitHubCodeHost();
   const detail =
-    "Every GitHub call for this workspace fails with 404. Reinstall the GitHub App or reconnect it under Workspace › Integrations › GitHub.";
-  expect(await missing(NOW)).toEqual([
+    "Every GitHub call for this workspace fails with 404. Install the GitHub App again, or connect it again on the plugin's page.";
+  expect(await missing(NOW, gitHub)).toEqual([
     {
-      id: "github_installation_missing:202",
+      plugin: "code-host:github",
+      id: "code_host_connection_missing:202",
       severity: "critical",
       title: "The GitHub App installation 202 no longer exists",
       detail,
@@ -86,7 +150,8 @@ test("installation token 404s raise one critical alert per installation until th
       count: 1,
     },
     {
-      id: "github_installation_missing:101",
+      plugin: "code-host:github",
+      id: "code_host_connection_missing:101",
       severity: "critical",
       title: "The GitHub App installation 101 no longer exists",
       detail,
@@ -94,7 +159,13 @@ test("installation token 404s raise one critical alert per installation until th
       count: 5,
     },
   ]);
-  expect(await missing(NOW + 8 * MINUTE + 1)).toEqual([]);
+  expect(await missing(NOW + 8 * MINUTE + 1, gitHub)).toEqual([]);
+  expect((await missing(NOW, createFakeCodeHost().plugin))[0]).toMatchObject({
+    title: "Example Host doesn't know the account 202 any more",
+    detail: "Connect Example Host again.",
+    plugin: "code-host:fake-host",
+  });
+  expect(await missing(NOW)).toEqual([]);
 });
 
 function failedJob(db: Db, itemId: string, attempts: number, lastError: string) {
@@ -157,20 +228,21 @@ function deadOutbox(db: Db, key: string, createdAt: number) {
   );
 }
 
-async function idleRunner(db: Db, capacity: number, queuedAt: number) {
+async function idleRunners(db: Db, count: number, queuedAt: number) {
   await seed(
     db,
     (q) =>
-      q.orm.insert(q.t.runner).values({
-        id: "runner-1",
-        workspaceId: "ws-1",
-        ownerUserId: "user-1",
-        name: "Runner",
-        status: "active",
-        createdAt: NOW - 24 * 60 * MINUTE,
-        lastSeenAt: NOW - 1_000,
-      }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "runner-1", capacity }),
+      q.orm.insert(q.t.runner).values(
+        Array.from({ length: count }, (_, index) => ({
+          id: `runner-${index + 1}`,
+          workspaceId: "ws-1",
+          ownerUserId: "user-1",
+          name: `Runner ${index + 1}`,
+          status: "active",
+          createdAt: NOW - 24 * 60 * MINUTE,
+          lastSeenAt: NOW - 1_000,
+        })),
+      ),
     (q) =>
       q.orm.insert(q.t.workItemEvent).values({
         itemId: "item-a",
@@ -246,21 +318,10 @@ test("dead_outbox names the op and the error of a row that died in the last hour
   expect(alerts[0]!.title).toContain("plan");
 });
 
-test("idle_capacity fires on 2 free slots and no queued item for 30 minutes", async () => {
+test("free slots in a quiet workspace need no alert", async () => {
   const db = await store();
-  await idleRunner(db, 2, NOW - 31 * MINUTE);
-  expect(await readAlerts(db, NOW)).toEqual([
-    expect.objectContaining({ id: "idle_capacity", severity: "info", count: 2 }),
-  ]);
-});
-
-test("idle_capacity stays quiet with one free slot or a recent queue", async () => {
-  const one = await store();
-  await idleRunner(one, 1, NOW - 31 * MINUTE);
-  expect(await ids(one)).toEqual([]);
-  const recent = await store();
-  await idleRunner(recent, 2, NOW - 29 * MINUTE);
-  expect(await ids(recent)).toEqual([]);
+  await idleRunners(db, 2, NOW - 31 * MINUTE);
+  expect(await readAlerts(db, NOW)).toEqual([]);
 });
 
 test("alerts are listed newest first", async () => {
@@ -269,96 +330,6 @@ test("alerts are listed newest first", async () => {
   await requests(db, "/v1/heartbeat", "4xx", [0, 0, 0, 0, 0, 0, 0, 40]);
   const alerts = await readAlerts(db, NOW);
   expect(alerts.map((alert) => alert.since)).toEqual([NOW - 5 * MINUTE, NOW - 8 * MINUTE]);
-});
-
-const CANCELLED_AT = Date.UTC(2026, 10, 26, 4, 56, 0);
-
-function orphan(blocked: string, heldMinutes: number) {
-  return {
-    blocker: "PAS-2609",
-    state: "cancelled",
-    endedAt: CANCELLED_AT,
-    blocked,
-    heldSince: NOW - heldMinutes * MINUTE,
-  };
-}
-
-test("orphaned_blocker fires after 30 minutes held by a blocker whose latest item is cancelled", () => {
-  expect(orphanedBlockers([orphan("PAS-2610", 31)], NOW)).toEqual([
-    expect.objectContaining({
-      id: "orphaned_blocker:PAS-2609",
-      severity: "warning",
-      title: "PAS-2609 has no live Paws item (cancelled 04:56) and blocks PAS-2610",
-      count: 1,
-    }),
-  ]);
-  expect(orphanedBlockers([orphan("PAS-2610", 29)], NOW)).toEqual([]);
-});
-
-test("orphaned_blocker sends one alert per blocker and lists at most 5 blocked items", () => {
-  const two = orphanedBlockers([orphan("PAS-2610", 40), orphan("PAS-2611", 35)], NOW);
-  expect(two.map((alert) => alert.title)).toEqual([
-    "PAS-2609 has no live Paws item (cancelled 04:56) and blocks PAS-2610, PAS-2611",
-  ]);
-  const seven = orphanedBlockers(
-    [1, 2, 3, 4, 5, 6, 7].map((n) => orphan(`PAS-270${n}`, 40)),
-    NOW,
-  );
-  expect(seven[0]!.title).toEndWith("PAS-2704, PAS-2705 and 2 more");
-});
-
-async function blockedBy(db: Db, blockerState: string) {
-  const item = (id: string, issue: string, state: string, createdAt: number) =>
-    seed(db, (q) =>
-      q.orm.insert(q.t.workItem).values({
-        id,
-        delegationId: "delegation",
-        linearIssueId: issue,
-        linearIdentifier: issue.toUpperCase(),
-        title: issue,
-        state,
-        branchName: `paws/${id}`,
-        position: 0,
-        createdAt,
-      }),
-    );
-  await item("item-old", "pas-2609", "cancelled", NOW - 300 * MINUTE);
-  await item("item-new", "pas-2609", blockerState, NOW - 200 * MINUTE);
-  await item("item-held", "pas-2610", "queued", NOW - 100 * MINUTE);
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.workItemEvent).values({
-        itemId: "item-new",
-        version: 1,
-        at: CANCELLED_AT,
-        fromState: "running",
-        toState: blockerState,
-        event: "cancelled",
-      }),
-    (q) =>
-      q.orm.insert(q.t.workDependency).values({
-        blockerKind: "linear",
-        blockerRef: "pas-2609",
-        blockedKind: "linear",
-        blockedRef: "pas-2610",
-      }),
-    (q) =>
-      q.orm
-        .insert(q.t.itemHold)
-        .values({ itemId: "item-held", reason: "blocked", blockers: ["PAS-2609"] }),
-  );
-}
-
-test("readAlerts raises orphaned_blocker only while the blocker's latest item is not open", async () => {
-  for (const [state, expected] of [
-    ["cancelled", ["orphaned_blocker:PAS-2609"]],
-    ["verifying", []],
-  ]) {
-    const db = await store();
-    await blockedBy(db, state as string);
-    expect(await ids(db)).toEqual(expected as string[]);
-  }
 });
 
 const BUDGET_TEST = { file: "test/linear-lifecycle-budget.test.ts", name: "spends the budget" };
@@ -504,7 +475,16 @@ test("readAlerts raises shared_check_failure from stored steps until a fix merge
 const RESET = Date.UTC(2026, 11, 1, 20, 20);
 const WAIT = { kind: "quota" as const, agent: "codex", text: "Codex usage limit reached" };
 const quota = (resetsAt: number | null, paused: string[], queued: string[] = []) => ({
-  accounts: [{ agent: "codex", accountId: "acct-1", label: "Team", resetsAt, since: NOW }],
+  accounts: [
+    {
+      agent: "codex",
+      agentLabel: "Codex",
+      accountId: "acct-1",
+      label: "Team",
+      resetsAt,
+      since: NOW,
+    },
+  ],
   paused: paused.map((identifier) => ({ agent: "codex", identifier })),
   queued: queued.map((identifier) => ({ identifier, waitingFor: WAIT })),
 });
@@ -525,26 +505,35 @@ test("agent_quota_exhausted counts the paused items and turns critical a day bef
     "Codex usage limit reached until Tue 1 Dec 20:20 UTC, 7 issues waiting: A, B, C, D, E and 2 more",
   ]);
   expect(agentQuotaExhausted({ ...quota(RESET, []), accounts: [] }, NOW)).toEqual([]);
-  const accounts = quota(RESET, []).accounts.map((account) => ({ ...account, agent: "opencode" }));
+  const accounts = quota(RESET, []).accounts.map((account) => ({
+    ...account,
+    agent: "opencode",
+    agentLabel: "OpenCode",
+  }));
   expect(agentQuotaExhausted({ ...quota(RESET, []), accounts }, NOW)[0]?.title).toStartWith(
     "OpenCode usage limit reached",
   );
 });
 
-test("a workspace key cannot mask an exhausted implementer quota", async () => {
+test("a workspace key cannot mask an exhausted quota", async () => {
   const db = await store();
   const scope = { workspaceId: "ws-1", agent: "codex", createdAt: 0, updatedAt: NOW };
   await seed(
     db,
     (q) =>
+      q.orm
+        .insert(q.t.workspaceUser)
+        .values({ id: "owner", linearUserId: "owner", name: "Ada", email: "ada@test.invalid" }),
+    (q) =>
       q.orm.insert(q.t.agentAccount).values([
-        { ...scope, id: "member", ownerUserId: "owner", label: "Personal" },
+        { ...scope, id: "member", ownerUserId: "owner", label: "member" },
         {
           ...scope,
           id: "workspace",
           ownerUserId: null,
           auth: "api_key",
-          label: "Workspace API key",
+          signInMethod: "openai",
+          label: "OpenAI",
         },
       ]),
     (q) =>
@@ -560,21 +549,20 @@ test("a workspace key cannot mask an exhausted implementer quota", async () => {
         resetsAt: NOW + MINUTE,
       }),
   );
-  const roles = { implementer: { agent: "codex" }, reviewer: { agent: "claude" } };
   const critical = async () =>
-    (await readAlerts(db, NOW, undefined, roles, scope.workspaceId)).find(
+    (await readAlerts(db, NOW, undefined, scope.workspaceId)).find(
       ({ id }) => id === "agent_quota_stops:codex",
     );
   expect(await critical()).toMatchObject({
     severity: "critical",
-    detail: expect.stringContaining("Personal"),
+    detail: expect.stringContaining("Codex · Ada"),
   });
   await seed(db, (q) =>
     q.orm.insert(q.t.agentAccount).values({
       ...scope,
       id: "second",
       ownerUserId: "second-owner",
-      label: "Available",
+      label: "second",
     }),
   );
   expect(await critical()).toBeUndefined();
@@ -590,7 +578,7 @@ test("a workspace key cannot mask an exhausted implementer quota", async () => {
   await seed(db, (q) => q.orm.update(q.t.agentAccountHealth).set({ scopeId: "workspace" }));
   expect(await critical()).toMatchObject({
     severity: "critical",
-    detail: expect.stringContaining("Workspace API key"),
+    detail: expect.stringContaining("Codex · Workspace · OpenAI"),
   });
 });
 
@@ -602,7 +590,7 @@ test("readAlerts raises agent_quota_exhausted until the account's quota row clea
   await db.run((q) => insertWorkItemSteps(q, "PAS-1"));
   await seed(
     db,
-    (q) => q.orm.insert(q.t.agentAccount).values({ ...scope, id: "acct-1", label: "Team" }),
+    (q) => q.orm.insert(q.t.agentAccount).values({ ...scope, id: "acct-1", label: "acct-1" }),
     (q) =>
       q.orm
         .insert(q.t.agentAccountHealth)
@@ -683,7 +671,7 @@ async function sharedCauses(db: Db, now: number) {
 test("shared_failure_cause raises one alert for three items with one preparation error", async () => {
   const db = await store();
   const runner = { id: "runner-1", ownerUserId: "u", name: "Astra", status: "active" };
-  const account = { id: "acct-1", agent: "claude", label: "Team", updatedAt: 0 };
+  const account = { id: "acct-1", agent: "claude", label: "acct-1", updatedAt: 0 };
   const at = { workspaceId: "ws-1", createdAt: 0 };
   await seed(
     db,
@@ -702,7 +690,7 @@ test("shared_failure_cause raises one alert for three items with one preparation
   expect(alerts).toMatchObject([{ severity: "warning", count: 3, since: NOW - 9 * MINUTE }]);
   expect(alerts[0]!.title).toBe("One error failed or stopped 3 items: PAS-1, PAS-2, PAS-3");
   expect(alerts[0]!.detail).toBe(
-    "Agent preparation failed after # retries. implementer preparation failed: claude (default model) did not report a concrete session model. They share agent account Team, profile claude, runner Astra.",
+    "Agent preparation failed after # retries. implementer preparation failed: claude (default model) did not report a concrete session model. They share agent account Claude · Workspace, profile claude, runner Astra.",
   );
   expect(await sharedCauses(db, NOW + 29 * MINUTE)).toEqual([]);
 });
@@ -718,4 +706,44 @@ test("shared_failure_cause stays while the error recurs for more than a day", as
     });
   await seed(db, ...Array.from({ length: 60 }, (_, i) => ask(i)));
   expect(await sharedCauses(db, NOW)).toMatchObject([{ count: 2, since: NOW - 25 * 60 * MINUTE }]);
+});
+
+test("code_host_budget_low names the top three callers of the last hour", () => {
+  const minute = Date.UTC(2026, 10, 29, 6, 40);
+  const row = (name: string, labels: Record<string, string>, count: number, gauge?: number) => ({
+    ...{ minute, name, count, sum: count, max: count, buckets: null, gauge: gauge ?? null },
+    labels: { connection: "171413222", resource: "core", ...labels },
+  });
+  const calls = { checks: 2100, merge: 600, "ci-recheck": 400, release: 20 };
+  const budget = (remaining: number, reset = Date.UTC(2026, 10, 29, 7, 0)) => [
+    ...Object.entries({ remaining, limit: 5000, reset }).map(([name, gauge]) =>
+      row(`code_host.rate_${name}`, {}, 1, gauge),
+    ),
+    ...Object.entries(calls).map(([caller, count]) => row("code_host.call", { caller }, count)),
+    row("code_host.call", { caller: "merge", status_class: "4xx" }, 300),
+    row("code_host.call", { caller: "pulls", resource: "graphql" }, 9000),
+  ];
+  const host = createGitHubCodeHost();
+  expect(codeHostCallsLow(host, budget(312), minute)).toEqual([
+    {
+      id: "code_host_budget_low:171413222:core",
+      plugin: "code-host:github",
+      severity: "warning",
+      title:
+        "GitHub core budget for installation 171413222 is at 312 of 5000 until Sun 29 Nov 07:00 UTC",
+      detail: "Top GitHub callers in the last hour: checks (2100), merge (900), ci-recheck (400).",
+      since: minute,
+      count: 312,
+    },
+  ]);
+  expect(codeHostCallsLow(host, budget(0), minute)[0]?.severity).toBe("critical");
+  expect(codeHostCallsLow(createFakeCodeHost().plugin, budget(312), minute)).toMatchObject([
+    {
+      title: "Example Host allows 312 of 5000 more core calls for 171413222",
+      detail: "Work goes on more slowly.",
+      plugin: "code-host:fake-host",
+    },
+  ]);
+  expect(codeHostCallsLow(host, budget(500), minute)).toEqual([]);
+  expect(codeHostCallsLow(host, budget(312, minute), minute)).toEqual([]);
 });

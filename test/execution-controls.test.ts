@@ -444,3 +444,30 @@ test("Pause, Resume and Stop refuse the version the page showed once the item ha
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Execution controls retain distinct request errors for malformed bodies, stale pages and retries", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paws-controls-contract-"));
+  const fixture = await createExecutionControlsFixturePg(root);
+  try {
+    const malformed = "Send an itemId and action as bounded JSON.";
+    const invalid = "Send the itemId, workItemId and version the page shows.";
+    for (const [input, error] of [
+      [null, malformed],
+      [{ action: "retry", target: "job:1", extra: true }, malformed],
+      [{ action: "pause", itemId: "controlled", workItemId: "controlled", version: 0.5 }, invalid],
+      [{ action: "stop" }, invalid],
+      [{ action: "retry" }, "Send the dead delivery to retry as outbox:<id> or job:<id>."],
+    ] as const) {
+      const response = await fetch(fixture.origin + "/api/execution-controls", {
+        method: "POST",
+        headers: fixture.headers("member"),
+        body: JSON.stringify(input),
+      });
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error });
+    }
+  } finally {
+    await fixture.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -11,7 +11,7 @@ test("an overflow decision journals its slot terms once a minute", async () => {
   const restore = setJournalSink((line) => lines.push(line));
   try {
     const { pair, queue } = await workspaceWithRunners(db);
-    const owner = await pair("owner", 1, null);
+    const owner = await pair("owner");
     const item = `a-${crypto.randomUUID()}`;
     await queue(item);
     const pass = (now: number) =>
@@ -22,6 +22,7 @@ test("an overflow decision journals its slot terms once a minute", async () => {
           syncSteps(() => ({
             repository: "pmdroid/paws-app",
             agent: "claude",
+            agentLabel: "Claude",
             runners: [
               {
                 id: owner,

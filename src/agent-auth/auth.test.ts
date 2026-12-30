@@ -1,8 +1,8 @@
 import {
   ownAgent,
-  ownAgents,
   createClaudeProvider,
   createCodexProvider,
+  withUsage,
 } from "../../test/plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -16,7 +16,6 @@ import { seed } from "../../test/pglite-fixtures";
 import {
   agentAccountSignInMethodSteps,
   setAgentAccountSignInMethodSteps,
-  setAgentCredentialRefreshLeaseSteps,
   readAgentAuthSteps,
   writeAgentAuthSteps,
   providerUsageSteps,
@@ -33,7 +32,12 @@ import {
   writeAgentCredentialSteps,
 } from "../credentials";
 import { createAccountUsage, createAgentAuth } from "./index";
-import { agentSignIn, type AgentProvider, type AgentUsageResult } from "../plugins";
+import {
+  agentSignIn,
+  type AgentUsageResult,
+  type AgentWithSignIns,
+  type AgentSignIn,
+} from "../plugins";
 import { fakeCodexOAuth } from "./fake";
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -74,7 +78,6 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
       ownerUserId: "user",
       workspaceId: "workspace",
       agent,
-      label: "Codex",
       now: time,
     }),
   );
@@ -104,7 +107,7 @@ async function setup(signedIn = false, agent: "codex" | "claude" = "codex") {
 }
 function claudeTokenMethod(now: () => number) {
   const provider = createClaudeProvider(now, async () => true);
-  const method = agentSignIn(provider, "subscription");
+  const method = agentSignIn(provider, "setup-token");
   if (method.kind !== "token") throw new Error("Expected a token method");
   return method;
 }
@@ -122,41 +125,40 @@ test("the token method reports the renewal window without inspecting a CLI login
   expect(method.tokenHealth!({ files, expiresAt: 0 }, NOW)).toBeNull();
 });
 
-test("usage skips missing methods, methods removed mid-read and runner refresh leases", async () => {
+test("usage skips missing methods, and methods removed mid-read", async () => {
   const s = await setup(true);
   const raw = () => s.db.run((q) => readAgentAuthSteps(q, s.id));
   const before = await raw();
   let calls = 0;
   const base = createCodexProvider(s.fake.issuer, s.now);
-  const provider: AgentProvider = {
-    ...base,
-    signIns: [base.signIns[1]],
-    async usage() {
-      calls++;
-      provider.signIns = [base.signIns[1]];
-      return { state: "sign-in-refused", retryAfterMs: 0 };
-    },
-  };
+  const provider = { ...base, signIns: [] as AgentWithSignIns["signIns"] };
+  const reading = withUsage(base, async () => {
+    calls++;
+    provider.signIns = [];
+    return { state: "sign-in-refused", retryAfterMs: 0 };
+  }).signIns;
   const options = { store: s.db, secretsDir: s.dir, now: s.now };
   const usage = createAccountUsage({ ...options, provider: () => provider });
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, null));
-  provider.signIns = ["one", "two"].map((id) => ({ ...base.signIns[0], id }));
+  provider.signIns = ["one", "two"].map((id) => ({ ...reading[0], id }));
   await usage.tick();
   expect(calls).toBe(0);
   await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "device"));
-  provider.signIns = base.signIns;
+  provider.signIns = reading;
   await usage.tick();
   expect(calls).toBe(1);
   expect(await raw()).toBe(before);
   expect(await s.db.run((q) => providerUsageSteps(q, s.id))).toBeUndefined();
   provider.signIns = [
     {
+      provider: "example-inference",
       id: "device",
       kind: "token",
-      billing: "subscription",
-      help: "Paste a token",
+      label: "Sample token",
+      description: "Paste a token.",
+      link: { label: "Sample guide", url: "https://sample.test/token" },
       tokenHealth: () => ({ expiresAt: s.now(), health: "expiring" }),
       check: async () => null,
       runnerFiles: () => [],
@@ -166,13 +168,6 @@ test("usage skips missing methods, methods removed mid-read and runner refresh l
   expect(calls).toBe(1);
   const row = await s.db.run((q) => providerUsageSteps(q, s.id));
   expect(JSON.parse(row!.limitsJson!).unavailable).toBe("Sign in again to see usage");
-  provider.signIns = base.signIns;
-  for (const expiresAt of [s.now() + 1, s.now() - 1]) {
-    const lease = { id: "l", runnerId: "r", commandId: "c", expiresAt, version: 1 };
-    await s.db.transaction((q) => setAgentCredentialRefreshLeaseSteps(q, s.id, lease));
-    await usage.tick();
-    expect(calls).toBe(1);
-  }
   expect(await raw()).toBe(before);
 });
 
@@ -196,9 +191,11 @@ test("device approval encrypts CLI credentials and refreshes once across concurr
   );
   s.advance(2_999_000);
   await s.auth.tick();
+  await s.auth.renew(s.id);
   expect(s.fake.calls.filter((p) => p === "/oauth/token")).toHaveLength(1);
   s.advance(1000);
-  await Promise.all([s.auth.tick(), s.auth.tick()]);
+  await Promise.all([s.auth.tick(), s.auth.tick(), s.auth.renew(s.id), s.auth.renew(s.id)]);
+  await s.auth.renew(s.id);
   expect(s.fake.calls.filter((p) => p === "/oauth/token")).toHaveLength(2);
 });
 test("device sign-in binds the account to every active runner its owner has", async () => {
@@ -291,6 +288,7 @@ test("refresh persists rotated tokens from a bound runner and health gates every
   s.advance(5000);
   await s.auth.device("workspace", s.id, false);
   const uploaded = await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id));
+  const uploadedWith = await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id));
   expect(
     await s.db.transaction((q) =>
       writeAgentCredentialSteps(q, s.dir, {
@@ -298,6 +296,7 @@ test("refresh persists rotated tokens from a bound runner and health gates every
         runnerId: "runner",
         version: 2,
         blob: uploaded!.blob!,
+        signInMethod: uploadedWith!,
         now: s.now(),
       }),
     ),
@@ -323,6 +322,57 @@ test("refresh persists rotated tokens from a bound runner and health gates every
   await s.auth.tick();
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
 });
+test("an outage of the provider keeps the sign-in, and work waits only once its access ends", async () => {
+  const s = await setup();
+  const runner = {
+    id: "runner",
+    workspaceId: "workspace",
+    ownerUserId: "user",
+    name: "Runner",
+    status: "active" as const,
+    createdAt: s.now(),
+  };
+  await seed(s.db, (q) => q.orm.insert(q.t.runner).values(runner));
+  const holder = { workspaceId: "workspace", accountId: s.id, runnerId: "runner", now: s.now() };
+  const binding = await s.db.transaction((q) =>
+    bindAgentAccountSteps(q, { userId: "user", ...holder }),
+  );
+  await s.auth.device("workspace", s.id, true);
+  s.fake.approve();
+  s.advance(5000);
+  await s.auth.device("workspace", s.id, false);
+  const signedIn = await storedBlob(s);
+  const health = () => s.db.run((q) => bindingAccountHealthSteps(q, binding.id));
+  const state = async () => JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!);
+
+  s.fake.failRefresh(503);
+  s.advance(3_000_000);
+  await s.auth.tick();
+  expect(await state()).toMatchObject({ health: "ok", failures: 1, retryAt: s.now() + 60_000 });
+  expect(await health()).toEqual([]);
+
+  s.advance(600_000);
+  await s.auth.tick();
+  const { retryAt } = await state();
+  const [waiting, ...others] = await health();
+  expect(others).toEqual([]);
+  expect(waiting).toMatchObject({ kind: "provider", state: "restricted" });
+  expect(waiting!.nextCheckAt).toBeGreaterThan(retryAt);
+  expect((await overview(s)).credential).not.toBeNull();
+  expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
+
+  s.advance(25 * 3_600_000);
+  await s.auth.tick();
+  expect(await health()).toMatchObject([{ kind: "auth", state: "auth_required" }]);
+  expect(await storedBlob(s)).toMatchObject({ version: 1, blob: signedIn.blob });
+
+  s.fake.failRefresh(false);
+  s.advance((await state()).retryAt - s.now());
+  await s.auth.tick();
+  expect(await health()).toEqual([]);
+  expect(await state()).toMatchObject({ health: "ok", failures: 0, version: 2 });
+});
 test("a replaced in-flight device poll cannot report sign-in success", async () => {
   const s = await setup();
   const provider = createCodexProvider(s.fake.issuer, s.now);
@@ -344,7 +394,6 @@ test("a replaced in-flight device poll cannot report sign-in success", async () 
               return provider.signIns[0].poll(device);
             },
           },
-          provider.signIns[1],
         ],
       },
     ],
@@ -388,7 +437,7 @@ test("provider usage persists per account, polls five minutes, rereads after run
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: () => createCodexProvider(undefined, s.now, undefined, server.url.origin),
+    provider: () => createCodexProvider(undefined, s.now, server.url.origin),
   });
   await usage.tick();
   const read = () => s.db.run((q) => providerUsageSteps(q, s.id));
@@ -427,9 +476,8 @@ test("poll latency does not skip the next five-minute read and overlapping run c
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         calls++;
         if (calls === 2) {
           entered.resolve();
@@ -437,8 +485,7 @@ test("poll latency does not skip the next five-minute read and overlapping run c
         }
         s.advance(1000);
         return { state: "ok", limits: [{ window: "5-hour", usedPercent: calls, resetsAt: null }] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   s.advance(299000);
@@ -469,6 +516,7 @@ test.each(["claude", "codex"] as const)(
           now: clock.now(),
           replaced: true,
           blob: JSON.stringify(token!.files),
+          signInMethod: "setup-token",
         }),
       );
     if (agent === "claude") await saveToken(1);
@@ -506,13 +554,11 @@ test.each(["claude", "codex"] as const)(
       store: s.db,
       secretsDir: s.dir,
       now: () => clock.now(),
-      provider: (name) => ({
-        ...ownAgent(name),
-        usage: async () => ({
+      provider: (name) =>
+        withUsage(ownAgent(name), async () => ({
           state: "sign-in-refused",
           retryAfterMs: agent === "codex" ? 300_000 : null,
-        }),
-      }),
+        })),
     }).tick(s.id);
     const retryAt = agent === "codex" ? start + 300_000 : undefined;
     expect(JSON.parse((await s.db.run((q) => readAgentAuthSteps(q, s.id)))!).retryAt).toBe(retryAt);
@@ -541,9 +587,8 @@ for (const refused of [true, false])
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({
-        ...ownAgent(name),
-        usage: async () => {
+      provider: (name) =>
+        withUsage(ownAgent(name), async () => {
           if (fail) {
             entered.resolve();
             await release.promise;
@@ -551,8 +596,7 @@ for (const refused of [true, false])
             throw new Error("provider unavailable");
           }
           return { state: "ok", limits: [] };
-        },
-      }),
+        }),
     });
     await usage.tick();
     fail = true;
@@ -590,17 +634,18 @@ test("every scheduled poll reads later accounts despite changing latency", async
       ownerUserId: "user",
       workspaceId: "workspace",
       agent: "codex",
-      label: "Second",
       now: s.now(),
     }),
   );
   const credential = (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+  const method = (await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id)))!;
   await s.db.transaction((q) =>
     writeAgentCredentialSteps(q, s.dir, {
       accountId: other.id,
       runnerId: null,
       version: 1,
       blob: credential.blob!,
+      signInMethod: method,
       now: s.now(),
     }),
   );
@@ -609,13 +654,11 @@ test("every scheduled poll reads later accounts despite changing latency", async
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         if (++calls === 1) s.advance(1000);
         return { state: "ok", limits: [] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -630,17 +673,18 @@ test("a refused read stores the reason and the poll still reads the other accoun
       ownerUserId: "user",
       workspaceId: "workspace",
       agent: "codex",
-      label: "Second",
       now: s.now(),
     }),
   );
   const credential = (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+  const method = (await s.db.run((q) => agentAccountSignInMethodSteps(q, s.id)))!;
   await s.db.transaction((q) =>
     writeAgentCredentialSteps(q, s.dir, {
       accountId: other.id,
       runnerId: null,
       version: 1,
       blob: credential.blob!,
+      signInMethod: method,
       now: s.now(),
     }),
   );
@@ -650,9 +694,8 @@ test("a refused read stores the reason and the poll still reads the other accoun
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         if (++calls === 1 && refuse)
           return {
             state: "unavailable",
@@ -660,8 +703,7 @@ test("a refused read stores the reason and the poll still reads the other accoun
             message: "Usage unavailable (HTTP 429)",
           };
         return { state: "ok", limits: [{ window: "5-hour", usedPercent: 10, resetsAt: null }] };
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(calls).toBe(2);
@@ -692,12 +734,10 @@ test("a read that fails without an HTTP status still stores that usage is unavai
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => {
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => {
         throw new Error("The operation timed out.");
-      },
-    }),
+      }),
   });
   await usage.tick();
   expect(
@@ -711,7 +751,7 @@ test("an expired token leaves the account ready while a refused sign-in stops it
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({ ...ownAgent(name), usage: async () => result }),
+      provider: (name) => withUsage(ownAgent(name), async () => result),
     }).tick();
   const usable = async () =>
     (await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).length;
@@ -726,32 +766,33 @@ test("an expired token leaves the account ready while a refused sign-in stops it
 });
 test("a usage reader that hangs, sends bad data or is missing marks only the reading", async () => {
   const s = await setup(true);
-  const reason = async (provider: Pick<AgentProvider, "usage">) => {
+  const reason = async (usage?: AgentSignIn["usage"]) => {
     await createAccountUsage({
       store: s.db,
       secretsDir: s.dir,
       now: s.now,
-      provider: (name) => ({ ...ownAgent(name), usage: undefined, ...provider }),
+      provider: (name) => {
+        const agent = ownAgent(name);
+        return { ...agent, signIns: agent.signIns.map((method) => ({ ...method, usage })) };
+      },
       readTimeoutMs: 1,
     }).tick();
     const row = await s.db.run((q) => providerUsageSteps(q, s.id));
     return JSON.parse(row!.limitsJson!).unavailable as string;
   };
-  expect(await reason({ usage: () => new Promise(() => {}) })).toBe("Usage unavailable");
+  expect(await reason(() => new Promise(() => {}))).toBe("Usage unavailable");
   expect(
-    await reason({
-      usage: async () => ({
-        state: "ok",
-        limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
-      }),
-    }),
+    await reason(async () => ({
+      state: "ok",
+      limits: [{ window: "", usedPercent: Number.NaN, resetsAt: null }],
+    })),
   ).toBe("Usage unavailable");
-  expect(await reason({})).toBe("This agent does not report usage");
+  expect(await reason()).toBe("This agent does not report usage");
   expect(await s.db.run((q) => centralAgentAccountsSteps(q, "workspace", "codex"))).toHaveLength(1);
 });
 const pendingGrant = async (s: Awaited<ReturnType<typeof setup>>) => ({
   setting: await s.db.run((q) => readAgentAuthSteps(q, "device:" + s.id)),
-  secret: readSecretFile(join(s.dir, "agent-auth-device-" + s.id), false),
+  secret: readSecretFile(join(s.dir, "agent-auth-device-" + s.id)),
 });
 test("a pending device grant keeps its device code in the secret store until sign-in completes", async () => {
   const s = await setup();
@@ -780,92 +821,6 @@ test("an expired device grant is swept from the secret store", async () => {
   expect(grant.setting).not.toContain("deviceId");
   expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "expired" });
 });
-test("a stored grant with its device code in settings is moved to the secret store", async () => {
-  const s = await setup();
-  const device = {
-    userCode: "USER-CODE",
-    verificationUri: "https://example.invalid/device",
-    interval: 5,
-    expiresAt: s.now() + 600_000,
-    deviceId: "legacy-device-marker",
-  };
-  const state = { state: "pending", device, nextPoll: s.now(), failures: 0, retryAt: 0 };
-  await s.db.transaction((q) => writeAgentAuthSteps(q, "device:" + s.id, JSON.stringify(state)));
-  await s.auth.tick();
-  const grant = await pendingGrant(s);
-  expect(grant.secret).toBe("legacy-device-marker");
-  expect(grant.setting).not.toContain("legacy-device-marker");
-  expect(await s.auth.device("workspace", s.id, false)).toEqual({ state: "pending" });
-  expect(s.fake.calls.at(-1)).toContain("/deviceauth/token");
-});
-
-test("backfill records old member and workspace methods once without replacing credentials", async () => {
-  const s = await setup(true);
-  const cases = [
-    ["workspace-key", "claude", ".paws/api-key.json", "api-key", null],
-    ["oauth", "claude", ".claude/.credentials.json", null, "user"],
-    ["settings", "claude", ".claude/.claude.json", null, "user"],
-    ["setup", "claude", ".claude/paws-oauth.json", "setup-token", "user"],
-    ["plan", "opencode", ".paws/opencode-google-ai-plan.json", "google-ai-plan", "user"],
-    ["device", "opencode", ".paws/opencode-credential.json", "device", "user"],
-    ["unknown", "codex", "unknown.json", null, "user"],
-  ] as const;
-  for (const [id, agent, path, , ownerUserId] of cases) {
-    await seed(s.db, (q) =>
-      q.orm.insert(q.t.agentAccount).values({
-        id,
-        agent,
-        ownerUserId,
-        workspaceId: "workspace",
-        label: id,
-        createdAt: s.now(),
-        updatedAt: s.now(),
-      }),
-    );
-    await s.db.transaction((q) =>
-      writeAgentCredentialSteps(q, s.dir, {
-        accountId: id,
-        runnerId: null,
-        version: 1,
-        blob: JSON.stringify([{ path, data: "e30=" }]),
-        now: s.now(),
-      }),
-    );
-  }
-  const ids = [s.id, ...cases.map(([id]) => id)];
-  const saved = () =>
-    Promise.all(ids.map((id) => s.db.run((q) => agentCredentialCiphertextSteps(q, id))));
-  const method = (id: string) => s.db.run((q) => agentAccountSignInMethodSteps(q, id));
-  const before = await saved();
-  for (const id of ids)
-    await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, id, null));
-  const usage = createAccountUsage({
-    store: s.db,
-    secretsDir: s.dir,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => ({ state: "ok", limits: [] }),
-    }),
-  });
-  await usage.tick("device");
-  expect(await s.db.run((q) => providerUsageSteps(q, "device"))).toMatchObject({ state: "ok" });
-  expect(await method("device")).toBeNull();
-  const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: ownAgents() });
-  await auth.backfillMethods();
-  expect(await method(s.id)).toBe("device");
-  for (const [id, , , expected] of cases) expect(await method(id)).toBe(expected);
-  await s.db.transaction((q) => setAgentAccountSignInMethodSteps(q, s.id, "new-method"));
-  await auth.backfillMethods();
-  expect(await method(s.id)).toBe("new-method");
-  expect(await saved()).toEqual(before);
-  expect(await s.auth.refresh(s.id)).toBe(false);
-  const accounts = await s.db.run((q) =>
-    agentAccountOverviewSteps(q, "workspace", s.now(), "user"),
-  );
-  expect(accounts.some((a) => a.id === "workspace-key")).toBe(false);
-  expect(accounts.find((a) => a.id === s.id)?.credential).toBeTruthy();
-});
-
 test("a missing provider leaves a signed-in account intact until it returns", async () => {
   const s = await setup(true);
   const auth = createAgentAuth({ store: s.db, secretsDir: s.dir, providers: [], now: s.now });
@@ -883,7 +838,7 @@ async function pausedRefresh() {
   const base = createCodexProvider(s.fake.issuer, s.now);
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const [device, key] = base.signIns;
+  const [device] = base.signIns;
   const delayed: typeof device = {
     ...device,
     async refresh(c) {
@@ -896,7 +851,7 @@ async function pausedRefresh() {
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    providers: [{ ...base, signIns: [delayed, key] }],
+    providers: [{ ...base, signIns: [delayed] }],
   });
   const refreshed = auth.refresh(s.id);
   await entered.promise;
@@ -908,10 +863,8 @@ test("a usage refusal cannot discard a rotating credential", async () => {
     store: s.db,
     secretsDir: s.dir,
     now: s.now,
-    provider: (name) => ({
-      ...ownAgent(name),
-      usage: async () => ({ state: "sign-in-refused", retryAfterMs: null }),
-    }),
+    provider: (name) =>
+      withUsage(ownAgent(name), async () => ({ state: "sign-in-refused", retryAfterMs: null })),
   }).tick();
   release.resolve();
   expect(await refreshed).toBe(true);
@@ -938,3 +891,8 @@ test("a late device refresh cannot expire a replacement API key", async () => {
     (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!.credential,
   ).not.toBeNull();
 });
+
+const storedBlob = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await s.db.run((q) => readAgentCredentialSteps(q, s.dir, s.id)))!;
+const overview = async (s: Awaited<ReturnType<typeof setup>>) =>
+  (await s.db.run((q) => agentAccountOverviewSteps(q, "workspace", s.now())))[0]!;

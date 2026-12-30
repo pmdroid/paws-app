@@ -7,7 +7,10 @@ export type {
   IssueSourceListing,
   IssueSources,
   IssueSourcesOptions,
+  TrackerAlert,
 } from "./sources";
+export { trackerButtons } from "./buttons";
+export { configOf, sourceSettingsSteps } from "./settings";
 export { installState, type IssueSourceSecrets } from "./state";
 export {
   handleIssueSourceRequest,
@@ -15,3 +18,4 @@ export {
   issueSourceCallbackPath,
   type IssueSourceRoutesOptions,
 } from "./routes";
+export { HTTP_CONTRACTS, sourceContracts } from "./http-contracts";

@@ -1,4 +1,4 @@
-import { githubHttpsUrl } from "../core";
+import { hostedRepository } from "../core";
 import { join, relative } from "node:path";
 import { localRepositoryAtMirror } from "../acp";
 import {
@@ -25,7 +25,5 @@ export async function repositoryAtPath(store: Db, home: string, path: string) {
   const mirror = relative(join(home, "repos"), path);
   const match = /^([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.git$/.exec(mirror);
   if (!match) return null;
-  const owner = match[1]!;
-  const repo = match[2]!;
-  return { owner, repo, remoteUrl: githubHttpsUrl(owner, repo) };
+  return hostedRepository(match[1]!, match[2]!);
 }

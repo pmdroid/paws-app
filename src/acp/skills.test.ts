@@ -2,11 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { emptyConfigFile, parseConfigToml, useMemorySettings } from "../config";
-import { readConfigText } from "../../test/saved-settings";
 import { executeItem } from "./executor";
 import { git } from "./git";
-import { runAgent } from "./run";
 import { decidePermission } from "./permissions";
 import { readGuarded } from "./host-tools";
 import { loadImplementationSkills } from "./skills";
@@ -62,11 +59,10 @@ async function fixture() {
     "Local added skill\nRead references/context.txt.\n",
   );
   await writeFile(join(skillRoot, "added/references/context.txt"), "Local reference\n");
-  useMemorySettings(pawsRoot, '[skills.projects."Acme/Demo"]\nroot = "local skills"\n');
   return { root, source, pawsRoot, skillRoot };
 }
 
-test("local additions and replacements run with resources without entering candidate commits", async () => {
+test("sent additions and replacements run with resources without entering candidate commits", async () => {
   const layout = await fixture();
   const reference = join(layout.skillRoot, "added/references/context.txt");
   const scriptPath = join(layout.skillRoot, "check/scripts/check.sh");
@@ -88,12 +84,14 @@ test("local additions and replacements run with resources without entering candi
   const resultFile = join(layout.root, "result.json");
   await writeFile(scriptFile, JSON.stringify(script));
   const result = await executeItem({
+    profile: { agent: "claude", model: null },
     owner: "acme",
     repo: "demo",
     remoteUrl: layout.source,
     itemId: "skill-demo",
     runId: "skill-run",
     prompt: "Do the task",
+    skillsRoot: layout.skillRoot,
     pawsRoot: layout.pawsRoot,
     command: process.execPath,
     args: [fakeAgent, resultFile, scriptFile],
@@ -144,56 +142,14 @@ test("local additions and replacements run with resources without entering candi
   expect(await readFile(reference, "utf8")).toBe("Local reference\n");
 });
 
-test("follow-up runs discover project skills from origin while review material stays authoritative", async () => {
+test("sent skills need a root with skills outside the repository checkout", async () => {
   const layout = await fixture();
-  await git(["-C", layout.source, "remote", "add", "origin", "git@github.com:acme/demo.git"]);
-  const config = parseConfigToml(readConfigText(layout.pawsRoot));
-  const selected = await loadImplementationSkills({
-    config,
-    pawsRoot: layout.pawsRoot,
-    worktree: layout.source,
-  });
-  expect(selected.prompt).toContain("Local check replacement");
-  const scriptFile = join(layout.root, "script.json");
-  const resultFile = join(layout.root, "result.json");
-  await writeFile(scriptFile, JSON.stringify({ steps: [{ type: "end" }] }));
-  const result = await runAgent({
-    role: "reviewer",
-    repository: "acme/demo",
-    itemId: "review",
-    runId: "review",
-    prompt: "Trusted Closeout skill",
-    worktreePath: layout.source,
-    pawsRoot: layout.pawsRoot,
-    command: process.execPath,
-    args: [fakeAgent, resultFile, scriptFile],
-    checkpoint: false,
-  });
-  expect(result.stopReason).toBe("end_turn");
-  const trace = JSON.parse(await readFile(resultFile, "utf8")) as FakeResult;
-  expect(JSON.stringify(trace.prompts)).toContain("Trusted Closeout skill");
-  expect(JSON.stringify(trace.prompts)).not.toContain("Local check replacement");
-});
-
-test("configured skills fail before execution for missing roots and unsafe repository roots", async () => {
-  const layout = await fixture();
-  const config = emptyConfigFile();
-  config.projectSkills = [{ repo: "acme/demo", root: "missing" }];
-  const input = {
-    config,
-    pawsRoot: layout.pawsRoot,
-    worktree: layout.source,
-    repository: "acme/demo",
-  };
-  await expect(loadImplementationSkills(input)).rejects.toThrow();
-  config.projectSkills[0]!.root = layout.source;
-  await expect(loadImplementationSkills(input)).rejects.toThrow("outside the repository worktree");
-  config.projectSkills[0]!.root = layout.root;
-  await expect(loadImplementationSkills(input)).rejects.toThrow("outside the repository worktree");
-  expect(await loadImplementationSkills({ ...input, repository: "other/repo" })).toEqual({
-    prompt: "",
-    roots: [],
-  });
+  const load = (root?: string) => () => loadImplementationSkills({ root, worktree: layout.source });
+  expect(load(join(layout.root, "missing"))).toThrow();
+  expect(load(layout.source)).toThrow("outside the repository worktree");
+  expect(load(layout.root)).toThrow("outside the repository worktree");
+  expect(load(layout.pawsRoot)).toThrow("No local skills found");
+  expect(load()()).toEqual({ prompt: "", roots: [] });
 });
 
 test("native adapter shell requests allow direct resource use and reject mutation and shell composition", async () => {

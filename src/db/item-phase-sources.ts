@@ -1,10 +1,13 @@
 import { itemKeySql } from "./item-key";
-import { and, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
-import { type WorkItemState } from "../core";
+import { and, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { CLOSEOUT_WAITS, type WaitReason, type WorkItemState } from "../core";
+import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
-import { type ItemHoldReason } from "./item-hold";
+import type { ItemHoldReason, QueueHold } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
+import { providerLabel, loginsWanted } from "./inference-route";
+import { agentLabel } from "./agent-id";
 import { jsonField } from "./json-text";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { type RunnerSetupHold } from "./runner-setup-hold";
@@ -23,10 +26,12 @@ export type ItemPhaseItem = {
 };
 
 export type ItemPhaseHold = {
-  reason: ItemHoldReason;
   blockers: string[];
   since: number | null;
-};
+} & (
+  | { reason: ItemHoldReason; queueLine?: undefined }
+  | { reason: QueueHold["reason"]; queueLine: string }
+);
 
 export type ItemPhaseSources = {
   items: ItemPhaseItem[];
@@ -36,12 +41,16 @@ export type ItemPhaseSources = {
     {
       reason: RunnerSetupHold["reason"];
       agent: string | null;
+      key: string;
       runnerName: string | null;
       since: number;
       workspacePays: boolean;
+      // Invariant: True when the work needs a provider's API key and not the agent's own sign-in.
+      wants: { plan: boolean; key: boolean };
     }
   >;
   holds: Map<string, ItemPhaseHold>;
+  closeoutWaits: Map<string, { reason: WaitReason; line: string; since: number }>;
   positions: Map<string, number>;
   observations: ItemPhaseObservation[];
   work: Map<
@@ -58,7 +67,7 @@ export function* itemPhaseSourcesSteps(
 ): Steps<ItemPhaseSources> {
   const { workItem: i, linearSession: s, workspace: w } = q.t;
   const { agentWait, runnerCommand } = q.t;
-  const { job, runnerWork, runner, runnerSetupHold, itemHold, itemHoldInterval, queuePosition } =
+  const { job, runnerWork, runner, runnerSetupHold, waitRecord, itemHoldInterval, queuePosition } =
     q.t;
   const ids = [...itemIds];
   const items = (yield* q.all(
@@ -78,6 +87,11 @@ export function* itemPhaseSourcesSteps(
       .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
       .where(inArray(i.id, ids)),
   )) as ItemPhaseItem[];
+  const owners = yield* workWorkspacesSteps(
+    q,
+    items.filter((item) => item.workspaceId === null).map((item) => item.id),
+  );
+  for (const item of items) item.workspaceId ??= owners.get(item.id) ?? null;
   const jobs = yield* q.all(
     q.orm
       .select({ itemId: jsonField(job.payload, "itemId") })
@@ -124,11 +138,19 @@ export function* itemPhaseSourcesSteps(
         itemId: runnerSetupHold.itemId,
         reason: sql<RunnerSetupHold["reason"]>`${runnerSetupHold.reason}`,
         agent: runnerSetupHold.agent,
+        provider: runnerSetupHold.provider,
         runnerName: runner.name,
         since: runnerSetupHold.since,
       })
       .from(runnerSetupHold)
-      .leftJoin(runner, eq(runner.id, runnerSetupHold.runnerId))
+      .leftJoin(
+        runner,
+        and(
+          eq(runner.id, runnerSetupHold.runnerId),
+          isNull(runner.revokedAt),
+          ne(runner.status, "revoked"),
+        ),
+      )
       .where(inArray(runnerSetupHold.itemId, ids)),
   );
   const unsigned = setupHolds.filter(
@@ -141,17 +163,24 @@ export function* itemPhaseSourcesSteps(
   const holds = yield* q.all(
     q.orm
       .select({
-        itemId: itemHold.itemId,
-        reason: itemHold.reason,
-        blockers: itemHold.blockers,
-        since: itemHoldInterval.startedAt,
+        itemId: waitRecord.itemId,
+        reason: waitRecord.reason,
+        detail: waitRecord.detail,
+        line: waitRecord.line,
+        since: waitRecord.since,
+        intervalSince: itemHoldInterval.startedAt,
       })
-      .from(itemHold)
+      .from(waitRecord)
       .leftJoin(
         itemHoldInterval,
-        and(eq(itemHoldInterval.itemId, itemHold.itemId), isNull(itemHoldInterval.endedAt)),
+        and(eq(itemHoldInterval.itemId, waitRecord.itemId), isNull(itemHoldInterval.endedAt)),
       )
-      .where(and(inArray(itemHold.itemId, ids), isNotNull(itemHold.reason))),
+      .where(
+        and(
+          inArray(waitRecord.itemId, ids),
+          or(schedulerWaitFilter(q), inArray(waitRecord.itemState, ["verifying", "merge_queue"])),
+        ),
+      ),
   );
   const positions = yield* q.all(
     q.orm
@@ -163,16 +192,38 @@ export function* itemPhaseSourcesSteps(
     items,
     live: new Set([...jobs, ...leases].flatMap((row) => (row.itemId ? [row.itemId] : []))),
     setupHolds: new Map(
-      setupHolds.map(({ itemId, ...hold }) => [
+      setupHolds.map(({ itemId, provider, ...hold }) => [
         itemId,
-        { ...hold, workspacePays: workspacePays.has(itemId) },
+        {
+          ...hold,
+          key: provider ? providerLabel(q, provider) : agentLabel(q, hold.agent ?? "agent"),
+          workspacePays: workspacePays.has(itemId),
+          wants: loginsWanted(q, {
+            agent: hold.agent ?? "",
+            provider: provider ?? undefined,
+            workspace: workspacePays.has(itemId),
+          }),
+        },
       ]),
     ),
+    closeoutWaits: new Map(
+      holds
+        .filter((row) => Object.hasOwn(CLOSEOUT_WAITS, row.reason))
+        .map((row) => [row.itemId, row]),
+    ),
     holds: new Map(
-      holds.map(({ itemId, ...hold }) => [
-        itemId,
-        { ...hold, reason: hold.reason as ItemHoldReason, blockers: hold.blockers as string[] },
-      ]),
+      holds
+        .filter((row) => row.detail.scheduler === true)
+        .map(({ itemId, reason, detail, since, intervalSince, line }) => [
+          itemId,
+          {
+            since: intervalSince ?? since,
+            ...(detail.blockers
+              ? { reason: (detail.hold ?? reason) as ItemHoldReason }
+              : { reason: reason as QueueHold["reason"], queueLine: line }),
+            blockers: (detail.blockers ?? []) as string[],
+          },
+        ]),
     ),
     positions: new Map(positions.map((row) => [row.itemId, row.position])),
     observations: yield* itemPhaseObservationsSteps(q, ids),
@@ -200,5 +251,28 @@ export function* itemWorkspaceIdsSteps(
       .leftJoin(w, eq(w.linearOrganizationId, s.organizationId))
       .where(inArray(i.id, [...itemIds])),
   );
-  return new Map(rows.map((row) => [row.id, row.workspaceId]));
+  const owners = yield* workWorkspacesSteps(
+    q,
+    rows.filter((row) => row.workspaceId === null).map((row) => row.id),
+  );
+  return new Map(rows.map((row) => [row.id, row.workspaceId ?? owners.get(row.id) ?? null]));
+}
+
+/* Why: Work with no tracker session belongs to the workspace it was started in, or to the only
+ * workspace when there is one, as the dashboard decides who sees it. Without this, work started
+ * from the dashboard or another issue source had no current phase at all.
+ */
+function* workWorkspacesSteps(q: Q, itemIds: readonly string[]): Steps<Map<string, string | null>> {
+  if (itemIds.length === 0) return new Map();
+  const { workItem, workStart, workspace } = q.t;
+  const unlinked = yield* q.all(
+    q.orm
+      .select({ itemId: workItem.id, workspaceId: workStart.workspaceId })
+      .from(workItem)
+      .leftJoin(workStart, eq(workStart.itemId, workItem.id))
+      .where(and(inArray(workItem.id, [...itemIds]), isNull(workItem.sessionKey))),
+  );
+  const all = yield* q.all(q.orm.select({ id: workspace.id }).from(workspace).limit(2));
+  const only = all.length === 1 ? all[0]!.id : null;
+  return new Map(unlinked.map((row) => [row.itemId, row.workspaceId ?? only]));
 }

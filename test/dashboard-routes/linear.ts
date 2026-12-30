@@ -34,6 +34,7 @@ export const LINEAR_ROUTES: RouteEntry[] = [
   }),
   ...["start", "exchange", "revoke"].map((route) =>
     api("POST", `/api/integrations/hoot/v1/links/${route}`, "preserved", "src/server", {
+      via: "/api/integrations/:app/v1",
       anonymous: 404,
       publicReason: "disabled without a machine credential configuration",
     }),
@@ -44,13 +45,9 @@ export const LINEAR_ROUTES: RouteEntry[] = [
     member: 404,
   }),
   api("GET POST", "/api/integrations/hoot/v1/links/authorize/:id", "preserved", "src/server", {
-    via: "/api/integrations/hoot/v1/links/authorize",
+    via: "/api/integrations/:app/v1/links/authorize",
     sample: "/api/integrations/hoot/v1/links/authorize/pending",
     anonymous: 404,
     publicReason: "disabled without a machine credential configuration",
-  }),
-  api("GET", "/api/linear/artifacts/*", "preserved", "src/dashboard"),
-  api("GET POST", "/api/linear/sessions", "preserved", "src/dashboard", {
-    sample: "/api/linear/sessions",
   }),
 ];

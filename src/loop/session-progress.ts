@@ -1,4 +1,4 @@
-import type { TaskMode, SessionPlanStep, SessionUpdate } from "../core";
+import type { SessionPlanStep, SessionUpdate } from "../core";
 import { randomUUID } from "node:crypto";
 import {
   activeCloseoutChecksSteps,
@@ -20,7 +20,6 @@ import {
 import type { MergeWait } from "../merge";
 
 type Phase =
-  | "working"
   | "implementing"
   | "fixing"
   | "verifying"
@@ -86,7 +85,6 @@ export function closeoutKeepaliveLine(check: RunningCloseout, now: number): stri
 }
 
 const PHASE_LINES: Record<Phase, string> = {
-  working: "Creating files for",
   implementing: "Implementing",
   fixing: "Fixing Closeout findings for",
   verifying: "Verifying",
@@ -103,11 +101,10 @@ export async function createLinearSessionProgress(
   sessionId: string,
   identifier: string,
   now: () => number = Date.now,
-  mode: TaskMode = "code",
   itemId?: string,
 ) {
   const progress = await store.run((q) =>
-    linearSessionProgressSteps(q, sessionId, identifier, now, mode, itemId),
+    linearSessionProgressSteps(q, sessionId, identifier, now, itemId),
   );
   return {
     steps: progress,
@@ -132,12 +129,10 @@ export function* linearSessionProgressSteps(
   sessionId: string,
   identifier: string,
   now: () => number = Date.now,
-  mode: TaskMode = "code",
   itemId?: string,
 ) {
   const owner = itemId === undefined ? {} : { itemId };
   const generation = yield* sessionFenceGenerationSteps(read, sessionId);
-  const hostSteps = mode === "code" ? HOST_STEPS : [];
   const latestPlan = function* (q: Q) {
     return (yield* listOutboxSteps(q, sessionId)).findLast(
       (row) =>
@@ -146,8 +141,7 @@ export function* linearSessionProgressSteps(
         (row.status !== "dropped" ||
           row.error === NO_LINEAR_SESSION ||
           row.error?.startsWith("Sending with outbox")) &&
-        (row.payload as { identifier?: string }).identifier === identifier &&
-        ((row.payload as { mode?: TaskMode }).mode ?? "code") === mode,
+        (row.payload as { identifier?: string }).identifier === identifier,
     );
   };
   const saved = (yield* latestPlan(read))?.payload as
@@ -162,16 +156,13 @@ export function* linearSessionProgressSteps(
   const savedHostCount =
     saved?.plan?.at(-2)?.content === CI_STEP ? HOST_STEPS.length : HOST_STEPS.length - 1;
   let steps: readonly SessionPlanStep[] =
-    saved?.agentSteps ??
-    (saved?.plan ?? []).slice(0, hostSteps.length ? -savedHostCount : undefined);
-  let milestones = hostSteps.length
-    ? withCiStep(
-        saved?.hostPlan ??
-          saved?.plan?.slice(-savedHostCount) ??
-          hostSteps.map((content) => ({ content, status: "pending" as const })),
-      )
-    : [];
-  let phase: Phase = saved?.phase ?? (mode === "code" ? "implementing" : "working");
+    saved?.agentSteps ?? (saved?.plan ?? []).slice(0, -savedHostCount);
+  let milestones = withCiStep(
+    saved?.hostPlan ??
+      saved?.plan?.slice(-savedHostCount) ??
+      HOST_STEPS.map((content) => ({ content, status: "pending" as const })),
+  );
+  let phase: Phase = saved?.phase ?? "implementing";
   let restartVersion = saved?.restartVersion;
   let waits: SessionPlanStep[] = saved?.waits ?? [];
   let started = false;
@@ -203,7 +194,7 @@ export function* linearSessionProgressSteps(
           : current;
       })
       .concat(milestones.slice(latestMilestones.length));
-    if ((yield* afterPr(q)) && ["working", "implementing", "fixing", "verifying"].includes(phase))
+    if ((yield* afterPr(q)) && ["implementing", "fixing", "verifying"].includes(phase))
       phase = latest.phase ?? "merging";
   }
 
@@ -219,7 +210,7 @@ export function* linearSessionProgressSteps(
       op,
       field,
       value: update[field],
-      payload: { ...update, ...metadata, identifier, mode, ...owner },
+      payload: { ...update, ...metadata, identifier, ...owner },
       final,
       idempotencyKey: `${op}:${sessionId}:${randomUUID()}`,
       intervalMs: METADATA_INTERVAL_MS,
@@ -243,7 +234,7 @@ export function* linearSessionProgressSteps(
             phase,
           );
     const agentSteps =
-      phase === "implementing" || phase === "working" || phase === "fixing"
+      phase === "implementing" || phase === "fixing"
         ? steps
         : steps.map((step) => ({
             ...step,
@@ -252,7 +243,7 @@ export function* linearSessionProgressSteps(
     milestones = milestones.map((step, index): SessionPlanStep => {
       if (step.status === "completed" || step.status === "canceled") return step;
       const desired =
-        index < hostSteps.length
+        index < HOST_STEPS.length
           ? phaseIndex > index + 1
             ? "completed"
             : phaseIndex === index + 1
@@ -361,7 +352,7 @@ export function* linearSessionProgressSteps(
       started = true;
       yield* preserveHostProgress(q);
       const afterPullRequest = yield* afterPr(q);
-      if (afterPullRequest && ["working", "implementing", "fixing", "verifying"].includes(next)) {
+      if (afterPullRequest && ["implementing", "fixing", "verifying"].includes(next)) {
         if (next === "verifying") {
           const last = milestones.at(-1);
           const fixing = last?.status === "inProgress" && /^(Fix |Resolve )/.test(last.content);
@@ -379,7 +370,7 @@ export function* linearSessionProgressSteps(
       if (next === "publishing" && afterPullRequest) return;
       if (next === "merging" || next === "waiting_ci")
         milestones = milestones.map((step, index) => {
-          if (index >= hostSteps.length) return { ...step, status: "completed" };
+          if (index >= HOST_STEPS.length) return { ...step, status: "completed" };
           if (next === "waiting_ci" && (step.content === CI_STEP || step.content === MERGE_STEP))
             return { ...step, status: "pending" };
           return step;
@@ -387,21 +378,15 @@ export function* linearSessionProgressSteps(
       phase = next;
       yield* publishPlan(q, false, true);
       const status =
-        next === "working"
-          ? mode === "answer"
-            ? "preparing answer"
-            : mode === "plan"
-              ? "planning sub-issues"
-              : "creating files"
-          : next === "fixing"
-            ? "fixing Closeout findings"
-            : next === "waiting_ci"
-              ? "waiting for GitHub CI"
-              : next === "merging" && afterPullRequest
-                ? "waiting to merge"
-                : next === "completed" && afterPullRequest
-                  ? "merged"
-                  : next;
+        next === "fixing"
+          ? "fixing Closeout findings"
+          : next === "waiting_ci"
+            ? "waiting for GitHub CI"
+            : next === "merging" && afterPullRequest
+              ? "waiting to merge"
+              : next === "completed" && afterPullRequest
+                ? "merged"
+                : next;
       const summary = `${identifier}: ${status}`.slice(0, 255);
       yield* publish(
         q,
@@ -421,7 +406,7 @@ export function* linearSessionProgressSteps(
       const latest = (yield* latestPlan(q))?.payload as typeof saved;
       const current = latest?.phase ?? phase;
       const agentSteps = latest?.agentSteps ?? steps;
-      if (current === "working" || current === "implementing" || current === "fixing") {
+      if (current === "implementing" || current === "fixing") {
         const active = agentSteps.findIndex((step) => step.status === "inProgress");
         const index =
           active >= 0 ? active : agentSteps.findIndex((step) => step.status === "pending");
@@ -430,13 +415,7 @@ export function* linearSessionProgressSteps(
           return `Step ${index + 1} of ${agentSteps.length}: ${step}${/[.!?]$/.test(step) ? "" : "."}`;
       }
       if (lastLine !== null && lastLine.trim() !== "") return lastLine;
-      const line =
-        current === "working" && mode === "answer"
-          ? "Preparing the answer for"
-          : current === "working" && mode === "plan"
-            ? "Planning sub-issues for"
-            : PHASE_LINES[current];
-      return `${line} ${identifier}.`;
+      return `${PHASE_LINES[current]} ${identifier}.`;
     },
     *status(q: Q, text: string): Steps<void> {
       yield* publish(q, "linear.session.summary", { sessionId, summary: text.slice(0, 255) }, true);
@@ -463,7 +442,7 @@ export function* linearSessionProgressSteps(
         priority: 5,
         generation,
         idempotencyKey: `linear.session.links:${sessionId}:${randomUUID()}`,
-        payload: { sessionId, addedExternalUrls: [{ label, url }], identifier, mode, ...owner },
+        payload: { sessionId, addedExternalUrls: [{ label, url }], identifier, ...owner },
         now: now(),
       });
     },

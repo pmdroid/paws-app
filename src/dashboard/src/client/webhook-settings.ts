@@ -33,7 +33,7 @@ type View = {
   projects: { id: string; name: string }[];
   eventTypes: string[];
   setup?: WebhookSetupInvite | null;
-  hoot?: boolean;
+  receiverHints?: { invite: string; issued: string }[];
 };
 type Action = "test" | "enable" | "disable" | "rotate" | "remove";
 type Feedback = { text: string; failed?: boolean; id?: string };
@@ -41,6 +41,7 @@ type Feedback = { text: string; failed?: boolean; id?: string };
 const EVENT_LABELS: ReadonlyMap<string, string> = new Map([
   ["question.opened", "Blocking question opened"],
   ["question.answered", "Blocking question answered"],
+  ["needs_input.reminder", "Start or approval reminder"],
   ["pull_request.opened", "Pull request opened"],
   ["pull_request.ready", "Pull request ready for review"],
   ["pull_request.merged", "Pull request merged"],
@@ -248,7 +249,7 @@ export function createWebhookSettings() {
             revealed: setupReveal,
             blocked: busy || secret !== null || setupReveal !== null,
             note: notice(setupMessage),
-            hoot: view?.hoot ?? false,
+            receiverHints: view?.receiverHints ?? [],
           })
         : "";
     renderMarkup(

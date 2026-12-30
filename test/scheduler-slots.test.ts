@@ -33,20 +33,19 @@ const workspaceRow = (db: Db) =>
       .values({ id: "ws-1", linearOrganizationId: "org-1", name: "Workspace", createdAt: 0 }),
   );
 
-const runnerRow = (db: Db, id: string, ownerUserId: string, capacity: number) =>
-  seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.runner).values({
-        id,
+const runnerRows = (db: Db, count: number, ownerUserId: string) =>
+  seed(db, (q) =>
+    q.orm.insert(q.t.runner).values(
+      Array.from({ length: count }, (_, index) => ({
+        id: `runner-${index + 1}`,
         workspaceId: "ws-1",
         ownerUserId,
-        name: id,
+        name: `runner-${index + 1}`,
         status: "active",
         createdAt: 0,
         lastSeenAt: NOW,
-      }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: id, capacity }),
+      })),
+    ),
   );
 
 const ended = (db: Db, runId: string) =>
@@ -87,12 +86,7 @@ async function fixture() {
     teamIds: [],
     now: 0,
   });
-  for (const [id, capacity] of [
-    ["goldbox", 2],
-    ["agentbox", 3],
-  ] as const) {
-    await runnerRow(db, id, userId, capacity);
-  }
+  await runnerRows(db, 5, userId);
   async function running(id: string) {
     await insertQueuedItem(db, { id, now: 0 });
     await applyWorkItemEvent(db, id, "dispatched");
@@ -105,12 +99,12 @@ async function fixture() {
     });
     return { runId: run.id, job };
   }
-  async function placed(id: string) {
+  async function placed(id: string, runnerId: string) {
     const { runId } = await running(id);
     await seed(db, (q) =>
       q.orm.insert(q.t.runnerWork).values({
         runId,
-        runnerId: "goldbox",
+        runnerId,
         workspaceId: "ws-1",
         generation: 1,
         runnerFence: 0,
@@ -120,8 +114,8 @@ async function fixture() {
     );
     return runId;
   }
-  await placed("placed-1");
-  const second = await placed("placed-2");
+  await placed("placed-1", "runner-1");
+  const second = await placed("placed-2", "runner-2");
   const stuck = [];
   for (const id of ["stuck-1", "stuck-2", "stuck-3"]) stuck.push((await running(id)).job);
   for (const [index, id] of READY.entries()) await insertQueuedItem(db, { id, now: index + 1 });
@@ -149,11 +143,11 @@ test("a task between its run and Closeout keeps its runner slot until the run en
     expect(await workspaceDispatch(db, { now: NOW })).toHaveLength(3);
     await ended(db, second);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual([]);
-    expect(await runnerSlotFree(db, ["goldbox"], NOW + 2)).toBe(false);
+    expect(await runnerSlotFree(db, ["runner-2"], NOW + 2)).toBe(false);
     await seed(db, (q) =>
       q.orm.update(q.t.run).set({ status: "ended" }).where(eq(q.t.run.id, second)),
     );
-    expect(await runnerSlotFree(db, ["goldbox"], NOW + 3)).toBe(true);
+    expect(await runnerSlotFree(db, ["runner-2"], NOW + 3)).toBe(true);
     expect(await workspaceDispatch(db, { now: NOW + 3 })).toEqual(["next-4"]);
   } finally {
     await close();
@@ -174,10 +168,10 @@ test("a task waiting for CI between its run and Closeout frees its runner slot",
       itemId: "placed-2",
       awakeWait: { kind: "ci", worker: "worker", attempt: 0 },
     });
-    expect(await runnerSlotFree(db, ["goldbox"], NOW + 2)).toBe(true);
+    expect(await runnerSlotFree(db, ["runner-2"], NOW + 2)).toBe(true);
     expect(await workspaceDispatch(db, { now: NOW + 2 })).toEqual(["next-4"]);
     await locked(db, recheck, { itemId: "placed-2" });
-    expect(await runnerSlotFree(db, ["goldbox"], NOW + 3)).toBe(false);
+    expect(await runnerSlotFree(db, ["runner-2"], NOW + 3)).toBe(false);
   } finally {
     await close();
   }
@@ -198,9 +192,9 @@ test("a runner wait leaves a CI wait's slot free until the item reacquires a slo
     await markJobAwakeWait(db, job, true, 1, NOW + 2, "ci");
     await markJobAwakeWait(db, job, true, 2, NOW + 2, "runner");
     await markJobAwakeWait(db, job, false, 3, NOW + 2, "runner");
-    expect(await runnerSlotFree(db, ["goldbox"], NOW + 2)).toBe(true);
+    expect(await runnerSlotFree(db, ["runner-2"], NOW + 2)).toBe(true);
     await clearCiWait(db, "placed-2", 4, NOW + 3);
-    expect(await runnerSlotFree(db, ["goldbox"], NOW + 3)).toBe(false);
+    expect(await runnerSlotFree(db, ["runner-2"], NOW + 3)).toBe(false);
   } finally {
     await close();
   }
@@ -240,7 +234,7 @@ test("the queue line reports the slots the scheduler counts as busy", async () =
   }
 });
 
-test("twelve items ready at once on ten slots start ten and leave two queued", async () => {
+test("twelve items ready at once on ten runners start ten and leave two queued", async () => {
   const { db, close } = await tempStore();
   try {
     const userId = await putWorkspaceUser(db, {
@@ -258,12 +252,7 @@ test("twelve items ready at once on ten slots start ten and leave two queued", a
       teamIds: [],
       now: 0,
     });
-    for (const [id, capacity] of [
-      ["goldbox", 6],
-      ["agentbox", 4],
-    ] as const) {
-      await runnerRow(db, id, userId, capacity);
-    }
+    await runnerRows(db, 10, userId);
     const ids = Array.from({ length: 12 }, (_, index) => `burst-${index + 10}`);
     for (const [index, id] of ids.entries()) await insertQueuedItem(db, { id, now: index + 1 });
     const admitted = await workspaceDispatch(db, { now: NOW });

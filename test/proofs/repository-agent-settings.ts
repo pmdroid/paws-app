@@ -23,7 +23,6 @@ export default {
   covers: ["src/loop/orchestrator.ts", "src/repository-config/**"],
   summary:
     "Work in a repository runs only with the agents that its paws.yaml names, and waits when it names none.",
-  agents: { implementer: { agent: "opencode", model: null } },
   ownerHasRunner: () => syncSteps(() => true),
   readRepositoryConfig: async () => file,
   modelCatalogs: () =>
@@ -32,23 +31,21 @@ export default {
       { agent: "codex", models: [{ id: "gpt-6.1-sol" }, { id: "gpt-6.2-sol" }] },
     ]),
   repositoryProfile: (q, itemId, role, profile, repository) =>
-    profile.agent === "opencode"
-      ? syncSteps(() => "no usable agent account")
-      : repositoryProfileSteps(
-          q,
-          { previewSteps: () => syncSteps(() => [{ id: runnerId, workspaceId }]) },
-          itemId,
-          role,
-          profile,
-          repository,
-        ),
+    repositoryProfileSteps(
+      q,
+      { previewSteps: () => syncSteps(() => [{ id: runnerId, workspaceId }]) },
+      itemId,
+      role,
+      profile,
+      repository,
+    ),
   agent(input) {
     if (input.purpose === "implement") throw new AgentServiceError("Overloaded");
     return [];
   },
   async run(proof) {
     const { workspace, pair, userId } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     workspaceId = workspace.id;
     await offerFixtureModels(proof.store, runnerId, "codex", ["gpt-6.1-sol", "gpt-6.2-sol"]);

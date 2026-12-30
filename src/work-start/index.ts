@@ -1,5 +1,12 @@
-export { refreshWorkBlockers, refreshWorkFromIssue, startWorkFromIssue } from "./from-issue";
-export type { IssueStart, IssueStartResult } from "./from-issue";
+export {
+  IssueStartRefused,
+  refreshWorkBlockers,
+  refreshWorkFromIssue,
+  startIssueWorkSteps,
+  startWorkFromIssue,
+  withFollowUp,
+} from "./from-issue";
+export type { FreshIssue, IssueStart, IssueStartContent, IssueStartResult } from "./from-issue";
 export {
   actorRefusalSteps,
   approveWork,
@@ -30,6 +37,7 @@ export {
   createWorkRelationsRoute,
   handleWorkRequest,
   isWorkSchedulesPath,
+  PROJECT_ROUTES_PATH,
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
   WORK_RELATIONS_API_PATH,
@@ -50,3 +58,6 @@ export {
   updateWorkSchedule,
   workScheduleJobHandler,
 } from "./schedules";
+export { HTTP_CONTRACTS, workContracts } from "./http-contracts";
+
+export type { ProjectDiscovery } from "./project-routes";

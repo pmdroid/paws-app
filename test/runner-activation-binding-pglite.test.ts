@@ -33,7 +33,7 @@ async function workspace(db: Db) {
 
 async function account(
   db: Db,
-  agent: "claude" | "codex" | "grok",
+  agent: "claude" | "codex" | "opencode",
   options: { signedIn: boolean; owner?: string; label?: string },
 ) {
   const created = await db.transaction((q) =>
@@ -41,7 +41,6 @@ async function account(
       workspaceId: "acme",
       ownerUserId: options.owner ?? "owner",
       agent,
-      label: options.label ?? agent,
       now: NOW,
     }),
   );
@@ -115,7 +114,7 @@ describePglite((connect) => {
     await workspace(db);
     await seedRunner(db, "R1", { status: "paused" });
     const signedOut = await account(db, "claude", { signedIn: false });
-    const previouslySignedIn = await account(db, "grok", { signedIn: true });
+    const previouslySignedIn = await account(db, "opencode", { signedIn: true });
     await db.transaction((q) =>
       signOutAgentAccountSteps(q, {
         workspaceId: "acme",

@@ -1,3 +1,4 @@
+import { runnerAgentRules } from "../src/plugins";
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
 import { answeredCandidate } from "./published-candidate";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
@@ -8,12 +9,14 @@ import {
   seedCredential,
 } from "./pglite-fixtures";
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import type { AgentProfile } from "../src/config";
+import { inferenceModels } from "./inference-catalogue";
 import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
 import { candidateRef, mirrorPath, type RunAgentOptions } from "../src/acp";
 import { setJournalSink } from "../src/journal";
@@ -35,6 +38,7 @@ import {
   insertQueuedItem,
   listAgentBindings,
   putWorkspaceUser,
+  recordAccountObservation,
   recordLinearInstallation,
   type Db,
   type Q,
@@ -43,13 +47,17 @@ import { askSteps } from "../src/loop";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement, runRunnerSteps } from "../src/runner-placement";
-import { verifyRunnerCommand, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
+import {
+  checkRunnerCommand,
+  type RunnerAgentCredential,
+  type RunnerCommand,
+  type RunnerEvent,
+} from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRemoteAgentRunner } from "../src/runner-backend";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { tempStore } from "./pglite";
-import { createFakeRunnerAuthority, fakeRunnerCsr } from "./runner-authority-fixture";
 
 setDefaultTimeout(120_000);
 
@@ -190,7 +198,6 @@ async function setup() {
   };
   const control = createRunnerControl({
     store: db,
-    authority: createFakeRunnerAuthority(),
     disconnect() {},
     now: () => now,
   });
@@ -198,13 +205,12 @@ async function setup() {
     ownerUserId: userId,
     workspaceId: workspace.id,
     agent: "claude",
-    label: "Shared",
     now,
   });
   await seedCredential(db, account.id, "claude", now);
   const runners: Record<"a" | "b", string> = { a: "", b: "" };
   for (const name of ["a", "b"] as const) {
-    const pending = { name: name.toUpperCase(), csr: fakeRunnerCsr(`client-${name}`) };
+    const pending = { name: name.toUpperCase() };
     runners[name] = (
       await control.enroll({
         ...pending,
@@ -221,11 +227,8 @@ async function setup() {
       accountId: account.id,
       now,
     });
-  const signing = generateKeyPairSync("ed25519");
   const work = createRunnerWork({
     store: db,
-    keyId: "fixture",
-    privateKey: signing.privateKey,
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
@@ -282,16 +285,15 @@ async function setup() {
   const accountBindings = new Set<string>();
   const seen = new Set<string>();
   const runCommands = new Map<string, RunCommand>();
-  async function next(runnerId: string, attempts = Infinity) {
+  async function next(runnerId: string, attempts = Infinity, credential?: RunnerAgentCredential) {
     for (let index = 0; index < attempts; index++) {
       for (const envelope of await work.commands(runnerId)) {
-        const verified = verifyRunnerCommand(envelope, {
+        const verified = checkRunnerCommand(credential ? { ...envelope, credential } : envelope, {
+          agentRules: runnerAgentRules,
           accountBindings,
-          trustedKeys: new Map([["fixture", signing.publicKey]]),
           runnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
         });
         if (!verified.ok) throw new Error(JSON.stringify(verified));
@@ -457,7 +459,7 @@ async function setup() {
     }
     for (const runnerId of Object.values(runners)) {
       await bindFixtureAccounts(db, runnerId, "claude");
-      await offerFixtureModels(db, runnerId, "claude", ["model", "reviewer-model"]);
+      await offerFixtureModels(db, runnerId, "claude", ["model", "other"]);
       accountBindings.add((await db.run((q) => boundAccountSteps(q, runnerId))).bindingId);
     }
     for (const runnerId of Object.values(runners)) await setAgentReady(db, runnerId, 1);
@@ -735,7 +737,7 @@ test("a reviewer after a moved session never carries the implementer's native se
   const stop = new AbortController();
   const reviewing = context.backend
     .forItem(record.id)({
-      profile: { agent: "claude", model: "reviewer-model" },
+      profile: { agent: "claude", model: "other" },
       role: "reviewer",
       readOnly: true,
       itemId: `display-${record.id}`,
@@ -788,10 +790,7 @@ test("a run that stops while it waits for a runner ends with the stop, not a fai
   expect((error as Error).name).toBe("AbortError");
 });
 
-const SKILLS_FAULT =
-  "Run failed during agent: Error: EACCES: permission denied, scandir '/var/lib/paws-agent/.paws-accounts/binding/.paws-skills/versions/e70479e6/.codex/skills'";
-
-function skillsFaults(db: Db) {
+function runnerFaults(db: Db) {
   return db.run((q) =>
     q.all(
       q.orm
@@ -802,7 +801,7 @@ function skillsFaults(db: Db) {
   );
 }
 
-function expireSkillsFaults(db: Db) {
+function expireRunnerFaults(db: Db) {
   return db.run((q) =>
     q.exec(
       q.orm
@@ -815,60 +814,58 @@ function expireSkillsFaults(db: Db) {
 
 async function faultOnA() {
   const { db, runners } = context;
-  const record = await context.item();
-  const notices: string[] = [];
-  await setRunner(db, runners.b, { status: "paused" });
-  const first = context.turn(record, notices);
-  const onA = (await context.next(runners.a)) as RunCommand;
-  return { record, notices, first, onA };
+  const { bindingId } = await db.run((q) => boundAccountSteps(q, runners.a));
+  await recordAccountObservation(db, {
+    bindingId,
+    source: "result",
+    sourceId: workspaceId(),
+    state: "runner_fault",
+    observedAt: context.now,
+    now: context.now,
+  });
 }
 
-test("a runner that can't read its skills folder is refused until its health row clears", async () => {
+test("a runner whose agent runtime failed is refused until its health row clears", async () => {
   const { db, runners } = context;
-  const { record, first, onA } = await faultOnA();
-  await setRunner(db, runners.b, { status: "active" });
-  await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
-  const moved = (await context.next(runners.b)) as RunCommand;
-  expect(moved.runId).toBe(record.runId);
-  await context.submit(moved, runners.b, { candidateSha: context.base });
-  expect(await first.running).toMatchObject({ stopReason: "end_turn" });
-  expect(await skillsFaults(db)).toEqual([{ runnerId: runners.a }]);
-  const second = await context.item();
-  const secondTurn = context.turn(second, []);
+  await faultOnA();
+  expect(await runnerFaults(db)).toEqual([{ runnerId: runners.a }]);
+  const first = await context.item();
+  const firstTurn = context.turn(first, []);
   const onB = (await context.next(runners.b)) as RunCommand;
-  expect(onB.runId).toBe(second.runId);
+  expect(onB.runId).toBe(first.runId);
   expect(await context.next(runners.a, 20)).toBeNull();
   await context.submit(onB, runners.b, { candidateSha: context.base });
-  expect(await secondTurn.running).toMatchObject({ stopReason: "end_turn" });
-  await expireSkillsFaults(db);
-  const third = await context.item();
+  expect(await firstTurn.running).toMatchObject({ stopReason: "end_turn" });
+  await expireRunnerFaults(db);
+  const second = await context.item();
   await setRunner(db, runners.b, { status: "paused" });
-  const thirdTurn = context.turn(third, []);
+  const secondTurn = context.turn(second, []);
   const backOnA = (await context.next(runners.a)) as RunCommand;
-  expect(backOnA.runId).toBe(third.runId);
+  expect(backOnA.runId).toBe(second.runId);
   await context.submit(backOnA, runners.a, { candidateSha: context.base });
-  expect(await thirdTurn.running).toMatchObject({ stopReason: "end_turn" });
-  expect(await skillsFaults(db)).toEqual([]);
+  expect(await secondTurn.running).toMatchObject({ stopReason: "end_turn" });
+  expect(await runnerFaults(db)).toEqual([]);
 });
 
-test("with a skills fault on the only runner the turn waits for it without a usage-limit pause", async () => {
+test("with a fault on the only runner the turn waits for it without a usage-limit pause", async () => {
   const { db, runners } = context;
-  const { record, notices, first, onA } = await faultOnA();
+  const record = await context.item();
+  const notices: string[] = [];
   try {
     await setRunner(db, runners.b, { revokedAt: context.now, status: "revoked" });
-    await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
-    const waited = await first.running;
+    await faultOnA();
+    const waited = await context.turn(record, notices).running;
     expect(waited).toBeInstanceOf(RunnerCapacityWait);
     expect((waited as RunnerCapacityWait).runnerFault).toBe(true);
-    expect((waited as Error).message).toContain("can't read the agent account's skills folder");
+    expect((waited as Error).message).toContain("the agent runtime is unavailable on this runner");
     expect(notices.some((notice) => /usage limit|quota/i.test(notice))).toBe(false);
-    await expireSkillsFaults(db);
+    await expireRunnerFaults(db);
     const again = context.turn(record, []);
     const repaired = (await context.next(runners.a)) as RunCommand;
     expect(repaired.runId).toBe(record.runId);
     await context.submit(repaired, runners.a, { candidateSha: context.base });
     expect(await again.running).toMatchObject({ stopReason: "end_turn" });
-    expect(await skillsFaults(db)).toEqual([]);
+    expect(await runnerFaults(db)).toEqual([]);
   } finally {
     await setRunner(db, runners.b, { revokedAt: null, status: "active" });
   }
@@ -991,6 +988,7 @@ test("a checks command after a handover waits for a busy runner's slot and recor
   const checks = (signal: AbortSignal) =>
     context.backend
       .forItem(record.id)({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: `display-${record.id}`,
         runId: checksRunId,
@@ -1046,6 +1044,7 @@ async function sizedChecks(
   const checks = () =>
     context.backend
       .forItem(record.id)({
+        profile: { agent: "claude", model: null },
         role: "implementer",
         itemId: `display-${record.id}`,
         runId: `checks-command-${record.id}-sized`,
@@ -1244,7 +1243,7 @@ test("the work turn after start_work waits for a slot on the session's runner, t
 
   const waiting = context.turn(next, []);
   expect(String(await waiting.running)).toBe(
-    `RunnerCapacityWait: Waiting for a free slot on runner ${runners.a}`,
+    "RunnerCapacityWait: Waiting for a free slot on runner A",
   );
   expect(await context.next(runners.a, 50)).toBeNull();
   expect(await context.next(runners.b, 50)).toBeNull();
@@ -1580,7 +1579,7 @@ function startReview(record: { id: string }, attempt: number) {
   const stop = new AbortController();
   const running = context.backend
     .forItem(record.id)({
-      profile: { agent: "claude", model: "reviewer-model" },
+      profile: { agent: "claude", model: "other" },
       role: "reviewer",
       readOnly: true,
       itemId: `display-${record.id}`,
@@ -1765,4 +1764,92 @@ test("a review that reports Not logged in marks its binding auth-required and mo
     accountId: signedOut.accountId,
     now: context.now,
   });
+});
+
+// Why: A signed-in plan pays before a key, so every Claude account of the owner changes with it.
+function setAccounts(values: Partial<Q["t"]["agentAccount"]["$inferInsert"]>) {
+  return context.db.run((q) =>
+    q.exec(q.orm.update(q.t.agentAccount).set(values).where(eq(q.t.agentAccount.agent, "claude"))),
+  );
+}
+
+async function firstJob(profile: AgentProfile, notices: string[] = []) {
+  const { runners } = context;
+  const record = await context.item();
+  await setRunner(context.db, runners.b, { status: "paused" });
+  const stop = new AbortController();
+  const running = context.backend
+    .forItem(record.id)({
+      profile,
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: record.runId,
+      prompt: "Implement fixture",
+      worktreePath: join(context.root, "workspace"),
+      pawsRoot: context.root,
+      networkGit: async () => "",
+      signal: stop.signal,
+      onEvent(event) {
+        if (event.type === "progress") notices.push(event.text);
+      },
+    })
+    .catch((error: unknown) => error);
+  // Why: This test holds no real key, so a stand-in takes the place of the stored one.
+  const job = (await context.next(runners.a, Infinity, {
+    version: 1,
+    files: [{ path: ".paws/api-key.json", data: "" }],
+  })) as RunCommand;
+  await context.submit(job, runners.a, { candidateSha: context.base });
+  await running;
+  return job;
+}
+
+/* Why: What is left of a job without the parts that differ between any two of them. */
+function sameParts(job: RunCommand) {
+  const own = [
+    "id",
+    "itemId",
+    "runId",
+    "issuedAt",
+    "expiresAt",
+    "account",
+    "candidate",
+    "repository",
+  ];
+  return Object.fromEntries(Object.entries(job).filter(([part]) => !own.includes(part)));
+}
+
+test("a key of the agent's own maker gives the job a plan login gives, another provider's adds its route", async () => {
+  await context.item();
+  const { accountId } = await liveBinding(context.runners.a);
+  const profile = { agent: "claude" as const, model: "model", effort: "high" };
+  try {
+    const plan = await firstJob(profile);
+    await setAccounts({ auth: "api_key", signInMethod: "anthropic", routeRevision: 1 });
+    const own = await firstJob({ ...profile, provider: "anthropic" });
+    expect(sameParts(own)).toEqual(sameParts(plan));
+    expect(own.profile).toEqual(profile);
+    expect(own.account).not.toHaveProperty("route");
+
+    await setAccounts({ signInMethod: "north" });
+    await context.db.run((q) => q.exec(inferenceModels("north", { model: "north/model" })(q)));
+    const notices: string[] = [];
+    const routed = await firstJob(
+      { agent: "claude", provider: "north", model: "north/model" },
+      notices,
+    );
+    expect(routed.profile).toEqual({ agent: "claude", model: "north/model" });
+    expect(routed.account?.route).toEqual({
+      accountId,
+      provider: "north",
+      agent: "claude",
+      protocol: "anthropic-messages",
+      baseUrl: "https://north.example/api",
+      model: "north/model",
+      revision: 1,
+    });
+    expect(notices).toContain("Not a Claude model.\n");
+  } finally {
+    await setAccounts({ auth: "subscription", signInMethod: null, routeRevision: 0 });
+  }
 });

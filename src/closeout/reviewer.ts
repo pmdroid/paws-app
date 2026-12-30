@@ -1,4 +1,4 @@
-import type { EarlierFinding, ReviewProducer } from "../closeout-spec";
+import type { EarlierFinding, ReviewProducer, IssueMatch, IssueMatchMode } from "../closeout-spec";
 import type { CandidateIdentity, Finding } from "./types";
 
 export type ReviewRequest = {
@@ -9,11 +9,13 @@ export type ReviewRequest = {
   head: string;
   candidate: CandidateIdentity;
   prompt?: string;
+  issueMatch?: IssueMatchMode;
   earlier?: readonly EarlierFinding[];
 };
 
 export type ReviewResult = ReviewProducer & {
   findings: Finding[];
+  issueMatch?: IssueMatch;
   tokens?: number;
 };
 

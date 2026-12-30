@@ -1,7 +1,6 @@
 import { agentsYaml, useFixtureAgents } from "../fixture-agents";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { ownAgents } from "../plugin-sources";
-import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createAccountManagement } from "../../src/account-management";
@@ -13,13 +12,13 @@ import {
   bindAgentAccount,
   cancelPendingItemJobsSteps,
   createAgentAccount,
+  enqueueRunnerSetupCheck,
   createRunnerEnrollmentSteps,
   enrollRunnerSteps,
   removeAgentBinding,
   listAgentBindingsSteps,
   noteRunnerSeenSteps,
   putWorkspaceUser,
-  recordRunnerRepositoriesSteps,
   syncWorkspaceMember,
   enqueueJob,
   getRunnerSetupHold,
@@ -53,6 +52,7 @@ import {
   createRunnerPlacement,
   itemOwnerHasEligibleRunnerSteps,
   itemOwnerScopeSteps,
+  itemRunnerVerdictsOutcomeSteps,
 } from "../../src/runner-placement";
 import { createRunnerResults } from "../../src/runner-results";
 import { createRunnerWork } from "../../src/runner-work";
@@ -66,6 +66,7 @@ import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import { workspaceId } from "../../src/workspace";
 import { saveAndStartWork } from "../../src/work-start";
 import type { TestIssue } from "../start-work";
+import { waitFor } from "../wait-for";
 import { ACME, type Proof } from "./harness";
 
 export default {
@@ -92,8 +93,6 @@ export default {
     const now = () => clock.now();
     const work = createRunnerWork({
       store,
-      keyId: "fixture",
-      privateKey: generateKeyPairSync("ed25519").privateKey,
       eventKey: Buffer.alloc(32, 7),
       now,
     });
@@ -144,10 +143,15 @@ export default {
       onPhase: reportIssueVmPhaseSteps,
     });
     const provider = createLiveStatusProvider(store, { now: () => new Date(now()), env: {} });
-    const vmStatus = async (id: string) => {
+    const issueDetail = async (id: string) => {
       const result = parseIssueDetailResponse(await provider.issue(id));
       if (!result.ok) throw new Error(result.error);
-      return result.response.issueVm;
+      return result.response;
+    };
+    const vmStatus = async (id: string) => (await issueDetail(id)).issueVm;
+    const itemStatus = async (id: string) => {
+      const { issue } = await issueDetail(id);
+      return { phase: issue.currentPhase, doing: issue.doing };
     };
     const thoughts = async (id: string) =>
       (await proof.posts())
@@ -174,8 +178,15 @@ export default {
           },
           agentForItem: remote.forItem,
         },
-        ownerHasRunner: (q, itemId, agent, at) =>
-          itemOwnerHasEligibleRunnerSteps(q, { itemId, agent, now: at }),
+        ownerHasRunner: (q, itemId, use, at) =>
+          itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now: at }),
+        itemRunners: (q, itemId, profile, at, target) =>
+          itemRunnerVerdictsOutcomeSteps(q, store, {
+            itemId,
+            ...profile,
+            now: at,
+            repository: target,
+          }),
         eligibleRunner: async () => null,
         issueVm: function* (q, itemId, at, options) {
           const scope = yield* itemOwnerScopeSteps(q, itemId);
@@ -198,6 +209,13 @@ export default {
       });
     const orchestrator = attach(jobs);
     const otherOrchestrator = attach(otherJobs);
+    // Why: Paws reads each repository's paws.yaml once ahead of a start, and only then places the work.
+    const { repositoryReads } = orchestrator as unknown as { repositoryReads: Set<string> };
+    const reconcile = async () => {
+      await orchestrator.reconcileExecution();
+      await waitFor(() => repositoryReads.size === 0);
+      await orchestrator.reconcileExecution();
+    };
     await seed(store, (q) =>
       q.orm.insert(q.t.repositoryCatalog).values({
         repository,
@@ -215,13 +233,12 @@ export default {
         brief: issue.description || issue.title,
         acceptanceCriteria: null,
         repository,
-        mode: "code",
         source: { provider: "tracker", externalId: issue.id, key: issue.identifier },
         sourceInstance: "tracker",
         idempotencyKey: `start:${issue.id}`,
       });
       if (!started.ok) throw new Error(started.refusal.message);
-      await orchestrator.reconcileExecution();
+      await reconcile();
       return started.item;
     };
     const bind = async (itemId: string) => {
@@ -277,7 +294,6 @@ export default {
           workspaceId: workspace.id,
           ownerUserId,
           agent,
-          label: ownerUserId === userId ? agent : `member-${agent}`,
           now: now(),
         });
       await bind("missing-implementer");
@@ -298,14 +314,14 @@ export default {
       const implementer = await account("claude");
       await seedCredential(store, implementer.id, "claude", now());
       await bind("missing-reviewer");
-      await orchestrator.reconcileExecution();
-      await orchestrator.reconcileExecution();
+      await reconcile();
+      await reconcile();
       await outbox.tick();
       await outbox.idle();
       const reviewerHold = await getRunnerSetupHold(store, "missing-reviewer");
       const reviewLines = async () =>
         (await proof.posts()).filter(({ body }) =>
-          body.includes("signed in a Codex account for reviews"),
+          body.includes("signed in to Codex for reviews in Paws"),
         );
       proof.expect(
         "Scheduler admission holds for the reviewer, creates no VM and posts one thought",
@@ -315,50 +331,10 @@ export default {
           (await reviewLines()).length === 1,
         { reviewerHold, lines: await reviewLines() },
       );
-      await bind("question");
-      await seed(store, (q) =>
-        q.orm
-          .insert(q.t.workItemTask)
-          .values({ itemId: "question", mode: "answer" })
-          .onConflictDoUpdate({ target: q.t.workItemTask.itemId, set: { mode: "answer" } }),
-      );
-      await orchestrator.reconcileExecution();
-      proof.expect(
-        "A question asks for its VM with only the implementer signed in",
-        (await getRunnerSetupHold(store, "question")) === null &&
-          (await vms("question")).length === 1,
-        await getRunnerSetupHold(store, "question"),
-      );
-      await store.transaction((q) =>
-        cancelPendingItemJobsSteps(q, JOB_KIND.start, "question", now()),
-      );
-      await applyWorkItemEvent(store, "question", "cancel");
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       const reviewer = await account("codex");
-      const api = createAccountManagement({
-        store,
-        secretsDir: join(layout.pawsRoot, "secrets"),
-        now,
-        providers: ownAgents(undefined, undefined, async () => new Response()),
-      });
-      const signIn = async (id: string, owner: string, role: "admin" | "member") => {
-        const principal = {
-          workspaceId: workspace.id,
-          userId: owner,
-          role,
-          authenticatedAt: now(),
-          teamIds: [],
-        };
-        const response = await api(
-          new Request(`http://127.0.0.1/api/runners/agent-accounts/${id}/api-key`, {
-            method: "PUT",
-            body: JSON.stringify({ key: "fake-api-key" }),
-          }),
-          principal,
-        );
-        if (!response?.ok) throw new Error(`Saving fake sign-in failed (${response?.status})`);
-      };
-      await signIn(reviewer.id, userId, "admin");
+      await seedCredential(store, reviewer.id, "codex", now());
+      await enqueueRunnerSetupCheck(store, userId, now());
       await jobs.tick([JOB_KIND.runnerSetupCheck]);
       proof.expect(
         "The reviewer sign-in releases the hold and scheduler admission requests the VM",
@@ -403,6 +379,14 @@ export default {
           ),
         { boundItem, bound, holds: await listItemHolds(store) },
       );
+      const requested = await itemStatus(boundItem.key!);
+      proof.expect(
+        "While its VM is requested the item shows that step, not a wait for a free runner",
+        requested.phase?.code === "issue_vm_requested" &&
+          requested.phase.text === "Requesting its issue VM" &&
+          requested.doing?.kind === "vm",
+        requested,
+      );
       await bind("recovering");
       await recover("recovering");
       await jobs.tick([JOB_KIND.resume]);
@@ -415,7 +399,7 @@ export default {
         events,
       );
       await seedSettings(store, "[issue_vm]\nper_member = 5\n");
-      const revoked = await pair("deleted-runner", 1, [repository]);
+      const revoked = await pair("deleted-runner");
       await seed(store, (q) =>
         q.orm
           .update(q.t.runner)
@@ -438,7 +422,7 @@ export default {
       providerEnabled = false;
       await start("disabled");
       await jobs.tick([JOB_KIND.start]);
-      await orchestrator.reconcileExecution();
+      await reconcile();
       const disabledHold = (await listItemHolds(store)).find((item) => item.itemId === "disabled");
       proof.expect(
         "With no provider the item waits with the reason and no VM",
@@ -457,7 +441,7 @@ export default {
       await jobs.tick([JOB_KIND.resume]);
       const waited = (await vms("late-provider")).length === 0 && (await wait("late-provider"));
       providerEnabled = true;
-      await orchestrator.reconcileExecution();
+      await reconcile();
       proof.expect(
         "A resume with no provider waits, and gets a VM when the provider becomes available",
         waited && (await vms("late-provider")).length === 1 && (await wait("late-provider")),
@@ -472,7 +456,7 @@ export default {
       await seedSettings(store, "[issue_vm]\nper_member = 1\n");
       await start("over-limit");
       await jobs.tick([JOB_KIND.start]);
-      await orchestrator.reconcileExecution();
+      await reconcile();
       const hold = (await listItemHolds(store)).find((item) => item.itemId === "over-limit");
       proof.expect(
         "An admission refusal preserves its wait line and creates no VM",
@@ -502,8 +486,8 @@ export default {
         }),
       );
       const observeTwice = async () => {
-        await orchestrator.reconcileExecution();
-        await orchestrator.reconcileExecution();
+        await reconcile();
+        await reconcile();
       };
       observeCreate = async (id) => {
         if (id !== bound!.id) return;
@@ -515,6 +499,14 @@ export default {
         await store.run((q) => markIssueVmTokenMintedSteps(q, { id: bound!.id, now: now() }));
         await observeTwice();
         const installing = await vmStatus(boundItem.key!);
+        const assigned = await itemStatus(boundItem.key!);
+        proof.expect(
+          "While the runner installs the item follows its VM's step",
+          assigned.phase?.text === "Installing the runner on its issue VM" &&
+            assigned.phase.kind === "working" &&
+            assigned.doing?.kind === "vm",
+          assigned,
+        );
         proof.expect(
           "The status contract preserves the installing phase and its token timestamp",
           installing?.phase === "installing" &&
@@ -536,17 +528,10 @@ export default {
           yield* enrollRunnerSteps(q, {
             ...enrollment,
             runnerId: vmRunner,
-            certificate: {
-              fingerprint: "fake-vm-fingerprint",
-              serial: "1",
-              pem: "pem",
-              notBefore: now(),
-              notAfter: now() + 60_000,
-            },
+            runnerTokenHash: "fake-vm-fingerprint",
           });
           yield* noteRunnerSeenSteps(q, vmRunner, now());
           yield* q.exec(currentRunnerHost(q, vmRunner, now()));
-          yield* recordRunnerRepositoriesSteps(q, vmRunner, [repository], now());
         });
         await reportFixtureBindings(store, workspace.id, vmRunner, now());
         await observeTwice();
@@ -575,7 +560,7 @@ export default {
         enabled: false,
         now: now(),
       });
-      const personal = await pair("member-full", 3, [repository]);
+      const personal = await pair("member-full");
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ ownerUserId: member }).where(eq(q.t.runner.id, personal)),
       );
@@ -666,7 +651,7 @@ export default {
       const models = createRunnerModels({ store, work, now });
       await models.refresh();
       const commands = (await work.commands(vmRunner)).map(({ payload }) =>
-        RunnerCommandSchema.parse(JSON.parse(Buffer.from(payload, "base64url").toString())),
+        RunnerCommandSchema.parse(payload),
       );
       const probe = commands.find((command) => command.type === "probe");
       proof.expect(
@@ -797,7 +782,7 @@ export default {
         asked?.reason === "unchanging_error" &&
           asked.body.includes("Sign in a Claude account for Member") &&
           Bun.deepEquals(asked.options, ["Retry", "Stop"]) &&
-          (await getWorkItem(store, boundId))?.state === "queued",
+          (await getWorkItem(store, boundId))?.state === "awaiting_input",
         asked ?? {
           state: (await getWorkItem(store, boundId))?.state,
           holds: await listItemHolds(store),
@@ -812,10 +797,29 @@ export default {
         "Waiting for sign-in keeps the same question open without a start timeout",
         (await proof.openQuestion(boundIssue))?.id === asked.id &&
           !(await listWorkItemEventRows(store, boundId)).some(
-            (event) => event.event === "start_timed_out",
+            (event) => event.event === "work_failed",
           ),
       );
-      await signIn(memberAccounts[0]!, member, "member");
+      const api = createAccountManagement({
+        store,
+        secretsDir: join(layout.pawsRoot, "secrets"),
+        now,
+        providers: ownAgents(undefined, async () => true),
+      });
+      const signedIn = await api(
+        new Request(`http://127.0.0.1/api/runners/agent-accounts/${memberAccounts[0]}/token`, {
+          method: "PUT",
+          body: JSON.stringify({ token: "sk-ant-oat01-good" }),
+        }),
+        {
+          workspaceId: workspace.id,
+          userId: member,
+          role: "member",
+          authenticatedAt: now(),
+          teamIds: [],
+        },
+      );
+      if (!signedIn?.ok) throw new Error(`Saving fake sign-in failed (${signedIn?.status})`);
       await advanceRunnerFixtureInstance(store, instanceId, now());
       await store.run((q) => noteRunnerSeenSteps(q, vmRunner, now()));
       await reportFixtureBindings(store, workspace.id, vmRunner, now());
@@ -837,15 +841,11 @@ export default {
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, vmRunner)),
       );
-      const { concurrency } = await work.heartbeat(vmRunner, 4, {}, 16);
+      await work.heartbeat(vmRunner, {});
       await seedRun(store, "fixture-live-turn", boundId);
       await seedWork(store, "fixture-live-turn", vmRunner, { workspaceId: workspace.id });
       const secondTurnFits = await runnerHasCapacity(store, vmRunner, now(), "fixture-second-turn");
-      proof.expect(
-        "An issue VM reporting four slots is told to apply one and cannot take a second turn",
-        concurrency === 1 && !secondTurnFits,
-        { concurrency, secondTurnFits },
-      );
+      proof.expect("An issue VM cannot take a second turn", !secondTurnFits, { secondTurnFits });
       await seedSettings(store, "[issue_vm]\nper_member = 10\n");
       await setAgentAccountEnabled(store, {
         workspaceId: workspace.id,
@@ -871,7 +871,7 @@ export default {
         lateVm,
       );
       if (!lateItem || !lateVm) return;
-      const memberRunner = await pair("member-late", 1, [repository], "none");
+      const memberRunner = await pair("member-late", "none");
       await seed(store, (q) =>
         q.orm
           .update(q.t.runner)
@@ -889,7 +889,7 @@ export default {
       await store.run((q) => noteRunnerSeenSteps(q, memberRunner, now()));
       await reportFixtureBindings(store, workspace.id, memberRunner, now());
       runnerProbes.length = 0;
-      await orchestrator.reconcileExecution();
+      await reconcile();
       await jobs.tick([JOB_KIND.start]);
       const kept = await vms(lateItem.id);
       proof.expect(

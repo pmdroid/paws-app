@@ -8,6 +8,7 @@ export const vmHost = pgTable(
     runnerId: text("runner_id")
       .primaryKey()
       .references(() => runner.id),
+    // Why: Unused since each repository asks for the size of its VMs, up to slot_cap. Dropping these columns needs a decision of its own.
     vmVcpus: integer("vm_vcpus").default(2).notNull(),
     vmMemoryGb: integer("vm_memory_gb").default(4).notNull(),
     vmDiskGb: integer("vm_disk_gb").default(30).notNull(),

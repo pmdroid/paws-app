@@ -1,6 +1,6 @@
-import { requireRunnerAgent } from "../../src/runner-protocol";
+import { openStoreWithAgents } from "../agent-facts";
+import { runnerAgentRules } from "../../src/plugins";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,7 +9,6 @@ import {
   bindAgentAccount,
   createAgentAccount,
   listAgentBindings,
-  openPawsStore,
   putWorkspaceUser,
   recordRunnerAccountCapability,
   setAgentAccountEnabled,
@@ -20,7 +19,7 @@ import { runAgent } from "../../src/acp";
 import { createRunnerWork } from "../../src/runner-work";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerModels } from "../../src/runner-models";
-import { RunnerCommandSchema, verifyRunnerCommand } from "../../src/runner-protocol";
+import { RunnerCommandSchema, checkRunnerCommand } from "../../src/runner-protocol";
 import { workspaceId } from "../../src/workspace";
 import { copyMigratedPglite } from "../pglite";
 import { ownAgents } from "../plugin-sources";
@@ -35,7 +34,7 @@ export async function probeAgentModels(
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const pgliteDir = join(root, "pglite");
   await copyMigratedPglite(pgliteDir);
-  let open = await openPawsStore({ url: null, pgliteDir });
+  let open = await openStoreWithAgents({ url: null, pgliteDir });
   let db = open.store;
   const exec = (query: (q: Q) => PromiseLike<unknown>) => db.run((q) => q.exec(query(q)));
   let now = Date.now();
@@ -89,7 +88,6 @@ export async function probeAgentModels(
     workspaceId: workspace,
     ownerUserId: userId,
     agent: "codex",
-    label: "models",
     now,
   });
   await bindAgentAccount(db, {
@@ -101,6 +99,19 @@ export async function probeAgentModels(
   });
   await seedCredential(db, account.id, "codex", now);
   await signInFixtureRunner(db, runnerId, "codex");
+  await exec((q) =>
+    q.orm.insert(q.t.runnerExecutionUsage).values({
+      commandId: workspaceId(),
+      runnerId,
+      ownerUserId: userId,
+      agent: "codex",
+      model: "model-b",
+      role: "implementer",
+      purpose: "work",
+      startedAt: now - 1,
+      endedAt: now,
+    }),
+  );
   const [binding] = await listAgentBindings(db, workspace, account.id);
   const named = { accountId: account.id, bindingId: binding!.id };
   const connected = (enabled: boolean) =>
@@ -114,12 +125,9 @@ export async function probeAgentModels(
     );
   const seen = (lastSeenAt: number) =>
     exec((q) => q.orm.update(q.t.runner).set({ lastSeenAt }).where(eq(q.t.runner.id, runnerId)));
-  const key = generateKeyPairSync("ed25519");
   const work = () =>
     createRunnerWork({
       store: db,
-      keyId: "models-proof",
-      privateKey: key.privateKey,
       eventKey: Buffer.alloc(32, 7),
       now: () => now,
     });
@@ -130,10 +138,6 @@ export async function probeAgentModels(
       agents: ownAgents,
       work: work(),
       now: () => now,
-      defaultProfiles: () => ({
-        implementer: { agent: "codex", model: "model-b" },
-        reviewer: { agent: "claude", model: null },
-      }),
     });
   let catalog = openCatalog();
   const principal = { workspaceId: workspace, userId };
@@ -152,9 +156,8 @@ export async function probeAgentModels(
       ),
     );
     const envelope = row!.envelope as { payload: string };
-    const verified = verifyRunnerCommand(envelope, {
-      trustedKeys: new Map([["models-proof", key.publicKey]]),
-      allowedRepositories: [],
+    const verified = checkRunnerCommand(envelope, {
+      agentRules: runnerAgentRules,
       accountBindings: new Set([named.bindingId]),
       claimCommand: () => true,
       runnerId,
@@ -162,9 +165,7 @@ export async function probeAgentModels(
       now,
     });
     assert.equal(verified.ok, true);
-    return RunnerCommandSchema.parse(
-      JSON.parse(Buffer.from(envelope.payload, "base64url").toString("utf8")),
-    );
+    return RunnerCommandSchema.parse(envelope.payload);
   };
   async function complete(fail = false) {
     const command = await latest();
@@ -184,7 +185,7 @@ export async function probeAgentModels(
     );
     const result = await runAgent({
       role: "implementer",
-      profile: { ...command.profile, agent: requireRunnerAgent(command.profile.agent) },
+      profile: command.profile,
       itemId: "MODEL-1",
       runId: command.id,
       worktreePath: root,
@@ -272,7 +273,7 @@ export async function probeAgentModels(
     observe("effort options belong to the selected model", true, await read(principal));
     const before = await read(principal);
     await open.close();
-    open = await openPawsStore({ url: null, pgliteDir });
+    open = await openStoreWithAgents({ url: null, pgliteDir });
     db = open.store;
     catalog = openCatalog();
     assert.deepEqual(await read(principal), before);
@@ -292,10 +293,6 @@ export async function probeAgentModels(
     await catalog.refresh();
     assert.equal(await count(), 2);
     observe("background discovery yields to active runner work", true, {});
-    await exec((q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 3 }));
-    await catalog.refresh();
-    assert.equal(await count(), 3);
-    observe("background discovery probes a busy runner that has a free slot", true, {});
     await exec((q) =>
       q.orm
         .update(q.t.runnerWork)

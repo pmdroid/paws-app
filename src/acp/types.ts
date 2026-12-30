@@ -1,12 +1,16 @@
 import type { AccountRedaction } from "./account-redaction";
-import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
-import type { OpenRouterRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
+import type {
+  AcceptanceSnapshot,
+  GitCommitIdentity,
+  GitCommitPolicy,
+  HookEvent,
+  WorkspaceHook,
+} from "../core";
+import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
-import type { AgentProfile } from "../config";
 import type {
   CloseoutFocus,
   CloseoutRoute,
-  CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
   PullRequestDraft,
@@ -29,6 +33,14 @@ import type {
 } from "./ask-team";
 import type { ArtifactLimits, PublishArtifactHook } from "./artifacts";
 
+export type TurnHook = Omit<WorkspaceHook, "agents"> & { agents: readonly string[] };
+export type TurnProfile = {
+  agent: string;
+  provider?: string;
+  model: string | null;
+  effort?: string;
+};
+
 export const DEFAULT_RUN_TIMEOUT_MS = DEFAULT_MAX_AWAKE_MS;
 export const DEFAULT_CANCEL_GRACE_MS = 2_000;
 export const FOLLOW_UP_INTERRUPTION = "follow_up";
@@ -36,9 +48,8 @@ export const FOLLOW_UP_INTERRUPTION = "follow_up";
 export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
-  | { type: "progress"; text: string; messageChunk?: boolean; visible?: boolean }
+  | { type: "progress"; text: string; visible?: boolean }
   | { type: "hook_failed"; hookId: string; hookEvent: HookEvent; command: string; reason: string }
-  | { type: "github_read_failed"; reason: "format" | "fetch" | "expiry" | "write" }
   | {
       type: "auth_checked";
       role: AgentRole;
@@ -97,20 +108,20 @@ export type AcpEventListener = (event: AcpEvent, origin?: AcpEventOrigin) => voi
 export type AgentIdentity = { session: string; model: string; provider: string };
 
 export interface RunAgentOptions {
-  route?: OpenRouterRoute;
-  openCodeHome?: string;
+  route?: InferenceRoute;
+  // Why: A private folder that the runner made for this turn.
+  turnHome?: string;
   turnRecoveries?: number | undefined;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
-  agentSkills?: { claude: string; codex: string };
-  workspaceHooks?: readonly WorkspaceHook[];
+  workspaceHooks?: readonly TurnHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
   requireProviderSession?: boolean;
-  profile?: AgentProfile;
-  resolveProfile?: () => Promise<AgentProfile | undefined>;
+  profile?: TurnProfile;
+  resolveProfile?: () => Promise<TurnProfile | undefined>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
   checkToolHead?: string;
@@ -126,16 +137,9 @@ export interface RunAgentOptions {
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
-  testLane?: (placed: {
-    runId: string;
-    runnerId: string;
-    runner: string;
-    attached?: boolean;
-    hold(): Promise<void>;
-  }) => Promise<void>;
   testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
-  closeoutRoute?: Omit<CloseoutRoute, "review">;
+  closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;
   suggestedFindings?: readonly SuggestedFindingLine[];
   reviewFindings?: readonly ReviewFindingGroup[];
@@ -165,11 +169,9 @@ export interface RunAgentOptions {
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
   commitPolicy?: GitCommitPolicy;
-  withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   accountRedaction?: AccountRedaction;
-  codexTurnHome?: string;
   serializeTranscript?: (record: unknown) => string;
   ghConfigDir?: string;
   ciRerun?: (reason: string) => Promise<string>;
@@ -210,7 +212,12 @@ export interface RunAgentOptions {
   mainSha?: string;
   commitIdentityAtPublish?: boolean;
   resume?: { sessionId: string; replayPrompt: string };
-  reviewCommand?: { base: string; brief?: string; earlier?: readonly EarlierFinding[] };
+  reviewCommand?: {
+    base: string;
+    acceptance?: AcceptanceSnapshot;
+    brief?: string;
+    earlier?: readonly EarlierFinding[];
+  };
 }
 
 export interface RunAgentResult {
@@ -230,7 +237,7 @@ export interface RunAgentResult {
   interrupted?: boolean;
   handedOver?: boolean;
   handoverFailure?: "commit" | "snapshot" | "publication";
-  failureReason?: "out_of_memory" | "worker_stalled";
+  failureReason?: RunnerResult["failureReason"];
   missingObjects?: { commit: string; objects: string[] };
   transcriptPath?: string;
   authRequired: boolean;

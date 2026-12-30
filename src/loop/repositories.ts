@@ -1,9 +1,7 @@
 import {
   getRunSteps,
-  getTaskModeSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
-  repositoryDescriptionsSteps,
   memberRepositoriesSteps,
   type Db,
   type Q,
@@ -20,20 +18,14 @@ export const REPOSITORY_PAGE = 100;
 
 const lower = (name: string) => name.toLowerCase();
 
-function* otherRepositoriesSteps(
-  q: Q,
-  item: WorkItemRecord,
-): Steps<{ workspaceId: string; names: string[] } | null> {
-  const mode = yield* getTaskModeSteps(q, item.id);
-  if (mode !== null && mode !== "code") return null;
+function* otherRepositoriesSteps(q: Q, item: WorkItemRecord): Steps<string[] | null> {
   const member = yield* workStarterSteps(q, item);
   if (!member) return null;
   const own = yield* getWorkItemRepositorySteps(q, item.id);
   const ownName = own ? lower(repositoryIdOf(own)) : null;
-  const names = (yield* memberRepositoriesSteps(q, member.workspaceId, member.userId))
+  return (yield* memberRepositoriesSteps(q, member.workspaceId, member.userId))
     .filter((name) => lower(name) !== ownName)
     .sort((a, b) => (lower(a) < lower(b) ? -1 : lower(a) > lower(b) ? 1 : 0));
-  return { workspaceId: member.workspaceId, names };
 }
 
 async function repositoryPage(
@@ -42,27 +34,13 @@ async function repositoryPage(
   readConfig?: RepositoryConfigReader,
   after?: string,
 ) {
-  const page = await store.run(function* (q) {
-    const found = yield* otherRepositoriesSteps(q, item);
-    if (!found) return null;
-    const start = after ? found.names.findIndex((name) => lower(name) > lower(after)) : 0;
-    const names = start < 0 ? [] : found.names.slice(start, start + REPOSITORY_PAGE);
-    const described = new Map(
-      (yield* repositoryDescriptionsSteps(q, found.workspaceId, names)).map((row) => [
-        lower(row.repository),
-        row.text,
-      ]),
-    );
-    const more = start >= 0 && start + REPOSITORY_PAGE < found.names.length;
-    return { names, described, next: more ? names.at(-1)! : null };
-  });
-  if (!page) return null;
-  const lines = await Promise.all(
-    page.names.map((name) =>
-      repositoryDescriptionLine(name, page.described.get(lower(name)), readConfig),
-    ),
-  );
-  return { lines, next: page.next };
+  const found = await store.run((q) => otherRepositoriesSteps(q, item));
+  if (!found) return null;
+  const start = after ? found.findIndex((name) => lower(name) > lower(after)) : 0;
+  const names = start < 0 ? [] : found.slice(start, start + REPOSITORY_PAGE);
+  const more = start >= 0 && start + REPOSITORY_PAGE < found.length;
+  const lines = await Promise.all(names.map((name) => repositoryDescriptionLine(name, readConfig)));
+  return { lines, next: more ? names.at(-1)! : null };
 }
 
 const nextLine = (next: string | null) =>
@@ -138,7 +116,7 @@ function* listedRepositorySteps(q: Q, runId: string, repository: string) {
   const run = yield* getRunSteps(q, runId);
   const item = run && (yield* getWorkItemSteps(q, run.itemId));
   const listed = item && (yield* otherRepositoriesSteps(q, item));
-  const name = listed?.names.find((entry) => lower(entry) === lower(repository));
+  const name = listed?.find((entry) => lower(entry) === lower(repository));
   return item && name ? { itemId: item.id, name } : null;
 }
 

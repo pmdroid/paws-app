@@ -1,89 +1,44 @@
-import { statusApi, type Screen } from "./screen";
+import { localSession, statusApi, type Screen } from "./screen";
 
-const api = {
+const api = (local: boolean) => ({
   ...statusApi(),
-  "/api/settings/issue-sources/identities": {
-    sources: [{ source: "linear", label: "Linear", linked: true }],
+  "/api/setup": {
+    role: "admin",
+    local,
+    codeHost: !local,
+    issueVms: true,
+    issueVmAllowance: true,
+    agent: true,
+    delegated: true,
   },
-  "/api/workspaces/github-attribution": { configured: false, identity: null },
-  "/api/settings/linear-session": {
-    detail: null,
-    workspaceDefault: "standard",
-    mirrorQuestions: true,
+  "/api/runners/agent-accounts": {
+    canManage: true,
+    accounts: ["claude", "codex"].map((agent, index) => ({
+      agent,
+      id: "account-" + index,
+      extraUsage: false,
+      signingIn: false,
+      credential: { refreshedAt: Date.parse("2026-10-07T20:15:00.000Z"), runner: null },
+      usage: null,
+    })),
   },
-  "/api/mcp-connections": {
-    connections: [
-      {
-        id: "laptop",
-        label: "Aisha's laptop",
-        client: "Claude Code",
-        scopes: ["paws:read", "paws:work:write"],
-        repositories: null,
-        startRepositories: ["acme/platform"],
-        startableRepositories: ["acme/platform", "acme/web"],
-        createdAt: "2026-09-22T09:40:00.000Z",
-        expiresAt: "2026-12-22T09:40:00.000Z",
-        lastUsedAt: "2026-10-09T21:52:00.000Z",
-        revokedAt: null,
-        state: "active",
-      },
-      {
-        id: "old",
-        label: "Reporting script",
-        client: null,
-        scopes: ["paws:read"],
-        repositories: ["acme/web"],
-        createdAt: "2026-05-04T08:15:00.000Z",
-        expiresAt: "2026-08-04T08:15:00.000Z",
-        lastUsedAt: null,
-        revokedAt: null,
-        state: "expired",
-      },
-    ],
-  },
-};
-
-const linked = {
-  ...api,
-  "/api/workspaces/github-attribution": {
-    configured: true,
-    identity: { login: "aisha-khan" },
-    pullRequestsAsMember: { available: true, enabled: true },
-  },
-};
-
-const consent = {
-  ...api,
-  "/api/workspaces/github-attribution": {
-    configured: true,
-    identity: null,
-    pullRequestsAsMember: { available: true, enabled: false },
-  },
-};
-
+  "/api/settings/plugins": { entries: [] },
+  "/api/mcp-connections": { connections: [] },
+  "/api/runners/issue-vms": { vms: [], allowance: { inUse: 1, limit: 2, grantEndsAt: null } },
+  "/api/settings/issue-vm/own-spend": { month: "2026-10", spentUsd: 1.73, monthlyLimitUsd: 150 },
+});
 export default [
-  { name: "settings-account", path: "/settings/account", api },
   {
-    name: "settings-account-more",
+    name: "settings-account",
     path: "/settings/account",
-    api: linked,
-    async act(page) {
-      await page.locator("#mcp-connections").scrollIntoViewIfNeeded();
-    },
+    api: api(false),
+    ready: ".account-summary .ok",
+    widths: [1440, 1024, 390],
   },
   {
-    name: "settings-account-connections",
+    name: "settings-account-local",
     path: "/settings/account",
-    api,
-    async act(page) {
-      await page.getByRole("button", { name: "Change approved repositories" }).click();
-      await page.locator('[data-connection="old"]').scrollIntoViewIfNeeded();
-    },
-  },
-  {
-    name: "settings-account-unlinked",
-    path: "/settings/account",
-    api: consent,
-    widths: [1440, 500],
+    ready: ".account-summary .ok",
+    api: { ...api(true), "/api/auth/session": localSession },
   },
 ] satisfies Screen[];

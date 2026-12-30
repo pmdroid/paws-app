@@ -3,7 +3,6 @@ import { type Db, type Q, type Steps } from "./db";
 import { JOB_KIND, type Checkpoint, type StartupDecision } from "../core";
 import {
   applyWorkItemEventSteps,
-  failWorkItemSteps,
   getWorkItemSteps,
   saveCheckpointSteps,
   markResumedSteps,
@@ -18,7 +17,6 @@ import {
 import { queueMergeSteps } from "./queue-merge";
 import { getRunSteps, markRunSteps, releaseRunCapacitySteps } from "./runs";
 import { pendingRestartHandoffSteps } from "./restart";
-import { getTaskModeSteps } from "./tasks";
 
 export async function applyDecision(
   store: Db,
@@ -81,10 +79,7 @@ function* applyResumeSteps(
     if (run && run.status === "lost") yield* markRunSteps(q, run.id, "active", now);
   }
   const restartHandoff =
-    !reattach &&
-    item.acceptedHead === null &&
-    checkpoint === null &&
-    (yield* getTaskModeSteps(q, item.id)) === "code"
+    !reattach && item.acceptedHead === null && checkpoint === null
       ? `Paws restarted before this task saved a checkpoint, and the earlier session is gone. Start again${item.branchName ? ` from the branch ${item.branchName}` : ""}: keep any work already on it and finish the issue.`
       : null;
   return (yield* enqueueJobOnceSteps(q, {
@@ -105,16 +100,6 @@ function* applyResumeSteps(
 }
 
 function* applyAskRestartSteps(q: Q, item: WorkItemRecord, now: number): Steps<boolean> {
-  if (item.sessionKey === null) {
-    yield* failWorkItemSteps(
-      q,
-      item,
-      "resume_already_attempted",
-      "Stopped after a restart because this run was already resumed once.",
-      now,
-    );
-    return false;
-  }
   if (item.state === "running" || item.state === "verifying")
     yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
   const held = (yield* getWorkItemSteps(q, item.id)) ?? item;
@@ -136,7 +121,6 @@ function* applyReverifySteps(
     reason: resumed ? "interrupted_verification" : "sleep_interrupted_merge",
     now,
   });
-  if (resumed) yield* markResumedSteps(q, item.id, now);
   if (item.checkpoint?.phase === "merge_queue") {
     yield* saveCheckpointSteps(q, item.id, { ...item.checkpoint, phase: "verifying" });
   }

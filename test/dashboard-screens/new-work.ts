@@ -39,6 +39,18 @@ const pickerFolders: FolderList = {
   more: false,
 };
 
+const WIDGET_TRACKER = {
+  source: "widget-board",
+  label: "Widget Board",
+  hint: "Enter an issue key or paste the link to an issue or a comment.",
+  example: "WID-12",
+};
+
+async function openIssueStart(page: Page): Promise<void> {
+  await page.locator('[data-panel-open="issue-start-panel"]').first().click();
+  await expect(page.locator('#issue-start [name="target"]')).toBeVisible();
+}
+
 async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
   await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
   const form = page.locator("#new-work");
@@ -61,7 +73,7 @@ async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
 export default [
   {
     name: "new-work-schedules",
-    path: "/issues",
+    path: "/issues?view=list",
     api: {
       ...api,
       "/api/work/proposals": {
@@ -74,7 +86,6 @@ export default [
             brief: "Summarize runner usage",
             acceptanceCriteria: null,
             repository: "acme/platform",
-            mode: "plan",
           },
         ],
       },
@@ -98,29 +109,52 @@ export default [
       await page.locator('[data-schedule-action="create"]').scrollIntoViewIfNeeded();
     },
   },
-  { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
+  {
+    name: "issue-start",
+    path: "/issues?view=list",
+    widths: [1440, 1024, 390],
+    api: { ...api, "/api/issue-starts": { trackers: [WIDGET_TRACKER] } },
+    act: openIssueStart,
+  },
+  {
+    name: "issue-start-trackers",
+    path: "/issues?view=list",
+    api: {
+      ...api,
+      "/api/issue-starts": {
+        trackers: [
+          WIDGET_TRACKER,
+          {
+            source: "garden-notes",
+            label: "Garden Notes",
+            hint: "Enter the number of a note.",
+            example: "note 24",
+          },
+        ],
+      },
+    },
+    act: openIssueStart,
+  },
+  { name: "new-work", path: "/issues?view=list", api, act: async (page) => await fillIn(page) },
   {
     name: "new-work-local",
-    path: "/",
+    path: "/issues",
     widths: [1440, 390],
     api: {
       ...api,
       "/api/setup": {
         role: "admin",
-        linear: false,
         local: true,
-        github: false,
+        codeHost: false,
         issueVms: false,
         issueVmAllowance: true,
         agent: false,
         delegated: false,
-        helperKey: false,
       },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
         repositories: [],
-        modes: ["answer", "artifact", "plan"],
         local: {
           codeRefusal: CODE_NEEDS_REPOSITORY,
           missing: ["agent", "machine"],
@@ -131,31 +165,27 @@ export default [
     },
     act: async (page) => {
       await expect(page.locator('#new-work [name="title"]')).toBeVisible();
-      await expect(page.locator('#new-work [name="mode"]')).toHaveValue("answer");
     },
   },
   {
     name: "new-work-local-folders",
-    path: "/",
+    path: "/issues",
     widths: [1440, 390],
     api: {
       ...api,
       "/api/setup": {
         role: "admin",
-        linear: false,
         local: true,
-        github: false,
+        codeHost: false,
         issueVms: false,
         issueVmAllowance: true,
         agent: false,
         delegated: false,
-        helperKey: false,
       },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
         repositories: [],
-        modes: ["code", "answer", "artifact", "plan"],
         local: {
           codeRefusal: null,
           missing: [],
@@ -174,26 +204,23 @@ export default [
   },
   {
     name: "new-work-local-folder-picker",
-    path: "/",
+    path: "/issues",
     widths: [1440, 390],
     api: {
       ...api,
       "/api/setup": {
         role: "admin",
-        linear: false,
         local: true,
-        github: false,
+        codeHost: false,
         issueVms: false,
         issueVmAllowance: true,
         agent: false,
         delegated: false,
-        helperKey: false,
       },
       "/api/overview": { ...emptyOverview(), generatedAt: SCREEN_NOW },
       "/api/work": {
         canStart: true,
         repositories: [],
-        modes: ["code", "answer", "artifact", "plan"],
         local: {
           codeRefusal: null,
           missing: [],
@@ -229,7 +256,6 @@ export default [
             brief: "Check docs",
             version: 0,
             repository: "acme/web",
-            mode: "code",
             proposedPriority: "low",
             proposedByName: "Aisha Khan",
           },
@@ -240,7 +266,6 @@ export default [
             brief: "Check audit",
             version: 0,
             repository: "acme/platform",
-            mode: "code",
             proposedPriority: "high",
             proposedByName: "Jordan Lee",
           },
@@ -251,7 +276,6 @@ export default [
             brief: "Review loading",
             version: 0,
             repository: "acme/web",
-            mode: "plan",
             proposedPriority: "normal",
             proposedByName: "Aisha Khan",
           },
@@ -259,14 +283,13 @@ export default [
       },
     },
     act: async (page) => {
-      await page.locator('[data-panel-open="new-work-panel"]').click();
-      await page.locator('[data-proposal-item="proposal-2"] [data-proposal-action="edit"]').click();
-      await page.locator("[data-proposals]").scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Edit backlog item PAWS-2" }).click();
+      await expect(page.locator("[data-backlog-edit]")).toContainText("Editing PAWS-2");
     },
   },
   {
     name: "new-work-recovered-draft",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => {
       await fillIn(page);
@@ -282,13 +305,12 @@ export default [
   },
   {
     name: "new-work-template",
-    path: "/issues",
+    path: "/issues?view=list",
     api: {
       ...api,
       "/api/work": {
         canStart: true,
         repositories: ["acme/platform", "acme/web"],
-        modes: ["code", "answer", "plan"],
       },
       "/api/work/templates": {
         templates: [
@@ -299,7 +321,6 @@ export default [
             brief: "Summarize usage for the last seven days and identify meaningful changes.",
             acceptanceCriteria: "Use the dashboard cost totals. Include a short comparison.",
             repository: "acme/platform",
-            mode: "answer",
           },
         ],
       },
@@ -308,12 +329,11 @@ export default [
       await page.locator('#new-work summary, [data-panel-open="new-work-panel"]').first().click();
       await page.locator('[data-template-action="reuse"]').click();
       await expect(page.locator('[name="title"]')).toHaveValue("Review weekly repository usage");
-      await expect(page.locator('[name="mode"]')).toHaveValue("answer");
     },
   },
   {
     name: "new-work-error",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => {
       await page.route("**/api/work", async (route) =>

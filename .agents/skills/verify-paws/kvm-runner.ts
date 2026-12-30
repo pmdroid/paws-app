@@ -50,13 +50,27 @@ process.on("unhandledRejection", failed);
 const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
 emit({ id, boot });
 if (bridge) {
-  for (const url of [paws.controlPlaneUrl, paws.runnerApiUrl, relayUrl!])
+  for (const url of [paws.controlPlaneUrl, relayUrl!])
     await guestConnection(bridge, Number(new URL(url).port));
 } else if (!boat)
-  for (const url of [paws.controlPlaneUrl, paws.runnerApiUrl, ...(relayUrl ? [relayUrl] : [])]) {
+  for (const url of [paws.controlPlaneUrl, ...(relayUrl ? [relayUrl] : [])]) {
     const port = Number(new URL(url).port);
     await forward(port, () => connect(port, "10.0.2.100"));
   }
+if (relayUrl && !boat) {
+  for (const program of ["/opt/verification/node", guestBubblewrap]) {
+    const check = Bun.spawnSync([program, "--version"], { stdout: "ignore", stderr: "ignore" });
+    if (check.exitCode !== 0) {
+      emit({
+        failure:
+          program === guestBubblewrap
+            ? "Bubblewrap cannot start"
+            : "Node cannot start in the guest",
+      });
+      process.exit(1);
+    }
+  }
+}
 if (relayUrl) {
   const probe = await fetch(relayUrl + "/v1/messages", { signal: AbortSignal.timeout(8000) });
   if (probe.status !== 403) throw Error("Unexpected relay response");

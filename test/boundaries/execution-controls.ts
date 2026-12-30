@@ -1,1 +1,1 @@
-export default ["journal", "core", "db", "workspace", "work-start"];
+export default ["journal", "http-contract", "core", "db", "workspace", "work-start"];

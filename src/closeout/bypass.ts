@@ -51,12 +51,13 @@ export function applyBypasses(
       (item.state !== "skipped" || item.message === "setup failed") &&
       !ids.has(item.id),
   );
+  const open = remaining.filter((item) => item.state !== "waiting");
   const outcome =
     remaining.length === 0
       ? "accepted"
       : remaining.some((item) => item.state === "exhausted")
         ? "exhausted"
-        : remaining.every((item) => item.state === "failed")
+        : open.length > 0 && open.every((item) => item.state === "failed")
           ? "rejected"
           : "blocked";
   return { ...evaluation, outcome, bypasses: used };

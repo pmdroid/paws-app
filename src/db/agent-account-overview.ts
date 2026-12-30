@@ -8,19 +8,19 @@ import {
 } from "./agent-account-credentials";
 import { enqueueJobSteps } from "./jobs";
 import { wakeRunnerSlotWaitsSteps } from "./runner-capacity";
-import type { Q, Steps } from "./db";
+import type { Q, SignInFacts, Steps } from "./db";
 import type { RunnerAgentLimit } from "./runners";
 
 export type AgentAccountOverview = {
   id: string;
   agent: string;
-  label: string;
-  position: number;
   extraUsage: boolean;
   enabled: boolean;
   signingIn: boolean;
-  signInMethod?: "google-ai-plan";
-  googleTermsAccepted?: true;
+  signIn?: { id: string; label: string };
+  /* Invariant: Set only on an API key of an inference provider. */
+  apiKey?: true;
+  noticeAccepted?: true;
   credential: { refreshedAt: number; runner: string | null } | null;
   usage: {
     limits: RunnerAgentLimit[];
@@ -30,6 +30,13 @@ export type AgentAccountOverview = {
   } | null;
   allowance?: { reached: boolean; resetsAt: number | null; recheckAt: number | null };
 };
+
+function signInView(signIn: SignInFacts | undefined, reached: AgentAccountOverview["allowance"]) {
+  if (!signIn?.label) return {};
+  const { id, label, quotaRecheckMs } = signIn;
+  const allowance = reached ?? { reached: false, resetsAt: null, recheckAt: null };
+  return { signIn: { id, label }, ...(quotaRecheckMs === undefined ? {} : { allowance }) };
+}
 
 export function* agentAccountOverviewSteps(
   q: Q,
@@ -45,12 +52,11 @@ export function* agentAccountOverviewSteps(
       .select({
         id: a.id,
         agent: a.agent,
-        label: a.label,
-        position: a.position,
         extraUsage: a.extraUsage,
         enabled: a.enabled,
+        auth: a.auth,
         signInMethod: a.signInMethod,
-        googleTermsAcceptedAt: a.googleTermsAcceptedAt,
+        noticeAcceptedAt: a.googleTermsAcceptedAt,
         signedOut: s.ciphertext,
         refreshedAt: c.updatedAt,
         refreshedBy: c.runnerId,
@@ -69,7 +75,7 @@ export function* agentAccountOverviewSteps(
               : eq(a.ownerUserId, ownerUserId),
         ),
       )
-      .orderBy(asc(a.agent), asc(a.position), asc(a.createdAt), asc(a.id)),
+      .orderBy(asc(a.agent), asc(a.createdAt), asc(a.id)),
   );
   const ids = accounts.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -125,22 +131,18 @@ export function* agentAccountOverviewSteps(
         recheckAt: row.recheckAt,
       });
   const expired = new Set<string>();
-  for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id, now)) expired.add(row.id);
+  for (const row of accounts) if (yield* agentAuthFailureSteps(q, row.id)) expired.add(row.id);
+  const signInOf = ({ agent, auth, signInMethod }: (typeof accounts)[number]) =>
+    auth === "api_key" ? undefined : q.signIns?.(agent)?.find(({ id }) => id === signInMethod);
   return accounts.map((row) => ({
     id: row.id,
     agent: row.agent,
-    label: row.label,
-    position: row.position,
     extraUsage: row.extraUsage === 1,
     enabled: row.enabled === 1,
     signingIn: signingIn.has(row.id),
-    ...(row.googleTermsAcceptedAt === null ? {} : { googleTermsAccepted: true as const }),
-    ...(row.signInMethod === "google-ai-plan"
-      ? {
-          signInMethod: "google-ai-plan" as const,
-          allowance: allowances.get(row.id) ?? { reached: false, resetsAt: null, recheckAt: null },
-        }
-      : {}),
+    ...(row.auth === "api_key" ? { apiKey: true as const } : {}),
+    ...(row.noticeAcceptedAt === null ? {} : { noticeAccepted: true as const }),
+    ...signInView(signInOf(row), allowances.get(row.id)),
     credential:
       row.refreshedAt === null || !row.signedOut || expired.has(row.id)
         ? null
@@ -163,46 +165,6 @@ function* liveCentralAccountSteps(q: Q, workspaceId: string, accountId: string) 
   );
   if (!row) throw new AgentAccountError("not_found", "Agent account is unavailable");
   return row;
-}
-
-export function* orderAgentAccountsSteps(
-  q: Q,
-  input: {
-    workspaceId: string;
-    agent: string;
-    ids: string[];
-    now: number;
-    ownerUserId?: string;
-  },
-): Steps<void> {
-  const { agentAccount: a } = q.t;
-  const current = yield* q.all(
-    q.orm
-      .select({ id: a.id })
-      .from(a)
-      .where(
-        and(
-          eq(a.workspaceId, input.workspaceId),
-          eq(a.agent, input.agent),
-          isNull(a.removedAt),
-          input.ownerUserId === undefined ? undefined : eq(a.ownerUserId, input.ownerUserId),
-        ),
-      ),
-  );
-  const known = new Set(current.map((row) => row.id));
-  if (
-    input.ids.length !== known.size ||
-    new Set(input.ids).size !== known.size ||
-    input.ids.some((id) => !known.has(id))
-  )
-    throw new AgentAccountError("invalid", "The order must list each account once");
-  for (const [index, id] of input.ids.entries())
-    yield* q.exec(
-      q.orm
-        .update(a)
-        .set({ position: index + 1, updatedAt: input.now })
-        .where(eq(a.id, id)),
-    );
 }
 
 export function* setAgentAccountExtraUsageSteps(
@@ -265,7 +227,7 @@ export function* signOutAgentAccountSteps(
   yield* q.exec(
     q.orm
       .update(a)
-      .set({ signInMethod: null, modelPin: null, routeRevision: sql`${a.routeRevision} + 1` })
+      .set({ signInMethod: null, routeRevision: sql`${a.routeRevision} + 1` })
       .where(eq(a.id, row.id)),
   );
 }

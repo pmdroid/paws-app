@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   ftruncateSync,
   lstatSync,
@@ -16,13 +15,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { AgentProfile } from "../config";
-import { agentAccessProfile } from "./access-profiles";
-
-const OPENCODE_CREDENTIAL = ".paws/opencode-credential.json";
-const GOOGLE_AI_PLAN_CREDENTIAL = ".paws/opencode-google-ai-plan.json";
-const OPENCODE_TURN = fileURLToPath(new URL("./opencode-turn.ts", import.meta.url));
+import { agentRunner, type AgentRunnerSide } from "../plugins";
 
 const runtimeDirectory = () => `/run/user/${process.getuid!()}`;
 
@@ -49,7 +42,7 @@ async function controlUnit(args: string[]) {
 }
 
 export function sandboxedLaunch(input: {
-  agent: AgentProfile["agent"];
+  agent: string;
   command: string;
   args: readonly string[];
   env: Record<string, string>;
@@ -57,15 +50,17 @@ export function sandboxedLaunch(input: {
   scratch: string;
   home: string;
   writable?: string;
-  openCodeHome?: string;
-  codexTurnHome?: string;
+  turnHome?: string;
 }) {
-  const access = agentAccessProfile(input.agent);
-  if (!access) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
+  const side = agentRunner(input.agent);
+  if (!side) throw new Error(`${input.agent} can't run in a sandboxed helper turn`);
+  const { access, database } = side as AgentRunnerSide;
   const scratch = plainDirectory(input.scratch, "");
   const writable = input.writable ? [plainDirectory(input.cwd, input.writable)] : [];
   const env: Record<string, string> = Object.fromEntries(
-    Object.entries(input.env).filter(([key]) => key !== "DOCKER_HOST" && key !== "OPENCODE_DB"),
+    Object.entries(input.env).filter(
+      ([key]) => key !== "DOCKER_HOST" && key !== database?.variable,
+    ),
   );
   // Security: The service manager launches the helper outside the wrapper's process group.
   if (process.env.PAWS_RUNNER_EXECUTION_TAG)
@@ -80,64 +75,66 @@ export function sandboxedLaunch(input: {
     "NoNewPrivileges=yes",
     "PrivateUsers=yes",
     "RestrictAddressFamilies=AF_INET AF_INET6",
-    "InaccessiblePaths=/run/user -/run/paws-agent-docker -/run/paws-docker -/run/dbus",
+    // Security: The helper runs as the runner's user, so hide the runner's token and sign-ins.
+    "InaccessiblePaths=/run/user -/run/paws-agent-docker -/run/dbus -/var/lib/paws-runner",
     "RuntimeMaxSec=900",
     `ReadWritePaths=${[scratch, ...writable].join(" ")}`,
   ];
   let command = [input.command, ...input.args];
   let cwd = input.cwd;
-  if (access.sessions === null && input.openCodeHome) {
-    const data = plainDirectory(input.openCodeHome, "");
+  if (database && input.turnHome) {
+    const data = plainDirectory(input.turnHome, "");
     properties.push(`ReadWritePaths=${data}`);
-    env.OPENCODE_DB = join(data, ".local/share/opencode/opencode.db");
-  } else if (access.sessions === null) {
-    const data = plainDirectory(scratch, "opencode");
-    plainDirectory(input.home, ".config/opencode");
+    env[database.variable] = join(data, ".local/share", database.file);
+  } else if (database) {
+    const data = plainDirectory(scratch, input.agent);
+    const file = join(data, "share", database.file);
+    plainDirectory(input.home, database.settings);
     properties.push(`TemporaryFileSystem=${data}:mode=0700`);
     Object.assign(env, {
       XDG_DATA_HOME: join(data, "share"),
       XDG_STATE_HOME: join(data, "state"),
       XDG_CACHE_HOME: join(data, "cache"),
-      OPENCODE_DB: join(data, "share", "opencode", "opencode.db"),
+      [database.variable]: file,
     });
     command = [
       process.execPath,
       "--no-env-file",
       "--config=/dev/null",
-      OPENCODE_TURN,
-      existsSync(join(input.home, GOOGLE_AI_PLAN_CREDENTIAL))
-        ? join(input.home, GOOGLE_AI_PLAN_CREDENTIAL)
-        : join(input.home, OPENCODE_CREDENTIAL),
-      env.OPENCODE_DB!,
+      database.turnScript,
+      database.signInFile(input.home),
+      file,
       input.cwd,
       ...command,
     ];
     cwd = scratch;
-  } else {
+  } else if (access.sessions) {
     const sessions = plainDirectory(input.home, access.sessions);
     properties.push(`BindPaths=${plainDirectory(scratch, "sessions")}:${sessions}`);
   }
   let marker: string | undefined;
-  if (input.codexTurnHome) {
-    const data = plainDirectory(input.codexTurnHome, "");
+  if (input.turnHome && !database) {
+    const data = plainDirectory(input.turnHome, "");
+    const own = access.homeVariable;
     const root = dirname(data);
     const parent = dirname(root);
-    const prefix = ".paws-codex-" + createHash("sha256").update(input.home).digest("hex") + "-";
+    const prefix = `.paws-${input.agent}-${createHash("sha256").update(input.home).digest("hex")}-`;
     if (
-      input.agent !== "codex" ||
-      data !== input.codexTurnHome ||
-      data !== env.CODEX_HOME ||
+      !access.turnHome ||
+      !own ||
+      data !== input.turnHome ||
+      data !== env[own.name] ||
       Number(statfsSync(data).type) !== 0x01021994 ||
-      basename(data) !== ".codex" ||
+      basename(data) !== own.folder ||
       (parent !== input.home && parent !== "/dev/shm") ||
       !basename(root).startsWith(prefix) ||
       !/^([0-7][0-9A-HJKMNP-TV-Z]{25})$/.test(basename(root).slice(prefix.length))
     )
-      throw new Error("Invalid Codex turn directory");
+      throw new Error(`Invalid ${side.label} turn directory`);
     for (const folder of [root, data]) {
       const info = lstatSync(folder);
       if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0)
-        throw new Error("Unsafe Codex turn directory");
+        throw new Error(`Unsafe ${side.label} turn directory`);
     }
     marker = join(root, ".helper-unit");
     writeFileSync(marker, unit, { mode: 0o600, flag: "wx" });
