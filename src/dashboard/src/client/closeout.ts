@@ -18,6 +18,7 @@ import { durationLabel, esc } from "./format";
  * five-second poll does not fold rows back up.
  */
 export interface CloseoutView {
+  linkedChecks?: boolean;
   attempt: Record<string, number>;
   open: Record<string, boolean>;
   issueCheck?: Record<string, string>;

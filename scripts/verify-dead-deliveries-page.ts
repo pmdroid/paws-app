@@ -78,7 +78,7 @@ try {
     const detailed = page.locator('#issue-view-toggle[data-mode="detailed"]');
     if (await detailed.isVisible()) await detailed.click();
     await page.locator('.issue-layout[data-issue-view="detailed"]').waitFor();
-    const toggle = page.locator('#issue-rail-toggle[aria-expanded="false"]');
+    const toggle = page.locator(".work-details-open");
     if (await toggle.isVisible()) await toggle.click();
     const section = page.locator("#dead-deliveries");
     await expect(section.getByRole("heading", { name: "Delivery" })).toBeVisible();

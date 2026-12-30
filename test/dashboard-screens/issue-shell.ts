@@ -64,10 +64,8 @@ export default [
       if (await page.locator("#issue-request [data-request-description]").isVisible()) return;
       await page.locator("#issue-request-toggle").click();
       await page.locator("#issue-description").waitFor();
-      const toggle = page.locator("#issue-rail-toggle");
-      if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
-      await page.locator("#issue-details").waitFor({ state: "hidden" });
-      await page.locator("#issue-description").waitFor();
+      if (await page.locator(".work-request").count())
+        await page.locator(".work-request[open]").waitFor();
     },
   },
   {

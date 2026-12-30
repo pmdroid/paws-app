@@ -543,6 +543,7 @@ import {
   listRunsSteps,
   itemFiledIssuesSteps,
   type Job,
+  CONTROL_JOB_MS,
   type JobLoop,
   type JobContext,
   type OutboxDispatcher,
@@ -641,12 +642,13 @@ import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../
 import {
   createAdmission,
   dispatch,
+  SCHEDULER_TICK_MS,
   type IssueVmPlacement,
   type ItemAdmission,
   type ItemWait,
   type SchedulerOptions,
 } from "../scheduler";
-import { isIssueSourceRateLimit } from "../core";
+import { isIssueSourceRateLimit, untilAborted } from "../core";
 import {
   ASK_TEAM_REASON,
   answerSteps,
@@ -1235,6 +1237,7 @@ export class Orchestrator {
       expires: number;
     }
   >();
+  private readonly repositoryReadRetries = new Map<string, number>();
   private readonly repositoryReads = new Set<string>();
   private readonly repositoryPasses = new Set<Promise<void>>();
   private readonly notedRunnerTests = new Set<string>();
@@ -9540,13 +9543,19 @@ export class Orchestrator {
     if (failure?.status === "rejected") throw failure.reason;
   }
 
-  async reconcileExecution(): Promise<void> {
+  async reconcileExecution(signal = AbortSignal.timeout(CONTROL_JOB_MS)): Promise<void> {
     if (this.options.executes === false) return;
-    await this.releaseStaleOperations();
-    await this.forgetEndedItems();
-    await reconcileStoppedBlockers(this.store, this.now());
-    await this.deliverPendingSessionMessages();
-    await this.dispatch();
+    await untilAborted(signal, async () => {
+      await this.releaseStaleOperations();
+      signal.throwIfAborted();
+      await this.forgetEndedItems();
+      signal.throwIfAborted();
+      await reconcileStoppedBlockers(this.store, this.now());
+      signal.throwIfAborted();
+      await this.deliverPendingSessionMessages();
+      signal.throwIfAborted();
+      await this.dispatch(signal);
+    });
   }
 
   private async forgetEndedItems(): Promise<void> {
@@ -9801,7 +9810,7 @@ export class Orchestrator {
     return completedDependencies(yield* landedItemBlockersSteps(q, itemId));
   }
 
-  private async dispatch(): Promise<void> {
+  private async dispatch(signal?: AbortSignal): Promise<void> {
     if (this.options.executes === false) return;
     const { ownerHasRunner, itemRunners, issueVm } = this.options;
     const placement = {
@@ -9824,6 +9833,8 @@ export class Orchestrator {
       );
       config = null;
     }
+    for (const [id, retryAt] of this.repositoryReadRetries)
+      if (retryAt <= this.now()) this.repositoryReadRetries.delete(id);
     for (const [id, entry] of this.repositoryAdmissions)
       if (entry.expires + STALE_ADMISSION_KEEP_MS <= this.now())
         this.repositoryAdmissions.delete(id);
@@ -9840,6 +9851,7 @@ export class Orchestrator {
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
       },
       ...(await this.options.scheduling?.()),
+      signal,
       ...(this.options.codeHostMissing ? { codeHostMissing: true } : {}),
       codeHostLabel: this.options.codeHostLabel,
       ...(merge
@@ -9908,26 +9920,18 @@ export class Orchestrator {
     const current = entry?.version === item.version ? entry : undefined;
     if (current && current.expires > this.now()) return current;
     afterCommit(q, () => {
-      if (this.shuttingDown || this.repositoryReads.has(item.id) || this.repositoryReads.size >= 4)
+      if (
+        this.shuttingDown ||
+        this.repositoryReadRetries.has(item.id) ||
+        this.repositoryReads.has(item.id) ||
+        this.repositoryReads.size >= 4
+      )
         return;
       this.repositoryReads.add(item.id);
       const pass: Promise<void> = this.readRepositoryAdmission(item)
         .then(
-          () => {
-            this.repositoryReads.delete(item.id);
-            if (!this.shuttingDown)
-              return this.dispatch().catch((error: unknown) =>
-                journalCaught(
-                  error,
-                  "orchestrator.repositoryAdmission.dispatch",
-                  item.id,
-                  undefined,
-                  this.options.journal,
-                ),
-              );
-          },
+          () => true,
           (error: unknown) => {
-            this.repositoryReads.delete(item.id);
             journalCaught(
               error,
               "orchestrator.readRepositoryAdmission",
@@ -9935,7 +9939,23 @@ export class Orchestrator {
               undefined,
               this.options.journal,
             );
+            if (!(error instanceof Error && error.name === "TimeoutError")) return false;
+            this.repositoryReadRetries.set(item.id, this.now() + SCHEDULER_TICK_MS);
+            return true;
           },
+        )
+        .then((redispatch) => {
+          this.repositoryReads.delete(item.id);
+          if (redispatch && !this.shuttingDown) return this.dispatch();
+        })
+        .catch((error: unknown) =>
+          journalCaught(
+            error,
+            "orchestrator.repositoryAdmission.dispatch",
+            item.id,
+            undefined,
+            this.options.journal,
+          ),
         )
         .finally(() => {
           this.repositoryPasses.delete(pass);
@@ -9968,7 +9988,12 @@ export class Orchestrator {
     return (this.repositoryAdmissions.get(itemId)?.expires ?? 0) <= this.now();
   }
 
-  private async readRepositoryAdmission(item: WorkItemRecord) {
+  private readRepositoryAdmission(item: WorkItemRecord) {
+    const signal = AbortSignal.timeout(60_000);
+    return untilAborted(signal, () => this.loadRepositoryAdmission(item, signal));
+  }
+
+  private async loadRepositoryAdmission(item: WorkItemRecord, signal: AbortSignal) {
     const repository = await this.repositoryBeforeSelection(item)
       .then((known) => known ?? this.suggestedRepository(item))
       .catch((error: unknown) => {
@@ -9981,6 +10006,7 @@ export class Orchestrator {
         );
         return null;
       });
+    signal.throwIfAborted();
     let file: RepositoryConfig | undefined;
     if (repository && !this.lacksCodeHost(repository)) {
       if (this.repositoryAdmissions.get(item.id)?.version !== item.version)
@@ -9988,7 +10014,8 @@ export class Orchestrator {
       const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
       const retry = this.pendingPolicyRead(key);
       if (!retry || this.now() >= retry.at) {
-        file = await this.readRepositoryFile(item.id, repository);
+        file = await this.readRepositoryFile(item.id, repository, undefined, signal);
+        signal.throwIfAborted();
         try {
           if (file.kind === "unavailable")
             throw new PolicyReadUnavailable(file.error!, file.retryAfterMs, REPOSITORY_CONFIG_PATH);
@@ -10000,6 +10027,7 @@ export class Orchestrator {
         }
       }
     }
+    signal.throwIfAborted();
     this.repositoryAdmissions.set(item.id, {
       version: item.version,
       repository,
@@ -10324,6 +10352,7 @@ export class Orchestrator {
     itemId: string | null,
     repository: Pick<RepositoryBinding, "owner" | "repo">,
     q?: Q,
+    signal?: AbortSignal,
   ): Promise<RepositoryConfig> {
     const key = `${repositoryIdOf(repository)}/${REPOSITORY_CONFIG_PATH}`;
     // Why: A caller with an open transaction can't wait for a second one, and only CI reads need it.
@@ -10337,7 +10366,9 @@ export class Orchestrator {
     try {
       const readAt = this.now();
       const path = mirrorPath(this.options.pawsRoot, repository.owner, repository.repo);
-      const file = await this.options.readRepositoryConfig(path, commit);
+      signal?.throwIfAborted();
+      const file = await this.options.readRepositoryConfig(path, commit, signal);
+      signal?.throwIfAborted();
       const main = commit === undefined ? file.mainCommit : undefined;
       if (itemId && main) {
         const record = () => this.recordMirrorPolicy(itemId, repository, path, main, readAt, false);
@@ -10351,6 +10382,7 @@ export class Orchestrator {
       }
       return file;
     } catch (error) {
+      signal?.throwIfAborted();
       journalCaught(
         error,
         "orchestrator.readRunRepositoryConfig",
