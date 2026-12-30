@@ -57,7 +57,7 @@ The build then takes these three files only from that folder. It checks each aga
 ## Check
 
 ```sh
-sudo /opt/paws-runner/deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-0.1.151-arm64.raw
+sudo /opt/paws-runner/deploy/issue-vm/base-disk.sh check /var/lib/paws-issue-vm/paws-issue-vm-20261017-runner-0.1.156-arm64.raw
 ```
 
 `check` also needs `ssh` and `ssh-keygen`. It verifies the image against `SHA256SUMS` beside it, inspects a copy the same way the build does, boots that copy with a throwaway `paws` user and SSH key, and waits for SSH. Over SSH it checks that the VM made its own machine id and SSH host keys, has no runner enrollment, runs a container on Docker, reaches the agents' rootless Docker daemon, starts and deletes a kind cluster, and has `vm.overcommit_memory=1`. Run from a paws-app checkout, it then copies that checkout (its committed `HEAD`) into the VM and runs `bun install --frozen-lockfile` and `bun run knip` there with the runner's Bun, on the default 4 GB VM. Run from the package, it skips that step and says so.
