@@ -1043,11 +1043,11 @@ async function admit(
       const { item, capped } = attempt;
       if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
         continue;
+      yield* claimPriority(item);
       if (failed.has(item.id)) {
         releaseFailed(item);
         continue;
       }
-      yield* claimPriority(item);
       // Invariant: A new issue VM is only for an item with no usable one, never when the item is waiting briefly for its previous runner or blocked by account/policy refusals.
       const vm = yield* liveVmFor(item.id);
       if (vm && "wait" in vm) {
