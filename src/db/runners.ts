@@ -22,7 +22,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField, jsonText } from "./json-text";
+import { jsonField } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
