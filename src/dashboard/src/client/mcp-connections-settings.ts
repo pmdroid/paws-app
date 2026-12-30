@@ -96,7 +96,7 @@ function connectionRow(connection: Connection): string {
           ? "All repositories you can see"
           : connection.repositories.join(", "),
     },
-    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
+    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}${actions}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}`,
   )}</div>`;
 }
 
@@ -105,7 +105,7 @@ function connectRow(origin: string, empty: boolean): string {
   return settingsRow(
     {
       label: "Connect a client",
-      hint: "MCP clients you sign in to Paws. They can read Paws; one you let add work can also ask to start it.",
+      help: "Connected MCP clients can read Paws. Clients with permission to add work can also request a start.",
     },
     `${empty ? '<p class="ds-hint">No connections yet.</p>' : ""}<p class="ds-hint">Add <code>${esc(endpoint)}</code> as an MCP server in your client, then sign in when it asks. In Claude Code, run <code>claude mcp add --transport http paws ${esc(endpoint)}</code>.</p>`,
   );

@@ -1,3 +1,4 @@
+import { SettingsHelp } from "./ui/settings-help";
 import { checksPath } from "./repository-path";
 import { RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import {
@@ -940,7 +941,13 @@ function Preview({
   const judged = new URLSearchParams(asked);
   return (
     <section className="repo-preview" aria-label="Preview">
-      <h2>Which checks would run?</h2>
+      <h2>
+        Which checks would run?
+        <SettingsHelp
+          label="check preview"
+          text="File paths have no line counts, so max_lines and minChangedLines aren't checked. Paws uses the first matching routing rule. Select that rule to preview its profile."
+        />
+      </h2>
       <form onSubmit={submit}>
         <label>
           Changed files, one per line
@@ -963,11 +970,7 @@ function Preview({
           Show checks
         </Button>
       </form>
-      <p className="ds-hint">
-        Line counts aren't known here, so <code>max_lines</code> and <code>minChangedLines</code>{" "}
-        aren't checked. Paws gives work the first routing rule that fits it, so choose that rule to
-        see its profile.
-      </p>
+      <p className="ds-hint">This preview skips checks that need line counts.</p>
       <div aria-live="polite">
         {asked && !loading && error && <p role="alert">{error}</p>}
         {asked && !loading && !error && preview && (

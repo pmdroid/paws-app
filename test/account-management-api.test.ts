@@ -322,6 +322,16 @@ describePglite((connect) => {
       expect(await usable()).toBe(false);
       expect((await put("sample")).status).toBe(200);
       const [key] = await saved();
+      const checkPath = "/provider-keys/key/check";
+      expect(await send("POST", checkPath)).toEqual({
+        status: 200,
+        text: JSON.stringify({ ok: true }),
+      });
+      expect((await send("DELETE", checkPath)).status).toBe(405);
+      checked.setOffline(true);
+      expect((await send("POST", checkPath)).status).toBe(503);
+      checked.setOffline(false);
+      expect(await saved()).toEqual([key!]);
       expect(key).toMatchObject({ agent: id, provider: "key", label: "Sample" });
       expect(await usable()).toBe(true);
       const listed = await send("GET");
@@ -339,6 +349,7 @@ describePglite((connect) => {
           { ...state, saved: false, state: "missing" },
         ]);
         expect((await send("DELETE", "/" + key!.id, undefined, other)).status).toBe(403);
+        expect((await send("POST", checkPath, { userId: "ada" }, other)).status).toBe(404);
         expect((await send("DELETE", "/provider-keys/key", undefined, other)).status).toBe(200);
         expect(await saved()).toEqual([key!]);
       }

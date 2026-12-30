@@ -2,6 +2,7 @@ import { CircleCheck, CircleAlert, Plug, Server, Users, User, Link2 } from "luci
 import { useEffect, useState } from "react";
 import { AGENTS_API_PATH, type InstalledAgentsResponse } from "../agents";
 import { journalCaught } from "../journal";
+import { SettingsRow } from "./ui/design";
 import { Button } from "./ui/button";
 
 type Allowance = { inUse: number; limit: number; grantEndsAt: number | null };
@@ -21,6 +22,7 @@ type Review = {
   setup?: Facts;
   sources?: Source[];
   network?: Network;
+  repositories?: string[];
 };
 type Props = {
   member: boolean;
@@ -58,7 +60,7 @@ function Row({
   );
 }
 
-export function Review({ member, name, identity, workflow, provider, team }: Props) {
+function useReview(member: boolean, provider: boolean, joining = false) {
   const [attempt, retry] = useState(0);
   const [data, set] = useState<Review>({});
   useEffect(() => {
@@ -78,23 +80,98 @@ export function Review({ member, name, identity, workflow, provider, team }: Pro
         if (!controller.signal.aborted) journalCaught(caught, "onboarding.review", null);
       }
     };
-    void read<InstalledAgentsResponse>(AGENTS_API_PATH, ({ agents }) => ({
-      agents: new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(
-        agents.map((a) => a.label),
-      ),
-    }));
+    if (!joining)
+      void read<InstalledAgentsResponse>(AGENTS_API_PATH, ({ agents }) => ({
+        agents: new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(
+          agents.map((a) => a.label),
+        ),
+      }));
     void read<Facts>("/api/setup", (setup) => ({ setup }));
     if (member) {
-      void read<{ sources: Source[] }>("/api/settings/issue-sources/identities", ({ sources }) => ({
-        sources,
-      }));
+      if (joining)
+        void read<{ repositories: string[] }>("/api/repositories", ({ repositories }) => ({
+          repositories,
+        }));
+      else
+        void read<{ sources: Source[] }>(
+          "/api/settings/issue-sources/identities",
+          ({ sources }) => ({
+            sources,
+          }),
+        );
       void read<{ allowance: Allowance }>("/api/runners/issue-vms", ({ allowance }) => ({
         allowance,
       }));
     } else if (provider)
       void read<Network>("/api/settings/network-setup", (network) => ({ network }));
     return () => controller.abort();
-  }, [attempt, member, provider]);
+  }, [attempt, member, provider, joining]);
+  return { data, retry };
+}
+export function MemberAccess({ identity }: { identity: string }) {
+  const {
+    data: { repositories, setup, allowance },
+  } = useReview(true, false, true);
+  const slots = allowance ? Math.max(0, allowance.limit - allowance.inUse) : undefined;
+  return (
+    <div className="ob-current" data-design-primitive="">
+      <div className="ws-layout no-side">
+        <div className="settings-body">
+          <SettingsRow label="Your account">{identity}</SettingsRow>
+          <SettingsRow
+            label="Workspace role"
+            help="Your admin manages integrations, projects and machine capacity."
+          >
+            Member
+          </SettingsRow>
+          <SettingsRow
+            label={repositories?.length === 1 ? "Repository" : "Repositories"}
+            help="Your workspace admin controls which repositories you can use."
+          >
+            {!repositories ? (
+              "Unavailable"
+            ) : repositories.length === 0 ? (
+              "None available"
+            ) : repositories.length === 1 ? (
+              <code>{repositories[0]}</code>
+            ) : (
+              <details>
+                <summary>{repositories.length} available</summary>
+                {repositories.map((name) => (
+                  <div key={name}>
+                    <code>{name}</code>
+                  </div>
+                ))}
+              </details>
+            )}
+          </SettingsRow>
+          <SettingsRow label="Execution">
+            {slots === undefined ? (
+              "Unavailable"
+            ) : slots === 0 ? (
+              allowance?.limit ? (
+                "All VM slots in use"
+              ) : (
+                "No VM slots assigned"
+              )
+            ) : (
+              <span className="guide-success">
+                <CircleCheck size={14} />
+                {slots} VM {slots === 1 ? "slot" : "slots"} available
+              </span>
+            )}
+          </SettingsRow>
+          <SettingsRow label="Who pays" help="Your workspace admin sets this for all members.">
+            {!setup ? "Unavailable" : setup.workspacePays ? "Workspace pays" : "Each member pays"}
+          </SettingsRow>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Review({ member, name, identity, workflow, provider, team }: Props) {
+  const { data, retry } = useReview(member, provider);
   const { agents, setup, allowance, sources, network } = data;
   const available = allowance && allowance.limit > allowance.inUse;
   const verified = !!network?.routes?.length && network.routes.every((r) => r.verifiedAt !== null);
@@ -224,7 +301,7 @@ export function Review({ member, name, identity, workflow, provider, team }: Pro
         !setup ||
         (member && (!allowance || !sources)) ||
         (!member && provider && !network)) && (
-        <Button variant="outline" onClick={() => retry(attempt + 1)}>
+        <Button variant="outline" onClick={() => retry((current) => current + 1)}>
           Refresh access
         </Button>
       )}

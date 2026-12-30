@@ -1,3 +1,4 @@
+import { SettingsHelp } from "./settings-help";
 import { Search } from "lucide-react";
 import { type ComponentProps, type ReactNode } from "react";
 import type { ItemState } from "../../contract";
@@ -207,25 +208,39 @@ export function FilterField({
   );
 }
 
-export function SettingsSection({ children }: { children: ReactNode }) {
-  return <h2 className="ds-settings-section">{children}</h2>;
+export function SettingsSection({ children, help }: { children: ReactNode; help?: string }) {
+  return (
+    <h2 className="ds-settings-section">
+      {children}
+      {help && typeof children === "string" && <SettingsHelp label={children} text={help} />}
+    </h2>
+  );
 }
 
 export function SettingsRow({
   label,
   controlId,
   hint,
+  help,
   children,
 }: {
   label: ReactNode;
   controlId?: string;
   hint?: ReactNode;
+  help?: string;
   children: ReactNode;
 }) {
   return (
     <div className="ds-setting">
       <div>
         {controlId ? <label htmlFor={controlId}>{label}</label> : <span>{label}</span>}
+        {help && typeof label === "string" && (
+          <SettingsHelp
+            label={label}
+            text={help}
+            descriptionId={controlId && !hint ? controlId + "-hint" : undefined}
+          />
+        )}
         {hint && (
           <p id={controlId && `${controlId}-hint`} className="ds-hint">
             {hint}

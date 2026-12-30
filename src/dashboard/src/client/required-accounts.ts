@@ -16,15 +16,8 @@ const choices = {
   api_key: "API key",
   either: "Subscription or API key",
 };
-const effects = [
-  ["Not required", "no rule. A member's work runs on any login they have."],
-  ["Subscription", "a member's work runs only on their plan login."],
-  ["API key", "a member's work runs only on their API key."],
-  ["Subscription or API key", "either one works."],
-] as const;
-const explained = `<p class="ds-hint">Choose which login each member needs for an agent. Paws asks members without it to sign in. Nothing is required until you save a choice, and work that already started isn't affected.</p>
-<ul class="ds-hint">${effects.map(([choice, effect]) => `<li><b>${choice}</b>: ${effect}</li>`).join("")}</ul>
-<p class="ds-hint">These rules don't count for work that the workspace pays for.</p>`;
+const explained =
+  "For new work paid by members, require a plan login, an API key, or either one. Choose Not required to allow any login. Paws prompts members who need to sign in. Saving leaves current work and workspace-paid work unchanged.";
 const labels = { ready: "Ready", wrong_type: "Wrong type", expired: "Expired", missing: "Missing" };
 type Agents = readonly InstalledAgent[] | null;
 type Requirements = Record<string, keyof typeof choices>;
@@ -149,7 +142,7 @@ export function createRequiredAccounts() {
         page = Math.max(0, Math.min(page, Math.ceil(view.members.length / 50) - 1));
         renderMarkup(
           root,
-          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${ids.size ? explained : ""}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
+          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements", ids.size ? explained : undefined)}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
           { preserveEdits: false },
         );
         if (root.closest(".ws-layout"))

@@ -376,6 +376,11 @@
   grid-column: 1/-1;
 }
 .setup-guide .ob-nav-step {
+  min-height: 39px;
+  padding: 10px 8px;
+  gap: 10px;
+  align-items: baseline;
+  line-height: 18px;
   font-size: var(--t-body);
   font-weight: 400;
 }
@@ -393,6 +398,12 @@
 }
 .setup-guide .ob-nav-step:enabled svg {
   color: var(--ok-text);
+}
+.setup-guide footer :is(.guide-primary, .guide-quiet) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
 }
 .setup-guide .guide-content {
   padding: 22px 0 var(--s-5);
@@ -413,29 +424,77 @@
   font-size: var(--t-body);
   color: var(--g7);
 }
-.setup-guide .guide-choices {
-  gap: var(--s-2);
+.setup-guide .ob-index {
+  width: calc(100% - 32px);
+  max-width: 696px;
+  margin: clamp(44px, 8vh, 94px) auto 0;
+  line-height: 1.55;
 }
-.setup-guide .guide-choice {
-  font-size: var(--t-body);
-  min-height: 68px;
-  padding: var(--s-3) var(--s-4);
-  border-radius: var(--radius-m);
+.ob-index > .ob-back {
+  margin-top: var(--s-5);
 }
-.setup-guide .guide-choice strong {
-  font-size: var(--t-body);
-  font-weight: 550;
+.ob-option .ob-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
 }
-.setup-guide .guide-choice small {
+.ob-option .ob-meta {
+  white-space: nowrap;
+}
+.ob-options {
+  border-top: 1px solid var(--g3);
+}
+.ob-option {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  min-height: 104px;
+  padding: 18px 4px;
+  color: var(--g9);
+  text-decoration: none;
+  border-bottom: 1px solid var(--g3);
+}
+.ob-option:hover {
+  background: var(--g1);
+}
+.ob-option:hover strong,
+.ob-option:hover > svg {
+  color: var(--accent);
+}
+.ob-option strong {
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.ob-mark {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--g3);
+  border-radius: 9px;
+  background: var(--g1);
+  color: var(--g8);
+}
+.ob-option:hover .ob-mark {
+  background: var(--accent-bg);
+  color: var(--accent-fg);
+  border-color: transparent;
+}
+.ob-option .ob-sub {
+  display: block;
+  font-weight: 500;
+  margin: 3px 0;
+}
+.ob-option small,
+.ob-meta,
+.ob-option > svg {
   font-size: var(--t-meta);
-}
-.setup-guide .guide-symbol {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-m);
-}
-.setup-guide .guide-symbol svg {
-  width: 20px;
+  color: var(--g7);
 }
 .setup-guide footer {
   border-top: var(--hair);
@@ -482,4 +541,31 @@
   .setup-guide .guide-content {
     padding-top: var(--s-2);
   }
+}
+
+@media (max-width: 767px) {
+  .setup-guide .ob-index {
+    margin-top: 30px;
+  }
+  .setup-guide .guide-tools > button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  .ob-option {
+    padding: 15px 0;
+    gap: 10px;
+    align-items: start;
+  }
+  .ob-option > svg {
+    margin-top: var(--s-1);
+  }
+  .ob-option .ob-mark {
+    width: 30px;
+    height: 30px;
+  }
+}
+body:has(.guide-signin) .ds-topbar {
+  display: none;
 }

@@ -99,6 +99,10 @@ test("Queue and limits follows Storage and has one form with a Queue and a Time 
   expect(ids.indexOf("limits")).toBe(ids.indexOf("storage") + 1);
   await mounted();
   expect(window.document.querySelectorAll("form")).toHaveLength(1);
+  expect(find("#time-default-implementation-hint")?.getAttribute("role")).toBe("tooltip");
+  expect(find("#time-default-implementation-hint")?.getAttribute("popover")).toBe("auto");
+  expect(find("#queue-start-timeout-hint")?.getAttribute("role")).toBe("tooltip");
+  expect(find("#queue-start-timeout-default")?.hasAttribute("popover")).toBe(false);
   expect(text("#time-default-implementation-hint")).toContain(
     "Closeout, including verify stages, and fix rounds run outside this limit.",
   );

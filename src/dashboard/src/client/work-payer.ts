@@ -62,7 +62,7 @@ function markup(view: View, editing: string | null, confirming: boolean) {
       : settingsRow(
           {
             label: workspace ? "The workspace pays" : "Each member pays",
-            hint: workspace
+            help: workspace
               ? "New work uses the workspace's keys. Members need no agent account."
               : "Work runs on the agent account of the person who asked for it.",
           },
@@ -177,8 +177,13 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     const keyAction = button?.dataset.keyAction;
     const name = button?.dataset.provider;
     if (action === "retry") void run(() => load());
+    if (keyAction === "check" && name)
+      void change(
+        () => call(keyPath(name) + "/check", "POST"),
+        `${nameOf(name)} accepted the saved key.`,
+      );
     if (keyAction === "cancel") paint();
-    if (keyAction === "replace" && name) {
+    if ((keyAction === "replace" || keyAction === "add") && name) {
       paint("", false, name);
       root.querySelector<HTMLInputElement>(`#${CSS.escape(providerKeyInput(name))}`)?.focus();
     }

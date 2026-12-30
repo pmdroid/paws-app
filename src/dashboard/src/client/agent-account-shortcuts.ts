@@ -19,7 +19,7 @@ export function agentAccountShortcut(key: string): boolean {
   const active = document.activeElement;
   if (key === "n") {
     const option = root.querySelector<HTMLElement>(
-      "[data-sign-in-option] input, [data-sign-in-option] button",
+      "[data-sign-in-option] input, [data-sign-in-option] button:not(.ds-help-trigger)",
     );
     focusAccount(option);
     return option !== null;

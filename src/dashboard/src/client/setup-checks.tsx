@@ -1,3 +1,4 @@
+import { SetupRail } from "./setup-rail";
 import { GuideLauncher } from "./onboarding";
 import { checksPath } from "./repository-path";
 import { useEffect, useState, type ReactNode } from "react";
@@ -15,7 +16,7 @@ import { runningCodeHost } from "./running-code-host";
 import { addLocalFolder, listFolders, type LocalFolder } from "./local-folders";
 import type { FolderList } from "./folder-picker";
 import { Button } from "./ui/button";
-import { SettingsRow as Row, SettingsSection as Section, StatusGlyph } from "./ui/design";
+import { SettingsRow as Row, SettingsSection as Section } from "./ui/design";
 import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
 import type { ViewStatus } from "./issue-tracker";
 
@@ -126,11 +127,9 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
           space for an issue VM.
         </p>
       </details>
-      <Section>Folders on this computer</Section>
-      <p className="muted-copy">
-        Paws works on a private copy of committed files. Accepting a code change adds a new branch
-        to your folder.
-      </p>
+      <Section help="Paws works on a private copy of committed files. Accepting a code change adds a new branch to your folder.">
+        Folders on this computer
+      </Section>
       {data.policies.map((p) => (
         <Row key={p.id} label={p.name} hint={p.detail}>
           <a className="ws-link" href={routeHref({ view: "repositories", id: p.id })}>
@@ -157,6 +156,8 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
             disabled={busy}
             onChange={(e) => choose(e.target.value)}
           />
+        </Row>
+        <Row label="Folder browser">
           <Button variant="neutral" type="button" disabled={busy} onClick={() => void browse(null)}>
             Browse
           </Button>
@@ -408,7 +409,7 @@ function steps(data: SetupData, admin: boolean, refresh: () => void): Step[] {
           {admin && (
             <Row
               label="Coding agents"
-              hint="Install each coding agent with a compatible provider. Each repository selects its agents in .agents/paws.yaml."
+              help="Install each coding agent with a compatible provider. Each repository selects its agents in .agents/paws.yaml."
             >
               {jump(
                 workspace("plugins") + (missing === "missing" ? "#packages" : ""),
@@ -483,7 +484,6 @@ export function Onboarding({ summary }: { summary: (value: ViewStatus | null) =>
   const [error, fail] = useState("");
   const [version, retry] = useState(0);
   const [selected, select] = useState(location.hash.slice(1));
-  const [mobile, toggle] = useState(false);
   const refresh = () => retry((v) => v + 1);
   useEffect(() => {
     const abort = new AbortController();
@@ -507,7 +507,6 @@ export function Onboarding({ summary }: { summary: (value: ViewStatus | null) =>
     };
   }, [admin, version]);
   const sequence = data ? steps(data, admin, refresh) : [];
-  const count = sequence.filter((s) => s.complete).length;
   const index = sequence.findIndex((s) => s.id === selected);
   const next = sequence.findIndex((s) => !s.complete);
   const current = index >= 0 ? index : next < 0 ? sequence.length - 1 : next;
@@ -545,90 +544,51 @@ export function Onboarding({ summary }: { summary: (value: ViewStatus | null) =>
     );
   if (!active) return <p role="status">Checking setup…</p>;
   const visit = (id: string) => {
-    toggle(false);
     location.hash = id;
     select(id);
   };
   return (
     <div className="ob-flow">
       <h1 className="sr-only">Onboarding</h1>
-      <div className="ob-track">
-        <a
-          className="ob-back"
-          href={admin ? workspace("overview") : routeHref({ view: "settings" })}
-        >
-          <ArrowLeft size={14} />
-          {admin ? "Workspace settings" : "My settings"}
-        </a>
-        <div className="ob-track-title">
-          <b>
-            {mode}
-            {admin ? " setup" : " · Member"}
-          </b>
-          <span>
-            {count} of {sequence.length}
-          </span>
-        </div>
-        <div
-          className="ob-meter"
-          aria-label="Completed steps"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={sequence.length}
-          aria-valuenow={count}
-        >
-          {sequence.map((s) => (
-            <span key={s.id} data-done={s.complete} />
-          ))}
-        </div>
-        <button
-          type="button"
-          className="ob-mobile-step"
-          aria-expanded={mobile}
-          onClick={() => toggle(!mobile)}
-        >
-          Step {current + 1} of {sequence.length} · {active.title}
-          <ChevronDown size={14} />
-        </button>
-        <nav className="ob-steps" data-open={mobile} aria-label="Setup steps">
-          <ol role="list">
-            {sequence.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className="ob-nav-step"
-                  onClick={() => visit(s.id)}
-                  aria-current={s === active ? "step" : undefined}
-                >
-                  <StatusGlyph
-                    state={s.complete ? "completed" : s === active ? "awaiting_input" : "queued"}
-                    glyphOnly
-                  />
-                  <span>
-                    {s.title}
-                    {s.complete && <small>{s.detail}</small>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </nav>
+      <SetupRail
+        current={current}
+        sequence={sequence}
+        visit={visit}
+        title={mode + (admin ? " setup" : " · Member")}
+        back={
+          <a
+            className="ob-back"
+            href={admin ? workspace("overview") : routeHref({ view: "settings" })}
+          >
+            <ArrowLeft size={14} />
+            {admin ? "Workspace settings" : "My settings"}
+          </a>
+        }
+      >
         <GuideLauncher />
         <button type="button" className="ob-back ob-restart" onClick={refresh}>
           <RefreshCw size={13} />
           Recheck setup
         </button>
-      </div>
+      </SetupRail>
       <div className="ob-current settings-page" key={active.id}>
         <div className="ob-forms ws-layout no-side" data-design-primitive="">
           <div className="settings-body">
             {active.body}
             <div className="ob-footer">
-              {current > 0 && (
+              {current > 0 ? (
                 <Button variant="neutral" onClick={() => visit(sequence[current - 1]!.id)}>
                   <ArrowLeft size={14} />
                   Back
                 </Button>
+              ) : (
+                <a
+                  className="btn compact"
+                  href={admin ? workspace("overview") : routeHref({ view: "settings" })}
+                >
+                  <ArrowLeft size={14} />
+                  Back
+                </a>
               )}
               {current + 1 < sequence.length ? (
                 <Button

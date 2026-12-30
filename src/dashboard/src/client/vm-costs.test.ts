@@ -58,7 +58,12 @@ test("a member sees what they spent this month and can change nothing", async ()
   await open();
   await shows("In use");
   expect(root.textContent).toContain("December 2026$12.40 of $50.00");
-  expect(root.querySelector("form, input, select, textarea, button")).toBeNull();
+  expect(
+    root.querySelector("form, input, select, textarea, button:not(.ds-help-trigger)"),
+  ).toBeNull();
+  expect(
+    [...root.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["About In use", "About This month"]);
   expect(calls.toSorted()).toEqual([
     "GET /api/runners/issue-vms?own=1",
     "GET /api/settings/issue-vm/own-spend",

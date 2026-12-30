@@ -636,6 +636,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const [folded, fold] = useState(false);
     const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
+    const [setup, setSetup] = useState<string>();
     const [workspace, setWorkspace] = useState<string | null>(null);
     const [runners, setRunners] = useState<RunnerPresence | null>(null);
     runnersSeen = (value) => setRunners(value);
@@ -659,6 +660,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const navigating = useRef(false);
     authenticate = (value, name) => {
       setAuthenticated(value);
+      setSetup(
+        value
+          ? undefined
+          : document.querySelector<HTMLElement>("[data-setup-screen]")?.dataset.setupScreen,
+      );
       setWorkspace(name);
       if (!value) {
         setOpen(false);
@@ -730,7 +736,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     return (
       <div
         className="flex min-h-dvh bg-background text-foreground"
-        data-work-view={(authenticated && workView) || undefined}
+        data-work-view={(authenticated && workView) || !!setup || undefined}
         data-page={authenticated ? route.view : undefined}
       >
         <a
@@ -841,8 +847,24 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                   </SheetContent>
                 </Sheet>
               )}
-              <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
+              {setup ? (
+                <div className="ds-crumbs flex items-center">
+                  <div className="workspace-home">
+                    <span className="ds-brand" aria-hidden="true">
+                      P
+                    </span>
+                    <b>Paws</b>
+                  </div>
+                  <span className="ds-crumb-sep" aria-hidden="true">
+                    /
+                  </span>
+                  <span aria-current="page">Onboarding</span>
+                </div>
+              ) : (
+                <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
+              )}
             </div>
+            {setup === "member" && <PageStatus tone="warn" label="Waiting for admin" />}
             {authenticated &&
               (board ||
                 overview ||
@@ -963,7 +985,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                                 ? "settings-scroll settings-page workspace-detail workspace-pane"
                                 : "settings-scroll settings-page personal-settings"
                               : "ds-page extra-page"
-                          : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+                          : setup
+                            ? "ob-scroll"
+                            : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
               }
             >
               {authenticated && nested && (

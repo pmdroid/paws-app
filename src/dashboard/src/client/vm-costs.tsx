@@ -17,7 +17,7 @@ const loadSpend = (signal: AbortSignal) =>
 
 function OwnSpend({ spend }: { spend: VmSpend }) {
   return (
-    <SettingsRow label="This month" hint="Only cloud VMs count toward this UTC month’s limit.">
+    <SettingsRow label="This month" help="Only cloud VMs count toward this UTC month’s limit.">
       {slot(
         vmSpendUsage(
           spend,
@@ -56,7 +56,7 @@ function personalState(vm: PersonalVm) {
 function YourVms({ vms, allowance: { inUse, limit, grantEndsAt } }: OwnVms) {
   return (
     <>
-      <SettingsRow label="In use" hint="Sleeping VMs count until the issue is finished.">
+      <SettingsRow label="In use" help="Sleeping VMs count until the issue is finished.">
         <p data-vm-allowance="">
           {inUse} of {limit} in use
         </p>

@@ -658,6 +658,18 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-secret-help",
+    path: `${path}/agent-tool/mcp`,
+    widths: [1440, 390],
+    ready: '#plugin-page [data-settings-help="notes API key"]',
+    async act(page) {
+      const help = page.locator('#plugin-page [data-settings-help="notes API key"]');
+      await help.getByRole("button").hover();
+      await help.locator("[role=tooltip]:visible").waitFor();
+    },
+    api,
+  },
+  {
     name: "workspace-plugin-rule-suggestions",
     path: `${path}/agent-tool/${rules.name}`,
     widths: [1440, 390],
@@ -673,7 +685,7 @@ export default [
       await tab.route("**/api/settings/probes/collect", (route) =>
         route.fulfill({ json: { message: "2 suggestions.", collection } }),
       );
-      await tab.getByLabel("Rules repository").selectOption("acme/platform");
+      await tab.getByRole("combobox", { name: "Rules repository" }).selectOption("acme/platform");
       await tab.getByText("Sources (1)").first().click();
       await tab.getByRole("checkbox", { name: collection.candidates[0]!.summary }).check();
       await tab.getByRole("button", { name: "Keep selected rules" }).scrollIntoViewIfNeeded();
@@ -751,7 +763,7 @@ export default [
         },
       },
     },
-    act: (tab) => tab.getByLabel("Quiet minutes").scrollIntoViewIfNeeded(),
+    act: (tab) => tab.getByRole("spinbutton", { name: "Quiet minutes" }).scrollIntoViewIfNeeded(),
   },
   {
     name: "workspace-plugin-jira",
@@ -798,7 +810,7 @@ export default [
     ready: "#plugin-page [aria-label=Region]",
     api,
     async act(tab) {
-      await tab.getByLabel("Fill in for …").selectOption("us");
+      await tab.getByRole("combobox", { name: "Fill in for …" }).selectOption("us");
       await tab.getByRole("button", { name: "Save settings" }).scrollIntoViewIfNeeded();
     },
   },

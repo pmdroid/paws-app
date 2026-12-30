@@ -267,7 +267,7 @@ function closeoutLatencyRow(latency: CloseoutLatency): string {
   return settingsRow(
     {
       label: "Turn end to Closeout acceptance",
-      hint: "How long finished agent work waits until Closeout accepts it.",
+      help: "How long finished agent work waits until Closeout accepts it.",
     },
     settingsTable({
       label: "Turn end to Closeout acceptance",
@@ -298,7 +298,7 @@ function repositoryRow(repositories: Repository[]): string {
   return settingsRow(
     {
       label: "By repository",
-      hint: "Total, Closeout and Waiting are medians per issue. Waiting is time spent on a person. Pick a repository to see only its times.",
+      help: "Total, Closeout and Waiting are medians per issue. Waiting is time spent on a person. Pick a repository to see only its times.",
     },
     wideTable({
       label: "By repository",
@@ -434,7 +434,7 @@ function repositoryPicker(view: View): string {
     {
       label: "Repository",
       controlId: "perf-repository",
-      hint: "Applies to the times below. The other sections cover the whole workspace.",
+      help: "Applies to the times below. The other sections cover the whole workspace.",
     },
     `<select id="perf-repository" data-perf-repository aria-describedby="perf-repository-hint"><option value=""${picked ? "" : " selected"}>All repositories</option>${names.map((name) => `<option value="${esc(name)}"${name === picked ? " selected" : ""}>${esc(name)}</option>`).join("")}</select>`,
   );
@@ -493,7 +493,7 @@ function slowestChecks(checks: Check[]): string {
   return settingsRow(
     {
       label: "Slowest Closeout checks",
-      hint: "Waited is time spent waiting for a runner slot or an agent's usage limit.",
+      help: "Waited is time spent waiting for a runner slot or an agent's usage limit.",
     },
     wideTable({
       label: "Slowest Closeout checks",
@@ -589,7 +589,7 @@ function hostRows(data: Data, stepMs: number, missing: string[]): string {
       : settingsRow(
           {
             label: "Event-loop lag",
-            hint: `How long other work waits for the loop. The dashed line is the ${LAG_WARNING_MS} ms warning.`,
+            help: `How long other work waits for the loop. The dashed line is the ${LAG_WARNING_MS} ms warning.`,
           },
           sparkline({
             ...{ id: "perf-lag", name: "Event-loop lag", data, shown: formatMs },
@@ -611,7 +611,7 @@ function hostRows(data: Data, stepMs: number, missing: string[]): string {
       : "",
     memory.length
       ? settingsRow(
-          { label: "Memory", hint: "Memory the Paws process holds." },
+          { label: "Memory", help: "Memory the Paws process holds." },
           sparkline({
             ...{ id: "perf-memory", name: "Memory", data, shown: megabytes, points: memory },
             label: "Latest",
@@ -623,13 +623,13 @@ function hostRows(data: Data, stepMs: number, missing: string[]): string {
       ? settingsRow(
           {
             label: "What blocked the loop longest",
-            hint: "Work that kept everything else in Paws waiting.",
+            help: "Work that kept everything else in Paws waiting.",
           },
           blocking,
         )
       : "",
     queues
-      ? settingsRow({ label: "Queues", hint: "Background jobs and messages to be sent." }, queues)
+      ? settingsRow({ label: "Queues", help: "Background jobs and messages to be sent." }, queues)
       : "",
   ].join("");
 }
@@ -656,7 +656,7 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
     api.p95 === null
       ? ""
       : settingsRow(
-          { label: "Dashboard API", hint: "95% of the dashboard's requests were faster." },
+          { label: "Dashboard API", help: "95% of the dashboard's requests were faster." },
           `<div data-design-primitive><div class="settings-usage" data-perf-reading>${reading(levelStatus(apiLevel(api.p95)), `${formatMs(api.p95)} p95`)}</div></div>`,
         ),
     http.length
@@ -681,7 +681,7 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
       ? settingsRow(
           {
             label: `${hostName} requests by caller`,
-            hint: `Requests per ${per}. Every line uses the same scale, up to ${amount(peak)}.`,
+            help: `Requests per ${per}. Every line uses the same scale, up to ${amount(peak)}.`,
           },
           `<div class="settings-sparks" data-perf-callers>${callers
             .map((entry, index) =>
@@ -700,7 +700,7 @@ function callRows(data: Data, stepMs: number, missing: string[]): string {
       ? settingsRow(
           {
             label: `${hostName} requests left`,
-            hint: `The lowest budget ${host ?? "the code host"} reported at each moment.`,
+            help: `The lowest budget ${host ?? "the code host"} reported at each moment.`,
           },
           sparkline({
             ...{
