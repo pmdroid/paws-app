@@ -2599,7 +2599,7 @@ for (const agent of ["claude", "codex", "opencode"] as const)
       updatePlan: { update: async () => undefined },
     });
     const trace = await readResult(files.resultPath);
-    expect(await realpath(trace.cwd!)).toBe(await realpath(layout.worktree));
+    expect(await realpath(trace.sessionCwd!)).toBe(await realpath(layout.worktree));
     expect(trace.fs).toEqual(
       paths.map((path) =>
         expect.objectContaining({ op: "read", ok: true, content: `Repository skill in ${path}\n` }),
