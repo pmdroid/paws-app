@@ -11,6 +11,7 @@ import {
   postgresDb,
   listWaitsSteps,
   listOutbox,
+  sessionActivitySteps,
   webhookEnvelopeForOrigin,
   type WebhookDelivery,
   getWorkItemSteps,
@@ -453,6 +454,10 @@ test("an open MCP request gets one note and one webhook after a day, even across
     await sweepLiveness(restarted, clock.now());
     expect(await reminders(restarted)).toEqual(sent);
     expect(await needsInput(restarted, "bo")).toMatchObject([{ itemId, askedAt: 100 }]);
+    const activity = await restarted.run((q) =>
+      sessionActivitySteps(q, { itemId, sessionIds: [] }),
+    );
+    expect(activity.filter((entry) => entry.body.includes(path))).toHaveLength(1);
     const row = (await listOutbox(restarted)).find((entry) => entry.op === "needs_input.reminder")!;
     expect(
       webhookEnvelopeForOrigin((row.payload as WebhookDelivery).event, ORIGIN).data,
