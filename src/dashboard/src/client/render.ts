@@ -531,7 +531,9 @@ function issuePage(
         ? `${detailGlyph(item.state)}<span>Waiting for ${esc(activeCheck.id)} (${esc(checkElapsed(activeCheck.startedAt, snapshot.generatedAt))})</span>`
         : detailGlyph(item.state, true);
   const earlier = snapshot.earlierSessions;
-  const run = item.state === "queued" ? undefined : itemRun(snapshot, item, earlier);
+  // Why: A queued retry still owns its previous evidence, but its previous run is not the current conversation.
+  const recorded = itemRun(snapshot, item, earlier);
+  const run = item.state === "queued" ? undefined : recorded;
   const verdict = attemptVerdict(snapshot, item, run);
   const vmSetup = issueVmSetupView({
     state: item.state,
@@ -655,7 +657,7 @@ function issuePage(
     const current = splitParked
       ? familyStatus.label
       : (item.currentPhase?.text ?? (ciWait ? "Waiting for CI" : now.headline));
-    const evidence = run ? runEvidence(snapshot, run.id) : [];
+    const evidence = recorded ? runEvidence(snapshot, recorded.id) : [];
     const guidance = asked.find((question) => !isCloseoutQuestion(question));
     const progress = mergeProgress({
       item,
@@ -968,7 +970,7 @@ function issuePage(
     ${verdict && (!closeoutBlocked || decisionCard) ? verification : ""}
     ${resultsSection(snapshot, item)}
     ${verdict ? "" : verification}
-    ${verdict || !run ? "" : evidenceSlot(snapshot, run.id)}
+    ${(verdict && run) || !recorded ? "" : evidenceSlot(snapshot, recorded.id)}
     ${sessionSection(snapshot.session)}
     ${localChangeSlot(snapshot, item)}
     ${workFilesSlot(snapshot)}
