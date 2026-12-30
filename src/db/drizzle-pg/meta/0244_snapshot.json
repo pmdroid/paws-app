@@ -1,5 +1,5 @@
 {
-  "id": "1695d2a5-3391-42db-968f-36b7ced68389",
+  "id": "df00955b-93f4-4aac-bac7-7e3ce49bdd6c",
   "prevId": "c9c589ab-c68e-4d25-a5fd-c021f4c8396d",
   "version": "7",
   "dialect": "postgresql",
@@ -5158,6 +5158,19 @@
           "primaryKey": false,
           "notNull": false
         },
+        "draft": {
+          "name": "draft",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "ready_marked_at": {
+          "name": "ready_marked_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "open_findings_line": {
           "name": "open_findings_line",
           "type": "text",
@@ -6279,124 +6292,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.wait_record": {
-      "name": "wait_record",
-      "schema": "",
-      "columns": {
-        "item_id": {
-          "name": "item_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "item_state": {
-          "name": "item_state",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "line": {
-          "name": "line",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "detail": {
-          "name": "detail",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "since": {
-          "name": "since",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "look_at": {
-          "name": "look_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deadline_at": {
-          "name": "deadline_at",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "at_deadline": {
-          "name": "at_deadline",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "question_id": {
-          "name": "question_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "wait_record_question": {
-          "name": "wait_record_question",
-          "columns": [
-            {
-              "expression": "question_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "wait_record_item_id_work_item_id_fk": {
-          "name": "wait_record_item_id_work_item_id_fk",
-          "tableFrom": "wait_record",
-          "tableTo": "work_item",
-          "columnsFrom": ["item_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "wait_record_question_id_question_id_fk": {
-          "name": "wait_record_question_id_question_id_fk",
-          "tableFrom": "wait_record",
-          "tableTo": "question",
-          "columnsFrom": ["question_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "wait_record_item_id_reason_pk": {
-          "name": "wait_record_item_id_reason_pk",
-          "columns": ["item_id", "reason"]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "wait_record_deadline": {
-          "name": "wait_record_deadline",
-          "value": "(deadline_at IS NULL) = (at_deadline IS NULL) AND at_deadline IN ('ask','retry','fail')"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.work_commit": {

@@ -59,7 +59,6 @@ export interface RepositoryHost {
     issue: string;
     branchKey?: string;
     branch?: string;
-    ci?: boolean;
     gitExec?: GitExec;
   }): Promise<{ branch: string; head: string }>;
   fetchUpstreamMain(worktree: string): Promise<string>;
@@ -113,9 +112,6 @@ export interface RepositoryHost {
     pushedAt: number | null;
   } | null>;
   rerunFailedCi(input: Call & CiRerunTarget & CiRerunClaims): Promise<CiRerunResult>;
-  cancelSupersededCi(
-    input: OnBranch & { sha: string; previous: string | null },
-  ): Promise<{ cancelled: number[]; refused?: string }>;
 }
 
 export type ReviewThreadComment = {

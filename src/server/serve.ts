@@ -124,6 +124,7 @@ import {
   handlePluginSettings,
   PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
+  PROJECT_SETTINGS_PATH,
   PLUGIN_ACTIONS_PATH,
   PLUGIN_VALUES_PATH,
   type PluginAdministration,
@@ -948,8 +949,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const providers = secrets.issueVmProviders?.() ?? [];
         const plugins = await secrets.pluginSetup?.();
         const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
+        const setupClient = await workspace.clientId();
         const setup = await store.run(function* (q): Steps<SetupResponse> {
-          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
+          const visible = yield* workspaceSessionIdsSteps(q, workspaceId, userId, setupClient);
+          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin, visible);
           const viewer = { workspaceId, memberUserId: userId, at };
           return {
             role: admin ? "admin" : "member",
@@ -1433,7 +1436,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
 
   if (
-    [PLUGINS_SETTINGS_PATH, PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH].includes(path) &&
+    [
+      PLUGINS_SETTINGS_PATH,
+      PLUGIN_ACTIONS_PATH,
+      PLUGIN_VALUES_PATH,
+      PROJECT_SETTINGS_PATH,
+    ].includes(path) &&
     principal &&
     secrets.agentSettings &&
     secrets.store

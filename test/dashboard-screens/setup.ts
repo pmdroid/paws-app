@@ -168,12 +168,14 @@ export default [
   {
     name: "setup-github-app",
     path: "/",
+    widths: [1440, 390],
     api: { "/api/auth/session": session("admin"), "/api/workspaces/github-app": githubApp },
     ready: "#workspace-github-integration form",
   },
   {
     name: "setup-github",
     path: "/",
+    widths: [1440, 390],
     ready: "[data-setup-screen]",
     api: {
       ...api,
@@ -191,6 +193,7 @@ export default [
   {
     name: "setup-github-repositories",
     path: "/",
+    widths: [1440, 390],
     api: {
       "/api/auth/session": session("admin"),
       ...repositories,
@@ -201,6 +204,7 @@ export default [
   {
     name: "setup-member",
     path: "/",
+    widths: [1440, 390],
     api: { "/api/auth/session": session("member") },
     ready: "[data-setup-screen=member]",
   },

@@ -70,7 +70,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createIssueStart } from "./issue-start";
-import { standaloneWorkspace } from "./workspace-identity";
+import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
@@ -127,18 +127,12 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
-const projectsPage = lazyPage(async () => (await import("./projects-page")).ProjectsPage);
+const onboardingPage = lazyPage(async () => (await import("./setup-checks")).Onboarding);
+const projectsPage = lazyPage(async () => import("./projects-page"));
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
 const issueStart = createIssueStart(reload);
-function updateRunnerSummary() {
-  const label = document.querySelector("#workspace-summary [data-online]");
-  if (label)
-    label.textContent = overviewRunners
-      ? `${overviewRunners.online} of ${overviewRunners.total} online`
-      : "View runner status";
-}
 const wideIssue = matchMedia("(min-width: 1051px)");
 function railDefault() {
   return wideIssue.matches;
@@ -166,7 +160,6 @@ let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
   shell.setRunners(presence);
-  updateRunnerSummary();
   refreshOverview();
 });
 livePoll(() => {
@@ -186,6 +179,7 @@ const settingsPage = lazyPage(async () =>
   (await import("./settings-mounts")).createSettingsMounts(
     paint,
     (path) => void router.navigate(path, { replace: true }),
+    shell.setSummary,
   ),
 );
 
@@ -479,8 +473,13 @@ function followSettingsRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
   const { search } = router.state.location;
+  const route = currentRoute();
   const target =
-    currentRoute().view === "runners" && !settingsAreEditable() ? "/" : settingsRedirect(path);
+    (route.view === "projects" &&
+      (!settingsAreEditable() || (route.id !== null && !hasProjects()))) ||
+    (currentRoute().view === "runners" && !settingsAreEditable())
+      ? "/"
+      : settingsRedirect(path);
   if (target === null) return false;
   void router.navigate(`${target}${search}`, { replace: true });
   return true;
@@ -809,8 +808,10 @@ function paint(): void {
   if (!workspaceReady) return;
   const route = currentRoute();
   const shownPage = shownSettingsPage(route);
-  const lazy =
-    shownPage !== null || route.view === "notebooks"
+  const onboarding = route.view === "onboarding" || shownPage === "onboarding";
+  const lazy = onboarding
+    ? onboardingPage
+    : shownPage !== null || route.view === "notebooks"
       ? settingsPage
       : route.view === "runners"
         ? runnerPage
@@ -820,10 +821,10 @@ function paint(): void {
             ? findingsPage
             : route.view === "costs"
               ? costsPage
-              : route.view === "repositories"
-                ? repositoriesPage
-                : route.view === "projects"
-                  ? projectsPage
+              : route.view === "projects"
+                ? projectsPage
+                : route.view === "repositories"
+                  ? repositoriesPage
                   : null;
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
@@ -831,7 +832,11 @@ function paint(): void {
     !board && route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
   const ownPage =
-    board || route.view === "projects" || route.view === "costs" || route.view === "repositories";
+    onboarding ||
+    board ||
+    route.view === "projects" ||
+    route.view === "costs" ||
+    route.view === "repositories";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
@@ -862,7 +867,9 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
-  const ProjectsPage = projectsPage.value;
+  const Onboarding = onboardingPage.value;
+  const ProjectsPage = projectsPage.value?.ProjectsPage;
+  const ProjectControls = projectsPage.value?.ProjectControls;
   const view = board
     ? {
         top: "",
@@ -965,47 +972,72 @@ function paint(): void {
               describe: pageRenderer.value.issueStatusText,
             }),
           }
-        : route.view === "costs" && CostsPage
+        : onboarding && Onboarding
           ? {
               top: "",
               banner: "",
-              title: "Paws status · Costs",
-              content: createElement(CostsPage, {
+              title: "Paws status · Onboarding",
+              content: createElement(Onboarding, {
                 key: workspaceReader(),
-                admin: settingsAreEditable(),
+                summary: shell.setSummary,
               }),
             }
-          : route.view === "projects" && ProjectsPage
+          : route.view === "costs" && CostsPage
             ? {
                 top: "",
                 banner: "",
-                title: "Paws status · Projects",
-                content: createElement(ProjectsPage, {
+                title: "Paws status · Costs",
+                content: createElement(CostsPage, {
                   key: workspaceReader(),
                   admin: settingsAreEditable(),
                 }),
               }
-            : route.view === "repositories" && RepositoriesPage
+            : route.view === "projects" && ProjectsPage
               ? {
                   top: "",
                   banner: "",
-                  title: `Paws status · ${route.id ?? "Repositories"}`,
-                  content: createElement(RepositoriesPage, {
-                    key: workspaceReader(),
-                    repository: route.id,
-                  }),
+                  title: "Paws status · Projects",
+                  content:
+                    ProjectControls &&
+                    settingsAreEditable() &&
+                    hasProjects() &&
+                    new URLSearchParams(router.state.location.search).get("view") !== "setup"
+                      ? createElement(ProjectControls, {
+                          key: workspaceReader(),
+                          id: route.id,
+                          summary: shell.setSummary,
+                          select: (id: string) =>
+                            void router.navigate(routePath({ view: "projects", id })),
+                        })
+                      : createElement(ProjectsPage, {
+                          key: workspaceReader(),
+                          admin: settingsAreEditable(),
+                        }),
                 }
-              : ((ownPage || browserList
-                  ? null
-                  : pageRenderer.value?.render({
-                      ...model,
-                      backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
-                    })) ?? {
-                  top: "",
-                  banner: renderBanner(model),
-                  title: "Paws status",
-                  content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-                });
+              : route.view === "repositories" && RepositoriesPage
+                ? {
+                    top: "",
+                    banner: "",
+                    title: `Paws status · ${route.id ?? "Repositories"}`,
+                    content: createElement(RepositoriesPage, {
+                      key: workspaceReader(),
+                      repository: route.id,
+                      summary: shell.setSummary,
+                      local: localWorkspace(),
+                      admin: settingsAreEditable(),
+                    }),
+                  }
+                : ((ownPage || browserList
+                    ? null
+                    : pageRenderer.value?.render({
+                        ...model,
+                        backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
+                      })) ?? {
+                    top: "",
+                    banner: renderBanner(model),
+                    title: "Paws status",
+                    content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+                  });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id
@@ -1076,7 +1108,6 @@ function paint(): void {
   scrollToLinkedCard();
 
   settings?.mount(currentEngine());
-  if (route.view === "workspace") updateRunnerSummary();
   scrollToSettingsMatch(
     document.querySelector<HTMLElement>("#content"),
     `${location.pathname}${location.search}`,

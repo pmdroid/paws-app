@@ -151,6 +151,7 @@ function kindJson(item: ResolvedRequirement): Record<string, unknown> {
         gate: item.gate,
         exec: item.exec,
         timeoutSeconds: item.timeoutSeconds,
+        ...(item.run_in ? { run_in: item.run_in } : {}),
         ...(item.ci !== undefined ? { ci: item.ci } : {}),
         ...(item.recheck === true ? { recheck: true } : {}),
         ...(item.since !== undefined ? { since: item.since } : {}),

@@ -524,6 +524,8 @@ export const itemPullRequest = pgTable(
     pullUrl: text("pull_url"),
     openedAt: bigint("opened_at", { mode: "number" }).notNull(),
     publishedHead: text("published_head"),
+    draft: integer("draft").notNull().default(0),
+    readyMarkedAt: bigint("ready_marked_at", { mode: "number" }),
     openFindingsLine: text("open_findings_line"),
   },
   () => [check("item_pull_request_check_1", sql`pull_number > 0`)],

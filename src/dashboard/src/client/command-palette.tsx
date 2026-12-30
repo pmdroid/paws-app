@@ -6,6 +6,7 @@ import {
   Building2,
   ChartColumn,
   FolderGit2,
+  Briefcase,
   GitPullRequestArrow,
   LayoutDashboard,
   ListTodo,
@@ -73,8 +74,8 @@ const PAGE_ICONS = {
   runners: Server,
   notebooks: BookOpen,
   costs: ChartColumn,
-  projects: FolderGit2,
   repositories: FolderGit2,
+  projects: Briefcase,
 };
 
 const viewItems = (): PaletteItem[] =>

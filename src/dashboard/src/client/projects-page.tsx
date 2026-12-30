@@ -146,7 +146,7 @@ export function ProjectsPage({ admin }: { admin: boolean }) {
       ) : (
         <>
           <div className="project-header">
-            <h1 tabIndex={-1} ref={title}>
+            <h1 className="sr-only" tabIndex={-1} ref={title}>
               Projects
             </h1>
             {edit &&
@@ -483,3 +483,5 @@ function RepositoryPicker() {
     </>
   );
 }
+
+export { ProjectControls } from "./project-controls";

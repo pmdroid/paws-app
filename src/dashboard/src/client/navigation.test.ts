@@ -26,7 +26,7 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["settings", "workspace", "evidence", "question"].includes(view),
+    (view) => !["settings", "workspace", "evidence", "question", "onboarding"].includes(view),
   );
   expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
@@ -50,19 +50,20 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
 test("the workspace menu groups its pages by person, work and machines", () => {
   const names = (id: string) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
   expect(workspaceGroups.map(([group, ids]) => [group, ids.map(names)])).toEqual([
-    ["People", ["Members", "Accounts & payment", "Audit history"]],
-    ["Plugins", ["Plugins"]],
+    [
+      "Services and access",
+      ["Onboarding", "Webhooks", "Members", "Accounts & payment", "Audit history"],
+    ],
     [
       "Work",
-      ["Agent instructions", "Merging", "Queue and limits", "Item limits", "Background helpers"],
+      ["Queue and limits", "Item limits", "Merging", "Agent instructions", "Background helpers"],
     ],
-    ["Machines", ["Virtual machines"]],
-    ["System", ["Health", "Storage", "Alerts", "Webhooks", "Experimental"]],
+    ["System", ["Virtual machines", "Plugins", "Storage", "Health", "Alerts", "Experimental"]],
   ]);
   expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
 });
 
-test("the settings have 20 pages, and a plugin has none of its own there", () => {
+test("the settings have 21 pages, and a plugin has none of its own there", () => {
   expect(SETTINGS_PAGES.map((page) => page.name).sort()).toEqual([
     "Account",
     "Accounts & payment",
@@ -77,6 +78,7 @@ test("the settings have 20 pages, and a plugin has none of its own there", () =>
     "Item limits",
     "Members",
     "Merging",
+    "Onboarding",
     "Overview",
     "Plugins",
     "Queue and limits",

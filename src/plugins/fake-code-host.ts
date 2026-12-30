@@ -32,6 +32,7 @@ const STATES: ReadonlyMap<string, HostCheck["state"]> = new Map([
 export type FakeHostCheck = Readonly<{ name: string | null; state: string }> | null;
 
 type FakeHostRepository = {
+  noDrafts?: boolean;
   id: string;
   defaultBranch: string;
   branches: Map<string, string>;
@@ -231,6 +232,7 @@ export function createFakeCodeHost(
         const change: Change = {
           ref: { repository: input.repository, number },
           url: `https://fake.example/${input.repository}/changes/${number}`,
+          draft: Boolean(input.draft && !remote.noDrafts),
           title: input.title,
           body: input.body,
           state: "open",
@@ -242,6 +244,11 @@ export function createFakeCodeHost(
         };
         remote.changes.push(change);
         return { outcome: "opened", change };
+      },
+      async markReady(ref) {
+        if (read(ref)?.state !== "open") return answer("closed" as const);
+        save(ref, { draft: false });
+        return answer("ready" as const);
       },
       async edit(ref, text) {
         return save(ref, text);

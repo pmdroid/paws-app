@@ -2,10 +2,12 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   getQueuePosition,
+  changeProjectControlsSteps,
   insertQueuedItem,
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
+import { withTrackers } from "./tracker-settings";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -121,6 +123,75 @@ test("without a cap one owner gets every free runner slot", async () => {
       "ada-3",
       "ada-4",
     ]);
+  } finally {
+    await close();
+  }
+});
+
+test("projects share running capacity across people and queued starts, without affecting other projects", async () => {
+  const { db, close, queue } = await fixture(10);
+  const a = "1ffb38ed-ff70-472a-b4fc-68ca2c52a28a",
+    b = "1ffb38ed-ff70-472a-b4fc-68ca2c52a28b";
+  const workspaceId = "ws-1";
+  try {
+    await seed(
+      db,
+      (q) =>
+        q.orm.insert(q.t.issueSourceInstall).values({
+          id: "install",
+          workspaceId,
+          source: "linear",
+          instance: "tracker",
+          state: "connected",
+          accountId: "org-1",
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      (q) =>
+        q.orm
+          .insert(q.t.linearProjectTeam)
+          .values(
+            [a, b].map((projectId) => ({ workspaceId, projectId, teamId: "team", seenAt: 1 })),
+          ),
+    );
+    for (const [index, projectId] of [a, a, b, b, null].entries()) {
+      const id = "task-" + index;
+      const user = index % 2 ? "ben" : "ada";
+      await queue(id, user, index + 1);
+      await seed(
+        db,
+        (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({ issueProvider: "linear", issueExternalId: id, issueKey: id, projectId })
+            .where(eq(q.t.workItem.id, id)),
+        (q) =>
+          q.orm.insert(q.t.workStart).values({
+            itemId: id,
+            workspaceId,
+            idempotencyKey: id,
+            mode: "code",
+            proposedBy: user,
+            proposedAt: 1,
+            startedBy: user,
+            startedAt: 1,
+          }),
+      );
+    }
+    await db.transaction(function* (q) {
+      yield* changeProjectControlsSteps(q, workspaceId, "ada", { revision: 0, ceiling: 2 });
+      yield* changeProjectControlsSteps(q, workspaceId, "ada", {
+        revision: 1,
+        projectId: a,
+        override: { timing: null, runningLimit: 1 },
+      });
+    });
+    const rounds = await Promise.all([
+      workspaceDispatchPg(db, { now: NOW }),
+      workspaceDispatchPg(withTrackers(db), { now: NOW + 1 }),
+    ]);
+    expect(rounds.flat().sort()).toEqual(["task-0", "task-2", "task-3", "task-4"]);
+    expect(await getQueuePosition(db, "task-1")).toMatchObject({ ownerCap: null });
   } finally {
     await close();
   }

@@ -26,6 +26,7 @@ export const routes: readonly string[] = `
 /api/settings/plugin-packages
 /api/settings/plugins
 /api/settings/plugins/actions
+/api/settings/plugins/projects
 /api/settings/plugins/values
 /api/settings/probes/collect
 /api/settings/queue

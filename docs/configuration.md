@@ -104,6 +104,28 @@ Workspace admins change settings under **Workspace** in the dashboard. Invalid s
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
+### Pull requests
+
+Set the ready-for-review policy for a repository in `.agents/paws.yaml` on main. This example waits for Closeout to accept the work, CI to pass and 15 minutes without a new comment or push.
+
+```yaml
+version: 1
+merge:
+  ready_for_review:
+    mode: green_and_quiet
+    quiet_minutes: 15
+```
+
+| Mode              | When the draft becomes ready                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `green_and_quiet` | After CI passes and the quiet period ends. Set `quiet_minutes` from 1 to 120 or omit it to use 10 minutes. |
+| `checks_passed`   | As soon as Closeout accepts the work.                                                                      |
+| `never`           | Someone marks the pull request ready on the code host.                                                     |
+
+Only `green_and_quiet` accepts `quiet_minutes`. Omitting `merge.ready_for_review` selects `green_and_quiet` with a 10-minute quiet period. The policy applies to all contributors and scheduled work. Changes apply to drafts still waiting for review. Required checks and reviews still gate the merge.
+
+To run a command in pull request CI, set `run_in: ci` and `ci` on that command in [the Closeout policy](closeout-policy.md).
+
 ### Plugins
 
 A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.

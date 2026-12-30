@@ -200,3 +200,17 @@ describe("verify stage policy", () => {
     }
   });
 });
+
+test("a command can require a CI job and the choice changes the policy digest", () => {
+  const mapping = '    ci: "Unit tests"\n';
+  const local = policyWith(command("unit", mapping));
+  const remote = policyWith(command("unit", mapping + "    run_in: ci\n"));
+  expect(loadMemoryPolicy(remote)).toMatchObject({
+    ok: true,
+    policy: { items: [{ id: "unit", ci: "Unit tests", run_in: "ci" }] },
+  });
+  expect(digestOf(remote).digest).not.toBe(digestOf(local).digest);
+  const invalid = loadMemoryPolicy(policyWith(command("unit", "    run_in: ci\n")));
+  expect(invalid.ok).toBe(false);
+  expect(JSON.stringify(invalid)).toContain("Check unit needs a ci");
+});

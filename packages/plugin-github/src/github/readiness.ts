@@ -66,6 +66,7 @@ const responseSchema = z.object({
         statusCheckRollup: rollupSchema,
       }),
       pullRequest: z.object({
+        isDraft: z.boolean().optional(),
         headRefOid: z.string(),
         createdAt: z.string().optional(),
         state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -128,6 +129,7 @@ const query = `query MergeReadiness($owner: String!, $repo: String!, $number: In
       }
     }
     pullRequest(number: $number) {
+      isDraft
       headRefOid
       createdAt
       state
@@ -284,6 +286,7 @@ type PullPages = {
   baseChecks: GitHubCheck[];
   baseBranch: string;
   baseSha: string | undefined;
+  draft: boolean;
   pullCreatedAt: number;
   threads: PullThread[];
 };
@@ -296,6 +299,7 @@ async function readPullPages(
   const baseChecks: GitHubCheck[] = [];
   let baseBranch = "";
   let baseSha: string | undefined;
+  let draft = false;
   let pullCreatedAt = Number.NaN;
   const threads: PullThread[] = [];
   const cursors = {
@@ -377,6 +381,7 @@ async function readPullPages(
     }
     baseBranch = pull.baseRefName;
     baseSha = pull.baseRef.target.oid;
+    draft = pull.isDraft ?? false;
     pullCreatedAt = Date.parse(pull.createdAt ?? "");
     const rollups = {
       checks: commit.statusCheckRollup,
@@ -401,7 +406,7 @@ async function readPullPages(
       if (!advance("threads", pull.reviewThreads.pageInfo)) return { stopped: unreadable() };
     }
   }
-  return { allChecks, baseChecks, baseBranch, baseSha, pullCreatedAt, threads };
+  return { allChecks, baseChecks, baseBranch, baseSha, draft, pullCreatedAt, threads };
 }
 
 async function readReadiness(input: ReadinessInput): Promise<Readiness> {
@@ -1219,6 +1224,7 @@ export async function readHeadCheckRuns(
 
 /* Invariant: What GitHub says about one open pull request, before anything decides on it. `required` and `gated` are null when GitHub didn't show them. */
 export type PullReads = {
+  draft?: boolean;
   baseBranch: string;
   baseCommit: string | null;
   checks: GitHubCheck[];
@@ -1246,6 +1252,7 @@ export function readPullReads(
       required && (await pullChecks(input, token, baseBranch, baseSha, required, allChecks));
     return {
       baseBranch,
+      draft: pages.draft,
       baseCommit: baseSha ?? null,
       checks: allChecks,
       baseChecks: pages.baseChecks,

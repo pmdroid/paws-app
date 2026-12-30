@@ -21,5 +21,4 @@ export type Checkpoint = {
   adoptedPatchIds?: string[];
   localTestHead?: string;
   closeoutResultAt?: number;
-  ciPublication?: { repository: string; branch: string; head: string };
 };

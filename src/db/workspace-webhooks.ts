@@ -10,7 +10,7 @@ import { ownerWorkspaceSteps } from "./item-workspace";
 import { filedIssueOriginsSteps } from "./item-filed-issues";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import {
-  LINEAR_PROVIDER,
+  LINEAR_PROVIDER as PROJECT_TRACKER,
   MAX_WORK_ITEM_PROJECT_LENGTH,
   hostAddress,
   isIssueKey,
@@ -18,6 +18,7 @@ import {
 } from "../core";
 import type { Q, Steps } from "./db";
 
+export { PROJECT_TRACKER };
 export const WEBHOOK_EVENT_TYPES = [
   "question.opened",
   "question.answered",
@@ -115,8 +116,12 @@ export function* changeWorkspaceWebhooksSteps<T>(
   return result.value;
 }
 
+export function projectTables(q: Q) {
+  const { linearProjectTeam: team, workspace, linearSession: session, workItem } = q.t;
+  return { team, workspace, session, workItem, organization: workspace.linearOrganizationId };
+}
 export function* webhookProjectOptionsSteps(q: Q, workspaceId: string) {
-  const { linearProjectTeam: team, workspace, linearSession, workItem } = q.t;
+  const { team, workspace, session: linked, workItem, organization } = projectTables(q);
   const projects = yield* q.all(
     q.orm
       .selectDistinct({ id: team.projectId })
@@ -132,8 +137,8 @@ export function* webhookProjectOptionsSteps(q: Q, workspaceId: string) {
         name: workItem.projectName,
       })
       .from(workItem)
-      .innerJoin(linearSession, eq(workItem.sessionKey, linearSession.sessionId))
-      .innerJoin(workspace, eq(workspace.linearOrganizationId, linearSession.organizationId))
+      .innerJoin(linked, eq(workItem.sessionKey, linked.sessionId))
+      .innerJoin(workspace, eq(organization, linked.organizationId))
       .where(eq(workspace.id, workspaceId))
       .limit(1000),
   );
@@ -214,7 +219,7 @@ function* restrictedOriginSteps(q: Q, itemId: string): Steps<boolean> {
         !parent ||
         parent.sessionKey ||
         parent.linearIssueId ||
-        parent.issue?.provider === LINEAR_PROVIDER
+        parent.issue?.provider === PROJECT_TRACKER
       )
         return true;
       pending.push(parent.id);

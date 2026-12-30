@@ -31,7 +31,9 @@ export default {
   ],
   summary:
     "Closeout accepts a checks command that takes longer than one lease before pull request CI.",
-  policy: candidateCi.policy.replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
+  policy: candidateCi.policy
+    .replace("    run_in: ci\n", "")
+    .replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
   agent: candidateCi.agent,
   remoteExecution(db) {
     const remote = candidateCi.remoteExecution(db);

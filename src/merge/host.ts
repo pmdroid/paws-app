@@ -303,6 +303,7 @@ function refusal(
           ? { readiness: askAgain("Waiting for GitHub to show whether the branch is behind.", now) }
           : { review: "unreadable" as const }),
       };
+    case "draft":
     case "closed":
       return { outcome: "blocked", message };
   }

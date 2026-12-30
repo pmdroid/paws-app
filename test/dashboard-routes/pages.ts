@@ -3,6 +3,7 @@ import { settingsPage, spa, type RouteEntry } from "./entry";
 const USER_SETTINGS_PAGE_IDS = ["account", "agent-accounts", "connections", "vm-costs"];
 
 const WORKSPACE_PAGE_IDS = [
+  "onboarding",
   "helpers",
   "merging",
   "storage",
@@ -26,8 +27,10 @@ export const PAGE_ROUTES: RouteEntry[] = [
   spa("/issues/:id", "issues", "canonical", "PAS-901"),
   spa("/questions/:id", "question", "canonical", "PAS-904"),
   spa("/notebooks", "notebooks", "canonical", "PAS-2293"),
+  spa("/onboarding", "onboarding", "canonical", "src/dashboard"),
   spa("/costs", "costs", "canonical", "PAS-3098"),
   spa("/projects", "projects", "canonical", "PAS-5011"),
+  spa("/projects/settings/:id", "projects", "canonical", "src/settings"),
   spa("/repositories", "repositories", "canonical", "src/repository-checks"),
   spa("/repositories/:owner/:repo", "repositories", "canonical", "src/repository-checks"),
   spa("/merge-queue", "mergeQueue", "canonical", "PAS-905"),

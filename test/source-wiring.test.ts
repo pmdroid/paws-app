@@ -25,7 +25,6 @@ import {
 } from "../src/db";
 import { ISSUE_SOURCES_PATH } from "../src/issue-sources";
 import { worktreeBranch, activityDetail, closeClosedIssueTasks } from "../src/loop";
-import { ciBranch } from "../src/loop/sources";
 import { createFakeIssueSource, type IssueSource } from "../src/plugins";
 import { itemReadiness } from "../src/intake";
 import { saveAndStartWork } from "../src/work-start";
@@ -208,7 +207,6 @@ test.each(["web-412", "42.Tools_v2"])(
     expect(item.issue?.externalId).toBe(externalId);
     expect(item.branchName).toBe("paws/" + key);
     expect(worktreeBranch(item)).toBe(item.branchName);
-    expect(ciBranch(item)).toBe("paws-ci/" + key);
     expect(parseIssueDetailResponse(await createLiveStatusProvider(store.db).issue(key)).ok).toBe(
       true,
     );
