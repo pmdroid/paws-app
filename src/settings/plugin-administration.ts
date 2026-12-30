@@ -5,6 +5,12 @@ import { pawsPaths, vmProviderTokenPath } from "../config";
 import { openSecret, refreshStoredSecrets, sealSecret } from "../credentials";
 import {
   agentProviderChoicesSteps,
+  changeProjectControlsSteps,
+  projectDirectorySteps,
+  projectControlsSteps,
+  connectedProjectTrackerSteps,
+  lockWorkspacePluginSwitchesSteps,
+  PROJECT_TRACKER,
   auditWorkspaceAccess,
   listPluginAuditSteps,
   releaseNetworkIssueVmHoldsSteps,
@@ -40,7 +46,12 @@ import {
   type EntrySecretSlot,
   type SettingsEntry,
 } from "../plugins";
-import { pluginIdOf, type PluginValues } from "../plugin-settings";
+import {
+  readPluginSettingsSteps,
+  sessionOf,
+  pluginIdOf,
+  type PluginValues,
+} from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { readBody, send, ContractResponseError, type RouteContract } from "../http-contract";
@@ -60,6 +71,7 @@ import {
 } from "./plugin-parts";
 import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
 
+export const PROJECT_SETTINGS_PATH = routes.projects.path;
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
 export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
 
@@ -159,6 +171,61 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     (!(admin || forMembers) || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
   )
     return denied();
+  if (pathname === PROJECT_SETTINGS_PATH) {
+    if (!admin) return denied();
+    const change = request.method === "PUT";
+    const endpoint = change ? routes.editProject : routes.projects;
+    if (!change && request.method !== "GET")
+      return send(endpoint, 405, { error: "Method not allowed." });
+    const tracker = plugins.installations.find(
+      (entry) =>
+        entry.definition.kind === "issue-provider" && entry.definition.name === PROJECT_TRACKER,
+    );
+    if (!tracker) return unavailable();
+    const edit = change
+      ? await readBody(routes.editProject, request, 8192).catch(() => null)
+      : null;
+    if (change && !edit)
+      return send(endpoint, 400, { error: "Check the project, running limit and quiet time." });
+    return await store.transaction(function* (q) {
+      if (change) yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
+      const current = yield* workspaceMemberSteps(q, workspaceId, userId);
+      if (!workspaceMemberUsable(current) || !isWorkspaceAdmin(current.role)) return denied();
+      if (!(yield* connectedProjectTrackerSteps(q, workspaceId, change)))
+        return send(endpoint, 404, { error: "Connect the project tracker first." });
+      if (edit) {
+        const result = yield* changeProjectControlsSteps(q, workspaceId, userId, edit);
+        if (result === "stale")
+          return send(endpoint, 409, {
+            error: "Project settings have changed. Reload before saving.",
+          });
+        if (result === "unknown")
+          return send(endpoint, 404, { error: "Unknown workspace project." });
+        if (result === "ceiling")
+          return send(endpoint, 400, {
+            error: "Project limits must be within the workspace ceiling.",
+          });
+      }
+      const { definition } = tracker;
+      const stored = yield* readPluginSettingsSteps(q, { workspaceId, definition });
+      const { sessionDone, sessionQuietMinutes } = sessionOf(
+        vmSettingValues(definition, stored.values).values,
+      );
+      const { revision, ceiling, overrides } = yield* projectControlsSteps(q, workspaceId);
+      const directory = yield* projectDirectorySteps(q, workspaceId);
+      return send(endpoint, 200, {
+        revision,
+        ceiling,
+        tracker: pluginIdOf(definition),
+        trackerLabel: q.trackerLabels?.get(definition.name) ?? definition.name,
+        defaults: { sessionDone, sessionQuietMinutes },
+        projects: directory.map((project) => ({
+          ...project,
+          override: overrides[project.id] ?? { runningLimit: null, timing: null },
+        })),
+      });
+    });
+  }
   const packages = (await plugins.packages?.()) ?? { plugins: [], removed: [] };
   const list = pluginList(plugins.installations, plugins.vms ?? [], packages);
   const installations = [...plugins.installations, ...list.stopped];

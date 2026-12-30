@@ -241,7 +241,7 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
     }
     await expect(guide).toHaveCount(0);
     expect(progress.status).toBe("complete");
-    if (!member) await expect(page).toHaveURL(f.origin + "/dashboard/projects");
+    if (!member) await expect(page).toHaveURL(f.origin + "/dashboard/projects?view=setup");
     await page.reload();
     await expect(page.locator("#content h1").first()).toHaveText(member ? "Overview" : "Projects");
     await expect(guide).toHaveCount(0);

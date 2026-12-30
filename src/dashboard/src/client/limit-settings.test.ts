@@ -113,7 +113,7 @@ test("Queue and limits follows Storage and has one form with a Queue and a Time 
     ]),
   ).toEqual([
     ["Start timeout", "queue-start-timeout"],
-    ["Running at once per person or project", "queue-owner-cap"],
+    ["Running issues per person", "queue-owner-cap"],
     ["Implementation", "time-default-implementation"],
   ]);
 });

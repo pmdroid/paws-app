@@ -15,7 +15,7 @@ export type Route =
   | { view: "question"; id: string }
   | { view: "mergeQueue" }
   | { view: "costs" }
-  | { view: "projects" }
+  | { view: "projects"; id: string | null }
   | { view: "repositories"; id: string | null }
   | { view: "findings" }
   | { view: "evidence"; id: string | null }
@@ -52,7 +52,8 @@ export function matchRoute(path: string): Route | null {
     case "costs":
       return parts.length === 1 ? { view: "costs" } : null;
     case "projects":
-      return parts.length === 1 ? { view: "projects" } : null;
+      if (parts.length === 1) return { view: "projects", id: null };
+      return parts.length === 3 && id === "settings" ? { view: "projects", id: parts[2]! } : null;
     case "repositories":
       if (parts.length === 1) return { view: "repositories", id: null };
       return parts.length === 3 ? { view: "repositories", id: `${parts[1]}/${parts[2]}` } : null;
@@ -84,7 +85,8 @@ export function routePath(route: Route): string {
   if (route.view === "settings") return route.page ? `/settings/${route.page}` : "/settings";
   if (route.view === "mergeQueue") return "/merge-queue";
   if (route.view === "costs") return "/costs";
-  if (route.view === "projects") return "/projects";
+  if (route.view === "projects")
+    return route.id ? "/projects/settings/" + encodeURIComponent(route.id) : "/projects";
   if (route.view === "repositories" && route.id !== null)
     return `/repositories/${route.id.split("/").map(encodeURIComponent).join("/")}`;
   if (route.view === "findings") return "/findings";

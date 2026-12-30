@@ -1,4 +1,4 @@
-import { PluginSwitch } from "../db";
+import { PluginSwitch, ProjectEdit, ProjectOverride, SESSION_DONE } from "../db";
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { MAIN_MOVED, MERGE_ORDERS, parseExperimentalSettings } from "../config";
@@ -484,7 +484,40 @@ const listing = z
   ])
   .meta({ $id: "urn:paws:plugin-settings-listing" });
 
+const projectPath = "/api/settings/plugins/projects";
+const projectView = z
+  .object({
+    tracker: text,
+    trackerLabel: text,
+    revision: z.int(),
+    ceiling: z.int().nullable(),
+    defaults: z.object({ sessionDone: z.enum(SESSION_DONE), sessionQuietMinutes: z.int() }),
+    projects: z.array(
+      z.object({
+        id: text,
+        name: text,
+        teams: names,
+        lead: text.nullable(),
+        repositories: names,
+        override: ProjectOverride,
+      }),
+    ),
+  })
+  .meta({ $id: "urn:paws:project-controls" });
 export const pluginContracts = {
+  projects: route({
+    method: "GET",
+    path: projectPath,
+    summary: "Read tracker projects, inherited session defaults and running limits",
+    responses: { 200: projectView, ...pluginErrors },
+  }),
+  editProject: route({
+    method: "PUT",
+    path: projectPath,
+    summary: "Change a project override or the project running ceiling",
+    request: ProjectEdit,
+    responses: { 200: projectView, ...pluginErrors },
+  }),
   list: route({
     method: "GET",
     path: pluginPath,

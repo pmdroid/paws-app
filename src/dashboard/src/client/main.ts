@@ -70,7 +70,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createIssueStart } from "./issue-start";
-import { localWorkspace, standaloneWorkspace } from "./workspace-identity";
+import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
@@ -127,7 +127,7 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
-const projectsPage = lazyPage(async () => (await import("./projects-page")).ProjectsPage);
+const projectsPage = lazyPage(async () => import("./projects-page"));
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -479,8 +479,13 @@ function followSettingsRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
   const { search } = router.state.location;
+  const route = currentRoute();
   const target =
-    currentRoute().view === "runners" && !settingsAreEditable() ? "/" : settingsRedirect(path);
+    (route.view === "projects" &&
+      (!settingsAreEditable() || (route.id !== null && !hasProjects()))) ||
+    (currentRoute().view === "runners" && !settingsAreEditable())
+      ? "/"
+      : settingsRedirect(path);
   if (target === null) return false;
   void router.navigate(`${target}${search}`, { replace: true });
   return true;
@@ -820,10 +825,10 @@ function paint(): void {
             ? findingsPage
             : route.view === "costs"
               ? costsPage
-              : route.view === "repositories"
-                ? repositoriesPage
-                : route.view === "projects"
-                  ? projectsPage
+              : route.view === "projects"
+                ? projectsPage
+                : route.view === "repositories"
+                  ? repositoriesPage
                   : null;
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
@@ -862,7 +867,8 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
-  const ProjectsPage = projectsPage.value;
+  const ProjectsPage = projectsPage.value?.ProjectsPage;
+  const ProjectControls = projectsPage.value?.ProjectControls;
   const view = board
     ? {
         top: "",
@@ -980,10 +986,22 @@ function paint(): void {
                 top: "",
                 banner: "",
                 title: "Paws status · Projects",
-                content: createElement(ProjectsPage, {
-                  key: workspaceReader(),
-                  admin: settingsAreEditable(),
-                }),
+                content:
+                  ProjectControls &&
+                  settingsAreEditable() &&
+                  hasProjects() &&
+                  new URLSearchParams(router.state.location.search).get("view") !== "setup"
+                    ? createElement(ProjectControls, {
+                        key: workspaceReader(),
+                        id: route.id,
+                        summary: shell.setSummary,
+                        select: (id: string) =>
+                          void router.navigate(routePath({ view: "projects", id })),
+                      })
+                    : createElement(ProjectsPage, {
+                        key: workspaceReader(),
+                        admin: settingsAreEditable(),
+                      }),
               }
             : route.view === "repositories" && RepositoriesPage
               ? {

@@ -16,6 +16,7 @@ import { errorBanner } from "./page-states";
 
 type BrowserSession = {
   workspacePays?: boolean;
+  projects?: boolean;
   codeHostMissing?: boolean;
   userId?: string;
   role: string;
@@ -146,6 +147,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     JSON.stringify([session.userId ?? null, session.workspaceId, session.role]),
     true,
     local,
+    session.projects === true && session.role === "admin",
   );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;

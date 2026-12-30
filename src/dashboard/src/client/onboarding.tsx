@@ -537,7 +537,9 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
       else {
         dialog.current?.close();
         dismiss();
-        const destination = routeHref(member ? { view: "overview" } : { view: "projects" });
+        const destination = member
+          ? routeHref({ view: "overview" })
+          : routeHref({ view: "projects", id: null }) + "?view=setup";
         if (
           status === "complete" &&
           location.pathname.replace(/\/$/, "") !== destination.replace(/\/$/, "")

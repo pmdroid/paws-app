@@ -1,3 +1,5 @@
+import { hasProjects } from "./workspace-identity";
+import { routeHref } from "./route";
 import { journalCaught } from "../journal";
 import {
   focusFirstProblem,
@@ -120,16 +122,25 @@ function queueRows({ draft }: LimitView): string {
         hint: `Default ${START_TIMEOUT_DEFAULT} hours`,
       },
     ) +
-    limitRow("Running at once per person or project", "Caps parallel work for one owner.", {
-      id: "queue-owner-cap",
-      name: "queue-owner-cap",
-      value: draft.ownerCap,
-      unit: "issues",
-      min: 1,
-      max: OWNER_CAP_MAX,
-      step: 1,
-      hint: "Default no limit (empty)",
-    })
+    limitRow(
+      "Running issues per person",
+      "Each person has a separate limit. Unowned work shares one limit.",
+      {
+        id: "queue-owner-cap",
+        name: "queue-owner-cap",
+        value: draft.ownerCap,
+        unit: "issues",
+        min: 1,
+        max: OWNER_CAP_MAX,
+        step: 1,
+        hint: "Default no limit (empty)",
+      },
+    ) +
+    (hasProjects()
+      ? '<a class="ws-link" href="' +
+        routeHref({ view: "projects", id: null }) +
+        '#project-ceiling">Workspace project ceiling and project limits</a>'
+      : "")
   );
 }
 

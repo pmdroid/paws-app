@@ -46,6 +46,7 @@ import {
   schedulerRunnerSlotsSteps,
   saveSchedulerAdmissionSteps,
   schedulerItemsSteps,
+  projectCapacitiesSteps,
   schedulingProjectLead,
   type SchedulerItem,
   latestCandidatePathsSteps,
@@ -875,13 +876,29 @@ async function admit(
         if (assigned && slots) slots.open.set(assigned, (slots.open.get(assigned) ?? 0) - 1);
         else yield* reserveSlot(item.id);
       }
+    // Invariant: Count held starts under the same transaction lock as admissions, regardless of runner or owner.
+    const projects = yield* projectCapacitiesSteps(
+      q,
+      items.map((i) => i.id),
+    );
+    const projectLoad = new Map<string, number>();
+    const occupyProject = (id: string) => {
+      const project = projects.get(id);
+      if (project) projectLoad.set(project.key, (projectLoad.get(project.key) ?? 0) + 1);
+    };
+    const projectFull = (id: string) => {
+      const project = projects.get(id);
+      return !!project && (projectLoad.get(project.key) ?? 0) >= project.limit;
+    };
     const running = new Map<string, number>();
     for (const item of items)
       if (
         holdsExecution(item) ||
         (item.state === "queued" && held.some((entry) => entry.itemId === item.id))
-      )
+      ) {
         running.set(item.turn, (running.get(item.turn) ?? 0) + 1);
+        occupyProject(item.id);
+      }
     const cap = options.ownerCap ?? null;
     const ownerReadiness = new Map<string, boolean | "no-agent-account" | null>();
     if (options.ownerHasRunner)
@@ -996,7 +1013,20 @@ async function admit(
       if (!overlap || overlap.start) (overlap ? deferred : unheld).push(item);
     }
     skips.clear();
-    const order = fairOrder([...unheld, ...deferred], running, cap);
+    const candidatesInOrder = [...unheld, ...deferred];
+    const projectWait = new Set(
+      candidatesInOrder.filter((item) => projectFull(item.id)).map((item) => item.id),
+    );
+    const order = [
+      ...fairOrder(
+        candidatesInOrder.filter((item) => !projectWait.has(item.id)),
+        running,
+        cap,
+      ),
+      ...candidatesInOrder
+        .filter((item) => projectWait.has(item.id))
+        .map((item) => ({ item, capped: true })),
+    ];
     const setup = new Set<string>();
     for (const { item, capped } of order) {
       const readiness = ownerReadiness.get(item.id);
@@ -1041,6 +1071,12 @@ async function admit(
     }
     for (const attempt of attempts) {
       const { item, capped } = attempt;
+      if (!capped && projectFull(item.id)) {
+        projectWait.add(item.id);
+        attempt.capped = true;
+        outcomes.set(item.id, "cap");
+        continue;
+      }
       if (capped || setup.has(item.id)) continue;
       yield* claimPriority(item);
       if (failed.has(item.id)) {
@@ -1154,6 +1190,7 @@ async function admit(
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
+      occupyProject(item.id);
       if (!placement || (runnerId && slots?.open.has(runnerId))) free -= 1 - reused;
     }
     yield* claimPriority();
@@ -1241,6 +1278,11 @@ async function admit(
     ].map(({ item }) => item.id);
     const busy = slots ? { busy: slots.total - Math.max(free, 0), total: slots.total } : null;
     const waitingFor = new Map<string, QueueWaitingFor>();
+    for (const id of projectWait)
+      waitingFor.set(id, {
+        kind: "slots",
+        text: "Waiting for a project slot. Running limit " + projects.get(id)!.limit + ".",
+      });
     if (busy && options.itemRunners && options.waitingFor)
       for (const [index, itemId] of line.entries()) {
         if (waiting.find(({ item }) => item.id === itemId)?.capped) continue;
@@ -1326,7 +1368,11 @@ async function admit(
       line,
       busy,
       now,
-      new Map(waiting.flatMap(({ item, capped }) => (capped && cap ? [[item.id, cap]] : []))),
+      new Map(
+        waiting.flatMap(({ item, capped }) =>
+          capped && cap && !projectWait.has(item.id) ? [[item.id, cap]] : [],
+        ),
+      ),
       waitingFor,
     );
     const changes: string[] = [];

@@ -98,7 +98,7 @@ export const WORKSPACE_PAGES = [
       "Queue",
       "Time limits",
       "Start timeout",
-      "Running at once per person or project",
+      "Running issues per person",
       "Implementation",
     ],
   },
