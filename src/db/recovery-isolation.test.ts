@@ -68,6 +68,17 @@ test("startup skips one rejected recovery and takeover retries it without duplic
   expect(await resumed()).toEqual(["a", "b", "c"]);
 });
 
+test("failure to write the recovery notice leaves the other items recoverable", async () => {
+  const { db, clock, refuse } = await interrupted();
+  await refuse("P0001");
+  await db.orm.execute(
+    sql`CREATE TRIGGER refuse_note BEFORE INSERT ON session_activity FOR EACH ROW EXECUTE FUNCTION refuse_resume('P0001')`,
+  );
+  expect(await recoverOnStartup(db, clock.now(), undefined, "live")).toHaveLength(2);
+  expect((await getWorkItem(db, "b"))?.state).toBe("running");
+  expect((await getWorkItem(db, "c"))?.state).toBe("recovering");
+});
+
 test("a lost database connection aborts startup", async () => {
   const { db, clock, refuse } = await interrupted();
   await refuse("08006");

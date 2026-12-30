@@ -227,6 +227,14 @@ export function* actionableDueSteps(q: Q, now: number) {
   return { count: row?.count ?? 0, oldestRunAt: row?.oldest ?? null };
 }
 
+function isDelivery(queue: string) {
+  return queue === "item.ask" || queue === JOB_KIND.command;
+}
+
+function attemptLimit(input: NewJob) {
+  return input.maxAttempts ?? (isDelivery(input.queue) ? 20 : 10);
+}
+
 function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const { job } = q.t;
   const now = input.now ?? Date.now();
@@ -237,7 +245,7 @@ function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
     payload,
     priority: input.priority ?? 5,
     runAt: input.runAt ?? now,
-    maxAttempts: input.maxAttempts ?? 10,
+    maxAttempts: attemptLimit(input),
     createdAt: now,
     recurringEveryMs: input.recurringEveryMs ?? null,
     itemVersion: itemVersionOf(jsonFromText(JSON.stringify(payload))),
@@ -332,7 +340,7 @@ export function* reenqueueJobSteps(
         itemVersion: itemVersionOf(jsonFromText(JSON.stringify(next))),
         activationId: drizzleSql`nextval('job_activation_seq')`,
         priority: input.priority ?? 5,
-        maxAttempts: input.maxAttempts ?? 10,
+        maxAttempts: attemptLimit(input),
         recurringEveryMs: input.recurringEveryMs ?? null,
         lockedBy: null,
         lockedUntil: null,
@@ -592,7 +600,7 @@ export function* failJobSteps(
       retryBackoffMs(
         job.attempts,
         options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
-        options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
+        options.capMs ?? (isDelivery(job.queue) ? 600_000 : DEFAULT_BACKOFF_CAP_MS),
       ),
       retryAfterMs(error) ?? 0,
     );

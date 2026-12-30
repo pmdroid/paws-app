@@ -1,4 +1,4 @@
-import { journalCaught } from "../journal";
+import { journalCaught, journalReason } from "../journal";
 import { journal } from "./journal";
 import {
   heartbeatInstanceSteps,
@@ -10,6 +10,7 @@ import { finishOrphanedCommandDeliveriesSteps } from "./command-delivery";
 import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import {
   decideStartup,
+  isTransientDatabaseError,
   hasVerificationCandidate,
   JOB_KIND,
   MAX_TRANSIENT_RETRIES,
@@ -124,10 +125,32 @@ async function recoverItems(
   const decisions: StartupDecision[] = [];
   const taken: RecoveryCandidate[] = [];
   for (const candidate of candidates) {
-    const recovered = await store.transaction(function* (q) {
-      if (only && !(yield* only.guard(q))) return null;
-      return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
-    });
+    let recovered;
+    try {
+      recovered = await store.transaction(function* (q) {
+        if (only && !(yield* only.guard(q))) return null;
+        return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
+      });
+    } catch (error) {
+      if (isTransientDatabaseError(error)) throw error;
+      const { item } = candidate;
+      journalCaught(error, "recovery.recoverItems", item.id);
+      try {
+        await store.transaction((q) =>
+          recordSessionActivitySteps(q, {
+            sessionId: item.sessionId,
+            itemId: item.id,
+            kind: "error",
+            body: `Paws could not recover ${item.key}. ${journalReason(error)}`,
+            sourceKey: `recovery-error:${item.id}:${item.version}`,
+            now,
+          }),
+        );
+      } catch (noteError) {
+        journalCaught(noteError, "recovery.recordError", item.id);
+      }
+      continue;
+    }
     if (recovered === null) continue;
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);
