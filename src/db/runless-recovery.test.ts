@@ -98,7 +98,7 @@ test("the first check with no finished job gets a five-minute grace period", asy
   const { db, clock, id } = await checking();
   clock.advance(5 * MINUTE - 1);
   expect(await pickUpWork(db, clock.now())).toEqual([]);
-  clock.advance(2);
+  clock.advance(1);
   expect(await pickUpWork(db, clock.now())).toEqual([id]);
   expect(await pickUpWork(db, clock.now())).toEqual([]);
 });
