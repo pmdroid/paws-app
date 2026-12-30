@@ -1,6 +1,6 @@
 import { type GitHubResponse, GitHubHttpError } from "../packages/plugin-github/src/host-fault";
 import { describe, expect, test } from "bun:test";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
 import { packagedPlugin } from "./packaged-plugin";
 import {
@@ -324,12 +324,36 @@ function gitHubFixture(scenario: HostScenario = {}, extra: Extra = {}) {
     generation: 1,
     details: { installationId: "5" },
   };
+  const commit = "b".repeat(40);
+  const secret = "contract-secret";
+  const body = Buffer.from(
+    JSON.stringify({
+      installation: { id: 5 },
+      repository: { full_name: "acme/widgets" },
+      action: "completed",
+      check_suite: { id: 9, head_sha: commit },
+    }),
+  );
   return {
     remote,
+    completedSuite: {
+      deliveryId: "contract-suite",
+      commit,
+      request: {
+        receivedAtMs: 1,
+        body,
+        headers: {
+          "x-github-event": "check_suite",
+          "x-github-delivery": "contract-suite",
+          "x-hub-signature-256":
+            "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+        },
+      },
+    },
     plugin: createGitHubCodeHost({ client: remote.client, sleep: async () => {} }),
     context: fakeCodeHostContext([connection], {
       settings: { appId: "7" },
-      secrets: { "private-key": privateKey },
+      secrets: { "private-key": privateKey, "webhook-secret": secret },
     }),
     connection,
     repository: "acme/widgets",
@@ -1174,7 +1198,7 @@ test("the installed GitHub package opens a pull request, reads its checks and re
     }) as typeof fetch;
     const checks = await runCodeHostContract({ ...fixture, plugin: parts.plugin({}) });
     expect(checks.filter((check) => !check.ok)).toEqual([]);
-    expect(checks).toHaveLength(12);
+    expect(checks).toHaveLength(13);
     expect(fixture.remote.pulls.some((pull) => pull.merged_at !== null)).toBe(true);
   } finally {
     globalThis.fetch = previous;

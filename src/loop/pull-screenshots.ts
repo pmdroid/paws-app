@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
+import { inertMarkdown } from "../core";
 import { type StoredEvidence, type Db } from "../db";
 import { journalCaught } from "../journal";
 import { EVIDENCE_INLINE_LIMITS, evidenceFilesSteps } from "./artifacts";
@@ -7,7 +8,7 @@ import { EVIDENCE_INLINE_LIMITS, evidenceFilesSteps } from "./artifacts";
 export const PULL_REQUEST_SCREENSHOT_LIMIT = 20;
 
 export const screenshotLine = ({ displayName }: StoredEvidence, link: string) =>
-  `![${displayName.replace(/[\\[\]]/g, "\\$&")}](${link})`;
+  `![${inertMarkdown(displayName)}](${link})`;
 
 const screenshotSection = (rows: StoredEvidence[], links: string[]) =>
   ["## Screenshots", ...rows.map((row, index) => screenshotLine(row, links[index]!))].join("\n\n");

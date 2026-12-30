@@ -39,7 +39,7 @@ An evidence check has the building agent record pictures or videos of its own wo
 ```
 
 - `evidence` names the evidence check, and `after` lists it too, so it runs first.
-- `preview: true` adds the work's [live preview](closeout-policy.md#review-a-live-preview) to the request. It opens only while the preview runs. Otherwise the request says so, and you can still answer from the pictures.
+- `preview: true` adds the work's [live preview](closeout-policy.md#review-a-live-preview) to the request. The link opens only while the preview runs. A preview ends with the agent's run, and checks start after it, so the request usually says that the preview has stopped. You can still answer from the pictures.
 
 The request shows the files in the order the agent recorded them, up to 41 things in one request. You can draw on a picture and add a note, and both go to the agent when you ask for changes.
 

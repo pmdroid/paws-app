@@ -1,17 +1,11 @@
-import { z } from "zod";
 import { journalCaught } from "../journal";
-import type { AgentModel, AgentProvider } from "../plugins";
+import type { AgentModel, AgentProvider, CatalogSnapshot } from "../plugins";
 
 type DefaultModels = {
   models: string[];
   efforts: string[];
   defaultModel: string | null;
 };
-
-const ModelsDevSchema = z.record(
-  z.string(),
-  z.looseObject({ models: z.record(z.string(), z.looseObject({ id: z.string() })).optional() }),
-);
 
 export function defaultModels(
   provider: AgentProvider,
@@ -32,20 +26,19 @@ export function defaultModels(
   };
 }
 
-export function modelsDevAdditions(document: unknown, agents: readonly AgentProvider[]) {
-  const providers = ModelsDevSchema.parse(document);
-  return new Map(
-    agents.flatMap(({ definition, modelsDev }) =>
-      modelsDev
-        ? [
-            [
-              definition.name,
-              Object.values(providers[modelsDev.provider]?.models ?? {})
-                .map(({ id }) => id)
-                .filter((id) => id.startsWith(modelsDev.prefix)),
-            ] as const,
-          ]
-        : [],
-    ),
-  );
+export function catalogAdditions(snapshot: CatalogSnapshot, agents: readonly AgentProvider[]) {
+  const additions = new Map<string, string[]>();
+  for (const { definition, modelsDev } of agents) {
+    if (!modelsDev) continue;
+    const listings = snapshot.get(modelsDev.provider);
+    // Why: An omitted or broken provider must not erase its last good suggestions.
+    if (!listings) continue;
+    additions.set(
+      definition.name,
+      [...listings.values()]
+        .filter(({ id, status }) => status !== "deprecated" && id.startsWith(modelsDev.prefix))
+        .map(({ id }) => id),
+    );
+  }
+  return additions;
 }

@@ -1,3 +1,4 @@
+import { helpers } from "./helpers";
 import { z } from "zod";
 import {
   definePlugin,
@@ -58,9 +59,10 @@ export function createProvider(
       kind: "inference-provider",
       name: "openrouter",
       apiVersion: PLUGIN_API_VERSION,
-      implementationVersion: "0.1.0",
+      implementationVersion: "0.2.0",
       needs: [],
     }),
+    helpers,
     label: "OpenRouter",
     key: {
       label: "OpenRouter API key",

@@ -264,10 +264,19 @@ export function* rejectedEvidenceIdsSteps(q: Q, itemId: string): Steps<Set<strin
   const rows = (yield* itemVisualReviewRowsSteps(
     q,
     itemId,
-    ["changes_requested", "stale"],
+    ["changes_requested", "stale", "accepted"],
     false,
   )) as VisualReviewRow[];
-  return new Set(rows.flatMap((row) => mapVisualReview(row).evidenceIds));
+  const rejected = new Set<string>();
+  // Why: The rows come in the order of their answers, and the last answer about a file counts.
+  for (const { outcome, approval, evidenceIds } of rows.map(mapVisualReview)) {
+    if (outcome === "stale" && approval) continue;
+    for (const id of evidenceIds) {
+      if (outcome === "accepted") rejected.delete(id);
+      else rejected.add(id);
+    }
+  }
+  return rejected;
 }
 
 export function* visualReviewRoundsSteps(q: Q, itemId: string, checkId: string): Steps<number> {

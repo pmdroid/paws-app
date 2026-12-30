@@ -1088,6 +1088,11 @@ export type OrchestratorOptions = {
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig: RepositoryConfigReader;
+  languagePlugins?: (
+    repository: string,
+    base?: string,
+    signal?: AbortSignal,
+  ) => Promise<NonNullable<RunAgentOptions["languages"]>>;
   /* Why: Installs the plugins of these agents and their providers, and says what stopped it. */
   installNamedPlugins?: (
     named: readonly { agent: string; provider?: string }[],
@@ -1748,13 +1753,17 @@ export class Orchestrator {
           PULL_REVIEW_POLL_MS,
         );
     });
-    jobs.register(JOB_KIND.evidenceUpload, async (job, context) => {
+    // Why: The time that a file waits for its turn doesn't count towards the limit for sending it.
+    const uploadTurnMs = 24 * 60 * 60_000;
+    const uploadFile: Parameters<typeof jobs.register>[1] = async (job, context) => {
       const uploadId = readString(job.payload, "uploadId");
       const attempt = (job.payload as { attempt?: unknown }).attempt;
       if (!uploadId || typeof attempt !== "number") return;
       const run = async () => {
         if (!(await context.isCurrent())) return;
-        await runEvidenceUpload({
+        const limit = AbortSignal.timeout(CONTROL_JOB_MS);
+        const signal = AbortSignal.any([context.signal, limit]);
+        const work: Parameters<typeof runEvidenceUpload>[0] = {
           store: this.store,
           job: { uploadId, attempt },
           storage: this.evidenceStorage(),
@@ -1765,16 +1774,18 @@ export class Orchestrator {
               : null;
           },
           now: () => this.now(),
-          signal: context.signal,
-        });
+          signal,
+        };
+        await untilAborted(limit, () => runEvidenceUpload(work));
       };
       // Why: One file at a time keeps one file in memory, and without a job slot no other work waits for it.
       await whileJobSlotReleased(() => {
-        const upload = this.lastUpload.then(run);
-        this.lastUpload = upload.catch(() => undefined);
-        return upload;
+        const turn = this.lastUpload.then(run);
+        this.lastUpload = turn.catch(() => undefined);
+        return turn;
       });
-    });
+    };
+    jobs.register(JOB_KIND.evidenceUpload, uploadFile, uploadTurnMs);
     this.options.outbox.setHandler((message) => {
       if (message.target !== "github")
         throw new Error(`Paws has no sender for ${message.target} updates.`);
@@ -3532,6 +3543,11 @@ export class Orchestrator {
   ): Promise<boolean> {
     if (file.kind === "unavailable") return true;
     await this.installNamedPlugins(file);
+    await this.options.languagePlugins?.(
+      repositoryIdOf(repository),
+      await this.rulesCommit(item.id),
+      await this.signalForItem(item.id),
+    );
     // Why: The file of the commit that a folder's work started from never changes, so no wait helps.
     if ((await this.rulesCommit(item.id)) !== undefined) return true;
     const name = repositoryIdOf(repository);
@@ -12454,6 +12470,7 @@ export class Orchestrator {
       | "closeoutStopLimits"
       | "closeoutCheckResults"
       | "runtimes"
+      | "languages"
       | "githubRead"
       | "ciRerun"
       | "hostTools"
@@ -12470,7 +12487,13 @@ export class Orchestrator {
     if (input.prepareOnly || !repository) return {};
     const mirror = !!this.options.remoteExecution;
     const repo = mirror ? (await this.itemHead(item)).repo : input.worktreePath;
+    const languages = await this.options.languagePlugins?.(
+      repositoryIdOf(repository),
+      await this.rulesCommit(item.id),
+      await this.signalForItem(item.id),
+    );
     const runtimes = {
+      ...(languages ? { languages } : {}),
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     const extensionInputs = async (

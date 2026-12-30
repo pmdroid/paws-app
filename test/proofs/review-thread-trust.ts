@@ -1,5 +1,5 @@
+import { deliverGitHub } from "../github-delivery";
 import { createFakeReviewThreads } from "../../packages/plugin-github/src/github";
-import { acceptGitHubDelivery } from "../../src/loop";
 import { githubUserId, reviewer } from "../linked-reviewers";
 import { type Proof } from "./harness";
 import mainMoved from "./main-moved";
@@ -75,7 +75,7 @@ export default {
     if (!queued)
       throw new Error(`The pull request did not reach the merge queue: ${await proof.itemState()}`);
     await proof.linkReviewers(["reviewer"]);
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       proof.store,
       {
         deliveryId: "member-review",

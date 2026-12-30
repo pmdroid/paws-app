@@ -188,3 +188,26 @@ for (const name of ["github", "linear"]) {
     });
   });
 }
+
+test("an oversized delivery has no inbox or confirmation effects", async () => {
+  const [github] = endpoints();
+  const calls: string[] = [];
+  const result = await postGitHubWebhook(
+    new Request("https://paws.example/webhooks/github", {
+      method: "POST",
+      body: github.payload,
+      headers: { ...github.headers(github.payload), "content-length": String(github.limit + 1) },
+    }),
+    secret,
+    {
+      async accept() {
+        calls.push("accept");
+      },
+      async confirmed() {
+        calls.push("confirm");
+      },
+    },
+  );
+  expect(result.status).toBe(413);
+  expect(calls).toEqual([]);
+});

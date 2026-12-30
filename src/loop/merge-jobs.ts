@@ -1,3 +1,5 @@
+import type { CodeHostDelivery, HostDeliveryDetail } from "../plugins";
+import { liftStartupPausesSteps } from "../intake";
 import { journalCaught } from "../journal";
 import { type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
@@ -40,17 +42,18 @@ import {
   PULL_RUN_MISSING,
   githubQueueWatch,
   mainMovedSteps,
-  type QueueConflictSweep,
 } from "../merge";
 import { enqueueItemCiSteps } from "./item-ci";
 import { askSteps } from "./operations";
 import {
+  feedbackDelivery,
+  feedbackItemSteps,
   itemForPullSteps,
   prepareCommentDelivery,
   prepareFeedbackTrust,
   type PullCommentFilter,
 } from "./pull-comments";
-import { itemForBranchSteps, recordReviewDeliverySteps } from "./pull-reviews";
+import { recordReviewDeliverySteps } from "./pull-reviews";
 import { worktreeBranch } from "./sources";
 import { outsidePushDelivery, outsidePushFollowUp, outsidePushSteps } from "./outside-push";
 import { resumeToolchainWaitsSteps, toolchainMerge } from "./toolchain-merged";
@@ -184,15 +187,20 @@ export function mergeFailureStreak(
   return { payload: { ...payload, mergeFailure: { message, count } }, count };
 }
 
-type Delivery = { deliveryId: string; event: string; payload: string; body?: unknown };
-
-function deliveryBody({ body, payload }: Delivery): unknown {
-  return body !== undefined ? body : JSON.parse(payload);
+export function mainCommitRepository({ repository, detail }: CodeHostDelivery): string | null {
+  if (detail.kind === "branch" && !detail.deleted && detail.branch === detail.defaultBranch)
+    return repository;
+  return detail.kind === "change" &&
+    detail.action === "merged" &&
+    detail.defaultBranch !== null &&
+    detail.base === detail.defaultBranch
+    ? repository
+    : null;
 }
 
-export async function acceptGitHubDelivery(
+export async function acceptCodeHostDelivery(
   store: Db,
-  delivery: Delivery,
+  delivery: CodeHostDelivery,
   now: number,
   comments?: PullCommentFilter,
   followUp?: (itemId: string, body: string) => boolean | Promise<boolean>,
@@ -201,97 +209,99 @@ export async function acceptGitHubDelivery(
    * remains authoritative when another connection accepts this delivery after the read.
    */
   if (await store.run((q) => githubDeliveryRecordedSteps(q, delivery.deliveryId))) {
-    const body = deliveryBody(delivery);
-    if (await store.transaction((q) => enqueueItemCiSteps(q, delivery.event, body, now)))
-      emitJobReady(store);
+    if (await store.transaction((q) => enqueueItemCiSteps(q, delivery, now))) emitJobReady(store);
     return false;
   }
-  const body = deliveryBody(delivery);
   /* Invariant: Callbacks can resolve credentials and start an identity-cache refresh. Run them
    * before taking the write lock; only synchronous database effects belong below.
    */
-  const reviewed = delivery.event === "pull_request_review" ? reviewedRepository(body) : undefined;
-  const wait = reviewed === undefined ? undefined : await comments?.commentWait?.(reviewed);
-  const trust = comments ? await deliveryTrust(store, delivery.event, body, comments) : null;
-  const recordComment = await prepareCommentDelivery(delivery.event, body, now, comments, {
-    owned: (target) =>
-      store.run(function* (q) {
-        const { owner, repo } = target;
-        const item =
-          "branch" in target
-            ? yield* itemForBranchSteps(q, owner, repo, target.branch)
-            : yield* itemForPullSteps(q, owner, repo, target.pullNumber);
-        return item !== null;
-      }),
-    ...(reviewed === undefined ? {} : { wait }),
-    trust,
-  });
-  const pushed = outsidePushDelivery(delivery.event, body);
+  const { repository, detail, pullNumber } = delivery;
+  const feedback = feedbackDelivery(delivery);
+  const wait =
+    feedback?.source === "review" ? await comments?.commentWait?.(feedback.repository) : undefined;
+  const existingItem = feedback ? await store.run((q) => feedbackItemSteps(q, feedback)) : null;
+  const trust =
+    feedback && existingItem && comments
+      ? await prepareFeedbackTrust(feedback.repository, [feedback.feedback.actor], comments, () =>
+          store.run((q) => itemWorkspaceGitHubMembersSteps(q, existingItem.id)),
+        )
+      : undefined;
+  const recordComment =
+    feedback && existingItem
+      ? await prepareCommentDelivery(feedback, now, comments, trust, wait)
+      : null;
+  const pushed = outsidePushDelivery(delivery);
   const appLogin = pushed ? (comments?.appLogin(repositoryIdOf(pushed)) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
-    if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
-    if (delivery.event === "pull_request") {
-      const payload = payloadRecord(body);
-      const { action } = payload;
-      const number = payloadRecord(payload.pull_request).number;
-      const fullName = payloadRecord(payload.repository).full_name;
-      if (
-        (action === "ready_for_review" || action === "converted_to_draft") &&
-        typeof number === "number" &&
-        typeof fullName === "string"
-      ) {
-        const [owner, repo] = fullName.split("/");
-        const item = owner && repo ? yield* itemForPullSteps(q, owner, repo, number) : null;
-        // Invariant: Converting a ready PR back to draft leaves the next ready mark to a person.
-        if (item) yield* markedReadySteps(q, item.id, number, now, action === "converted_to_draft");
-      }
+    if (!(yield* recordGitHubDeliverySteps(q, delivery, now))) return null;
+    if (
+      detail.kind === "change" &&
+      (detail.action === "ready" || detail.action === "draft") &&
+      repository &&
+      pullNumber
+    ) {
+      const [owner, repo] = repository.split("/");
+      const item = owner && repo ? yield* itemForPullSteps(q, owner, repo, pullNumber) : null;
+      // Invariant: Converting a ready PR back to draft leaves the next ready mark to a person.
+      if (item) yield* markedReadySteps(q, item.id, pullNumber, now, detail.action === "draft");
     }
-    const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait, trust);
+    const review = yield* recordReviewDeliverySteps(
+      q,
+      existingItem ? feedback : null,
+      now,
+      wait,
+      trust,
+    );
     const comment = recordComment ? yield* recordComment(q) : null;
-    const moved = mainMove(delivery.event, body);
-    const swept = moved ? yield* mainMovedSteps(q, { ...moved, now }) : false;
+    const moved = mainCommitRepository(delivery);
+    if (moved) yield* liftStartupPausesSteps(q, moved, "main moved");
+    const main =
+      detail.kind === "branch"
+        ? detail.commit
+        : detail.kind === "change"
+          ? detail.mergeCommit
+          : null;
+    const swept = moved ? yield* mainMovedSteps(q, { repository: moved, main, now }) : false;
     const outside = pushed ? yield* outsidePushSteps(q, pushed, appLogin, now) : null;
-    const toolchain = toolchainMerge(delivery.event, body);
+    const toolchain = toolchainMerge(delivery);
     const resumed = toolchain
       ? yield* resumeToolchainWaitsSteps(q, store, toolchain, delivery.deliveryId, now)
       : [];
-    const ciHistory = yield* enqueueItemCiSteps(q, delivery.event, body, now);
-    const facts = deliveryFacts(delivery.event, body);
-    const hasFacts = facts.shas.size > 0 || facts.branches.size > 0;
+    const ciHistory = yield* enqueueItemCiSteps(q, delivery, now);
+    const facts = wakeTargets(detail);
     const canMatchMerge =
-      hasFacts || delivery.event === "merge_group" || (delivery.event === "push" && moved !== null);
+      facts !== null || detail.kind === "queue" || (detail.kind === "branch" && moved !== null);
     for (const job of canMatchMerge ? yield* openMergeJobsSteps(q) : []) {
       const payload = payloadRecord(JSON.parse(job.payload));
       if (!(yield* jobVersionCurrentSteps(q, job))) continue;
       const item =
         typeof payload.itemId === "string" ? yield* getWorkItemSteps(q, payload.itemId) : null;
-      const bound =
-        moved && delivery.event === "push" && item !== null
-          ? yield* getWorkItemRepositorySteps(q, item.id)
-          : null;
       const matches =
-        delivery.event === "merge_group"
+        detail.kind === "queue"
           ? githubQueueWatch(payload)?.queued === true
-          : [payload.head, payload.ciWaitHead].some(
-              (sha) => typeof sha === "string" && facts.shas.has(sha),
-            ) ||
-            (item !== null && facts.branches.has(worktreeBranch(item))) ||
-            (bound !== null &&
-              repositoryIdOf(bound).toLowerCase() === moved?.repository.toLowerCase());
-      if (matches && !(item && (yield* waitsForRateLimit(q, item.id, now))))
-        yield* nudgeJobRunAtSteps(q, job.id, now);
+          : detail.kind === "branch" ||
+            (facts &&
+              ((facts.head !== null &&
+                (payload.head === facts.head || payload.ciWaitHead === facts.head)) ||
+                (item !== null && facts.branches.includes(worktreeBranch(item)))));
+      if (!matches) continue;
+      if (!(yield* matchesRepository(q, repository, item?.id))) continue;
+      if (item && (yield* waitsForRateLimit(q, item.id, now))) continue;
+      yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     const woken: number[] = [];
-    for (const waiting of hasFacts ? yield* ciWaitingJobsSteps(q) : []) {
-      const item = waiting.itemId ? yield* getWorkItemSteps(q, waiting.itemId) : null;
-      if (
-        (waiting.head !== null && facts.shas.has(waiting.head)) ||
-        (item !== null && facts.branches.has(worktreeBranch(item)))
-      ) {
-        yield* wakeCiWaitSteps(q, waiting.id, now);
-        woken.push(waiting.id);
+    if (facts)
+      for (const waiting of yield* ciWaitingJobsSteps(q)) {
+        const item = waiting.itemId ? yield* getWorkItemSteps(q, waiting.itemId) : null;
+        if (
+          (waiting.head !== null && waiting.head === facts.head) ||
+          (item !== null && facts.branches.includes(worktreeBranch(item)))
+        ) {
+          if (!(yield* matchesRepository(q, repository, item?.id))) continue;
+          yield* wakeCiWaitSteps(q, waiting.id, now);
+          woken.push(waiting.id);
+        }
       }
-    }
     return {
       ready:
         review.enqueued || comment?.enqueued === true || swept || resumed.length > 0 || ciHistory,
@@ -342,94 +352,35 @@ export async function waitForCiWake(
   }
 }
 
-function mainMove(event: string, body: unknown): QueueConflictSweep | null {
-  const record = payloadRecord(body);
-  const repository = payloadRecord(record.repository);
-  const name = repository.full_name;
-  const main = repository.default_branch;
-  if (typeof name !== "string" || typeof main !== "string") return null;
-  if (event === "push" && record.ref === `refs/heads/${main}` && record.deleted !== true)
-    return { repository: name, main: typeof record.after === "string" ? record.after : null };
-  const pull = payloadRecord(record.pull_request);
-  if (
-    event === "pull_request" &&
-    record.action === "closed" &&
-    pull.merged === true &&
-    payloadRecord(pull.base).ref === main
-  )
-    return {
-      repository: name,
-      main: typeof pull.merge_commit_sha === "string" ? pull.merge_commit_sha : null,
-    };
-  return null;
+function* matchesRepository(q: Q, repository: string | null, itemId: string | undefined) {
+  // Why: Some deliveries name only a commit or branch. They can prompt a re-read but never pass a check.
+  if (repository === null) return true;
+  if (!itemId) return false;
+  const bound = yield* getWorkItemRepositorySteps(q, itemId);
+  return bound !== null && repositoryIdOf(bound).toLowerCase() === repository.toLowerCase();
 }
 
-const WAKE_CHECK_RUN = new Set(["failure", "timed_out", "action_required"]);
-
-function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branches: Set<string> } {
-  const record = payloadRecord(body);
-  const field = (value: unknown, ...keys: string[]): unknown =>
-    keys.reduce((current, key) => payloadRecord(current)[key], value);
-  const shas: unknown[] = [];
-  const branches: unknown[] = [];
+function wakeTargets(detail: HostDeliveryDetail) {
   if (
-    ((event === "check_suite" || event === "check_run") && record.action !== "completed") ||
-    (event === "check_run" &&
-      !WAKE_CHECK_RUN.has(String(field(record, "check_run", "conclusion")))) ||
-    (event === "status" && record.state === "pending")
+    detail.kind === "checks" &&
+    detail.completed &&
+    detail.source !== "workflow" &&
+    (detail.source !== "run" || detail.failed) &&
+    (detail.commit || detail.branches.length)
   )
-    return { shas: new Set(), branches: new Set() };
-  if (event === "check_suite") {
-    shas.push(field(record, "check_suite", "head_sha"));
-    branches.push(field(record, "check_suite", "head_branch"));
-  } else if (event === "check_run") {
-    shas.push(field(record, "check_run", "head_sha"));
-    branches.push(field(record, "check_run", "check_suite", "head_branch"));
-  } else if (event === "status") {
-    shas.push(record.sha);
-    if (Array.isArray(record.branches))
-      branches.push(...record.branches.map((branch) => field(branch, "name")));
-  } else if (
-    event === "pull_request" ||
-    event === "pull_request_review" ||
-    event === "pull_request_review_comment"
-  ) {
-    shas.push(field(record, "pull_request", "head", "sha"));
-    branches.push(field(record, "pull_request", "head", "ref"));
-  }
-  const strings = (values: unknown[]) =>
-    new Set(values.filter((value): value is string => typeof value === "string"));
-  return { shas: strings(shas), branches: strings(branches) };
+    return { head: detail.commit, branches: detail.branches };
+  if (
+    (detail.kind === "change" ||
+      (detail.kind === "feedback" && detail.source !== "conversation")) &&
+    (detail.head || detail.branch)
+  )
+    return { head: detail.head, branches: detail.branch ? [detail.branch] : [] };
+  return null;
 }
 
 function* waitsForRateLimit(q: Q, itemId: string, now: number) {
   const wait = (yield* mergeWaitsSteps(q, [itemId])).get(itemId);
   return wait?.reason === "rate_limit" && wait.lookAt !== null && now < wait.lookAt;
-}
-
-async function deliveryTrust(store: Db, event: string, body: unknown, filter: PullCommentFilter) {
-  const payload = payloadRecord(body);
-  const repository = payloadRecord(payload.repository);
-  const owner = payloadRecord(repository.owner).login;
-  const repo = repository.name;
-  const user = payloadRecord(
-    event === "pull_request_review" ? payload.review : payload.comment,
-  ).user;
-  const pullNumber = payloadRecord(payload.issue).number;
-  const branch = payloadRecord(payloadRecord(payload.pull_request).head).ref;
-  if (typeof owner !== "string" || typeof repo !== "string" || user === undefined) return null;
-  const item = await store.run(function* (q) {
-    if (event === "issue_comment")
-      return typeof pullNumber === "number"
-        ? yield* itemForPullSteps(q, owner, repo, pullNumber)
-        : null;
-    if (event !== "pull_request_review" && event !== "pull_request_review_comment") return null;
-    return typeof branch === "string" ? yield* itemForBranchSteps(q, owner, repo, branch) : null;
-  });
-  if (item === null) return null;
-  return prepareFeedbackTrust(`${owner}/${repo}`, [user], filter, () =>
-    store.run((q) => itemWorkspaceGitHubMembersSteps(q, item.id)),
-  );
 }
 
 function payloadRecord(payload: unknown): Record<string, unknown> {
@@ -573,12 +524,4 @@ export async function askAboutSlowCi(
     );
     return true;
   });
-}
-
-function reviewedRepository(body: unknown): string | undefined {
-  const repository = (body as { repository?: { owner?: { login?: unknown }; name?: unknown } })
-    ?.repository;
-  const owner = repository?.owner?.login;
-  const name = repository?.name;
-  return typeof owner === "string" && typeof name === "string" ? `${owner}/${name}` : undefined;
 }

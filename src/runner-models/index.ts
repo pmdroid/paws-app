@@ -47,7 +47,7 @@ import {
   signInsForModel,
 } from "../db";
 import { journal, journalCaught } from "../journal";
-import type { AgentProvider } from "../plugins";
+import type { AgentProvider, CatalogSnapshot } from "../plugins";
 import { randomUUID } from "node:crypto";
 import type { RunnerWork } from "../runner-work";
 import {
@@ -58,11 +58,10 @@ import {
   resolveRunnerAccountSteps,
   type RunnerPlacement,
 } from "../runner-placement";
-import { MODELS_DEV_URL } from "../core";
 import type { AgentProfile } from "../config";
 import { RunnerHealthResultSchema, catalogModelId, labelModels } from "../runner-protocol";
 import type { z } from "zod";
-import { defaultModels, modelsDevAdditions } from "./defaults";
+import { defaultModels, catalogAdditions } from "./defaults";
 
 type Agent = AgentModelSource["agent"];
 type Choice = { id: string; name: string };
@@ -207,7 +206,7 @@ export function* repositoryProfileSteps(
 type CatalogOptions = {
   store: Db;
   now?: () => number;
-  fetch?: typeof fetch;
+  publicCatalog?: () => Promise<CatalogSnapshot>;
   agents?: () => readonly AgentProvider[];
 };
 
@@ -468,27 +467,20 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
   const now = options.now ?? Date.now;
   const catalogsByQuery = new WeakMap<object, Map<string, AgentModelCatalog[]>>();
   const { agents = () => [] } = options;
-  let added: ReadonlyMap<string, readonly string[]> = new Map();
+  const added = new Map<string, readonly string[]>();
   let addedAt = 0;
-  const failing = new Set<string>();
-  async function download<T>(url: string, read: (document: unknown) => T): Promise<T | null> {
-    try {
-      const response = await (options.fetch ?? fetch)(url);
-      if (!response.ok) throw new Error(`${url} answered ${response.status}.`);
-      const result = read(await response.json());
-      failing.delete(url);
-      return result;
-    } catch (caught) {
-      if (!failing.has(url)) journalCaught(caught, "runner-models.refreshDefaults", null);
-      failing.add(url);
-      return null;
-    }
-  }
+  let failing = false;
   async function refreshDefaults() {
-    const merged = await download(MODELS_DEV_URL, (document) =>
-      modelsDevAdditions(document, agents()),
-    );
-    if (merged) [added, addedAt] = [merged, now()];
+    if (!options.publicCatalog || !agents().some((agent) => agent.modelsDev)) return;
+    try {
+      const merged = catalogAdditions(await options.publicCatalog(), agents());
+      for (const [name, models] of merged) added.set(name, models);
+      if (merged.size) addedAt = now();
+      failing = false;
+    } catch (caught) {
+      if (!failing) journalCaught(caught, "runner-models.refreshDefaults", null);
+      failing = true;
+    }
   }
   function* payerAccountsSteps(q: Q, { workspaceId, userId }: Principal) {
     const { payer } = yield* workAccountPolicySteps(q, { workspaceId, requesterId: userId });

@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../github-delivery";
 import { FakeClock, JOB_KIND, systemClock } from "../../src/core";
 import {
   fixRounds,
@@ -8,7 +9,7 @@ import {
   listWorkItems,
 } from "../../src/db";
 import { createFakeCiRuns, fakeMergeReadiness } from "../../packages/plugin-github/src/github";
-import { acceptGitHubDelivery, itemCiJob } from "../../src/loop";
+import { itemCiJob } from "../../src/loop";
 import { gitHubHost } from "../ci-host";
 import close from "./unchanged-pull-close";
 import type { Proof, ProofContext } from "./harness";
@@ -24,7 +25,7 @@ export async function waitingForCi(proof: ProofContext) {
 export async function failRerun(proof: ProofContext, deliveryId: string) {
   clock.advance(60_000);
   proof.github.ci.pending = false;
-  await acceptGitHubDelivery(
+  await deliverGitHub(
     proof.store,
     {
       deliveryId,
@@ -197,7 +198,7 @@ items:
       ),
     );
     const readCi = () => proof.store.run((q) => listItemCiRunsSteps(q, [item!.id]));
-    const accepted = await acceptGitHubDelivery(
+    const accepted = await deliverGitHub(
       proof.store,
       {
         deliveryId: "agent-rerun-started",

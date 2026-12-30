@@ -1,6 +1,6 @@
+import { deliverGitHub } from "../github-delivery";
 import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
-import { acceptGitHubDelivery } from "../../src/loop";
 import defaultOrder from "./github-queue-default-order";
 import { type Proof } from "./harness";
 
@@ -17,11 +17,7 @@ export default {
   async run(proof) {
     const queue = proof.github.queue!;
     const deliver = (deliveryId: string, event: string, body: unknown) =>
-      acceptGitHubDelivery(
-        proof.store,
-        { deliveryId, event, payload: JSON.stringify(body) },
-        Date.now(),
-      );
+      deliverGitHub(proof.store, { deliveryId, event, payload: JSON.stringify(body) }, Date.now());
     queue.refusal = "Pull request Waiting on code owner review from acme/widget-owners.";
     await proof.start();
     const refused = await proof.waitFor(

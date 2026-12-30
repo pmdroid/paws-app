@@ -22,6 +22,11 @@ function line(value: unknown, what: string, max: number): string {
   return value.trim();
 }
 
+export function titleLine(text: string): string {
+  const plain = [...text].map((char) => (CONTROL.test(char) ? " " : char)).join("");
+  return plain.trim().slice(0, APPROVAL_LIMITS.title);
+}
+
 function file(value: unknown, title: string): ApprovalFile {
   const ref = value as Partial<ApprovalFile> | null | undefined;
   if (typeof ref?.id !== "string" || !ref.id.trim() || !SHA256.test(String(ref.sha256)))

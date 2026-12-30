@@ -1,6 +1,6 @@
 import { builtinModules } from "node:module";
 import { dirname, join, normalize } from "node:path/posix";
-import type { Snapshot } from "./types";
+import type { Snapshot } from "../../../src/plugins/api";
 
 export const TEST_FILE = /(\.|_)(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$/;
 export const SKIPPED = /(^|\/)(node_modules|dist|\.git)\//;

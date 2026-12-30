@@ -3,7 +3,6 @@ import {
   createGitHubCodeHost,
   createGitHubIssueCalls,
   createGitHubSetupCalls,
-  gitHubDelivery,
 } from "./host";
 import type { CodeHostParts } from "../../../src/plugins/api";
 import { useHost } from "./runtime";
@@ -17,7 +16,7 @@ export const gitHub = {
   },
   setup: createGitHubSetupCalls,
   issues: createGitHubIssueCalls,
-  delivery: gitHubDelivery,
+  webhookVersion: 2,
 } satisfies CodeHostParts;
 
 export default function plugin() {

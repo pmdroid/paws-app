@@ -74,8 +74,8 @@ export async function withoutUntrustedComments(
 ): Promise<ReviewThread[]> {
   const user = (comment: ReviewThread["comments"][number]) => ({
     login: comment.author,
-    id: comment.authorId,
-    type: comment.bot ? "Bot" : "User",
+    id: comment.authorId ?? null,
+    bot: comment.bot === true,
   });
   const users = threads.flatMap((thread) => thread.comments.map(user));
   const trust = await prepareFeedbackTrust(repository, users, filter, async () => linked);

@@ -60,6 +60,7 @@ const state = { refusal: null, instance: "id", live: ["id"], working: 1 };
 const helpers = {
   revision: 1,
   embeddingModel: "openai/text-embedding-3-small",
+  defaultProvider: { name: "default", label: "Default" },
   enabled: true,
   provider: "provider",
   model: "id",
@@ -68,7 +69,14 @@ const helpers = {
   used: 1,
   status: "ready",
   providers: [
-    { embeddings: true, name: "provider", label: "Test", state: "ready", models: ["id"] },
+    {
+      embeddings: true,
+      embeddingModels: ["openai/text-embedding-3-small"],
+      name: "provider",
+      label: "Test",
+      state: "ready",
+      models: ["id"],
+    },
   ],
 };
 const candidate = {

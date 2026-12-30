@@ -8,7 +8,7 @@ import { loadMemoryPolicy, PUBLIC_POLICY_PATH } from "../policy/resolve";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
 import type { TestSelect } from "../types";
 import { snapshotAt, testChanges } from "./git";
-import { pytestTestAdapter } from "./pytest";
+import { adapterFor } from "./index";
 import type { TestPlan } from "./types";
 
 const roots: string[] = [];
@@ -82,7 +82,7 @@ async function planned(
   const base = write(root, dir === undefined ? FILES : APPS);
   const head = write(root, edits);
   const env = { PATH: process.env.PATH ?? "" };
-  return pytestTestAdapter.plan({
+  return adapterFor("pytest").plan({
     item: {
       id: "test",
       kind: "command",

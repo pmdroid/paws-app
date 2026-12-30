@@ -21,6 +21,7 @@ import {
 import type { AgentCloseoutEvent } from "../src/db";
 import { reusableRulecheck, withRulecheck } from "../src/loop/incomplete-report";
 import { turnPasses } from "../src/loop/turn-passes";
+import { supportedLanguages } from "../src/plugins";
 import * as probes from "../src/closeout-spec/run/probe";
 import { runRulecheck } from "../src/closeout-spec/run/rulecheck";
 import { ulid } from "../src/core";
@@ -602,6 +603,7 @@ test.each([
         runtimes: [{ tool: "rulecheck", version: "0.2.1" }],
         closeoutRulesFirst: true,
         rulecheckMode: scenario.mode,
+        languages: supportedLanguages.scan(["package.json"]).matches,
         fromCi: ["ci"],
         carried: ["lint"],
         closeoutFocus: {

@@ -1,3 +1,5 @@
+import { createModelsDev } from "../packages/plugin-models-dev/src";
+import { createSharedCatalog } from "../src/model-prices";
 import { afterEach, describe, expect, test } from "bun:test";
 import { createProvider as anthropic } from "../packages/plugin-anthropic/src/plugin";
 import { createProvider as openai } from "../packages/plugin-openai/src/plugin";
@@ -116,7 +118,13 @@ for (const [name, create, url, header, value] of [
 
     test("a list that fails throws", async () => {
       const failing = service(() => new Response(null, { status: 500 })).request;
-      await expect(create(failing).models(signal())).rejects.toThrow("failed with status 500");
+      if (create(failing).catalogProvider) {
+        await expect(createModelsDev(failing).read(signal())).rejects.toThrow(
+          "failed with status 500",
+        );
+        await expect(create(failing).models(signal())).rejects.toThrow("catalog");
+      } else
+        await expect(create(failing).models(signal())).rejects.toThrow("failed with status 500");
       for (const data of ["changed", [], [{ id: 7 }]])
         await expect(create(answering({ data })).models(signal())).rejects.toThrow();
     });
@@ -124,7 +132,11 @@ for (const [name, create, url, header, value] of [
 
 test("Anthropic's and OpenAI's models and prices come from models.dev", async () => {
   const { asked, request } = service(() => Response.json(modelsDev));
-  expect(await anthropic(request).models(signal())).toEqual([
+  const source = createModelsDev(request);
+  const read = createSharedCatalog(() => source);
+  const list = async (provider: KeyProvider) =>
+    provider.models(signal(), [...(await read()).get(provider.catalogProvider!)!.values()]);
+  expect(await list(anthropic(request))).toEqual([
     {
       id: "claude-sonnet-9",
       label: "Claude Sonnet 9",
@@ -134,7 +146,7 @@ test("Anthropic's and OpenAI's models and prices come from models.dev", async ()
       price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     },
   ]);
-  expect(await openai(request).models(signal())).toEqual([
+  expect(await list(openai(request))).toEqual([
     {
       id: "gpt-9",
       label: "gpt-9",
@@ -160,10 +172,8 @@ test("Anthropic's and OpenAI's models and prices come from models.dev", async ()
       price: null,
     },
   ]);
-  expect(asked.map(({ url }) => url)).toEqual(Array(2).fill("https://models.dev/api.json"));
-  await expect(openai(answering({ anthropic: { models: {} } })).models(signal())).rejects.toThrow(
-    "models.dev doesn't list openai",
-  );
+  expect(asked.map(({ url }) => url)).toEqual(["https://models.dev/api.json"]);
+  await expect(openai(request).models(signal(), [])).rejects.toThrow("catalog doesn't list openai");
 });
 
 test("OpenRouter's prices are per million tokens, and entries that pick a model per request are left out", async () => {
@@ -283,4 +293,41 @@ test("an agent gets the logins of the providers that run, and Paws' own agents o
   expect(ids("opencode", anthropic(), openai(), opencodeConsole())).toEqual([
     "opencode-console:device",
   ]);
+});
+
+test("helper declarations require a workspace-key provider and matching, bounded routes", () => {
+  const previous = fakeInferenceProvider("sample-agent");
+  const { definition, signIns } = previous;
+  const standard = openai().helpers!;
+  const route = standard.text[0]!;
+  const embedding = standard.embeddings!;
+  const model = { id: "example-vector-2", dimensions: 1536 };
+  expect(inferenceProviderProblem(previous)).toBeNull();
+  expect(inferenceProviderProblem({ definition, signIns, helpers: standard })).toContain("helper");
+  expect(inferenceProviderProblem({ ...previous, helpers: { text: [route] } })).toBeNull();
+  expect(
+    inferenceProviderProblem({
+      ...previous,
+      helpers: { ...standard, embeddings: { ...embedding, models: [model] } },
+    }),
+  ).toBeNull();
+  for (const path of [
+    "https://elsewhere.example",
+    "//elsewhere.example",
+    "/../other",
+    "/v1?token",
+    "/v1#other",
+  ])
+    expect(
+      inferenceProviderProblem({ ...previous, helpers: { text: [{ ...route, path }] } }),
+    ).toContain("helper");
+  for (const text of [[], [route, route], [{ ...route, format: "openai-chat" as const }]])
+    expect(inferenceProviderProblem({ ...previous, helpers: { text } })).toContain("helper");
+  for (const models of [[], [model, model], [{ ...model, dimensions: 0 }], [{ ...model, id: "" }]])
+    expect(
+      inferenceProviderProblem({
+        ...previous,
+        helpers: { ...standard, embeddings: { ...embedding, models } },
+      }),
+    ).toContain("helper");
 });

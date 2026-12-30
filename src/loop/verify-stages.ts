@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   approvalFiles,
   ApprovalRefused,
+  titleLine,
   type AcceptedEvidence,
   type VerifyStages,
 } from "../closeout-spec";
@@ -153,12 +154,12 @@ async function itemsFor(
   refs: readonly { id: string; sha256: string }[],
 ): Promise<ApprovalItem[]> {
   const items: ApprovalItem[] = [];
-  for (const { id, sha256 } of refs) {
+  for (const { id, sha256 } of new Map(refs.map((ref) => [ref.id, ref])).values()) {
     const row = await getEvidence(store, id);
     if (!row) throw new ApprovalRefused("one of its files is gone");
     items.push({
       kind: row.mediaType.startsWith("video/") ? "video" : "image",
-      title: row.displayName.slice(0, 200),
+      title: titleLine(row.displayName) || id,
       file: { id, sha256 },
     });
   }

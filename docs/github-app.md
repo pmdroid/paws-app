@@ -80,7 +80,7 @@ If you started the work and turned this on, Paws uses your linked account's toke
 
 ## Screenshots and videos on the pull request
 
-After Paws publishes a pull request, it uploads each picture and video of the work to GitHub, one by one: pictures up to 10 MB and videos up to 100 MB. Rejected and replaced files are left out. An upload never holds up the pull request or its merge. When the uploads have settled, Paws adds their links to its own section of the pull request, or to its own comment if you opened the pull request. In a private repository, only people with access to it can open these links.
+After Paws publishes a pull request, it uploads each picture and video of the work to GitHub, one by one: pictures up to 10 MiB and videos up to 100 MiB. Rejected and replaced files are left out. An upload never holds up the pull request or its merge. When the uploads have settled, Paws adds their links to its own section of the pull request, or to its own comment if you opened the pull request. In a private repository, only people with access to it can open these links.
 
 The dashboard's evidence list shows the state of each file under **Pull request**:
 

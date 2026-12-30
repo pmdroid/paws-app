@@ -1,3 +1,4 @@
+import { deliverGitHub } from "./github-delivery";
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -30,7 +31,7 @@ import {
   pgSchema,
   type Job,
 } from "../src/db";
-import { acceptGitHubDelivery, worktreeBranch } from "../src/loop";
+import { worktreeBranch } from "../src/loop";
 import { mergeAcceptedWork } from "../src/loop/accepted-work";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
@@ -264,7 +265,7 @@ describe("combined recovery scenarios", () => {
         ignoredComments: () => ({ bots: [], markers: [] }),
         ...permissionCalls(),
       };
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(true);
+      expect(await deliverGitHub(w.db, delivery, w.now, filter)).toBe(true);
       const reviews = async () =>
         (await pendingChangeRequests(w.db, id)).map((review) => review.reviewId);
       expect(await reviews()).toEqual([42]);
@@ -275,11 +276,11 @@ describe("combined recovery scenarios", () => {
 
       await w.crash();
       await w.start();
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(false);
+      expect(await deliverGitHub(w.db, delivery, w.now, filter)).toBe(false);
       await w.crash();
       w.advance(1_000);
       await w.start();
-      expect(await acceptGitHubDelivery(w.db, delivery, w.now, filter)).toBe(false);
+      expect(await deliverGitHub(w.db, delivery, w.now, filter)).toBe(false);
       expect(await reviews()).toEqual([42]);
       expect(await jobs()).toEqual(effects);
       expect((await liveExecution(w, id)).map((job) => job.id)).toEqual(merge);

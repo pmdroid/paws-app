@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../github-delivery";
 import "../host-addresses";
 import { openStoreWithAgents } from "../agent-facts";
 import { createEvidenceStore } from "../../src/evidence";
@@ -49,7 +50,6 @@ import {
   type GitHubBinding,
 } from "../../packages/plugin-github/src/github";
 import {
-  acceptGitHubDelivery,
   repositoryCommentFilter,
   attachOrchestrator,
   closeClosedIssueTasks,
@@ -299,6 +299,16 @@ function fixtureGitHub(input: {
           object: { type: "commit", sha: await git("-C", input.origin, "rev-parse", "main") },
         },
       };
+    const treeOf = /\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(path);
+    if (method === "GET" && treeOf) {
+      const listed = await git("-C", input.origin, "ls-tree", "-r", treeOf[1]!);
+      const tree = listed.split("\n").map((line) => {
+        const [facts, name] = line.split("\t");
+        const [mode, type, sha] = facts!.split(" ");
+        return { mode, type, sha, path: name };
+      });
+      return { status: 200, body: { sha: treeOf[1], truncated: false, tree } };
+    }
     const branchRef = /\/git\/ref\/heads\/((?:paws|feature)\/.+)$/.exec(path);
     if (method === "GET" && branchRef) {
       const sha = await branchTip(branchRef[1]!);
@@ -866,7 +876,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ?.n ?? 0;
   let deliveries = 0;
   const deliver = (kind: string, body: unknown) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       { deliveryId: `proof-${(deliveries += 1)}`, event: kind, payload: JSON.stringify(body) },
       Date.now(),

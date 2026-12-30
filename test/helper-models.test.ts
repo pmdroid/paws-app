@@ -3,6 +3,7 @@ import { embedSessions, sessionHostTools } from "../src/session-search";
 import { SESSION_RULES_VERSION } from "../src/runner-transcripts";
 import { insertWorkItemSteps, insertWorkStartSteps } from "./pglite-fixtures";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mockGeneration } from "./mock-helper-model";
 import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 import { createProvider as anthropic } from "../packages/plugin-anthropic/src/plugin";
@@ -11,6 +12,8 @@ import { createProvider as openrouter } from "../packages/plugin-openrouter/src/
 import { createAccountManagement, recheckWorkspaceKeys } from "../src/account-management";
 import {
   readSecretSteps,
+  readSettingSteps,
+  updateSettingSteps,
   setSessionHiddenSteps,
   recordWorkspaceKeyFailureSteps,
   setWorkspacePluginSwitchSteps,
@@ -23,6 +26,7 @@ import {
   embedSessionText,
   sessionEmbeddingProfileSteps,
 } from "../src/helper-models";
+import { DEFAULT_HELPER_PROVIDER } from "../src/plugins";
 import { setJournalSink } from "../src/journal";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { TEST_AGENTS } from "./agent-facts";
@@ -59,14 +63,30 @@ const output = (text: string) => ({
 
 /* Why: The three packages with the addresses that they name, and one provider that core never heard of. */
 const CATALOGUE = {
+  defaultHelperProvider: DEFAULT_HELPER_PROVIDER,
   agent: TEST_INFERENCE.agent,
   providers: [
-    ...[anthropic(), openai(), openrouter()].map(({ definition, label, endpoints }) => ({
+    ...[anthropic(), openai(), openrouter()].map(({ definition, label, endpoints, helpers }) => ({
+      helpers,
       name: definition.name,
       label,
       endpoints: endpoints!,
     })),
-    { name: "west", label: "West", endpoints: { "openai-chat": "https://west.example/v1" } },
+    {
+      name: "west",
+      label: "West",
+      helpers: {
+        text: openrouter().helpers!.text.filter(({ format }) => format === "openai-chat"),
+        embeddings: {
+          ...openrouter().helpers!.embeddings!,
+          models: [
+            { id: "west-vector-v2", dimensions: 1536 },
+            { id: "other-size", dimensions: 3072 },
+          ],
+        },
+      },
+      endpoints: { "openai-chat": "https://west.example/v1" },
+    },
   ],
 };
 
@@ -238,6 +258,25 @@ for (const [provider, url, header] of [
       expect([own, bearer]).toEqual(header === "x-api-key" ? [key, null] : [null, `Bearer ${key}`]);
       expect(await f.keyState(provider)).toBe("ready");
       expect(await f.helpers()).toMatchObject({ used: 10 });
+      const structured = vendor(() => {
+        const body = JSON.stringify(REPLIES[/\/v1\/.*$/.exec(url)![0]]);
+        return Response.json(JSON.parse(body.replace('"hello"', JSON.stringify('{"valid":true}'))));
+      });
+      const schema = z.object({ valid: z.boolean() });
+      expect(
+        await callHelper({ ...f.host, fetch: structured.fetch }, { ...f.input, schema }),
+      ).toEqual({
+        answer: { valid: true },
+      });
+      expect(JSON.stringify(structured.sent[0]!.body)).toContain("valid");
+      expect(await f.helpers()).toMatchObject({ used: 20 });
+      const full = vendor(() => refusal(413));
+      expect(
+        await callHelper(
+          { ...f.host, fetch: full.fetch },
+          { ...f.input, purpose: "probe_distill" },
+        ),
+      ).toEqual({ reason: "context-limit" });
     } finally {
       await f.close();
     }
@@ -251,8 +290,8 @@ test("only admins choose among providers with a key, and the choice spends token
     });
     const call = (schema?: z.ZodType) =>
       schema
-        ? callHelper({ ...f.host, model }, { ...f.input, schema })
-        : callHelper({ ...f.host, model }, f.input);
+        ? callHelper({ ...f.host, model: mockGeneration(model) }, { ...f.input, schema })
+        : callHelper({ ...f.host, model: mockGeneration(model) }, f.input);
     expect((await f.request("GET", undefined, "member")).code).toBe(403);
     expect((await f.request("PUT", { revision: 0 }, "member")).code).toBe(403);
     expect(await f.helpers()).toMatchObject({
@@ -279,7 +318,14 @@ test("only admins choose among providers with a key, and the choice spends token
       expect((await f.request(method, { revision: 0 })).code).toBe(405);
     await f.store.run((q) => q.exec(inferenceModels("west", { model: "small" })(q)));
     expect((await f.helpers()).providers).toContainEqual({
-      ...{ embeddings: true, name: "west", label: "West", models: ["small"], state: "ready" },
+      ...{
+        embeddings: true,
+        embeddingModels: ["west-vector-v2"],
+        name: "west",
+        label: "West",
+        models: ["small"],
+        state: "ready",
+      },
     });
     expect(await f.change({ provider: "west", model: "unlisted" })).toMatchObject({
       code: 400,
@@ -295,7 +341,10 @@ test("only admins choose among providers with a key, and the choice spends token
       await f.store.run((q) => readSecretSteps(q, "helper-" + f.input.workspaceId)),
     ).toBeNull();
     expect(
-      await callHelper({ ...f.host, model }, { ...f.input, signal: AbortSignal.abort() }),
+      await callHelper(
+        { ...f.host, model: mockGeneration(model) },
+        { ...f.input, signal: AbortSignal.abort() },
+      ),
     ).toEqual({ reason: "cancelled" });
     expect(await call()).toEqual({ answer: "answer" });
     const schema = z.object({ answer: z.number() });
@@ -520,7 +569,7 @@ test("four admitted calls share capacity across workers", async () => {
       return output("ok");
     },
   });
-  const call = () => callHelper({ ...f.host, model }, f.input);
+  const call = () => callHelper({ ...f.host, model: mockGeneration(model) }, f.input);
   try {
     await f.saveKey("west");
     await f.change({ provider: "west", model: "test" });
@@ -804,7 +853,7 @@ test("only an authorized collection spends helper budget, and cancellation prese
     });
     const service = createProbeCollection({
       ...f.host,
-      model,
+      model: mockGeneration(model),
       plugin: () => plugin,
       pawsRoot: repo,
       clientId: async () => "",
@@ -849,6 +898,220 @@ test("only an authorized collection spends helper budget, and cancellation prese
       "Access changed",
     );
     expect(model.doGenerateCalls).toHaveLength(1);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a provider without an operation keeps the saved selection and doesn't run it", async () => {
+  const f = await setup();
+  try {
+    const { workspaceId } = f.admin;
+    const prior = {
+      provider: "openai",
+      model: "small",
+      embeddingModel: "text-embedding-3-small",
+      enabled: true,
+      limit: 420,
+      revision: 7,
+    };
+    const name = "helper-" + workspaceId;
+    const raw = async () => JSON.parse((await f.store.run((q) => readSettingSteps(q, name)))!);
+    await f.saveKey("openai");
+    await f.store.transaction((q) => updateSettingSteps(q, name, () => JSON.stringify(prior)));
+    const profile = (store = f.store) =>
+      store.run((q) => sessionEmbeddingProfileSteps(q, workspaceId));
+    const selected = (await profile())!;
+    expect(await f.helpers()).toMatchObject({ ...prior, status: "ready" });
+    const input = { workspaceId, profile: selected, texts: ["one"] };
+    const { fetch, sent } = vendor(() =>
+      Response.json({ data: [{ index: 0, embedding: vector(1) }] }),
+    );
+    for (const textOnly of [true, false]) {
+      const before = {
+        ...CATALOGUE,
+        providers: CATALOGUE.providers.map((provider) =>
+          provider.name !== "openai"
+            ? provider
+            : { ...provider, helpers: textOnly ? { text: provider.helpers!.text } : undefined },
+        ),
+      };
+      const store = postgresDb(f.db.orm, TEST_AGENTS, undefined, undefined, undefined, before);
+      const host = { ...f.host, store, fetch };
+      const view = await manageHelpers(
+        new Request("http://localhost/api/settings/helpers"),
+        f.admin,
+        host,
+      );
+      expect(await view.json()).toMatchObject({
+        ...prior,
+        status: textOnly ? "ready" : "no-helpers",
+      });
+      if (!textOnly) expect(await callHelper(host, f.input)).toEqual({ reason: "no-helpers" });
+      expect(await profile(store)).toBeNull();
+      expect(await embedSessionText(host, input)).toBeNull();
+      expect(await raw()).toEqual(prior);
+    }
+    expect(sent).toHaveLength(0);
+    expect((await embedSessionText({ ...f.host, fetch }, input))?.[0]?.[1]).toBe(1);
+    expect(sent[0]?.url).toBe("https://api.openai.com/v1/embeddings");
+    expect((await f.change({ limit: 400 })).used).toBe(3);
+    expect(await raw()).toEqual({ ...prior, limit: 400, revision: 8 });
+    await f.saveKey("west");
+    expect(await f.change({ provider: "west", model: "small" })).toMatchObject({
+      embeddingModel: null,
+    });
+    expect(await profile()).toBeNull();
+    for (const stale of ["other-size", prior.embeddingModel, "unknown"])
+      expect(await f.change({ embeddingModel: stale })).toMatchObject({
+        code: 400,
+        error: "embedding",
+      });
+    expect(await f.change({ embeddingModel: "west-vector-v2" })).toMatchObject({ code: 200 });
+    expect((await raw()).embeddingModel).toBe("west-vector-v2");
+    expect(await embedSessionText({ ...f.host, fetch }, input)).toBeNull();
+    expect(
+      (
+        await embedSessionText({ ...f.host, fetch }, { ...input, profile: (await profile())! })
+      )?.[0]?.[1],
+    ).toBe(1);
+    expect(sent[1]?.url).toBe("https://west.example/v1/embeddings");
+    expect(sent[1]?.body.model).toBe("west-vector-v2");
+    expect(sent).toHaveLength(2);
+    expect(await f.change({ embeddingModel: null })).toMatchObject({
+      embeddingModel: null,
+      used: 6,
+    });
+    expect(await profile()).toBeNull();
+  } finally {
+    await f.close();
+  }
+});
+
+test("redirects, cancelled requests and malformed embedding batches close each admission", async () => {
+  const f = await setup();
+  try {
+    await f.saveKey("west");
+    await f.change({ provider: "west", model: "small", embeddingModel: "west-vector-v2" });
+    const redirect = vendor(() => Response.redirect("https://elsewhere.example", 307));
+    expect(await callHelper({ ...f.host, fetch: redirect.fetch }, f.input)).toEqual({
+      reason: "unavailable",
+    });
+    expect(redirect.sent.map((entry) => entry.url)).toEqual([
+      "https://west.example/v1/chat/completions",
+    ]);
+    const controller = new AbortController();
+    const ready = Promise.withResolvers<void>();
+    const stalled = Promise.withResolvers<Response>();
+    const slow = vendor(() => {
+      ready.resolve();
+      return stalled.promise;
+    });
+    const pending = callHelper(
+      { ...f.host, fetch: slow.fetch },
+      { ...f.input, signal: controller.signal },
+    );
+    await ready.promise;
+    controller.abort();
+    expect(await pending).toEqual({ reason: "cancelled" });
+    stalled.resolve(refusal());
+    const { workspaceId } = f.admin;
+    const profile = (await f.store.run((q) => sessionEmbeddingProfileSteps(q, workspaceId)))!;
+    const row = { index: 0, embedding: vector(0) };
+    const zero = Array<number>(1536).fill(0);
+    const huge = vector(0);
+    huge[0] = Number.MAX_VALUE;
+    huge[1] = Number.MAX_VALUE;
+    const dataSets = [
+      [],
+      [row],
+      [row, { index: 2, embedding: vector(1) }],
+      [row, { index: 1, embedding: zero }],
+      [row, { index: 1, embedding: huge }],
+      [row, { index: 1, embedding: [null, ...zero.slice(1)] }],
+    ];
+    for (const data of dataSets) {
+      const { fetch } = vendor(() => Response.json({ data }));
+      expect(
+        await embedSessionText(
+          { ...f.host, fetch },
+          { workspaceId, profile, texts: ["one", "two"] },
+        ),
+      ).toBeNull();
+    }
+    const rows = await f.store.run((q) => q.all(q.orm.select().from(q.t.helperUsage)));
+    expect(rows).toHaveLength(dataSets.length + 2);
+    expect(rows.every((usage) => usage.activeUntil === null)).toBe(true);
+    expect(await f.helpers()).toMatchObject({ status: "ready", used: dataSets.length * 6 });
+    expect(journaled.join(" ")).not.toContain(f.input.prompt);
+  } finally {
+    await f.close();
+  }
+});
+
+test("the default is OpenRouter only on first setup and every provider needs its own workspace API key", async () => {
+  const f = await setup();
+  try {
+    const { fetch, sent } = vendor(({ url }) => Response.json(REPLIES[/\/v1\/.*$/.exec(url)![0]]));
+    const call = () => callHelper({ ...f.host, fetch }, f.input);
+    expect(await f.helpers()).toMatchObject({
+      status: "no-provider",
+      provider: null,
+      defaultProvider: { name: "openrouter", label: "OpenRouter" },
+    });
+    // Security: A provider with a workspace plan login still needs its own API key.
+    await f.store.run((q) =>
+      q.exec(
+        q.orm.insert(q.t.agentAccount).values({
+          id: "west-plan",
+          workspaceId: f.admin.workspaceId,
+          agent: "opencode",
+          label: "West plan",
+          signInMethod: "west",
+          auth: "subscription",
+          createdAt: 1,
+          updatedAt: 1,
+        }),
+      ),
+    );
+    expect(await f.change({ provider: "west", model: "small" })).toMatchObject({
+      code: 400,
+      error: "no-key",
+    });
+    await f.saveKey("west", "sk-next");
+    expect(await f.change({ enabled: true, model: "small" })).toMatchObject({
+      code: 400,
+      error: "no-key",
+    });
+    await f.saveKey("openrouter", key, "provider-keys");
+    expect(await f.change({ model: "small" })).toMatchObject({ code: 400, error: "no-key" });
+    await f.saveKey("openrouter");
+    expect(await call()).toEqual({ reason: "no-provider" });
+    expect(await f.change({ limit: 9999 })).toMatchObject({ provider: null });
+    expect(await call()).toEqual({ reason: "no-provider" });
+    expect(sent).toHaveLength(0);
+    expect(await f.change({ model: "small", enabled: true })).toMatchObject({
+      status: "ready",
+      provider: "openrouter",
+      embeddingModel: null,
+    });
+    expect(await call()).toEqual({ answer: "hello" });
+    expect(sent[0]?.url).toBe("https://openrouter.ai/api/v1/messages");
+    expect(keyOf(sent[0]!).bearer).toBe("Bearer " + key);
+    expect(await f.change({ embeddingModel })).toMatchObject({ code: 200 });
+    expect(await f.change({ provider: "west", model: "small" })).toMatchObject({
+      provider: "west",
+      embeddingModel: null,
+    });
+    expect(await call()).toEqual({ answer: "hello" });
+    expect(sent[1]?.url).toBe("https://west.example/v1/chat/completions");
+    expect(keyOf(sent[1]!).bearer).toBe("Bearer sk-next");
+    await f.change({ enabled: false });
+    await f.account("DELETE", "workspace/provider-keys/west");
+    expect(await f.change({ enabled: true })).toMatchObject({ code: 400, error: "no-key" });
+    expect(await f.helpers()).toMatchObject({ provider: "west", enabled: false });
+    expect(await call()).toEqual({ reason: "no-key" });
+    expect(sent).toHaveLength(2);
   } finally {
     await f.close();
   }

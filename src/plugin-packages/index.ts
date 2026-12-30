@@ -1,8 +1,9 @@
 export { liveAgents, type LiveAgents } from "./agents";
+export { activeCatalog } from "./catalog";
 export { packPluginPackage } from "./build";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
-export { createPluginPackages } from "./install";
+export { automaticInstallBlockedSteps, createPluginPackages } from "./install";
 export { createNamedPluginInstall } from "./named";
 export {
   createFakeNpmRegistry,
@@ -25,3 +26,4 @@ export {
   takeInstalledVms,
 } from "./startup";
 export { HTTP_CONTRACTS, packageContracts } from "./http-contracts";
+export { createLanguageSupport } from "./languages";

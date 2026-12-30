@@ -7,11 +7,13 @@ export const PLUGIN_KINDS = [
   "agent-provider",
   "code-host",
   "connected-app",
+  "language",
   "exporter",
   "agent-tool",
   "event-source",
   "secrets-provider",
   "inference-provider",
+  "model-catalog",
   "extension",
 ] as const;
 
@@ -852,10 +854,13 @@ export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export { agentLimit } from "./agent-limits";
 export type * from "./inference-api";
+export { floatEmbeddings, helperText } from "./helper-adapter";
+export type * from "./model-catalog-api";
 export { makerProvider } from "./maker-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export type * from "./connected-app";
+export type * from "./language-api";
 export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-response";
 export type * from "./vm-api";
 

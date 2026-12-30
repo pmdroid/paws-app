@@ -1,3 +1,5 @@
+import { handleCodeHostWebhook } from "../src/server/code-host-webhook";
+import type { CodeHostDelivery } from "../src/plugins";
 import { expect, test } from "bun:test";
 import { activeCodeHost, CODE_HOST_PARTS, hostPart, type CodeHostPart } from "../src/code-host";
 import { createFakeCodeHost, runCodeHostContract, type CodeHostPlugin } from "../src/plugins";
@@ -88,4 +90,102 @@ test("Paws has one code host or none", () => {
   expect(() => activeCodeHost([plugin, plugin])).toThrow('Duplicate plugin "fake-host"');
   const second = { ...plugin, definition: { ...plugin.definition, name: "second-host" } };
   expect(() => activeCodeHost([plugin, second])).toThrow("one code host, not fake-host and second");
+});
+
+test("another host delivers a verified suite without GitHub headers and can explicitly ignore it", async () => {
+  const fake = createFakeCodeHost();
+  const { context, connection, repository } = fake;
+  const commit = "a".repeat(40);
+  const deliveries: CodeHostDelivery[] = [];
+  const confirmed: string[] = [];
+  const checks: string[] = [];
+  const plugin: CodeHostPlugin = {
+    ...fake.plugin,
+    async webhook(_, { headers, body }) {
+      if (
+        headers["x-example-signature"] !== "fixture" ||
+        new TextDecoder().decode(body) !== "completed"
+      )
+        return { verified: false, reason: "bad_signature" };
+      const deliveryId = headers["x-example-id"] ?? null;
+      const base = {
+        verified: true as const,
+        connection: connection.id,
+        deliveryId,
+        events: [{ kind: "checks" as const, repository, commit }],
+      };
+      if (deliveryId === "ignored") return { ...base, ignored: true };
+      return {
+        ...base,
+        delivery: {
+          event: "build",
+          repository,
+          pullNumber: null,
+          detail: {
+            kind: "checks",
+            source: "suite",
+            commit,
+            branches: ["main"],
+            suiteId: 9,
+            origin: "native",
+            completed: true,
+            failed: false,
+          },
+        },
+      };
+    },
+  };
+  const headers = { "x-example-id": "suite", "x-example-signature": "fixture" };
+  const contract = await runCodeHostContract({
+    ...fake,
+    plugin,
+    completedSuite: {
+      request: { headers, body: new TextEncoder().encode("completed"), receivedAtMs: 1 },
+      deliveryId: "suite",
+      commit,
+    },
+  });
+  expect(contract.filter((check) => !check.ok)).toEqual([]);
+  const send = (id: string) =>
+    handleCodeHostWebhook(
+      new Request("https://paws.example/hooks", {
+        method: "POST",
+        headers: { ...headers, "x-example-id": id },
+        body: "completed",
+      }),
+      {
+        plugin,
+        context,
+        check: async () => true,
+        inbox: {
+          accept: async (delivery) => void deliveries.push(delivery),
+          confirmed: async (account, deliveryId) => void confirmed.push(account + "/" + deliveryId),
+          checks: async (account) => void checks.push(account),
+        },
+      },
+      { enabled: true },
+    );
+  expect((await send("ignored")).status).toBe(200);
+  expect((await send("suite")).status).toBe(200);
+  expect(deliveries).toEqual([
+    {
+      deliveryId: "suite",
+      connection: connection.id,
+      event: "build",
+      repository,
+      pullNumber: null,
+      detail: {
+        kind: "checks",
+        source: "suite",
+        commit,
+        branches: ["main"],
+        suiteId: 9,
+        origin: "native",
+        completed: true,
+        failed: false,
+      },
+    },
+  ]);
+  expect(confirmed).toEqual([connection.id + "/suite"]);
+  expect(checks).toEqual([connection.id]);
 });

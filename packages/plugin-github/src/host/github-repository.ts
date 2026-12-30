@@ -1,3 +1,4 @@
+import { gitHubFeedback } from "./github-delivery";
 import {
   type MemberGitHubIdentity,
   type RepositoryAccess,
@@ -157,8 +158,11 @@ function repositoryCalls(
     leaveMergeQueue: ({ number, ...input }: Numbered<Input<typeof leaveGitHubMergeQueue>>) =>
       leaveGitHubMergeQueue({ ...at, ...input, prNumber: number }),
     reviewThreads: (number: number) => readReviewThreads({ ...at, prNumber: number }),
-    recentFeedback: (input: Input<typeof readRecentPullFeedback>) =>
-      readRecentPullFeedback({ ...at, ...input }),
+    recentFeedback: async (input: Input<typeof readRecentPullFeedback>) =>
+      (await readRecentPullFeedback({ ...at, ...input })).map(({ source, entries }) => ({
+        source,
+        entries: entries.map(gitHubFeedback).filter((value) => value !== null),
+      })),
     react: (input: Input<typeof reactToComment>) => reactToComment({ ...at, ...input }),
     addLabels: (input: Input<typeof addPullRequestLabels>) =>
       addPullRequestLabels({ ...at, ...input }),

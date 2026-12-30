@@ -9,7 +9,7 @@ import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup
 import { localWorkspace, workspaceReader } from "./workspace-identity";
 
 type Provider = {
-  embeddings: boolean;
+  embeddingModels: string[];
   name: string;
   label: string;
   models: string[];
@@ -22,6 +22,7 @@ type ProviderState =
   | "no-key"
   | "provider-off"
   | "not-installed"
+  | "no-helpers"
   | "takes-no-key";
 type Helpers = {
   status: keyof typeof states;
@@ -35,6 +36,7 @@ type Helpers = {
   used: number;
   limit: number;
   providers: Provider[];
+  defaultProvider: { name: string; label: string } | null;
 };
 const link = (page: "plugins" | "required-accounts", text: string) =>
   `<a href="${routeHref({ view: "workspace", page })}">${text}</a>`;
@@ -46,6 +48,7 @@ const missing: Partial<Record<ProviderState, string>> = {
   "no-key": "needs a workspace key",
   "provider-off": "off in this workspace",
   "takes-no-key": "takes no API key",
+  "no-helpers": "needs helper support",
 };
 const usable = ({ state }: Provider) => !missing[state];
 function needs({ providers }: Helpers): string {
@@ -66,25 +69,46 @@ function needs({ providers }: Helpers): string {
       "are",
       `off in this workspace. Turn providers on under ${link("plugins", "Plugins")}.`,
     ),
+    line(
+      named("no-helpers"),
+      "needs",
+      "need",
+      `a plugin with helper support. Check ${link("plugins", "Plugins")}.`,
+    ),
     line(named("takes-no-key"), "takes", "take", "only a plan login, so helpers can't use it."),
   ]
     .filter(Boolean)
     .join(" ");
 }
 
+function setup(data: Helpers) {
+  const preferred = data.defaultProvider;
+  const provider = data.providers.find(({ name }) => name === preferred?.name);
+  const advice = !preferred
+    ? ""
+    : provider
+      ? `${esc(preferred.label)} is the default. `
+      : `Install the default provider, ${esc(preferred.label)}, under ${link("plugins", "Plugins")}, or use another compatible provider. `;
+  const next = data.providers.some(usable)
+    ? "Choose a provider and a model, then save to start using helpers."
+    : data.providers.length
+      ? `No provider can run helpers yet. ${needs(data)}`
+      : `Save a workspace API key under ${accounts()} before enabling helpers.`;
+  return advice + next;
+}
+
 const states = {
-  "no-provider": (data: Helpers) =>
-    data.providers.some(usable)
-      ? "Not set up. Choose a provider and a model to start using helpers."
-      : data.providers.length
-        ? `No provider can run helpers yet. ${needs(data)}`
-        : `No provider is installed and on. Add one under ${link("plugins", "Plugins")}.`,
+  "no-provider": setup,
   "no-key": ({ label }: Helpers) =>
     `The workspace has no ${esc(label!)} key. Save one under ${accounts()}, or choose another provider.`,
   "provider-off": ({ label }: Helpers) =>
     `${esc(label!)} is off in this workspace. Turn it on under ${link("plugins", "Plugins")}, or choose another provider.`,
   "not-installed": ({ label }: Helpers) =>
     `The plugin of ${esc(label!)} isn't installed. Add it under ${link("plugins", "Plugins")}, or choose another provider.`,
+  "no-helpers": ({ label }: Helpers) =>
+    `Update ${esc(label!)} under ${link("plugins", "Plugins")} to restore helpers, or choose another provider.`,
+  "model-unavailable": ({ label }: Helpers) =>
+    `The saved model is unavailable. Choose a current ${esc(label!)} model or restore its plugin under ${link("plugins", "Plugins")}.`,
   ready: () => settingsStatus("ok", "Ready"),
   off: () => "Off. Turn helpers on to resume calls.",
   refused: ({ label }: Helpers) =>
@@ -119,7 +143,31 @@ function choices({ provider, label, providers }: Helpers) {
   ].join("");
 }
 
+function sessionOptions(data: Helpers, provider: string | null, selected: string | null) {
+  const source = data.providers.find((p) => p.name === provider);
+  const models = source && usable(source) ? (source.embeddingModels ?? []) : [];
+  const unavailable = selected && !models.includes(selected);
+  const notice = unavailable
+    ? "The saved model is unavailable. Keyword search still works. Restore the provider and model or choose another option."
+    : provider && !models.length && source && usable(source)
+      ? "This provider has no compatible embedding model. Keyword search still works."
+      : "";
+  const options = [
+    '<option value="">Keyword search only</option>',
+    unavailable
+      ? `<option value="${esc(selected)}" selected>${esc(selected)} (unavailable)</option>`
+      : "",
+    ...models.map(
+      (id) => `<option value="${esc(id)}"${selected === id ? " selected" : ""}>${esc(id)}</option>`,
+    ),
+  ];
+  return { options: options.join(""), notice, disabled: !selected && !models.length };
+}
+
 function fields(data: Helpers, sharedBar: boolean) {
+  const preferred = data.providers.find(({ name }) => name === data.defaultProvider?.name);
+  const provider = data.provider ?? (preferred?.state === "ready" ? preferred.name : null);
+  const search = sessionOptions(data, provider, data.embeddingModel);
   const empty = data.provider === null && !data.providers.some(usable);
   const wanting = empty ? "" : needs(data);
   return `<form id="helper-settings-form"><fieldset class="settings-agents" id="helper-form">
@@ -150,16 +198,13 @@ function fields(data: Helpers, sharedBar: boolean) {
   ${
     empty
       ? ""
-      : `${row("provider", "Provider", "Every installed provider. Helpers need an API key of the workspace.", `<select id="helper-provider" required>${choices(data)}</select>${wanting && `<p class="ds-hint">${wanting}</p>`}`)}
-  ${row("model", "Helper model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, data.provider)}</datalist>`)}
+      : `${row("provider", "Provider", "Every provider needs its own workspace API key for helpers. Plan and browser sign-ins cannot be used.", `<select id="helper-provider" required>${choices({ ...data, provider })}</select>${wanting && `<p class="ds-hint">${wanting}</p>`}`)}
+  ${row("model", "Helper model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, provider)}</datalist>`)}
   ${row(
     "embedding",
     "Session search",
     "The provider receives cleaned passages from past and future sessions and search queries. Calls count toward the monthly limit.",
-    `<select id="helper-embedding" ${!data.embeddingModel && !data.providers.some((p) => p.name === data.provider && p.embeddings) ? "disabled" : ""}>
-    <option value="">Keyword search only</option>
-    ${["openai/text-embedding-3-small", "text-embedding-3-small"].map((model) => `<option value="${model}"${data.embeddingModel === model ? " selected" : ""}>${model}</option>`).join("")}
-  </select>`,
+    `<select id="helper-embedding" ${search.disabled ? "disabled" : ""}>${search.options}</select><p class="ds-hint" role="status" id="helper-search-note">${search.notice}</p>`,
     "Embeddings send session text to the provider. Switching to keyword search erases stored embeddings.",
   )}
   ${row("limit", "Monthly token limit", "Coding and review don't count. Resets on the first day of the month (UTC).", `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`, `${data.used.toLocaleString("en-US")} tokens used this month`)}
@@ -170,8 +215,9 @@ function fields(data: Helpers, sharedBar: boolean) {
 
 const refusals: Record<string, string> = {
   "no-key": "This provider is off or has no workspace key. Choose another one.",
+  "no-helpers": "Update the provider plugin or choose another provider.",
   model: "Choose one of the provider's models.",
-  embedding: "Choose a provider with a compatible embedding endpoint.",
+  embedding: "Choose an available embedding model or keyword search.",
   invalid: "Check the model and monthly limit.",
 };
 
@@ -299,10 +345,11 @@ export function mountHelpers(root: HTMLElement, engine: string) {
   root.onchange = (event) => {
     if ((event.target as Element).id !== "helper-provider" || !saved) return;
     input("model").value = "";
+    const search = sessionOptions(saved, input("provider").value, null);
+    renderMarkup(input("embedding"), search.options, { preserveEdits: false });
     input("embedding").value = "";
-    input("embedding").disabled = !saved.providers.some(
-      (p) => p.name === input("provider").value && p.embeddings,
-    );
+    input("embedding").disabled = search.disabled;
+    root.querySelector<HTMLElement>("#helper-search-note")!.textContent = search.notice;
     renderMarkup(
       root.querySelector<HTMLElement>("#helper-models")!,
       modelOptions(saved, input("provider").value),

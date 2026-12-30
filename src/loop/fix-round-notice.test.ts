@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import { expect, test } from "bun:test";
 import { FakeClock, JOB_KIND, type RestartReason } from "../core";
 import {
@@ -22,7 +23,6 @@ import {
   fixRoundNoticeSteps,
   queuedNoticeSteps,
 } from "./fix-round-notice";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import { restart } from "./operations";
 import { recordReplyTargets } from "./review-replies";
 import { worktreeBranch } from "./sources";
@@ -180,7 +180,7 @@ test("Paws does not read its own working-on-it comment back as a new comment", a
   await turnStarts();
 
   const comment = (id: number, body: string) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: `d-${id}`,
@@ -226,7 +226,7 @@ async function inlineComment(
   input: { id: number; author: string; body: string; app?: number },
 ) {
   const branch = worktreeBranch((await getWorkItem(db, "eng-1"))!);
-  return acceptGitHubDelivery(
+  return deliverGitHub(
     db,
     {
       deliveryId: `inline-${input.id}`,

@@ -71,7 +71,7 @@ const definition = definePlugin({
   kind: "code-host",
   name: "github",
   apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.2.1",
+  implementationVersion: "0.3.0",
   needs: [],
   hosts: ["github.com"],
   settings,

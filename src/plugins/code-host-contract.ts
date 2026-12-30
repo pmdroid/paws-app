@@ -6,6 +6,7 @@ import type {
   HostAnswer,
   HostCheck,
   HostConnection,
+  IssueWebhookRequest,
   Known,
   OpenChange,
   ReadyToMerge,
@@ -21,6 +22,8 @@ export type CodeHostFixture = Readonly<{
   context: CodeHostContext;
   connection: HostConnection;
   repository: RepositoryId;
+  /* Invariant: A host's own signed, completed suite, for the fixture connection. */
+  completedSuite?: Readonly<{ request: IssueWebhookRequest; deliveryId: string; commit: string }>;
   /* Why: Moves the head behind Paws' back, to prove that nothing old is merged. */
   pushSomethingElse(change: ChangeRef): Promise<void>;
 }>;
@@ -247,5 +250,32 @@ export const runCodeHostContract: RunCodeHostContract = async (fixture) => {
     return verified ? "an unsigned webhook was accepted" : null;
   });
 
+  if (fixture.completedSuite) {
+    const { request, deliveryId, commit } = fixture.completedSuite;
+    await check("a signed suite names the exact commit and connection", async () => {
+      const result = await plugin.webhook?.(context, request);
+      if (!result?.verified || result.ignored) return "a verified suite was refused";
+      const { detail } = result.delivery;
+      if (
+        result.deliveryId !== deliveryId ||
+        result.connection !== connection.id ||
+        result.delivery.repository !== repository
+      )
+        return "delivery identity changed";
+      if (
+        detail.kind !== "checks" ||
+        detail.source !== "suite" ||
+        !detail.completed ||
+        detail.commit !== commit
+      )
+        return "the completed suite lost its commit";
+      return result.events.some(
+        (event) =>
+          event.kind === "checks" && event.repository === repository && event.commit === commit,
+      )
+        ? null
+        : "missing checks event";
+    });
+  }
   return checks;
 };
