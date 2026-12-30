@@ -38,6 +38,9 @@ test("a question and its updates share a thread, and only a new event changes it
   const current = () => conversations(overview).find((t) => t.id === item.id)!;
   expect(current().label).toBe("Question");
   expect(current().preview).toBe(question.title);
+  question.undeliveredTo = "Team chat";
+  expect(current().preview).toBe("Not delivered to Team chat · " + question.title);
+  delete question.undeliveredTo;
   const key = current().signature;
   expect(key).not.toContain("Private message");
   overview.generatedAt = new Date(Date.parse(at) + 60000).toISOString();
