@@ -1108,7 +1108,7 @@ export async function openRunnerRuntime(options: {
       const result = pending.result;
       if (result.failureReason === "preparation_failed") {
         for (const delivery of journal.pending(execution.id)) {
-          if (delivery.event.type !== "preparation") break;
+          if (delivery.event.type !== "progress" || !delivery.event.preparation) break;
           await request((sent) =>
             options.daemon.sendEvent(
               { runId: command.runId, generation: command.generation, ...delivery },
@@ -1757,13 +1757,7 @@ export async function openRunnerRuntime(options: {
     });
   }
   function preparationFailed(entry: Active, reason: string) {
-    const attempt = entry.preparation!.failures + 1;
-    journal.preparation(entry.execution.id, {
-      type: "preparation",
-      state: "finished",
-      attempt,
-      error: reason,
-    });
+    journal.preparation(entry.execution.id, "finished", "Preparing the repository failed.");
     void interrupt(entry, reason, true, false, "preparation_failed").catch(
       journalRejection("runner-runtime.preparationFailed", report, entry.execution.command.itemId),
     );
@@ -1865,11 +1859,7 @@ export async function openRunnerRuntime(options: {
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
-      journal.preparation(entry.execution.id, {
-        type: "preparation",
-        state: "finished",
-        attempt: prep.failures + 1,
-      });
+      journal.preparation(entry.execution.id, "finished", "The repository is ready.");
       journal.phase(entry.execution.id, "running");
       entry.execution.phase = "running";
       entry.transcript = { lastUploadAt: monotonic() };
@@ -1894,12 +1884,11 @@ export async function openRunnerRuntime(options: {
           : prep.failures++;
         prep.retryAt = monotonic() + PREPARATION_RETRY_MS[delayIndex]!;
         prep.error = offline ? "Paws is unreachable" : reason;
-        journal.preparation(entry.execution.id, {
-          type: "preparation",
-          state: "retrying",
-          attempt: prep.failures + 1,
-          error: prep.error,
-        });
+        journal.preparation(
+          entry.execution.id,
+          "retrying",
+          `Preparing the repository, attempt ${prep.failures + 1}. ${prep.error}`,
+        );
         if (!offline) await deliverEvents(entry);
       } else if (preparingRepository) {
         preparationFailed(entry, reason);
@@ -1922,11 +1911,7 @@ export async function openRunnerRuntime(options: {
   function prepare(entry: Active) {
     if (!entry.preparation) {
       entry.preparation = { since: monotonic(), failures: 0, outages: 0, retryAt: 0 };
-      journal.preparation(entry.execution.id, {
-        type: "preparation",
-        state: "started",
-        attempt: 1,
-      });
+      journal.preparation(entry.execution.id, "started", "Preparing the repository.");
     }
     entry.task = launch(entry)
       .catch(

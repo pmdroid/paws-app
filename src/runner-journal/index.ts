@@ -37,6 +37,7 @@ import {
   RunnerRememberOperationsSchema,
   RunnerRepositoryNameSchema,
   RunnerResultSchema,
+  type RunnerPreparation,
   type RunnerResult,
   type RunnerCommand,
   withoutJournalTime,
@@ -805,7 +806,11 @@ export function openExecutionJournal(root: string) {
               event = parsed.data;
             } else if (raw && typeof raw === "object" && "type" in raw && raw.type === "progress") {
               const parsed = RunnerEventSchema.safeParse(raw);
-              if (!parsed.success || parsed.data.type !== "progress")
+              if (
+                !parsed.success ||
+                parsed.data.type !== "progress" ||
+                parsed.data.preparation !== undefined
+              )
                 throw new Error("Invalid runner progress");
               event = parsed.data;
             } else if (
@@ -926,10 +931,7 @@ export function openExecutionJournal(root: string) {
         );
       });
     },
-    preparation(
-      id: string,
-      event: Extract<z.infer<typeof RunnerEventSchema>, { type: "preparation" }>,
-    ) {
+    preparation(id: string, preparation: RunnerPreparation, text: string) {
       const sequence =
         orm
           .select({ last: sql<number>`COALESCE(MAX(${delivery.sequence}),0)` })
@@ -941,7 +943,14 @@ export function openExecutionJournal(root: string) {
         .values({
           executionId: id,
           sequence,
-          payload: JSON.stringify(RunnerEventSchema.parse(event)),
+          payload: JSON.stringify(
+            RunnerEventSchema.parse({
+              type: "progress",
+              notice: true,
+              text: text.slice(0, 500),
+              preparation,
+            }),
+          ),
         })
         .run();
     },

@@ -218,9 +218,10 @@ async function fixture(input: {
         return { token, expiresAt: wall + GRANT_MS };
       },
       async sendEvent(event, token) {
-        if (event.event.type !== "preparation" && input.refuse === "fenced")
+        const preparing = event.event.type === "progress" && event.event.preparation;
+        if (!preparing && input.refuse === "fenced")
           throw new RunnerRequestError(409, "POST", "/v1/events", 1, "Runner work is fenced.");
-        if (event.event.type !== "preparation" && input.refuse === "expired-once" && !refusedOnce) {
+        if (!preparing && input.refuse === "expired-once" && !refusedOnce) {
           refusedOnce = true;
           throw new RunnerRequestError(
             403,
@@ -231,7 +232,7 @@ async function fixture(input: {
           );
         }
         refuseExpired(token, "/v1/events");
-        sent.push({ type: event.event.type, token });
+        sent.push({ type: preparing ? "preparation" : event.event.type, token });
         return { duplicate: false };
       },
       async answers(_runId, _generation, _after, token) {

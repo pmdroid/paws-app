@@ -50,7 +50,11 @@ import { createFakeRunFileObjects } from "../src/run-files";
 import { createRunnerControl } from "../src/runner-control";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerPlacement } from "../src/runner-placement";
-import { RUNNER_LEASE_GRACE_MS, type RunnerCommand } from "../src/runner-protocol";
+import {
+  RUNNER_LEASE_GRACE_MS,
+  type RunnerCommand,
+  type RunnerPreparation,
+} from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork, RUNNER_LIVE_GRACE_MS, runnerTurnWaitHandler } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
@@ -185,6 +189,12 @@ test("a runner lost after a checkpoint whose hidden ref is gone restarts from it
 }, 60_000);
 
 const PREPARATION_ERROR = "git fetch for acme/fixture: fatal: repository not found";
+const preparationEvent = (preparation: RunnerPreparation, text: string) => ({
+  type: "progress" as const,
+  notice: true as const,
+  preparation,
+  text,
+});
 
 test("a failed preparation shows the actual git error without calling the agent hung", async () => {
   const result = await runRemoteFault("preparation-failure");
@@ -547,7 +557,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
         async events(runId, generation, after) {
           const page = await results.events(runId, generation, after);
           for (const row of page) {
-            if (preparing && row.event.type === "preparation" && row.event.state === "started")
+            if (preparing && row.event.type === "progress" && row.event.preparation === "started")
               row.receivedAt = clockNow() - 45 * 60_000 + HUNG_RUN_MS + (hung ? 0 : 1);
           }
           return page;
@@ -1185,19 +1195,14 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
             ...assignment,
             token,
             sequence: 1,
-            event: { type: "preparation", state: "started", attempt: 1 },
+            event: preparationEvent("started", "Preparing the repository."),
           });
           if (fault === "preparation-failure") {
             await work.event({
               ...assignment,
               token,
               sequence: 2,
-              event: {
-                type: "preparation",
-                state: "finished",
-                attempt: 1,
-                error: PREPARATION_ERROR,
-              },
+              event: preparationEvent("finished", "Preparing the repository failed."),
             });
             await results.submit({
               ...assignment,
@@ -1214,12 +1219,10 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
               ...assignment,
               token,
               sequence: 2,
-              event: {
-                type: "preparation",
-                state: "retrying",
-                attempt: 2,
-                error: "Temporary network issue",
-              },
+              event: preparationEvent(
+                "retrying",
+                "Preparing the repository, attempt 2. Temporary network issue",
+              ),
             });
             live.set(command.id, { command, at: command.issuedAt, hung, events: 2 });
           }

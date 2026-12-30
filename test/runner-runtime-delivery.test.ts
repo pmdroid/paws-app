@@ -232,8 +232,18 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       await tickUntil(() => posted.length > 0);
       expect(posted[0]?.result.closeoutReport).toBe(closeoutReport);
       expect(reportedProgress).toEqual([
-        { type: "preparation", state: "started", attempt: 1 },
-        { type: "preparation", state: "finished", attempt: 1 },
+        {
+          type: "progress",
+          notice: true,
+          preparation: "started",
+          text: "Preparing the repository.",
+        },
+        {
+          type: "progress",
+          notice: true,
+          preparation: "finished",
+          text: "The repository is ready.",
+        },
         { type: "closeout", progress },
       ]);
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);

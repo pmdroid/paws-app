@@ -2339,9 +2339,9 @@ export function createRemoteAgentRunner(options: {
           const replayTo = cursor;
           let preparingSince: number | null = null;
           function observePreparation(event: RunnerEvent, receivedAt: number) {
-            if (event.type !== "preparation") return;
-            if (event.state === "started") preparingSince ??= receivedAt;
-            if (event.state === "finished") preparingSince = null;
+            if (event.type !== "progress") return;
+            if (event.preparation === "started") preparingSince ??= receivedAt;
+            if (event.preparation === "finished") preparingSince = null;
           }
           let replayed = 0;
           let complete: RunnerResult | null = null;
@@ -2508,7 +2508,10 @@ export function createRemoteAgentRunner(options: {
               if (consumed.length === 0) replayed = replayTo;
               for (const row of consumed) {
                 observePreparation(row.event, row.receivedAt);
-                if (!input.closeoutProgress && row.event.type !== "preparation") {
+                if (
+                  !input.closeoutProgress &&
+                  !(row.event.type === "progress" && row.event.preparation)
+                ) {
                   replayed = replayTo;
                   break;
                 }
@@ -2584,21 +2587,6 @@ export function createRemoteAgentRunner(options: {
                 generation: assigned.generation,
                 sequence: row.sequence,
               };
-              if (event.type === "preparation") {
-                observePreparation(event, row.receivedAt);
-                if (event.state !== "finished")
-                  await emit(
-                    {
-                      type: "progress",
-                      visible: true,
-                      text:
-                        event.state === "started"
-                          ? "Preparing the repository.\n"
-                          : `Preparing the repository, attempt ${event.attempt}. ${event.error ?? ""}\n`,
-                    },
-                    origin,
-                  );
-              }
               if (event.type === "activity") {
                 if (event.update.sessionUpdate === "agent_message_chunk")
                   await emit(
@@ -2688,7 +2676,11 @@ export function createRemoteAgentRunner(options: {
                   origin,
                 );
               }
-              if (
+              if (event.type === "progress" && event.preparation) {
+                observePreparation(event, row.receivedAt);
+                if (event.preparation !== "finished")
+                  await emit({ type: "progress", text: event.text + "\n", visible: true }, origin);
+              } else if (
                 event.type === "progress" &&
                 !(event.notice && /^Installed runtimes /.test(event.text))
               ) {

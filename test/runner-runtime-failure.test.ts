@@ -257,9 +257,13 @@ test("a lost preparation receipt replays the start before checkout, without spen
     await f.runtime.tick();
     await waitFor(() => f.starts.length === 1);
     expect(f.events.slice(0, 3)).toMatchObject([
-      { type: "preparation", state: "started", attempt: 1 },
-      { type: "preparation", state: "started", attempt: 1 },
-      { type: "preparation", state: "retrying", attempt: 1 },
+      { type: "progress", notice: true, preparation: "started", text: "Preparing the repository." },
+      { type: "progress", notice: true, preparation: "started", text: "Preparing the repository." },
+      {
+        type: "progress",
+        preparation: "retrying",
+        text: expect.stringContaining("Preparing the repository, attempt 1. "),
+      },
     ]);
     expect(f.results).toHaveLength(0);
   } finally {
@@ -350,7 +354,10 @@ test("repository errors back off four times, then report the command without cre
     expect(f.results[0]!.errorMessage).toContain("acme/widgets");
     expect(f.results[0]!.errorMessage).toContain("Could not resolve host");
     expect(JSON.stringify([f.results, f.events, f.errors])).not.toContain("fake-secret");
-    expect(f.events.at(-1)).toMatchObject({ state: "finished", attempt: 5 });
+    expect(f.events.at(-1)).toMatchObject({
+      preparation: "finished",
+      text: "Preparing the repository failed.",
+    });
   } finally {
     await f.cleanup();
   }
@@ -368,20 +375,20 @@ test("two transient errors leave preparation able to launch the worker once", as
     await f.runtime.tick();
     expect(f.starts).toHaveLength(1);
     expect(f.events).toEqual([
-      { type: "preparation", state: "started", attempt: 1 },
+      { type: "progress", notice: true, preparation: "started", text: "Preparing the repository." },
       {
-        type: "preparation",
-        state: "retrying",
-        attempt: 2,
-        error: expect.stringContaining("fetch failed"),
+        type: "progress",
+        notice: true,
+        preparation: "retrying",
+        text: expect.stringMatching(/^Preparing the repository, attempt 2\. .*fetch failed/s),
       },
       {
-        type: "preparation",
-        state: "retrying",
-        attempt: 3,
-        error: expect.stringContaining("fetch failed"),
+        type: "progress",
+        notice: true,
+        preparation: "retrying",
+        text: expect.stringMatching(/^Preparing the repository, attempt 3\. .*fetch failed/s),
       },
-      { type: "preparation", state: "finished", attempt: 3 },
+      { type: "progress", notice: true, preparation: "finished", text: "The repository is ready." },
     ]);
   } finally {
     await f.cleanup();

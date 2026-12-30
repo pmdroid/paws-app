@@ -74,7 +74,7 @@ async function fixture(type: "run" | "review", context: boolean) {
       return { token: String(grants), expiresAt: now + 6000 };
     },
     async sendEvent({ event }) {
-      if (event.type === "preparation") return { duplicate: false };
+      if (event.type === "progress" && event.preparation) return { duplicate: false };
       throw new Error("No worker result");
     },
     async answers() {
