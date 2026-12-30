@@ -987,11 +987,29 @@ test("a real stage asks through normal Closeout, resumes on human approval, and 
     expect(f.github.opened).toHaveLength(0);
     expect(f.prompts).toHaveLength(1);
     expect(invocations).toBe(1);
+
+    // Why: A Paws that stopped while it verified starts the verification again.
+    await reverifyNow(f.db, item.id, "interrupted");
+    await f.driveUntil(async () => (await getWorkItem(f.db, item.id))?.state === "awaiting_input");
+    expect((await findOpenQuestion(f.db, item.sessionId))?.id).toBe(question.id);
+    expect(await f.questions()).toHaveLength(1);
+    expect(invocations).toBe(1);
+
     expect(await f.approve("stranger")).not.toBe("answered");
     expect(await f.approve()).toBe("answered");
     await f.driveUntil(() => f.github.opened.length === 1);
     expect(invocations).toBe(1);
     expect(f.prompts).toHaveLength(1);
+    expect(await getVisualReview(f.db, question.id)).toMatchObject({
+      checkId: "visual-proof",
+      outcome: "accepted",
+      answeredBy: STARTER,
+      answeredAt: expect.any(Number),
+      approval: { question: "Is this right?", show: [{ file: { id: stored[0]!.id } }, {}] },
+    });
+    expect(await f.pullBody()).toContain(
+      `"Is this right?" Approved by Ada in Paws for ${(await getVisualReview(f.db, question.id))!.headCommit!.slice(0, 7)}.`,
+    );
   } finally {
     await f.close();
   }

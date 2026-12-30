@@ -162,3 +162,15 @@ test("the order of the file stays where after leaves it open", () => {
     "report",
   ]);
 });
+
+test("approval: always is for plugin checks only, and is part of what the policy says", () => {
+  const { items } = loaded(checks(plugin("look", ", approval: always") + plugin("other")));
+  expect(items.map((item) => ("approval" in item ? item.approval : undefined))).toEqual([
+    "always",
+    undefined,
+  ]);
+  expect(policyCanonicalJson(loaded(checks(plugin("look", ", approval: always"))))).not.toBe(
+    policyCanonicalJson(loaded(checks(plugin("look")))),
+  );
+  expect(failure(checks(plugin("look", ", approval: human")))).toBeString();
+});

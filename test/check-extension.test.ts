@@ -26,6 +26,7 @@ import {
 import { publishedEvidence } from "../src/loop/artifacts";
 import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
+import type { ApprovalItem, CheckExtension, FileRef } from "../src/plugins/api";
 import { missingStage, runPluginCli, startInstalledPlugins } from "../src/plugin-packages";
 import { tempStore } from "./pglite";
 import { screenshotPng } from "./png";
@@ -174,7 +175,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
             ...metadata,
             id,
             sha256: createHash("sha256").update(id).digest("hex"),
-            mediaType: "image/png",
+            mediaType: source.type.startsWith("video/") ? "video/webm" : "image/png",
             sizeBytes: source.size,
             createdAt: NOW,
           });
@@ -409,6 +410,154 @@ test("an author outside this repository writes a check with the package alone, a
     },
   });
 }, 60_000);
+
+const GALLERY = `
+import { z } from "zod";
+import { definePlugin, optionsSchema, type CheckExtension } from "@pmdroid/paws-plugin";
+
+type Gallery = CheckExtension<readonly ["evidence", "compare"]>;
+const png = (size: number) => new Blob([new Uint8Array(size)], { type: "image/png" });
+
+export const definition = definePlugin({
+  kind: "extension",
+  name: "gallery",
+  apiVersion: 1,
+  implementationVersion: "0.1.0",
+  needs: ["evidence", "compare"],
+  configSchema: optionsSchema(z.strictObject({})),
+});
+
+export default function create(): Gallery {
+  return {
+    definition,
+    check: {
+      async run(paws) {
+        const [shelf, before, after, tour] = await Promise.all([
+          paws.evidence.store("Shelf", png(1)),
+          paws.evidence.store("Before", png(2)),
+          paws.evidence.store("After", png(3)),
+          paws.evidence.store("Tour", new Blob([new Uint8Array(4)], { type: "video/webm" })),
+        ]);
+        return {
+          kind: "needs_approval",
+          question: "Is the new shelf right?",
+          show: [
+            { kind: "text", title: "What changed", text: "Two rows instead of one." },
+            { kind: "image", title: "Shelf", file: shelf },
+            { kind: "compare", title: "Row", before, after },
+            { kind: "video", title: "Tour", file: tour },
+            { kind: "preview", title: "Try it" },
+          ],
+          draw: true,
+        };
+      },
+    },
+  };
+}
+`;
+
+test("a check from outside this repository asks a person with each of the five kinds, and only about its own files", async () => {
+  const author = folder("gallery-author");
+  const modules = join(author, "node_modules");
+  mkdirSync(join(modules, "@pmdroid/paws-plugin"), { recursive: true });
+  run(
+    [process.execPath, "scripts/build-plugin-sdk.ts", join(modules, "@pmdroid/paws-plugin")],
+    root,
+  );
+  cpSync(join(root, "node_modules/zod"), join(modules, "zod"), { recursive: true });
+  const compilerOptions = {
+    ...{ strict: true, noEmit: true, target: "ESNext", lib: ["ESNext", "DOM"], types: [] },
+    ...{ module: "Preserve", moduleResolution: "bundler" },
+  };
+  write(author, {
+    "index.ts": GALLERY,
+    "package.json": JSON.stringify({
+      ...{ name: "acme-gallery", version: "0.1.0", type: "module" },
+      paws: { label: "Gallery", entry: "index.ts" },
+    }),
+    "tsconfig.json": JSON.stringify({ compilerOptions, include: ["*.ts"] }),
+  });
+  run([join(root, "node_modules/.bin/tsc"), "-p", author], author);
+
+  const work = await closeout("gallery", {});
+  expect(await plugins(work.db, "install", await packed(work.db, author))).toMatchObject({
+    code: 0,
+  });
+  const paws = await start(work.db);
+  const asked = await look(paws);
+  expect(asked).toMatchObject({
+    state: "missing",
+    message: "Is the new shelf right?",
+    stage: { displayName: "Gallery", visualReview: true, approval: { draw: true } },
+  });
+  expect(asked!.stage!.approval!.show.map(({ kind, title }) => `${kind} ${title}`)).toEqual([
+    "text What changed",
+    "image Shelf",
+    "compare Row",
+    "video Tour",
+    "preview Try it",
+  ]);
+  expect(asked!.stage!.evidence).toHaveLength(4);
+
+  await insertQueuedItem(work.db, { id: "other", branchName: "paws/other" });
+  await work.record("foreign", { itemId: "other", runId: "other-run" });
+  const sha256 = createHash("sha256").update("foreign").digest("hex");
+  const refused: [string, (store: Store) => Promise<ApprovalItem>, string][] = [
+    [
+      "a file of other work",
+      async () => ({ kind: "image", title: "Theirs", file: { id: "foreign", sha256 } }),
+      `"Theirs" shows a file that this run didn't save`,
+    ],
+    [
+      "a file that doesn't exist",
+      async () => ({ kind: "image", title: "Nothing", file: { id: "none", sha256 } }),
+      `"Nothing" shows a file that this run didn't save`,
+    ],
+    [
+      "another hash",
+      async (store) => ({ kind: "image", title: "Changed", file: { ...(await store()), sha256 } }),
+      `"Changed" shows a file that this run didn't save`,
+    ],
+    [
+      "a picture as a video",
+      async (store) => ({ kind: "video", title: "Still", file: await store() }),
+      `"Still" isn't a video`,
+    ],
+  ];
+  for (const [index, [what, item, reason]] of refused.entries()) {
+    const plugin: CheckExtension<["evidence"]> = {
+      definition: {
+        ...{ kind: "extension", name: "gallery", apiVersion: 1, configSchema: true },
+        implementationVersion: `0.2.${index}`,
+        needs: ["evidence"],
+      },
+      check: {
+        run: async ({ evidence }) => ({
+          kind: "needs_approval",
+          question: "Right?",
+          show: [await item(() => evidence.store("Own", new Blob(["x"], { type: "image/png" })))],
+        }),
+      },
+    };
+    const { state, message } = (await look({
+      ...paws,
+      stages: [{ plugin, displayName: "Gallery" }],
+    }))!;
+    expect({ what, state, message }).toEqual({
+      ...{ what, state: "invalid" },
+      message: `look can't ask a person, because ${reason}.`,
+    });
+  }
+
+  async function look(installed: Awaited<ReturnType<typeof start>>) {
+    const result = await work.check(installed, () => {
+      throw new Error("The check opened a page");
+    });
+    return result.look;
+  }
+}, 60_000);
+
+type Store = () => Promise<FileRef>;
 
 const serious = (element: string) => ({
   ...{ rule: "button-name", impact: "serious", element: `["#${element}"]` },
