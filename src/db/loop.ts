@@ -121,7 +121,7 @@ export function* cancelUnhandledJobSteps(q: Q, claimed: Job, reason: string, now
 }
 
 export class JobLoop {
-  private readonly handlers = new Map<string, JobHandler>();
+  private readonly handlers = new Map<string, { handler: JobHandler; maxMs?: number }>();
   private readonly inflight = new Set<Promise<void>>();
   private readonly renewals = new Map<
     number,
@@ -171,8 +171,8 @@ export class JobLoop {
     };
   }
 
-  register(queue: string, handler: JobHandler): void {
-    this.handlers.set(queue, handler);
+  register(queue: string, handler: JobHandler, maxMs?: number): void {
+    this.handlers.set(queue, { handler, maxMs });
   }
 
   async tick(
@@ -353,14 +353,14 @@ export class JobLoop {
       this.track(done, slot);
       return { job: claimed, done };
     };
-    const handler = this.handlers.get(job.queue);
-    if (handler === undefined) {
+    const registration = this.handlers.get(job.queue);
+    if (registration === undefined) {
       const reason = `No handler for ${job.queue}`;
       const cancelled = await this.store.run((q) => cancelUnhandledJobSteps(q, job, reason, now));
       if (cancelled) journal(`job ${job.id} ${job.queue} cancelled: ${reason}`);
       return started(Promise.resolve());
     }
-    return started(jobSlots.run(slot, () => this.execute(job, handler)));
+    return started(jobSlots.run(slot, () => this.execute(job, registration.handler)));
   }
 
   private slot(lane: "any" | "control") {

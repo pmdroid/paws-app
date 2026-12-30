@@ -1,3 +1,5 @@
+import { deadlineClock } from "./deadline-clock";
+import { workspaceAdmission } from "./fake-workspace";
 import { expect, test } from "bun:test";
 import { insertQueuedItem } from "../src/db";
 import { createAdmission, dispatch, type ItemAdmission } from "../src/scheduler";
@@ -78,6 +80,62 @@ test("a failed pass doesn't block the passes queued after it", async () => {
     await expect(first).rejects.toThrow("pass failed");
     expect(Array.isArray(await second)).toBe(true);
     expect(fail).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test.each(["onWaiting", "onRunnerSetup", "onWaits"])(
+  "an expired %s callback releases the next pass",
+  async (hook) => {
+    const { db, close } = await tempStore();
+    const timer = deadlineClock(600_000);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let stale = false;
+    const first = dispatch(db, {
+      now: 1000,
+      onRunnerHostRefusals: () => {
+        stale = true;
+      },
+      [hook]: async () => {
+        entered.resolve();
+        await gate.promise;
+      },
+    });
+    try {
+      await entered.promise;
+      await insertQueuedItem(db, { id: "next", now: 1 });
+      const next = dispatch(db, { now: 1001, admission: workspaceAdmission(db) });
+      timer.advance(599_999);
+      expect(timer.pending()).toBe(1);
+      timer.advance(1);
+      await expect(first).rejects.toThrow("Timed out");
+      expect(await next).toEqual(["next"]);
+      gate.resolve();
+      await dispatch(db, { now: 1002 });
+      expect(stale).toBe(false);
+    } finally {
+      gate.resolve();
+      await close();
+    }
+  },
+);
+
+test("a slow healthy scheduler callback finishes before the deadline", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const timer = deadlineClock(600_000);
+    let completed = false;
+    await dispatch(db, {
+      onWaiting: () => {
+        timer.advance(599_999);
+      },
+      onWaits: () => {
+        completed = true;
+      },
+    });
+    expect(completed).toBe(true);
   } finally {
     await close();
   }

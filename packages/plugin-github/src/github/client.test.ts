@@ -1,3 +1,4 @@
+import { deadlineClock } from "../../../../test/deadline-clock";
 import { githubRateLimitResetAt, GitHubHttpError } from "../host-fault";
 import { expect, test } from "bun:test";
 import { isTransient, transientRetryDelayMs } from "../../../../src/core";
@@ -205,3 +206,46 @@ test.each([{ type: "RATE_LIMITED" }, { message: "API rate limit exceeded" }])(
     expect(githubRateLimitResetAt(fault, reset - 1000)).toBe(reset + 59000);
   },
 );
+
+test.each([
+  ["JSON", {}, 60_000],
+  ["upload", { uploads: true }, 300_000],
+  ["archive", { accept: "zip" }, 300_000],
+  ["long operation", { timeoutMs: 120_000 }, 120_000],
+] as const)("limits %s requests without interrupting slow responses", async (_, options, limit) => {
+  const timer = deadlineClock(limit);
+  const first = Promise.withResolvers<Response>();
+  let received: AbortSignal | null | undefined;
+  const client = createFetchGitHubClient(async (_, init) => {
+    received = init?.signal;
+    return first.promise;
+  });
+  const waiting = client.request({ ...request, ...options });
+  expect(timer.pending()).toBe(1);
+  timer.advance(limit - 1);
+  expect(received?.aborted).toBe(false);
+  first.resolve(new Response("{}", { status: 200 }));
+  expect((await waiting).status).toBe(200);
+  const hung = createFetchGitHubClient(
+    async (_, init) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      }),
+  );
+  const second = hung.request({ ...request, ...options });
+  timer.advance(limit);
+  expect(isTransient(await second.catch((error) => error))).toBe(true);
+});
+
+test("the caller can cancel a GitHub request before its deadline", async () => {
+  const requestOwner = new AbortController();
+  const client = createFetchGitHubClient(
+    async (_, init) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      }),
+  );
+  const pending = client.request({ ...request, signal: requestOwner.signal });
+  requestOwner.abort(new Error("stopped"));
+  await expect(pending).rejects.toThrow("stopped");
+});
