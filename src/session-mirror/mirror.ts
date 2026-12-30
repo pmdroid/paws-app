@@ -10,6 +10,7 @@ import {
   onSessionMirrorEvent,
   pawsWorkInWorkspaceSteps,
   questionAnswererNameSteps,
+  retryFailedQuestionsSteps,
   retrySessionMirrorEventSteps,
   retrySessionMirrorInboundSteps,
   settleSessionMirrorEventSteps,
@@ -21,6 +22,7 @@ import {
   type SessionMirrorInboundOutcome,
   type SessionMirrorInboundRecord,
 } from "../db";
+import { getQuestionSteps } from "../questions";
 import { journal, journalCaught } from "../journal";
 import {
   sessionMirrorInboundProblem,
@@ -292,10 +294,11 @@ export function createSessionMirror(options: SessionMirrorOptions) {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
     try {
+      const settings = await db.run((q) => itemTrackerSessionSteps(q, record.itemId));
       const answeredBy = record.payload["answeredBy"];
       const event = eventOf(record, {
         instances: [...instances.keys()],
-        level: (await db.run((q) => itemTrackerSessionSteps(q, record.itemId))).updates,
+        level: settings.updates,
         ...(record.kind === "session_started"
           ? { startedInPaws: await db.run((q) => startedFreshSteps(q, record.itemId)) }
           : {}),
@@ -303,6 +306,20 @@ export function createSessionMirror(options: SessionMirrorOptions) {
           ? { answeredByName: await db.run((q) => questionAnswererNameSteps(q, answeredBy)) }
           : {}),
       });
+      if (event.kind === "question_opened") {
+        const question = await db.run((q) => getQuestionSteps(q, event.questionId));
+        if (
+          !settings.mirrorQuestions ||
+          question?.status !== "open" ||
+          question.cancelledAt !== null ||
+          question.itemId !== record.itemId
+        ) {
+          await db.transaction((q) =>
+            settleSessionMirrorEventSteps(q, record.id, { owner, outcome: "skipped", now: now() }),
+          );
+          return;
+        }
+      }
       await Promise.race([
         entry.sessionMirror.deliver(event, { signal: abort.signal }),
         new Promise<never>((_, reject) => {
@@ -328,7 +345,7 @@ export function createSessionMirror(options: SessionMirrorOptions) {
       );
       if (result === "failed")
         journal(
-          `session mirror stopped trying ${record.kind} ${record.eventId} for ${entry.instance}: ${message}`,
+          `session mirror delivery failed for ${record.kind} ${record.eventId} for ${entry.instance}: ${message}`,
         );
     } finally {
       clearTimeout(timeout);
@@ -338,6 +355,11 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   const outbound = drainer(
     "sessionMirror.deliver",
     async () => {
+      await db.transaction((q) =>
+        retryFailedQuestionsSteps(q, now() - RETRY_CAP_MS, MAX_MIRROR_DELIVERY_ATTEMPTS, [
+          ...knownProviders,
+        ]),
+      );
       for (;;) {
         const record = await db.transaction((q) =>
           claimNextSessionMirrorEventSteps(q, {
@@ -426,7 +448,9 @@ export function createSessionMirror(options: SessionMirrorOptions) {
         }),
       );
       if (result === "failed")
-        journal(`session mirror stopped trying ${record.kind} ${record.dedupeKey}: ${message}`);
+        journal(
+          `session mirror delivery failed for ${record.kind} ${record.dedupeKey}: ${message}`,
+        );
     }
   }
 

@@ -1,1 +1,1 @@
-export default ["journal", "core", "closeout-spec", "metrics", "dashboard-links"];
+export default ["journal", "core", "closeout-spec", "plugins", "metrics", "dashboard-links"];

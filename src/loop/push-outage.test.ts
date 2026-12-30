@@ -9,7 +9,7 @@ import {
   getPushOutage,
   getWorkItem,
   insertQueuedItem,
-  listOutbox,
+  listOpenQuestions,
   type Db,
 } from "../db";
 import { CodeHostError } from "../plugins";
@@ -132,7 +132,7 @@ describe("a push outage", () => {
       expect((await getWorkItem(db, `item-${name}`))?.state).toBe("running");
       expect(await findOpenQuestion(db, `ses-${name}`)).toBeNull();
     }
-    expect((await listOutbox(db)).filter((row) => row.op === "elicitation")).toEqual([]);
+    expect(await listOpenQuestions(db)).toEqual([]);
   });
 
   test("one probe retries after 1, 2 and 5 minutes, then every 10 minutes", async () => {
@@ -198,11 +198,7 @@ describe("a push outage", () => {
     expect(await askAboutPushOutage(db, REPOSITORY, hour + 10 * MINUTE)).toBe("already");
     for (const name of ["b", "c"]) expect(await findOpenQuestion(db, `ses-${name}`)).toBeNull();
     expect((await getWorkItem(db, "item-a"))?.state).toBe("running");
-    expect(
-      (await listOutbox(db))
-        .filter((row) => row.op === "elicitation")
-        .map((row) => row.idempotencyKey),
-    ).toEqual([`question:${question.id}`]);
+    expect((await listOpenQuestions(db)).map((row) => row.id)).toEqual([question.id]);
 
     await setJob(db, jobs[0], { runAt: 0 });
     await attempt(db, hour + 11 * MINUTE, () => "works");

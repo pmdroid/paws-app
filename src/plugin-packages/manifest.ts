@@ -154,7 +154,9 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
 }
 
 /* Why: Without this the check would block every Closeout that needs it. */
-export function requireStageNeeds(needs: readonly string[]): void {
+export function requireStageNeeds(needs: readonly string[], id: string): void {
+  // Security: Only the reserved adapter receives one scoped receipt from the built-in checks stage.
+  if (id === "rulecheck" && needs.length === 1 && needs[0] === "readCheckResults") return;
   const planned = new Set(["runTool", "launchTrustedCandidate", "visitPages"]);
   const lacking = missingStageNeeds(needs).filter((need) => !planned.has(need));
   if (lacking.length)

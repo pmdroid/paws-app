@@ -12,8 +12,7 @@ export type RestartHold = typeof restartHoldTable.$inferSelect;
 const HELD_STATES: readonly string[] = ["recovering", "awaiting_input"];
 
 export function* restartHoldSteps(q: Q, item: WorkItemRecord): Steps<RestartHold | null> {
-  if (item.sessionKey === null || item.cancelRequested || !HELD_STATES.includes(item.state))
-    return null;
+  if (item.cancelRequested || !HELD_STATES.includes(item.state)) return null;
   const holds = q.t.restartHold;
   const row = yield* q.one(
     q.orm
@@ -23,7 +22,7 @@ export function* restartHoldSteps(q: Q, item: WorkItemRecord): Steps<RestartHold
         requestedAt: holds.requestedAt,
       })
       .from(holds)
-      .where(and(eq(holds.itemId, item.id), eq(holds.sessionId, item.sessionKey))),
+      .where(and(eq(holds.itemId, item.id), eq(holds.sessionId, item.sessionId))),
   );
   return row ?? null;
 }
@@ -34,7 +33,7 @@ export async function restartHold(store: Db, item: WorkItemRecord): Promise<Rest
 
 export function* holdRestartSteps(q: Q, item: WorkItemRecord, now: number): Steps<void> {
   const holds = q.t.restartHold;
-  const sessionId = item.sessionKey!;
+  const sessionId = item.sessionId;
   yield* q.exec(
     q.orm
       .insert(holds)
@@ -56,7 +55,7 @@ export function* restartQuestionStandsSteps(q: Q, item: WorkItemRecord): Steps<b
       .where(
         and(
           eq(question.itemId, item.id),
-          eq(question.sessionId, item.sessionKey!),
+          eq(question.sessionId, item.sessionId),
           eq(question.reason, "restart"),
           isNull(question.cancelledAt),
           or(

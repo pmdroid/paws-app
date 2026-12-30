@@ -231,8 +231,8 @@ test("a runner wait asked before a restart is answered by the next process witho
         q,
         { itemId: item.id, runId, sessionId: item.sessionId },
         "runner-wait",
-        "Move the task to another runner, or keep waiting?",
-        { options: ["Move to another runner", "Keep waiting"], now: NOW },
+        "Keep waiting?",
+        { options: ["Keep waiting"], now: NOW },
       ),
     );
     expect(wait.status).toBe("asked");

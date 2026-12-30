@@ -13,7 +13,7 @@ const item = (overrides: Partial<WorkItemRecord> = {}) =>
   ({
     id: "item",
     state: "recovering",
-    sessionKey: "session",
+    sessionId: "session",
     cancelRequested: false,
     ...overrides,
   }) as WorkItemRecord;
@@ -33,9 +33,9 @@ describePglite((open) => {
       });
       expect(await db.run((q) => restartHoldSteps(q, item({ state: "running" })))).toBeNull();
       expect(await db.run((q) => restartHoldSteps(q, item({ cancelRequested: true })))).toBeNull();
-      await db.run((q) => holdRestartSteps(q, item({ sessionKey: "next" }), 7));
+      await db.run((q) => holdRestartSteps(q, item({ sessionId: "next" }), 7));
       expect(await db.run((q) => restartHoldSteps(q, item()))).toBeNull();
-      expect(await db.run((q) => restartHoldSteps(q, item({ sessionKey: "next" })))).toEqual({
+      expect(await db.run((q) => restartHoldSteps(q, item({ sessionId: "next" })))).toEqual({
         itemId: "item",
         sessionId: "next",
         requestedAt: 7,
@@ -113,7 +113,7 @@ describePglite((open) => {
         }),
       );
       expect(await db.run((q) => restartQuestionStandsSteps(q, item()))).toBe(true);
-      expect(await db.run((q) => restartQuestionStandsSteps(q, item({ sessionKey: "x" })))).toBe(
+      expect(await db.run((q) => restartQuestionStandsSteps(q, item({ sessionId: "x" })))).toBe(
         false,
       );
     } finally {
