@@ -27,6 +27,7 @@ import { refreshCloseoutPolicySummary } from "../src/loop";
 import { archive, type Entry } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed, withoutForeignKeys } from "./pglite-fixtures";
+import { fillRows, rowsOf } from "./plugin-rows-fixture";
 import { vmAllocationChecks } from "../src/issue-vm";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
@@ -656,4 +657,51 @@ test("an open charge outlives the VM row's live state and keeps the plugin insta
   );
   expect(await vmAllocationChecks(db, [])).toEqual([]);
   expect(await packages.remove(actor, NAME)).toBe(true);
+});
+
+test("a removed plugin's rows stay, unless the admin deletes them too", async () => {
+  const { db, actor, packages, publish } = await fixture();
+  publish(packageFiles());
+  const mine = { workspaceId: actor.workspaceId, package: NAME, plugin: "acme-tracker" };
+  await packages.install(actor, wanted);
+  await fillRows(db, 3, mine);
+  await fillRows(db, 2, { ...mine, package: "@other/paws-tracker" });
+  expect(await packages.rowCounts()).toEqual(
+    new Map([
+      [NAME, 3],
+      ["@other/paws-tracker", 2],
+    ]),
+  );
+
+  expect(await packages.remove(actor, NAME)).toBe(true);
+  await packages.install(actor, wanted);
+  expect((await packages.rowCounts()).get(NAME)).toBe(3);
+
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "member" })
+        .where(eq(q.t.workspaceMember.userId, actor.userId)),
+    ),
+  );
+  await expect(packages.remove(actor, NAME, true)).rejects.toThrow(
+    "Only an admin can install or remove plugins.",
+  );
+  expect(await rowsOf(db, "findings")).toHaveLength(5);
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "admin" })
+        .where(eq(q.t.workspaceMember.userId, actor.userId)),
+    ),
+  );
+
+  expect(await packages.remove(actor, NAME, true)).toBe(true);
+  expect(await packages.rowCounts()).toEqual(new Map([["@other/paws-tracker", 2]]));
+  expect((await audits(db)).filter(({ action }) => action === "plugin.removed")).toEqual([
+    { action: "plugin.removed", subject: NAME },
+    { action: "plugin.removed", subject: `${NAME} with 3 rows of its data` },
+  ]);
 });

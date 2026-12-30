@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, gt, inArray, isNotNull, lt, ne, sql } from "drizzle-orm";
 import { repositoryIdOf } from "../core";
 import type { Q, Steps } from "./db";
 import { itemWorkspaceIdsSteps } from "./item-phase-sources";
@@ -155,4 +155,108 @@ export function* pluginMayLinkSteps(
   const { workItemRepository: b } = q.t;
   const bound = yield* q.one(q.orm.select().from(b).where(eq(b.itemId, itemId)));
   return bound !== undefined && repositoryIdOf(bound) === repository;
+}
+
+type InPackage = Pick<PluginRowOwner, "package" | "plugin"> & { collection: string };
+const inCollection = ({ pluginRow: r }: Q["t"], { package: name, plugin, collection }: InPackage) =>
+  and(eq(r.package, name), eq(r.plugin, plugin), eq(r.collection, collection));
+
+/* Why: The rows of all workspaces that still need a copy in the shape of `version`. */
+export function* unconvertedPluginRowsSteps(
+  q: Q,
+  { version, after, limit, ...of }: InPackage & { version: number; after: number; limit: number },
+) {
+  const { pluginRow: r } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ id: r.id, version: r.version, value: r.value })
+      .from(r)
+      .where(
+        and(
+          inCollection(q.t, of),
+          ne(r.version, version),
+          sql`${r.nextVersion} IS DISTINCT FROM ${version}`,
+          gt(r.id, after),
+        ),
+      )
+      .orderBy(asc(r.id))
+      .limit(limit),
+  );
+}
+
+export function* saveConvertedPluginRowsSteps(
+  q: Q,
+  rows: readonly { id: number; value: unknown }[],
+  version: number,
+) {
+  if (!rows.length) return;
+  const { pluginRow: r } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(r)
+      .set({ nextValue: sql`converted.value`, nextVersion: version })
+      .from(
+        sql`jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS converted(id bigint, value jsonb)`,
+      )
+      .where(eq(r.id, sql`converted.id`)),
+  );
+}
+
+/* Invariant: Runs in the transaction that found no row without a copy, so all rows change their shape at once. */
+export function* switchPluginRowsSteps(q: Q, of: InPackage, version: number) {
+  const { pluginRow: r } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(r)
+      .set({
+        value: sql`${r.nextValue}`,
+        version,
+        // Why: The hash is of a value in the old shape, which no later repeat can have.
+        addedHash: "",
+        nextValue: null,
+        nextVersion: null,
+      })
+      .where(and(inCollection(q.t, of), eq(r.nextVersion, version))),
+  );
+}
+
+/* Invariant: Another build may convert in another way, so it never takes over the copies of this one. */
+export function* dropConvertedPluginRowsSteps(q: Q, name: string) {
+  const { pluginRow: r } = q.t;
+  yield* lockPluginRowsSteps(q, name);
+  yield* q.exec(
+    q.orm
+      .update(r)
+      .set({ nextValue: null, nextVersion: null })
+      .where(and(eq(r.package, name), isNotNull(r.nextVersion))),
+  );
+}
+
+/* Invariant: Imported history stays until a person decides about it. */
+export function* expirePluginRowsSteps(q: Q, of: InPackage, before: number, limit: number) {
+  const { pluginRow: r } = q.t;
+  const old = and(inCollection(q.t, of), lt(r.updatedAt, before), eq(r.imported, 0));
+  const batch = q.orm.select({ id: r.id }).from(r).where(old).limit(limit);
+  const gone = yield* q.all(
+    q.orm
+      .delete(r)
+      .where(and(inArray(r.id, batch), old))
+      .returning({ id: r.id }),
+  );
+  return gone.length;
+}
+
+export function* pluginRowCountsSteps(q: Q): Steps<Map<string, number>> {
+  const { pluginRow: r } = q.t;
+  const rows = yield* q.all(
+    q.orm.select({ package: r.package, rows: count() }).from(r).groupBy(r.package),
+  );
+  return new Map(rows.map((row) => [row.package, row.rows]));
+}
+
+export function* deletePluginDataSteps(q: Q, name: string): Steps<number> {
+  const { pluginRow: r } = q.t;
+  yield* lockPluginRowsSteps(q, name);
+  const gone = yield* q.all(q.orm.delete(r).where(eq(r.package, name)).returning({ id: r.id }));
+  return gone.length;
 }

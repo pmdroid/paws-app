@@ -25,6 +25,7 @@ type Manifest = {
   kind: string;
   label: string;
   needs: string[];
+  data?: { name: string; version: number }[];
 };
 type Parts = {
   check: boolean;
@@ -45,6 +46,8 @@ type Installed = Manifest & {
   /* Why: Paws can build this plugin again from the source that it runs from. */
   rebuildable: boolean;
   installedAt: number;
+  /* Why: Only a plugin that keeps data has them. */
+  rows?: number;
   state: "running" | "waiting_for_restart" | "failed" | "off";
   problem: string | null;
 };
@@ -91,6 +94,18 @@ function abilities({ check, events, tools, skills, data, page }: Parts): string[
     data.length > 0 && `It keeps data in Paws: ${data.join(", ")}.`,
     page !== null && `It adds the page “${page}”.`,
   ].filter((line) => line !== false);
+}
+
+const rowCount = (rows: number) => `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}`;
+
+/* Why: The manifests say which rows change their shape, so an admin knows it before the plugin's code runs. */
+function converts(current: Installed | undefined, next: Preview): string | null {
+  if (!current?.rows) return null;
+  const changed = (next.data ?? []).filter(({ name, version }) =>
+    current.data?.some((before) => before.name === name && before.version !== version),
+  );
+  if (!changed.length) return null;
+  return `Paws converts the saved rows of ${changed.map(({ name }) => name).join(", ")} for this version. If a row can’t be converted, the new version doesn’t start and all rows stay as they are.`;
 }
 
 const SEVERAL_WORKSPACES =
@@ -149,6 +164,7 @@ function PluginPackages({
   const [picking, setPicking] = useState<Wanted[]>([]);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [removing, setRemoving] = useState("");
+  const [deleteData, setDeleteData] = useState(false);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState(takePluginsNote);
   const [error, setError] = useState("");
@@ -329,7 +345,10 @@ function PluginPackages({
   const remove = (plugin: Installed) =>
     run("Removing…", async () => {
       setRemoving("");
-      const { stops } = await request("DELETE", { package: plugin.package });
+      const { stops } = await request("DELETE", {
+        package: plugin.package,
+        ...(deleteData ? { deleteData } : {}),
+      });
       await load();
       setNote(removedNote(plugin.label, stops));
     });
@@ -577,7 +596,10 @@ function PluginPackages({
                             type="button"
                             disabled={!!busy}
                             aria-label={`Remove ${plugin.label}`}
-                            onClick={() => setRemoving(plugin.package)}
+                            onClick={() => {
+                              setDeleteData(false);
+                              setRemoving(plugin.package);
+                            }}
                           >
                             Remove
                           </Button>
@@ -585,6 +607,17 @@ function PluginPackages({
                       )}
                       {removing === plugin.package && (
                         <>
+                          {!!plugin.rows && (
+                            <label>
+                              <input
+                                type="checkbox"
+                                checked={deleteData}
+                                disabled={!!busy}
+                                onChange={(event) => setDeleteData(event.target.checked)}
+                              />{" "}
+                              Also delete its data ({rowCount(plugin.rows)})
+                            </label>
+                          )}
                           <Button
                             size="sm"
                             type="button"
@@ -738,6 +771,7 @@ function PluginPackages({
                       {current && added.length > 0 && (
                         <p>New in this version: {added.join(", ")}.</p>
                       )}
+                      {converts(current, preview) && <p>{converts(current, preview)}</p>}
                       <p>
                         This plugin runs inside Paws and can do anything Paws can. Only install
                         plugins you trust.

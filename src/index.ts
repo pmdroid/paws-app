@@ -3141,6 +3141,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
           });
           if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
+          const expired = await extensions.own.prune(signal);
+          if (expired) journal(`plugin data pruned: ${expired} rows deleted`);
           for (const [label, prune] of [
             ["loop queues", pruneLoopQueues],
             ["runner tables", pruneRunnerTables],

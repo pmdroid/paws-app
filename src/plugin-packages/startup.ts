@@ -47,6 +47,7 @@ import {
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
+import { convertRows } from "./rows";
 
 const LOAD_TIMEOUT_MS = 10_000;
 
@@ -437,6 +438,8 @@ export async function startInstalledPlugins(options: {
       // Why: Another process may have stored a new build of this version since the list was read.
       sha256 = row.sha256;
       const plugin = await load(row);
+      if (plugin.definition.kind === "extension")
+        await convertRows(store, row, (plugin as Extension).data ?? []);
       const before = running.get(name);
       before?.take();
       try {

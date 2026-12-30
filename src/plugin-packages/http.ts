@@ -12,8 +12,17 @@ import { pluginsNeedRestart, pluginState, type InstalledPlugins } from "./startu
 
 const readFile = createBodyReader({ slots: 2 });
 const shown = (manifest: PluginManifest) => {
-  const { package: name, version, id, kind, label, needs } = manifest;
-  return { package: name, version, id, kind, label, needs, parts: partsOf(manifest) };
+  const { package: name, version, id, kind, label, needs, data } = manifest;
+  return {
+    package: name,
+    version,
+    id,
+    kind,
+    label,
+    needs,
+    ...(data ? { data: data.map((of) => ({ name: of.name, version: of.version })) } : {}),
+    parts: partsOf(manifest),
+  };
 };
 
 async function installFromFile(request: Request, packages: PluginPackages, actor: PluginActor) {
@@ -69,6 +78,7 @@ export async function handlePluginPackages(
     const plugins = await packages.list();
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
+    const rows = await packages.rowCounts();
     const withProviders = (list: typeof moved.available) =>
       Promise.all(
         list.map(async ({ vms: _vms, ...plugin }) => ({
@@ -83,12 +93,8 @@ export async function handlePluginPackages(
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
       plugins: plugins.map(({ manifest, source, installedAt }) => ({
-        package: manifest.package,
-        version: manifest.version,
-        id: manifest.id,
-        kind: manifest.kind,
-        label: manifest.label,
-        needs: manifest.needs,
+        ...shown(manifest),
+        rows: rows.get(manifest.package),
         sha256: manifest.sha256,
         source,
         rebuildable: source === "clone" && rebuildable.has(manifest.package),
@@ -161,7 +167,7 @@ async function change(
   }
   const input = await readBody(routes.remove, request, 128 * 1024).catch(() => null);
   if (!input) return send(routes.remove, 400, { error: "Name the package to remove." });
-  return (await packages.remove(actor, input.package))
+  return (await packages.remove(actor, input.package, input.deleteData))
     ? { removed: input.package }
     : send(routes.remove, 404, { error: "This plugin isn't installed." });
 }

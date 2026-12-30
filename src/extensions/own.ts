@@ -1,5 +1,11 @@
 import { openSecret } from "../credentials";
-import { readSecretSteps, workspacePluginSwitchesSteps, type Db, type Q } from "../db";
+import {
+  expirePluginRowsSteps,
+  readSecretSteps,
+  workspacePluginSwitchesSteps,
+  type Db,
+  type Q,
+} from "../db";
 import type { InstalledExtension } from "../plugin-packages";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
@@ -29,6 +35,9 @@ type Values = Readonly<Record<string, JsonValue>>;
 /* Invariant: What an extension runs with now. A saved change of its settings raises the revision. */
 export type Ready = Readonly<{ values: Values; revision: number }>;
 export type NotReady = "off" | "settings_missing";
+
+const DAY = 86_400_000;
+const PRUNE_AT_ONCE = 1_000;
 
 export const ownerOf = (
   workspaceId: string,
@@ -111,6 +120,23 @@ export function createOwnExtensions(
       ...Object.fromEntries(needs.map((need) => [need, Object.freeze(parts[need]())])),
     }) as Paws;
   }
-  return { list: running, ready, pawsOf };
+
+  /* Why: Only a running plugin says how long its rows stay, so nothing expires after an update that couldn't start. */
+  async function prune(signal: AbortSignal, now = Date.now()): Promise<number> {
+    let gone = 0;
+    for (const { package: name, extension } of running())
+      for (const { name: collection, keepDays } of extension.data ?? []) {
+        if (keepDays === undefined) continue;
+        const of = { package: name, plugin: extension.definition.name, collection };
+        for (let step = PRUNE_AT_ONCE; step === PRUNE_AT_ONCE; gone += step) {
+          signal.throwIfAborted();
+          step = await store.run((q) =>
+            expirePluginRowsSteps(q, of, now - keepDays * DAY, PRUNE_AT_ONCE),
+          );
+        }
+      }
+    return gone;
+  }
+  return { list: running, ready, pawsOf, prune };
 }
 export type OwnExtensions = ReturnType<typeof createOwnExtensions>;

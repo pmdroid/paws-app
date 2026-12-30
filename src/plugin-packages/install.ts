@@ -3,11 +3,13 @@ import {
   agentsUsingProviderSteps,
   auditWorkspaceAccessSteps,
   defaultProviderKey,
+  deletePluginDataSteps,
   deletePluginPackageSteps,
   deletePluginVersionSteps,
   endExtensionEventsSteps,
   forgetExtensionFailuresSteps,
   forgetPluginChangesSteps,
+  dropConvertedPluginRowsSteps,
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
@@ -18,6 +20,7 @@ import {
   pluginPackagesSteps,
   pluginPackageSteps,
   pluginProvidedByOtherSteps,
+  pluginRowCountsSteps,
   providerServes,
   readSettingSteps,
   updateSettingSteps,
@@ -167,6 +170,7 @@ function* storePluginSteps(
   }
   // Why: A developer builds one version many times, so a new build takes the place of the one before it.
   if (same) yield* deletePluginVersionSteps(q, name, version);
+  yield* dropConvertedPluginRowsSteps(q, name);
   yield* insertPluginPackageSteps(q, {
     package: name,
     version,
@@ -591,7 +595,11 @@ export function createPluginPackages(options: {
       return { manifest, unchanged };
     },
 
-    async remove(actor: PluginActor, name: string): Promise<boolean> {
+    /* Why: What the dialog says before a person deletes a plugin's data with it. */
+    rowCounts: () => store.run(pluginRowCountsSteps),
+
+    /* Invariant: The plugin's rows stay for a later install unless the admin asks to delete them. */
+    async remove(actor: PluginActor, name: string, deleteData = false): Promise<boolean> {
       return store.transaction(function* (q) {
         yield* lockPluginPackagesSteps(q);
         yield* requireInstallerSteps(q, actor);
@@ -640,10 +648,14 @@ export function createPluginPackages(options: {
           }
         }
         yield* deletePluginPackageSteps(q, name);
+        const gone = deleteData ? yield* deletePluginDataSteps(q, name) : null;
         yield* auditWorkspaceAccessSteps(q, {
           ...actor,
           action: "plugin.removed",
-          subject: name,
+          subject:
+            gone === null
+              ? name
+              : `${name} with ${gone} ${gone === 1 ? "row" : "rows"} of its data`,
           now: now(),
         });
         return true;

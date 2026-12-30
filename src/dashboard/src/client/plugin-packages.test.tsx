@@ -131,9 +131,18 @@ const row = (label: string) =>
     (entry) => entry.querySelector("a")?.textContent === label,
   )!;
 async function check(version: string, needs: string[], plugin: object = {}, parts?: object) {
-  const { package: name, id, kind, label } = { ...tracker, ...plugin };
+  const {
+    package: name,
+    id,
+    kind,
+    label,
+    data,
+  } = {
+    ...{ ...tracker, data: undefined as object[] | undefined },
+    ...plugin,
+  };
   answers.push(() =>
-    Response.json({ preview: { package: name, version, id, kind, label, needs, parts } }),
+    Response.json({ preview: { package: name, version, id, kind, label, needs, data, parts } }),
   );
   type("plugin-package-name", name);
   type("plugin-package-version", version);
@@ -246,6 +255,22 @@ test("an update names both versions and what is new", async () => {
   expect(button("Update plugin")).toBeDefined();
 });
 
+test("an update that changes the rows says that Paws converts them", async () => {
+  const told = "Paws converts the saved rows of findings for this version.";
+  const data = [
+    { name: "findings", version: 1 },
+    { name: "notes", version: 1 },
+  ];
+  listing.plugins = [{ ...tracker, data, rows: 1_200 }];
+  await open();
+  button("Update Acme Tracker").click();
+  await check("2.0.0", ["network"], { data: [{ name: "findings", version: 2 }, data[1]] });
+  expect(text()).toContain(told);
+  expect(text()).toContain("the new version doesn’t start and all rows stay as they are.");
+  await check("1.1.0", ["network"], { data });
+  await waitFor(() => !text().includes(told), { what: "the other version" });
+});
+
 test("a failed start shows its reason and the version that runs instead", async () => {
   pages = [
     {
@@ -278,6 +303,26 @@ test("removing asks first and says what still uses the plugin", async () => {
   button("Remove Acme Tracker").click();
   await shows("This plugin is still in use. Disconnect it or turn it off on its page first.");
   expect(calls).toEqual([{ method: "DELETE", body: { package: tracker.package } }]);
+});
+
+test("removing keeps the plugin's data unless the admin ticks the box", async () => {
+  listing.plugins = [{ ...tracker, data: [{ name: "findings", version: 1 }], rows: 1_200 }];
+  await open();
+  expect(text()).not.toContain("Also delete its data");
+  button("Remove Acme Tracker").click();
+  await shows("Also delete its data (1,200 rows)");
+  const box = [...root.querySelectorAll("label")]
+    .find((label) => label.textContent.includes("Also delete its data"))!
+    .querySelector("input")!;
+  expect(box.checked).toBe(false);
+  box.click();
+  await settleReactWork();
+  answers.push(() => Response.json({ error: "Try again." }, { status: 400 }));
+  button("Remove Acme Tracker").click();
+  await shows("Try again.");
+  expect(calls).toEqual([
+    { method: "DELETE", body: { package: tracker.package, deleteData: true } },
+  ]);
 });
 
 const orbit = {

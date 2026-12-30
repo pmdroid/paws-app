@@ -18,7 +18,10 @@ const defaultProvider = z.strictObject({
   agent: z.string().max(64),
   provider: z.string().max(64),
 });
-const remove = z.strictObject({ package: z.string().max(214) });
+const remove = z.strictObject({
+  package: z.string().max(214),
+  deleteData: z.literal(true).optional(),
+});
 
 const text = z.string(),
   flag = z.boolean(),
@@ -26,11 +29,17 @@ const text = z.string(),
 const identity = z.object({ id: text, label: text, package: text });
 const providers = identity.extend({ installed: flag, source }).array().optional();
 const moved = identity.extend({ kind: text, version: text.nullable(), source, providers }).array();
-const manifest = identity.extend({ kind: text, version: text, needs: text.array() });
+const manifest = identity.extend({
+  kind: text,
+  version: text,
+  needs: text.array(),
+  data: z.object({ name: text, version: z.number() }).array().optional(),
+});
 const plugin = manifest.extend({
   sha256: text,
   rebuildable: flag,
   installedAt: z.number(),
+  rows: z.number().optional(),
   source: z.enum(["npm", "file", "clone"]),
   state: z.enum(["running", "waiting_for_restart", "failed", "off"]),
   problem: text.nullable(),
