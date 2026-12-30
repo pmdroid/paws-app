@@ -27,7 +27,9 @@ import { emitJobReady } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { runnerSlotCapacitySql } from "./runner-slot-capacity";
+
+/* Invariant: A VM belongs to one issue, so its runner takes one turn at a time. */
+export const RUNNER_SLOTS = 1;
 
 export const ciWaitingSql = (q: Q, run: string): SQL =>
   sql.raw(
@@ -132,18 +134,12 @@ export const runnerSlotOccupancySql = (runnerId: string | SQL, now: number, excl
     AND ${occupiedWorkSql(now, excludeRunId)})`);
 
 export function* runnerOccupancySteps(q: Q, runnerId: string, now: number, excludeRunId = "") {
-  const { runner, runnerCapacity: c } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({
-        capacity: runnerSlotCapacitySql(runner.isolation, c.capacity, c.desired),
-        occupied: runnerSlotOccupancySql(runnerId, now, excludeRunId),
-      })
-      .from(sql`(SELECT 1) AS occupancy`)
-      .leftJoin(runner, eq(runner.id, runnerId))
-      .leftJoin(c, eq(c.runnerId, runnerId)),
+      .select({ occupied: runnerSlotOccupancySql(runnerId, now, excludeRunId) })
+      .from(sql`(SELECT 1) AS occupancy`),
   );
-  return row!;
+  return { capacity: RUNNER_SLOTS, occupied: row!.occupied };
 }
 
 /* Invariant: An issue VM may sleep only once its runner runs nothing, has no teardown pending, and
@@ -173,20 +169,15 @@ export function* runnerSignInsClearSteps(q: Q, runnerId: string) {
 }
 
 export function* runnerSlotMetricsSteps(q: Q, now: number) {
-  const { runner, runnerCapacity: c } = q.t;
+  const { runner } = q.t;
   return yield* q.all(
     q.orm
       .selectDistinctOn([runner.name], {
         name: runner.name,
         lastSeenAt: runner.lastSeenAt,
-        capacity: sql<number | null>`case when ${c.capacity} is not null
-          then ${runnerSlotCapacitySql(runner.isolation, c.capacity, c.desired)} end`.mapWith(
-          Number,
-        ),
         occupied: runnerSlotOccupancySql(sql`${runner.id}`, now),
       })
       .from(runner)
-      .leftJoin(c, eq(c.runnerId, runner.id))
       .where(and(isNull(runner.revokedAt), ne(runner.status, "revoked")))
       .orderBy(
         runner.name,
@@ -267,22 +258,13 @@ export type RunnerFleetOccupancy = {
 
 export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: number) {
   const fleet = new Map<string, RunnerFleetOccupancy>(
-    runnerIds.map((id) => [id, { capacity: 1, occupied: 0, leasedRunIds: [], holderRunIds: [] }]),
+    runnerIds.map((id) => [
+      id,
+      { capacity: RUNNER_SLOTS, occupied: 0, leasedRunIds: [], holderRunIds: [] },
+    ]),
   );
   if (!runnerIds.length) return fleet;
-  const { runner: r, runnerCapacity: c } = q.t;
   const w = alias(q.t.runnerWork, "w");
-  for (const row of yield* q.all(
-    q.orm
-      .select({
-        runnerId: c.runnerId,
-        capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
-      })
-      .from(c)
-      .leftJoin(r, eq(r.id, c.runnerId))
-      .where(inArray(c.runnerId, runnerIds)),
-  ))
-    fleet.get(row.runnerId)!.capacity = row.capacity;
   for (const row of yield* q.all(
     q.orm
       .select({ runnerId: w.runnerId, runId: w.runId, endedAt: w.endedAt })
@@ -296,18 +278,6 @@ export function* runnerFleetOccupancySteps(q: Q, runnerIds: string[], now: numbe
   for (const row of yield* betweenCommandHoldersSteps(q, runnerIds, now))
     fleet.get(row.runnerId)!.holderRunIds.push(row.runId);
   return fleet;
-}
-
-function* runnerOccupancyCapacitySteps(q: Q, runnerId: string) {
-  const { runner, runnerCapacity: c } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ capacity: runnerSlotCapacitySql(runner.isolation, c.capacity, c.desired, 0) })
-      .from(sql`(SELECT 1) AS occupancy`)
-      .leftJoin(runner, eq(runner.id, runnerId))
-      .leftJoin(c, eq(c.runnerId, runnerId)),
-  );
-  return row!.capacity;
 }
 
 export async function runnerSlotsHeldBetweenCommands(
@@ -494,115 +464,26 @@ export async function runnerSlotFree(
   return store.run((q) => runnerSlotFreeSteps(q, runnerIds, now, runId));
 }
 
-export function* recordRunnerCapacitySteps(
+export function* recordRunnerConversationsSteps(
   q: Q,
   runnerId: string,
-  capacity: number,
-  ceiling?: number,
-  conversations?: number,
-): Steps<number | undefined> {
-  if (!Number.isSafeInteger(capacity) || capacity < 1 || capacity > 16)
-    throw new Error("Invalid runner capacity");
-  if (
-    ceiling !== undefined &&
-    (!Number.isSafeInteger(ceiling) || ceiling < 1 || ceiling > 16 || capacity > ceiling)
-  )
-    throw new Error("Invalid runner capacity ceiling");
-  if (
-    conversations !== undefined &&
-    (!Number.isSafeInteger(conversations) || conversations < 0 || conversations > 16)
-  )
-    throw new Error("Invalid runner conversation capacity");
-  const { runner, runnerCapacity } = q.t;
+  conversations: number | undefined,
+): Steps<void> {
+  const { runnerCapacity } = q.t;
+  const conversation = conversations ?? null;
   const stored = yield* q.one(
     q.orm
-      .select({
-        capacity: runnerCapacity.capacity,
-        ceiling: runnerCapacity.ceiling,
-        conversation: runnerCapacity.conversation,
-        desired: runnerCapacity.desired,
-        isolation: runner.isolation,
-      })
-      .from(sql`(SELECT 1) AS report`)
-      .leftJoin(runner, eq(runner.id, runnerId))
-      .leftJoin(runnerCapacity, eq(runnerCapacity.runnerId, runnerId)),
-  );
-  const issueVm = stored?.isolation === "issue_vm";
-  const desired = issueVm ? { desired: 1 } : {};
-  if (
-    stored?.capacity !== capacity ||
-    stored.ceiling !== (ceiling ?? null) ||
-    stored.conversation !== (conversations ?? null) ||
-    (issueVm && stored.desired !== 1)
-  )
-    yield* q.exec(
-      q.orm
-        .insert(runnerCapacity)
-        .values({
-          runnerId,
-          capacity,
-          ceiling: ceiling ?? null,
-          conversation: conversations ?? null,
-          ...desired,
-        })
-        .onConflictDoUpdate({
-          target: runnerCapacity.runnerId,
-          set: {
-            capacity: sql`excluded.capacity`,
-            ceiling: sql`excluded.ceiling`,
-            conversation: sql`excluded.conversation`,
-            ...desired,
-          },
-        }),
-    );
-  if (issueVm) return 1;
-  if (ceiling === undefined) return undefined;
-  const row = yield* q.one(
-    q.orm
-      .select({ desired: runnerCapacity.desired })
+      .select({ conversation: runnerCapacity.conversation })
       .from(runnerCapacity)
       .where(eq(runnerCapacity.runnerId, runnerId)),
   );
-  return Math.min(row?.desired ?? ceiling, ceiling);
-}
-
-export function* recordRunnerCapacityWakingSteps(
-  q: Q,
-  runnerId: string,
-  capacity: number,
-  ceiling: number | undefined,
-  conversations: number | undefined,
-  now: number,
-): Steps<{ concurrency: number | undefined; woke: boolean }> {
-  const before = yield* runnerOccupancyCapacitySteps(q, runnerId);
-  const concurrency = yield* recordRunnerCapacitySteps(
-    q,
-    runnerId,
-    capacity,
-    ceiling,
-    conversations,
+  if (stored?.conversation === conversation) return;
+  yield* q.exec(
+    q.orm
+      .insert(runnerCapacity)
+      .values({ runnerId, capacity: RUNNER_SLOTS, conversation })
+      .onConflictDoUpdate({ target: runnerCapacity.runnerId, set: { conversation } }),
   );
-  const woke =
-    (yield* runnerOccupancyCapacitySteps(q, runnerId)) > before &&
-    (yield* wakeRunnerSlotWaitsSteps(q, runnerId, now));
-  return { concurrency, woke };
-}
-
-export async function recordRunnerCapacity(
-  store: Db,
-  runnerId: string,
-  capacity: number,
-  ceiling?: number,
-  conversations?: number,
-  now = Date.now(),
-): Promise<number | undefined> {
-  const before = await store.run((q) => runnerOccupancyCapacitySteps(q, runnerId));
-  const result = await store.run((q) =>
-    recordRunnerCapacitySteps(q, runnerId, capacity, ceiling, conversations),
-  );
-  if ((await store.run((q) => runnerOccupancyCapacitySteps(q, runnerId))) > before)
-    await wakeRunnerSlotWaits(store, runnerId, now);
-  return result;
 }
 
 export type PrioritySlot = { runnerId: string; order: number };

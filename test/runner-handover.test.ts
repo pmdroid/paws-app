@@ -184,24 +184,15 @@ async function setup() {
           runnerId,
           workspaceId: workspace.id,
           now: now(),
-          allowedRepositories: ["fixture/repository"],
           claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
         });
         if (verified.ok) {
           await work.acknowledge(runnerId, verified.command.id);
           const command = verified.command;
           if (command.type === "cancel")
-            await work.heartbeat(
-              runnerId,
-              1,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-            );
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
+              { runId: command.runId, generation: command.generation, commandId: command.id },
+            ]);
           return command;
         }
       }

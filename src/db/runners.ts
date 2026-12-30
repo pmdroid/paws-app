@@ -22,7 +22,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
-import { jsonField, jsonFromText, jsonText } from "./json-text";
+import { jsonField } from "./json-text";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 import { endRevokedRunnerAuthoritySteps, runnerLeaseCutoff } from "./runner-lease";
 import { emitJobReady } from "./jobs";
@@ -36,6 +36,7 @@ import {
 import { enqueueRunnerSetupChecksSteps } from "./runner-setup-hold";
 import { bindPayerAccountsToRunnerSteps } from "./payer-bindings";
 import {
+  RUNNER_SLOTS,
   conversationsInUseSteps,
   runnerOccupancySteps,
   runnerSlotOccupancySql,
@@ -45,8 +46,6 @@ import {
 import type { RunnerFilesystem } from "../runner-protocol";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
-import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
-import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 
 export type RunnerRecord = {
   id: string;
@@ -146,12 +145,10 @@ type RunnerOverview = RunnerRecord & {
   idle: boolean;
   helpersUndelivered: boolean;
   slots: { used: number; total: number };
-  concurrency: { desired: number | null; applied: number; ceiling: number | null } | null;
   conversations: { used: number; total: number } | null;
   running: RunnerSession[];
   runtimes: RunnerRuntimeStatus[];
   codingAgents: RunnerAgentView[];
-  repositories: RunnerRepositoryLists;
 };
 
 type RunnerSessionPhase = "working" | "closeout" | "fixing" | "merging";
@@ -420,10 +417,6 @@ export function* listRunnerOverviewSteps(
           ),
         ),
         used: runnerSlotOccupancySql(sql`${runner.id}`, now),
-        total: runnerSlotCapacitySql(runner.isolation, capacity.capacity, capacity.desired),
-        applied: capacity.capacity,
-        ceiling: capacity.ceiling,
-        desired: capacity.desired,
         conversation: capacity.conversation,
         ownerName: owner.name,
       })
@@ -473,19 +466,14 @@ export function* listRunnerOverviewSteps(
       unhealthy: row.healthFailure,
       idle: row.busy === 0,
       helpersUndelivered: yield* undeliveredHelperStreakSteps(q, row.id, now, 3),
-      slots: { used: row.used, total: row.total },
+      slots: { used: row.used, total: RUNNER_SLOTS },
       conversations:
         row.conversation === null
           ? null
           : { used: conversations.get(row.id) ?? 0, total: row.conversation },
-      concurrency:
-        row.applied === null
-          ? null
-          : { desired: row.desired, applied: row.applied, ceiling: row.ceiling },
       running: sessions.get(row.id) ?? [],
       runtimes: yield* listRunnerRuntimesSteps(q, row.id),
       codingAgents: yield* listRunnerAgentsSteps(q, row.id),
-      repositories: yield* runnerRepositoryListsSteps(q, row.id),
     });
   return overview;
 }
@@ -549,7 +537,6 @@ type RunnerEnrollmentRequest = {
   name: string;
   expiresAt: number;
   now: number;
-  adminRepositories?: readonly string[];
   issueVmId?: string;
   issueVmGeneration?: number;
   kind?: "vm_host";
@@ -606,10 +593,9 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
       userId: input.userId,
       name: input.name,
       expiresAt: input.expiresAt,
-      adminRepositories: input.adminRepositories === undefined ? null : input.adminRepositories,
       issueVmId: input.issueVmId ?? null,
       issueVmGeneration: input.issueVmGeneration ?? null,
-      kind: input.kind ?? "personal",
+      kind: input.kind,
     }),
   );
 }
@@ -668,7 +654,6 @@ type RunnerEnrollment = {
   userId: string;
   name: string;
   expiresAt: number;
-  adminRepositories: string | null;
   issueVmId: string | null;
   issueVmGeneration: number | null;
   kind: string;
@@ -688,7 +673,6 @@ export function* findRunnerEnrollmentSteps(
         userId: enrollment.userId,
         name: enrollment.name,
         expiresAt: enrollment.expiresAt,
-        adminRepositories: jsonText(enrollment.adminRepositories),
         issueVmId: enrollment.issueVmId,
         issueVmGeneration: enrollment.issueVmGeneration,
         kind: enrollment.kind,
@@ -725,7 +709,7 @@ export async function enrollRunner(store: Db, input: RunnerEnrollInput): Promise
 }
 
 export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<RunnerEnrollment> {
-  const { runner, runnerEnrollment, runnerRepositories } = q.t;
+  const { runner, runnerEnrollment } = q.t;
   const enrollment = yield* findRunnerEnrollmentSteps(q, input.tokenHash, input.now);
   if (!enrollment) throw new Error("Runner enrollment is invalid or expired.");
   const issueVm =
@@ -766,15 +750,6 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
       tokenHash: input.runnerTokenHash,
     }),
   );
-  if (enrollment.adminRepositories !== null)
-    yield* q.exec(
-      q.orm.insert(runnerRepositories).values({
-        runnerId: input.runnerId,
-        repositories: null,
-        reportedAt: 0,
-        adminRepositories: jsonFromText(enrollment.adminRepositories),
-      }),
-    );
   yield* enqueueRunnerSetupChecksSteps(q, input.now, { runnerId: input.runnerId });
   const used = yield* q.all(
     q.orm
@@ -1161,7 +1136,7 @@ export function* runnerIdentitySteps(q: Q, runnerId: string): Steps<RunnerIdenti
 const usageNewest = (q: Q) => desc(q.t.runnerExecutionUsage.commandId);
 
 export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: string) {
-  const { runner, runnerAgentPolicy, runnerCapacity, workspaceMember, workspaceUserTeam } = q.t;
+  const { runner, runnerAgentPolicy, workspaceMember, workspaceUserTeam } = q.t;
   const identity = yield* q.one(
     q.orm
       .select({
@@ -1175,16 +1150,6 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
       })
       .from(runner)
       .where(eq(runner.id, runnerId)),
-  );
-  const capacity = yield* q.one(
-    q.orm
-      .select({
-        capacity: runnerCapacity.capacity,
-        ceiling: runnerCapacity.ceiling,
-        desired: runnerCapacity.desired,
-      })
-      .from(runnerCapacity)
-      .where(eq(runnerCapacity.runnerId, runnerId)),
   );
   const {
     lastUsedAt: _lastUsedAt,
@@ -1228,7 +1193,6 @@ export function* runnerPlacementPolicySteps(q: Q, runnerId: string, agent?: stri
   );
   return {
     runner: identity ?? null,
-    capacity: capacity ?? null,
     agent: agentPolicy ?? null,
     membership: membership ?? null,
     teams,

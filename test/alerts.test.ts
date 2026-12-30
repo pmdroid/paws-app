@@ -228,20 +228,21 @@ function deadOutbox(db: Db, key: string, createdAt: number) {
   );
 }
 
-async function idleRunner(db: Db, capacity: number, queuedAt: number) {
+async function idleRunners(db: Db, count: number, queuedAt: number) {
   await seed(
     db,
     (q) =>
-      q.orm.insert(q.t.runner).values({
-        id: "runner-1",
-        workspaceId: "ws-1",
-        ownerUserId: "user-1",
-        name: "Runner",
-        status: "active",
-        createdAt: NOW - 24 * 60 * MINUTE,
-        lastSeenAt: NOW - 1_000,
-      }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "runner-1", capacity }),
+      q.orm.insert(q.t.runner).values(
+        Array.from({ length: count }, (_, index) => ({
+          id: `runner-${index + 1}`,
+          workspaceId: "ws-1",
+          ownerUserId: "user-1",
+          name: `Runner ${index + 1}`,
+          status: "active",
+          createdAt: NOW - 24 * 60 * MINUTE,
+          lastSeenAt: NOW - 1_000,
+        })),
+      ),
     (q) =>
       q.orm.insert(q.t.workItemEvent).values({
         itemId: "item-a",
@@ -319,7 +320,7 @@ test("dead_outbox names the op and the error of a row that died in the last hour
 
 test("free slots in a quiet workspace need no alert", async () => {
   const db = await store();
-  await idleRunner(db, 2, NOW - 31 * MINUTE);
+  await idleRunners(db, 2, NOW - 31 * MINUTE);
   expect(await readAlerts(db, NOW)).toEqual([]);
 });
 

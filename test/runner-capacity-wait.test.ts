@@ -168,10 +168,10 @@ async function capacity(mixed: boolean) {
   });
   await work.acknowledge(busyRunner, "cancel-other");
   workNow = Date.now;
-  await work.heartbeat(busyRunner, 1, {}, undefined, undefined, undefined, [
+  await work.heartbeat(busyRunner, {}, undefined, undefined, [
     { runId: otherRun.id, generation: 1 },
   ]);
-  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id, 1);
+  for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id);
   const results = createRunnerResults({ store: db, work });
   const health = createRunnerHealth({ store: db, work });
   boundResultSubmissions(db, results, health);
@@ -259,7 +259,7 @@ async function capacity(mixed: boolean) {
   const runner = (async () => {
     while (!sim.stopped) {
       await db.run((q) => runnerRow(q, busyRunner, { lastSeenAt: Date.now() }));
-      await work.heartbeat(freeRunner, 1);
+      await work.heartbeat(freeRunner);
       for (const envelope of await work.commands(freeRunner)) {
         const command = envelope.payload as RunnerCommand;
         if (handled.has(command.id)) continue;

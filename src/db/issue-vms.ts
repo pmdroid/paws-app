@@ -269,11 +269,9 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return (row ?? null) as IssueVmPhaseRow | null;
 }
 
-export const DEDICATED_CHECK_RUNNER_REQUIRED =
-  "Check plugins require this work's awake dedicated VM; shared runners are not supported.";
+export const DEDICATED_CHECK_RUNNER_REQUIRED = "Check plugins require this work's awake VM.";
 
-/* Invariant: Check plugins inspect a mutable checkout owned exclusively by this
- * item. The existing issue-VM slot capacity is one, unlike shared runners. */
+/* Invariant: Check plugins inspect a mutable checkout that belongs to this item alone, so its own awake VM must hold it. */
 export function* dedicatedCheckRunnerSteps(q: Q, itemId: string, runnerId: string) {
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   if (!vm || vm.state !== "awake" || vm.runnerId !== runnerId || vm.releasedAt !== null)

@@ -16,7 +16,6 @@ const root = "/var/lib/paws-runner";
 const daemon = openRunnerDaemon({
   root,
   ...JSON.parse(readFileSync("/etc/paws-runner/config.json", "utf8")),
-  allowedRepositories: [],
   sampleHost: createRunnerHostSampler({ workRoot: root }),
 });
 const token = readFileSync("/var/lib/paws-runner/enrollment", "utf8");

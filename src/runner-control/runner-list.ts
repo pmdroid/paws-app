@@ -42,7 +42,6 @@ const runner = z.object({
   helpersUndelivered: z.boolean(),
   slots: capacity,
   conversations: capacity.nullable(),
-  concurrency: z.object({ desired: maybeNum, applied: number, ceiling: maybeNum }).nullable(),
   running: z.array(
     z.object({
       runId: text,
@@ -55,7 +54,6 @@ const runner = z.object({
   ),
   runtimes: z.array(z.object({ ...report, tool: text, status: z.enum(["installed", "failed"]) })),
   codingAgents: z.array(z.object({ ...report, agent: text, name: text, status: agentStatus })),
-  repositories: z.object({ admin: z.array(text).nullable(), host: z.array(text).nullable() }),
 });
 
 const versions = { serverVersion: maybeText, latestRunnerVersion: maybeText };

@@ -365,18 +365,14 @@ const runtime = await openRunnerRuntime({
     async heartbeat(runtimes, agents, live) {
       await services.work.heartbeat(
         adminRunnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
         runtimes,
         agents,
         live,
       );
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
         runtimes,
         agents,
         live,
@@ -391,7 +387,7 @@ const runtime = await openRunnerRuntime({
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {

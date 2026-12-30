@@ -31,21 +31,18 @@ async function database() {
   const { db, close } = await tempStore();
   open.push(close);
   await withoutForeignKeys(db);
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.runner).values(
-        ["agentbox", "spare"].map((name) => ({
-          id: name,
-          workspaceId: "workspace",
-          ownerUserId: "owner",
-          name,
-          status: "active",
-          createdAt: 0,
-          lastSeenAt: START,
-        })),
-      ),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "agentbox", capacity: 2 }),
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runner).values(
+      ["agentbox", "spare"].map((name) => ({
+        id: name,
+        workspaceId: "workspace",
+        ownerUserId: "owner",
+        name,
+        status: "active",
+        createdAt: 0,
+        lastSeenAt: START,
+      })),
+    ),
   );
   return db;
 }
@@ -266,7 +263,7 @@ describe("runner slots", () => {
     const agentbox = (await listRunnerOverview(db, "workspace", now)).find(
       (r) => r.id === "agentbox",
     )!;
-    expect(agentbox.slots).toEqual({ used: 4, total: 2 });
+    expect(agentbox.slots).toEqual({ used: 4, total: 1 });
     expect(agentbox.running.map((session) => [session.title, session.movable]).sort()).toEqual([
       ["a", true],
       ["b", true],

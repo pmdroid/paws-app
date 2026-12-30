@@ -443,9 +443,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
   const heartbeat = async () =>
     await work.heartbeat(
       runnerId,
-      1,
       {},
-      undefined,
       undefined,
       undefined,
       reporting
@@ -454,7 +452,6 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
             generation: command.generation,
           }))
         : undefined,
-      undefined,
       terminated,
     );
   const objects = createFakeRunFileObjects();

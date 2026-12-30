@@ -16,7 +16,6 @@ export const JOB_KIND = {
   workSchedule: "work.schedule",
   workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
-  runnerRepositoryCheck: "runner_repository.check",
   schedulerTick: "scheduler.tick",
   runnerTurn: "runner.turn",
   // Invariant: The job is stored under the name of the first provider that had snapshots.

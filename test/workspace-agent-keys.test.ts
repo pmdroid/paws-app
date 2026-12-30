@@ -227,7 +227,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
     }
     expect(keys.size).toBe(1);
     expect(["sk-next", "sk-latest"]).toContain([...keys][0]!);
-    await pair("runner", 1, null);
+    await pair("runner");
     for (const row of original)
       expect(await db.run((q) => listAgentBindingsSteps(q, workspaceId, row.id))).toEqual([]);
     await changeWorkspaceRevocation(db, {

@@ -35,7 +35,7 @@ test("runner events and a live lease protect quiet Closeout checks", async () =>
     await verifyingItem("checks", db, clock.now());
     const runId = (await getWorkItem(db, "checks"))!.currentRunId!;
     const { workspace, pair } = await workspaceWithRunners(db);
-    const runnerId = await pair("Runner", 1, null);
+    const runnerId = await pair("Runner");
     await seed(db, (q) =>
       q.orm.insert(q.t.runnerWork).values({
         runId,

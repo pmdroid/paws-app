@@ -135,7 +135,6 @@ export async function runPairedDaemon(
     repositoryRoot: join(root, "repositories"),
     home: root,
     agents: openRunnerAgents({ onError: report }),
-    concurrency: () => daemon.capacity(),
   });
   const storage = createRunnerStorageReporter({ root, daemon });
   let health: Awaited<ReturnType<typeof openRunnerHealthRuntime>> | undefined;

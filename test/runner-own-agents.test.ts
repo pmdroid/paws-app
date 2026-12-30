@@ -38,7 +38,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
   const folder = mkdtempSync(join(tmpdir(), "own-agents-"));
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
   const { workspace, pair, queue } = await workspaceWithRunners(store.db);
-  const runnerId = await pair("box", 4, null);
+  const runnerId = await pair("box");
   await seed(store.db, (q) =>
     q.orm.insert(q.t.runnerAgentPolicy).values([
       { runnerId, agent: "codex" },
@@ -88,8 +88,8 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
     const own = AGENTS.map((agent) => ({ agent, version: "0.9.0", status: "current" as const }));
     // Invariant: Only a runner of a VM that is being made gets a list of agents.
     const answer = await work.heartbeat(
-      ...([runnerId, 4, {}, undefined, undefined, own] as const),
-      ...([undefined, undefined, undefined, undefined] as const),
+      ...([runnerId, {}, undefined, own] as const),
+      ...([undefined, undefined, undefined] as const),
       ...([{ protocol: 3, bindings: [] as never[] }] as const),
     );
     expect(answer).not.toHaveProperty("agents");
@@ -168,7 +168,7 @@ test("a runner's list of agent versions is shown, and a malformed one is refused
   const { db, close } = await tempStore();
   cleanups.push(close);
   const { workspace, pair } = await workspaceWithRunners(db);
-  const runnerId = await pair("box", 4, null);
+  const runnerId = await pair("box");
   const work = createRunnerWork({
     store: db,
     eventKey: Buffer.alloc(32, 7),

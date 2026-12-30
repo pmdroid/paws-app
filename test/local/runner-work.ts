@@ -115,9 +115,14 @@ export async function probeRunnerWork(
     runnerId: string,
     command: { runId: string; generation: number; id: string },
   ) =>
-    await work.heartbeat(runnerId, 1, {}, undefined, undefined, undefined, [], undefined, [
-      { runId: command.runId, generation: command.generation, commandId: command.id },
-    ]);
+    await work.heartbeat(
+      runnerId,
+      {},
+      undefined,
+      undefined,
+      [],
+      [{ runId: command.runId, generation: command.generation, commandId: command.id }],
+    );
   const item = await insertQueuedItem(db, {
     id: "fixture-item",
     now,
@@ -203,7 +208,6 @@ export async function probeRunnerWork(
       runnerId: firstRunner,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: ["fixture/repository"],
       claimCommand: () => true,
     });
     assert(verified.ok);
@@ -772,7 +776,7 @@ export async function probeRunnerWork(
       await work.assign({ ...released, id: workspaceId(), generation: 3 });
       await assert.rejects(work.assign(review), /occupied/);
       await work.finish(released.runId, 3);
-      await work.heartbeat(firstRunner, 1);
+      await work.heartbeat(firstRunner);
       await work.assign(review);
       const commandCount = await storedCommands(db);
       await assert.rejects(

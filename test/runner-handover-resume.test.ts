@@ -294,7 +294,6 @@ async function setup() {
           runnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
         });
         if (!verified.ok) throw new Error(JSON.stringify(verified));

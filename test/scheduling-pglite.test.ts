@@ -208,7 +208,7 @@ describePglite((connect) => {
     });
   });
 
-  test("runner task slots cap capacity at desired and count work, helpers and reservations", async () => {
+  test("runner task slots are one per runner and count work, helpers and reservations", async () => {
     const db = await start();
     const runner = (id: string, lastSeenAt: number) => ({
       id,
@@ -257,7 +257,6 @@ describePglite((connect) => {
         q.orm
           .insert(q.t.runner)
           .values([runner("box", NOW), runner("idle", NOW), runner("stale", 1)]),
-      (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "box", capacity: 4, desired: 2 }),
       (q) => q.orm.insert(q.t.run).values([run("live"), run("ci"), run("reserved")]),
       (q) => q.orm.insert(q.t.runnerWork).values([work("live", null), work("ci", 1)]),
       (q) =>
@@ -280,7 +279,7 @@ describePglite((connect) => {
 
     const slots = await db.run((q) => runnerTaskSlotsSteps(q, NOW, 10));
     expect(slots.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
-      { id: "box", capacity: 2, used: 3 },
+      { id: "box", capacity: 1, used: 3 },
       { id: "idle", capacity: 1, used: 0 },
     ]);
   });

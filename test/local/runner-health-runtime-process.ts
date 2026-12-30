@@ -9,7 +9,7 @@ import {
   pgSchema,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerCapacity,
+  recordRunnerConversationsSteps,
   recordRunnerAccountCapability,
 } from "../../src/db";
 import { openDatabase } from "../../src/runner-journal";
@@ -44,7 +44,6 @@ function daemonOptions(config: Fixture) {
     root: join(root, "daemon"),
     controlPlaneUrl: `https://127.0.0.1:${config.runnerPort}`,
     serverCa: readFileSync(join(root, "server.pem"), "utf8"),
-    allowedRepositories: [],
   };
 }
 if (mode === "prepare") {
@@ -143,7 +142,7 @@ if (mode === "prepare") {
       config.account = { accountId, bindingId };
       const bindings = [{ bindingId, agent: "claude" as const }];
       await recordRunnerAccountCapability(db, runnerId, { protocol: 1, bindings }, now);
-      await recordRunnerCapacity(db, paired.runnerId, 1, 1, 1);
+      await db.run((q) => recordRunnerConversationsSteps(q, paired.runnerId, 1));
       config.runnerId = paired.runnerId;
       await recordLinearInstallation(db, {
         organizationId: "org",

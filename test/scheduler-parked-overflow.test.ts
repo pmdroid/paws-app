@@ -41,7 +41,7 @@ async function strandedItem({
   closers.push(async () => restore());
   const { pair, queue, workspace } = await workspaceWithRunners(db);
   const item = `a-${crypto.randomUUID()}`;
-  const revoked = await pair(last, 1, null);
+  const revoked = await pair(last);
   const runner = (id: string, set: object) =>
     seed(db, (q) => q.orm.update(q.t.runner).set(set).where(eq(q.t.runner.id, id)));
   await runner(revoked, { status: last, revokedAt: last === "revoked" ? NOW - 60_000 : null });

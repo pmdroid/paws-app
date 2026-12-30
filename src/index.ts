@@ -390,8 +390,6 @@ import {
   createRunnerHostRefusals,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
-  itemRepositoryAllowedOnSteps,
-  itemRepositoryRefusalsSteps,
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
@@ -2789,10 +2787,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
               eligibleRunner: (itemId: string, use: AgentUse, now: number) =>
                 store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
-              repositoryRefusals: (itemId: string, now: number) =>
-                store.run((q) => itemRepositoryRefusalsSteps(q, { itemId, now })),
-              repositoryAllowedOn: (itemId: string, runnerId: string, now: number) =>
-                store.run((q) => itemRepositoryAllowedOnSteps(q, { itemId, runnerId, now })),
               runnerSignIn: async (runId: string, agent: string, signal: AbortSignal) => {
                 const [placed, coordinator] = await Promise.all([
                   runRunnerAvailability(store, runId),
@@ -2843,7 +2837,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : {}),
         admission,
         journal,
-        runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
         scheduling: async () => ({ ownerCap: ownerCap(paths.home) }),
         commitPolicyForItem,

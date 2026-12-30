@@ -206,7 +206,6 @@ import {
   assertQuestionOwner,
   RunnerSetupRequired,
   RunnerUnavailableError,
-  RunnerRepositoryRefused,
   RunnerSlotsBusyError,
   repositoryIdOf,
   SavedWorkNotOnBranch,
@@ -471,11 +470,6 @@ export function createRemoteAgentRunner(options: {
       throw new RunnerCapacityWait([], undefined, placementReasons);
     if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
       throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
-    const refused =
-      offered.length === 0 && placement.role === "implementer"
-        ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
-        : null;
-    if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
     if (need && !(await startedWork(itemId))) {
       // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
       if (need.reason === "no-runner" && (await options.placement?.canCreateIssueVm?.(placement)))

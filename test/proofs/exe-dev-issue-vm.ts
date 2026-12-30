@@ -63,7 +63,7 @@ export default {
     const bootstrap = createFakeBootstrap({
       runnerVersion,
       async enroll(name) {
-        const runnerId = await pair(name, 1, [REPOSITORY]);
+        const runnerId = await pair(name);
         await db.run((q) => noteRunnerSeenSteps(q, runnerId, now));
         return { runnerId, workspaceId: workspace.id };
       },

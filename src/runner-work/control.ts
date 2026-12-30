@@ -59,9 +59,8 @@ import {
   recordRunHooksSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
-  recordRunnerCapacityWakingSteps,
+  recordRunnerConversationsSteps,
   recordRunnerHostStatusSteps,
-  recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
   creatingIssueVmAgentListSteps,
   runnerAgentCurrentVersionSteps,
@@ -1017,13 +1016,10 @@ export function createRunnerWork(options: {
     },
     async heartbeat(
       runnerId: string,
-      capacity = 1,
       host: RunnerHostSample = {},
-      ceiling?: number,
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
       reported?: readonly { runId: string; generation: number; renew?: false }[],
-      repositories?: readonly string[] | null,
       terminated?: readonly { runId: string; generation: number; commandId: string }[],
       liveAfter?: number,
       accounts?: RunnerAccountCapability,
@@ -1046,16 +1042,7 @@ export function createRunnerWork(options: {
         const at = now();
         const lastSeenAt = (yield* runnerStandingSteps(q, runnerId))?.lastSeenAt ?? null;
         const reconnected = (lastSeenAt ?? 0) <= at - 60_000;
-        const capacityRecorded = yield* recordRunnerCapacityWakingSteps(
-          q,
-          runnerId,
-          capacity,
-          ceiling,
-          conversations,
-          at,
-        );
-        const concurrency = capacityRecorded.concurrency;
-        woke = capacityRecorded.woke;
+        yield* recordRunnerConversationsSteps(q, runnerId, conversations);
         yield* noteRunnerSeenSteps(q, runnerId, at);
         const placementChanged =
           Object.values(host).some((value) => value !== undefined) &&
@@ -1066,13 +1053,6 @@ export function createRunnerWork(options: {
         const agentsInstalled = agents
           ? yield* recordRunnerAgentsSteps(q, runnerId, agents.filter(known), at)
           : false;
-        if (
-          repositories !== undefined &&
-          (yield* q.transaction((savepoint) =>
-            recordRunnerRepositoriesSteps(savepoint, runnerId, repositories, at),
-          ))
-        )
-          woke = true;
         yield* recordRunnerAccountCapabilitySteps(q, runnerId, accounts, at);
         if ((reconnected || placementChanged) && (yield* wakeRunnerSlotWaitsSteps(q, runnerId, at)))
           woke = true;
@@ -1157,7 +1137,6 @@ export function createRunnerWork(options: {
           ...(liveAfter === undefined ? {} : { observedAt: at }),
           ...(terminated === undefined ? {} : { terminated: [...terminated] }),
           ...(offlineCredit === undefined ? {} : offlineCredit),
-          ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
           ...(agentsList === undefined ? {} : { agents: agentsList }),
           firstHeartbeat: lastSeenAt === null,
           agentsInstalled,

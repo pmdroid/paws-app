@@ -37,7 +37,6 @@ import {
   setRunnerAgentCooldownSteps,
   setSchedulerRunnerSlotSteps,
   settleRunnerAgentSteps,
-  syncSteps,
   workspaceForOrganizationSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
@@ -65,14 +64,12 @@ import {
   eligibleReasonText,
   eligibleRefusalCode,
   eligibleRunnersSteps,
-  itemRepositoryRefusalsSteps,
   runnerSetupNeedSteps,
   startedItemScopeSteps,
 } from "./eligible";
 import { classifyAgentFailure } from "./account-health";
 import {
   accountRefusalCode,
-  repositoryRejectionSteps,
   resolveRunnerAccountSteps,
   type AccountFit,
   type AccountRefusal,
@@ -171,7 +168,6 @@ type StartedScope = { workspaceId: string; teamId: string; ownerUserId: string }
 
 export type PlacementPrecomputed = {
   eligible: readonly EligibleRunner[];
-  repositoryRefusals: ReadonlyMap<string, string | null>;
   accountFits: ReadonlyMap<string, AccountFit | AccountRefusal>;
 };
 
@@ -549,15 +545,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
         input.onRejected?.({ runnerId: runner.id, code, detail });
       if (runner.id === input.handedOverFrom) {
         reject("handed the session over");
-        continue;
-      }
-      const repositoryRefusal =
-        current.repository &&
-        (usePrecomputed && precomputed.repositoryRefusals.has(runner.id)
-          ? (precomputed.repositoryRefusals.get(runner.id) ?? null)
-          : yield* repositoryRejectionSteps(q, runner.id, repositoryIdOf(current.repository)));
-      if (repositoryRefusal) {
-        reject(repositoryRefusal);
         continue;
       }
       if (
@@ -941,12 +928,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
             })
           : false;
       }),
-    repositoryRefusals: (input: PlacementRequest) =>
-      store.run((q) =>
-        input.itemId
-          ? itemRepositoryRefusalsSteps(q, { itemId: input.itemId, now: now() })
-          : syncSteps(() => null),
-      ),
     startedSteps,
     finishedSteps,
   };

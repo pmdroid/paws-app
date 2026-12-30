@@ -64,7 +64,7 @@ const request = {
 
 test("reviewer and implementer turns refuse an unoffered Codex model", async () => {
   const { db, pair, queue } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await signInFixtureRunner(db, runnerId, "codex");
   await offerFixtureModels(db, runnerId, "codex", ["gpt-6.1-sol"]);
   await queue("item");
@@ -109,7 +109,7 @@ test("reviewer and implementer turns refuse an unoffered Codex model", async () 
 
 test("a catalog probed under an older version counts as not probed", async () => {
   const { db, pair, queue } = await fixture();
-  const runnerId = await pair("jose", 2, null);
+  const runnerId = await pair("jose");
   const report = (version: string) =>
     db.run((q) =>
       recordRunnerAgentsSteps(q, runnerId, [{ agent: "claude", status: "current", version }], NOW),
@@ -133,9 +133,9 @@ test("a catalog probed under an older version counts as not probed", async () =>
 
 test("a turn goes only to the runner whose catalog lists the selected model", async () => {
   const { db, pair, queue } = await fixture();
-  const lagging = await pair("lagging", 2, null);
-  const current = await pair("current", 2, null);
-  const empty = await pair("empty", 2, null);
+  const lagging = await pair("lagging");
+  const current = await pair("current");
+  const empty = await pair("empty");
   await offer(db, lagging, ["gpt-6.1-sol"]);
   await offer(db, current, ["gpt-6.1-sol", MODEL]);
   await queue("item");
@@ -161,7 +161,7 @@ test("a turn goes only to the runner whose catalog lists the selected model", as
 
 test("with no runner offering the model the item waits queued, then starts once a catalog lists it", async () => {
   const { db, pair, queue } = await fixture();
-  const runner = await pair("runner", 2, null);
+  const runner = await pair("runner");
   await offer(db, runner, ["gpt-6.1-sol"]);
   await queue("item");
   const pass = (now: number, role: "implementer" | "reviewer" = "implementer") =>
@@ -189,8 +189,8 @@ test("with no runner offering the model the item waits queued, then starts once 
 
 test("a turn whose agent does not advertise the model drops it from that runner's catalog", async () => {
   const { db, pair, queue, userId } = await fixture();
-  const stale = await pair("stale", 2, null);
-  const other = await pair("other", 2, null);
+  const stale = await pair("stale");
+  const other = await pair("other");
   await offer(db, stale, [MODEL]);
   await offer(db, other, [MODEL]);
   await queue("item");
@@ -287,7 +287,7 @@ test("a quota cooldown names the usage limit and its reset ahead of an unoffered
 
 test("repository profiles need a signed-in runner with the model and effort probes", async () => {
   const { db, pair, queue, userId } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await queue("item");
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const model = "claude-opus-5-5";
@@ -312,7 +312,7 @@ test("repository profiles need a signed-in runner with the model and effort prob
 
 test("a file's entry with a provider needs that provider's key, never a model a runner lists", async () => {
   const { db, workspace, pair, queue } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await signInFixtureRunner(db, runnerId, "opencode");
   await queue("item");
   const model = "maker/one";
@@ -339,7 +339,7 @@ test("a file's entry with a provider needs that provider's key, never a model a 
 
 test("full Claude ids select and place against a catalog of aliases", async () => {
   const { db, pair, queue, userId, workspace } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await queue("item");
   await offer(db, runnerId, []);
   const header = JSON.parse((await db.run((q) => latestModelCatalogSteps(q, runnerId, "claude")))!);
@@ -436,7 +436,7 @@ test.each(PROVIDER_CASES)(
   "the file alone decides whether $agent works with its plan login or a provider's key",
   async ({ agent, own, routes }) => {
     const { db, workspace, userId, pair, queue } = await fixture();
-    const runnerId = await pair("runner", 2, null);
+    const runnerId = await pair("runner");
     if (agent !== "claude") await signInFixtureRunner(db, runnerId, agent);
     await queue("item");
     const workspaceId = workspace.id;
@@ -567,7 +567,7 @@ test.each(PROVIDER_CASES)(
 
 test("the file check, the choice of runner and the final check agree on which models are the same", async () => {
   const { db, pair, queue, userId } = await fixture();
-  const runnerId = await pair("runner", 2, null);
+  const runnerId = await pair("runner");
   await queue("item");
   const placement = createRunnerPlacement({ store: db, now: () => NOW });
   const usage = {

@@ -74,7 +74,6 @@ test("the bootstrap points the VM at this Paws alone", async () => {
     .find((command) => command.includes("controlPlaneUrl"));
   expect(staged).toContain('"controlPlaneUrl":"https://paws.example.invalid"');
   expect(staged).not.toContain("runnerApiUrl");
-  expect(staged).not.toContain("allowedRepositories");
   expect(staged).toContain("'1.4.0'");
 });
 

@@ -19,7 +19,6 @@ import {
   listAgentBindingsSteps,
   noteRunnerSeenSteps,
   putWorkspaceUser,
-  recordRunnerRepositoriesSteps,
   syncWorkspaceMember,
   enqueueJob,
   getRunnerSetupHold,
@@ -400,7 +399,7 @@ export default {
         events,
       );
       await seedSettings(store, "[issue_vm]\nper_member = 5\n");
-      const revoked = await pair("deleted-runner", 1, [repository]);
+      const revoked = await pair("deleted-runner");
       await seed(store, (q) =>
         q.orm
           .update(q.t.runner)
@@ -533,7 +532,6 @@ export default {
           });
           yield* noteRunnerSeenSteps(q, vmRunner, now());
           yield* q.exec(currentRunnerHost(q, vmRunner, now()));
-          yield* recordRunnerRepositoriesSteps(q, vmRunner, [repository], now());
         });
         await reportFixtureBindings(store, workspace.id, vmRunner, now());
         await observeTwice();
@@ -562,7 +560,7 @@ export default {
         enabled: false,
         now: now(),
       });
-      const personal = await pair("member-full", 3, [repository]);
+      const personal = await pair("member-full");
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ ownerUserId: member }).where(eq(q.t.runner.id, personal)),
       );
@@ -843,15 +841,11 @@ export default {
       await seed(store, (q) =>
         q.orm.update(q.t.runner).set({ isolation: "issue_vm" }).where(eq(q.t.runner.id, vmRunner)),
       );
-      const { concurrency } = await work.heartbeat(vmRunner, 4, {}, 16);
+      await work.heartbeat(vmRunner, {});
       await seedRun(store, "fixture-live-turn", boundId);
       await seedWork(store, "fixture-live-turn", vmRunner, { workspaceId: workspace.id });
       const secondTurnFits = await runnerHasCapacity(store, vmRunner, now(), "fixture-second-turn");
-      proof.expect(
-        "An issue VM reporting four slots is told to apply one and cannot take a second turn",
-        concurrency === 1 && !secondTurnFits,
-        { concurrency, secondTurnFits },
-      );
+      proof.expect("An issue VM cannot take a second turn", !secondTurnFits, { secondTurnFits });
       await seedSettings(store, "[issue_vm]\nper_member = 10\n");
       await setAgentAccountEnabled(store, {
         workspaceId: workspace.id,
@@ -877,7 +871,7 @@ export default {
         lateVm,
       );
       if (!lateItem || !lateVm) return;
-      const memberRunner = await pair("member-late", 1, [repository], "none");
+      const memberRunner = await pair("member-late", "none");
       await seed(store, (q) =>
         q.orm
           .update(q.t.runner)

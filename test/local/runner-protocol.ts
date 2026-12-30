@@ -35,7 +35,6 @@ export function probeRunnerProtocol(
     runnerId: command.runnerId,
     workspaceId: command.workspaceId,
     now: 1500,
-    allowedRepositories: ["local/fixture"],
     claimCommand: (id, expiresAt) =>
       db.run("INSERT INTO command_receipt VALUES (?,?) ON CONFLICT DO NOTHING", [id, expiresAt])
         .changes === 1,
@@ -60,10 +59,6 @@ export function probeRunnerProtocol(
       ...context,
       runnerId: "different-runner",
     });
-    const denied = checkRunnerCommand(second, {
-      ...context,
-      allowedRepositories: [],
-    });
     const expired = checkRunnerCommand(second, {
       ...context,
       now: 2000,
@@ -71,17 +66,15 @@ export function probeRunnerProtocol(
     const unknown = checkRunnerCommand({ ...second, signature: "fixture" }, context);
     const admitted = checkRunnerCommand(second, context);
     observe(
-      "runner command checks enforce identity, repository and expiry without consuming rejected commands",
+      "runner command checks enforce identity and expiry without consuming rejected commands",
       !mismatch.ok &&
         mismatch.reason === "identity_mismatch" &&
-        !denied.ok &&
-        denied.reason === "repository_denied" &&
         !expired.ok &&
         expired.reason === "expired" &&
         !unknown.ok &&
         unknown.reason === "invalid_envelope" &&
         admitted.ok,
-      { mismatch, denied, expired, unknown, admitted: admitted.ok },
+      { mismatch, expired, unknown, admitted: admitted.ok },
     );
   } finally {
     db.close();

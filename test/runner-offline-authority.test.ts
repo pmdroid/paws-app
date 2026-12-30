@@ -243,19 +243,16 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
         return remote("/v1/heartbeat", () =>
           paws.work.heartbeat(
             runnerId,
-            1,
             { runnerVersion: "0.1.84" },
             undefined,
             undefined,
-            undefined,
             live,
-            undefined,
             terminated,
           ),
         );
       },
       async pollCommands() {
-        return remote("/v1/commands", () => ({ commands, rejected: [], deniedRepositories: [] }));
+        return remote("/v1/commands", () => ({ commands, rejected: [] }));
       },
       pendingCommands: () => commands,
       async acknowledgeCommand(id) {

@@ -16,7 +16,7 @@ import { waitFor } from "./wait-for";
 test("four hung repository reads free their slots and a fifth item starts", async () => {
   const { db, close } = await tempStore();
   const { pair, queue } = await workspaceWithRunners(db);
-  const runnerId = await pair("vm", 1, null);
+  const runnerId = await pair("vm");
   for (const id of ["a", "b", "c", "d", "e"]) await queue(id);
   const { clock, advance } = deadlineClock(60_000);
   advance(NOW - clock.now());

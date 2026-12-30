@@ -398,20 +398,10 @@ for (const [kind, program] of [
         );
         const installedPrograms: RunnerInstalledAgent[] = [];
         const beat = (agents: RunnerInstalledAgent[], bindings: (typeof held)[] = []) =>
-          work.heartbeat(
-            "box",
-            1,
-            {},
-            undefined,
-            undefined,
-            agents,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            { protocol: 3, bindings },
-            undefined,
-          );
+          work.heartbeat("box", {}, undefined, agents, undefined, undefined, undefined, {
+            protocol: 3,
+            bindings,
+          });
         if (program) {
           // Why: Paws sends the list of agents only while it makes a VM, and this runner is ready.
           expect(await beat([])).not.toHaveProperty("agents");

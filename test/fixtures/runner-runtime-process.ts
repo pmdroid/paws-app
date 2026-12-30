@@ -11,8 +11,6 @@ export async function runtimeProcess(options: Options) {
     alive: Object.fromEntries([...workers].map((id) => [id, options.broker?.alive?.(id) ?? true])),
     now: options.now?.(),
     monotonic: options.monotonic?.(),
-    concurrency:
-      typeof options.concurrency === "function" ? options.concurrency() : options.concurrency,
     agents: options.agents?.installed(),
   });
   const server = Bun.serve({
@@ -125,7 +123,6 @@ if (import.meta.main) {
     alive: Record<string, boolean>;
     now?: number;
     monotonic?: number;
-    concurrency?: number;
     agents?: ReturnType<NonNullable<Options["agents"]>["installed"]>;
   };
   process.on("message", async (request: Message) => {
@@ -153,9 +150,6 @@ if (import.meta.main) {
           ...options,
           ...(initial.now === undefined ? {} : { now: () => observed.now! }),
           ...(initial.monotonic === undefined ? {} : { monotonic: () => observed.monotonic! }),
-          ...(initial.concurrency === undefined
-            ? {}
-            : { concurrency: () => observed.concurrency! }),
           ...(initial.agents === undefined
             ? {}
             : {

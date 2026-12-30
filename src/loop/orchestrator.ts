@@ -194,12 +194,6 @@ import {
   startKeepalive,
   type ProgressPostState,
 } from "./progress-posts";
-import {
-  RUNNER_REPOSITORY_REASON,
-  RUNNER_REPOSITORY_RETRY,
-  RUNNER_REPOSITORY_STOP,
-  runnerRepositoryQuestion,
-} from "./runner-repository";
 import { acceptedResumeNeedsTurn, mergeAcceptedWork, settleRejectedPush } from "./accepted-work";
 import { restartForPushConflict } from "./push-conflict";
 import {
@@ -475,9 +469,7 @@ import {
   ReviewerModelConflict,
   RunnerSetupRequired,
   RunnerUnavailableError,
-  RunnerRepositoryRefused,
   SavedWorkRewritten,
-  type RunnerRepositoryRefusal,
   type RunnerSetupNeed,
   retryNote,
   transientRetryDelayMs,
@@ -520,7 +512,6 @@ import {
   type AgentCloseoutEvent,
   type AgentCloseoutProgress,
   listRunnerSetupHoldsSteps,
-  openRunnerRepositoryQuestionsSteps,
   pullRequestDraftSavedAtSteps,
   recordItemBranchStateSteps,
   releaseRunnerSetupHoldSteps,
@@ -1130,11 +1121,6 @@ export type OrchestratorOptions = {
   issueVmRunner?: () => { version: string; since: number } | null;
   canCreateIssueVm?: (itemId: string, now: number) => Promise<boolean>;
   runnerSetupNeed?: (itemId: string, use: AgentUse, now: number) => Promise<RunnerSetupNeed | null>;
-  repositoryRefusals?: (
-    itemId: string,
-    now: number,
-  ) => Promise<{ repository: string; refusals: readonly RunnerRepositoryRefusal[] } | null>;
-  repositoryAllowedOn?: (itemId: string, runnerId: string, now: number) => Promise<boolean>;
   runnerSignIn?: (
     runId: string,
     agent: string,
@@ -1160,7 +1146,6 @@ export type OrchestratorOptions = {
   placementPollMs?: number;
   random?: () => number;
   publicationGitExec?: GitExec;
-  runnersUrl?: string;
 };
 
 /* Why: Work it waits for is still open. The merge asks again later instead of failing. */
@@ -1442,15 +1427,6 @@ export class Orchestrator {
     jobs.register(JOB_KIND.runnerSetupCheck, async (job) => {
       const owner = readString(job.payload, "ownerUserId");
       if (owner !== null) await this.checkRunnerSetup(owner);
-    });
-    jobs.register(JOB_KIND.runnerRepositoryCheck, async (job) => {
-      const runnerId = readString(job.payload, "runnerId");
-      if (runnerId !== null)
-        await this.checkRunnerRepositories(
-          runnerId,
-          readString(job.payload, "answeredBy") ?? "paws",
-        );
-      await this.flush();
     });
     jobs.register(JOB_KIND.start, async (job, context) => {
       if (await waitingForRunnerSlot(waits, job)) return;
@@ -2196,17 +2172,6 @@ export class Orchestrator {
         );
         return;
       }
-      const refused = repositoryRefusedIn(error);
-      if (refused && (await this.askRunnerRepository(item, refused))) {
-        journalCaught(
-          error,
-          "orchestrator.executeRetried.executeQueued",
-          item.id,
-          "asked which runner may take the repository",
-          this.options.journal,
-        );
-        return;
-      }
       if (await this.askRecoveryBudget(item.id, error)) return;
       const resetAt = usageResetAt(error);
       if (resetAt !== null) {
@@ -2803,30 +2768,6 @@ export class Orchestrator {
     return true;
   }
 
-  private async askRunnerRepository(
-    item: WorkItemRecord,
-    refused: RunnerRepositoryRefused,
-  ): Promise<boolean> {
-    const now = this.now();
-    const runnersUrl = this.options.runnersUrl ?? dashboardUrl("http://127.0.0.1:8787", "/runners");
-    await settleItemAwake(this.runnerWaitState(), item.id);
-    const asked = await this.store.transaction((q) =>
-      this.askRunnerRepositorySteps(q, item.id, refused, runnersUrl, now),
-    );
-    if (!asked) return false;
-    this.options.journal?.(`item ${item.key} asked: ${refused.message}`);
-    void this.flush().catch((caught) => {
-      journalCaught(
-        caught,
-        "orchestrator.askRunnerRepository.flush",
-        item.id,
-        undefined,
-        this.options.journal,
-      );
-    });
-    return true;
-  }
-
   private async askRecoveryBudget(itemId: string, error: unknown): Promise<boolean> {
     const budget = recoveryBudgetIn(error);
     if (!budget) return false;
@@ -2934,69 +2875,6 @@ export class Orchestrator {
     this.options.journal?.(`item ${item.key} asked: ${asked}`);
     await this.flush();
     return true;
-  }
-
-  private *askRunnerRepositorySteps(
-    q: Q,
-    itemId: string,
-    refused: RunnerRepositoryRefused,
-    runnersUrl: string,
-    now: number,
-  ): Steps<boolean> {
-    const current = yield* getWorkItemSteps(q, itemId);
-    if (
-      !current ||
-      current.cancelRequested ||
-      !["queued", "running", "verifying", "recovering"].includes(current.state)
-    )
-      return false;
-    const sessionId = this.questionSession(current);
-    if (current.currentRunId !== null) {
-      const run = yield* getRunSteps(q, current.currentRunId);
-      if (run && (run.status === "active" || run.status === "provisioning"))
-        yield* markRunSteps(q, run.id, "lost", now);
-    }
-    yield* askSteps(
-      q,
-      { itemId: current.id, runId: current.currentRunId, sessionId, version: current.version },
-      "runner-repository",
-      runnerRepositoryQuestion(refused.repository, refused.refusals, runnersUrl),
-      {
-        reason: RUNNER_REPOSITORY_REASON,
-        options: [RUNNER_REPOSITORY_RETRY, RUNNER_REPOSITORY_STOP],
-        now,
-      },
-    );
-    return true;
-  }
-
-  private async checkRunnerRepositories(runnerId: string, answeredBy: string): Promise<void> {
-    const allowedOn = this.options.repositoryAllowedOn;
-    if (!allowedOn) return;
-    const now = this.now();
-    const seen = new Set<string>();
-    const waiting = async () =>
-      (await this.store.run(openRunnerRepositoryQuestionsSteps)).filter(
-        (question) => !seen.has(question.id),
-      );
-    let answered = false;
-    for (let batch = await waiting(); batch.length > 0; batch = await waiting())
-      for (const question of batch) {
-        seen.add(question.id);
-        if (!(await allowedOn(question.itemId, runnerId, now))) continue;
-        const outcome = await this.answerInStore(
-          {
-            sessionId: question.sessionId,
-            deliveryId: `runner-repository-allowed:${question.id}`,
-            body: RUNNER_REPOSITORY_RETRY,
-            answeredBy,
-            now,
-          },
-          questionEffects(this.store, { now, maxAwakeMs: this.options.caps?.maxAwakeMs }),
-        );
-        answered = outcome.status === "answered" || answered;
-      }
-    if (answered) await this.dispatch();
   }
 
   private *runnerSetupLineSteps(q: Q, itemId: string, need: RunnerSetupNeed): Steps<string> {
@@ -3280,8 +3158,6 @@ export class Orchestrator {
       const now = this.now();
       const paused = await this.store.transaction((q) => startupPausedSteps(q, loaded.id, now));
       if (paused !== null) throw new StartupPaused(paused);
-      const refused = await this.options.repositoryRefusals?.(item.id, this.now());
-      if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
       await this.mergeSettingsFor(item, await this.signalForItem(item.id)).catch((caughtError3) => {
         journalCaught(
           caughtError3,
@@ -3968,7 +3844,6 @@ export class Orchestrator {
         if (isGitHubWorkspaceFault(error) || unchangingErrorQuestion(this.store, error, item.key))
           throw error;
         if (
-          repositoryRefusedIn(error) ||
           usageResetAt(error) !== null ||
           error instanceof RunnerSetupRequired ||
           capacityWaitIn(error) ||
@@ -14006,14 +13881,6 @@ function feedbackWaitOf(wait: CommentWait): PullFeedbackWait {
     maxMs: wait.maxWaitSeconds * 1000,
     reviewMaxMs: REVIEW_WAIT_MAX_SECONDS * 1000,
   };
-}
-
-function repositoryRefusedIn(error: unknown): RunnerRepositoryRefused | null {
-  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth++) {
-    if (current instanceof RunnerRepositoryRefused) return current;
-    current = current.cause;
-  }
-  return null;
 }
 
 function savedWorkRewrittenIn(error: unknown): SavedWorkRewritten | null {

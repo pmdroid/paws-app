@@ -239,24 +239,16 @@ async function fixture(
       if (!sim.paused) {
         sim.busy = true;
         const { work } = services;
-        await work.heartbeat(runnerId, capacity);
+        await work.heartbeat(runnerId);
         for (const envelope of await work.commands(runnerId)) {
           const command = envelope.payload as RunnerCommand;
           if (handled.has(command.id)) continue;
           handled.add(command.id);
           await work.acknowledge(runnerId, command.id);
           if (command.type === "cancel")
-            await work.heartbeat(
-              runnerId,
-              capacity,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-            );
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
+              { runId: command.runId, generation: command.generation, commandId: command.id },
+            ]);
           if (command.type === "run" || command.type === "checks" || command.type === "review")
             placed.push(command);
         }
@@ -1131,7 +1123,7 @@ test("a signed check tool returns its private output without the issue publicati
       checkToolHead: f.head,
     };
     await expect(f.services.backend.forItem(f.item.id)(request)).rejects.toThrow(
-      "shared runners are not supported",
+      "Check plugins require this work's awake VM.",
     );
     expect(f.placed).toHaveLength(0);
     await f.dedicateRunner();

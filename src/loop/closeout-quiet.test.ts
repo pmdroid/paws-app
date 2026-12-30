@@ -84,7 +84,7 @@ test("a held review with continuous output stops once across restart and an expl
     const id = "chatty";
     const runId = await verify(opened.store, id, started);
     const { workspace, pair } = await workspaceWithRunners(opened.store);
-    const runnerId = await pair("Fox", 1, null);
+    const runnerId = await pair("Fox");
     await seed(opened.store, (q) =>
       q.orm.insert(q.t.runnerWork).values({
         runId,
@@ -232,7 +232,7 @@ test("the repository limit reaches model and failed runner waits but protects bu
   try {
     const clock = new FakeClock(Date.now() + 1000);
     const { pair } = await workspaceWithRunners(db);
-    const busy = await pair("Busy", 1, null);
+    const busy = await pair("Busy");
     for (const id of ["model", "runner", "busy", "usage", "offline", "lane"]) {
       const runId = await verify(db, id, clock.now());
       if (id === "usage")
@@ -315,7 +315,7 @@ test("a completed result survives the next attempt and startup on the same head"
     const clock = new FakeClock(start);
     const db = opened.store;
     const { workspace, pair } = await workspaceWithRunners(db);
-    const runnerId = await pair("Fox", 4, null);
+    const runnerId = await pair("Fox");
     const ids = ["command", "policy", "review"];
     for (const id of ids) {
       const runId = await verify(db, id, start);
@@ -408,9 +408,9 @@ test("only a current busy runner wait can shield a quiet verification", async ()
   try {
     const clock = new FakeClock(NOW);
     const { pair } = await workspaceWithRunners(db);
-    const busy = await pair("Busy", 1, null);
-    const revoked = await pair("Removed", 1, null);
-    const offline = await pair("Offline", 1, null);
+    const busy = await pair("Busy");
+    const revoked = await pair("Removed");
+    const offline = await pair("Offline");
     for (const [id, runner] of Object.entries({
       stale: busy,
       parked: busy,
