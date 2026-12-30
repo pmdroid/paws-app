@@ -90,7 +90,6 @@ import {
   listMergeQueuesSteps,
   listOpenQuestionsSteps,
   listOutboxForKeysSteps,
-  listOutboxSteps,
   listPullRequestTitlesSteps,
   listPushOutagesSteps,
   listQueuePositions,
@@ -105,6 +104,7 @@ import {
   listDependencyBlockerItemsSteps,
   managedRelationsSteps,
   openQuestionKindsSteps,
+  questionDeliverySteps,
   runnerCapacityWait,
   sessionRepositoriesAllowedSteps,
   type Db,
@@ -412,14 +412,10 @@ async function readQuestionList(
   const { visible, facts } = await visibleRecordsWithFacts(store, options);
   const openQuestions = await store.run(listOpenQuestionsSteps);
   const asked = new Set(openQuestions.map((question) => question.itemId));
-  const records = (await listedRecords(store, visible, facts, now.getTime())).filter(
-    (record) => asked.has(record.id) || record.state === "awaiting_input",
+  const records = (await listedRecords(store, visible, facts, now.getTime())).filter((record) =>
+    asked.has(record.id),
   );
   if (records.length === 0) return { source: "live", generatedAt, questions: [] };
-  const unasked = records.some(
-    (record) => record.state === "awaiting_input" && !asked.has(record.id),
-  );
-  const rows = unasked ? await readerOutbox(store, options) : [];
   const relevant = new Set(records.map((record) => record.id));
   const stored = new Map<string, StoredRun[]>();
   for (const run of await store.run((q) => listRunsSteps(q)))
@@ -448,7 +444,7 @@ async function readQuestionList(
   return {
     source: "live",
     generatedAt,
-    questions: (await questionsFor(store, records, rows, runIdOf, openQuestions, only)).map(
+    questions: (await questionsFor(store, records, runIdOf, openQuestions, only)).map(
       (question) => ({
         ...question,
         issue: issues.get(question.itemId)!,
@@ -1177,12 +1173,6 @@ export async function visibleRecordsWithFacts(
   return { visible: records.sort((left, right) => compareNewest(left, right, facts)), facts };
 }
 
-export async function readerOutbox(store: Db, options: LiveStatusOptions): Promise<OutboxRow[]> {
-  if (options.sessionIds !== undefined)
-    return store.run((q) => listOutboxForKeysSteps(q, options.sessionIds!));
-  return store.run((q) => listOutboxSteps(q));
-}
-
 async function listedOutbox(
   store: Db,
   options: LiveStatusOptions,
@@ -1480,7 +1470,6 @@ async function readIssueScope(
     const questions = await questionsFor(
       store,
       records,
-      rows,
       (runId) => sessionRunId(runId, runs),
       openQuestions,
     );
@@ -2522,53 +2511,23 @@ async function withRiskDetail(
 export async function questionsFor(
   store: Db,
   records: readonly WorkItemRecord[],
-  rows: readonly OutboxRow[],
   runIdOf: (runId: string | null) => string | null,
   openQuestions: readonly OpenQuestionRecord[],
   only?: string,
 ): Promise<StatusQuestion[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
   const asked: { question: OpenQuestionRecord; record: WorkItemRecord }[] = [];
-  const waited: { id: string; session: string; record: WorkItemRecord; row: OutboxRow }[] = [];
   const seen = new Set<string>();
-  const coveredItems = new Set<string>();
   for (const question of openQuestions) {
     const record = byId.get(question.itemId);
     if (record === undefined || seen.has(question.id)) continue;
     seen.add(question.id);
-    coveredItems.add(record.id);
     if (only !== undefined && question.id !== only) continue;
     asked.push({ question, record });
   }
-  const waiting = records.filter((record) => record.state === "awaiting_input");
-  for (const record of waiting) {
-    if (coveredItems.has(record.id)) continue;
-    const session = record.sessionKey;
-    if (session === null || session.length === 0) continue;
-    const row = latest(rows, (candidate) => {
-      if (candidate.op !== "elicitation") return false;
-      if (
-        candidate.orderingKey !== session &&
-        readString(candidate.payload, "sessionId") !== session
-      )
-        return false;
-      return questionId(candidate.idempotencyKey) !== null;
-    });
-    if (row === undefined) continue;
-    const id = questionId(row.idempotencyKey);
-    if (id === null || seen.has(id)) continue;
-    seen.add(id);
-    if (only !== undefined && id !== only) continue;
-    waited.push({ id, session, record, row });
-  }
-  if (asked.length === 0 && waited.length === 0) return [];
+  if (asked.length === 0) return [];
   const ids = asked.map(({ question }) => question.id);
-  const sessions = [
-    ...new Set([
-      ...asked.map(({ question }) => question.sessionId),
-      ...waited.map(({ session }) => session),
-    ]),
-  ];
+  const sessions = [...new Set(asked.map(({ question }) => question.sessionId))];
   const reads = await store.run(function* (q) {
     const commentsWaiting = new Map<string, string | null>();
     for (const { record } of asked)
@@ -2578,6 +2537,7 @@ export async function questionsFor(
       trackerLabels: q.trackerLabels,
       asks: yield* getLinkAsksSteps(q, ids),
       kinds: yield* openQuestionKindsSteps(q, ids),
+      failed: yield* questionDeliverySteps(q, ids),
       sources: yield* getLinearConversationSourcesSteps(q, sessions),
       waiting: commentsWaiting,
     };
@@ -2593,6 +2553,9 @@ export async function questionsFor(
     const kind = reads.kinds.get(question.id);
     questions.push({
       id: question.id,
+      ...(reads.failed.has(question.id)
+        ? { undeliveredTo: reads.failed.get(question.id)!.undeliveredTo }
+        : {}),
       itemId: publicId(record),
       runId: runIdOf(question.runId) ?? runIdOf(record.currentRunId),
       title: linkAsk?.title ?? (parsed.title || question.body),
@@ -2635,26 +2598,6 @@ export async function questionsFor(
       claimedBy: null,
       links: links(question.sessionId, record),
       answerable: kind !== undefined && PAWS_ANSWER_KINDS.has(kind),
-    });
-  }
-  for (const { id, session, record, row } of waited) {
-    const parsed = parseQuestion(readString(row.payload, "body") ?? "");
-    if (parsed.title.length === 0) continue;
-    questions.push({
-      id,
-      itemId: publicId(record),
-      runId: runIdOf(record.currentRunId),
-      title: parsed.title,
-      body: parsed.body,
-      context: parsed.context,
-      kind: "decision",
-      urgency: "blocking",
-      options: stringList(row.payload, "options"),
-      recommendedOption: null,
-      askedAt: iso(row.createdAt),
-      claimedBy: null,
-      links: links(session, record),
-      answerable: false,
     });
   }
   return questions;
@@ -3458,7 +3401,7 @@ function indexActivityRows(rows: readonly OutboxRow[]) {
     else index.set(key, [row]);
   };
   rows.forEach((row, at) => {
-    if (row.op !== "activity" && row.op !== "elicitation") return;
+    if (row.op !== "activity") return;
     position.set(row, at);
     const parts = row.idempotencyKey.split(":");
     add(byKeyOwner, (parts[0] === "cap" || parts[0] === "fail" ? parts[1] : parts[0]) ?? "", row);
@@ -3489,9 +3432,7 @@ function activityFor(
     if (!stored.some((run) => concerns(row, record, run.id))) continue;
     const body = readString(row.payload, "body")?.trim() ?? "";
     if (!body) continue;
-    const kind = activityKind(
-      row.op === "elicitation" ? "elicitation" : readString(row.payload, "kind"),
-    );
+    const kind = activityKind(readString(row.payload, "kind"));
     lines.push({ at: row.createdAt, line: { at: iso(row.createdAt), kind, text: body } });
   }
   for (const turn of turns)
@@ -3530,7 +3471,7 @@ function turnAuthor(payload: string): string {
 }
 
 function concerns(row: OutboxRow, record: WorkItemRecord, runId: string): boolean {
-  if (row.op !== "activity" && row.op !== "elicitation") return false;
+  if (row.op !== "activity") return false;
   const key = row.idempotencyKey;
   if (key.startsWith(`${runId}:`) || key.startsWith(`${record.id}:`)) return true;
   if (key.startsWith(`cap:${record.id}:`) || key.startsWith(`fail:${record.id}:`)) return true;
@@ -3669,13 +3610,6 @@ function verdictKey(itemId: string, key: string): { head: string; outcome: strin
   const outcome = rest.slice(split + 1);
   if (!head || !outcome) return null;
   return { head, outcome };
-}
-
-function questionId(key: string): string | null {
-  const prefix = ["ask:", "question:"].find((candidate) => key.startsWith(candidate));
-  if (prefix === undefined) return null;
-  const id = key.slice(prefix.length).trim();
-  return id || null;
 }
 
 function parseQuestion(body: string): { title: string; body: string; context: string } {
@@ -3817,18 +3751,6 @@ function latest(
     if (found === undefined || row.id > found.id) found = row;
   }
   return found;
-}
-
-function stringList(payload: unknown, key: string): string[] {
-  if (!isRecord(payload)) return [];
-  const value = payload[key];
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    if (typeof entry === "string" && entry.trim()) return [entry];
-    if (!isRecord(entry)) return [];
-    const label = readString(entry, "label") ?? readString(entry, "value");
-    return label?.trim() ? [label] : [];
-  });
 }
 
 function readString(payload: unknown, key: string): string | null {

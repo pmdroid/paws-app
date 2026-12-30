@@ -38,7 +38,8 @@ function questionEntry(question: StatusSessionTimeline["questions"][number]): st
       ? `<p class="issue-meta mt-1">${esc(question.answeredByName ?? "Someone")} answered${question.answeredAt ? ` ${time(question.answeredAt)}` : ""}</p><p class="whitespace-pre-wrap [overflow-wrap:anywhere]">${esc(plainTask(question.answer))}</p>`
       : "";
   return entry(
-    QUESTION_LABELS[question.status],
+    QUESTION_LABELS[question.status] +
+      (question.undeliveredTo ? ` · Not delivered to ${question.undeliveredTo}` : ""),
     question.askedAt,
     esc(plainTask(question.body)),
   ).replace(/<\/li>$/, `${answer}</li>`);

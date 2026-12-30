@@ -517,9 +517,12 @@ describe("a failing mirror", () => {
       await mirror.deliver();
     }
     const given = await stored(item.sessionId);
-    expect(given.map((record) => record.outcome)).toEqual(given.map(() => "failed"));
+    expect(given.find((record) => record.kind === "question_opened")?.outcome).toBe("skipped");
+    expect(given.map((record) => record.outcome)).toEqual(
+      given.map((record) => (record.kind === "question_opened" ? "skipped" : "failed")),
+    );
     expect(given.map((record) => record.attempts)).toEqual(
-      given.map(() => MAX_MIRROR_DELIVERY_ATTEMPTS),
+      given.map((record) => (record.kind === "question_opened" ? 0 : MAX_MIRROR_DELIVERY_ATTEMPTS)),
     );
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
   });

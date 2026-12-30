@@ -318,6 +318,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
        FROM outbox o
        LEFT JOIN outbox_session_fence f ON f.target = o.target AND f.ordering_key = o.ordering_key
        WHERE o.status NOT IN ('sent', 'dropped')
+         AND (o.target <> 'github' OR o.status <> 'dead')
          AND o.target IN (${sql.join(
            OUTBOX_TARGETS.map((target) => sql`${target}`),
            sql`, `,
