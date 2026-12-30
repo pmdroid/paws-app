@@ -32,7 +32,7 @@ import {
   type WorkItemRecord,
   getItemCandidate,
   clearWaitSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
 } from "../db";
@@ -341,8 +341,8 @@ export async function advanceMerge(
   const published = await caps.publish(item);
   if ("kind" in published) return published;
   const riskApproval = await caps.riskApproval(item, published);
-  // Invariant: Work added through MCP merges only at a head a person approved: a head the lane rebased, or any other head the pull request moved to, reads its own approval and never inherits this one.
-  const exactHeadOnly = (await store.run((q) => mcpWorkOriginSteps(q, item.id))) !== null;
+  // Invariant: Work added through MCP, and work made from it, merges only at a head a person approved: a head the lane rebased, or any other head the pull request moved to, reads its own approval and never inherits this one.
+  const exactHeadOnly = (await store.run((q) => outsideOriginSteps(q, item.id))) !== null;
   if (await caps.stopped()) return { kind: "obsolete" };
   const { repository, pull } = published;
   const { voice } = caps;

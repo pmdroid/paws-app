@@ -16,7 +16,7 @@ import {
   getRiskAutoContextSteps,
   saveRiskAutoContextSteps,
   listRiskAutoContextsSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
   type Q,
   type RiskAutoContext,
   type Steps,
@@ -24,7 +24,7 @@ import {
 } from "../db";
 import { journalCaught } from "../journal";
 import { automaticRiskApprovalSteps } from "./automatic-risk-approval";
-import { riskApprovalsSteps, riskGateOn } from "./risk-approval";
+import { outsideWorkReason, riskApprovalsSteps, riskGateOn } from "./risk-approval";
 
 export type RiskDisplay = { head: string; detail: string };
 
@@ -193,12 +193,13 @@ export class RiskDisplayReader {
       saved?.head ??
       (yield* latestCandidateRiskSteps(q, itemId))?.head;
     if (!currentHead) return null;
-    if ((yield* mcpWorkOriginSteps(q, itemId)) !== null)
+    const outside = yield* outsideOriginSteps(q, itemId);
+    if (outside !== null)
       return {
         head: currentHead,
         detail: (yield* riskApprovalsSteps(q, itemId)).some((ask) => ask.headCommit === currentHead)
           ? "Approved: a person approved this commit"
-          : "Manual approval required: an external agent added this work",
+          : `Manual approval required: ${outsideWorkReason(outside, itemId)}`,
       };
     const risk = yield* getCandidateRiskSteps(q, itemId, currentHead);
     if (risk?.tier === "normal") return null;

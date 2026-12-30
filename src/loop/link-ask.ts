@@ -18,7 +18,7 @@ import {
   itemWorkspaceIdsSteps,
   listCloseoutBypassChecksSteps,
   listCloseoutRecoveriesSteps,
-  mcpWorkOriginSteps,
+  outsideOriginSteps,
   LINK_ASK_DECISIONS,
   LINK_ASK_NOTE_REQUIRED,
   openFixRecordsSteps,
@@ -193,13 +193,13 @@ export async function decideLinkAsk(
     if (item === null || item.cancelRequested || ENDED.has(item.state)) return "rejected";
     if (input.eventKey && (item.sessionId !== question.sessionId || item.state === "paused"))
       return "rejected";
-    const origin =
-      linkAsk.kind === "risk" && input.eventKey === undefined
-        ? yield* mcpWorkOriginSteps(q, item.id)
-        : null;
+    const trackerStop = input.eventKey !== undefined && input.decision === "stop";
+    const outside =
+      linkAsk.kind === "risk" && !trackerStop ? yield* outsideOriginSteps(q, item.id) : null;
     const boundNativeReview = input.binding !== undefined && item.issue === null;
-    const allowed = origin
-      ? yield* mayDecideMcpRiskSteps(q, origin, input.actor)
+    // Security: Only a decision in Paws counts for outside work, never a reply in a tracker.
+    const allowed = outside
+      ? input.eventKey === undefined && (yield* mayDecideMcpRiskSteps(q, item.id, input.actor))
       : boundNativeReview
         ? yield* sourcelessItemDeciderSteps(q, {
             itemId: item.id,
@@ -232,8 +232,7 @@ export async function decideLinkAsk(
       )
         return "rejected";
     }
-    const linearStop = input.eventKey !== undefined && input.decision === "stop";
-    if (!linearStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
+    if (!trackerStop && !LINK_ASK_DECISIONS[linkAsk.kind].includes(input.decision))
       return "rejected";
     if (LINK_ASK_NOTE_REQUIRED.has(input.decision) && !input.note) return "rejected";
     if (input.decision === "split" && !(linkAsk.rounds?.split || linkAsk.spend?.split))

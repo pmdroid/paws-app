@@ -4,16 +4,20 @@ import { createExtensions } from "../src/extensions";
 import { createProbeCollection, handleProbeCollectionRequest } from "../src/probe-collector";
 import { saveSteps, snapshotSteps } from "../src/probe-collector/storage";
 import {
+  createMcpGrantSteps,
   filedIssueOriginsSteps,
   followUpAccessibleSteps,
   getWorkItemSteps,
+  insertMcpWorkOriginSteps,
   ITEM_DEPENDENCY,
   itemFiledIssuesSteps,
   nativeItemVisibilityKey,
+  outsideOriginSteps,
   readSetting,
   webhookItemScopeSteps,
   workspaceSessionIds,
   updateSetting,
+  upsertMcpClientSteps,
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
   workStartsForKeyPrefixSteps,
@@ -329,6 +333,37 @@ test("Keep inherits every review source's visibility even when the selection cit
   expect(await visible("member")).not.toContain(child);
   const links = await db.run((q) => filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId));
   expect(links.map((row) => row.itemId).sort()).toEqual(["private", "t"]);
+  expect(await db.run((q) => outsideOriginSteps(q, itemId))).toBeNull();
+  await db.transaction(function* (q) {
+    yield* upsertMcpClientSteps(q, {
+      workspaceId: "w",
+      clientId: "https://agent.example/metadata.json",
+      kind: "cimd",
+      name: "Example agent",
+      redirectUris: ["https://agent.example/callback"],
+      createdAt: 1,
+      metadataFetchedAt: 1,
+    });
+    yield* createMcpGrantSteps(q, {
+      id: "grant",
+      workspaceId: "w",
+      userId: "ada",
+      clientId: "https://agent.example/metadata.json",
+      label: "Probe",
+      scopes: ["paws:work:write"],
+      repositories: null,
+      expiresAt: 100,
+      now: 1,
+    });
+    yield* insertMcpWorkOriginSteps(q, {
+      itemId: "private",
+      workspaceId: "w",
+      grantId: "grant",
+      requestDigest: "digest",
+      createdAt: 1,
+    });
+  });
+  expect(await db.run((q) => outsideOriginSteps(q, itemId))).toMatchObject({ itemId: "private" });
   expect(await db.run((q) => itemFiledIssuesSteps(q, "t", "source"))).toEqual([]);
   expect(
     await db.run(function* (q) {
