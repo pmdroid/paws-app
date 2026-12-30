@@ -118,6 +118,22 @@ test("core selection uses only focused Paws checks and deduplicates shared suite
   expect(checksFor(["F57"]).proofs).toContain("bound-issue-vm");
 });
 
+test("the core wait checks run independently of the tracker, GitHub and local VM workflows", () => {
+  const ids = ["F73", "F81", "F83"];
+  const core = checksFor(ids, "core");
+  expect(core.proofs).toEqual([]);
+  expect(core.tests).toContain("test/stopped-blockers.test.ts");
+  expect(core.tests).toContain("test/repository-read-limit.test.ts");
+  expect(core.tests).toContain("test/queue-wait.test.ts");
+  expect(core.tests).not.toContain("test/auth-app.test.ts");
+  expect(core.tests).not.toContain("test/external-blocker-policy.test.ts");
+  expect(() => checksFor(["F80"], "core")).toThrow("No core checks for F80");
+  const workflows = checksFor(ids);
+  expect(workflows.tests).toContain("test/auth-app.test.ts");
+  expect(workflows.tests).toContain("test/external-blocker-policy.test.ts");
+  expect(workflows.proofs).toContain("standalone-dependencies");
+});
+
 test("core results require every selected suite and show the decision under test", () => {
   const directory = mkdtempSync(join(tmpdir(), "paws-core-report-"));
   try {

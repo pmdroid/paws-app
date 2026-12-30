@@ -159,6 +159,17 @@ export function report(
           F70: "PAS-4340",
           F71: "PAS-4342",
           F72: "PAS-4322",
+          F73: "PAS-4324",
+          F74: "PAS-4321",
+          F75: "PAS-4343",
+          F76: "PAS-4344",
+          F77: "PAS-4285",
+          F78: "PAS-4368",
+          F79: "PAS-4369",
+          F80: "PAS-4323",
+          F81: "PAS-4284",
+          F82: "PAS-4287",
+          F83: "PAS-3291",
         } as Record<string, string>
       )[id] ?? "PAS-4765";
     const evidence =
