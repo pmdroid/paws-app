@@ -664,21 +664,6 @@
     min-height: 40px;
   }
 }
-.paws-guide footer .guide-save {
-  color: var(--accent-fg);
-  margin-left: auto;
-}
-.guide-save + .guide-primary {
-  margin-left: 0;
-}
-@media (max-width: 520px) {
-  .paws-guide footer:has(.guide-save) {
-    gap: 4px;
-  }
-  .paws-guide footer:has(.guide-save) button {
-    padding-inline: 7px;
-  }
-}
 .guide-checklist .guide-row {
   padding: 13px 0;
 }

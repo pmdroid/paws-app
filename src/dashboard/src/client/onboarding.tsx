@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { journalCaught } from "../journal";
 import { PersonalPlugins } from "./plugin-personal";
+import type { SetupAction } from "./plugin-setup";
 import { PluginPage } from "./plugin-settings";
 import { PluginChoices } from "./onboarding-plugins";
 import { Review } from "./onboarding-review";
@@ -477,7 +478,8 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
   const { viewer, progress } = guide;
   const member = viewer.role === "member";
   const [preset, select] = useState(progress.preset);
-  const [submitReady, setSubmitReady] = useState(false);
+  const [setupAction, setSetupAction] = useState<SetupAction>("blocked");
+  const submitReady = setupAction === "save" || setupAction === "authorize";
   const [plugin, edit] = useState<{ id: string; label: string }>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
@@ -666,7 +668,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
           </h1>
           {plugin ? (
             <PluginPage
-              onSubmitReady={setSubmitReady}
+              onSetupAction={setSetupAction}
               key={plugin.id}
               id={plugin.id}
               engine={window.location.origin}
@@ -712,7 +714,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
                       key={provider.id}
                       id={provider.id}
                       engine={window.location.origin}
-                      onSubmitReady={setSubmitReady}
+                      onSetupAction={setSetupAction}
                       open={() => void save(step)}
                     />
                   }
@@ -748,7 +750,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               </button>
               {submitReady && (
                 <button type="submit" form="setup-plugin-form" className="guide-primary">
-                  Save &amp; check
+                  {setupAction === "authorize" ? "Authorize workspace" : "Save & check"}
                 </button>
               )}
             </>
@@ -763,36 +765,47 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               >
                 {previous && step !== "agents" && !action?.check ? "Back" : "Set up later"}
               </button>
-              {provider && submitReady && (
-                <button type="submit" form="setup-plugin-form" className="guide-quiet guide-save">
-                  Save &amp; check
+              {provider && submitReady ? (
+                <button
+                  key="submit"
+                  type="submit"
+                  form="setup-plugin-form"
+                  className="guide-primary"
+                >
+                  {setupAction === "authorize"
+                    ? "Authorize workspace"
+                    : step === "host"
+                      ? "Connect & continue"
+                      : "Save & check"}
+                </button>
+              ) : (
+                <button
+                  className="guide-primary"
+                  key="advance"
+                  disabled={busy || action?.checking || (!!provider && setupAction !== "ready")}
+                  onClick={
+                    action?.check ?? (() => void save(next ?? step, next ? "active" : "complete"))
+                  }
+                >
+                  {busy
+                    ? "Saving…"
+                    : action?.checking
+                      ? "Checking…"
+                      : action?.check
+                        ? "Check Funnel"
+                        : !next
+                          ? member
+                            ? "Open workspace"
+                            : "Finish setup"
+                          : provider
+                            ? "Continue"
+                            : next === "review" && !member
+                              ? "Review setup"
+                              : index < 1 || member
+                                ? "Continue"
+                                : "Continue to " + labels[next]}
                 </button>
               )}
-              <button
-                className="guide-primary"
-                disabled={busy || action?.checking}
-                onClick={
-                  action?.check ?? (() => void save(next ?? step, next ? "active" : "complete"))
-                }
-              >
-                {busy
-                  ? "Saving…"
-                  : action?.checking
-                    ? "Checking…"
-                    : action?.check
-                      ? "Check Funnel"
-                      : !next
-                        ? member
-                          ? "Open workspace"
-                          : "Finish setup"
-                        : provider
-                          ? "Continue"
-                          : next === "review" && !member
-                            ? "Review setup"
-                            : index < 1 || member
-                              ? "Continue"
-                              : "Continue to " + labels[next]}
-              </button>
             </>
           )}
         </footer>

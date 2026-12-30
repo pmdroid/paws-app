@@ -4,7 +4,7 @@ import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { trackerSetupRegistration } from "../../../dashboard-links";
 import type { Entry } from "./plugin-settings";
 import { Field, shownFields, type Values } from "./plugin-fields";
-import { PluginActionBar, stateLabels } from "./plugin-actions";
+import { isWebPage, PluginActionBar, stateLabels } from "./plugin-actions";
 import { pluginSettingsRequest, pressPluginButton } from "./plugin-requests";
 import { typedSecrets } from "./plugin-secrets";
 import { RestartPaws } from "./restart-paws";
@@ -15,11 +15,12 @@ import { runningCodeHost } from "./running-code-host";
 import { readCsrfToken } from "./csrf";
 
 const { host, tracker } = SETUP_PROVIDERS;
+export type SetupAction = "save" | "authorize" | "ready" | "blocked";
 type Props = {
   plugin: Entry;
   engine: string;
   load: () => Promise<void>;
-  onSubmitReady?: (ready: boolean) => void;
+  onSetupAction?: (action: SetupAction) => void;
 };
 type AppData = Awaited<ReturnType<typeof readAppSetup>>;
 const failed = (reason: unknown) =>
@@ -35,11 +36,11 @@ export function guidedPlugin(plugin: Entry) {
   );
 }
 
-function useReady(callback: Props["onSubmitReady"], ready: boolean) {
+function useSetupAction(callback: Props["onSetupAction"], action: SetupAction) {
   useEffect(() => {
-    callback?.(ready);
-    return () => callback?.(false);
-  }, [callback, ready]);
+    callback?.(action);
+    return () => callback?.("blocked");
+  }, [callback, action]);
 }
 function Feedback({ error, children }: { error?: boolean; children: ReactNode }) {
   const result = useRef<HTMLParagraphElement>(null);
@@ -63,7 +64,7 @@ function Intro({ title }: { title: string }) {
     </>
   );
 }
-function AppEditor({ onSubmitReady }: Pick<Props, "onSubmitReady">) {
+function AppEditor({ onSetupAction }: Pick<Props, "onSetupAction">) {
   const local = runningCodeHost()?.localOwner ?? false;
   const [data, set] = useState<AppData>();
   const [error, fail] = useState("");
@@ -88,7 +89,10 @@ function AppEditor({ onSubmitReady }: Pick<Props, "onSubmitReady">) {
   }, []);
   const configured = !!data?.configured && !data.needsWebhookSecret && !data.needsPrivateKey;
   const editable = !!data?.canManage && (!configured || editing);
-  useReady(onSubmitReady, editable && !busy);
+  useSetupAction(
+    onSetupAction,
+    busy ? "blocked" : editable ? "save" : configured ? "ready" : "blocked",
+  );
   if (!data)
     return error ? <p role="alert">{error}</p> : <p role="status">Checking app settings…</p>;
   const hasKey = data.configured && !data.needsPrivateKey;
@@ -112,7 +116,13 @@ function AppEditor({ onSubmitReady }: Pick<Props, "onSubmitReady">) {
   };
   return (
     <div className="setup-plugin">
-      <Intro title="App registration and repository access" />
+      <Intro
+        title={
+          local
+            ? "Set up access to selected repositories."
+            : "Set up team sign-in and access to selected repositories."
+        }
+      />
       {!editable ? (
         <div className="guide-row">
           <strong>
@@ -250,7 +260,7 @@ function AppEditor({ onSubmitReady }: Pick<Props, "onSubmitReady">) {
   );
 }
 
-function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
+function SchemaEditor({ plugin, engine, onSetupAction, load }: Props) {
   const [changes, set] = useState<Values>();
   const [secrets, type] = useState<Record<string, string>>({});
   const [busy, wait] = useState(false);
@@ -273,8 +283,20 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
   );
   const dirty = !!changes || Object.keys(keys).length > 0 || Object.keys(inline).length > 0;
   const editable = plugin.canEdit && !plugin.ownSettings;
-  const save = editable && !stale && (dirty || (!completed && connected !== true)) && !busy;
-  useReady(onSubmitReady, save);
+  const connect =
+    trackerPage && !connected && plugin.actions?.find((a) => a.kind === "connect" && !a.confirm);
+  const save =
+    editable && !stale && (dirty || !!connect || (!completed && connected !== true)) && !busy;
+  useSetupAction(
+    onSetupAction,
+    save
+      ? connect
+        ? "authorize"
+        : "save"
+      : connected && !busy && !stale && !dirty
+        ? "ready"
+        : "blocked",
+  );
   const webhook = plugin.copy?.find((entry) => entry.id === "webhook-url")?.value ?? null;
   const callback = plugin.copy?.find((entry) => entry.id === "callback-url")?.value;
   const link = plugin.links?.[0]?.url;
@@ -423,6 +445,16 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
       type({});
       set(undefined);
       await load();
+      if (connect) {
+        const { result } = await pressPluginButton(engine, {
+          pluginId: plugin.id,
+          action: connect.id,
+        });
+        if (result.kind !== "open" || !isWebPage(result.url))
+          throw new Error("Cannot open workspace authorization. Check the plugin settings.");
+        window.location.assign(result.url);
+        return;
+      }
       const check = plugin.actions?.find((action) => action.kind === "check" && !action.confirm);
       const health = plugin.canCheck
         ? await pluginSettingsRequest(engine, "POST", { id: plugin.id })
@@ -449,7 +481,7 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
       <Intro
         title={
           trackerPage
-            ? "Workspace OAuth and agent sessions"
+            ? "Authorize the workspace first, then link your own identity."
             : network
               ? "Private networking for runner VMs"
               : snapshots
@@ -476,7 +508,7 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
                   hint={
                     postedWebhook
                       ? "Callback, webhook and 4 events prefilled. Paws requests scopes when you connect."
-                      : "Callback prefilled. Paws requests scopes when you connect."
+                      : "Callback prefilled. Webhooks are off. Paws requests scopes when you connect."
                   }
                 />
               )}
@@ -559,7 +591,7 @@ function SchemaEditor({ plugin, engine, onSubmitReady, load }: Props) {
       )}
       {notice && <Feedback>{notice}</Feedback>}
       {trackerPage && connected && <p>Workspace connected.</p>}
-      {trackerPage && !connected && (
+      {trackerPage && !connected && !connect && (
         <PluginActionBar
           engine={engine}
           pluginId={plugin.id}
@@ -590,6 +622,6 @@ export function SetupEditor(props: Props) {
         )}
       </div>
     );
-  if (plugin.id === host.id) return <AppEditor onSubmitReady={props.onSubmitReady} />;
+  if (plugin.id === host.id) return <AppEditor onSetupAction={props.onSetupAction} />;
   return <SchemaEditor {...props} />;
 }

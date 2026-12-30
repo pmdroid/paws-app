@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
 import { clearGuide, initializeGuide, type GuideProgress } from "./onboarding";
@@ -17,6 +18,7 @@ async function walkthrough(
   local: boolean,
   steps: readonly GuideProgress["resumeAt"][],
   options?: { paid: boolean; allowance: number; linked: boolean },
+  configured = true,
 ) {
   const window = new Window({ url: "https://paws.example.test/dashboard" });
   const globals = globalThis as Record<string, unknown>;
@@ -46,7 +48,27 @@ async function walkthrough(
         routes: [],
         delivery: null,
       },
-      "/api/settings/plugins": { entries: [] },
+      "/api/workspaces/github-app": {
+        configured,
+        canManage: true,
+        permissions: {},
+        events: [],
+      },
+      "/api/settings/plugins": {
+        entries: Object.values(SETUP_PROVIDERS).map(({ id, label }) => ({
+          id,
+          label,
+          state: "running",
+          canEdit: true,
+          status: { connected: configured, facts: [] },
+          actions: configured ? [] : [{ kind: "connect", id: "connect", label: "Connect" }],
+          bindings: [],
+          fields: [],
+          workspace: {},
+          defaults: {},
+          schema: { properties: { clientId: { type: "string" } } },
+        })),
+      },
       "/api/settings/plugin-packages": { plugins: [], available: [], moved: [], canInstall: true },
       "/api/settings/vm-providers": { plugins: [] },
       "/api/settings/issue-sources/identities": {
@@ -95,7 +117,33 @@ async function walkthrough(
         );
         expect(document.body.textContent).toContain(options.linked ? "Linked" : "Skipped");
       }
-      document.querySelector<HTMLButtonElement>(".paws-guide footer .guide-primary")!.click();
+      if (step === "host" || step === "tracker") {
+        await waitFor(
+          () =>
+            document.querySelector<HTMLButtonElement>(".paws-guide footer .guide-primary")
+              ?.disabled === false,
+          {
+            what: "configured provider",
+          },
+        );
+      }
+      const primary = document.querySelector<HTMLButtonElement>(
+        ".paws-guide footer .guide-primary",
+      )!;
+      if (!configured && (step === "host" || step === "tracker")) {
+        expect(primary.textContent).toBe(
+          step === "host" ? "Connect & continue" : "Authorize workspace",
+        );
+        expect(primary.getAttribute("form")).toBe("setup-plugin-form");
+        expect(document.querySelector<HTMLFormElement>("#setup-plugin-form")!.checkValidity()).toBe(
+          false,
+        );
+        primary.click();
+        await settleReactWork();
+        expect(writes).toHaveLength(i);
+        return;
+      }
+      primary.click();
     }
     await waitFor(() => !document.querySelector(".paws-guide"), { what: "completed guide" });
     expect(writes).toEqual(steps.map(() => "/api/setup/onboarding"));
@@ -128,3 +176,7 @@ for (const [paid, allowance, linked] of [
       allowance,
       linked,
     }));
+
+for (const [preset, local, steps] of workflows.slice(1, 3))
+  test(`${preset} requires credentials before continuing`, () =>
+    walkthrough(preset, local, steps, undefined, false));

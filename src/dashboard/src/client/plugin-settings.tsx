@@ -1,4 +1,4 @@
-import { SetupEditor, guidedPlugin } from "./plugin-setup";
+import { SetupEditor, guidedPlugin, type SetupAction } from "./plugin-setup";
 import { TrackerLinks } from "./registration-links";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { useEffect, useId, useRef, useState } from "react";
@@ -473,13 +473,13 @@ export function PluginPage({
   head,
   status,
   open,
-  onSubmitReady,
+  onSetupAction,
 }: {
   engine: string;
   id: string;
   head?: HTMLElement;
   status?: HTMLElement;
-  onSubmitReady?: (ready: boolean) => void;
+  onSetupAction?: (action: SetupAction) => void;
   open: (path: string) => void;
 }) {
   const [data, setData] = useState<Listing>();
@@ -594,7 +594,7 @@ export function PluginPage({
       <SetupEditor
         engine={engine}
         plugin={plugin}
-        onSubmitReady={onSubmitReady}
+        onSetupAction={onSetupAction}
         load={() => load()}
       />
     );
