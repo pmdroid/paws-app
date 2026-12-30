@@ -33,6 +33,7 @@ import { routes as sessionRoutes } from "./request-routes/session";
 import { routes as settingsRoutes } from "./request-routes/settings";
 import { routes as setupRoutes } from "./request-routes/setup";
 import { routes as statusRoutes } from "./request-routes/status";
+import { routes as stuckWorkRoutes } from "./request-routes/stuck-work";
 import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
 import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
 import { routes as workRoutes } from "./request-routes/work";
@@ -72,6 +73,7 @@ const ROUTES = [
   ...settingsRoutes,
   ...setupRoutes,
   ...statusRoutes,
+  ...stuckWorkRoutes,
   ...visualReviewChangesRoutes,
   ...vmHostsRoutes,
   ...workRoutes,

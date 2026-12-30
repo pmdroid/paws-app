@@ -35,6 +35,7 @@ export default [
   "vm-hosts",
   "metrics",
   "alerts",
+  "liveness",
   "alert-destinations",
   "costs",
   "repository-checks",

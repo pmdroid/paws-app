@@ -29,7 +29,7 @@ export type ItemPhase = { currentPhase: CurrentPhase; occurrence: string };
 export type PhaseAudience =
   | {
       kind: "dashboard";
-      workspaceId: string;
+      workspaceId: string | null;
       runnerNames: "all" | ReadonlySet<string>;
       issues: "all" | ReadonlySet<string>;
       accessDetail: boolean;
@@ -403,13 +403,19 @@ function iso(at: number | null | undefined): string | null {
 
 export function* currentPhasesForItemsSteps(
   q: Q,
-  items: readonly string[] | readonly { id: string }[],
+  items: readonly string[] | readonly { id: string }[] | ItemPhaseSources,
   now: number,
   audience: PhaseAudience,
   issueVm?: (q: Q, itemId: string, now: number) => Steps<ItemVmPhase | null>,
 ): Steps<Map<string, ItemPhase>> {
-  const ids = items.map((item) => (typeof item === "string" ? item : item.id));
-  const sources = yield* itemPhaseSourcesSteps(q, ids, now);
+  const sources =
+    "items" in items
+      ? items
+      : yield* itemPhaseSourcesSteps(
+          q,
+          items.map((item) => (typeof item === "string" ? item : item.id)),
+          now,
+        );
   const phases = new Map<string, ItemPhase>();
   for (const item of sources.items) {
     if (item.workspaceId !== audience.workspaceId) continue;
