@@ -16,6 +16,7 @@ import { QUESTION_ANSWER_PATH, getQuestion, handleQuestionAnswer } from "../src/
 import { openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { sessionTimeline } from "./session-timeline";
 import { startTestWork, testIssue } from "./start-work";
 
 const NOW = 1_700_000_000_000;
@@ -107,6 +108,28 @@ const resumes = async (db: Db): Promise<object[]> =>
   (await listJobs(db))
     .filter((job) => job.queue === JOB_KIND.resume)
     .map((job) => ({ ...(job.payload as object), runId: undefined }));
+
+test("answering a Closeout question with no recovery leaves one timeline note", async () => {
+  const { db, close, item, question, submit } = await setup();
+  try {
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.question)
+        .set({ kind: "closeout-help" })
+        .where(eq(q.t.question.id, question.id)),
+    );
+    const body = { questionId: question.id, answer: "Please check again." };
+    expect((await submit(body))?.status).toBe(200);
+    await submit(body);
+    const notes = (await sessionTimeline(db, item.id)).activities.filter((entry) =>
+      entry.body.includes("did not resume"),
+    );
+    expect(notes).toHaveLength(1);
+    expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
+  } finally {
+    await close();
+  }
+});
 
 test("signed out, another workspace or an answered question are refused", async () => {
   const { db, close, question, submit } = await setup();
