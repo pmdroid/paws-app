@@ -204,7 +204,7 @@ export function render(model: RenderModel): Rendered {
                             model.issueRailDefault,
                           )
                         : model.phase !== "loading" && model.issues && route.view === "issues"
-                          ? viewIssues(model.issues, route.id, model.mergeQueue)
+                          ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
                           : renderPending(model),
     title,
   };
@@ -232,6 +232,7 @@ function viewIssues(
   list: IssueListResponse,
   id: string | null,
   merge?: MergeQueueResponse | null,
+  backlog = "",
 ): string {
   const selected = id ? list.issues.find((item) => item.id === id) : undefined;
   if (id && !selected)
@@ -244,6 +245,7 @@ function viewIssues(
       "",
     )}`;
   if (selected) return issuePending();
+
   const phases = new Map(merge?.issues.map((item) => [item.id, item.mergePhase]));
   const waits = new Map(merge?.entries.map((entry) => [entry.itemId, entry]));
   const issues = list.issues.map((item) => ({ ...item, mergePhase: phases.get(item.id) }));
@@ -270,7 +272,7 @@ function viewIssues(
     if (item.project) projects.set(item.project.id, item.project.name);
     if (item.agent) agents.set(item.agent, pastAgentName(item.agent));
   }
-  if (projects.size && list.issues.some((item) => !item.project))
+  if (projects.size && (backlog || list.issues.some((item) => !item.project)))
     projects.set(NO_PROJECT_FILTER, "No project");
   const chips =
     issuePicker("project", projects) +
@@ -315,10 +317,10 @@ function viewIssues(
     tabs,
     `<div class="issue-chips">${chips}</div>${search}<div class="issue-actions-bar">${actions}</div>`,
   );
-  if (!list.issues.length)
+  if (!list.issues.length && !backlog)
     return `<div class="issue-list">${head}<div class="issue-filter-empty"><b>No issues yet</b><p>Work appears here as soon as Paws has it, grouped by what needs you first.</p></div></div>`;
   return `<div class="issue-list">${head}
-    <div class="issue-table"><div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}</div>
+    <div class="issue-table"><div class="issue-grid" role="table" aria-label="Issues">${gridRow({ className: "issue-columns", columnHead: true, role: "row" }, columns)}${groups}${backlog}</div>
     ${list.issues.some((item) => item.archivable) ? BULK_BAR : ""}</div>
     <p class="issue-filter-empty" hidden>No issues match this filter.</p></div>`;
 }
@@ -338,6 +340,7 @@ const ISSUE_TABS = [
   ["active", "Active"],
   ["ci", "Waiting for CI"],
   ["needs", "Needs you"],
+  ["backlog", "Backlog"],
   ["done", "Done"],
   ["archived", "Archived"],
 ] as const;
@@ -481,6 +484,10 @@ function issueLinks(ids: readonly string[], separator = ""): string {
     .join(separator);
 }
 
+export function inboxConversation(snapshot: IssueDetailResponse, view: CloseoutView) {
+  return issuePage(snapshot, view, null, "simple", false, true, true);
+}
+
 function issuePage(
   snapshot: IssueDetailResponse,
   closeout: CloseoutView,
@@ -488,6 +495,7 @@ function issuePage(
   mode?: RenderModel["issueViewMode"],
   full = false,
   railDefault = true,
+  reader = false,
 ): string {
   const item = snapshot.issue;
   const preview = snapshot.preview;
@@ -848,6 +856,7 @@ function issuePage(
       !transcript && !steer
         ? ""
         : `<div class="issue-conversation">${transcript}${steerForm(steer)}</div>`;
+    if (reader) return conversation;
     return `${pageHeading("issues")}${issueLayout({
       preview: previewLink,
       view: mode,

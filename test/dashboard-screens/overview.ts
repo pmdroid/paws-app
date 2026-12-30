@@ -297,8 +297,8 @@ export default [
     api: { ...statusApi(busy), "/api/setup": setup, "/api/needs-input": needsInput },
   },
   {
-    name: "overview-standalone",
-    path: "/",
+    name: "issues-board",
+    path: "/issues",
     api: {
       ...statusApi(busy),
       "/api/setup": setup,
@@ -346,8 +346,7 @@ export default [
         ],
       },
     },
-    // Why: The base dashboard shows a tally in place of the saved work rail.
-    ready: ".overview-proposal, .overview-tally",
+    ready: ".kb-view",
   },
   {
     name: "overview-quiet",

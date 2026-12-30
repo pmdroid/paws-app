@@ -1,3 +1,4 @@
+import { showsBoard } from "./board-view";
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
 import type { ViewStatus } from "./issue-tracker";
@@ -32,6 +33,8 @@ import {
   Building2,
   Book,
   CircleDollarSign,
+  Columns3,
+  List,
   FolderGit2,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
@@ -524,6 +527,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   setRunners(value: RunnerPresence | null): void;
   setBreadcrumb(value: PageDetail | null): void;
   setCounts(value: NavigationCounts): void;
+  setSummary(value: ViewStatus | null): void;
 } {
   initializeAppearance();
   const root = document.querySelector<HTMLElement>("#app");
@@ -531,9 +535,10 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   let authenticate = (_value: boolean, _workspace: string | null) => {};
   let runnersSeen = (_value: RunnerPresence | null) => {};
   let breadcrumb = (_value: PageDetail | null) => {};
+  let updateSummary = (_summary: ViewStatus | null) => {};
   let counted = (_value: NavigationCounts) => {};
   function Shell() {
-    const { pathname } = useLocation();
+    const { pathname, search: routeSearch } = useLocation();
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const settingsPage = shownSettingsPage(route);
@@ -553,6 +558,8 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<PageDetail | null>(null);
     breadcrumb = (value) => setDetail(value);
+    const [summary, setSummary] = useState<ViewStatus | null>(null);
+    updateSummary = setSummary;
     const [counts, setCounts] = useState<NavigationCounts>({});
     counted = (value) =>
       setCounts((current) =>
@@ -623,6 +630,18 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
+    const board = authenticated && showsBoard(route, routeSearch);
+    const changeLayout = (toBoard: boolean) => {
+      const params = new URLSearchParams(routeSearch);
+      if (toBoard) {
+        params.delete("view");
+        params.delete("state");
+        params.delete("archive");
+      } else params.set("view", "list");
+      void router.navigate(
+        routePath({ view: "issues", id: null }) + (params.size ? "?" + params.toString() : ""),
+      );
+    };
     const issueList = authenticated && route.view === "issues" && !route.id;
     return (
       <div
@@ -679,7 +698,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
           </Sidebar>
         )}
         <div
-          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
+          className={`flex min-w-0 flex-1 flex-col${board ? " h-dvh" : issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
         >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
@@ -740,6 +759,31 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
+            {authenticated && (board || overview) && summary && <PageStatus {...summary} />}
+            {issueList && (
+              <div className="kb-switch issue-views" role="group" aria-label="Issues layout">
+                <button
+                  aria-label="Board"
+                  title="Board"
+                  type="button"
+                  aria-pressed={board}
+                  onClick={() => changeLayout(true)}
+                >
+                  <Columns3 size={15} />
+                  <span>Board</span>
+                </button>
+                <button
+                  aria-label="List"
+                  title="List"
+                  type="button"
+                  aria-pressed={!board}
+                  onClick={() => changeLayout(false)}
+                >
+                  <List size={16} />
+                  <span>List</span>
+                </button>
+              </div>
+            )}
             {authenticated && issueDetail && detail?.status && <PageStatus {...detail.status} />}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
@@ -774,20 +818,22 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               data-workspace-page={(authenticated && nested) || undefined}
               className={
                 overview
-                  ? "overview-scroll min-h-0 flex-1 overflow-auto"
-                  : issueList
-                    ? "issue-scroll"
-                    : authenticated
-                      ? issueDetail
-                        ? "issue-content flex w-full flex-1 flex-col"
-                        : settings
-                          ? nested
-                            ? "settings-scroll settings-page workspace-detail workspace-pane"
-                            : settingsOverview
-                              ? "settings-scroll settings-page workspace-directory"
-                              : "settings-scroll settings-page personal-settings"
-                          : "ds-page extra-page"
-                      : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+                  ? "inbox-scroll"
+                  : board
+                    ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                    : issueList
+                      ? "issue-scroll"
+                      : authenticated
+                        ? issueDetail
+                          ? "issue-content flex w-full flex-1 flex-col"
+                          : settings
+                            ? nested
+                              ? "settings-scroll settings-page workspace-detail workspace-pane"
+                              : settingsOverview
+                                ? "settings-scroll settings-page workspace-directory"
+                                : "settings-scroll settings-page personal-settings"
+                            : "ds-page extra-page"
+                        : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
               }
             >
               {authenticated && nested && (
@@ -850,6 +896,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     router,
     setBreadcrumb(value) {
       flushSync(() => breadcrumb(value));
+    },
+    setSummary(value) {
+      updateSummary(value);
     },
     setCounts(value) {
       flushSync(() => counted(value));

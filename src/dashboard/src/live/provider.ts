@@ -3385,7 +3385,7 @@ function mergeSteps(job: Job | undefined): StatusMergeEntry["steps"] {
   return MERGE_STEPS.map((name) => ({ name, state: "done", detail: null }));
 }
 
-function indexActivityRows(rows: readonly OutboxRow[]) {
+export function indexActivityRows(rows: readonly OutboxRow[]) {
   const position = new Map<OutboxRow, number>();
   const byKeyOwner = new Map<string, OutboxRow[]>();
   const bySession = new Map<string, OutboxRow[]>();
@@ -3411,6 +3411,31 @@ function indexActivityRows(rows: readonly OutboxRow[]) {
       return [...found].sort((left, right) => position.get(left)! - position.get(right)!);
     },
   };
+}
+
+export function recentAgentMessage(
+  record: WorkItemRecord,
+  runs: readonly StoredRun[],
+  index: ReturnType<typeof indexActivityRows>,
+) {
+  let message: { id: number; at: string; preview: string } | undefined;
+  for (const row of index.for(record, runs)) {
+    if (
+      row.op !== "activity" ||
+      readString(row.payload, "kind") !== "thought" ||
+      (message && message.id > row.createdAt)
+    )
+      continue;
+    // Security: A shared session key alone does not identify the recipient of an update.
+    if (
+      !row.idempotencyKey.startsWith(record.id + ":") &&
+      !runs.some((run) => row.idempotencyKey.startsWith(run.id + ":"))
+    )
+      continue;
+    const text = readString(row.payload, "body")?.trim();
+    if (text) message = { id: row.createdAt, at: iso(row.createdAt), preview: text.slice(0, 240) };
+  }
+  return message;
 }
 
 function activityFor(
