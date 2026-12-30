@@ -73,7 +73,8 @@ async function fixture(type: "run" | "review", context: boolean) {
       grants++;
       return { token: String(grants), expiresAt: now + 6000 };
     },
-    async sendEvent() {
+    async sendEvent({ event }) {
+      if (event.type === "preparation") return { duplicate: false };
       throw new Error("No worker result");
     },
     async answers() {

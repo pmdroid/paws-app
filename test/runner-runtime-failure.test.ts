@@ -26,6 +26,7 @@ async function fixture(
     gitError?: string;
     gitFailures?: number;
     outageTries?: number;
+    loseFirstReceipt?: boolean;
     stalled?: boolean;
     plugin?: boolean | "network" | "outage" | "provider";
   } = {},
@@ -166,6 +167,8 @@ async function fixture(
       },
       async sendEvent({ event }) {
         events.push(event);
+        if (options.loseFirstReceipt && events.length === 1)
+          throw new RunnerRequestError(503, "POST", "/events");
         return { duplicate: false };
       },
       async answers() {
@@ -187,7 +190,7 @@ async function fixture(
     },
   });
   await runtime.tick();
-  if (options.plugin !== "outage")
+  if (options.plugin !== "outage" && !options.loseFirstReceipt)
     await waitFor(
       () => starts.length > 0 || results.length > 0 || (!!options.gitError && errors.length > 0),
     );
@@ -238,6 +241,27 @@ test("a plugin network fault reports a retryable runner failure without asking f
     expect(f.results[0]!.errorMessage).toContain("Retry");
     expect(f.results[0]!.errorMessage).not.toMatch(/Sign in|private|worker output/);
     expect(f.starts).toEqual([]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a lost preparation receipt replays the start before checkout, without spending a Git attempt", async () => {
+  const f = await fixture({ loseFirstReceipt: true });
+  try {
+    await waitFor(() => f.errors.length === 1);
+    f.advance(9_999);
+    await f.runtime.tick();
+    expect(f.gitCalls()).toBe(0);
+    f.advance(1);
+    await f.runtime.tick();
+    await waitFor(() => f.starts.length === 1);
+    expect(f.events.slice(0, 3)).toMatchObject([
+      { type: "preparation", state: "started", attempt: 1 },
+      { type: "preparation", state: "started", attempt: 1 },
+      { type: "preparation", state: "retrying", attempt: 1 },
+    ]);
+    expect(f.results).toHaveLength(0);
   } finally {
     await f.cleanup();
   }
