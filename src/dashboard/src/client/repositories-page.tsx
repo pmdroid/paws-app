@@ -372,6 +372,17 @@ function RepositoryList({ summary, local, admin }: Summary) {
   );
 }
 
+function commandLocation(view: RepositoryChecksView, check: CheckView) {
+  if (check.kind !== "command") return;
+  return check.runInCi && !view.folder ? "Pull request CI" : "Runner";
+}
+
+function commandLocations(view: RepositoryChecksView) {
+  const locations = new Set(view.checks.map((check) => commandLocation(view, check)));
+  locations.delete(undefined);
+  return locations.size > 1 ? "Runner and CI" : locations.values().next().value;
+}
+
 function Checks({ name, summary, admin, local }: Summary & { name: string }) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("Pipeline");
@@ -624,7 +635,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
               <h2>{local ? "Before acceptance" : "Before merge"}</h2>
               <dl className="ws-facts">
                 {[
-                  ["Test location", fact("Tests") === "ci" ? "Candidate CI" : "Runner"],
+                  ["Test location", commandLocations(value)],
                   [
                     RULECHECK_RESULT_LABEL,
                     value.rulecheck === "enforce"
@@ -792,7 +803,7 @@ function Pipeline({ view, file }: { view: RepositoryChecksView; file?: string })
               </span>
             </div>
             {(filtered ? active : checks).map((c) => (
-              <Check key={c.id} check={c} verdict={runs(c)} />
+              <Check key={c.id} check={c} location={commandLocation(view, c)} verdict={runs(c)} />
             ))}
           </section>
         ),
@@ -817,9 +828,11 @@ function Pipeline({ view, file }: { view: RepositoryChecksView; file?: string })
 }
 function Check({
   check: c,
+  location,
   verdict,
 }: {
   check: CheckView;
+  location: ReturnType<typeof commandLocation>;
   verdict?: { runs: boolean; reason?: string } | undefined;
 }) {
   const active = verdict?.runs !== false;
@@ -831,6 +844,7 @@ function Check({
     ["Skipped by profile", c.skippedBy.join(", ")],
     ["Added by profile", c.addedBy.join(", ")],
     ["Command", c.command],
+    ["Execution", location],
     ["Scope", c.scope],
     [
       "Independence",
@@ -866,6 +880,7 @@ function Check({
       <summary>
         <div className="check-heading">
           <b>{Object.hasOwn(checkLabels, c.id) ? checkLabels[c.id] : c.id}</b>
+          {location === "Pull request CI" && <span className="chip">CI</span>}
           {c.fast && <span className="chip">Fast</span>}
           {c.optional && <Badge variant="neutral">Optional</Badge>}
           {c.plugin?.hold && <Badge>Holds work</Badge>}
