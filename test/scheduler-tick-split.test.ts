@@ -5,6 +5,7 @@ import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
+import { sweepLiveness } from "../src/liveness";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -15,6 +16,7 @@ import {
   insertQueuedItem,
   insertRun,
   listJobs,
+  listWaitsSteps,
   pgSchema,
   releaseStrandedQueuedRunsSteps,
   requeueOrphanedWork,
@@ -269,6 +271,20 @@ test("a failed preflight takes no slot and does not prevent waiting notification
     });
     expect(result).toEqual(["good"]);
     expect(notified).toEqual(["waiting"]);
+    const deadline = 1 + 24 * 3_600_000;
+    const read = () => db.run((q) => listWaitsSteps(q, ["bad"])).then(([wait]) => wait);
+    const wait = await read();
+    expect(wait).toMatchObject({
+      reason: "admission_failed",
+      deadlineAt: deadline,
+      atDeadline: "ask",
+    });
+    expect(wait?.line).not.toContain("broken preflight");
+    await sweepLiveness(db, deadline - 1, { pickup: ["queued"] });
+    expect((await read())?.questionId).toBeNull();
+    await sweepLiveness(db, deadline, { pickup: ["queued"] });
+    expect((await read())?.questionId).toBeString();
+    expect((await getWorkItem(db, "bad"))?.state).toBe("queued");
     expect(
       lines.filter((line) => line.includes("bad") && line.includes("broken preflight")),
     ).toHaveLength(1);
