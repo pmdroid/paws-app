@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-findings",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keep what reviews noticed without sending the work back, on a page where people dismiss a finding or file an issue for it.",
+  "type": "module",
+  "paws": {
+    "label": "Findings",
+    "entry": "src/index.ts"
+  }
+}

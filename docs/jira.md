@@ -15,6 +15,8 @@ A workspace admin opens **Workspace › Plugins › Jira**, fills in the form, s
 
 Connecting registers a signed webhook on the site. Jira may let only an account with Jira admin rights register one. Without them, or when Paws has no public address, Paws still connects and searches for new start labels, edits and closed issues every 2 minutes instead, and Jira's page says why. Changing the start label or the projects takes a reconnect, so the webhook watches the new label.
 
+A plugin can ask Paws to [create an issue](plugins.md#create-issues). Paws fills in the summary and the description. If the project asks for another field in a new issue, Paws creates none, and Jira's page in Paws names the field. Give the field a default value in Jira, or make it optional. The note goes away after the next issue that Paws can create there. The Jira account needs permission to create issues in the project.
+
 The person who connects Jira is linked to the token's account. Anyone else who adds the start label must be an active workspace member who has linked their Jira account. A label added by an app or an automation starts nothing.
 
 ## Link Jira accounts

@@ -233,6 +233,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Rule suggestions",
     "Rulecheck",
     "Accessibility",
+    "Findings",
     "Tailscale",
     "1Password",
     "MCP servers",
