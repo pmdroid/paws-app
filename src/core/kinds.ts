@@ -14,6 +14,7 @@ export const JOB_KIND = {
   ciHistory: "github.ci_history",
   itemLimitsSaved: "item.limits_saved",
   workSchedule: "work.schedule",
+  workLiveness: "work.liveness",
   runnerSetupCheck: "runner_setup.check",
   runnerRepositoryCheck: "runner_repository.check",
   schedulerTick: "scheduler.tick",

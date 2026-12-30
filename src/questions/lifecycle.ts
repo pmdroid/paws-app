@@ -1,6 +1,9 @@
+import { WAIT_QUESTION } from "../core";
 import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps, isActionableWait } from "../db";
 import {
   activeItemQuestionsSteps,
+  questionWaitsSteps,
+  updateWaitSteps,
   amendQuestionRowSteps,
   cancelQueuedQuestionsSteps,
   closeLinkAskSteps,
@@ -94,7 +97,15 @@ export function* askSteps(
   input: AskInput = {},
 ): Steps<Asked> {
   const now = input.now ?? Date.now();
-  const waits = (yield* findOpenQuestionSteps(q, asker.sessionId)) !== null;
+  const current = yield* findOpenQuestionSteps(q, asker.sessionId);
+  const supersede =
+    current?.reason.startsWith(WAIT_QUESTION) && !input.reason?.startsWith(WAIT_QUESTION);
+  if (current && supersede) {
+    for (const wait of yield* questionWaitsSteps(q, current.id))
+      yield* updateWaitSteps(q, wait, { questionId: null });
+    yield* setQuestionCancelledSteps(q, current.id, now);
+  }
+  const waits = current !== null && !supersede;
   const scope = SUPERSEDES[kind];
   if (waits && scope !== null)
     yield* cancelQueuedQuestionsSteps(

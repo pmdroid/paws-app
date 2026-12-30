@@ -1,3 +1,4 @@
+import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { HOLD_REASONS, WAIT_REASONS, type WaitReason, type WorkItemState } from "../core";
 import type { Q, Steps } from "./db";
@@ -15,7 +16,7 @@ export function* recordWaitSteps(q: Q, wait: Wait, now: number): Steps<WaitRecor
   if (!owner) throw new Error("Missing item for wait");
   const rule = WAIT_REASONS[wait.reason];
   const line = wait.line ?? rule.line;
-  const detail = wait.detail ?? {};
+
   const clock = wait.reason === "queue_clock" || wait.reason === "item_clock";
   const lookAt = wait.lookAt === undefined ? (clock ? null : now + rule.lookAfter) : wait.lookAt;
   const deadlineAt =
@@ -24,6 +25,10 @@ export function* recordWaitSteps(q: Q, wait: Wait, now: number): Steps<WaitRecor
         ? null
         : now + rule.deadlineAfter
       : wait.deadlineAt;
+  const detail =
+    deadlineAt === null
+      ? (wait.detail ?? {})
+      : { ...wait.detail, durationMs: Math.max(1, deadlineAt - now) };
   const [row] = yield* q.all(
     q.orm
       .insert(w)
@@ -41,7 +46,7 @@ export function* recordWaitSteps(q: Q, wait: Wait, now: number): Steps<WaitRecor
         target: [w.itemId, w.reason],
         set: {
           line,
-          detail,
+          detail: sql`CASE WHEN ${w.deadlineAt} IS NULL THEN excluded.detail ELSE excluded.detail || jsonb_build_object('durationMs', ${w.detail}->'durationMs') END`,
           ...(clock
             ? {
                 since: sql`CASE WHEN ${w.detail} IS DISTINCT FROM excluded.detail THEN excluded.since ELSE ${w.since} END`,
@@ -71,7 +76,7 @@ export function* dueWaitsSteps(q: Q, now: number) {
     q.orm
       .select()
       .from(w)
-      .where(or(lte(w.lookAt, now), and(isNull(w.questionId), lte(w.deadlineAt, now))))
+      .where(or(lte(w.lookAt, now), lte(w.deadlineAt, now)))
       .orderBy(asc(w.deadlineAt), asc(w.itemId)),
   );
 }
@@ -86,12 +91,11 @@ export function* clearWaitSteps(q: Q, itemId: string, reason: WaitReason | null,
   );
   for (const { questionId } of rows) {
     if (!questionId) continue;
-    if (
-      yield* q.one(
-        q.orm.select({ id: w.itemId }).from(w).where(eq(w.questionId, questionId)).limit(1),
-      )
-    )
-      continue;
+    const anchor = yield* q.one(
+      q.orm.select({ id: question.itemId }).from(question).where(eq(question.id, questionId)),
+    );
+    if (anchor?.id !== itemId) continue;
+    yield* q.exec(q.orm.update(w).set({ questionId: null }).where(eq(w.questionId, questionId)));
     yield* q.exec(
       q.orm
         .update(question)
@@ -121,8 +125,18 @@ export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number) {
   for (const row of before) {
     if (kept.get(row.itemId) !== row.reason) yield* clearWaitSteps(q, row.itemId, row.reason, now);
   }
+  const existing = new Map(before.map((row) => [row.itemId, row]));
   const after: WaitRecord[] = [];
-  for (const wait of waits) after.push(yield* recordWaitSteps(q, wait, now));
+  for (const wait of waits) {
+    const old = existing.get(wait.itemId);
+    if (
+      old?.reason === wait.reason &&
+      old.line === wait.line &&
+      Bun.deepEquals(old.detail, wait.detail)
+    )
+      after.push(old);
+    else after.push(yield* recordWaitSteps(q, wait, now));
+  }
   return { before, after };
 }
 
@@ -143,4 +157,43 @@ export function* updateWaitSteps(
 export function* questionWaitsSteps(q: Q, id: string) {
   const w = q.t.waitRecord;
   return yield* q.all(q.orm.select().from(w).where(eq(w.questionId, id)).for("update"));
+}
+
+export function* sameWaitScopeSteps(q: Q, a: WaitRecord, b: WaitRecord) {
+  if (a.reason !== b.reason || !a.detail.repository || a.detail.repository !== b.detail.repository)
+    return false;
+  const left = yield* itemOwnerScopeRowSteps(q, a.itemId);
+  const right = yield* itemOwnerScopeRowSteps(q, b.itemId);
+  const owner = left?.ownerUserId ?? left?.startedBy;
+  return (
+    !!left?.workspaceId &&
+    !!owner &&
+    left.workspaceId === right?.workspaceId &&
+    owner === (right.ownerUserId ?? right.startedBy)
+  );
+}
+
+export function* sharedWaitQuestionSteps(q: Q, wait: WaitRecord) {
+  const owner = yield* itemOwnerScopeRowSteps(q, wait.itemId);
+  const user = owner?.ownerUserId ?? owner?.startedBy;
+  if (!owner?.workspaceId || !user) return null;
+  const { waitRecord: w, workspace, question } = q.t;
+  yield* q.one(
+    q.orm
+      .select({ id: workspace.id })
+      .from(workspace)
+      .where(eq(workspace.id, owner.workspaceId))
+      .for("update"),
+  );
+  const rows = yield* q.all(
+    q.orm
+      .select({ anchor: w, id: question.id })
+      .from(w)
+      .innerJoin(question, and(eq(question.id, w.questionId), eq(question.itemId, w.itemId)))
+      .where(
+        and(eq(w.reason, wait.reason), eq(question.status, "open"), isNull(question.cancelledAt)),
+      ),
+  );
+  for (const row of rows) if (yield* sameWaitScopeSteps(q, wait, row.anchor)) return row.id;
+  return null;
 }

@@ -1,3 +1,4 @@
+import { answerWaitSteps } from "./wait-answers";
 import { answerStoppedBlockersSteps } from "./stopped-blockers";
 import { applyVmRetrySteps } from "./vm-retry";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
@@ -529,6 +530,7 @@ export function questionEffects(
     },
     agent: resume,
     clarification: function* (q, question) {
+      if (yield* answerWaitSteps(q, question, input.now, commandInstance(store))) return;
       if (!(yield* answerStoppedBlockersSteps(q, question, input.now, commandInstance(store))))
         yield* resume(q, question);
     },
