@@ -18,6 +18,26 @@ The Approvals page lists every open request of a check that you can see, oldest 
 
 An approval applies to the evidence and candidate you reviewed. Changed evidence may require another approval.
 
+### Compare pages before and after the work
+
+The Screenshots check opens pages at the commit before the work and after it, on a desktop and a phone screen, and asks about each page that looks different. [Install the plugin](plugins.md#install-our-plugins), set the app's start command in `.agents/paws.yaml` as [Page speed](closeout-policy.md#page-speed) does, and add the check to `.agents/closeout.yaml` on main:
+
+```yaml
+- id: screens
+  kind: screenshots
+  gate: beforePR
+  config:
+    paths: ["/", "/reports"]
+    ignoreSelectors: [".clock"]
+    approval: human
+```
+
+- `paths` lists 1 to 20 pages.
+- `ignoreSelectors` names parts of a page that always change. The pictures leave them out.
+- With `approval: human`, the pull request waits for your answer. `approval: report` only saves the pictures with the work and never asks.
+
+The request lists what changed and shows one before and after for each page and screen size, with the differences marked. A new or deleted page shows as one picture. You can draw on a picture and add a note, and both go to the agent when you ask for changes. If nothing looks different, Paws asks nobody. If a page doesn't open or two pictures can't be compared, the check blocks and names the page. After every new commit Paws compares the pages again, and asks again if they still differ.
+
 ## Resolve a verification question
 
 Read the failed check and its output before choosing an action. When review rounds run out, the question lists the diff size of each round, so a change that kept growing shows at a glance. You can give the agent guidance, retry verification when the problem is resolved, or use the dashboard's available controls. If you bypass a check, supply the reason requested by Paws.

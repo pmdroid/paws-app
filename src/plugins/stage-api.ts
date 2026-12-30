@@ -18,7 +18,6 @@ export type VerifierObservation = Readonly<{ findings: readonly Finding[] }>;
 
 export type VerifyVerdict =
   | { kind: "pass"; evidence: readonly EvidenceRef[] }
-  | { kind: "visual_review"; evidence: readonly EvidenceRef[] }
   | { kind: "needs_approval"; question: string; show: readonly ApprovalItem[]; draw?: true }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly EvidenceRef[] }
   | { kind: "fail"; code: string }

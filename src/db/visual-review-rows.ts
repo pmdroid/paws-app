@@ -209,3 +209,25 @@ export function* lastVisualReviewFeedbackRowSteps(q: Q, itemId: string, checkId:
   );
   return row ?? null;
 }
+
+/* Why: Reviews without a saved approval come from an older Paws, which asked in another way. */
+export function* oldVisualReviewsWaitingSteps(q: Q): Steps<string[]> {
+  const v = q.t.visualReview;
+  const { question } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ questionId: v.questionId })
+      .from(v)
+      .innerJoin(question, eq(question.id, v.questionId))
+      .where(
+        and(
+          eq(v.kind, "review"),
+          isNull(v.outcome),
+          isNull(v.approval),
+          inArray(question.status, ["open", "queued"]),
+        ),
+      )
+      .orderBy(v.createdAt, v.questionId),
+  );
+  return rows.map((row) => row.questionId);
+}

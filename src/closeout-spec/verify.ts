@@ -28,7 +28,6 @@ export const VERIFY_INPUTS_CHANGED = "Verifier inputs changed during Closeout";
 type Ref = { id: string; sha256: string };
 type StageVerdict =
   | { kind: "pass"; evidence: readonly Ref[] }
-  | { kind: "visual_review"; evidence: readonly Ref[] }
   | ({ kind: "needs_approval" } & Approval)
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly Ref[] }
   | { kind: "blocked"; reason: string }
@@ -46,7 +45,6 @@ type Stage = {
   inputDigests: Readonly<Record<string, string>>;
   /* Why: Its result depends on the agent's own files, so other files need a new run. */
   readsEvidence?: boolean;
-  reviewed?(head: string, evidence: readonly Ref[]): Promise<boolean>;
   approved?(head: string, digest: string): Promise<boolean>;
   /* Invariant: Stays the same when the preview only stops, and changes with another run or address. */
   preview?(): Promise<string | null>;
@@ -103,7 +101,6 @@ function validate(verdict: StageVerdict): StageVerdict {
     case "needs_approval":
       return { kind: "needs_approval", ...parseApproval(verdict) };
     case "pass":
-    case "visual_review":
     case "send_back": {
       const evidence = verdict.evidence.map(({ id, sha256 }) => {
         if (!id.trim() || !/^(sha256:)?[0-9a-f]{64}$/i.test(sha256))
@@ -111,11 +108,6 @@ function validate(verdict: StageVerdict): StageVerdict {
         return { id, sha256 };
       });
       if (verdict.kind === "pass") return { kind: "pass", evidence };
-      if (verdict.kind === "visual_review") {
-        if (!evidence.length || new Set(evidence.map((ref) => ref.id)).size !== evidence.length)
-          throw new Error("Visual review needs distinct evidence");
-        return { kind: "visual_review", evidence };
-      }
       const parsed = parseFindings(JSON.stringify(verdict.findings));
       if (parsed.ok && parsed.findings.length)
         return { kind: "send_back", findings: parsed.findings, evidence };
@@ -266,19 +258,6 @@ export async function verifyItems(
               flag: "wx",
             });
             await rename(tmp, file);
-          }
-          if (result.kind === "visual_review") {
-            const approved = (await now.reviewed?.(head, result.evidence)) === true;
-            row.state = approved ? "passed" : "missing";
-            row.message = approved
-              ? "Screenshots approved"
-              : "These pages look different. Is that right?";
-            row.stage = {
-              ...info,
-              evidence: [...result.evidence],
-              ...(approved ? {} : { visualReview: true }),
-            };
-            return;
           }
           const approval =
             result.kind === "needs_approval"

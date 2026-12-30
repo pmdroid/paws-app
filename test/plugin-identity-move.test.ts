@@ -15,20 +15,22 @@ afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
 });
 
-const NAME = "@pmdroid/paws-plugin-accessibility";
 const TRACKER = "@acme/paws-tracker";
-const [OLD, NEW, OTHER] = [
-  "stage:accessibility",
-  "extension:accessibility",
-  "issue-provider:acme-tracker",
-];
+const OTHER = "issue-provider:acme-tracker";
+const moved = (id: string) => ({
+  ...{ id, name: `@pmdroid/paws-plugin-${id}` },
+  ...{ from: `stage:${id}`, to: `extension:${id}` },
+});
+const ACCESSIBILITY = moved("accessibility");
+const MOVED = [ACCESSIBILITY, moved("screenshots")];
+const { name: NAME, from: OLD, to: NEW } = ACCESSIBILITY;
 const PARTS: Record<string, string> = {
   stage: `phase: "verify", async run() { return { kind: "pass", evidence: [] }; },`,
   extension: `check: { async run() { return { kind: "pass", evidence: [] }; } },`,
   "issue-provider": `label: "Acme", start() {}, callback() {}, disconnect() {}, provider() {},`,
 };
 
-async function pack(id: string, version: string, name = NAME) {
+async function pack(id: string, version: string, name: string = NAME) {
   const folder = mkdtempSync(join(tmpdir(), "paws-identity-move-"));
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
   mkdirSync(join(folder, "src"));
@@ -89,7 +91,7 @@ const saved = (db: Db) =>
     };
   });
 
-async function fixture() {
+async function fixture({ name, from, to } = ACCESSIBILITY) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -100,7 +102,7 @@ async function fixture() {
       ...{ createdAt: NOW, updatedAt: NOW },
     }),
   );
-  const next = await packed(NEW, "0.2.0");
+  const next = await packed(to, "0.2.0", name);
   // Why: This Paws no longer packs or installs the old kind, so the row stands in for what an older one saved.
   const old = { ...next.manifest, kind: "stage", version: "0.1.0", sha256: "0".repeat(64) };
   await storePlugin(db, old, new Uint8Array([1]));
@@ -116,7 +118,7 @@ async function fixture() {
         ...{ expectedRevision: 0, values: { level: pluginId.length } },
       }),
     );
-  for (const [i, id] of [OLD, `${OLD}-old`, OTHER].entries()) {
+  for (const [i, id] of [from, `${from}-old`, OTHER].entries()) {
     const row = { revision: i + 3, schemaVersion: 1, values: { level: `from ${i}` } };
     await put(`plugin-settings.v1:installation:${id}`, row);
     await put(`plugin-settings.v1:workspace:${workspace.id}:${id}`, row);
@@ -124,7 +126,7 @@ async function fixture() {
     expect(await scoped(id, "member", userId)).toBe(1);
     expect(await scoped(id, "repository", "acme/shop")).toBe(1);
   }
-  await put(`workspace-plugins-off:${workspace.id}`, { revision: 4, off: [OTHER, OLD] });
+  await put(`workspace-plugins-off:${workspace.id}`, { revision: 4, off: [OTHER, from] });
   await put(`workspace-plugins-off:${second}`, { revision: 7, off: [OTHER] });
   const packages = createPluginPackages({
     store: db,
@@ -134,73 +136,79 @@ async function fixture() {
   return { db, workspaceId: workspace.id, second, userId, old, next, put, packages };
 }
 
-test("installing the new kind moves every saved row once and leaves other plugins alone", async () => {
-  const { db, workspaceId, second, old, next } = await fixture();
-  const before = await saved(db);
-  expect(await install(db, next.path)).toEqual({
-    code: 0,
-    text: "Installed Shown (accessibility) 0.2.0.\nStart or restart Paws to run it.",
-  });
-  const after = await saved(db);
+test.each(MOVED)(
+  "installing the new kind of $id moves every saved row once and leaves other plugins alone",
+  async (move) => {
+    const { id, name, from, to } = move;
+    const { db, workspaceId, second, old, next } = await fixture(move);
+    const before = await saved(db);
+    expect(await install(db, next.path)).toEqual({
+      code: 0,
+      text: `Installed Shown (${id}) 0.2.0.\nStart or restart Paws to run it.`,
+    });
+    const after = await saved(db);
 
-  const own = (row: string) => row.includes(NAME);
-  expect(after.packages.filter(own).map((row) => JSON.parse(row))).toMatchObject([
-    { version: "0.2.0", kind: "extension", pluginId: "accessibility" },
-  ]);
-  expect(after.packages.filter((row) => !own(row))).toEqual(
-    before.packages.filter((row) => !own(row)),
-  );
-  // Why: Apart from the ID, only the switches change: their revision and the time they were saved.
-  const renamed = (row: string) => row.replace(/stage:accessibility(?!-)/, NEW);
-  const switches = (row: string) => row.includes(`workspace-plugins-off:${workspaceId}`);
-  expect(after.settings.filter((row) => !switches(row))).toEqual(
-    before.settings
-      .filter((row) => !switches(row))
-      .map(renamed)
-      .sort(),
-  );
-  expect(after.scoped).toEqual(before.scoped.map(renamed).sort());
-  expect(JSON.parse(JSON.parse(after.settings.find(switches)!).value)).toEqual({
-    revision: 5,
-    off: [NEW, OTHER],
-  });
-  expect(after.settings.join()).toContain(second);
+    const own = (row: string) => row.includes(name);
+    expect(after.packages.filter(own).map((row) => JSON.parse(row))).toMatchObject([
+      { version: "0.2.0", kind: "extension", pluginId: id },
+    ]);
+    expect(after.packages.filter((row) => !own(row))).toEqual(
+      before.packages.filter((row) => !own(row)),
+    );
+    // Why: Apart from the ID, only the switches change: their revision and the time they were saved.
+    const renamed = (row: string) => row.replace(new RegExp(`${from}(?!-)`), to);
+    const switches = (row: string) => row.includes(`workspace-plugins-off:${workspaceId}`);
+    expect(after.settings.filter((row) => !switches(row))).toEqual(
+      before.settings
+        .filter((row) => !switches(row))
+        .map(renamed)
+        .sort(),
+    );
+    expect(after.scoped).toEqual(before.scoped.map(renamed).sort());
+    expect(JSON.parse(JSON.parse(after.settings.find(switches)!).value)).toEqual({
+      revision: 5,
+      off: [to, OTHER],
+    });
+    expect(after.settings.join()).toContain(second);
 
-  const added = after.audit.filter((row) => !before.audit.includes(row));
-  expect(added.map((row) => JSON.parse(row).subject)).toEqual([
-    `${NAME}@0.2.0 from a file on the command line, SHA-256 ${next.manifest.sha256}, in place of ${OLD} 0.1.0, SHA-256 ${old.sha256}`,
-  ]);
+    const added = after.audit.filter((row) => !before.audit.includes(row));
+    expect(added.map((row) => JSON.parse(row).subject)).toEqual([
+      `${name}@0.2.0 from a file on the command line, SHA-256 ${next.manifest.sha256}, in place of ${from} 0.1.0, SHA-256 ${old.sha256}`,
+    ]);
 
-  expect(await install(db, next.path)).toMatchObject({ code: 0 });
-  expect(await saved(db)).toEqual(after);
-  // Why: The way back is the backup, so the old kind is gone, also for our own package.
-  expect(await pack(OLD, "0.3.0")).toMatchObject({
-    code: 1,
-    errors: [
-      expect.stringContaining(`The ID "accessibility" belongs to one of Paws' own plugins.`),
-    ],
-  });
-});
+    expect(await install(db, next.path)).toMatchObject({ code: 0 });
+    expect(await saved(db)).toEqual(after);
+    // Why: The way back is the backup, so the old kind is gone, also for our own package.
+    expect(await pack(from, "0.3.0", name)).toMatchObject({
+      code: 1,
+      errors: [expect.stringContaining(`The ID "${id}" belongs to one of Paws' own plugins.`)],
+    });
+  },
+);
 
-test("a move that is cut off after its last write leaves everything as it was", async () => {
-  const { db, next } = await fixture();
-  const before = await saved(db);
-  let written = false;
-  const cut = Object.assign(Object.create(db) as Db, {
-    transaction: (steps: Parameters<Db["transaction"]>[0]) =>
-      db.transaction(function* (q) {
-        yield* steps(q);
-        written = (yield* q.all(q.orm.select().from(q.t.pluginPackage))).some(
-          ({ kind }) => kind === "extension",
-        );
-        throw new Error("cut off");
-      }),
-  });
-  await expect(install(cut, next.path)).rejects.toThrow("cut off");
-  expect(written).toBe(true);
-  expect(await saved(db)).toEqual(before);
-  expect(await install(db, next.path)).toMatchObject({ code: 0 });
-});
+test.each(MOVED)(
+  "a move of $id that is cut off after its last write leaves everything as it was",
+  async (move) => {
+    const { db, next } = await fixture(move);
+    const before = await saved(db);
+    let written = false;
+    const cut = Object.assign(Object.create(db) as Db, {
+      transaction: (steps: Parameters<Db["transaction"]>[0]) =>
+        db.transaction(function* (q) {
+          yield* steps(q);
+          written = (yield* q.all(q.orm.select().from(q.t.pluginPackage))).some(
+            ({ kind }) => kind === "extension",
+          );
+          throw new Error("cut off");
+        }),
+    });
+    await expect(install(cut, next.path)).rejects.toThrow("cut off");
+    expect(written).toBe(true);
+    expect(await saved(db)).toEqual(before);
+    expect(await install(db, next.path)).toMatchObject({ code: 0 });
+    expect((await saved(db)).packages.filter((row) => row.includes(move.name))).toHaveLength(1);
+  },
+);
 
 test("a new ID that is taken, or a row that Paws can't move, changes nothing", async () => {
   const { db, workspaceId, next, put } = await fixture();

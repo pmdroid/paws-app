@@ -128,11 +128,11 @@ test("a check that can't run blocks with its reason, also when its plugin goes a
   }
 });
 
-test("a visual stage receipt stays pending across verification until its exact evidence is approved", async () => {
+test("a result that asks a person stays pending across verification until exactly that is approved", async () => {
   const root = await mkdtemp(join(tmpdir(), "verify-visual-"));
   try {
     let runs = 0;
-    let approved = false;
+    let approved = "";
     const ref = { id: "shot", sha256: "a".repeat(64) };
     const registry: VerifyStages = {
       async resolve() {
@@ -142,10 +142,14 @@ test("a visual stage receipt stays pending across verification until its exact e
           inputDigests: { scenario: "approved" },
           async run() {
             runs++;
-            return { kind: "visual_review", evidence: [ref] };
+            return {
+              kind: "needs_approval",
+              question: "Is that right?",
+              show: [{ kind: "image", title: "Shelf", file: ref }],
+            };
           },
-          async reviewed(head, evidence) {
-            return approved && head === "head" && evidence[0]?.sha256 === ref.sha256;
+          async approved(head, digest) {
+            return approved === `${head}:${digest}`;
           },
         };
       },
@@ -171,13 +175,15 @@ test("a visual stage receipt stays pending across verification until its exact e
       await verifyItems(decision, policy, registry, root, execute ? "visual" : undefined);
       return decision.items[0]!;
     };
-    expect(await check("head")).toMatchObject({
+    const asked = await check("head");
+    expect(asked).toMatchObject({
       state: "missing",
+      message: "Is that right?",
       stage: { visualReview: true, evidence: [ref] },
     });
     expect(await check("head", false)).toMatchObject({ state: "missing" });
     expect(runs).toBe(1);
-    approved = true;
+    approved = `head:${asked.stage!.approval!.digest}`;
     expect(await check("head", false)).toMatchObject({ state: "passed" });
     expect(await check("new")).toMatchObject({ state: "missing" });
     expect(runs).toBe(2);

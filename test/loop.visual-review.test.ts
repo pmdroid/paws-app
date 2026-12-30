@@ -1368,7 +1368,11 @@ test("a real stage asks through normal Closeout, resumes on human approval, and 
         });
         evidence.push(await context.storeEvidence({ displayName: name, source }));
       }
-      return { kind: "visual_review", evidence };
+      return {
+        kind: "needs_approval",
+        question: "Is this right?",
+        show: evidence.map((file, index) => ({ kind: "image", title: `Picture ${index}`, file })),
+      };
     }),
     implement(worktree, n) {
       if (n === 1) writeFileSync(path.join(worktree, "README.md"), "updated screen\n");

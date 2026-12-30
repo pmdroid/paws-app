@@ -27,6 +27,7 @@ import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
 import { missingStage, runPluginCli, startInstalledPlugins } from "../src/plugin-packages";
 import { tempStore } from "./pglite";
+import { screenshotPng } from "./png";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const root = resolve(import.meta.dir, "..");
@@ -128,7 +129,7 @@ async function closeout(kind: string, config: object) {
   const saved: { displayName: string; source: Blob }[] = [];
   const signal = new AbortController();
 
-  type Page = [status: number, result: unknown];
+  type Page = [status: number, result: unknown, picture?: Uint8Array];
   async function check(
     installed: Awaited<ReturnType<typeof start>>,
     read: (
@@ -147,6 +148,7 @@ async function closeout(kind: string, config: object) {
       repository: "acme/shop",
       signal: signal.signal,
       async assertCurrent() {},
+      async reportProgress() {},
       missing: async (id) => missingStage(installed, await db.run(pluginPackagesSteps), id),
       off: async () =>
         (await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id))).off.includes(off)
@@ -179,8 +181,14 @@ async function closeout(kind: string, config: object) {
             const { width } = browser.viewport;
             const rows = [];
             for (const path of browser.paths) {
-              const [status, result] = await read(browser.on, path, width, browser.colorScheme);
-              rows.push({ path, status, result, screenshotBase64: PNG });
+              const [status, result, picture] = await read(
+                browser.on,
+                path,
+                width,
+                browser.colorScheme,
+              );
+              const screenshotBase64 = picture ? Buffer.from(picture).toString("base64") : PNG;
+              rows.push({ path, status, result, screenshotBase64 });
             }
             return browserReport(rows);
           },
@@ -482,4 +490,50 @@ test("the packed Accessibility check runs in a Closeout, and says why it can't w
     state: "unsupported",
     message: "look needs the accessibility plugin, which can't run because this work was stopped.",
   });
+}, 60_000);
+
+test("the packed Screenshots check asks about new, deleted and changed pages in a Closeout, for each commit anew", async () => {
+  const paths = ["/", "/new", "/old", "/same"];
+  const work = await closeout("screenshots", { paths, approval: "human" });
+  const file = await packed(work.db, join(root, "packages/plugin-screenshots"));
+  expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+  const paws = await start(work.db);
+  expect(paws.stages.map(({ plugin }) => plugin.definition)).toMatchObject([
+    { kind: "extension", name: "screenshots" },
+  ]);
+  const [white, dark] = [0xffffff, 0x222222].map((rgb) => screenshotPng(100, 100, [], rgb));
+  const site = (on: "base" | "head", path: string): [number, unknown, Uint8Array] => [
+    path === (on === "base" ? "/new" : "/old") ? 404 : 200,
+    null,
+    on === "head" && path === "/" ? dark! : white!,
+  ];
+  const asked = await check(site);
+  expect(asked).toMatchObject({
+    state: "missing",
+    message: "These pages look different. Is that right?",
+    stage: { displayName: "Screenshot comparison", visualReview: true, approval: { draw: true } },
+  });
+  expect(asked!.stage!.approval!.show.map(({ kind, title }) => `${kind} ${title}`)).toEqual([
+    "text What changed",
+    ...["desktop", "phone"].flatMap((size) => [
+      `compare / (${size})`,
+      `image /new (${size}): new page`,
+      `image /old (${size}): deleted page`,
+    ]),
+  ]);
+  // Why: The same pictures on another commit are another question.
+  work.next();
+  const again = await check(site);
+  expect(again).toMatchObject({ state: "missing", stage: { visualReview: true } });
+  expect(again!.stage!.approval!.digest).not.toBe(asked!.stage!.approval!.digest);
+  work.next();
+  expect(await check(() => [200, null, white])).toMatchObject({ state: "passed" });
+  work.next();
+  expect(
+    await check((on) => [200, null, on === "head" ? new Uint8Array([1]) : white]),
+  ).toMatchObject({ state: "invalid" });
+
+  async function check(read: Parameters<typeof work.check>[1]) {
+    return (await work.check(paws, read)).look;
+  }
 }, 60_000);
