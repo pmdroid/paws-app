@@ -1,10 +1,5 @@
 import { z } from "zod";
-import {
-  PLUGIN_FIELD_KINDS,
-  PLUGIN_PAGE_PROBLEMS,
-  PLUGIN_PAGES_PATH,
-  PLUGIN_PRESS_KINDS,
-} from "../dashboard";
+import { PLUGIN_FIELD_KINDS, PLUGIN_PAGE_PROBLEMS, PLUGIN_PRESS_KINDS } from "../dashboard";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { PAGE_ICONS } from "../plugins";
 
@@ -52,13 +47,13 @@ const refused = { 400: problem, 403: problem, 404: problem, 409: problem };
 export const pageContracts = {
   list: route({
     method: "GET",
-    path: PLUGIN_PAGES_PATH,
+    path: "/api/plugin-pages",
     summary: "List the pages of running plugins that this person may open",
     responses: { 200: z.object({ pages: z.object(link).array() }) },
   }),
   page: route({
     method: "GET",
-    path: `${PLUGIN_PAGES_PATH}/:plugin`,
+    path: "/api/plugin-pages/:plugin",
     summary: "Read the rows of a plugin's page",
     responses: {
       200: z.object({ page, rows: row.array(), total: number, next: text.nullable() }),
@@ -67,13 +62,13 @@ export const pageContracts = {
   }),
   row: route({
     method: "GET",
-    path: `${PLUGIN_PAGES_PATH}/:plugin/rows/:row`,
+    path: "/api/plugin-pages/:plugin/rows/:row",
     summary: "Read one row of a plugin's page",
     responses: { 200: z.object({ page, row, presses: press.array() }), ...refused },
   }),
   press: route({
     method: "POST",
-    path: `${PLUGIN_PAGES_PATH}/:plugin/press`,
+    path: "/api/plugin-pages/:plugin/press",
     summary: "Press a button on a row of a plugin's page",
     request: z.strictObject({
       id: z.uuid(),

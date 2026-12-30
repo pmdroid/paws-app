@@ -163,15 +163,16 @@ const cursorText = (cursor: PluginPageCursor) =>
   Buffer.from(JSON.stringify([cursor.value, cursor.id])).toString("base64url");
 function cursorOf(text: string | null): PluginPageCursor | null {
   if (text === null) return null;
+  const wrong = new PageProblem("invalid", "Paws can't go on from here. Open the page again.");
   try {
     const [value, id] = JSON.parse(Buffer.from(text, "base64url").toString()) as unknown[];
     if (typeof value === "string") JSON.parse(value);
     if ((typeof value === "string" || value === null) && Number.isSafeInteger(id))
       return { value, id: id as number };
   } catch {
-    // Why: It falls through to the same answer as a cursor of another shape.
+    throw wrong;
   }
-  throw new PageProblem("invalid", "Paws can't go on from here. Open the page again.");
+  throw wrong;
 }
 
 /* Security: Everything that names work or an address is decided here, for this person. The browser only draws it. */
