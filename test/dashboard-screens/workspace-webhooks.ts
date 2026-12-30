@@ -11,6 +11,7 @@ const view = {
   eventTypes: [
     "question.opened",
     "question.answered",
+    "needs_input.reminder",
     "pull_request.opened",
     "pull_request.ready",
     "pull_request.merged",
@@ -23,7 +24,7 @@ const view = {
       id: "hoot",
       url: "https://hoot.example.com/callbacks/paws",
       projectId: null,
-      events: ["question.opened", "pull_request.ready", "item.failed"],
+      events: ["question.opened", "needs_input.reminder", "pull_request.ready", "item.failed"],
       enabled: true,
       verified: true,
       deliveries: [

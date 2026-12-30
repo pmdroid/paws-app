@@ -243,6 +243,11 @@ type QuestionAnswerRow = {
   answerEventKey: string | null;
 };
 
+function* endApprovalReminderSteps(q: Q, id: string) {
+  const w = q.t.waitRecord;
+  yield* q.exec(q.orm.delete(w).where(and(eq(w.questionId, id), eq(w.reason, "head_approval"))));
+}
+
 export function* markQuestionAnsweredSteps(q: Q, id: string, answer: QuestionAnswerRow) {
   const { question } = q.t;
   const updated = yield* q.all(
@@ -252,12 +257,14 @@ export function* markQuestionAnsweredSteps(q: Q, id: string, answer: QuestionAns
       .where(and(eq(question.id, id), eq(question.status, "open"), isNull(question.cancelledAt)))
       .returning({ id: question.id }),
   );
+  if (updated.length) yield* endApprovalReminderSteps(q, id);
   return updated.length > 0;
 }
 
 export function* setQuestionCancelledSteps(q: Q, id: string, now: number) {
   const { question } = q.t;
   yield* q.exec(q.orm.update(question).set({ cancelledAt: now }).where(eq(question.id, id)));
+  yield* endApprovalReminderSteps(q, id);
 }
 
 export function* promoteQuestionRowSteps(q: Q, id: string, now: number) {

@@ -1,3 +1,4 @@
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
 import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
@@ -782,6 +783,24 @@ async function scheduleFor(
   if (!result.ok) throw new Error(result.refusal.message);
   return result.schedule;
 }
+
+test("saved work and a scheduled proposal still wait silently after a week", async () => {
+  const db = await openStore();
+  const clock = new FakeClock(Date.UTC(2026, 9, 31, 12));
+  const saved = await saveWork(db, request({ actor: ADA, now: clock.now() }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { now: clock.now() });
+  clock.advance(schedule.nextOccurrence! - clock.now());
+  await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: clock.now() });
+  await subscribeToReminders(db, ADA.workspaceId);
+  clock.advance(7 * DAY);
+  const report = await sweepLiveness(db, clock.now());
+  expect(report.items.map((row) => [row.state, row.driver])).toEqual([
+    ["proposed", "person"],
+    ["proposed", "person"],
+  ]);
+  expect(await reminders(db)).toEqual({ notes: [], events: [] });
+});
 
 test("one proposal per local occurrence", async () => {
   const db = await openStore();

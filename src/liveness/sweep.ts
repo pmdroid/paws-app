@@ -10,6 +10,8 @@ import {
   emitJobReady,
   enqueueJobOnceSteps,
   failWorkItemSteps,
+  reminderTargetSteps,
+  enqueueWorkspaceWebhookSteps,
   getJobSteps,
   getWorkItemSteps,
   listWaitsSteps,
@@ -20,7 +22,7 @@ import {
   updateWaitSteps,
 } from "../db";
 import { journalCaught } from "../journal";
-import { askSteps } from "../loop";
+import { askSteps, postNoteSteps } from "../loop";
 import { SCHEDULER_TICK_MS } from "../scheduler";
 import { itemDriversSteps } from "./drivers";
 import type { ItemDriver } from "./http-contracts";
@@ -52,6 +54,33 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
   yield* updateWaitSteps(q, wait, { questionId: question.id });
 }
 
+function* remindSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: number) {
+  const { questionId, since } = wait;
+  const target = yield* reminderTargetSteps(q, item, questionId, since);
+  if (!target) {
+    if (questionId) yield* updateWaitSteps(q, wait, { questionId: null });
+    yield* clearWaitSteps(q, item.id, wait.reason, now);
+    return;
+  }
+  const text = questionId ? "Review the commit" : "Decide whether to start this work";
+  yield* postNoteSteps(
+    q,
+    item.sessionId,
+    item,
+    `This has been waiting for your decision for a day. [${text}](${target})`,
+    `needs-input-reminder:${item.id}:${questionId ?? since}`,
+    now,
+  );
+  yield* enqueueWorkspaceWebhookSteps(q, {
+    type: "needs_input.reminder",
+    itemId: item.id,
+    questionId,
+    since,
+    now,
+  });
+  yield* updateWaitSteps(q, wait, { deadlineAt: null, atDeadline: null });
+}
+
 function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean) {
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
   if (!item || item.state !== driver.state || item.cancelRequested) return false;
@@ -73,6 +102,10 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
       drive = true;
     }
     if (wait.deadlineAt === null || wait.deadlineAt > now) continue;
+    if (wait.reason === "start_request" || wait.reason === "head_approval") {
+      yield* remindSteps(q, item, wait, now);
+      continue;
+    }
     if (wait.questionId) {
       const current = yield* questionRowByIdSteps(q, wait.questionId);
       if (current?.status === "open" && current.cancelledAt === null) continue;
