@@ -7,6 +7,7 @@ import {
   openQuestionRowSteps,
   changeProjectControlsSteps,
   insertQueuedItem,
+  recordLinearInstallation,
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
@@ -159,6 +160,14 @@ test("projects share running capacity across people and queued starts, without a
             [a, b].map((projectId) => ({ workspaceId, projectId, teamId: "team", seenAt: 1 })),
           ),
     );
+    await recordLinearInstallation(db, {
+      organizationId: "org-1",
+      oauthClientId: "app",
+      appUserId: "app-user",
+      sessionId: "session",
+      teamId: "team",
+      observedAtMs: NOW,
+    });
     for (const [index, projectId] of [a, a, b, b, null].entries()) {
       const id = "task-" + index;
       const user = index % 2 ? "ben" : "ada";

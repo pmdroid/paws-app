@@ -132,7 +132,13 @@ export function* usageLimitWaitsSteps(q: Q) {
 
 export type QueueHold = {
   itemId: string;
-  reason: "runner_setup" | "sign_in" | "policy_outage" | "code_host_missing" | "admission_failed";
+  reason:
+    | "project_limit"
+    | "runner_setup"
+    | "sign_in"
+    | "policy_outage"
+    | "code_host_missing"
+    | "admission_failed";
   line: string;
   detail?: { repository: string };
 };

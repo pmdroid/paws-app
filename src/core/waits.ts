@@ -13,6 +13,7 @@ export const SLOT_WAITS = ["issue_vm", "usage_limit", "capacity", "model", "runn
 export const QUEUE_WAITS = [
   ...HOLD_REASONS,
   ...SLOT_WAITS,
+  "project_limit",
   "admission_failed",
   "policy_outage",
   "code_host_missing",
@@ -42,6 +43,7 @@ function queued(line: string, shared = false) {
 
 export const WAIT_REASONS = {
   blocked: wait("blocked by another issue"),
+  project_limit: queued("Waiting for a project slot"),
   project: queued("its project has not released it yet"),
   cap: queued("its owner already runs the most tasks at once"),
   slot: queued("no free slot on any runner"),

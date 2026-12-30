@@ -1328,6 +1328,14 @@ async function admit(
                 : [],
         });
     for (const { item, capped } of waiting) {
+      if (projectWait.has(item.id)) {
+        additional.push({
+          itemId: item.id,
+          reason: "project_limit",
+          line: waitingFor.get(item.id)!.text,
+        });
+        continue;
+      }
       const noRunner = capped ? null : yield* noRunnerLine(item.id);
       holds.push({
         itemId: item.id,
