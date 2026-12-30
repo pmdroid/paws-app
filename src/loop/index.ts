@@ -38,7 +38,7 @@ export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, halt, askSteps } from "./operations";
 export { decideLinkAsk } from "./link-ask";
-export { VISUAL_REVIEW_NEEDS_LINK } from "./visual-review";
+export { VISUAL_REVIEW_NEEDS_LINK, postNoteSteps } from "./visual-review";
 export {
   failedReviewFindings,
   inertMarkdown,

@@ -10,6 +10,9 @@ import {
   openPglite,
   postgresDb,
   listWaitsSteps,
+  listOutbox,
+  webhookEnvelopeForOrigin,
+  type WebhookDelivery,
   getWorkItemSteps,
   itemOwnerUserIdSteps,
   mcpStartRequestSteps,
@@ -24,6 +27,7 @@ import {
   decideMcpStart,
   type RuntimeReadScope,
 } from "../src/mcp";
+import { workspaceWebhookDeliverer } from "../src/workspace-webhooks";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -109,7 +113,7 @@ async function seedStore(db: Db) {
         label: "Probe",
         scopes: ["paws:runtime:read", "paws:work:write"],
         repositories: null,
-        expiresAt: 10_000_000,
+        expiresAt: 10 * DAY,
         now: 1,
       }),
     );
@@ -449,6 +453,34 @@ test("an open MCP request gets one note and one webhook after a day, even across
     await sweepLiveness(restarted, clock.now());
     expect(await reminders(restarted)).toEqual(sent);
     expect(await needsInput(restarted, "bo")).toMatchObject([{ itemId, askedAt: 100 }]);
+    const row = (await listOutbox(restarted)).find((entry) => entry.op === "needs_input.reminder")!;
+    expect(
+      webhookEnvelopeForOrigin((row.payload as WebhookDelivery).event, ORIGIN).data,
+    ).toMatchObject({
+      answer_url: ORIGIN + path,
+      requested_at: 100,
+    });
+    expect(
+      (
+        await decideMcpStart(restarted, {
+          workspaceId: actor.workspaceId,
+          deciderId: "bo",
+          itemId,
+          decision: "refuse",
+          readRepository: readable,
+          now: clock.now(),
+        })
+      ).ok,
+    ).toBe(true);
+    const deliver = workspaceWebhookDeliverer({
+      store: restarted,
+      secretsDir: dir,
+      transport: { resolve: async () => [] },
+      origin: ORIGIN,
+    });
+    await expect(
+      deliver(row, { signal: new AbortController().signal, isCurrent: async () => true }),
+    ).rejects.toThrow("no longer current");
   } finally {
     await pg.$client.close();
     rmSync(dir, { recursive: true, force: true });

@@ -1481,11 +1481,15 @@ test.each(["high-risk", "MCP"] as const)(
     await sweepLiveness(db, clock.now());
     clock.advance(6 * DAY);
     await sweepLiveness(db, clock.now());
-    const path = `/dashboard/issues/${itemId}#risk`;
+    const decisionPath = `/dashboard/issues/${itemId}#risk`;
     expect(await reminders(db)).toEqual({
-      notes: [expect.objectContaining({ sessionId, body: expect.stringContaining(path) })],
+      notes: [expect.objectContaining({ sessionId, body: expect.stringContaining(decisionPath) })],
       events: [
-        expect.objectContaining({ item_id: itemId, question_id: question.id, answer_url: path }),
+        expect.objectContaining({
+          item_id: itemId,
+          question_id: question.id,
+          answer_url: decisionPath,
+        }),
       ],
     });
     expect((await findOpenQuestion(db, sessionId))?.id).toBe(question.id);

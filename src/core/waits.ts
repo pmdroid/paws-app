@@ -12,6 +12,10 @@ export type DeadlineAction = "ask" | "retry" | "fail";
 export const WAIT_INTERVAL = 60_000;
 export const WAIT_QUESTION = "wait-deadline:";
 
+function reminder(line: string) {
+  return { ...wait(line), deadlineAfter: 24 * 60 * 60_000, atDeadline: "ask" as const };
+}
+
 function wait(line: string, shared = false) {
   return {
     line,
@@ -25,6 +29,8 @@ function wait(line: string, shared = false) {
 }
 
 export const WAIT_REASONS = {
+  start_request: reminder("Waiting for a person to start the work"),
+  head_approval: reminder("Waiting for approval of the commit"),
   blocked: wait("blocked by another issue"),
   project: wait("its project has not released it yet"),
   cap: wait("its owner already runs the most tasks at once"),

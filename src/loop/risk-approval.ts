@@ -14,6 +14,7 @@ import {
   listLinkAsksSteps,
   mcpWorkOriginSteps,
   openLinkAsksSteps,
+  recordWaitSteps,
   saveCheckpointSteps,
   saveRiskFixSteps,
   workspaceMemberSteps,
@@ -236,8 +237,8 @@ export async function askRiskApproval(
   const why = broken
     ? `${riskAskDetail(risk, fix)}\n\nThis file doesn't parse: ${broken}`
     : riskAskDetail(risk, fix);
-  await store.transaction((q) =>
-    askWithLinkSteps(q, {
+  await store.transaction(function* (q) {
+    const { question } = yield* askWithLinkSteps(q, {
       item,
       runId: item.currentRunId,
       kind: "risk",
@@ -256,8 +257,14 @@ export async function askRiskApproval(
           }
         : {}),
       now: input.now,
-    }),
-  );
+    });
+    if (question.status === "open")
+      yield* recordWaitSteps(
+        q,
+        { itemId: item.id, reason: "head_approval", questionId: question.id, lookAt: null },
+        question.createdAt,
+      );
+  });
   emitJobReady(store);
   return "asked";
 }
