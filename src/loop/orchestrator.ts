@@ -495,7 +495,6 @@ import {
   syncSteps,
   applyWorkCommand,
   type ConfirmedRemoteMerge,
-  clearQueueWait,
   closeoutHeadsStartedSteps,
   enqueueJobOnceSteps,
   enqueueJobSteps,
@@ -2229,7 +2228,7 @@ export class Orchestrator {
             if (yield* context.isCurrentSteps(q))
               yield* closeActiveRunSteps(q, item.currentRunId!, now);
           });
-        const wait = await nextRunnerWait(waits, job, error);
+        const wait = await nextRunnerWait(waits, job, error, true);
         if (
           wait &&
           (await waitForRunnerSlot(
@@ -9804,6 +9803,7 @@ export class Orchestrator {
         const entry = this.repositoryAdmissions.get(itemId);
         return entry?.version === version ? (entry.repository ?? undefined) : undefined;
       },
+      queueStartTimeoutHours: this.queueStartTimeoutHours(),
       ...(await this.options.scheduling?.()),
       signal,
       ...(this.options.codeHostMissing ? { codeHostMissing: true } : {}),
@@ -10073,7 +10073,6 @@ export class Orchestrator {
         continue;
       }
       if (item.state !== "queued") continue;
-      await clearQueueWait(this.store, item.id);
       const use = missing ? undefined : await this.implementerUse(item);
       const need = missing ?? (use && (await this.options.runnerSetupNeed?.(item.id, use, now)));
       if (need?.reason === "no-runner" && (await this.options.canCreateIssueVm?.(item.id, now)))
@@ -10119,7 +10118,6 @@ export class Orchestrator {
       jobCurrentSteps: (q, itemId) => this.jobCurrentSteps(q, itemId),
       askMissingModelSteps: (q, item, missing) => this.askMissingModelSteps(q, item, missing),
       fixAttemptLimitSteps: (q, item, reason) => this.fixAttemptLimitSteps(q, item, reason),
-      queueStartTimeoutHours: () => this.queueStartTimeoutHours(),
     };
   }
 

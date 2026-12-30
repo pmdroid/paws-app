@@ -73,7 +73,7 @@ test("a missing driver is reported until pickup is enabled for that state", asyn
 
 test("look_at does not wake healthy work early and display clocks do not mask missing work", async () => {
   const { db } = await setup();
-  await db.transaction((q) => recordWaitSteps(q, { itemId: "a", reason: "queue_clock" }, NOW));
+  await db.transaction((q) => recordWaitSteps(q, { itemId: "a", reason: "item_clock" }, NOW));
   expect((await sweepLiveness(db, NOW)).counts.none).toBe(1);
   await db.transaction((q) =>
     recordWaitSteps(q, { itemId: "a", reason: "capacity", lookAt: NOW + 100 }, NOW),

@@ -3,7 +3,8 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } f
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { syncWaitsSteps } from "./wait-record";
-import { HOLD_REASONS, holdLine, JOB_KIND, OWNER_CAP_WAIT, ulid } from "../core";
+import { DEFAULT_QUEUE_START_TIMEOUT_HOURS } from "../config";
+import { SLOT_WAITS, HOLD_REASONS, holdLine, JOB_KIND, OWNER_CAP_WAIT, ulid } from "../core";
 
 export type ItemHoldReason = (typeof HOLD_REASONS)[number];
 export type ItemHold = {
@@ -13,6 +14,8 @@ export type ItemHold = {
   files?: string[];
   start?: true;
   overlapBlockerId?: string;
+  queueReason?: (typeof SLOT_WAITS)[number];
+  until?: number;
 };
 
 const FINISHED = new Set(["completed", "merged", "cancelled"]);
@@ -24,14 +27,14 @@ export function* listItemHoldsSteps(q: Q) {
     q.orm
       .select({ itemId: r.itemId, reason: r.reason, detail: r.detail })
       .from(r)
-      .where(inArray(r.reason, HOLD_REASONS))
+      .where(inArray(r.reason, [...HOLD_REASONS, ...SLOT_WAITS]))
       .orderBy(asc(r.itemId)),
   );
   return rows.map(({ itemId, reason, detail }): ItemHold => {
     const { blockers = [], files } = detail as Pick<ItemHold, "blockers" | "files">;
     return {
       itemId,
-      reason: reason as ItemHoldReason,
+      reason: (detail.hold ?? reason) as ItemHoldReason,
       blockers,
       ...(files?.length ? { files } : {}),
     };
@@ -120,27 +123,45 @@ export function* usageLimitWaitsSteps(q: Q) {
   }));
 }
 
-export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date.now()) {
+export type QueueHold = {
+  itemId: string;
+  reason: "runner_setup" | "sign_in" | "policy_outage" | "code_host_missing";
+  line: string;
+  detail?: { repository: string };
+};
+
+export function* saveItemHoldsSteps(
+  q: Q,
+  holds: readonly ItemHold[],
+  now = Date.now(),
+  extra: QueueHold[] = [],
+  hours = DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+) {
   yield* lockItemHoldsSteps(q);
   const requested = new Map(holds.map((hold) => [hold.itemId, hold]));
   const waits = [...requested.values()].map((hold) => {
-    const { itemId, reason, ...detail } = hold;
-    return { itemId, reason, line: holdLine(hold), detail };
+    const { itemId, reason, queueReason, ...detail } = hold;
+    return {
+      itemId,
+      reason: queueReason ?? reason,
+      line: holdLine(hold),
+      detail: queueReason ? { ...detail, hold: reason } : detail,
+    };
   });
-  const { before, after } = yield* syncWaitsSteps(q, waits, now);
+  const { before, after } = yield* syncWaitsSteps(q, [...waits, ...extra], now, hours * 3_600_000);
   const previous = new Map(before.map((wait) => [wait.itemId, wait]));
-  const kept = new Set(after.map((wait) => wait.itemId));
   const changes: ItemHoldChange[] = [];
-  for (const { itemId } of before) {
-    if (kept.has(itemId)) continue;
+  for (const { itemId, detail } of before) {
+    if (requested.has(itemId) || !detail.blockers) continue;
     yield* closeHoldIntervalSteps(q, itemId, now);
     changes.push({ itemId, held: null });
   }
-  for (const { itemId, line } of after) {
-    const hold = requested.get(itemId)!;
+  for (const { itemId, line, reason } of after) {
+    const hold = requested.get(itemId);
+    if (!hold) continue;
     const old = previous.get(itemId);
     const moved =
-      old?.reason !== hold.reason ||
+      old?.reason !== reason ||
       old.detail.overlapBlockerId !== hold.overlapBlockerId ||
       JSON.stringify(old.detail.blockers) !== JSON.stringify(hold.blockers);
     if (moved) yield* openHoldIntervalSteps(q, hold, now);

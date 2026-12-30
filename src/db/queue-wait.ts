@@ -1,32 +1,6 @@
 import { asc, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
-import { clearWaitSteps, recordWaitSteps } from "./wait-record";
 import type { QueueWaitingFor } from "./runner-verdicts";
-
-export function queueWaitSince(
-  db: Db,
-  itemId: string,
-  version: number,
-  now: number,
-): Promise<number> {
-  return db.transaction(function* (q) {
-    const record = yield* recordWaitSteps(
-      q,
-      { itemId, reason: "queue_clock", detail: { version } },
-      now,
-    );
-    return record.since;
-  });
-}
-
-/* Why: Forget when an item began waiting for a slot, so its start timeout counts from the next
- * wait.
- */
-export function clearQueueWait(db: Db, itemId: string): Promise<void> {
-  return db.transaction(function* (q) {
-    yield* clearWaitSteps(q, itemId, "queue_clock", Date.now());
-  });
-}
 
 export type QueuePosition = {
   itemId: string;

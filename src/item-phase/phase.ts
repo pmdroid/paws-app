@@ -294,6 +294,13 @@ function queuedPhase(
     return { code: `setup_${setup.reason}`, text, kind: "attention", since: setup.since };
   }
   const hold = sources.holds.get(item.id);
+  if (hold?.queueLine)
+    return {
+      code: hold.queueLine.code,
+      text: fullDetail(audience) ? hold.queueLine.text : "Waiting for setup",
+      kind: "waiting",
+      since: hold.since,
+    };
   const settingUp = vmSetupPhase(hold, vm);
   if (settingUp) return settingUp;
   const held = hold && holdPhase(audience, hold);

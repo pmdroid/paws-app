@@ -142,7 +142,6 @@ export function* itemDriversSteps(
             (row) =>
               row.itemState === state &&
               row.reason !== "item_clock" &&
-              row.reason !== "queue_clock" &&
               row.reason !== sources.holds.get(id)?.reason,
           );
         if (record) return wait(record.reason, record.since, record.line);

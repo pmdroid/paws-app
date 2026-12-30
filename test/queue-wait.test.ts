@@ -7,7 +7,6 @@ import {
   OutboxDispatcher,
   applyWorkItemEvent,
   bindLinearSessionTask,
-  clearQueueWait,
   enqueueJob,
   ensureLinearSession,
   getQueuePosition,
@@ -20,7 +19,6 @@ import {
   holdForRunnerSetup,
   releaseRunnerSetupHoldSteps,
   putWorkspaceUser,
-  queueWaitSince,
   saveItemHolds,
   saveQueuePositions,
   syncSteps,
@@ -136,7 +134,6 @@ test("a queued VM has a session wait without a slot position and the timeout use
     store: db,
     now: () => clock.now(),
     waitFaces: () => new Map(),
-    queueStartTimeoutHours: () => 24,
     jobCurrentSteps: () => syncSteps(() => true),
     askMissingModelSteps: () => syncSteps(() => false),
     fixAttemptLimitSteps: () => syncSteps(() => 3),
@@ -561,15 +558,33 @@ test("paused and recovering items get a waiting title and no ephemeral", async (
 });
 
 describePglite((open) => {
-  test("an item's wait starts once per version and clears", async () => {
+  test("changing reasons cannot postpone a queued deadline, but a known end counts first", async () => {
     const { db, close } = await open();
     try {
-      await insertWorkItem(db, "waiting");
-      expect(await queueWaitSince(db, "waiting", 1, 100)).toBe(100);
-      expect(await queueWaitSince(db, "waiting", 1, 200)).toBe(100);
-      expect(await queueWaitSince(db, "waiting", 2, 300)).toBe(300);
-      await clearQueueWait(db, "waiting");
-      expect(await queueWaitSince(db, "waiting", 2, 400)).toBe(400);
+      await insertWorkItem(db, "a", NOW);
+      const wait = async (reason: "blocked" | "slot" | "cap", now: number, until?: number) => {
+        await saveItemHolds(
+          db,
+          [
+            {
+              itemId: "a",
+              reason,
+              blockers: ["PAS-1"],
+              ...(until ? { queueReason: "usage_limit", until } : {}),
+            },
+          ],
+          now,
+        );
+        return (await db.run((q) => listWaitsSteps(q, ["a"])))[0]!;
+      };
+      expect((await wait("blocked", NOW)).deadlineAt).toBeNull();
+      expect((await wait("slot", NOW + 100)).deadlineAt).toBe(NOW + DAY);
+      expect((await wait("cap", NOW + DAY - 1)).deadlineAt).toBe(NOW + DAY);
+      expect(await queueQuestion(db, "a", NOW + DAY - 1)).toBeNull();
+      expect((await queueQuestion(db, "a", NOW + DAY))?.body).toContain("owner");
+      expect((await wait("slot", NOW + DAY + 1, NOW + 2 * DAY)).deadlineAt).toBe(NOW + 3 * DAY);
+      expect(await queueQuestion(db, "a", NOW + 3 * DAY - 1)).toBeNull();
+      expect(await queueQuestion(db, "a", NOW + 3 * DAY)).not.toBeNull();
     } finally {
       await close();
     }

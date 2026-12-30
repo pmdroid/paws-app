@@ -46,7 +46,7 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
       workspace: true,
     },
     "clarification",
-    `${wait.line}.${scope} ${rule.question}`,
+    `${wait.line.replace(/\.$/, "")}.${scope} ${rule.question}`,
     { now, reason: WAIT_QUESTION + wait.reason, options: rule.answers },
   );
   yield* updateWaitSteps(q, wait, { questionId: question.id });
@@ -56,9 +56,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
   if (!item || item.state !== driver.state || item.cancelRequested) return false;
   const waits = yield* listWaitsSteps(q, [item.id]);
-  let drive =
-    driver.driver === "none" &&
-    !waits.some((w) => w.reason !== "item_clock" && w.reason !== "queue_clock");
+  let drive = driver.driver === "none" && !waits.some((w) => w.reason !== "item_clock");
   const failure = waits.find(
     (wait) => wait.atDeadline === "fail" && wait.deadlineAt !== null && wait.deadlineAt <= now,
   );

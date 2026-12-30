@@ -45,7 +45,13 @@ export function* answerWaitSteps(
     } else {
       const deadlineAt =
         answer === keep.toLowerCase() ? now + Number(wait.detail.durationMs) : wait.deadlineAt;
-      yield* updateWaitSteps(q, wait, { questionId: null, deadlineAt });
+      yield* updateWaitSteps(q, wait, {
+        questionId: null,
+        deadlineAt,
+        ...(answer === keep.toLowerCase()
+          ? { detail: { ...wait.detail, renewedUntil: deadlineAt } }
+          : {}),
+      });
     }
   }
   yield* setQuestionHandoffVersionSteps(q, question.id, 0);

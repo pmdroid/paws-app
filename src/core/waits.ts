@@ -8,6 +8,16 @@ export const HOLD_REASONS = [
   "paused",
 ] as const;
 
+export const SLOT_WAITS = ["issue_vm", "usage_limit", "capacity", "model", "runner_fault"] as const;
+export const QUEUE_WAITS = [
+  ...HOLD_REASONS,
+  ...SLOT_WAITS,
+  "policy_outage",
+  "code_host_missing",
+  "sign_in",
+  "runner_setup",
+] as const;
+
 export type DeadlineAction = "ask" | "retry" | "fail";
 export const WAIT_INTERVAL = 60_000;
 export const WAIT_QUESTION = "wait-deadline:";
@@ -24,18 +34,28 @@ function wait(line: string, shared = false) {
   };
 }
 
+function queued(line: string, shared = false) {
+  return { ...wait(line, shared), onQueueDeadline: "ask" as const };
+}
+
 export const WAIT_REASONS = {
   blocked: wait("blocked by another issue"),
-  project: wait("its project has not released it yet"),
-  cap: wait("its owner already runs the most tasks at once"),
-  slot: wait("no free slot on any runner"),
-  workspace: wait("its workspace is not ready"),
-  overlap: wait("waiting for other work that changes the same files to merge"),
-  paused: wait("new starts in its repository are paused"),
+  project: queued("its project has not released it yet"),
+  cap: queued("its owner already runs the most tasks at once"),
+  slot: queued("no free slot on any runner"),
+  workspace: queued("its workspace is not ready"),
+  overlap: queued("waiting for other work that changes the same files to merge"),
+  paused: queued("new starts in its repository are paused"),
   item_clock: wait("Waiting for work to start"),
-  queue_clock: wait("Waiting in the queue"),
-  capacity: wait("Waiting for a runner"),
-  policy_outage: wait("Waiting for repository policy", true),
+  capacity: queued("Waiting for a runner"),
+  model: queued("Waiting for a runner offering the selected model"),
+  runner_fault: queued("Waiting for the runner to recover"),
+  issue_vm: queued("Waiting for the issue VM to start"),
+  usage_limit: queued("Waiting for the usage limit to reset"),
+  runner_setup: queued("Waiting for runner setup"),
+  sign_in: queued("Waiting for an agent sign in"),
+  code_host_missing: queued("Waiting for the GitHub plugin"),
+  policy_outage: queued("Waiting for repository policy", true),
 };
 
 export type WaitReason = keyof typeof WAIT_REASONS;
