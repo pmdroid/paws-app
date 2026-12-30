@@ -29,7 +29,6 @@ export type AgentPurpose =
   | "implement"
   | "fix"
   | "review"
-  | "notebook"
   | "prepare"
   | "classify"
   | "select_repository";

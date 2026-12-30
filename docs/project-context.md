@@ -24,8 +24,6 @@ Paws stores no context selection for work items. A brief template that uses `{{p
 
 A work turn whose delegating person is a member of the Paws workspace gets the `notebook` tool, and its project overview ends with a note that explains the shared notebooks. Read-only turns, reviewers and Closeout checks don't get the tool or the note. They still see the notebooks in their brief.
 
-A work turn can end without the agent having touched a notebook. An admin can turn on **Notebook turn after work** under **Workspace › Experimental**. When a work turn then finishes without changing or marking a notebook, the agent gets one short extra turn before the checks start. That turn sees the end of the work's conversation, the finished code, which it can't change, and only the `notebook` tool. Paws asks it to mark the entries it was shown, to fix or remove the ones the work proved wrong, and to add at most two facts, or nothing. Its changes are recorded for the same issue and person as the work, and can be undone the same way. It uses the implementer's account and model, and Paws stops it after four minutes at most. When it fails or runs out of time, Paws writes that to its journal and the work goes on to its checks and pull request. This is off by default.
-
 The tool reads or edits one of two notebooks, chosen by the agent with `notebook`:
 
 | Notebook     | Holds                                               | Core limit        | Episodic limit     |

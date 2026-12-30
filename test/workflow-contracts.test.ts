@@ -34,7 +34,7 @@ const queue = {
   revision: "rev",
 };
 const findings = { grouping: true, groupingTime: "06:00" };
-const experimental = { prLabelTool: true, pullRequestArtifacts: true, notebookFlush: true };
+const experimental = { prLabelTool: true, pullRequestArtifacts: true };
 const hooks = { hooks: [], events: [], skills: [], limit: 1, limitBytes: 10 };
 const uploaded = { skill: "formatter", path: "hooks/fmt.sh", command: "fmt.sh" };
 const foundHook = {

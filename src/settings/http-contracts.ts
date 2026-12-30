@@ -104,7 +104,6 @@ const findings = z.object({ grouping: flag, groupingTime: text });
 const experimental = z.object({
   prLabelTool: flag,
   pullRequestArtifacts: flag,
-  notebookFlush: flag,
 });
 
 const strings = z.preprocess(

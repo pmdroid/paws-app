@@ -53,12 +53,10 @@ test("only admins read and change experimental switches, and retired switches ar
   expect(experimentalSettings(home)).toMatchObject({
     prLabelTool: false,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   });
   expect(await read()).toEqual({
     prLabelTool: false,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   });
   expect((await call(new Request(origin + path), "member")).status).toBe(403);
   expect((await call(put(path, { prLabelTool: true }), "member")).status).toBe(403);
@@ -68,14 +66,12 @@ test("only admins read and change experimental switches, and retired switches ar
   expect(await read()).toEqual({
     prLabelTool: false,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   });
   expect(audits).toEqual([]);
 
   expect(await (await call(put(path, { prLabelTool: true }), "admin")).json()).toEqual({
     prLabelTool: true,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   });
   expect(audits).toEqual([
     "settings.experimental: Set the pull request label tool (experimental) from off to on",
@@ -83,7 +79,6 @@ test("only admins read and change experimental switches, and retired switches ar
   expect(experimentalSettings(home)).toMatchObject({
     prLabelTool: true,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   });
 
   const raced = await Promise.all([
@@ -94,21 +89,12 @@ test("only admins read and change experimental switches, and retired switches ar
   expect(experimentalSettings(home)).toMatchObject({
     prLabelTool: false,
     pullRequestArtifacts: true,
-    notebookFlush: false,
   });
   expect(audits.slice(1).toSorted()).toEqual([
     "settings.experimental: Set pull request artifacts (experimental) from off to on",
     "settings.experimental: Set the pull request label tool (experimental) from on to off",
   ]);
   await call(put(path, { prLabelTool: true, pullRequestArtifacts: false }), "admin");
-  expect(await (await call(put(path, { notebookFlush: true }), "admin")).json()).toEqual({
-    prLabelTool: true,
-    pullRequestArtifacts: false,
-    notebookFlush: true,
-  });
-  expect(audits.at(-1)).toBe(
-    "settings.experimental: Set the notebook turn after work (experimental) from off to on",
-  );
   expect((await call(put(path, { moveStoredSessions: true }), "admin")).status).toBe(400);
   expect((await call(put(path, { pluginSystem: true }), "admin")).status).toBe(400);
 });
