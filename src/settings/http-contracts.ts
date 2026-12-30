@@ -483,7 +483,7 @@ const listing = z
   ])
   .meta({ $id: "urn:paws:plugin-settings-listing" });
 
-const projectPath = pluginPath + "/projects";
+const projectPath = "/api/settings/plugins/projects";
 const projectView = z
   .object({
     tracker: text,
