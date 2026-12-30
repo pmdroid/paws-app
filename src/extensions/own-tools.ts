@@ -7,7 +7,7 @@ import {
   type Db,
 } from "../db";
 import { journal } from "../journal";
-import { storedExtensionsSteps, type InstalledExtension } from "../plugin-packages";
+import { skillFiles, storedExtensionsSteps, type InstalledExtension } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
 import type { JsonValue, ToolAnswer } from "../plugins";
 import type { RepositoryConfig } from "../repository-config";
@@ -133,15 +133,16 @@ export function createOwnTools(store: Db, own: OwnExtensions) {
       }
       return names;
     },
-    /* Invariant: The tools that this agent may use now. `skip` gets the reason of each one that is left out. */
+    /* Invariant: The tools and skills that this agent may use now. `skip` gets the reason of each one that is left out. */
     async forWork(work: ToolWork, installed: InstalledExtension, skip: (reason: string) => void) {
       const { definition, agent } = installed.extension;
       const tools = Object.entries(agent?.tools ?? {});
-      if (!tools.length) return [];
+      const skills = Object.entries((work.role === "implementer" && agent?.skills) || {});
+      if (!tools.length && !skills.length) return { tools: [], skills: [] };
       const ready: Ready | string = await own.ready(work.workspaceId, installed);
       if (typeof ready === "string") {
         skip(ready === "off" ? "not_enabled" : ready);
-        return [];
+        return { tools: [], skills: [] };
       }
       const { roles = ["implementer"], data_may_leave_item: mayLeave } = ready.values;
       const noChanges = await changesRefused(work, installed, false);
@@ -175,7 +176,13 @@ export function createOwnTools(store: Db, own: OwnExtensions) {
           },
         });
       }
-      return found;
+      return {
+        tools: found,
+        skills: skills.map(([name, files]) => ({
+          name: `${definition.name}-${name}`,
+          files: skillFiles(files),
+        })),
+      };
     },
   };
 }

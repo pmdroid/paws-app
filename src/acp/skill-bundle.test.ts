@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { materializeImplementationSkills } from "./skill-bundle";
+import { bundleImplementationSkills, materializeImplementationSkills } from "./skill-bundle";
+import { loadImplementationSkills } from "./skills";
 
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -45,4 +46,36 @@ test("sent skills with traversal, duplicate paths or excessive size are refused"
   expect(() => materializeImplementationSkills(new Uint8Array(20 * 1024 * 1024 + 1), root)).toThrow(
     "20 MiB",
   );
+});
+
+test("skills from plugins make a bundle that a runner loads without any other skill", () => {
+  const parent = directory();
+  const bytes = bundleImplementationSkills([
+    { name: "findings-triage", files: { "SKILL.md": "Triage é", "examples/good.md": "Good" } },
+    { name: "notes-keep", files: { "SKILL.md": "Keep notes" } },
+  ])!;
+  const root = materializeImplementationSkills(bytes, parent);
+  expect(readFileSync(join(root, "findings-triage/examples/good.md"), "utf8")).toBe("Good");
+  expect(statSync(join(root, "findings-triage/SKILL.md")).mode & 0o111).toBe(0);
+  const { prompt, roots: loaded } = loadImplementationSkills({ root, worktree: directory() });
+  expect(loaded.map((path) => path.split("/").at(-1))).toEqual(["findings-triage", "notes-keep"]);
+  expect(prompt).toContain("Triage é");
+});
+
+test("skills that don't fit a turn make no bundle", () => {
+  const skill = (name: string, files: Record<string, string>) => ({
+    name,
+    files: { "SKILL.md": "s", ...files },
+  });
+  const many = (count: number) => Array.from({ length: count }, (_, index) => index);
+  const texts = Object.fromEntries(many(1000).map((index) => [`${index}.md`, "x"]));
+  const big = { "big.md": "x".repeat(1024 * 1024) };
+  expect(bundleImplementationSkills(many(100).map((id) => skill(`s${id}`, {})))).not.toBeNull();
+  expect(bundleImplementationSkills(many(101).map((id) => skill(`s${id}`, {})))).toBeNull();
+  expect(bundleImplementationSkills([skill("files", texts)])).toBeNull();
+  expect(bundleImplementationSkills(many(15).map((id) => skill(`s${id}`, big)))).toBeNull();
+  expect(bundleImplementationSkills([skill("s", big)], 1024 * 1024)).toBeNull();
+  expect(
+    bundleImplementationSkills([{ name: "long", files: { "SKILL.md": "x".repeat(1048577) } }]),
+  ).toBeNull();
 });

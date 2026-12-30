@@ -3,7 +3,10 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { isInside } from "./permissions";
 
-// Why: Paws sends no skills yet. Skills that plugins bring will use this, so a published runner already takes them.
+/* Invariant: What a runner takes in one turn, or the turn fails. */
+export const SENT_SKILL_LIMITS = { skills: 100, instructionBytes: 1024 * 1024 };
+
+// Why: Skills that plugins bring arrive as files, and the agent reads the repository's own ones from its checkout.
 export function loadImplementationSkills(input: { root?: string; worktree: string }): {
   prompt: string;
   roots: string[];
@@ -38,7 +41,7 @@ export function loadImplementationSkills(input: { root?: string; worktree: strin
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(name) || !skillInfo.isFile())
       throw new Error("Local skills require named directories with regular SKILL.md files");
     bytes += skillInfo.size;
-    if (bytes > 1024 * 1024 || roots.length >= 100)
+    if (bytes > SENT_SKILL_LIMITS.instructionBytes || roots.length >= SENT_SKILL_LIMITS.skills)
       throw new Error("Local skills exceed the limit of 100 skills or 1 MiB of instructions");
     roots.push(directory);
     sections.push(`Local skill ${name}\nSource: ${skillPath}\n${readFileSync(skillPath, "utf8")}`);

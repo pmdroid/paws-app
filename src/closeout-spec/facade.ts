@@ -308,6 +308,27 @@ export async function hasRulecheckRules(repo: string, commit: string): Promise<b
   return !listed.ok || listed.blobs.some((entry) => entry.path.startsWith(path + "/"));
 }
 
+const SKILL_FOLDERS = [
+  ".agents/skills",
+  ".claude/skills",
+  ".codex/skills",
+  ".opencode/skill",
+  ".opencode/skills",
+];
+
+/* Why: The agent finds these skills itself. Paws needs only their names, so a plugin's skill never replaces one. */
+export async function repositorySkillNames(repo: string, commit: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  for (const folder of SKILL_FOLDERS) {
+    const listed = await filled({ repo, git: gitReader }, () =>
+      gitReader.listBlobs(repo, commit, folder),
+    );
+    if (!listed.ok) throw new PolicyReadUnavailable(`could not read ${folder}`, undefined, folder);
+    for (const { path } of listed.blobs) names.add(path.slice(folder.length + 1).split("/")[0]!);
+  }
+  return names;
+}
+
 export async function changedRepositoryConfigError(
   repo: string,
   base: string,

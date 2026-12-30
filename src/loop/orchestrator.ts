@@ -379,6 +379,7 @@ import {
   trustedKnownMain,
   trustedChangedPaths,
   hasRulecheckRules,
+  repositorySkillNames,
   changedRepositoryConfigError,
   pullRequestDraftKey,
   usesPullRequestDraft,
@@ -12390,6 +12391,7 @@ export class Orchestrator {
       | "livePreview"
       | "runSecrets"
       | "extensionNotes"
+      | "pluginSkills"
       | "externalDetails"
       | "addRepositories"
       | "suggestedFindings"
@@ -12407,7 +12409,10 @@ export class Orchestrator {
       file: RepositoryConfig | undefined,
       existing?: RunAgentOptions["hostTools"],
     ): Promise<
-      Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes" | "externalDetails">
+      Pick<
+        RunAgentOptions,
+        "hostTools" | "runSecrets" | "extensionNotes" | "externalDetails" | "pluginSkills"
+      >
     > => {
       if (!this.options.extensions) return { hostTools: existing };
       const workspaceId = await this.store.run(function* (q) {
@@ -12422,7 +12427,8 @@ export class Orchestrator {
           ? await this.options.extensions.details(workspaceId, item.id)
           : null;
       const extra = externalDetails ? { externalDetails } : {};
-      if (!file || file.error || !file.mainCommit) return { hostTools: existing, ...extra };
+      const commit = file?.mainCommit;
+      if (!file || file.error || !commit) return { hostTools: existing, ...extra };
       return {
         ...extra,
         ...(await this.options.extensions.forRun({
@@ -12432,6 +12438,7 @@ export class Orchestrator {
           repository: repositoryIdOf(repository),
           file,
           readFile: () => this.readRepositoryFile(item.id, repository),
+          skillNames: () => repositorySkillNames(repo, commit),
           existing,
           signal: input.signal,
           role: input.role === "reviewer" ? "reviewer" : "implementer",
@@ -12487,10 +12494,8 @@ export class Orchestrator {
         : undefined,
       working ? await this.labelTools(item, repository) : undefined,
     );
-    const { hostTools, runSecrets, extensionNotes, externalDetails } = await extensionInputs(
-      working || input.checksCommand ? file : undefined,
-      baseTools,
-    );
+    const { hostTools, runSecrets, extensionNotes, externalDetails, pluginSkills } =
+      await extensionInputs(working || input.checksCommand ? file : undefined, baseTools);
     const livePreview = working && file?.mainCommit ? livePreviewFor(file) : undefined;
     if (livePreview && file?.mainCommit)
       livePreview.checks = await mainPreviewChecks(repo, file.mainCommit);
@@ -12509,6 +12514,7 @@ export class Orchestrator {
         : {}),
       ...(extensionNotes?.length ? { extensionNotes } : {}),
       ...(externalDetails ? { externalDetails } : {}),
+      ...(pluginSkills ? { pluginSkills } : {}),
       ...(hostTools ? { hostTools } : {}),
       ...(livePreview ? { livePreview } : {}),
       ...(runSecrets ? { runSecrets } : {}),

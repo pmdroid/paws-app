@@ -107,7 +107,11 @@ export {
   CHECKPOINT_COMMIT_MESSAGE,
 } from "../core";
 
-export { materializeImplementationSkills } from "./skill-bundle";
+export {
+  bundleImplementationSkills,
+  materializeImplementationSkills,
+  type SentSkill,
+} from "./skill-bundle";
 
 export { providerFor } from "./model";
 export { GITHUB_READ_PROMPT, NO_HOST_READ_PROMPT, withoutGitHubReadPrompt } from "./github-read";

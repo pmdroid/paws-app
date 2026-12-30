@@ -1,4 +1,4 @@
-import { RUN_SECRET_MIME } from "../runner-protocol";
+import { RUN_SECRET_MIME, RUNNER_INPUT_MAX_BYTES } from "../runner-protocol";
 import { recoveryPrompt } from "./recovery-note";
 import { clearPlacementRace, recordPlacementRace } from "../scheduler";
 import { journal, journalCaught, startPhaseClock } from "../journal";
@@ -110,6 +110,7 @@ import {
   DEFAULT_RUN_TIMEOUT_MS,
   candidateRef,
   git,
+  bundleImplementationSkills,
   mirrorPath,
   NO_HOST_READ_PROMPT,
   snapshotAgentInputs,
@@ -1896,6 +1897,28 @@ export function createRemoteAgentRunner(options: {
                       ...suppliedInputs,
                       ...prepared.inputFiles,
                     ]);
+                    let skillsInputId: number | undefined;
+                    if (input.pluginSkills?.length && turnNeeds(input).tools) {
+                      const taken = [...files, ...(secretFile ? [secretFile] : [])];
+                      const bytes = bundleImplementationSkills(
+                        input.pluginSkills,
+                        taken.reduce(
+                          (room, file) => room - file.bytes.length,
+                          RUNNER_INPUT_MAX_BYTES,
+                        ),
+                      );
+                      if (bytes) {
+                        skillsInputId = files.length;
+                        files.push({
+                          path: `${input.worktreePath}/.paws-skills-${randomUUID()}.json`,
+                          mimeType: "application/vnd.paws.skills+json",
+                          bytes,
+                        });
+                      } else {
+                        const text = "Skipped plugin skills: they are too large together.\n";
+                        await emit({ type: "progress", text, visible: true });
+                      }
+                    }
                     if (secretFile)
                       files.push({
                         ...secretFile,
@@ -1923,7 +1946,7 @@ export function createRemoteAgentRunner(options: {
                             selected.runId,
                           )
                         : undefined;
-                    return { prepared, inputFiles, promptContext };
+                    return { prepared, skillsInputId, inputFiles, promptContext };
                   })();
               const prepared = promptInputs?.prepared ?? { prompt: "", inputFiles: [] };
               const inputFiles =
@@ -2079,6 +2102,9 @@ export function createRemoteAgentRunner(options: {
                       }
                     : {}),
                   ...(secrets ? { secrets } : {}),
+                  ...(promptInputs?.skillsInputId === undefined
+                    ? {}
+                    : { skillsInputId: promptInputs.skillsInputId }),
                   ...((dedicated || options.local) && input.livePreview
                     ? {
                         livePreview: {

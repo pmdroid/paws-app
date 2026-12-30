@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { HostTools, RunAgentOptions } from "../acp";
+import type { HostTools, RunAgentOptions, SentSkill } from "../acp";
 import { openSecret } from "../credentials";
 import {
   readSetting,
@@ -56,7 +56,30 @@ type HostInput = Scope & {
   checks: boolean;
   existing?: HostTools;
   readFile?: () => Promise<RepositoryConfig>;
+  /* Why: The names of the repository's own skills, read only when a plugin brings one. */
+  skillNames?: () => Promise<ReadonlySet<string>>;
 };
+/* Invariant: A repository's own skill always wins over a plugin's skill of the same name. */
+async function freeSkills(
+  offered: readonly SentSkill[],
+  skillNames: HostInput["skillNames"],
+  leaveOut: (what: string, reason: string) => void,
+) {
+  if (!offered.length) return [];
+  const own = await skillNames?.().catch(() => null);
+  if (!own) {
+    leaveOut("plugin skills", "repository_unreadable");
+    return [];
+  }
+  const names = new Set<string>();
+  return offered.filter(({ name }) => {
+    if (own.has(name)) leaveOut(name, "repository_has_its_own");
+    else if (names.has(name)) leaveOut(name, "another_plugin_has_this_name");
+    else return names.add(name);
+    return false;
+  });
+}
+
 const digest = (settings: unknown) =>
   createHash("sha256").update(JSON.stringify(settings)).digest("hex");
 const failure = { text: "That tool is not available.", isError: true };
@@ -213,9 +236,11 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], own
   async function forRun(
     input: HostInput,
     inspect = false,
-  ): Promise<Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes">> {
+  ): Promise<
+    Pick<RunAgentOptions, "hostTools" | "runSecrets" | "extensionNotes" | "pluginSkills">
+  > {
     const extensionNotes: string[] = [];
-    const { workspaceId, file, checks, existing, readFile, ...scope } = input;
+    const { workspaceId, file, checks, existing, readFile, skillNames, ...scope } = input;
     const refs =
       scope.role === "implementer" ? secretsForRun(file, checks ? "checks" : "implementer") : [];
     const runSecrets =
@@ -249,20 +274,23 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], own
         .map(([id]) => id),
       ...(await ownTools.defaults(workspaceId)),
     ];
+    const leaveOut = (what: string, reason: string) => {
+      const note = `Skipped ${what}: ${reason.replaceAll("_", " ")}.`;
+      if (!extensionNotes.includes(note)) extensionNotes.push(note);
+      if (!inspect) journal(`agent_tool skipped=${what} item=${scope.itemId} reason=${reason}`);
+    };
+    const offered: SentSkill[] = [];
     let count = 0,
       bytes = 0;
     for (const selectedId of selected) {
       const entry = enabled.get(selectedId);
-      const skip = (reason: string) => {
-        const note = `Skipped ${selectedId}: ${reason.replaceAll("_", " ")}.`;
-        if (!extensionNotes.includes(note)) extensionNotes.push(note);
-        if (!inspect)
-          journal(`agent_tool skipped=${selectedId} item=${scope.itemId} reason=${reason}`);
-      };
+      const skip = (reason: string) => leaveOut(selectedId, reason);
       const extension = ownTools.find(selectedId);
       if (extension) {
         const work = { ...scope, workspaceId, file, readFile };
-        for (const { definition, call } of await ownTools.forWork(work, extension, skip)) {
+        const { tools, skills } = await ownTools.forWork(work, extension, skip);
+        offered.push(...skills);
+        for (const { definition, call } of tools) {
           if (!HostToolDefinitionsSchema.safeParse([...definitions, definition]).success) {
             skip("over_budget_or_collision");
             continue;
@@ -381,10 +409,14 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], own
         });
       }
     }
-    if (!calls.size) return { hostTools: existing, runSecrets, extensionNotes };
+    const pluginSkills = inspect ? [] : await freeSkills(offered, skillNames, leaveOut);
+    const parts = {
+      ...{ runSecrets, extensionNotes },
+      ...(pluginSkills.length ? { pluginSkills } : {}),
+    };
+    if (!calls.size) return { hostTools: existing, ...parts };
     return {
-      runSecrets,
-      extensionNotes,
+      ...parts,
       hostTools: {
         definitions,
         async call(name, args) {
