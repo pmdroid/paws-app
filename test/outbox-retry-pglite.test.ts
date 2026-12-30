@@ -74,6 +74,20 @@ function elicitation(idempotencyKey: string, maxAttempts = 1) {
 }
 
 describePglite((open) => {
+  test("a dead GitHub notice leaves the next notice on that pull request claimable", async () => {
+    const db = await connect(open);
+    const first = await enqueue(db, {
+      orderingKey: "pr:1",
+      idempotencyKey: "first",
+      maxAttempts: 1,
+    });
+    const second = await enqueue(db, { orderingKey: "pr:1", idempotencyKey: "second" });
+    const row = await claimOne(db, 0);
+    expect(row.id).toBe(first);
+    await db.transaction((q) => retryOutboxSteps(q, row, new Error("Rejected"), { now: 10 }));
+    expect(await claimOne(db, 10)).toMatchObject({ id: second });
+    expect(await db.run((q) => getOutboxSteps(q, first))).toMatchObject({ status: "dead" });
+  });
   test("a failed delivery backs off, and a spent one goes dead", async () => {
     const db = await connect(open);
     const id = await enqueue(db, { idempotencyKey: "a", maxAttempts: 2 });
