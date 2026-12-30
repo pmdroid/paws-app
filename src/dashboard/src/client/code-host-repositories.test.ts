@@ -52,8 +52,9 @@ function serve(status: string, setup: Record<string, unknown>) {
   }) as typeof fetch;
 }
 
-async function mount(localOwner = false, host = GITHUB) {
+async function mount(localOwner = false, host = GITHUB, setup = false) {
   const root = window.document.createElement("div");
+  if (setup) root.setAttribute("data-setup-github", "");
   window.document.body.append(root as never);
   initializeCodeHostRepositories(root as unknown as HTMLElement, "t", host, localOwner);
   for (
@@ -328,4 +329,34 @@ test("a link outside the code host's own sites is refused", async () => {
   expect(root.querySelector("[data-status]")?.textContent).toContain(
     "Forge connection unavailable",
   );
+});
+
+test("setup keeps repository access in full-width rows and reopens the connection on reauthorization", async () => {
+  serve("connected", {
+    signedIn: true,
+    cached: true,
+    installationId: "7",
+    repositories: [{ repository: "acme/web", private: false }],
+    teams: [{ id: "t1", name: "Core", key: "COR" }],
+    mappings: [],
+  });
+  const root = (await mount(false, GITHUB, true)) as unknown as HTMLElement;
+  const panel = root.querySelector("details")!;
+  expect(panel.open).toBeFalse();
+  expect(panel.querySelector("[data-status]")?.textContent).toContain("Connected");
+  expect(root.querySelector("[data-repository-rows] .ds-setting")?.textContent).toContain(
+    "acme/web",
+  );
+  const mapping = root.querySelector<HTMLInputElement>('[name="mapping"]')!;
+  mapping.click();
+  expect(root.querySelector("[data-selection]")?.textContent).toBe("1 repository selected");
+  globalThis.fetch = (async (_url: URL | string) =>
+    Response.json(
+      { code: "reauth_required", error: "Sign in again" },
+      { status: 401 },
+    )) as typeof fetch;
+  root.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+  await window.happyDOM.waitUntilComplete();
+  expect(panel.open).toBeTrue();
+  expect(panel.querySelector("[data-signin]")).not.toBeNull();
 });

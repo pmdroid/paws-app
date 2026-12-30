@@ -17,7 +17,7 @@
   align-items: center;
   gap: var(--s-2);
 }
-.extra-page :where(svg:not(.ds-glyph)),
+.extra-page :where(svg:not(.ds-glyph, .repo-checks svg)),
 .workspace-trail svg,
 .workspace-sections svg {
   width: 16px;
@@ -186,6 +186,9 @@
 .workspace-trail select {
   display: none;
 }
+html.light .workspace-trail select {
+  appearance: auto;
+}
 .workspace-trail button {
   padding: 5px;
   border-radius: var(--radius-s);
@@ -215,6 +218,8 @@
   }
   .workspace-sections,
   .workspace-trail button,
+  .workspace-trail a:not(:first-of-type),
+  .workspace-trail a:not(:first-of-type) + svg,
   .workspace-trail span {
     display: none;
   }
@@ -541,6 +546,7 @@ a.adm-row:hover {
 }
 .adm-themes svg,
 .adm-appearance svg,
+#account-settings .ds-setting:has(#issue-view-mode) svg,
 .adm-profile svg {
   width: 16px;
   height: 16px;

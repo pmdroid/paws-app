@@ -54,12 +54,14 @@ export function PluginFacts({
         <p className="ds-hint">The plugin didn’t answer. Reload the page to try again.</p>
       ) : (
         <>
-          {status.connected !== undefined && (
-            <StatusGlyph
-              state={status.connected ? "completed" : "queued"}
-              label={status.connected ? "Connected" : "Not connected"}
-            />
-          )}
+          {status.connected !== undefined &&
+            (status.connected ? (
+              <span className="settings-ok">
+                <StatusGlyph state="awaiting_input" label="Connected" />
+              </span>
+            ) : (
+              <StatusGlyph state="queued" label="Not connected" />
+            ))}
           <Facts facts={status.facts} />
         </>
       )}
@@ -179,7 +181,7 @@ export function PluginActionBar({
           ))}
         </div>
       )}
-      <div role="status" className="settings-panel empty:hidden">
+      <div role="status" className="settings-panel">
         {running && <p className="ds-hint">{running.label}: waiting for the plugin…</p>}
         {result?.kind === "message" && <p>{result.text}</p>}
         {result?.kind === "status" && (

@@ -58,18 +58,18 @@ export function createBriefSettings() {
     renderMarkup(
       root,
       data
-        ? `<section>${heading}<form id="brief-settings-form"><fieldset${disabled}>${settingsRow(
+        ? `<section data-workspace-status="Brief configured"><form id="brief-settings-form"><fieldset${disabled}>${settingsRow(
             {
               label: "Template",
               controlId: "brief-template",
               help: "Every coding agent starts from this text.",
             },
-            `<textarea id="brief-template" name="brief-template" rows="14" spellcheck="false" aria-describedby="brief-template-hint">${esc(template)}</textarea><p class="ds-hint">${custom ? "Customized for this workspace" : "Built-in default"}</p>${custom ? '<button class="btn" type="button" data-brief="reset">Reset to built-in</button>' : ""}`,
+            `<textarea id="brief-template" name="brief-template" rows="2" spellcheck="false" aria-describedby="brief-template-hint">${esc(template)}</textarea><p class="ds-hint">${custom ? "Customized for this workspace" : "Built-in default"}</p>${custom ? '<button class="btn" type="button" data-brief="reset">Reset to built-in</button>' : ""}`,
           )}${
             data.placeholders.length
               ? settingsRow(
                   {
-                    label: "Placeholders",
+                    label: "Insert a placeholder",
                     help: "Paws replaces each one when it writes the brief.",
                   },
                   `<div class="settings-placeholders">${data.placeholders.map((name) => `<button type="button" class="mono" data-brief-placeholder="${esc(name)}">${esc(`{{${name}}}`)}</button>`).join(" ")}</div>`,

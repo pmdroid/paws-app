@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { providerKey } from "../provider-key-fixture";
 import { boatVmDefinition } from "../../packages/plugin-boat/src/plugin";
 import { exeDevVmDefinition } from "../../packages/plugin-exe-dev/src/plugin";
 import { hetznerVmDefinition } from "../../packages/plugin-hetzner/src/plugin";
@@ -629,6 +630,47 @@ export default [
     widths: [1440, 390],
     ready: "#plugin-page [aria-label=Count]",
     api,
+  },
+  {
+    name: "workspace-plugin-billing",
+    path: path + "/inference-provider/anthropic",
+    widths: [1440, 390],
+    ready: "#plugin-status .provider-billing",
+    api: {
+      ...api,
+      [LIST]: {
+        entries: [
+          pluginEntry(
+            { id: "anthropic", label: "Anthropic", settings: nothing },
+            {
+              id: "inference-provider:anthropic",
+              package: "@pmdroid/paws-plugin-anthropic",
+            },
+          ),
+          pluginEntry(
+            { id: "claude", label: "Claude", settings: nothing },
+            {
+              id: "agent-provider:claude",
+              defaultProvider: {
+                current: "anthropic",
+                choices: [{ id: "anthropic", label: "Anthropic" }],
+              },
+            },
+          ),
+        ],
+      },
+      [LIST + "?log=" + encodeURIComponent("inference-provider:anthropic")]: { log: [] },
+      "/api/runners/agent-accounts/payer": {
+        payer: "member",
+        machines: true,
+        keys: [providerKey("anthropic", "missing", ["Claude"])],
+      },
+    },
+    async act(page) {
+      await page.locator(".provider-billing summary").click();
+      await page.locator(".provider-billing .ds-setting").first().waitFor();
+      await page.locator(".provider-billing").scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-plugin-log",

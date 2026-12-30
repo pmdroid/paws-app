@@ -84,6 +84,9 @@ function onboardingScreen(
       "/api/repositories": { repositories: ["acme/web"] },
       "/api/auth/session": {
         ...session(role),
+        ...(!isAdmin && {
+          user: { name: "Aisha Khan", email: "123+aisha-khan@users.noreply.github.com" },
+        }),
         mode: !isAdmin || team ? "connected" : "local",
         onboarding: { revision: 1, preset, resumeAt, status: "active" },
       },
@@ -202,7 +205,7 @@ export default [
       ...repositories,
       "/api/workspaces/repository-setup": catalog,
     },
-    ready: "[data-repository-rows] table",
+    ready: "[data-repository-rows] [name=mapping]",
   },
   {
     name: "setup-member",

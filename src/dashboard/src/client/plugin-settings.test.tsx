@@ -4,7 +4,12 @@ import { waitFor } from "../../../../test/wait-for";
 import { takePluginsNote } from "./plugin-requests";
 import { mountPluginPage } from "./plugin-settings";
 import { unmountReactRoots } from "./react-roots";
-import { renderSettingsPage, setPersonalAgents, setSettingsAdmin } from "./settings-pages";
+import {
+  renderSettingsPage,
+  setPersonalAgents,
+  setSettingsAdmin,
+  workspacePays,
+} from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 
 const ENGINE = "https://paws.example.test";
@@ -102,7 +107,39 @@ beforeEach(() => {
           {
             id: "editor",
             label: "Editor",
+            signIns: [
+              {
+                id: "plan",
+                provider: "north",
+                label: "North plan",
+                description: "Use a subscription",
+              },
+              {
+                id: "other",
+                provider: "south",
+                label: "Other plan",
+                description: "Another subscription",
+              },
+            ],
             models: [{ id: "fast", label: "Fast model", efforts: ["low", "high"] }],
+          },
+        ],
+      });
+    if (pathname === "/api/runners/agent-accounts/payer")
+      return Response.json({
+        payer: workspacePays() ? "workspace" : "member",
+        keys: [
+          {
+            name: "north",
+            label: "North",
+            saved: false,
+            agents: ["Editor"],
+            state: "missing",
+            key: {
+              label: "North API key",
+              description: "Metered access",
+              link: { label: "Get a key", url: "https://north.example/" },
+            },
           },
         ],
       });
@@ -623,3 +660,30 @@ test("workspace-paid plugins show the payer without offering personal sign-in", 
   expect(status()).toContain("Accounts & payment");
   expect(status()).not.toContain("Your agent accounts");
 });
+
+for (const shared of [true, false]) {
+  test(`provider billing loads its own plans on demand and offers key editing only when workspace pays (${shared})`, async () => {
+    setPersonalAgents(!shared);
+    entries = [{ ...harbor, id: "inference-provider:north", label: "North" }];
+    await open("inference-provider:north");
+    await shows("Sign-in and billing");
+    expect(calls.some(({ path }) => path.endsWith("/payer"))).toBeFalse();
+    const billing = document.querySelector<HTMLDetailsElement>("#plugin-status .provider-billing")!;
+    billing.open = true;
+    billing.dispatchEvent(new window.Event("toggle") as never);
+    await shows("North plan");
+    expect(billing.textContent).toContain("North API key");
+    expect(billing.textContent).not.toContain("Other plan");
+    expect(billing.textContent).not.toContain("Who pays");
+    const add = billing.querySelector<HTMLButtonElement>('[data-key-action="add"]');
+    expect(Boolean(add)).toBe(shared);
+    if (shared) {
+      add!.click();
+      await shows("Save key");
+      expect(
+        billing.querySelector('form[data-provider-key="north"] input[type="password"]'),
+      ).toBeTruthy();
+    }
+    expect(puts()).toEqual([]);
+  });
+}

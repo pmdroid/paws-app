@@ -120,7 +120,7 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
       <details className="ob-detail">
         <summary>
           Host requirements
-          <ChevronDown size={14} />
+          <ChevronDown size={15} />
         </summary>
         <p>
           Use a Linux machine with virtualization enabled, a working Git checkout and enough disk
@@ -146,7 +146,7 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
         <Row
           label="Folder with a Git repository"
           controlId="setup-path"
-          hint="Choose a folder with a committed .agents/paws.yaml."
+          hint="Choose a Git folder with .agents/paws.yaml committed to the branch you want to use."
         >
           <input
             id="setup-path"
@@ -157,8 +157,22 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
             onChange={(e) => choose(e.target.value)}
           />
         </Row>
+        <Row label="Branch" controlId="setup-branch" help="Leave empty to use the current branch.">
+          <input
+            id="setup-branch"
+            disabled={busy}
+            value={branch}
+            onChange={(e) => setBranch(e.target.value)}
+          />
+        </Row>
         <Row label="Folder browser">
-          <Button variant="neutral" type="button" disabled={busy} onClick={() => void browse(null)}>
+          <Button
+            className="ob-browse"
+            variant="neutral"
+            type="button"
+            disabled={busy}
+            onClick={() => void browse(null)}
+          >
             Browse
           </Button>
         </Row>
@@ -198,14 +212,6 @@ function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void })
             </Button>
           </section>
         )}
-        <Row label="Branch" controlId="setup-branch" hint="Leave empty to use the current branch.">
-          <input
-            id="setup-branch"
-            disabled={busy}
-            value={branch}
-            onChange={(e) => setBranch(e.target.value)}
-          />
-        </Row>
         <Row label="Git folder">
           <Button variant="neutral" disabled={busy || !path.trim()} type="submit">
             Add folder
@@ -582,13 +588,16 @@ export function Onboarding({ summary }: { summary: (value: ViewStatus | null) =>
                   Back
                 </Button>
               ) : (
-                <a
-                  className="btn compact"
-                  href={admin ? workspace("overview") : routeHref({ view: "settings" })}
+                <Button
+                  variant="neutral"
+                  nativeButton={false}
+                  render={
+                    <a href={admin ? workspace("overview") : routeHref({ view: "settings" })} />
+                  }
                 >
                   <ArrowLeft size={14} />
                   Back
-                </a>
+                </Button>
               )}
               {current + 1 < sequence.length ? (
                 <Button

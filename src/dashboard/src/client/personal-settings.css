@@ -341,9 +341,36 @@
 .personal-settings .acct-group .ds-fold > summary h3 {
   font-weight: 550;
 }
-.personal-settings #connections-settings .settings-panel-actions {
-  flex-direction: column;
-  align-items: flex-start;
+/* Keep connection state and its actions together, including status messages after an action. */
+.personal-settings #connections-settings .settings-panel-actions button,
+.personal-settings
+  #agent-account-settings
+  .provider-actions
+  :is([data-key-action="check"], [data-key-action="remove"]) {
+  line-height: 20px;
+  padding-block: 2px;
+  white-space: normal;
+}
+.personal-settings #connections-settings [data-personal-plugin] {
+  .ds-controls,
+  .settings-panel-actions {
+    gap: 7px;
+  }
+  .settings-panel-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  fieldset,
+  fieldset select {
+    width: 100%;
+  }
+  fieldset select {
+    min-height: 34px;
+    border-radius: var(--radius-m);
+  }
+}
+.personal-settings #connections-settings :has(> [data-personal-plugin]) {
+  row-gap: 22px;
 }
 .personal-settings
   #connections-settings
@@ -375,7 +402,6 @@
   gap: var(--s-2) var(--s-4);
   align-items: center;
 }
-.personal-settings .acct-group .ds-setting:has(.personal-token-actions),
 .personal-settings .acct-group[data-providers] .ds-setting:has(.acct-form),
 .personal-settings .acct-group[data-providers] .ds-setting:has(.provider-actions) {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -385,11 +411,13 @@
   min-width: 0;
 }
 @container (max-width:600px) {
-  .personal-settings .acct-group .ds-setting:has(.personal-token-actions),
   .personal-settings .acct-group[data-providers] .ds-setting:has(.acct-form),
   .personal-settings .acct-group[data-providers] .ds-setting:has(.provider-actions) {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+.personal-settings #agent-account-settings .acct-title [data-usage-warning] {
+  line-height: 20px;
 }
 .personal-settings .personal-token {
   margin: 0;
@@ -401,9 +429,11 @@
   align-items: center;
   min-height: 30px;
   padding-inline: var(--s-3);
-  border-radius: var(--radius-m);
-  border: var(--hair);
+  border-radius: var(--radius-s);
+  border: var(--line);
+  background: var(--g0);
   cursor: pointer;
+  margin: 0;
 }
 .personal-token summary::-webkit-details-marker,
 .personal-token:not([open]) summary span:last-child,
@@ -412,6 +442,11 @@
 }
 .personal-token[open] summary {
   margin-bottom: var(--s-2);
+}
+.personal-settings #mcp-connections .ds-setting:has([data-connection-actions]),
+.personal-settings #agent-account-settings .ds-setting:has(.personal-token-actions) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  column-gap: 0;
 }
 .personal-settings #mcp-connections .ds-controls:has([data-connection-actions]) {
   display: grid;
@@ -426,8 +461,11 @@
 }
 .personal-settings #mcp-connections details {
   width: 100%;
+  margin: 0;
 }
 .personal-settings #mcp-connections summary {
+  font-weight: 400;
+  margin: 0;
   color: var(--g7);
   font-size: var(--t-meta);
   cursor: pointer;
@@ -436,6 +474,18 @@
   margin-top: var(--s-3);
 }
 @container (max-width:600px) {
+  .personal-settings #connections-settings .ds-choice {
+    min-height: 30px;
+    align-items: center;
+  }
+  .personal-settings #connections-settings .ds-choice-mark {
+    margin-top: 0;
+  }
+  .personal-settings #connections-settings button[data-slot="button"] {
+    min-height: 34px;
+  }
+  .personal-settings #mcp-connections .ds-setting:has([data-connection-actions]),
+  .personal-settings #agent-account-settings .ds-setting:has(.personal-token-actions),
   .personal-settings #connections-settings [data-personal-plugin] .ds-setting,
   .personal-settings :is(.acct-group, #connections-settings) .ds-setting {
     grid-template-columns: minmax(0, 1fr);

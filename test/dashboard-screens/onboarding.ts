@@ -70,7 +70,8 @@ function screen(mode: (typeof modes)[number], member: boolean, fresh: boolean): 
     name,
     path: "/onboarding",
     api,
-    ready: local && member ? ".ob-owner-only" : ".ob-flow .ob-current",
+    ready:
+      local && member ? ".ob-owner-only" : local && fresh ? "#setup-path" : ".ob-flow .ob-current",
     widths: [1440, 390],
   };
 }

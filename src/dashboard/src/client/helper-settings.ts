@@ -2,8 +2,11 @@ import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
 import { routeHref } from "./route";
 import { renderMarkup } from "./theme";
-import { settingsRow, settingsSection } from "./ui/design-markup";
-import { workspaceReader } from "./workspace-identity";
+import { paintSaveBar } from "./settings-save-bar";
+import { workspaceContext, contextFacts, contextSection, contextLink } from "./workspace-context";
+import { settingsStatus } from "./settings-markup";
+import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
+import { localWorkspace, workspaceReader } from "./workspace-identity";
 
 type Provider = {
   embeddingModels: string[];
@@ -106,7 +109,7 @@ const states = {
     `Update ${esc(label!)} under ${link("plugins", "Plugins")} to restore helpers, or choose another provider.`,
   "model-unavailable": ({ label }: Helpers) =>
     `The saved model is unavailable. Choose a current ${esc(label!)} model or restore its plugin under ${link("plugins", "Plugins")}.`,
-  ready: () => "Ready. You can change the model or monthly limit below.",
+  ready: () => settingsStatus("ok", "Ready"),
   off: () => "Off. Turn helpers on to resume calls.",
   refused: ({ label }: Helpers) =>
     `${esc(label!)} refused the workspace's key. Replace it under ${accounts()} to resume calls.`,
@@ -161,18 +164,33 @@ function sessionOptions(data: Helpers, provider: string | null, selected: string
   return { options: options.join(""), notice, disabled: !selected && !models.length };
 }
 
-function fields(data: Helpers) {
+function fields(data: Helpers, sharedBar: boolean) {
   const preferred = data.providers.find(({ name }) => name === data.defaultProvider?.name);
   const provider = data.provider ?? (preferred?.state === "ready" ? preferred.name : null);
   const search = sessionOptions(data, provider, data.embeddingModel);
   const empty = data.provider === null && !data.providers.some(usable);
   const wanting = empty ? "" : needs(data);
-  return `<form id="helper-form"><fieldset class="settings-agents">
+  return `<form id="helper-settings-form"><fieldset class="settings-agents" id="helper-form">
   ${settingsSection("Background helpers")}
+  ${
+    empty
+      ? ""
+      : row(
+          "enabled",
+          "Enable helpers",
+          "Turn off helper calls. Coding and review keep using the key.",
+          settingsChoice({
+            kind: "toggle",
+            id: "helper-enabled",
+            label: "Allow helper calls",
+            defaultChecked: data.enabled,
+            "aria-describedby": "helper-enabled-hint",
+          }),
+        )
+  }
   ${settingsRow(
     {
       label: "Workspace key",
-      hint: "The workspace pays for helper calls.",
       help: "Helpers choose the kind of work and repository, group findings and suggest rules. The workspace's provider key pays for them even when members pay for coding. Without helpers, new work starts as a code task and Paws asks which repository to use.",
     },
     `<p role="status">${states[data.status](data)}</p>`,
@@ -181,7 +199,7 @@ function fields(data: Helpers) {
     empty
       ? ""
       : `${row("provider", "Provider", "Every provider needs its own workspace API key for helpers. Plan and browser sign-ins cannot be used.", `<select id="helper-provider" required>${choices({ ...data, provider })}</select>${wanting && `<p class="ds-hint">${wanting}</p>`}`)}
-  ${row("model", "Model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, provider)}</datalist>`)}
+  ${row("model", "Helper model", "Pick one of the provider's models. If Paws has no list, type the model ID.", `<input id="helper-model" type="text" required maxlength="200" list="helper-models" autocomplete="off" spellcheck="false" value="${esc(data.model)}"><datalist id="helper-models">${modelOptions(data, provider)}</datalist>`)}
   ${row(
     "embedding",
     "Session search",
@@ -190,7 +208,7 @@ function fields(data: Helpers) {
     "Embeddings send session text to the provider. Switching to keyword search erases stored embeddings.",
   )}
   ${row("limit", "Monthly token limit", "Coding and review don't count. Resets on the first day of the month (UTC).", `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`, `${data.used.toLocaleString("en-US")} tokens used this month`)}
-  ${row("enabled", "Enable helpers", "Turn off helper calls. Coding and review keep using the key.", `<input type="checkbox" id="helper-enabled" ${data.enabled ? "checked" : ""}> <button type="submit" class="btn primary">Save helpers</button>`)}`
+  ${sharedBar ? "" : '<button type="submit" class="btn primary">Save helpers</button>'}`
   }
   </fieldset></form>`;
 }
@@ -216,21 +234,54 @@ export function mountHelpers(root: HTMLElement, engine: string) {
     workspaceReader() === reader;
   let saved: Helpers | undefined;
   const input = (id: string) => root.querySelector<HTMLInputElement>("#helper-" + id)!;
+  const sharedBar = !!root.closest(".settings-body")?.querySelector("#workspace-save");
   const paint = (message = "") => {
     if (!current()) return;
     renderMarkup(
       root,
       (saved
-        ? fields(saved)
+        ? fields(saved, sharedBar)
         : '<button type="button" class="btn" data-action="retry">Retry loading helpers</button>') +
         `<p role="status" data-result>${esc(message)}</p>`,
       { preserveEdits: false },
     );
+    if (sharedBar) {
+      const editable = saved && input("provider");
+      paintSaveBar("helper", editable ? { busy: null, saved: message } : null);
+      if (editable && message) root.querySelector("[data-result]")!.textContent = "";
+      if (saved) {
+        const form = root.querySelector("form")!;
+        if (saved.status === "ready") {
+          form.dataset.workspaceStatus = "Helpers enabled";
+          form.dataset.workspaceDetail = saved.model;
+        }
+        workspaceContext(
+          root,
+          contextSection(
+            "Background helpers",
+            contextFacts([
+              ["Provider", saved.label ?? "None"],
+              ["Token usage", saved.used.toLocaleString("en-US")],
+              ["Monthly limit", saved.limit.toLocaleString("en-US")],
+            ]) +
+              (localWorkspace()
+                ? ""
+                : contextLink("Accounts & payment", {
+                    view: "workspace",
+                    page: "required-accounts",
+                  })),
+          ),
+        );
+      }
+    }
   };
   const send = async (method = "GET", patch = {}, notice = "") => {
     const lock = root.querySelector("fieldset");
     if (lock?.disabled || !current()) return;
-    if (lock) lock.disabled = true;
+    if (lock) {
+      lock.disabled = true;
+      if (sharedBar) paintSaveBar("helper", { busy: "Saving helpers…" });
+    }
     const unavailable = "Could not reach Paws. Try again.";
     try {
       const response = await fetch(new URL("/api/settings/helpers", engine), {
@@ -249,6 +300,10 @@ export function mountHelpers(root: HTMLElement, engine: string) {
       });
       if (!current()) return;
       if (response.status === 403) {
+        if (sharedBar) {
+          paintSaveBar("helper", null);
+          workspaceContext(root, "");
+        }
         renderMarkup(root, "", { preserveEdits: false });
         return;
       }
@@ -268,14 +323,20 @@ export function mountHelpers(root: HTMLElement, engine: string) {
         const result = root.querySelector("[data-result]");
         if (lock && result) {
           lock.disabled = false;
-          result.textContent = refusals[data.error] ?? unavailable;
+          const error = refusals[data.error] ?? unavailable;
+          if (sharedBar) paintSaveBar("helper", { busy: null, error });
+          else result.textContent = error;
         } else paint(unavailable);
         return;
       }
       saved = data;
       paint(notice);
     } catch {
-      paint(unavailable);
+      if (!current()) return;
+      if (lock && sharedBar) {
+        lock.disabled = false;
+        paintSaveBar("helper", { busy: null, error: unavailable });
+      } else paint(unavailable);
     }
   };
   root.onclick = (event) => {
@@ -293,6 +354,10 @@ export function mountHelpers(root: HTMLElement, engine: string) {
       root.querySelector<HTMLElement>("#helper-models")!,
       modelOptions(saved, input("provider").value),
     );
+  };
+  root.onreset = (event) => {
+    event.preventDefault();
+    if (saved && !root.querySelector("fieldset:disabled")) paint();
   };
   root.onsubmit = (event) => {
     event.preventDefault();

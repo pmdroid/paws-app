@@ -175,10 +175,42 @@ async function request<T>(engine: string, path: string, method = "GET", body?: u
   return data as T;
 }
 
+const machineTabs = [
+  ["vm-capacity", "Capacity"],
+  ["vm-providers", "Providers"],
+  ["vm-hosts", "VM hosts"],
+  ["test-vm", "Diagnostics"],
+] as const;
+
 export function createIssueVmSettings() {
   let root: HTMLElement | undefined;
   let engine: string | null = null;
   let loaded = false;
+  let selectedPanel = "vm-capacity";
+  // Why: Keep all settings in one form so edits survive switching sections and Save still checks every field.
+  const selectPanel = (id: string) => {
+    if (!root) return;
+    selectedPanel = id;
+    for (const button of root.querySelectorAll<HTMLElement>("[data-vm-tab]")) {
+      if (button.dataset.vmTab === id) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    const body = root.closest(".settings-body") ?? root;
+    for (const [key] of machineTabs) {
+      const panel = body.querySelector<HTMLElement>("#" + key);
+      if (panel) panel.hidden = key !== id;
+    }
+  };
+  const revealInvalid = (event: Event) => {
+    const panel = (event.target as HTMLElement).closest("[data-vm-panel]");
+    if (
+      panel?.id &&
+      root
+        ?.querySelector("#issue-vm-settings-form :is(input,select,textarea):invalid")
+        ?.closest("[data-vm-panel]") === panel
+    )
+      selectPanel(panel.id);
+  };
   let limits: Limits | null = null;
   let spend: Spend | null = null;
   let order: string[] = [];
@@ -635,11 +667,30 @@ export function createIssueVmSettings() {
         allowance + capacity + contextLink("View costs", { view: "costs" }),
       ),
     );
+    if (limits && vms) {
+      const inUse = vms.filter(
+        ({ state }) => state === "creating" || state === "awake" || state === "asleep",
+      ).length;
+      root.dataset.workspaceTone = inUse >= limits.workspaceMax ? "warn" : "ok";
+      root.dataset.workspaceStatus =
+        inUse < limits.workspaceMax ? "Capacity available" : "At capacity";
+      root.dataset.workspaceDetail = `${inUse} of ${limits.workspaceMax} VMs in use`;
+    } else {
+      delete root.dataset.workspaceTone;
+      delete root.dataset.workspaceStatus;
+      delete root.dataset.workspaceDetail;
+    }
     const intro = `${deletesSection()}${limitsSection()}${spendSection()}${vmsSection()}`;
     renderMarkup(
       root,
-      `<form id="issue-vm-settings-form">${intro}${grantsSection()}${hostsSection()}${providersSection()}${networkSection()}</form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
+      `<nav class="inner-tabs workspace-tabs" aria-label="Machine settings">${machineTabs.map(([id, label]) => `<button type="button" data-vm-tab="${id}" aria-controls="${id}">${label}</button>`).join("")}</nav>
+      <form id="issue-vm-settings-form">
+        <section data-vm-panel id="vm-capacity">${intro}${grantsSection()}</section>
+        <section data-vm-panel id="vm-hosts">${hostsSection()}</section>
+        <section data-vm-panel id="vm-providers">${providersSection()}${networkSection()}</section>
+      </form><form id="${GRANT_FORM}" data-grant novalidate></form><form id="${HOST_FORM}" data-add-host></form>`,
     );
+    selectPanel(selectedPanel);
     const restart = root.querySelector(`#${NETWORK_RESTART}`);
     if (restart && engine !== null)
       renderMarkup(
@@ -900,6 +951,8 @@ export function createIssueVmSettings() {
   };
   const click = (event: Event) => {
     const target = event.target as HTMLElement;
+    const tab = target.closest<HTMLElement>("[data-vm-tab]")?.dataset.vmTab;
+    if (tab) return selectPanel(tab);
     if (target.closest("[data-grant-cancel]")) {
       delete notes.grants;
       clearGrant();
@@ -939,7 +992,10 @@ export function createIssueVmSettings() {
       if (root === next && engine === nextEngine) return;
       for (const [name, listener] of Object.entries(listeners))
         root?.removeEventListener(name, listener);
+      root?.removeEventListener("invalid", revealInvalid, true);
       root = next;
+      root.addEventListener("invalid", revealInvalid, true);
+      selectedPanel = "vm-capacity";
       engine = nextEngine;
       loaded = false;
       limits = null;

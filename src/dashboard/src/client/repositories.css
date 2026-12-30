@@ -300,14 +300,6 @@
     color: var(--g7);
     line-height: 1.6;
   }
-  .ws-layout > aside :is(.file-link, .flex-line) > svg {
-    width: 15px;
-    height: 15px;
-  }
-  .ws-layout > aside .repo-flag svg {
-    width: 14px;
-    height: 14px;
-  }
   .ws-layout > aside .file-link {
     width: 100%;
     text-align: left;
@@ -631,6 +623,19 @@
     .pipe-group {
       padding-left: 37px;
     }
+    .pipe-group .check-heading {
+      gap: 5px;
+    }
+    .pipe-group .run-context {
+      white-space: normal;
+      flex-shrink: 0;
+      max-width: 40%;
+      text-align: right;
+    }
+    .check-details .ws-facts > div {
+      grid-template-columns: 1fr;
+      gap: 3px;
+    }
     .jump-stages {
       gap: 6px;
     }
@@ -784,6 +789,9 @@
     .head-buttons,
     .head-buttons [data-slot="native-select-wrapper"] {
       width: 100%;
+    }
+    #workspace-save .ds-save-bar {
+      row-gap: 0;
     }
     #workspace-save .settings-save-feedback {
       flex-basis: 100%;

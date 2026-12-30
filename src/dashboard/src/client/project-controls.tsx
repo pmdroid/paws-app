@@ -237,7 +237,7 @@ export function ProjectControls({ id, select, summary }: Props) {
               <Row
                 label="Running issues"
                 hint={model.ceiling ? "Workspace maximum · " + max : "No workspace maximum"}
-                help="This limit covers everyone and every repository in the project. Leave it empty to inherit the workspace limit."
+                help="This limit covers everyone and every repository in the project. Leave it empty to inherit the workspace maximum."
               >
                 <div className="settings-number">
                   <input
@@ -259,10 +259,7 @@ export function ProjectControls({ id, select, summary }: Props) {
               </Row>
               <div className="project-note">
                 <Info size={16} />
-                <div>
-                  Project limits apply across people and repositories. The per-person limit still
-                  applies independently.
-                </div>
+                <div>The per-person limit still applies independently.</div>
               </div>
               <Row label="Workspace defaults">
                 <Button

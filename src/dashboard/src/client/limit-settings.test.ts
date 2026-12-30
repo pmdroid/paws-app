@@ -94,7 +94,7 @@ async function send(event: "submit" | "reset") {
   await settled();
 }
 
-test("Queue and limits follows Storage and has one form with a Queue and a Time limits section", async () => {
+test("Queue and limits follows Storage and has one form with Scheduling and Time limits sections", async () => {
   const ids = SETTINGS_PAGES.map((page) => page.id);
   expect(ids.indexOf("limits")).toBe(ids.indexOf("storage") + 1);
   await mounted();
@@ -107,7 +107,7 @@ test("Queue and limits follows Storage and has one form with a Queue and a Time 
     "Closeout, including verify stages, and fix rounds run outside this limit.",
   );
   expect([...window.document.querySelectorAll("h2")].map((title) => title.textContent)).toEqual([
-    "Queue",
+    "Scheduling",
     "Time limits",
   ]);
   expect(
