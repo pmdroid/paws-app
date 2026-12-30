@@ -357,13 +357,29 @@
 .personal-settings #connections-settings [data-personal-plugin] + [data-personal-plugin] > h2 {
   margin-top: 0;
 }
-.personal-settings .acct-method-note {
-  color: var(--g7);
-  line-height: 1.6;
-  padding: var(--s-2) 0;
-}
-.personal-settings .acct-method-note a {
+.personal-settings [data-sign-in-option] [data-option-link] {
   color: var(--accent-fg);
+  font-size: var(--t-meta);
+}
+.provider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  align-items: center;
+}
+.personal-settings .acct-group[data-providers] .ds-setting:has(.acct-form),
+.personal-settings .acct-group[data-providers] .ds-setting:has(.provider-actions) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings [data-providers] .acct-form input {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+@container (max-width:600px) {
+  .personal-settings .acct-group[data-providers] .ds-setting:has(.acct-form),
+  .personal-settings .acct-group[data-providers] .ds-setting:has(.provider-actions) {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .personal-settings .personal-token {
   margin: 0;
@@ -386,6 +402,17 @@
 }
 .personal-token[open] summary {
   margin-bottom: var(--s-2);
+}
+.personal-settings #mcp-connections .ds-controls:has([data-connection-actions]) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+.personal-settings #mcp-connections .ds-controls:has([data-connection-actions]) > :first-child,
+.personal-settings
+  #mcp-connections
+  :is(details[open], [data-connection-actions]:has([data-edit-starts]), form) {
+  grid-column: 1/-1;
 }
 .personal-settings #mcp-connections details {
   width: 100%;

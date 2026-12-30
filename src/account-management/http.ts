@@ -47,7 +47,7 @@ const CENTRAL =
   /^\/api\/runners\/agent-accounts(?:\/([A-Za-z0-9][A-Za-z0-9_-]{0,127})(?:\/(extra-usage|enabled|sign-in|credential|device|token|browser-sign-in|notice))?)?$/;
 
 const PROVIDER_KEY =
-  /^\/api\/runners\/agent-accounts(\/workspace)?\/provider-keys\/([a-z][a-z0-9-]{0,63})$/;
+  /^\/api\/runners\/agent-accounts(\/workspace)?\/provider-keys\/([a-z][a-z0-9-]{0,63})(\/check)?$/;
 
 const TokenHealth = z.object({
   health: z.enum(["healthy", "expiring"]),
@@ -110,7 +110,7 @@ export function createAccountManagement(
     if (!options.store || (!match && !key)) return null;
     const method = request.method;
     const pattern = key
-      ? path.slice(0, path.lastIndexOf("/")) + "/:provider"
+      ? path.replace(/(\/provider-keys\/)[^/]+/, "$1:provider")
       : match?.[1] && !payer
         ? path.replace(/agent-accounts\/[^/]+/, "agent-accounts/:id")
         : path;
@@ -126,7 +126,7 @@ export function createAccountManagement(
       const host = { ...keyHost, store: options.store };
       try {
         if (!key) return await workspacePayer(request, principal, host);
-        const target = { name: key[2]!, workspace: key[1] !== undefined };
+        const target = { name: key[2]!, workspace: key[1] !== undefined, check: !!key[3] };
         return await providerKeyRequest(request, principal, host, target);
       } catch (error) {
         if (error instanceof ContractResponseError) throw error;

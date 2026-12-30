@@ -63,18 +63,26 @@ export function providerKeyRow(key: ProviderKey, editing: boolean, busy = false)
   const id = providerKeyInput(name);
   const off = busy ? " disabled" : "";
   const button = (action: string, text: string) =>
-    `<button type="button" class="btn compact" data-key-action="${action}" data-provider="${esc(name)}" aria-label="${text} the ${esc(label)} key"${off}>${text}</button>`;
+    `<button type="button" class="btn compact" data-key-action="${action}" data-provider="${esc(name)}" aria-label="${text} the ${esc(label)} key"${off}>${action === "check" ? "Check key" : text}</button>`;
   const usable = state !== "off" && state !== "not-installed" && key.agents.length > 0;
-  const form = usable && (!saved || editing);
+  const form = usable && editing;
   const controls = form
-    ? `<form class="acct-form" data-provider-key="${esc(name)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="API key" required><button type="submit" class="btn compact"${off}>Save key</button>${saved ? button("cancel", "Cancel") : ""}</form>`
+    ? `<form class="acct-form" data-provider-key="${esc(name)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="API key" required><button type="submit" class="btn compact"${off}>Save key</button>${button("cancel", "Cancel")}</form>`
     : saved
-      ? `<div class="settings-buttons">${usable ? button("replace", "Replace") : ""}${button("remove", "Remove")}</div>`
-      : "";
+      ? `<div class="settings-buttons">${usable ? button("replace", "Replace") + button("check", "Check") : ""}${button("remove", "Remove")}</div>`
+      : usable
+        ? button("add", "Add")
+        : "";
   const [tone, text] = STATES[state];
-  const row = `${settingsStatus(tone, text)} ${controls}`;
+  const row = form
+    ? controls
+    : `<div class="provider-actions">${settingsStatus(tone, text)}${controls}</div>`;
   const controlId = form ? id : undefined;
+  const advisory = usable && (state === "ready" || state === "missing");
   return key.key
-    ? optionRow(key.key, row, { controlId, note: hint(key) })
+    ? optionRow(key.key, row, {
+        controlId,
+        ...(advisory ? { note: hint(key) } : { warning: hint(key) }),
+      })
     : settingsRow({ label, hint: hint(key), controlId }, row);
 }

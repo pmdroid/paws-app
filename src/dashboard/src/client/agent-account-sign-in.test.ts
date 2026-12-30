@@ -127,7 +127,9 @@ async function mountAgain(ready: string) {
 test("a key for a provider that was removed meanwhile says why it wasn't saved", async () => {
   const north = { name: "north", label: "North", saved: false, state: "missing" as const };
   providers = [{ ...north, key: null, agents: ["Claude"] }];
-  await mountAgain('[data-provider-key="north"]');
+  await mountAgain('[data-key-action="add"]');
+  root.querySelector<HTMLButtonElement>('[data-key-action="add"]')!.click();
+  await waitFor(() => !!root.querySelector('[data-provider-key="north"]'));
   answers[`${ACCOUNTS}/provider-keys/north`] = () => {
     providers = [];
     return Response.json({ error: "This provider isn't installed." }, { status: 404 });
@@ -187,4 +189,22 @@ test("accounts still show when Paws can't say who pays", async () => {
   createAgentAccountSettings().mount(other, "http://127.0.0.1:8787");
   await waitFor(() => other.querySelector("[data-account-token]") !== null);
   expect(other.querySelector("[data-workspace-pays]")).toBeNull();
+});
+
+test("checking a saved provider key sends no key and keeps the result by the provider", async () => {
+  const path = ACCOUNTS + "/provider-keys/north/check";
+  providers = [
+    { name: "north", label: "North", saved: true, state: "ready", key: null, agents: ["Claude"] },
+  ];
+  const selector = '[data-key-action="check"]';
+  await mountAgain(selector);
+  answers[path] = () => Response.json({ ok: true });
+  root.querySelector<HTMLButtonElement>(selector)!.click();
+  await waitFor(() => !!root.querySelector("[data-key-checked]"));
+  expect(sent).toEqual([`POST ${path} undefined`]);
+  answers[path] = () => Response.json({ error: "Check failed." }, { status: 400 });
+  root.querySelector<HTMLButtonElement>(selector)!.click();
+  await waitFor(() => !!root.querySelector("[data-key-error]"));
+  expect(root.querySelector("[data-key-checked]")).toBeNull();
+  expect(root.querySelector("[data-key-error]")?.textContent).toContain("Check failed.");
 });

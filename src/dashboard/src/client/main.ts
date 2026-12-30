@@ -4,6 +4,7 @@ import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
 import { renderMarkup, themedMarkup } from "./theme";
+import { installSettingsHelp } from "./settings-help-events";
 import { mountShell } from "./shell";
 
 import {
@@ -113,6 +114,7 @@ import { questionTarget } from "./question-link";
 
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
+installSettingsHelp();
 const shell = mountShell((key) =>
   currentRoute().view === "findings"
     ? (findingsPage.value?.key(key) ?? false)

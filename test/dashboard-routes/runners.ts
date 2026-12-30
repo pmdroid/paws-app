@@ -24,7 +24,9 @@ export const RUNNERS_ROUTES: RouteEntry[] = [
   ...[
     ["GET PUT", "/api/runners/agent-accounts/payer"],
     ["PUT DELETE", "/api/runners/agent-accounts/provider-keys/:provider"],
+    ["POST", "/api/runners/agent-accounts/provider-keys/:provider/check"],
     ["PUT DELETE", "/api/runners/agent-accounts/workspace/provider-keys/:provider"],
+    ["POST", "/api/runners/agent-accounts/workspace/provider-keys/:provider/check"],
     ["PUT", "/api/runners/agent-accounts/:id/extra-usage"],
     ["PUT", "/api/runners/agent-accounts/:id/enabled"],
     ["DELETE", "/api/runners/agent-accounts/:id"],

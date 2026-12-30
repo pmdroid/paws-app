@@ -64,6 +64,7 @@ type Page = typeof harbor & {
   reason?: string;
   runningVersion?: string | null;
   probeFolders?: { id: string; label: string }[];
+  defaultProvider?: { current: string; choices: { id: string; label: string }[] };
   ownSettings?: boolean;
   repository?: object;
 };
@@ -95,6 +96,16 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     calls.push({ method, path: pathname + search, body });
+    if (pathname === "/api/agents")
+      return Response.json({
+        agents: [
+          {
+            id: "editor",
+            label: "Editor",
+            models: [{ id: "fast", label: "Fast model", efforts: ["low", "high"] }],
+          },
+        ],
+      });
     if (pathname === "/api/settings/plugin-packages")
       return Response.json({ canInstall: true, stops: "at_restart" });
     if (pathname === "/api/settings/probes/collect")
@@ -171,7 +182,11 @@ test("a plugin's page shows its settings with the plugin's own labels, order, he
   );
   expect(shown).toEqual(["Issue VM snapshot", "Approved profile", "Use the managed network"]);
   expect(control("Issue VM snapshot").value).toBe("nightly");
-  expect(text()).toContain("Leave empty for the usual image. Workspace setting.");
+  expect(
+    document.querySelector('[data-settings-help="Issue VM snapshot"] [role="tooltip"]')
+      ?.textContent,
+  ).toBe("Leave empty for the usual image.");
+  expect(text()).toContain("Workspace setting.");
   expect(text()).toContain("Applies to every workspace of this Paws.");
   const profile = control<HTMLSelectElement>("Approved profile") as unknown as HTMLSelectElement;
   expect([...profile.options].map((option) => option.textContent)).toEqual([
@@ -188,7 +203,9 @@ test("a setting a repository can change says so and shows no repository or its v
   await open();
   const note = "A repository can set its own value in .agents/paws.yaml.";
   expect(text().split(note)).toHaveLength(2);
-  expect(text()).toContain(`Plugin default. ${note}`);
+  const row = control("Approved profile").closest(".ds-setting")!;
+  expect(row.querySelector('[role="tooltip"]')?.textContent).toContain(note);
+  expect(row.querySelector(".ds-hint")?.textContent).toBe("Plugin default.");
   expect(document.querySelector("#plugin-repository")).toBeNull();
   expect(document.querySelectorAll("#plugin-page select")).toHaveLength(1);
   expect(calls.map(({ path }) => path)).toContain("/api/settings/plugins");
@@ -236,7 +253,10 @@ test("a VM provider's page connects, replaces and removes its key", async () => 
   const slot = { id: "token", label: "Harbor key", help: "Paste it." };
   entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 0 }] }];
   await open();
-  expect(text()).toContain("Paste it. Not saved yet.");
+  expect(
+    document.querySelector('[data-settings-help="Harbor key"] [role="tooltip"]')?.textContent,
+  ).toBe("Paste it.");
+  expect(text()).toContain("Not saved yet.");
   await change("Harbor key", "harbor-synthetic");
   entries = [{ ...harbor, secrets: [], bindings: [{ ...slot, version: 1 }] }];
   button("Save")!.click();
@@ -310,9 +330,12 @@ test("the parts of a plugin's page keep their order", async () => {
     expect(text()).toContain(part);
     return text().indexOf(part);
   };
+  const facts = document.querySelector("[data-ws-summary]")!;
+  expect(facts.querySelector("h2")?.textContent).toBe("Sample tools");
+  expect(facts.querySelector(".ws-facts")?.textContent).toContain("Version1.2.0");
+  expect(facts.querySelector(".plugin-address")?.textContent).toBe("@acme/paws-sample");
   const places = [
     "Sample tools",
-    "Version 1.2.0",
     "Running",
     "Needs attention",
     "Test and refresh tools",
@@ -566,3 +589,26 @@ for (const width of [1440, 390])
     expect(text()).not.toContain("Private quote");
     expect(text()).not.toContain("Work item work");
   });
+
+test("the installed agent lists its real models, provider and payment settings", async () => {
+  entries = [
+    {
+      ...harbor,
+      id: "agent-provider:editor",
+      label: "Editor",
+      defaultProvider: { current: "north", choices: [{ id: "north", label: "North" }] },
+    },
+    { ...harbor, id: "inference-provider:north", label: "North" },
+  ];
+  await open("agent-provider:editor");
+  await shows("Fast model");
+  expect(status()).toContain("Supported models");
+  expect(status()).toContain("low · high");
+  expect(
+    document.querySelector('#plugin-status a[href="/workspace/plugins/inference-provider/north"]')
+      ?.textContent,
+  ).toContain("Provider settings");
+  expect(
+    document.querySelector('#plugin-status a[href="/workspace/agent-accounts"]')?.textContent,
+  ).toContain("Accounts & payment");
+});

@@ -71,7 +71,7 @@ export function createSettingsMounts(
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
       const pluginRoot = document.querySelector<HTMLElement>("#plugin-page");
-      if (pluginRoot) mountPluginPage(pluginRoot, engine, open);
+      if (pluginRoot) mountPluginPage(pluginRoot, engine, open, summary);
       const packageRoot = document.querySelector<HTMLElement>("#plugin-packages");
       if (packageRoot) mountPluginPackages(packageRoot, engine, summary);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");

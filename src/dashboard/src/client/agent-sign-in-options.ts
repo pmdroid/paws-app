@@ -74,13 +74,16 @@ export function signInOption(
     const help = href
       ? ` <a href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-option-link>${esc(method.link.label)}</a>`
       : "";
-    const identity = settingsRow({ label: "Sign in with" }, esc(method.label));
+    const identity = settingsRow(
+      { label: "Sign in with", help: method.description },
+      esc(method.label),
+    );
     const editor = `<details id="${esc(field)}-edit" class="personal-token"><summary><span>Add</span><span>Cancel</span></summary>${controls}</details>`;
     const token = settingsRow(
       { label: "Setup token", controlId: field, hint: method.label },
-      `${settingsStatus("off", "Not set")}${editor}`,
+      `${settingsStatus("off", "Not set")}${editor}${help}`,
     );
-    return `<div data-sign-in-option="${esc(method.id)}"><p class="acct-method-note">${esc(method.description)}${help}</p>${identity}${token}</div>`;
+    return `<div data-sign-in-option="${esc(method.id)}"> ${identity}${token}</div>`;
   }
   return `<div data-sign-in-option="${esc(method.id)}"${method.kind === "browser" && state.browser ? " data-browser-sign-in" : ""}>${optionRow(method, controls, { controlId })}</div>`;
 }

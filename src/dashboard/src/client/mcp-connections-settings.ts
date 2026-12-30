@@ -96,7 +96,7 @@ function connectionRow(connection: Connection): string {
           ? "All repositories you can see"
           : connection.repositories.join(", "),
     },
-    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
+    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}${actions}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}`,
   )}</div>`;
 }
 

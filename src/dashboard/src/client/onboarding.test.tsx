@@ -75,6 +75,7 @@ async function walkthrough(
         sources: options ? [{ label: "Tracker", source: "tracker", linked: options.linked }] : [],
       },
       "/api/agents": { agents: [] },
+      "/api/repositories": { repositories: ["acme/web"] },
       "/api/setup": { workspacePays: options?.paid, role },
       "/api/runners/issue-vms": {
         allowance: { limit: options?.allowance, inUse: 0, grantEndsAt: null },
@@ -95,6 +96,12 @@ async function walkthrough(
       { role, workspaceId: "test", name: "Acme", user: "Sam", local, csrf: "fixture" },
     );
     for (const [i, step] of steps.entries()) {
+      if (step === "workflow") {
+        await waitFor(() => document.querySelectorAll("[data-workflow]").length === 3);
+        expect(document.querySelector(".guide-top")?.textContent).toContain("Choose a mode");
+        document.querySelector<HTMLButtonElement>(`[data-workflow="${preset}"]`)!.click();
+        continue;
+      }
       await waitFor(
         () =>
           document
@@ -104,6 +111,15 @@ async function walkthrough(
       );
       await settleReactWork();
       expect(document.querySelectorAll(".guide-step")).toHaveLength(steps.length);
+      if (step === "workspace" && options) {
+        await waitFor(() => document.body.textContent?.includes("acme/web") ?? false);
+        expect(document.body.textContent).toContain(
+          options.paid ? "Workspace pays" : "Each member pays",
+        );
+        expect(document.body.textContent).toContain(
+          options.allowance ? "VM slots available" : "No VM slots assigned",
+        );
+      }
       if (step === "review" && options) {
         await waitFor(
           () =>

@@ -142,7 +142,8 @@ test("agent folds keep workspace rules separate from optional sign-ins", () => {
   const first = page.querySelector("#personal-agent-claude")!;
   expect(first.hasAttribute("open")).toBe(true);
   expect(first.textContent).toContain("Use a compatible provider key");
-  expect(first.querySelectorAll("input, button")).toHaveLength(0);
+  expect(first.querySelector('[aria-label="About Workspace requirement"]')).not.toBeNull();
+  expect(first.querySelectorAll("input, button:not(.ds-help-trigger)")).toHaveLength(0);
   expect(page.querySelector("#personal-agent-codex")?.textContent).toContain("Subscription");
   expect(page.querySelector("#personal-agent-opencode")?.closest("section")?.textContent).toContain(
     "Optional accounts",
@@ -191,4 +192,45 @@ test("a plan-only rule omits unused key prompts but keeps stored keys removable"
   });
   expect(saved.querySelector('[data-key-action="remove"]')).not.toBeNull();
   expect(saved.querySelector("#personal-agent-claude summary")?.textContent).toContain("Sign in");
+});
+
+test("usage shows the share used once per limit, and keeps stale data and overages visible", () => {
+  const usage = {
+    observedAt: NOW,
+    limits: [
+      { window: "5-hour", usedPercent: 0, resetsAt: NOW + 3600000 },
+      { window: "Weekly", usedPercent: 71.4, resetsAt: null },
+    ],
+  };
+  const card = render([account("one", "claude", { usage })]).querySelector(
+    "#personal-agent-claude",
+  )!;
+  expect(card.textContent?.match(/Signed in/g)).toHaveLength(1);
+  expect([...card.querySelectorAll(".meter-label strong")].map((node) => node.textContent)).toEqual(
+    ["0% used", "71% used"],
+  );
+  expect(card.querySelectorAll(".meter-reset")).toHaveLength(1);
+  expect(card.querySelector('[aria-label="Weekly usage"]')?.getAttribute("value")).toBe("71.4");
+  expect(
+    card.querySelector('[data-settings-help="usage"] [role="tooltip"]')?.textContent,
+  ).toContain("Last checked");
+  const stale = render([
+    account("one", "claude", {
+      usage: {
+        ...usage,
+        stale: true,
+        limits: [{ window: "Weekly", usedPercent: 110, resetsAt: null }],
+      },
+    }),
+  ]);
+  expect(stale.querySelector("[data-usage-warning]")?.textContent).toContain("out of date");
+  expect(stale.querySelector("progress")?.getAttribute("value")).toBe("100");
+  expect(stale.querySelector("summary")?.textContent).toContain("Limit reached");
+  const missing = render([
+    account("one", "claude", {
+      usage: { ...usage, limits: [], unavailable: "Provider unavailable" },
+    }),
+  ]);
+  expect(missing.querySelector("[data-usage-warning]")?.textContent).toBe("Provider unavailable");
+  expect(missing.querySelector("progress")).toBeNull();
 });

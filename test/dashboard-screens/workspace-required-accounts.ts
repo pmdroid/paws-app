@@ -38,6 +38,14 @@ export default [
   ...screens,
   {
     ...screens[0]!,
+    name: "workspace-required-accounts-add",
+    async act(page) {
+      await page.locator('#work-payer-settings [data-key-action="add"]').click();
+      await page.locator('#work-payer-settings input[type="password"]').first().waitFor();
+    },
+  },
+  {
+    ...screens[0]!,
     name: "workspace-required-accounts-workspace-pays",
     api: {
       ...screens[0]!.api,

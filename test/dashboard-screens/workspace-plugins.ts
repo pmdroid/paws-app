@@ -658,6 +658,18 @@ export default [
     api,
   },
   {
+    name: "workspace-plugin-secret-help",
+    path: `${path}/agent-tool/mcp`,
+    widths: [1440, 390],
+    ready: '#plugin-page [data-settings-help="notes API key"]',
+    async act(page) {
+      const help = page.locator('#plugin-page [data-settings-help="notes API key"]');
+      await help.getByRole("button").hover();
+      await help.locator("[role=tooltip]:visible").waitFor();
+    },
+    api,
+  },
+  {
     name: "workspace-plugin-rule-suggestions",
     path: `${path}/agent-tool/${rules.name}`,
     widths: [1440, 390],

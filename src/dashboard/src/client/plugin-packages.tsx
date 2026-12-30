@@ -1,3 +1,4 @@
+import { SettingsHelp } from "./ui/settings-help";
 import { createPortal } from "react-dom";
 import { personalSignIn } from "./settings-pages";
 import { workspaceReader, localWorkspace } from "./workspace-identity";
@@ -353,7 +354,15 @@ function PluginPackages({
         createPortal(
           <>
             <section>
-              <h2>Packages</h2>
+              <h2>
+                Packages
+                {data.canInstall && (
+                  <SettingsHelp
+                    label="packages"
+                    text="Review package permissions before installing a plugin. Some changes require a restart."
+                  />
+                )}
+              </h2>
               <dl className="ws-facts">
                 <div>
                   <dt>Active</dt>
@@ -368,12 +377,6 @@ function PluginPackages({
                   <dd>{off}</dd>
                 </div>
               </dl>
-              {data.canInstall && (
-                <p>
-                  Review package permissions before installing a plugin. Some changes require a
-                  restart.
-                </p>
-              )}
             </section>
             <section>
               <h2>Configuration</h2>

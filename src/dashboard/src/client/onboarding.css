@@ -1,7 +1,6 @@
 .paws-guide {
   letter-spacing: normal;
   --tint: #f6f6fe;
-  --guide-choice: #f5f5ff;
   --accent-fg: #4848bd;
   --accent-bg: #e8e8ff;
   --guide-muted: #636370;
@@ -234,50 +233,6 @@
 .paws-guide footer .guide-quiet {
   margin-left: -8px;
 }
-.guide-choices {
-  display: grid;
-  gap: 14px;
-}
-.guide-choice {
-  font-size: 14px;
-  line-height: 20px;
-  display: flex;
-  align-items: center;
-  text-align: left;
-  padding: 17px 18px;
-  gap: 16px;
-  border: 1px solid var(--g4);
-  border-radius: 10px;
-  min-height: 90px;
-}
-.guide-choice[aria-pressed="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 0.5px var(--accent);
-  background: var(--guide-choice);
-}
-.guide-choice:hover {
-  border-color: var(--accent);
-}
-.guide-symbol {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--g2);
-  flex: none;
-}
-.guide-symbol.local,
-.guide-symbol.tracker {
-  color: var(--accent-fg);
-  background: var(--accent-bg);
-}
-.guide-choice strong {
-  font-size: 16px;
-  letter-spacing: -0.02em;
-  font-weight: 600;
-}
-.guide-choice small,
 .guide-card small,
 .guide-row small {
   display: block;
@@ -286,18 +241,6 @@
   font-weight: 400;
   line-height: 1.48;
   margin-top: 4px;
-}
-.guide-choice i {
-  width: 17px;
-  height: 17px;
-  border: 1.5px solid #b4b4c0;
-  border-radius: 50%;
-  margin-left: auto;
-  flex: none;
-}
-.guide-choice[aria-pressed="true"] i {
-  border: 5px solid var(--accent);
-  background: white;
 }
 .guide-note {
   font-size: 13px;
@@ -443,21 +386,6 @@
     font-size: 14px;
     margin-bottom: 17px;
   }
-  .guide-choice {
-    padding: 13px;
-    gap: 12px;
-    min-height: 82px;
-  }
-  .guide-choice small {
-    font-size: 13px;
-  }
-  .guide-symbol {
-    width: 33px;
-    height: 33px;
-  }
-  .guide-choice strong {
-    font-size: 15px;
-  }
   .paws-guide footer {
     padding: 12px 19px;
     min-height: 62px;
@@ -487,10 +415,6 @@
 }
 .guide-top > svg {
   color: var(--accent-fg);
-}
-.guide-choice .tracker {
-  color: #6366df;
-  background: var(--guide-choice);
 }
 @media (max-width: 520px) {
   .guide-package .guide-row {
@@ -537,7 +461,6 @@
   --accent-hover: #6666d6;
   --accent-fg: #b9b9fa;
   --accent-bg: #343460;
-  --guide-choice: #22223a;
 }
 .guide-top .guide-quiet {
   padding: 6px;
@@ -552,12 +475,6 @@
   line-height: 1.5;
 }
 @media (max-width: 760px) {
-  .guide-choices {
-    gap: 10px;
-  }
-  .guide-symbol svg {
-    width: 22px;
-  }
   .guide-note {
     font-size: 12px;
     margin-top: 16px;

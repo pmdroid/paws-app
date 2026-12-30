@@ -1,5 +1,7 @@
+import { Laptop, CodeXml, ChartNoAxesCombined, ChevronRight } from "lucide-react";
+import { SetupRail } from "./setup-rail";
 import { AppearanceControl } from "./appearance";
-import { Server, Code2, ChevronDown, CheckCircle2, CircleDot, Circle, Info } from "lucide-react";
+import { Server, Code2, ArrowLeft, ArrowRight, Info } from "lucide-react";
 import { Delivery, NetworkDetails } from "./onboarding-delivery";
 import { routeHref } from "./route";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -9,7 +11,7 @@ import { PersonalPlugins } from "./plugin-personal";
 import type { SetupAction } from "./plugin-setup";
 import { PluginPage } from "./plugin-settings";
 import { PluginChoices } from "./onboarding-plugins";
-import { Review } from "./onboarding-review";
+import { MemberAccess, Review } from "./onboarding-review";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
 
@@ -81,43 +83,6 @@ function X({ size }: { size: number }) {
     </svg>
   );
 }
-function Computer({ size }: { size: number }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.85"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="2" y="3" width="20" height="14" rx="2" />
-      <path d="M8 21h8M12 17v4M6 8l2 2-2 2m5 0h4" />
-    </svg>
-  );
-}
-function Tracker({ size }: { size: number }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.85"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <g fill="currentColor" stroke="none">
-        <path d="M2.1 11.5 12.5 21.9A10 10 0 0 1 2.1 11.5Zm.24-2.23 12.39 12.39a10 10 0 0 0 1.8-.71L3.05 7.47a10 10 0 0 0-.71 1.8Zm1.59-3.18 13.98 13.98a10 10 0 0 0 1.38-1.16L5.09 4.71a10 10 0 0 0-1.16 1.38Zm2.5-2.5 13.98 13.98A10.06 10.06 0 0 0 6.43 3.59Z" />
-      </g>
-    </svg>
-  );
-}
 function Host({ size }: { size: number }) {
   return (
     <svg
@@ -141,24 +106,9 @@ function Host({ size }: { size: number }) {
 }
 const { host, tracker } = SETUP_PROVIDERS;
 const modes = {
-  local: {
-    label: "Local",
-    icon: Computer,
-    detail: "Use Paws on this computer without a tracker.",
-    hint: "No issue tracker or code host required",
-  },
-  tracker: {
-    ...tracker,
-    icon: Tracker,
-    detail: "Delegate issues to Paws from " + tracker.label + ".",
-    hint: tracker.label + " plugin · polls for new issues by default",
-  },
-  host: {
-    ...host,
-    icon: Host,
-    detail: "Work on " + host.label + " repositories and pull requests.",
-    hint: host.label + " plugin · " + host.label + " Issues is optional",
-  },
+  local: { label: "Local", icon: Laptop },
+  host: { ...host, icon: CodeXml },
+  tracker: { ...tracker, icon: ChartNoAxesCombined },
 };
 const labels = {
   workflow: "Workflow",
@@ -246,54 +196,83 @@ export function GuideLauncher() {
   );
 }
 
-function Workflow({ preset, select }: { preset: Preset; select: (mode: Preset) => void }) {
+function guideSteps(preset: Preset, local: boolean, member: boolean): Step[] {
+  if (member) return ["workspace", "connections", "review"];
+  const steps: Step[] = ["workflow", "workspace"];
+  if (preset !== "local") {
+    steps.push("webhooks");
+    if (!local || preset === "host") steps.push("host");
+    if (preset === "tracker") steps.push("tracker");
+  }
+  return [...steps, "agents", "review"];
+}
+
+function Workflow({
+  local,
+  busy,
+  choose,
+}: {
+  local: boolean;
+  busy: boolean;
+  choose: (mode: Preset) => void;
+}) {
+  const details = {
+    local: [
+      local ? "One owner on this computer" : "Without an issue tracker",
+      "Choose a local Git folder and sign in to a coding agent. Accepted changes go to a new branch.",
+    ],
+    host: [
+      local ? "Repositories on " + host.label : "An invite-only workspace",
+      "Sign in with " +
+        host.label +
+        ", choose repositories and start work in Paws or from " +
+        host.label +
+        " Issues.",
+    ],
+    tracker: [
+      "A team working in " + tracker.label,
+      "Authorize a " +
+        tracker.label +
+        " workspace, map teams to " +
+        host.label +
+        " repositories and delegate an issue.",
+    ],
+  };
   return (
-    <>
-      <div className="guide-choices">
-        {(Object.keys(modes) as Preset[]).map((key) => {
-          const { icon: Icon, label, detail } = modes[key];
-          return (
-            <button
-              className="guide-choice"
-              key={key}
-              aria-pressed={key === preset}
-              onClick={() => select(key)}
-            >
-              <span className={"guide-symbol " + key}>
-                <Icon size={26} />
-              </span>
-              <span>
+    <div className="ob-options" role="group" aria-label="Onboarding modes">
+      {(Object.keys(modes) as Preset[]).map((key) => {
+        const { icon: Icon, label } = modes[key];
+        const [sub, detail] = details[key];
+        return (
+          <button
+            type="button"
+            className="ob-option"
+            key={key}
+            data-workflow={key}
+            disabled={busy}
+            onClick={() => choose(key)}
+          >
+            <span className="ob-mark">
+              <Icon size={19} aria-hidden="true" />
+            </span>
+            <span>
+              <span className="ob-split">
                 <strong>{label}</strong>
-                <small>{detail}</small>
+                <span className="ob-meta">{guideSteps(key, local, false).length} steps</span>
               </span>
-              <i />
-            </button>
-          );
-        })}
-      </div>
-      <p className="guide-note">
-        <Plug size={16} />
-        {modes[preset].hint}
-      </p>
-    </>
+              <span className="ob-sub">{sub}</span>
+              <small>{detail}</small>
+            </span>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
 function Workspace({ viewer }: { viewer: Viewer }) {
-  return (
-    <>
-      <div className="guide-card">
-        <b>{viewer.name.slice(0, 1)}</b>
-        <div>
-          <strong>{viewer.name}</strong>
-          <small>{window.location.host}</small>
-        </div>
-        <span>Member</span>
-      </div>
-      <Account viewer={viewer} />
-      <PersonalRows />
-    </>
-  );
+  return <MemberAccess identity={viewer.handle ? "@" + viewer.handle : viewer.user} />;
 }
 
 function Account({ viewer }: { viewer: Viewer }) {
@@ -476,52 +455,22 @@ function Rail({
   index: number;
   go?: (key: Step) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   return (
-    <aside className="ob-track">
-      <div className="ob-track-title">
-        <b>{title}</b>
-        <span>
-          {index} of {steps.length}
-        </span>
-      </div>
-      <div className="ob-meter" aria-hidden="true">
-        {steps.map((key, i) => (
-          <span key={key} data-done={i < index} />
-        ))}
-      </div>
-      <button
-        type="button"
-        className="ob-mobile-step"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {labels[steps[index]!]} <ChevronDown size={14} aria-hidden="true" />
-      </button>
-      <nav aria-label="Setup steps">
-        <ol className="ob-steps" data-open={expanded}>
-          {steps.map((key, i) => {
-            const Icon = i < index ? CheckCircle2 : i === index ? CircleDot : Circle;
-            return (
-              <li key={key}>
-                <button
-                  className="ob-nav-step guide-step"
-                  aria-current={i === index ? "step" : undefined}
-                  disabled={!go || i >= index}
-                  onClick={() => {
-                    setExpanded(false);
-                    go?.(key);
-                  }}
-                >
-                  <Icon size={14} aria-hidden="true" />
-                  {labels[key]}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-    </aside>
+    <SetupRail
+      guided
+      title={title}
+      current={index}
+      sequence={steps.map((key, i) => ({ id: key, title: labels[key], complete: i < index }))}
+      visit={go}
+      back={
+        go && index > 0 ? (
+          <button className="ob-back" type="button" onClick={() => go(steps[0]!)}>
+            <ArrowLeft size={14} />
+            {labels[steps[0]!]}
+          </button>
+        ) : undefined
+      }
+    />
   );
 }
 
@@ -536,15 +485,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
   const [error, fail] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const steps: Step[] = member ? ["workspace", "connections", "review"] : ["workflow", "workspace"];
-  if (!member) {
-    if (preset !== "local") {
-      steps.push("webhooks");
-      if (!viewer.local || preset === "host") steps.push("host");
-      if (preset === "tracker") steps.push("tracker");
-    }
-    steps.push("agents", "review");
-  }
+  const steps = guideSteps(preset, viewer.local, member);
   const [step, set] = useState<Step>(() =>
     steps.includes(progress.resumeAt) ? progress.resumeAt : steps[0]!,
   );
@@ -558,7 +499,11 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
   const next = steps[index + 1];
   const previous = steps[index - 1];
   const configure = (id: string, label: string) => edit({ id, label });
-  const save = async (resumeAt: Step, status: GuideProgress["status"] = "active") => {
+  const save = async (
+    resumeAt: Step,
+    status: GuideProgress["status"] = "active",
+    choice = preset,
+  ) => {
     if (busy) return;
     wait(true);
     fail("");
@@ -571,7 +516,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
           role: viewer.role,
           expectedRevision: guide.progress.revision,
           resumeAt,
-          preset,
+          preset: choice,
           status,
         }),
       });
@@ -584,8 +529,10 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
         return;
       }
       guide.progress = (await response.json()) as GuideProgress;
-      if (status === "active") set(resumeAt);
-      else {
+      if (status === "active") {
+        select(guide.progress.preset);
+        set(resumeAt);
+      } else {
         dialog.current?.close();
         dismiss();
         const destination = member
@@ -675,7 +622,11 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
           </button>
         }
       >
-        {plugin ? (
+        {step === "workflow" ? (
+          <>
+            <Info size={14} /> Choose a mode
+          </>
+        ) : plugin ? (
           plugin.id.startsWith("agent-provider:") ? (
             <>
               <Plug size={18} />
@@ -699,163 +650,191 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
           </>
         )}
       </GuideHeader>
-      <div className="ob-flow">
-        <Rail
-          title={plugin ? "Plugin settings" : member ? "Join Paws" : mode.label + " setup"}
-          steps={steps}
-          index={index}
-          go={busy || plugin ? undefined : (key) => void save(key)}
-        />
-        <div className="guide-panel">
-          <div className="guide-content">
-            <h1 tabIndex={-1} ref={heading} id="guide-title">
-              {plugin?.id === host.id ? host.label + " App" : (plugin?.label ?? title)}
-            </h1>
-            {plugin ? (
-              <PluginPage
-                onSetupAction={setSetupAction}
-                key={plugin.id}
-                id={plugin.id}
-                engine={window.location.origin}
-                open={() => edit(undefined)}
-              />
-            ) : (
-              <>
-                {!provider && <p className="guide-intro">{intro}</p>}
-                {step === "workflow" && <Workflow preset={preset} select={select} />}
-                {step === "workspace" && (
-                  <>
-                    {member ? <Workspace viewer={viewer} /> : <NetworkDetails />}
-                    {!member && (
-                      <>
-                        <h3>Runner network plugin</h3>
-                        <PluginChoices kind="network" configure={configure} />
-                      </>
-                    )}
-                  </>
-                )}
-                {step === "connections" && (
-                  <>
-                    <Account viewer={viewer} />
-                    <div className="guide-row">
-                      <Code2 size={19} aria-hidden="true" />
-                      <div>
-                        <strong>Commit credit</strong>
-                        <small>{viewer.credit ?? "No verified identity"}</small>
-                      </div>
-                    </div>
-                    <PersonalPlugins engine={window.location.origin} onboarding />
-                  </>
-                )}
-                {step === "webhooks" && <Delivery preset={preset} onAction={setDeliveryAction} />}
-                {provider && (
-                  <PluginChoices
-                    key={step}
-                    kind={provider.id.split(":")[0]!}
-                    only={provider.id}
-                    introduction={intro}
-                    editor={
-                      <PluginPage
-                        key={provider.id}
-                        id={provider.id}
-                        engine={window.location.origin}
-                        onSetupAction={setSetupAction}
-                        open={() => void save(step)}
-                      />
-                    }
-                    configure={configure}
-                  />
-                )}
-                {step === "agents" && (
-                  <>
-                    <PluginChoices kind="agent-provider" configure={configure} />
-
-                    <PluginChoices kind="vm-provider" configure={configure} />
-                  </>
-                )}
-                {step === "review" && (
-                  <Review
-                    member={member}
-                    name={viewer.name}
-                    identity={viewer.handle ? "@" + viewer.handle : viewer.user}
-                    team={!viewer.local}
-                    workflow={mode.label + (preset === "local" ? " · dashboard intake" : "")}
-                    provider={preset !== "local"}
-                  />
-                )}
-              </>
-            )}
-          </div>
+      {step === "workflow" ? (
+        <div className="ob-index">
+          <h1 tabIndex={-1} ref={heading} className="sr-only" id="guide-title">
+            {title}
+          </h1>
+          <Workflow
+            busy={busy}
+            local={viewer.local}
+            choose={(key) => void save("workspace", "active", key)}
+          />
           {error && <p role="alert">{error}</p>}
-          <footer>
-            {plugin ? (
-              <>
-                <button className="guide-quiet" onClick={close}>
-                  Back to setup
-                </button>
-                {submitReady && (
-                  <button type="submit" form="setup-plugin-form" className="guide-primary">
-                    {setupAction === "authorize" ? "Authorize workspace" : "Save & check"}
+          <button className="ob-back" disabled={busy} onClick={close}>
+            {busy ? "Saving…" : "Set up later"}
+          </button>
+        </div>
+      ) : (
+        <div className="ob-flow">
+          <Rail
+            title={plugin ? "Plugin settings" : member ? "Join Paws" : mode.label + " setup"}
+            steps={steps}
+            index={index}
+            go={busy || plugin ? undefined : (key) => void save(key)}
+          />
+          <div className="guide-panel">
+            <div className="guide-content">
+              <h1 tabIndex={-1} ref={heading} id="guide-title">
+                {plugin?.id === host.id ? host.label + " App" : (plugin?.label ?? title)}
+              </h1>
+              {plugin ? (
+                <PluginPage
+                  onSetupAction={setSetupAction}
+                  key={plugin.id}
+                  id={plugin.id}
+                  engine={window.location.origin}
+                  open={() => edit(undefined)}
+                />
+              ) : (
+                <>
+                  {!provider && !(member && step === "workspace") && (
+                    <p className="guide-intro">{intro}</p>
+                  )}
+
+                  {step === "workspace" && (
+                    <>
+                      {member ? <Workspace viewer={viewer} /> : <NetworkDetails />}
+                      {!member && (
+                        <>
+                          <h3>Runner network plugin</h3>
+                          <PluginChoices kind="network" configure={configure} />
+                        </>
+                      )}
+                    </>
+                  )}
+                  {step === "connections" && (
+                    <>
+                      <Account viewer={viewer} />
+                      <div className="guide-row">
+                        <Code2 size={19} aria-hidden="true" />
+                        <div>
+                          <strong>Commit credit</strong>
+                          <small>{viewer.credit ?? "No verified identity"}</small>
+                        </div>
+                      </div>
+                      <PersonalPlugins engine={window.location.origin} onboarding />
+                    </>
+                  )}
+                  {step === "webhooks" && <Delivery preset={preset} onAction={setDeliveryAction} />}
+                  {provider && (
+                    <PluginChoices
+                      key={step}
+                      kind={provider.id.split(":")[0]!}
+                      only={provider.id}
+                      introduction={intro}
+                      editor={
+                        <PluginPage
+                          key={provider.id}
+                          id={provider.id}
+                          engine={window.location.origin}
+                          onSetupAction={setSetupAction}
+                          open={() => void save(step)}
+                        />
+                      }
+                      configure={configure}
+                    />
+                  )}
+                  {step === "agents" && (
+                    <>
+                      <PluginChoices kind="agent-provider" configure={configure} />
+
+                      <PluginChoices kind="vm-provider" configure={configure} />
+                    </>
+                  )}
+                  {step === "review" && (
+                    <Review
+                      member={member}
+                      name={viewer.name}
+                      identity={viewer.handle ? "@" + viewer.handle : viewer.user}
+                      team={!viewer.local}
+                      workflow={mode.label + (preset === "local" ? " · dashboard intake" : "")}
+                      provider={preset !== "local"}
+                    />
+                  )}
+                </>
+              )}
+            </div>
+            {error && <p role="alert">{error}</p>}
+            <footer>
+              {plugin ? (
+                <>
+                  <button className="guide-quiet" onClick={close}>
+                    Back to setup
                   </button>
-                )}
-              </>
-            ) : (
-              <>
-                <button
-                  className="guide-quiet"
-                  disabled={busy}
-                  onClick={() =>
-                    previous && step !== "agents" && !action?.check ? void save(previous) : close()
-                  }
-                >
-                  {previous && step !== "agents" && !action?.check ? "Back" : "Set up later"}
-                </button>
-                {provider && submitReady ? (
+                  {submitReady && (
+                    <button type="submit" form="setup-plugin-form" className="guide-primary">
+                      {setupAction === "authorize" ? "Authorize workspace" : "Save & check"}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
                   <button
-                    key="submit"
-                    type="submit"
-                    form="setup-plugin-form"
-                    className="guide-primary"
-                  >
-                    {setupAction === "authorize"
-                      ? "Authorize workspace"
-                      : step === "host"
-                        ? "Connect & continue"
-                        : "Save & check"}
-                  </button>
-                ) : (
-                  <button
-                    className="guide-primary"
-                    key="advance"
-                    disabled={busy || action?.checking || (!!provider && setupAction !== "ready")}
-                    onClick={
-                      action?.check ?? (() => void save(next ?? step, next ? "active" : "complete"))
+                    className="guide-quiet"
+                    disabled={busy}
+                    onClick={() =>
+                      previous && step !== "agents" && !action?.check
+                        ? void save(previous)
+                        : close()
                     }
                   >
-                    {busy
-                      ? "Saving…"
-                      : action?.checking
-                        ? "Checking…"
-                        : action?.check
-                          ? "Check Funnel"
-                          : !next
-                            ? member
-                              ? "Open workspace"
-                              : "Finish setup"
-                            : provider
-                              ? "Continue"
-                              : next === "review" && !member
-                                ? "Review setup"
-                                : index < 1 || member
-                                  ? "Continue"
-                                  : "Continue to " + labels[next]}
+                    {previous && step !== "agents" && !action?.check && (
+                      <ArrowLeft size={14} aria-hidden="true" />
+                    )}
+                    {previous && step !== "agents" && !action?.check ? "Back" : "Set up later"}
                   </button>
-                )}
-              </>
-            )}
-          </footer>
+                  {provider && submitReady ? (
+                    <button
+                      key="submit"
+                      type="submit"
+                      form="setup-plugin-form"
+                      className="guide-primary"
+                    >
+                      {setupAction === "authorize"
+                        ? "Authorize workspace"
+                        : step === "host"
+                          ? "Connect & continue"
+                          : "Save & check"}
+                    </button>
+                  ) : (
+                    <button
+                      className="guide-primary"
+                      key="advance"
+                      disabled={busy || action?.checking || (!!provider && setupAction !== "ready")}
+                      onClick={
+                        action?.check ??
+                        (() => void save(next ?? step, next ? "active" : "complete"))
+                      }
+                    >
+                      {busy
+                        ? "Saving…"
+                        : action?.checking
+                          ? "Checking…"
+                          : action?.check
+                            ? "Check Funnel"
+                            : !next
+                              ? member
+                                ? "Open workspace"
+                                : "Finish setup"
+                              : provider
+                                ? "Continue"
+                                : next === "review" && !member
+                                  ? "Review setup"
+                                  : index < 1 || member
+                                    ? "Continue"
+                                    : "Continue to " + labels[next]}
+                      {next && !busy && !action?.check && (
+                        <ArrowRight size={14} aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </>
+              )}
+            </footer>
+          </div>
         </div>
-      </div>
+      )}
     </dialog>
   );
 }

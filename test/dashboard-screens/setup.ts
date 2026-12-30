@@ -80,7 +80,8 @@ function onboardingScreen(
     api: {
       ...api,
       "/api/overview": overview,
-      "/api/setup": { ...setup, role },
+      "/api/setup": { ...setup, role, workspacePays: false },
+      "/api/repositories": { repositories: ["acme/web"] },
       "/api/auth/session": {
         ...session(role),
         mode: !isAdmin || team ? "connected" : "local",
@@ -101,9 +102,11 @@ function onboardingScreen(
       "/api/runners/issue-vms": { allowance: { limit: 2, inUse: 0, grantEndsAt: null }, vms: [] },
     },
     ready:
-      (preset !== "local"
-        ? "dialog.paws-guide .setup-plugin"
-        : "dialog.paws-guide[open] #guide-title") + ", [data-setup-screen]",
+      (resumeAt === "workflow"
+        ? "dialog.paws-guide .ob-options"
+        : preset !== "local"
+          ? "dialog.paws-guide .setup-plugin"
+          : "dialog.paws-guide[open] #guide-title") + ", [data-setup-screen]",
   };
 }
 

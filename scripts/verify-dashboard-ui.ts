@@ -248,6 +248,14 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
         ];
     for (const [index, title] of titles.entries()) {
       await expect(guide.getByRole("heading", { level: 1 })).toHaveText(title);
+      if (!member && index === 0) {
+        await expect(guide.locator(".guide-top")).toContainText("Choose a mode");
+        await expect(guide.locator("[data-workflow]")).toHaveCount(3);
+        await expect(guide.locator("h1")).toBeFocused();
+        expect(await guide.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await guide.locator('[data-workflow="local"]').click();
+        continue;
+      }
       await expect(guide.locator(".guide-top")).toContainText(
         `Step ${index + 1} of ${titles.length}`,
       );
@@ -258,7 +266,7 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
       ).toBeVisible();
       expect((await guide.boundingBox())?.width).toBe(width);
       await expect(guide.locator("h1")).toBeFocused();
-      if (width === 390 && index === 0) {
+      if (width === 390 && index === (member ? 0 : 1)) {
         const toggle = guide.locator(".ob-mobile-step");
         await toggle.click();
         await expect(guide.locator(".guide-step").first()).toBeVisible();
@@ -293,7 +301,7 @@ async function prepareDashboard() {
     for (const [name, cookie, text, width] of (
       [
         ["setup-admin", f.adminCookie, "Choose repositories"],
-        ["setup-member", f.cookie, "An admin is still setting up Paws."],
+        ["setup-member", f.cookie, "An admin needs to finish setup and connect GitHub."],
         ["sign-in", "", "Use the GitHub account a workspace admin invited."],
       ] as const
     ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
@@ -1245,6 +1253,14 @@ async function captureDesignScreens() {
         await expect(page.locator('[data-sign-in-options="claude"]')).toHaveCount(0);
         await expect(page.getByRole("progressbar", { includeHidden: true })).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Claude" })).toBeVisible();
+        const help = page.locator('[data-account-id="A1"] [data-settings-help="usage"]');
+        const tip = help.getByRole("tooltip", { includeHidden: true });
+        await expect(tip).toBeHidden();
+        await help.getByRole("button").hover();
+        await expect(tip).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(tip).toBeHidden();
+        await page.mouse.move(0, 0);
       }
       if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
       const fontsReady = await page.evaluate(async () => {
@@ -1277,7 +1293,7 @@ async function captureDesignScreens() {
         ).toHaveText(/^Refreshed .+ by agentbox$/);
         await page.keyboard.press("n");
         await expect(
-          page.locator('[data-sign-in-options="opencode"] button').first(),
+          page.locator('[data-sign-in-options="opencode"] button[data-account-action]').first(),
         ).toBeFocused();
         await page.keyboard.press("?");
         const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
@@ -2319,12 +2335,13 @@ async function verifyDashboard() {
           actionColumn.x + actionColumn.width,
         );
         const key = reader.locator("[data-providers]");
-        await key.getByLabel("Anthropic API key").fill("sk-ant-api03-rejected");
+        await key.getByRole("button", { name: "Add the Anthropic key" }).click();
+        await key.getByLabel("Anthropic API key", { exact: true }).fill("sk-ant-api03-rejected");
         await key.getByRole("button", { name: "Save key" }).click();
         await expect(key.locator("[data-key-error]")).toHaveText(
           "This key was not accepted by Anthropic.",
         );
-        await expect(key.getByLabel("Anthropic API key")).toHaveValue("");
+        await expect(key.getByLabel("Anthropic API key", { exact: true })).toHaveValue("");
         await expect(reader.locator("#agent-account-settings .acct-list .acct-panel")).toHaveCount(
           1,
         );
