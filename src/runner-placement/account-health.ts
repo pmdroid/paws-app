@@ -43,6 +43,7 @@ export function classifyAgentFailure(input: {
   now: number;
 }): AgentFailure {
   const { result } = input;
+  if (result?.failureReason === "preparation_failed") return { kind: "runner", quota: null };
   if (result?.authRequired) return { kind: "auth", quota: null };
   const message = result?.errorMessage ?? "";
   const quota = message ? quotaSignal(message, input.now) : null;

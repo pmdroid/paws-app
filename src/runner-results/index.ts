@@ -246,7 +246,11 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation);
         const page = [];
         for (const row of yield* runnerEventPageSteps(q, { runId, generation }, after))
-          page.push({ sequence: row.sequence, event: yield* work.openEventSteps(q, row) });
+          page.push({
+            sequence: row.sequence,
+            receivedAt: row.receivedAt,
+            event: yield* work.openEventSteps(q, row),
+          });
         return page;
       });
     },

@@ -96,11 +96,11 @@ export function* runnerEventPageSteps(
   q: Q,
   key: RunKey,
   after: number,
-): Steps<StoredRunnerEventRow[]> {
+): Steps<(StoredRunnerEventRow & { receivedAt: number })[]> {
   const { runnerEvent } = q.t;
   return yield* q.all(
     q.orm
-      .select(eventColumns(q))
+      .select({ ...eventColumns(q), receivedAt: runnerEvent.receivedAt })
       .from(runnerEvent)
       .where(
         and(
