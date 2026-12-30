@@ -41,12 +41,11 @@ const catalog = z.object({
   cached: z.boolean().optional(),
   refreshedAt: z.number().optional(),
 });
-const listing = z.union([
-  catalog,
-  z.object({ signedIn: z.literal(false), mappings }),
+const recovery = [
   z.object({ reconnect: z.object({ installationId: z.string() }) }),
   z.object({ installationUrl: z.string() }),
-]);
+] as const;
+const listing = z.union([catalog, z.object({ signedIn: z.literal(false), mappings }), ...recovery]);
 const setupErrors = {
   400: errorBody,
   403: errorBody.extend({ code: z.enum(["admin_required", "reauth_required"]) }),
@@ -66,6 +65,23 @@ export const repositorySetupContracts = {
     summary: "Begin repository setup",
     request: z.strictObject({}),
     responses: { 200: z.object({ authorizationUrl: z.string() }), ...setupErrors },
+  }),
+  save: route({
+    method: "PUT",
+    path: setup,
+    summary: "Save repository and team mappings",
+    request: z.strictObject({
+      installationId: z.string().nullish(),
+      setupId: z.string().optional(),
+      mappings: z.array(mappings.element.strict()).max(100),
+    }),
+    responses: {
+      200: z.union([z.object({ ok: z.literal(true) }), ...recovery]),
+      ...setupErrors,
+      409: errorBody.extend({
+        code: z.enum(["signin_required", "permissions_required"]).optional(),
+      }),
+    },
   }),
   status: route({
     method: "GET",

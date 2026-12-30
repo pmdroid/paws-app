@@ -43,7 +43,7 @@ import { gitHubSetupOrigin } from "./github-setup-origin";
 import type { InstallationRepositoryCache } from "./github-installation-cache";
 import { dashboardUrl } from "../dashboard-links";
 
-const START = "/api/workspaces/repository-setup";
+const START = routes.save.path;
 const CALLBACK = GITHUB_APP_CALLBACK;
 const KIND = "repository-setup";
 type Pending = {
@@ -203,22 +203,18 @@ export function createRepositorySetup(options: {
       teams: readonly { id: string }[],
     ) {
       if (
-        Object.keys(body).some((key) => !["installationId", "mappings", "setupId"].includes(key)) ||
+        Object.keys(body).some((key) => !Object.hasOwn(routes.save.request.shape, key)) ||
         !Array.isArray(body.mappings) ||
         body.mappings.length > 100
       )
         return reply({ error: "Choose repositories for this workspace." }, 400);
       const mappings: { repository: string; teamId: string }[] = [];
       const seen = new Set<string>();
-      for (const entry of body.mappings) {
-        if (
-          !record(entry) ||
-          Object.keys(entry).length !== 2 ||
-          typeof entry.repository !== "string" ||
-          typeof entry.teamId !== "string" ||
-          !teams.some((team) => team.id === entry.teamId)
-        )
+      for (const mapping of body.mappings) {
+        const parsed = routes.save.request.shape.mappings.element.safeParse(mapping);
+        if (!parsed.success || !teams.some((team) => team.id === parsed.data.teamId))
           return reply({ error: "Choose an available repository for this workspace." }, 400);
+        const entry = parsed.data;
         if (!available.some((repo) => repo.repository === entry.repository))
           return reply({ error: refusal("installation", entry.repository).message }, 409);
         const key = `${entry.repository}:${entry.teamId}`;

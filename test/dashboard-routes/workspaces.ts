@@ -17,9 +17,15 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
     });
   }),
   ...["github-connect", "github-app", "repository-setup"].map((page) =>
-    api("GET POST", `/api/workspaces/${page}`, "delegated", "src/workspace", {
-      unprobed: "GitHub setup throws on the fixture's http origin",
-    }),
+    api(
+      page === "repository-setup" ? "GET POST PUT" : "GET POST",
+      `/api/workspaces/${page}`,
+      "delegated",
+      "src/workspace",
+      {
+        unprobed: "GitHub setup throws on the fixture's http origin",
+      },
+    ),
   ),
   api("POST", "/api/workspaces/github-app/webhook-secret", "delegated", "src/server", {
     unprobed: "GitHub setup throws on the fixture's http origin",

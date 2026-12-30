@@ -44,6 +44,10 @@ export type Replies = [
     Reply<"catalog">
   >,
   Matches<{ authorizationUrl: string }, Reply<"connect">>,
+  Matches<
+    { ok: true } | { installationUrl: string } | { reconnect: { installationId: string } },
+    Reply<"save">
+  >,
   Matches<{ enabled?: boolean; tracker?: string; missing?: string }, Reply<"status">>,
   Matches<DebugResult, Reply<"inspect">>,
 ];
@@ -92,6 +96,7 @@ const examples = {
     refreshedAt: 1,
   },
   connect: { authorizationUrl: "https://github.com/login/oauth/authorize" },
+  save: { ok: true },
   status: { enabled: true, tracker: "Tracker" },
   inspect: {
     identifier: "TEAM-1",
@@ -109,3 +114,26 @@ for (const name of Object.keys(examples) as (keyof typeof routes)[]) {
     expect(await send(routes[name], 200, examples[name]).json()).toEqual(examples[name]);
   });
 }
+
+test("repository selection retains reconnect instructions and permission failures", async () => {
+  for (const recovery of [
+    { reconnect: { installationId: "1" } },
+    { installationUrl: "https://example.com/install" },
+  ]) {
+    expect(await send(routes.save, 200, recovery).json()).toEqual(recovery);
+  }
+  for (const code of ["signin_required", "permissions_required"]) {
+    const body = { error: "Refresh and try again.", code };
+    expect(await send(routes.save, 409, body).json()).toEqual(body);
+  }
+});
+
+test("repository selection accepts both setup flows and enforces mapping limits", () => {
+  const mapping = { repository, teamId: "team" };
+  const schema = routes.save.request;
+  const first = { installationId: "1", setupId: "setup", mappings: [mapping] };
+  expect(schema.parse(first)).toEqual(first);
+  expect(schema.parse({ mappings: [] })).toEqual({ mappings: [] });
+  expect(schema.safeParse({ mappings: Array(101).fill(mapping) }).success).toBe(false);
+  expect(schema.safeParse({ mappings: [{ ...mapping, other: true }] }).success).toBe(false);
+});
