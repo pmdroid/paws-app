@@ -1,0 +1,261 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openStoreWithAgents } from "../../test/agent-facts";
+import { copyMigratedPglite, tempStore } from "../../test/pglite";
+import { seed } from "../../test/pglite-fixtures";
+import { workspaceWithRunners } from "../../test/runner-slot-fixture";
+import { FakeClock, JOB_KIND } from "../core";
+import {
+  applyWorkItemEvent,
+  beginImplementRun,
+  claimNextJob,
+  enqueueJob,
+  getJob,
+  getWorkItem,
+  insertQueuedItem,
+  listCloseoutRecoveries,
+  listJobs,
+  saveCheckpoint,
+  startUsagePause,
+  upsertCloseoutStep,
+  type Db,
+  type CloseoutStepWrite,
+} from "../db";
+import { answerSteps, findOpenQuestion } from "../questions";
+import { recoverStalledCloseout } from "./closeout-stall";
+import { questionEffects } from "./question-effects";
+
+const minute = 60_000;
+
+async function verify(db: Db, id: string, now: number) {
+  await insertQueuedItem(db, { id, sessionKey: id, now });
+  await beginImplementRun(db, id, now);
+  await applyWorkItemEvent(db, id, "turn_ended", { now });
+  await saveCheckpoint(db, id, { phase: "verifying", baseSha: "base", wipCommit: "head" });
+  return (await getWorkItem(db, id))!.currentRunId!;
+}
+
+function step(db: Db, id: string, now: number, patch: Partial<CloseoutStepWrite> = {}) {
+  return upsertCloseoutStep(
+    db,
+    id,
+    { taskId: id, head: "head", base: "base", policyPath: null, policyDigest: "digest" },
+    {
+      id: "independent-review",
+      kind: "review",
+      command: "review",
+      state: "running",
+      detail: null,
+      attempt: 1,
+      startedAt: now,
+      finishedAt: null,
+      timeoutSeconds: 2700,
+      timedOut: false,
+      timeoutReason: null,
+      exitCode: null,
+      truncated: false,
+      logPath: null,
+      evidencePath: null,
+      findings: null,
+      ordinal: 0,
+      ...patch,
+    },
+    now,
+  );
+}
+
+test("a held review with continuous output stops once across restart and an explicit retry gets a fresh limit", async () => {
+  const root = mkdtempSync(join(tmpdir(), "quiet-review-"));
+  const pgliteDir = join(root, "db");
+  await copyMigratedPglite(pgliteDir);
+  const open = () => openStoreWithAgents({ url: null, pgliteDir });
+  let opened = await open();
+  try {
+    const started = Date.now() + 1000;
+    const clock = new FakeClock(started);
+    const id = "chatty";
+    const runId = await verify(opened.store, id, started);
+    const { workspace, pair } = await workspaceWithRunners(opened.store);
+    const runnerId = await pair("Fox", 1, null);
+    await seed(opened.store, (q) =>
+      q.orm.insert(q.t.runnerWork).values({
+        runId,
+        runnerId,
+        workspaceId: workspace.id,
+        generation: 1,
+        runnerFence: 0,
+        commandId: "review",
+        leaseUntil: started + 240 * minute,
+      }),
+    );
+    await step(opened.store, id, started);
+    const job = await enqueueJob(opened.store, {
+      queue: JOB_KIND.reverify,
+      payload: { itemId: id },
+      now: started,
+    });
+    await claimNextJob(opened.store, { now: started, leaseMs: 200 * minute });
+    const cancelled: string[] = [];
+    const check = () =>
+      recoverStalledCloseout(opened.store, {
+        now: clock.now(),
+        checksActivity: () => ({ running: true, since: clock.now() }),
+        cancel: async (itemId) => {
+          expect((await getJob(opened.store, job))?.status).toBe("cancelled");
+          cancelled.push(itemId);
+        },
+        journal: () => {},
+      });
+    clock.advance(60 * minute);
+    await check();
+    await opened.close();
+    opened = await open();
+    const db = opened.store;
+    clock.advance(30 * minute - 1);
+    await step(db, id, clock.now(), { detail: "still talking" });
+    await check();
+    expect(cancelled).toEqual([]);
+    clock.advance(1);
+    await check();
+    await check();
+    expect(cancelled).toEqual([id]);
+    const question = await findOpenQuestion(db, id);
+    expect(question?.reason).toBe("closeout_quiet");
+    expect(question?.body).toContain("independent-review");
+    expect(question?.body).toContain("Fox");
+    expect(question?.body).toContain(new Date(started).toISOString().slice(11, 16));
+    expect(question?.options).toEqual(["Retry Closeout", "Send back to the agent"]);
+    expect(await listCloseoutRecoveries(db, id)).toHaveLength(1);
+    await db.transaction((q) =>
+      answerSteps(
+        q,
+        {
+          sessionId: id,
+          deliveryId: "retry",
+          body: "Retry Closeout",
+          answeredBy: "person",
+          now: clock.now(),
+        },
+        questionEffects(db, { now: clock.now() }),
+      ),
+    );
+    expect((await getWorkItem(db, id))?.state).toBe("verifying");
+    expect(
+      (await listJobs(db)).filter((j) => j.status === "pending" && j.queue === JOB_KIND.reverify),
+    ).toHaveLength(1);
+    clock.advance(90 * minute - 1);
+    await check();
+    expect(cancelled).toEqual([id]);
+    clock.advance(1);
+    await check();
+    expect(cancelled).toEqual([id, id]);
+  } finally {
+    await opened.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("completed steps extend the limit, silent retries do not, and a two-hour command has its full time", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const clock = new FakeClock(Date.now() + 1000);
+    const ids = ["steady", "silent", "long", "new-result"];
+    for (const id of ids) {
+      await verify(db, id, clock.now());
+      await step(
+        db,
+        id,
+        clock.now(),
+        id === "long" ? { kind: "command", timeoutSeconds: 7200 } : {},
+      );
+    }
+    const cancelled: string[] = [];
+    const check = () =>
+      recoverStalledCloseout(db, {
+        now: clock.now(),
+        checksActivity: () => ({ running: true, since: clock.now() }),
+        cancel: async (id) => {
+          cancelled.push(id);
+        },
+        journal: () => {},
+      });
+    clock.advance(45 * minute);
+    await step(db, "silent", clock.now(), { state: "blocked", finishedAt: clock.now() });
+    await step(db, "silent", clock.now(), { attempt: 2 });
+    await step(db, "steady", clock.now(), { id: "lint", state: "passed", finishedAt: clock.now() });
+    clock.advance(45 * minute);
+    await step(db, "new-result", clock.now(), {
+      id: "ci",
+      state: "failed",
+      finishedAt: clock.now(),
+    });
+    await check();
+    expect(cancelled).toEqual(["silent"]);
+    await step(db, "steady", clock.now(), { id: "test", state: "passed", finishedAt: clock.now() });
+    clock.advance(30 * minute - 1);
+    await check();
+    expect(cancelled).toEqual(["silent"]);
+    clock.advance(1);
+    await check();
+    expect(cancelled).toEqual(["silent", "long"]);
+  } finally {
+    await close();
+  }
+}, 60000);
+
+test("the repository limit reaches model and failed runner waits but protects busy runners, usage pauses and host outages", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const clock = new FakeClock(Date.now() + 1000);
+    for (const id of ["model", "runner", "busy", "usage", "offline", "lane"]) {
+      const runId = await verify(db, id, clock.now());
+      if (id === "usage")
+        await startUsagePause(db, {
+          runId,
+          itemId: id,
+          agent: "cursor",
+          runnerId: null,
+          pausedAt: clock.now(),
+          resetsAt: null,
+          resumeAt: clock.now() + 60 * minute,
+        });
+      if (["model", "runner", "busy"].includes(id))
+        await enqueueJob(db, {
+          queue: JOB_KIND.reverify,
+          payload: {
+            itemId: id,
+            capacityWait: {
+              since: clock.now(),
+              attempt: 1,
+              runnerIds: id === "busy" ? ["busy"] : [],
+              reason: id === "model" ? "model unavailable" : undefined,
+              runnerFault: id === "runner",
+            },
+          },
+          now: clock.now(),
+          runAt: clock.now() + 60 * minute,
+        });
+    }
+    const cancelled: string[] = [];
+    const options = {
+      limits: async () => ({ closeout_quiet_minutes: 30 }),
+      checksActivity: (id: string) => ({ running: true, since: clock.now(), busy: id === "lane" }),
+      waiting: async (id: { id: string }) => id.id === "offline",
+      cancel: async (id: string) => {
+        cancelled.push(id);
+      },
+      journal: () => {},
+    };
+    clock.advance(30 * minute - 1);
+    await recoverStalledCloseout(db, { now: clock.now(), ...options });
+    expect(cancelled).toEqual([]);
+    clock.advance(1);
+    await recoverStalledCloseout(db, { now: clock.now(), ...options });
+    expect(cancelled.sort()).toEqual(["model", "runner"]);
+    for (const id of cancelled) expect((await findOpenQuestion(db, id))?.body).toContain(id);
+  } finally {
+    await close();
+  }
+}, 60000);
