@@ -789,6 +789,57 @@ test("a connected app starts under its installed identity and requires a handler
   expect(stateOf(checked, "other", "1.0.0").problem).toContain("handle");
 });
 
+test("a connected app declares its own route and static setup instructions", async () => {
+  const { db, start } = await fixture();
+  const code = (id: string, route: string, help: string) =>
+    connectedApp(tracker("1.0.0", "", id)).replace(
+      "provider()",
+      `setup: ${JSON.stringify({ route, configurationHelp: help })}, handle()`,
+    );
+  const prefix = "/api/integrations/";
+  for (const [id, route, help] of [
+    ["sample", "sample", "Configure the workspace."],
+    ["other", "hoot", "Reserved route"],
+    ["broken", "broken", "<invalid>"],
+  ] as const) {
+    await store(db, code(id, prefix + route + "/v1", help), {
+      package: "@acme/" + id,
+      kind: "connected-app",
+      id,
+    });
+  }
+  const apps = await start();
+  expect(apps.connectedApps?.map(({ id }) => id)).toEqual(["sample"]);
+  for (const id of ["other", "broken"]) {
+    expect(stateOf(apps, "@acme/" + id, "1.0.0").problem).toContain("Invalid connected app setup");
+  }
+});
+
+test("Hoot installs, leaves and returns live while another connected app stays put", async () => {
+  const { db, start } = await fixture();
+  const sample = connectedApp(tracker("1.0.0")).replace("provider()", "handle()");
+  await store(db, sample, { kind: "connected-app" });
+  const running = await start();
+  const other = running.connectedApps![0]!;
+  const name = "@pmdroid/paws-plugin-hoot";
+  await installPackagedPlugin(db, "hoot");
+  expect(await running.sync()).toBe(true);
+  const app = running.connectedApps?.find((entry) => entry.id === "hoot");
+  expect(app?.app.setup?.route).toBe("/api/integrations/hoot/v1");
+  expect(app?.app.setup?.webhook?.issued).toContain("Hoot");
+  expect(await app?.current()).toBe(true);
+  await db.run((q) => deletePluginPackageSteps(q, name));
+  expect(await app?.current()).toBe(false);
+  expect(await running.sync()).toBe(true);
+  expect(running.connectedApps).toEqual([other]);
+  await installPackagedPlugin(db, "hoot");
+  await running.sync();
+  expect(running.connectedApps?.find((entry) => entry.id === "hoot")).not.toBe(app);
+  expect(running.connectedApps?.find((entry) => entry.id === other.id)).toBe(other);
+  expect(await other.current()).toBe(true);
+  expect(await app?.current()).toBe(false);
+});
+
 test("a VM plugin without a network check doesn't load", async () => {
   const { db, start } = await fixture();
   const code = `

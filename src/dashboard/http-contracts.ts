@@ -186,6 +186,7 @@ const overview = z.object({
       itemId: text,
       title: text,
       askedAt: text.optional(),
+      undeliveredTo: text.optional(),
       linkAsk: ask.nullable(),
     }),
   ),
@@ -304,6 +305,7 @@ const linkAsk = z.object({
   decisions: z.array(z.enum(view.LINK_ASK_DECISION_NAMES)).optional(),
 });
 const question = z.object({
+  undeliveredTo: text.optional(),
   id: text,
   itemId: text,
   runId: nullable,
@@ -686,6 +688,7 @@ const activity = z.object({
   personMessage: flag.optional(),
 });
 const prompt = z.object({
+  undeliveredTo: text.optional(),
   id: text,
   body: text,
   status: z.enum(view.SESSION_QUESTION_STATUSES),
@@ -958,7 +961,7 @@ export const dashboardContracts = {
   }),
   question: route({
     method: "GET",
-    path: `${view.QUESTIONS_API_PATH}/:id`,
+    path: "/api/questions/:id",
     summary: "Read a question",
     responses: { 200: z.object({ ...resource, question: card }), ...errors },
   }),
@@ -970,7 +973,7 @@ export const dashboardContracts = {
   }),
   evidenceMetadata: route({
     method: "GET",
-    path: `${view.EVIDENCE_RESOURCE_PATH}/:id/metadata`,
+    path: "/api/evidence/:id/metadata",
     summary: "Read evidence metadata and related files",
     responses: {
       200: z.object({ ...evidenceHead, evidence, related: evidence.array() }),
@@ -979,7 +982,7 @@ export const dashboardContracts = {
   }),
   checkLog: route({
     method: "GET",
-    path: `${view.ISSUES_API_PATH}/:id/attempts/:attempt/checks/:check/log`,
+    path: "/api/issues/:id/attempts/:attempt/checks/:check/log",
     summary: "Read the output of a check",
     responses: { 200: checkLog, ...errors },
   }),
@@ -1000,7 +1003,7 @@ export const dashboardContracts = {
   }),
   issue: route({
     method: "GET",
-    path: `${view.ISSUES_API_PATH}/:id`,
+    path: "/api/issues/:id",
     summary: "Read an issue and its execution history",
     responses: { 200: detail, ...errors },
   }),

@@ -45,6 +45,7 @@ export default {
     proof.expect(
       "one question offers the available model before any turn",
       (await proof.questions()).length === 1 &&
+        (await proof.item())?.state === "awaiting_input" &&
         proof.launches.length === 0 &&
         JSON.stringify((await proof.questions())[0]?.options).includes(available) &&
         (await proof.questions())[0]?.body ===
@@ -59,7 +60,8 @@ export default {
     );
     proof.expect(
       "the second question offers the restored model before any turn",
-      proof.launches.length === 0 &&
+      (await proof.item())?.state === "awaiting_input" &&
+        proof.launches.length === 0 &&
         JSON.stringify((await proof.questions()).at(-1)?.options).includes(missing),
       await proof.questions(),
     );

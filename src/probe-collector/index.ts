@@ -1,163 +1,282 @@
+import { z } from "zod";
 import { ContractBodyError, readBody, send } from "../http-contract";
-import { StartSchema, requestSchema, collectContract } from "./http-contracts";
-export { collectContract, HTTP_CONTRACTS } from "./http-contracts";
-export type { Collection } from "./collect";
-import type { z } from "zod";
+import {
+  StartSchema,
+  requestSchema,
+  collectContract,
+  collection as collectionSchema,
+} from "./http-contracts";
+export { collectContract, HTTP_CONTRACTS, type Collection } from "./http-contracts";
+export { PROBE_COLLECT_JOB } from "./storage";
 import {
   enqueueJobSteps,
   getJobSteps,
   emitJobReady,
-  readSettingSteps,
-  updateSettingSteps,
-  workspaceMemberSteps,
-  workspaceMemberUsable,
-  memberRepositoriesSteps,
+  ITEM_DEPENDENCY,
+  recordItemFiledIssuesSteps,
   type Q,
-  type Steps,
 } from "../db";
-import { helperReady, type HelperHost } from "../helper-models";
+import { helperStatus, type HelperHost } from "../helper-models";
 import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin } from "../workspace";
 import { retryRacedWrite, saveAndStartWorkSteps } from "../work-start";
-import { collectProbes, probeBrief, type Collection, type CollectOptions } from "./collect";
-import { DEFAULT_SINCE_DAYS } from "./sources";
+import type { AgentToolPlugin, ReviewCompletedEvent } from "../plugins";
+import { collectProbes, type Located } from "./collect";
+import {
+  configuredSteps,
+  probeCollectionAllowedSteps,
+  snapshotSteps,
+  saveSteps,
+  visibleSteps,
+  PROBE_COLLECT_JOB,
+  type Start,
+} from "./storage";
 
-export const PROBE_COLLECT_JOB = "probes.collect";
-type Start = z.infer<typeof StartSchema>;
-
-type Located = Pick<CollectOptions, "codeHost" | "networkGit" | "repository">;
-type Saved = { jobId: number; collection?: Collection };
-const key = (input: Start) =>
-  JSON.stringify([PROBE_COLLECT_JOB, input.workspaceId, input.repository.toLowerCase()]);
-const saved = (raw: string | null): Saved | null => (raw ? JSON.parse(raw) : null);
-export function* probeCollectionAllowedSteps(
-  q: Q,
-  input: { workspaceId: string; userId: string; repository?: string },
-): Steps<boolean> {
-  const member = yield* workspaceMemberSteps(q, input.workspaceId, input.userId);
-  if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) return false;
-  const name = input.repository?.toLowerCase();
-  if (name === undefined) return true;
-  const repositories = yield* memberRepositoriesSteps(q, input.workspaceId, input.userId);
-  return repositories.some((repository) => repository.toLowerCase() === name);
-}
+const denied = {
+  status: 403,
+  body: { error: "A workspace admin with repository access is required." },
+};
+const unavailable = {
+  status: 409,
+  body: { error: "Install and enable Rule suggestions to use saved collections." },
+};
+const changed = { status: 409, body: { error: "Reload the saved suggestions." } };
+const message = "Collecting rules. Refresh to see the result.";
+const queued = StartSchema.extend({ collectionId: z.string().min(1) });
 
 export function createProbeCollection(
   options: HelperHost & {
     pawsRoot: string;
+    plugin: () => AgentToolPlugin | null;
+    clientId: () => Promise<string>;
     locate: (repository: string) => Located | null;
   },
 ) {
   const { store } = options;
+  function* allowed(q: Q, actor: Start) {
+    if (!(yield* probeCollectionAllowedSteps(q, actor))) return null;
+    return yield* configuredSteps(q, actor.workspaceId, options.plugin());
+  }
   return {
+    async review({ workspaceId, event }: { workspaceId: string; event: ReviewCompletedEvent }) {
+      const scope = { workspaceId, repository: event.repository };
+      await store.transaction(function* (q) {
+        const plugin = yield* configuredSteps(q, workspaceId, options.plugin());
+        if (!plugin || event.name !== "review.completed") return;
+        const row = yield* snapshotSteps(q, scope);
+        const previous = row.state.examples ?? { rows: [], full: false };
+        const examples = plugin.onEvent(previous, event);
+        if (Bun.deepEquals(previous, examples)) return;
+        row.state.examples =
+          Buffer.byteLength(JSON.stringify(examples)) > 1024 * 1024
+            ? { ...previous, full: true }
+            : examples;
+        yield* saveSteps(q, scope, row);
+      });
+    },
     async start(input: unknown): Promise<{ status: number; body: unknown }> {
       const parsed = requestSchema.safeParse(input);
       if (!parsed.success)
-        return { status: 400, body: { error: "Name a repository as owner/repo." } };
-      const { action, id, keep, ...actor } = parsed.data;
+        return { status: 400, body: { error: "Choose an available repository." } };
+      const { action, id, revision, keep, ...actor } = parsed.data;
       const { repository, workspaceId } = actor;
-      const message = "Collecting rules. Choose Show saved to check again.";
-      const denied = {
-        status: 403,
-        body: { error: "A workspace admin with repository access is required." },
-      };
       if (!(await store.run((q) => probeCollectionAllowedSteps(q, actor)))) return denied;
-      if (action === "collect" && !(await helperReady(store, workspaceId)))
-        return {
-          status: 409,
-          body: {
-            error:
-              "Suggesting rules needs background helpers. Set them up under Workspace › Background helpers.",
-          },
-        };
+      if (!(await store.run((q) => configuredSteps(q, workspaceId, options.plugin()))))
+        return unavailable;
+      if (action === "collect") {
+        const status = await helperStatus(store, workspaceId);
+        if (status !== "ready")
+          return {
+            status: 409,
+            body: {
+              error:
+                status === "limit"
+                  ? "Background helper budget exhausted."
+                  : "Set up Background helpers to collect suggestions (" + status + ").",
+            },
+          };
+      }
+      const clientId = await options.clientId();
       const reply = await retryRacedWrite<{ status: number; body: unknown }>(store, function* (q) {
         if (!(yield* probeCollectionAllowedSteps(q, actor))) return denied;
-        const state = saved(yield* readSettingSteps(q, key(actor)));
-        const collection = state?.collection;
+        const plugin = yield* configuredSteps(q, workspaceId, options.plugin());
+        if (!plugin) return unavailable;
+        const row = yield* snapshotSteps(q, actor);
+        const { state } = row;
+        const { collection, jobId, itemIds = [] } = state;
+        const status = jobId && (yield* getJobSteps(q, jobId))?.status;
+        const busy = state.queued && (status === "pending" || status === "running");
+        if (action !== "collect" && itemIds.length) {
+          const visible = yield* visibleSteps(q, actor, clientId, itemIds);
+          if (itemIds.some((item) => !visible.has(item))) return denied;
+        }
         if (action === "keep") {
-          if (!collection || collection.id !== id || !keep)
-            return { status: 409, body: { error: "Reload the saved suggestions." } };
-          const rules = collection.candidates.filter((rule) => keep.includes(rule.id));
-          if (rules.length !== new Set(keep).size)
-            return { status: 400, body: { error: "Unknown rule." } };
-          if (!rules.length) return { status: 200, body: { message: "No rules selected." } };
+          if (
+            !collection ||
+            !collection.revision ||
+            collection.id !== id ||
+            collection.revision !== revision ||
+            busy ||
+            collection.itemId
+          )
+            return changed;
+          const rules = collection.candidates.filter(
+            (rule) => rule.decidable && keep?.includes(rule.id),
+          );
+          if (!rules.length || rules.length !== keep?.length || new Set(keep).size !== keep.length)
+            return { status: 400, body: { error: "Choose one or more distinct saved rules." } };
           const result = yield* saveAndStartWorkSteps(q, {
             actor,
             repository,
             title: "Add Closeout rule checks for " + repository,
-            brief: probeBrief(collection.main, rules),
+            brief: plugin.brief(collection.main, rules),
             idempotencyKey:
               "probes:" +
               id +
               ":" +
               Bun.SHA256.hash(JSON.stringify(rules.map((r) => r.id).sort()), "hex"),
           });
-          return result.ok
-            ? {
-                status: 200,
-                body: { itemId: result.item.id, message: "Work item " + result.item.id },
-              }
-            : { status: 409, body: { error: result.refusal.message } };
-        }
-        const status = state && (yield* getJobSteps(q, state.jobId))?.status;
-        if (status === "pending" || status === "running")
-          return {
-            status: 202,
-            body: { message },
-          };
-        if (action === "read")
+          if (!result.ok) return { status: 409, body: { error: result.refusal.message } };
+          // Security: A helper can quote any example in any suggestion. Inherit every input's visibility.
+          yield* recordItemFiledIssuesSteps(
+            q,
+            [...new Set(itemIds)].map((itemId) => ({
+              itemId,
+              sourceKind: ITEM_DEPENDENCY,
+              sourceRef: result.item.id,
+              identifier: result.item.key,
+              title: result.item.title,
+              url: null,
+              started: true,
+              runId: null,
+              filedAt: result.start.proposedAt,
+            })),
+          );
+          collection.itemId = result.item.id;
+          collection.kept = rules.map((rule) => rule.id);
+          collection.revision++;
+          yield* saveSteps(q, actor, row);
           return {
             status: 200,
-            body: {
-              collection,
-              message:
-                status === "dead"
-                  ? "Collection failed. Check Workspace › Background helpers and try again."
-                  : collection
-                    ? `${collection.candidates.length} suggestions. Sources omitted for length: ${collection.omitted}.`
-                    : "No saved suggestions.",
-            },
+            body: { collection, itemId: result.item.id, message: "Work item " + result.item.id },
           };
-        const jobId = yield* enqueueJobSteps(q, {
+        }
+        if (busy) return { status: 202, body: { jobId, message } };
+        if (action === "read") {
+          const warning = state.examples?.full
+            ? " Review storage is full or truncated. Earlier examples are retained."
+            : "";
+          const summary =
+            state.error ??
+            (state.queued
+              ? "Collection interrupted. Collect again."
+              : collection
+                ? `${collection.candidates.length} suggestions.`
+                : "No saved suggestions. Choose Collect to start.");
+          return { status: 200, body: { collection, message: summary + warning } };
+        }
+        const collectionId = crypto.randomUUID();
+        const next = yield* enqueueJobSteps(q, {
           queue: PROBE_COLLECT_JOB,
-          payload: actor,
+          payload: { ...actor, collectionId },
           maxAttempts: 1,
         });
-        yield* updateSettingSteps(q, key(actor), () => JSON.stringify({ jobId, collection }));
-        return {
-          status: 202,
-          body: { jobId, message },
-        };
+        Object.assign(state, { jobId: next, queued: collectionId, error: undefined });
+        yield* saveSteps(q, actor, row);
+        return { status: 202, body: { jobId: next, message } };
       });
       if (reply.status === 202) emitJobReady(store);
       return reply;
     },
-    async run(payload: unknown, signal: AbortSignal) {
-      const input = StartSchema.parse(payload);
-      const authorize = async () => {
-        if (!(await store.run((q) => probeCollectionAllowedSteps(q, input))))
-          throw new Error("Admin repository access required.");
+    async run(payload: unknown, signal: AbortSignal, jobId: number) {
+      // Invariant: A legacy queued request has no collection ID and is never allowed to spend helper budget.
+      const parsed = queued.safeParse(payload);
+      if (!parsed.success) return;
+      const { collectionId, ...actor } = parsed.data;
+      const { workspaceId, repository } = actor;
+      const current = function* (q: Q) {
+        const row = yield* snapshotSteps(q, actor);
+        return row.state.queued === collectionId && row.state.jobId === jobId ? row : null;
       };
-      await authorize();
-      const located = options.locate(input.repository);
-      if (!located) throw new Error("Repository unavailable.");
-      const collection = await collectProbes({
-        ...located,
-        host: options,
-        workspaceId: input.workspaceId,
-        pawsRoot: options.pawsRoot,
-        since: new Date(Date.now() - DEFAULT_SINCE_DAYS * 86_400_000),
-        findings: async () => [],
-        signal,
-        authorize,
-      });
-      await store.transaction((q) =>
-        updateSettingSteps(q, key(input), (raw) => JSON.stringify({ ...saved(raw), collection })),
-      );
+      try {
+        const clientId = await options.clientId();
+        const inputs = await store.transaction(function* (q) {
+          const row = yield* current(q);
+          if (!row) return null;
+          const plugin = yield* allowed(q, actor);
+          if (!plugin) throw new Error("Access changed.");
+          const rows = row.state.examples?.rows ?? [];
+          const visible = yield* visibleSteps(
+            q,
+            actor,
+            clientId,
+            rows.flatMap((r) => r.items.map((i) => i.itemId)),
+          );
+          return {
+            plugin,
+            examples: rows.filter((r) => r.items.every((i) => visible.has(i.itemId))),
+          };
+        });
+        if (!inputs) return;
+        const located = options.locate(repository);
+        if (!located) throw new Error("Repository unavailable.");
+        const ids = inputs.examples.flatMap((r) => r.items.map((i) => i.itemId));
+        const authorize = function* (q: Q) {
+          const row = yield* current(q);
+          if (!row || (yield* allowed(q, actor)) !== inputs.plugin)
+            throw new Error("Access changed.");
+          const visible = yield* visibleSteps(q, actor, clientId, ids);
+          if (ids.some((id) => !visible.has(id))) throw new Error("Access changed.");
+          return row;
+        };
+        const result = await collectProbes({
+          ...located,
+          ...inputs,
+          id: collectionId,
+          host: options,
+          workspaceId,
+          pawsRoot: options.pawsRoot,
+          signal,
+          authorize: async () => {
+            await store.transaction(authorize);
+          },
+        });
+        signal.throwIfAborted();
+        await store.transaction(function* (q) {
+          const row = yield* authorize(q);
+          const collection = collectionSchema.parse({ ...result.collection, revision: 1 });
+          if (Buffer.byteLength(JSON.stringify(collection)) > 1024 * 1024)
+            throw new Error("Collection too large.");
+          Object.assign(row.state, {
+            collection,
+            itemIds: result.itemIds,
+            queued: undefined,
+            error: undefined,
+          });
+          yield* saveSteps(q, actor, row);
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : "";
+        const failure = signal.aborted
+          ? "Collection cancelled."
+          : /^Rule suggestion failed \([a-z-]+\)\.$/.test(detail) ||
+              ["Access changed.", "Repository unavailable.", "Collection too large."].includes(
+                detail,
+              )
+            ? detail
+            : "Collection failed. Check repository access and Background helpers.";
+        await store.transaction(function* (q) {
+          const row = yield* current(q);
+          if (!row) return;
+          row.state.error = failure;
+          delete row.state.queued;
+          yield* saveSteps(q, actor, row);
+        });
+        throw new Error(failure, { cause: error });
+      }
     },
   };
 }
-
 export type ProbeCollection = ReturnType<typeof createProbeCollection>;
 
 export async function handleProbeCollectionRequest(

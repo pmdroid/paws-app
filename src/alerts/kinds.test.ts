@@ -147,6 +147,12 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       })),
       { identifier: "PAS-11", reason: "out_of_memory", body: "Out of memory", createdAt: recent },
     ],
+    new Map([
+      [
+        "question",
+        { provider: "tracker", undeliveredTo: "Tracker", error: "Unavailable", at: recent },
+      ],
+    ]),
     [{ repository: "paws/app", since, error: "Missing policy", waiting: 2 }],
     episodes,
     [

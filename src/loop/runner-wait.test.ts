@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { RETRY_NEW_VM } from "../core";
 import type { RunnerAvailability } from "../db";
 import { RUNNER_OFFLINE_MS, runnerWaitReason, waitForRunner } from "./runner-wait";
 
@@ -84,12 +85,12 @@ test("a paused runner is shown once, asked about after the limit, and released o
   expect(wait.cancelled).toEqual([0]);
 });
 
-test("keep waiting asks again after another wait; move ends the wait", async () => {
+test("keep waiting asks again after another wait and replacement ends the wait", async () => {
   const wait = harness(
     Array.from({ length: 20 }, () => paused),
-    ["Keep waiting", "Move to another runner"],
+    ["Keep waiting", RETRY_NEW_VM],
   );
-  expect(await wait.run()).toBe("move");
+  expect(await wait.run()).toBe("replaced");
   expect(wait.asked).toEqual([30, 70]);
   expect(wait.cancelled).toEqual([]);
   expect(wait.shown.at(-1)).toBeNull();
@@ -100,11 +101,63 @@ test("a question asked before a restart is adopted instead of asked again", asyn
   const states = Array.from({ length: 10 }, () => paused);
   const wait = harness(states, [], () => ({
     answer: () => {
-      if (states.length < 5) answer = "Move to another runner";
+      if (states.length < 5) answer = RETRY_NEW_VM;
       return answer;
     },
     cancel: () => {},
   }));
-  expect(await wait.run()).toBe("move");
+  expect(await wait.run()).toBe("replaced");
   expect(wait.asked).toEqual([]);
+});
+
+test("issue VM waits name the VM without directing the owner to manage its runner", () => {
+  const runner = { ...goldbox, issueVm: true, lastSeenAt: null };
+  expect(runnerWaitReason(runner, 1_000)).toBe("Waiting: the issue VM's runner is offline.");
+  expect(runnerWaitReason({ ...runner, revoked: true }, 1_000)).toBe(
+    "Waiting: the issue VM's runner was removed.",
+  );
+});
+
+test("an offline runner asks at thirty minutes and gives a fresh window after Keep waiting", async () => {
+  let now = 0;
+  const asks: number[] = [];
+  const runner = { ...goldbox, lastSeenAt: null };
+  const result = await waitForRunner({
+    runner: () => runner,
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+      if (now > 3_601_000) throw new Error("Missed the replacement answer");
+    },
+    waiting: () => {},
+    notify: () => {},
+    ask: () => {
+      asks.push(now);
+      return {
+        answer: () => (asks.length === 1 ? "Keep waiting" : RETRY_NEW_VM),
+        cancel: () => {},
+      };
+    },
+    pollMs: 500,
+  });
+  expect(asks).toEqual([1_800_000, 3_600_500]);
+  expect(result).toBe("replaced");
+});
+
+test("a runner returning immediately before the deadline needs no question", async () => {
+  let now = 0;
+  const result = await waitForRunner({
+    runner: () => ({ ...goldbox, lastSeenAt: now >= 1_799_999 ? now : null }),
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+    waiting: () => {},
+    notify: () => {},
+    ask: () => {
+      throw new Error("The runner is back");
+    },
+    pollMs: 1_799_999,
+  });
+  expect(result).toBe("available");
 });

@@ -7,16 +7,16 @@ import {
   reserveHootWrite,
   WorkStartKeyTakenError,
   type Db,
+  type Q,
+  type Steps,
   type WorkItemRecord,
 } from "../db";
 import { dashboardIssuePath } from "../dashboard-links";
 import { saveWorkSteps, startWorkSteps, type StartRefusal } from "../work-start";
 import { jsonResponse } from "../webhook-body";
-import type { HootActor } from "./hoot-links";
+import type { AppActor } from "./app-links";
 
-export const HOOT_WORK_PATH = hootContracts.start.path;
-
-export type HootWorkInput = {
+export type AppWorkInput = {
   requestId: string;
   title: string;
   description: string;
@@ -26,9 +26,9 @@ export type HootWorkInput = {
 const ulid = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-export const hootWorkId = (value: string) => ulid.test(value);
+export const appWorkId = (value: string) => ulid.test(value);
 
-export function hootWorkInput(raw: unknown): HootWorkInput | null {
+export function appWorkInput(raw: unknown): AppWorkInput | null {
   const result = hootContracts.start.request.safeParse(raw);
   if (!result.success) return null;
   const { request_id, title, description, repository } = result.data;
@@ -50,11 +50,12 @@ const refusalStatus: Record<StartRefusal["reason"], number> = {
   changed: 409,
 };
 
-export function createHootWork(options: {
+export function createAppWork(options: {
   store: Db;
   origin: string;
   app?: string;
-  /* Security: The workspace whose Hoot work the service credential may read. */
+  label: string;
+  /* Security: The service credential may only read work in this workspace. */
   workspaceId: string;
 }) {
   const { store, origin } = options;
@@ -68,7 +69,11 @@ export function createHootWork(options: {
     };
   }
 
-  async function start(actor: HootActor, input: HootWorkInput): Promise<Response> {
+  async function start(
+    actor: AppActor,
+    input: AppWorkInput,
+    lockGrant: (q: Q) => Steps<boolean>,
+  ): Promise<Response> {
     const idempotencyKey = options.app
       ? `app:${digest([options.app, actor.workspaceId, actor.userId, input.requestId])}`
       : `hoot:${digest([actor.userId, input.requestId])}`;
@@ -83,6 +88,8 @@ export function createHootWork(options: {
     const startActor = { workspaceId: actor.workspaceId, userId: actor.userId };
     const steps = () =>
       store.transaction(function* (q) {
+        // Security: Serialize grant revocation with creation. saveWorkSteps also checks current membership.
+        if (!(yield* lockGrant(q))) return { ok: false as const, revoked: true as const };
         const now = Date.now();
         const saved = yield* saveWorkSteps(q, {
           actor: startActor,
@@ -124,6 +131,8 @@ export function createHootWork(options: {
       if (!(error instanceof WorkStartKeyTakenError)) throw error;
       result = await steps();
     }
+    if ("revoked" in result)
+      return jsonResponse({ error: "A linked Paws account is required." }, 401);
     if (!result.ok)
       return jsonResponse({ error: result.refusal.message }, refusalStatus[result.refusal.reason]);
     return jsonResponse(body(result.item));
@@ -133,7 +142,12 @@ export function createHootWork(options: {
     const item = await store.run((q) => hootWorkSteps(q, itemId, options.workspaceId, options.app));
     return item
       ? jsonResponse(body(item))
-      : jsonResponse({ error: "Work not found for this Hoot connection." }, 404);
+      : jsonResponse(
+          {
+            error: `Work not found for this ${options.label} connection.`,
+          },
+          404,
+        );
   }
 
   return { start, status };

@@ -1,3 +1,4 @@
+import { RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import {
   ArrowRight,
   Camera,
@@ -528,7 +529,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
               <Pipeline view={scoped} />
               {value.rulecheck && (
                 <p>
-                  Rulecheck also reads the rules in <code>.rulecheck/rules</code>
+                  {RULECHECK_RESULT_LABEL} also reads the rules in <code>.rulecheck/rules</code>
                   {value.rulecheck === "enforce"
                     ? ", and work waits until it passes."
                     : " and reports what it finds, without holding work."}
@@ -582,7 +583,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
                 {[
                   ["Test location", fact("Tests") === "ci" ? "Candidate CI" : "Runner"],
                   [
-                    "Rulecheck",
+                    RULECHECK_RESULT_LABEL,
                     value.rulecheck === "enforce"
                       ? "Enforce"
                       : value.rulecheck === "shadow"
@@ -670,7 +671,7 @@ const checkLabels: Record<string, string> = {
   "adversarial-review": "Adversarial review",
   "migrations-append-only": "Append-only migrations",
   "restart-and-ask-from-loop": "Work item transitions",
-  "rules-change": "Rulecheck changes",
+  "rules-change": RULECHECK_RESULT_LABEL + " changes",
 };
 
 const stages: [string, LucideIcon, string[]][] = [

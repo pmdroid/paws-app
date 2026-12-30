@@ -121,7 +121,69 @@ export type MonitoringHandle = {
   close(): Promise<void>;
 };
 
+export type BudgetMessage = Readonly<{
+  id: string;
+  workspace: string;
+  title: string;
+  text: string;
+  link: string;
+  test: boolean;
+}>;
+
+export type AlertEmailSettings = Readonly<{
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  sender: string;
+  recipients: string[];
+}>;
+
+export type AlertEmailResult =
+  | { kind: "sent" }
+  | { kind: "partial"; refused: number }
+  | { kind: "unconfirmed" }
+  | {
+      kind: "failed";
+      reason: "connection" | "tls" | "login" | "sender" | "recipient" | "message" | "unreachable";
+      code?: number;
+    };
+
+export type AlertEmailOptions = Readonly<{
+  address: string;
+  signal: AbortSignal;
+  beforeSend(): Promise<boolean>;
+  ca?: string | undefined;
+  directPort?: number | undefined;
+}>;
+
+export type AlertAdapter =
+  | Readonly<{
+      kind: "chat";
+      services: readonly { id: string; label: string }[];
+      webhook: { label: string; hint: string };
+      format(service: string, message: BudgetMessage): unknown;
+    }>
+  | Readonly<{
+      kind: "email";
+      fields: readonly {
+        name: keyof AlertEmailSettings;
+        label: string;
+        type: "text" | "number" | "password" | "email";
+        hint?: string;
+      }[];
+      invalidAddress(
+        input: Pick<AlertEmailSettings, "sender" | "recipients">,
+      ): "sender" | "recipients" | null;
+      send(
+        settings: AlertEmailSettings,
+        message: BudgetMessage,
+        options: AlertEmailOptions,
+      ): Promise<AlertEmailResult>;
+    }>;
+
 export type Exporter = Readonly<{
+  alerts?: AlertAdapter;
   definition: PluginDefinition & Readonly<{ kind: "exporter" }>;
   /* Invariant: A workspace switches this export on with the setting `enabled`, a boolean that the plugin declares. Core answers the buttons `check` and `run`, if the plugin declares them, and shows the latest runs. `run` exports as many days as the setting `days` says. */
   costs?: Readonly<{ extension: string; export(batch: CostExportBatch): Promise<void> }>;
