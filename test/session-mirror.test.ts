@@ -40,7 +40,7 @@ import {
   sessionPageActs,
   type SessionMirrorActs,
 } from "../src/session-mirror";
-import { answerQuestionPg, askPg, openQuestionPg } from "./questions";
+import { askPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { wireSources } from "./wire-sources";
@@ -668,23 +668,40 @@ describe("what a mirror sends back", () => {
     expect(followUps).toEqual([]);
   });
 
-  test("closed answers and oversized messages get fixed replies, and an open decision directs the person to Paws", async () => {
-    const { mirror, followUps } = await paws();
+  test("a second answer gets one reply and leaves the first answer intact", async () => {
+    const { mirror } = await paws();
     await mirror.sync();
     const item = await sourcedItem("closed");
     await applyWorkItemEvent(db, item.id, "blocking_question");
     const asker = { itemId: item.id, sessionId: item.sessionId, runId: null };
     const { question } = await askPg(db, asker, "agent", "Which?", { now: clock });
-    await answerQuestionPg(db, question.id, { answer: "red", answeredBy: "owner", now: clock });
+    for (const body of ["red", "blue"]) {
+      const event = provider.recordSessionEvent({
+        sessionId: item.sessionId,
+        actorId: "outside-pat",
+        kind: "answer",
+        questionId: question.id,
+        body,
+      });
+      await mirror.receive("fake", [event]);
+      await mirror.apply();
+    }
+    await mirror.deliver();
+    expect((await getQuestion(db, question.id))?.answer).toBe("red");
+    expect(replies(item.sessionId)).toMatchObject([
+      { interim: true, body: expect.stringContaining("already answered") },
+    ]);
+  });
+
+  test("oversized messages get a limit and an open decision directs the person to Paws", async () => {
+    const { mirror, followUps } = await paws();
+    await mirror.sync();
+    const item = await sourcedItem("decision");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    const asker = { itemId: item.id, sessionId: item.sessionId, runId: null };
     await askPg(db, asker, "link", "Approve?", { now: clock });
     const actor = { sessionId: item.sessionId, actorId: "outside-pat" };
     const events = [
-      provider.recordSessionEvent({
-        ...actor,
-        kind: "answer",
-        questionId: question.id,
-        body: "blue",
-      }),
       provider.recordSessionEvent({ ...actor, kind: "message", body: "x".repeat(10_001) }),
       provider.recordSessionEvent({ ...actor, kind: "message", body: "Keep the green badge." }),
     ];
@@ -692,7 +709,6 @@ describe("what a mirror sends back", () => {
     await mirror.apply();
     await mirror.deliver();
     expect(replies(item.sessionId)).toMatchObject([
-      { interim: true, body: expect.stringContaining("already answered") },
       { interim: true, body: expect.stringContaining("10,000") },
       { interim: true, body: expect.stringContaining("in Paws") },
     ]);
