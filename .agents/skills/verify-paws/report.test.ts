@@ -120,15 +120,15 @@ test("core selection uses only focused Paws checks and deduplicates shared suite
 
 test("the core wait checks run independently of the tracker, GitHub and local VM workflows", () => {
   const ids = ["F73", "F81", "F83", "F84"];
-  const core = checksFor(ids, "core");
-  expect(core.proofs).toEqual([]);
-  expect(core.tests).toContain("test/stopped-blockers.test.ts");
-  expect(core.tests).toContain("test/repository-read-limit.test.ts");
-  expect(core.tests).toContain("test/queue-wait.test.ts");
-  expect(core.tests).toContain("src/liveness/drivers.test.ts");
-  expect(core.tests).toContain("test/stuck-work-http.test.ts");
-  expect(core.tests).not.toContain("test/auth-app.test.ts");
-  expect(core.tests).not.toContain("test/external-blocker-policy.test.ts");
+  const selected = checksFor(ids, "core");
+  expect(selected.proofs).toEqual([]);
+  expect(selected.tests).toContain("test/stopped-blockers.test.ts");
+  expect(selected.tests).toContain("test/repository-read-limit.test.ts");
+  expect(selected.tests).toContain("test/queue-wait.test.ts");
+  expect(selected.tests).toContain("src/liveness/drivers.test.ts");
+  expect(selected.tests).toContain("test/stuck-work-http.test.ts");
+  expect(selected.tests).not.toContain("test/auth-app.test.ts");
+  expect(selected.tests).not.toContain("test/external-blocker-policy.test.ts");
   expect(() => checksFor(["F80"], "core")).toThrow("No core checks for F80");
   const workflows = checksFor(ids);
   expect(workflows.tests).toContain("test/auth-app.test.ts");
