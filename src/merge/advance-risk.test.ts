@@ -4,6 +4,8 @@ import {
   createMcpGrantSteps,
   getWorkItem,
   insertMcpWorkOriginSteps,
+  ITEM_DEPENDENCY,
+  recordItemFiledIssueSteps,
   listJobs,
   mergeQueuePosition,
   upsertMcpClientSteps,
@@ -16,7 +18,7 @@ import {
   type MergeHarnessPg,
 } from "../../test/merge/advance-harness";
 import { tempStore } from "../../test/pglite";
-import { seed } from "../../test/pglite-fixtures";
+import { insertWorkItem, seed } from "../../test/pglite-fixtures";
 import { mergeable, type MergeFacts } from "./mergeable";
 
 let harness: MergeHarnessPg | undefined;
@@ -181,7 +183,7 @@ test("under ci, a high-risk head nobody approved is rebased and asked about once
   expect(h.github.merged).toEqual([]);
 });
 
-async function addedThroughMcp(h: MergeHarnessPg) {
+async function addedThroughMcp(h: MergeHarnessPg, itemId = "ENG-1") {
   await seed(
     h.db,
     (q) =>
@@ -215,7 +217,7 @@ async function addedThroughMcp(h: MergeHarnessPg) {
       now: 0,
     });
     yield* insertMcpWorkOriginSteps(q, {
-      itemId: "ENG-1",
+      itemId,
       workspaceId: "ws-mcp",
       grantId: "G1",
       requestDigest: "digest",
@@ -224,23 +226,43 @@ async function addedThroughMcp(h: MergeHarnessPg) {
   });
 }
 
-test("under ci, MCP-added work rebased onto main waits for a person to approve the new head", async () => {
-  const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));
-  const item = await h.addItem("ENG-1");
-  await addedThroughMcp(h);
-  const approved = new Set([item.accepted]);
-  h.state.risk = (head) => (approved.has(head) ? "approved" : "missing");
-  await h.moveMain("side.txt", "side\n");
-  expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
-  const rebased = await h.remoteHead("ENG-1");
-  expect(rebased).not.toBe(item.accepted);
-  expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
-  expect(h.state.riskAsked).toEqual([rebased]);
-  expect(h.github.merged).toEqual([]);
-  approved.add(rebased);
-  expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
-  expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
-});
+test.each(["ENG-1", "ENG-2"])(
+  "under ci, work from MCP-added %s rebased onto main waits for a person to approve the new head",
+  async (first) => {
+    const h = (harness = await mergeHarnessPg(await tempStore(), {
+      settings: { mainMoved: "ci" },
+    }));
+    const item = await h.addItem("ENG-1");
+    if (first !== "ENG-1") await insertWorkItem(h.db, first);
+    await addedThroughMcp(h, first);
+    if (first !== "ENG-1")
+      await h.db.run((q) =>
+        recordItemFiledIssueSteps(q, {
+          itemId: first,
+          sourceKind: ITEM_DEPENDENCY,
+          sourceRef: "ENG-1",
+          identifier: "ENG-1",
+          title: "A piece",
+          url: null,
+          started: true,
+          runId: null,
+          filedAt: 0,
+        }),
+      );
+    const approved = new Set([item.accepted]);
+    h.state.risk = (head) => (approved.has(head) ? "approved" : "missing");
+    await h.moveMain("side.txt", "side\n");
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci" });
+    const rebased = await h.remoteHead("ENG-1");
+    expect(rebased).not.toBe(item.accepted);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "asked" });
+    expect(h.state.riskAsked).toEqual([rebased]);
+    expect(h.github.merged).toEqual([]);
+    approved.add(rebased);
+    expect(await h.pass("ENG-1")).toEqual({ kind: "merged" });
+    expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([rebased]);
+  },
+);
 
 test("under ci, work without an MCP origin still carries the approval to the rebased head", async () => {
   const h = (harness = await mergeHarnessPg(await tempStore(), { settings: { mainMoved: "ci" } }));

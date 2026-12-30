@@ -2,6 +2,13 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-30: Work made from outside work keeps its merge approval
+
+### Changed
+
+- **Work that Paws makes from work an outside agent added through `/mcp` waits for a person's approval of its exact commit too.** That covers the pieces of a split, follow-ups, continuations, scheduled runs, finding groups and combined rule work, over any number of steps. It also covers existing work whose source Paws has recorded. A workspace admin or the member who started the item can approve it ([Approve the merge](docs/mcp.md#approve-the-merge)).
+- **Follow-ups and continuations of work from a connected app are merged by a person**, like the work they come from.
+
 ## 2026-12-29: Cloud issue VMs reach Paws over Tailscale by default
 
 ### Changed
