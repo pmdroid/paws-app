@@ -306,7 +306,7 @@ function renderSchedules(
       return `<li class="row" data-schedule-id="${esc(s.id)}"><div><strong>${esc(s.title)}</strong><p class="muted">${esc(s.state)} · ${esc(s.frequency)} at ${esc(s.localTime)} (${esc(s.timeZone)})</p><p>Next occurrence: ${esc(next)}</p>${s.failureReason ? `<p role="alert">${esc(s.failureReason)}</p>` : ""}</div><div class="row wrap">${buttons}</div></li>`;
     })
     .join("");
-  return `<section class="mt-4 flex flex-col gap-3" aria-label="Recurring proposals"><h3>Recurring proposals</h3><p class="muted">Save a new proposal each time. A person still has to start it.</p>${rows ? `<ul role="list" class="flex flex-col gap-3">${rows}</ul>` : '<p class="muted">No recurring proposals yet.</p>'}${choices ? `<div class="grid gap-2"><label class="grid gap-1">Saved proposal <select data-schedule-source>${choices}</select></label><label class="grid gap-1">Repeat <select data-schedule-frequency><option value="daily">Daily</option><option value="weekly">Weekly on today's local weekday</option></select></label><label class="grid gap-1">Local time <input type="time" value="09:00" data-schedule-time></label><label class="grid gap-1">Time zone <input data-schedule-zone value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label><button class="btn" type="button" data-schedule-action="create">Schedule proposal</button></div>` : ""}</section>`;
+  return `<section class="mt-4 flex flex-col gap-3" aria-label="Recurring work"><h3>Recurring work</h3><p class="muted">Add a backlog item each time. You decide when to start it.</p>${rows ? `<ul role="list" class="flex flex-col gap-3">${rows}</ul>` : '<p class="muted">No recurring work yet.</p>'}${choices ? `<div class="grid gap-2"><label class="grid gap-1">Backlog item <select data-schedule-source>${choices}</select></label><label class="grid gap-1">Repeat <select data-schedule-frequency><option value="daily">Daily</option><option value="weekly">Weekly on today's local weekday</option></select></label><label class="grid gap-1">Local time <input type="time" value="09:00" data-schedule-time></label><label class="grid gap-1">Time zone <input data-schedule-zone value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label><button class="btn" type="button" data-schedule-action="create">Schedule work</button></div>` : ""}</section>`;
 }
 
 const RUN_NEEDS: Record<string, string> = {
@@ -317,7 +317,7 @@ const RUN_NEEDS: Record<string, string> = {
 function renderMissing(local: LocalWork | undefined): string {
   const needs = (local?.missing ?? []).flatMap((need) => RUN_NEEDS[need] ?? []);
   return needs.length
-    ? `<p class="ds-hint">You can save work for later now. To run it, Paws still needs ${needs.join(" and ")}.</p>`
+    ? `<p class="ds-hint">You can add work to the backlog now. To run it, Paws still needs ${needs.join(" and ")}.</p>`
     : "";
 }
 
@@ -356,16 +356,16 @@ export function renderNewWork(options: NewWorkOptions): string {
     settingsRow({ label, controlId: `new-work-${name}`, ...(hint ? { hint } : {}) }, control);
   const field = (name: string, hint = true) =>
     `id="new-work-${name}" name="${name}"${hint ? ` aria-describedby="new-work-${name}-hint"` : ""}`;
-  const proposals = renderProposalList(options.proposals ?? [], options.local?.folders);
+
   const templates = renderTemplateList(options.templates ?? [], options.local?.folders);
   return renderWorkPanel({
     id: NEW_WORK_PANEL,
     title: "New work",
     submit: "Start work",
     actions:
-      '<button type="button" class="btn" data-new-work-discard hidden>Discard draft</button><button type="button" class="btn" data-new-work-save>Save for later</button><button type="button" class="btn" data-new-work-template>Save as template</button>',
+      '<button type="button" class="btn" data-new-work-discard hidden>Discard draft</button><button type="button" class="btn" data-new-work-save>Add to backlog</button><button type="button" class="btn" data-new-work-template>Save as template</button>',
     rows: [
-      `<div class="work-panel-note" data-new-work-missing>${renderMissing(options.local)}</div>`,
+      `<div data-backlog-edit></div><div class="work-panel-note" data-new-work-missing>${renderMissing(options.local)}</div>`,
       row(
         "Title",
         "title",
@@ -396,7 +396,7 @@ export function renderNewWork(options: NewWorkOptions): string {
       row(
         "Priority",
         "proposedPriority",
-        "Higher priority saved proposals are listed first. This does not change how work runs.",
+        "Priority sets the order in the backlog on the Issues board.",
         `<select ${field("proposedPriority")}>${priorities}</select>`,
       ),
       row(
@@ -411,7 +411,7 @@ export function renderNewWork(options: NewWorkOptions): string {
         NEW_WORK_FILES_HINT,
         `<input type="file" ${field("file")} multiple /><ul class="work-panel-files" role="list" data-new-work-files></ul>`,
       ),
-      `<div data-new-work-proposals>${proposals}</div>`,
+      ``,
       `<div data-new-work-templates>${templates}</div>`,
       `<div data-new-work-schedules>${renderSchedules(options.proposals ?? [], options.schedules ?? [])}</div>`,
     ].join(""),
@@ -768,8 +768,8 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   function savedStatus(): string {
     return options?.local?.missing.length
-      ? "Saved for later. It can start once Paws has what it needs to run."
-      : "Saved for later.";
+      ? "Added to backlog. It can start once Paws has what it needs to run."
+      : "Added to backlog.";
   }
 
   function showStatus(message: string): void {
@@ -948,8 +948,6 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
   }
 
   function paintProposals(): void {
-    const list = root?.querySelector<HTMLElement>("[data-new-work-proposals]");
-    if (list) renderMarkup(list, renderProposalList(proposals, options?.local?.folders));
     paintSchedules();
     if (root) onProposalsChanged?.();
   }
@@ -1106,6 +1104,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       const fields = templateReuse(template, fresh);
       paintChoices(form, fresh);
       editing = null;
+      showBacklogEdit();
       editingTemplate = edit ? template : null;
       loadFields(form, fields, edit ? template.name : "");
       setField(form, "proposedPriority", "normal");
@@ -1282,6 +1281,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     editingTemplate = null;
     setField(form, "templateName", "");
     editing = proposal;
+    showBacklogEdit();
     const discard = root?.querySelector<HTMLButtonElement>("[data-new-work-discard]");
     if (discard) discard.hidden = true;
     const select = repositorySelect(form);
@@ -1316,8 +1316,21 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
     form.querySelector<HTMLElement>('[name="title"]')?.focus();
   }
 
+  function showBacklogEdit() {
+    const slot = root?.querySelector<HTMLElement>("[data-backlog-edit]");
+    const save = root?.querySelector<HTMLButtonElement>("[data-new-work-save]");
+    if (save) save.textContent = editing ? "Save changes" : "Add to backlog";
+    if (slot)
+      renderMarkup(
+        slot,
+        editing
+          ? `<div class="backlog-editing" data-proposal-item="${esc(editing.itemId)}"><strong>Editing ${esc(editing.key)}</strong><button type="button" data-proposal-action="dismiss">Remove from backlog</button></div>`
+          : "",
+      );
+  }
   function clearEditing(): void {
     editing = null;
+    showBacklogEdit();
     const form = root?.querySelector<HTMLFormElement>("form");
     for (const old of form?.querySelectorAll("option[data-proposal-repository]") ?? [])
       old.remove();
@@ -1406,7 +1419,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
         }
         if (kind === "save") {
           if (editing?.itemId === target.itemId) clearEditing();
-          showStatus(savedStatus());
+          showStatus("Backlog item updated.");
           return;
         }
         const started = await postProposal({
@@ -1471,7 +1484,7 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       updateProposal(result.proposal, true);
       if (editing?.itemId === itemId) clearEditing();
       if (action === "dismiss") {
-        showStatus("Dismissed.");
+        showStatus("Removed from backlog.");
         return;
       }
       showFiles([]);

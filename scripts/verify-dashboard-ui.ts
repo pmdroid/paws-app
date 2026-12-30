@@ -512,7 +512,7 @@ async function verifyMergeCi() {
       "Waiting on CI · 1 of 7 checks",
     ]);
     await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([
       "4 of 7 checks · 9 min",
       "1 of 7 checks · 2 min",
@@ -521,8 +521,8 @@ async function verifyMergeCi() {
     await page.getByRole("button", { name: /Waiting for CI/ }).click();
     await expect(page.locator(".issue-row:visible")).toHaveCount(2);
     await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
-    await page.goto(f.origin + f.fill("/dashboard"));
-    await expect(page.locator('[data-overview-count="merge"]')).toHaveText("4");
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(page.locator('[data-lane="merge"] header span')).toHaveText("4");
     await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
     await page.context().close();
   }
@@ -1034,7 +1034,7 @@ async function verifyIssuesList() {
     current = `grouped-issues@${width}`;
     const page = await open(width, f.adminCookie);
     await page.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     const rows = page.locator(".issue-row:visible");
     const groups = page.locator("[data-issue-group] .ds-group");
     const tabs = page.locator("[data-issue-filter]");
@@ -1114,13 +1114,13 @@ async function verifyIssuesList() {
     await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/issues\/PAS-103$/);
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     await expect(rows.first()).toBeVisible();
     await page.keyboard.press("g");
     await page.keyboard.press("m");
     await expect(page).toHaveURL(/\/merge-queue$/);
 
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     const mine = page.getByRole("button", { name: "Mine", exact: true });
     await expect(mine).toHaveAttribute("aria-pressed", "false");
     await expect(mine).toHaveCSS("height", "24px");
@@ -1132,7 +1132,7 @@ async function verifyIssuesList() {
     await expect(groups.first()).toHaveText("Needs you1");
     await expect(tabs.filter({ hasText: "Needs you" })).toHaveText("Needs you1");
     await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
     await expect(mine).toHaveAttribute("aria-pressed", "false");
