@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FakeClock, JOB_KIND } from "../../src/core";
 import { getWorkItem, JobLoop, listJobs, OutboxDispatcher, saveCheckpoint } from "../../src/db";
 import type { RunAgentOptions, RunAgentResult } from "../../src/acp";
+import { policyFixtureRepo } from "../helpers";
 import { tempStore } from "../pglite";
 import { attachTestWork, testIssue } from "../start-work";
 import { waitFor } from "../wait-for";
@@ -50,6 +51,7 @@ export async function probeExecutionChanges(
       cancelReceipts += 1;
     },
   };
+  const localStart = join(root, "unexpected-local-start");
   const orchestrator = attachTestWork({
     store: db,
     jobs,
@@ -57,10 +59,10 @@ export async function probeExecutionChanges(
     clock,
     pawsRoot: root,
     remoteExecution: remote,
+    repositories: [{ owner: "local", repo: "fixture", remoteUrl: policyFixtureRepo(root) }],
     issues: [testIssue("PAUSE-1")],
-    launch: () => {
-      throw new Error("Local agent launch is forbidden");
-    },
+    // Why: The remote agent receives launch metadata too. Only a local process would write this marker.
+    launch: () => ({ command: "touch", args: [localStart] }),
   });
   try {
     const { id } = await orchestrator.startIssue();
@@ -83,6 +85,7 @@ export async function probeExecutionChanges(
     assert(portStarted, "Selected remote answer port must actually start");
     const paused = await orchestrator.pauseItem(id);
     await pending;
+    assert(!existsSync(localStart), "Local agent launch is forbidden");
     observe(
       "pause joins the selected remote agent before returning",
       paused && portJoined && (await getWorkItem(db, id))?.state === "paused",

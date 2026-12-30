@@ -18,6 +18,9 @@ export default {
     const [item] = await data.listWorkItems(db);
     const [admission] = await db.run(data.listSchedulerAdmissionsSteps);
     if (!item || !admission) throw new Error("The delegation was not admitted");
+    const [latest] = await db.run((q) => data.listWorkItemEventRowsSteps(q, item.id, 1));
+    if (!latest) throw new Error("The queued item has no start event");
+    clock.advance(Math.max(0, latest.at - clock.now()));
     const run = await data.insertRun(db, { itemId: item.id, now: clock.now() });
     await db.transaction(function* (q) {
       yield* data.setCurrentRunSteps(q, item.id, run.id);
@@ -26,7 +29,12 @@ export default {
       );
     });
 
-    clock.advance(121_000);
+    clock.advance(120_000);
+    await proof.dispatch();
+    const held = (await data.getRun(db, run.id))?.status;
+    proof.expect("the run stays active through the grace period", held === "active", { held });
+
+    clock.advance(1);
     await proof.dispatch();
     const [next] = await db.run(data.listSchedulerAdmissionsSteps);
     const status = (await data.getRun(db, run.id))?.status;

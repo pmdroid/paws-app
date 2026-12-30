@@ -4,13 +4,47 @@ import { httpContracts } from "../scripts/http-contracts";
 import * as http from "../src/http-contract";
 import { setJournalSink } from "../src/journal";
 import { JsonBodyError } from "../src/webhook-body";
-import { DASHBOARD_ROUTES } from "./dashboard-routes";
+import { DASHBOARD_ROUTES, type RouteEntry } from "./dashboard-routes";
+import { contractExceptions } from "./http-contract-exceptions";
 
-const registered = new Set(
-  DASHBOARD_ROUTES.filter((e) => e.surface === "http").flatMap((e) =>
-    e.method.split(" ").map((method) => method + " " + e.pattern),
-  ),
-);
+function operations(routes: readonly Pick<RouteEntry, "surface" | "method" | "pattern">[]) {
+  return new Set(
+    routes
+      .filter((e) => e.surface === "http" && e.pattern.startsWith("/api/"))
+      .flatMap((e) => e.method.split(" ").map((method) => method + " " + e.pattern)),
+  );
+}
+const registered = operations(DASHBOARD_ROUTES);
+
+function coverageErrors(
+  routes: ReadonlySet<string>,
+  contracts: readonly http.RouteContract[],
+  exceptions: ReadonlySet<string>,
+) {
+  const errors: string[] = [];
+  const schemas = new Map(contracts.map((c) => [c.method + " " + c.path, c.responses]));
+  for (const key of exceptions) {
+    if (!routes.has(key) || schemas.has(key)) errors.push("Remove stale exception for " + key);
+  }
+  for (const key of routes) {
+    if (exceptions.has(key)) continue;
+    const responses = schemas.get(key);
+    if (!responses) {
+      errors.push("Missing HTTP_CONTRACTS entry for " + key);
+      continue;
+    }
+    /* Why: This sign-in action always returns 400 explaining how to sign in. */
+    const errorOnly = key === "POST /api/runners/agent-accounts/:id/sign-in";
+    if (
+      !Object.keys(responses).some((status) =>
+        errorOnly ? status === "400" : /^2\d\d$/.test(status),
+      )
+    )
+      errors.push("Missing response schema for " + key);
+  }
+  return errors;
+}
+
 function check(contracts: http.RouteContract[]) {
   for (const { method, path } of contracts)
     if (!registered.has(method + " " + path)) throw new Error(`Unregistered ${method} ${path}`);
@@ -23,13 +57,49 @@ const responses = { 200: item, 400: http.errorBody };
 const get = http.route({ method: "GET", path, summary: "Read", responses });
 const put = http.route({ method: "PUT", path, summary: "Save", request: item, responses });
 
-test("all discovered contracts are registered and produce unique operations", async () => {
+test("every API operation has a registered contract or an explicit exception", async () => {
   const contracts = await httpContracts();
-  expect(contracts.length).toBeGreaterThanOrEqual(7);
+  expect(coverageErrors(registered, contracts, new Set(Object.keys(contractExceptions)))).toEqual(
+    [],
+  );
   expect(Object.values(check(contracts).paths).flatMap(Object.keys)).toHaveLength(contracts.length);
   expect(() => check([get, get])).toThrow("Duplicate");
   expect(() => check([{ ...get, path: "/api/missing" }])).toThrow("Unregistered");
   expect(() => check([{ ...get, method: "PATCH" }])).toThrow("Unregistered");
+});
+
+test("API coverage checks each method and requires a success response", () => {
+  const routes = operations([
+    { surface: "http", method: "GET PUT", pattern: path },
+    { surface: "http", method: "GET", pattern: "/dashboard" },
+    { surface: "spa", method: "GET", pattern: "/api/view" },
+  ]);
+  const none = new Set<string>();
+  expect(coverageErrors(routes, [get, put], none)).toEqual([]);
+  expect(coverageErrors(routes, [get], none)).toEqual([
+    "Missing HTTP_CONTRACTS entry for PUT " + path,
+  ]);
+  const incomplete: http.RouteContract["responses"][] = [{}, { 400: http.errorBody }];
+  for (const partial of incomplete) {
+    expect(coverageErrors(routes, [get, { ...put, responses: partial }], none)).toEqual([
+      "Missing response schema for PUT " + path,
+    ]);
+  }
+});
+
+test("exceptions apply to exact operations and expire on removal or coverage", () => {
+  const routes = new Set(["GET " + path, "PUT " + path, "* /api/*"]);
+  const exceptions = new Set(["GET " + path, "* /api/*"]);
+  expect(coverageErrors(routes, [], exceptions)).toEqual([
+    "Missing HTTP_CONTRACTS entry for PUT " + path,
+  ]);
+  expect(coverageErrors(routes, [get, put], exceptions)).toEqual([
+    "Remove stale exception for GET " + path,
+  ]);
+  routes.delete("GET " + path);
+  expect(coverageErrors(routes, [put], exceptions)).toEqual([
+    "Remove stale exception for GET " + path,
+  ]);
 });
 
 test("OpenAPI combines methods and documents request, path and status schemas", () => {

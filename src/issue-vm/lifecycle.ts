@@ -649,12 +649,7 @@ export function createIssueVmLifecycle(
       return unknown(vm, MISSED[vm.operation]);
     }
     if (!(await present(vm, driver))) return false;
-    if (
-      vm.runnerId === null &&
-      vm.provider !== "host" &&
-      vm.state !== "creating" &&
-      now() > vm.createdAt + limits.create
-    )
+    if (vm.runnerId === null && vm.state !== "creating" && now() > vm.createdAt + limits.create)
       return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
     if (op === null || (driver.placementProblem && op !== "sleep")) return false;

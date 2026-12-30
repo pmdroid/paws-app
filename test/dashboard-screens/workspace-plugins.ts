@@ -9,6 +9,8 @@ import { jiraIssueSourceDefinition } from "../../packages/plugin-jira/src/plugin
 import { linearSourceDefinition } from "../../packages/plugin-linear/src/linear/source";
 import mcp from "../../packages/plugin-mcp/src/plugin";
 import { settings as openTelemetry } from "../../packages/plugin-opentelemetry/src/settings";
+import ruleSuggestions from "../../packages/plugin-rule-suggestions/src";
+import type { Collection } from "../../src/probe-collector";
 import {
   createFakeSettingsPlugin,
   settingsPart,
@@ -260,6 +262,56 @@ const mcpEntry = pluginEntry(
     canCheck: true,
   },
 );
+const rules = ruleSuggestions().definition;
+const suggestions = pluginEntry(
+  { id: rules.name, label: "Rule suggestions", settings: rules.settings! },
+  {
+    id: `agent-tool:${rules.name}`,
+    package: `@pmdroid/paws-plugin-${rules.name}`,
+    version: rules.implementationVersion,
+    runningVersion: rules.implementationVersion,
+    workspace: { enabled: true },
+    probeFolders: [],
+  },
+);
+const collection: Collection = {
+  id: "rules-for-platform",
+  revision: 1,
+  main: "973caefacbb8127bfbd3cab3a9e93b717ad9f6ac",
+  collectedAt: Date.parse(SCREEN_NOW) - 180_000,
+  included: 7,
+  omitted: 2,
+  candidates: [
+    {
+      id: "api",
+      summary: "Keep dashboard imports out of the API.",
+      decidable: true,
+      sources: [
+        {
+          source: "S1",
+          kind: "doc",
+          url: "docs/architecture.md#L3",
+          quote: "The API must be independent of the dashboard.",
+        },
+      ],
+      breaks: [],
+    },
+    {
+      id: "storage",
+      summary: "Limit database access to the storage module.",
+      decidable: true,
+      sources: [
+        {
+          source: "S4",
+          kind: "doc",
+          url: "AGENTS.md#L22",
+          quote: "Keep data access in one place.",
+        },
+      ],
+      breaks: [],
+    },
+  ],
+};
 const settings = createFakeSettingsPlugin("beacon").definition.settings!;
 const buttons = (scope: "workspace" | "member", hidden: "connected" | "disconnected") =>
   settings.actions!.filter(
@@ -604,6 +656,28 @@ export default [
     widths: [1440, 390],
     ready: "#plugin-page section[aria-label=Secrets]",
     api,
+  },
+  {
+    name: "workspace-plugin-rule-suggestions",
+    path: `${path}/agent-tool/${rules.name}`,
+    widths: [1440, 390],
+    ready: "#plugin-page section[aria-label=Settings]",
+    api: {
+      ...api,
+      [LIST]: { entries: [suggestions], repositories: ["acme/platform"] },
+      [`${LIST}?log=${encodeURIComponent(suggestions.id)}`]: { log: [] },
+    },
+    async act(tab) {
+      // Why: The base dashboard shows ordinary repository access in place of the collection.
+      if (await tab.locator("#plugin-page select[aria-label=Repository]").isVisible()) return;
+      await tab.route("**/api/settings/probes/collect", (route) =>
+        route.fulfill({ json: { message: "2 suggestions.", collection } }),
+      );
+      await tab.getByLabel("Rules repository").selectOption("acme/platform");
+      await tab.getByText("Sources (1)").first().click();
+      await tab.getByRole("checkbox", { name: collection.candidates[0]!.summary }).check();
+      await tab.getByRole("button", { name: "Keep selected rules" }).scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-plugin-boat",

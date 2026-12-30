@@ -21,7 +21,7 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { liveCheckDetails } from "./closeout-activity";
-import { RULECHECK_RESULT_ID } from "../rulecheck-report";
+import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { evidencePageHref } from "./evidence";
 import {
@@ -58,7 +58,7 @@ const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
 function label(check: StatusCheck) {
   if (check.kind === "verify") return check.command || check.id;
   if (check.id === "test") return "Tests";
-  if (check.id === RULECHECK_RESULT_ID) return "Rulecheck";
+  if (check.id === RULECHECK_RESULT_ID) return RULECHECK_RESULT_LABEL;
   if (check.id === "independent-review") return "Independent review";
   if (check.id === "security-review") return "Security review";
   return check.id;

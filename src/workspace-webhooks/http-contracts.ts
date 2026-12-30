@@ -32,7 +32,7 @@ const listing = z.object({
   setup: setup.nullable(),
   projects: z.array(z.object({ id: text, name: text })),
   eventTypes: events,
-  hoot: flag,
+  receiverHints: z.array(z.object({ invite: text, issued: text })),
 });
 const receipt = z.object({
   workspaceId: text,

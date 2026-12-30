@@ -102,7 +102,11 @@ async function workspace(): Promise<{ db: Db; as(userId: string): WorkspacePrinc
   return { db, as: (userId) => ({ workspaceId: "ws-1", userId }) as WorkspacePrincipal };
 }
 
-async function opened(files: Record<string, string>, config: string | null = CONFIG) {
+async function opened(
+  files: Record<string, string>,
+  config: string | null = CONFIG,
+  rulecheckProblem?: () => string | undefined,
+) {
   const git = repositoryWith(files);
   const { db, as } = await workspace();
   const parsed =
@@ -113,6 +117,7 @@ async function opened(files: Record<string, string>, config: string | null = CON
   const configs = new Map<string, unknown>();
   const handler = createRepositoryChecksHandler({
     store: db,
+    rulecheckProblem,
     mirror: () => git.repo,
     readConfig: async () => read,
     plugin: ({ id, stage }) => {
@@ -196,8 +201,11 @@ test.each([
 test("rules for Rulecheck on main show with their mode", async () => {
   const rules = { ...FILES, ".rulecheck/rules/a.yaml": "id: a\n" };
   expect(await (await opened(rules)).view()).toMatchObject({ rulecheck: "shadow" });
-  const enforced = await opened(rules, `${CONFIG}rulecheck: { mode: enforce }\n`);
-  expect(await enforced.view()).toMatchObject({ rulecheck: "enforce" });
+  let issue: string | undefined = "Install the Rulecheck plugin";
+  const enforced = await opened(rules, `${CONFIG}rulecheck: { mode: enforce }\n`, () => issue);
+  expect(await enforced.view()).toMatchObject({ rulecheck: "enforce", error: issue });
+  issue = undefined;
+  expect((await enforced.view()).error).toBeUndefined();
 });
 
 test("a main that can't be read answers 503, not a broken policy", async () => {

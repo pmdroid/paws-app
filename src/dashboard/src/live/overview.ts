@@ -88,7 +88,7 @@ export async function readOverview(
   });
   const rows = await outboxForRecords(store, listed);
   const openQuestions = await store.run(listOpenQuestionsSteps);
-  const questions = (await questionsFor(store, listed, rows, () => null, openQuestions)).map(
+  const questions = (await questionsFor(store, listed, () => null, openQuestions)).map(
     overviewQuestion,
   );
   const asked = new Set(questions.map((question) => question.itemId));

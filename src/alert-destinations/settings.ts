@@ -34,7 +34,12 @@ type Options = AlertDestinationOptions & {
   trustedOrigin?: string;
 };
 
-async function view(op: RouteContract, { store, secretsDir }: Options, workspaceId: string) {
+async function view(
+  op: RouteContract,
+  { store, secretsDir, alertAdapter }: Options,
+  workspaceId: string,
+) {
+  const [webhook, mail] = await Promise.all([alertAdapter?.("chat"), alertAdapter?.("email")]);
   const chat = await readDestination(secretsDir, workspaceId, "chat");
   const email = await readDestination(secretsDir, workspaceId, "email");
   const [chatOn, emailOn, lastChat, lastEmail] = await store.run(function* (q) {
@@ -48,6 +53,11 @@ async function view(op: RouteContract, { store, secretsDir }: Options, workspace
   const { password: _, ...server } = email ?? {};
   // Security: The chat address and the password stay out of every answer.
   return send(op, 200, {
+    adapters: {
+      chat:
+        webhook?.kind === "chat" ? { services: webhook.services, webhook: webhook.webhook } : null,
+      email: mail?.kind === "email" ? { fields: mail.fields } : null,
+    },
     chat: chat && { service: chat.service, enabled: chatOn, last: lastChat },
     email: email && { ...server, enabled: emailOn, last: lastEmail },
   });
@@ -85,10 +95,12 @@ async function saveBoth<K extends AlertDestinationKind>(
   next: Parameters<typeof saveDestination<K>>[3],
   on: boolean,
 ) {
-  if (next) await saveDestination(secretsDir, workspaceId, kind, next);
-  await store.transaction((q) => setAlertsEnabledSteps(q, workspaceId, kind, on));
-  // Why: A message that waits finds the alerts off, and not a destination that is gone.
-  if (!next) await saveDestination(secretsDir, workspaceId, kind, null);
+  const enable = (enabled: boolean) =>
+    store.transaction((q) => setAlertsEnabledSteps(q, workspaceId, kind, enabled));
+  // Security: A replacement saved as off must never inherit the old destination's enabled flag.
+  if (!on) await enable(false);
+  await saveDestination(secretsDir, workspaceId, kind, next);
+  if (on) await enable(true);
 }
 
 export async function handleAlertDestinationsRequest(request: Request, options: Options) {
@@ -121,8 +133,19 @@ export async function handleAlertDestinationsRequest(request: Request, options: 
     const path = issue?.code === "invalid_union" ? issue.errors[1]?.[0]?.path : issue?.path;
     return error(op, EMAIL_FIELDS[String(path?.[1])] ?? INVALID, 400);
   }
+  if ("disable" in body) {
+    const { disable } = body;
+    await store.transaction((q) => setAlertsEnabledSteps(q, workspaceId, disable, false));
+    return view(op, options, workspaceId);
+  }
   if ("chat" in body) {
     const input = body.chat;
+    if (input) {
+      const adapter = await options.alertAdapter?.("chat");
+      if (adapter?.kind !== "chat") return error(op, "Install the chat alerts package first.", 400);
+      if (!adapter.services.some((s) => s.id === input.service))
+        return error(op, "Choose a supported chat service.", 400);
+    }
     const saved = await readDestination(secretsDir, workspaceId, "chat");
     const url = input?.url ?? (saved?.service === input?.service ? saved?.url : undefined);
     if (input && !url) return error(op, "Give the webhook address of this chat service.", 400);
@@ -138,6 +161,13 @@ export async function handleAlertDestinationsRequest(request: Request, options: 
     const same = (["host", "port", "user"] as const).every((key) => saved?.[key] === server[key]);
     const password = typed ?? (same ? saved?.password : undefined);
     if (!password) return error(op, "Give the password of this mail server.", 400);
+    const adapter = await options.alertAdapter?.("email");
+    if (adapter?.kind !== "email") return error(op, "Install the email alerts package first.", 400);
+    const invalid = adapter.invalidAddress({
+      sender: server.sender,
+      recipients: server.recipients,
+    });
+    if (invalid) return error(op, EMAIL_FIELDS[invalid] ?? INVALID, 400);
     await saveBoth(options, workspaceId, "email", { ...server, password }, enabled);
   }
   return view(op, options, workspaceId);

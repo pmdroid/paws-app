@@ -202,9 +202,7 @@ export function* itemRunnersSteps(
       item.id,
       missingModelReason("implementer", profile.agent, profile.model),
     );
-    if (status === "open" || status === "queued") verdicts.awaitingModelAnswer = true;
-    if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
-      modelVerdicts.set(itemId, verdicts);
+    if (!status && missingModelOptions(verdicts.runners)) modelVerdicts.set(itemId, verdicts);
   }
   return verdicts;
 }
