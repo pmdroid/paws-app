@@ -30,6 +30,7 @@ import {
   insertQueuedItem,
   listCiRounds,
   listJobs,
+  listOpenQuestions,
   listOutbox,
   markCloseoutAccepted,
   pendingPullCiFailures,
@@ -637,7 +638,7 @@ describe("failed CI while a pull request waits for review", () => {
     await h.checkRun();
     h.tick(60_000);
     expect(await h.runDue()).toEqual([]);
-    const asks = (await listOutbox(h.db)).filter((row) => row.op === "elicitation");
+    const asks = await listOpenQuestions(h.db);
     expect(asks).toHaveLength(1);
     expect(await resumes(h.db)).toEqual([]);
   });

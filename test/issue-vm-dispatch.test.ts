@@ -2,6 +2,9 @@ import { TEST_AGENTS } from "./agent-facts";
 import { rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { FakeClock } from "../src/core";
+import { askSteps, questionEffects } from "../src/loop";
+import { answerPg } from "./questions";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { useSettingsStore, vmProviderTokenPath } from "../src/config";
@@ -12,6 +15,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { alertKind, readAlerts } from "../src/alerts";
 import {
+  insertQueuedItem,
   insertPluginPackageSteps,
   clearSyncCursorSteps,
   postgresDb,
@@ -297,6 +301,57 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   await setState(db, "running");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+});
+
+test("a queued question releases admission, sleeps its VM after five minutes and wakes it on Retry", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  await withoutForeignKeys(db);
+  const item = await insertQueuedItem(db, { id: "PAS-1", sessionKey: "before-work" });
+  await vmHost(db);
+  const driver = createFakeIssueVmDriver();
+  const drivers = { host: driver };
+  await tick(db, drivers);
+  const clock = new FakeClock(Date.now());
+  const sweep = () => createIssueVmSweep(db, { drivers, now: () => clock.now() })();
+  await sweep();
+  const [vm] = await vms(db);
+  await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(db, clock.now());
+  const sessionId = item.sessionId;
+  await db.transaction((q) =>
+    askSteps(
+      q,
+      { itemId: item.id, sessionId, runId: null },
+      "runner-repository",
+      "Allow this repository?",
+      { reason: "repository_not_allowed", options: ["Retry", "Stop"], now: clock.now() },
+    ),
+  );
+  expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("awaiting_input");
+  await insertQueuedItem(db, { id: "PAS-2", sessionKey: "other-work" });
+  expect(await workspaceDispatchPg(db, { now: clock.now(), ownerCap: 1 })).toEqual(["PAS-2"]);
+  clock.advance(299_999);
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("awake");
+  clock.advance(1);
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("asleep");
+  const now = clock.now();
+  expect(
+    (
+      await answerPg(
+        db,
+        { sessionId, deliveryId: "reply", body: "Retry", answeredBy: "owner", now },
+        questionEffects(db, { now }),
+      )
+    ).status,
+  ).toBe("answered");
+  expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("queued");
+  await tick(db, drivers);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ id: vm!.id, state: "awake" });
+  expect(driver.calls.map((call) => call.op)).toEqual(["create", "sleep", "wake"]);
 });
 
 test("an item that waits for an answer keeps its VM awake for five minutes", async () => {
@@ -845,34 +900,37 @@ test.each(["boat"] as const)(
   },
 );
 
-test("an awake issue VM that never enrolled a runner is failed after the create deadline", async () => {
-  const db = await world();
-  await member(db);
-  const clock = { at: Date.now() };
-  const id = await db.transaction(function* (q) {
-    const vm = yield* recordIssueVmSteps(q, {
-      workspaceId: "ws",
-      itemId: "PAS-1",
-      memberUserId: "owner",
-      provider: "boat",
-      now: clock.at,
+test.each(["boat", "host"])(
+  "an awake %s issue VM that never enrolled a runner is failed after the create deadline",
+  async (provider) => {
+    const db = await world();
+    await member(db);
+    const clock = { at: Date.now() };
+    const id = await db.transaction(function* (q) {
+      const vm = yield* recordIssueVmSteps(q, {
+        workspaceId: "ws",
+        itemId: "PAS-1",
+        memberUserId: "owner",
+        provider: provider,
+        now: clock.at,
+      });
+      yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+      return vm;
     });
-    yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
-    return vm;
-  });
-  const drivers = createIssueVmDrivers(db, undefined, cloud());
-  const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
-  clock.at += 15 * 60_000;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
-  clock.at += 1;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({
-    id,
-    state: "failed",
-    failure: "The VM did not enroll a runner before its deadline",
-  });
-});
+    const drivers = createIssueVmDrivers(db, undefined, cloud());
+    const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
+    clock.at += 15 * 60_000;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
+    clock.at += 1;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({
+      id,
+      state: "failed",
+      failure: "The VM did not enroll a runner before its deadline",
+    });
+  },
+);
 
 const oversize = (db: Db) => db.run((q) => listIssueVmOversizeSteps(q, "ws"));
 

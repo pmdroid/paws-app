@@ -306,9 +306,9 @@ describe("one page per issue", () => {
       now: T0,
     });
     await identify(db, "other", "PAS-368", "lin-368");
-    const elicitation = await enqueueOutbox(db, {
+    const notice = await enqueueOutbox(db, {
       target: "linear",
-      op: "elicitation",
+      op: "activity",
       orderingKey: SESSION,
       idempotencyKey: "question:q1",
       payload: { sessionId: SESSION, body: "Which repository?" },
@@ -330,7 +330,7 @@ describe("one page per issue", () => {
         q.orm
           .update(q.t.outbox)
           .set({ status: "dead", attempts: 5, error: "Linear is down" })
-          .where(eq(q.t.outbox.id, elicitation)),
+          .where(eq(q.t.outbox.id, notice)),
       (q) =>
         q.orm
           .update(q.t.job)
@@ -353,8 +353,8 @@ describe("one page per issue", () => {
       {
         itemId: "PAS-367",
         kind: "outbox",
-        target: `outbox:${elicitation}`,
-        name: "linear.elicitation",
+        target: `outbox:${notice}`,
+        name: "linear.activity",
         attempts: 5,
         lastError: "Linear is down",
         at: new Date(T0 + 130_000).toISOString(),
@@ -377,7 +377,7 @@ describe("one page per issue", () => {
 
     const html = issuePage(snapshot);
     expect(html).toContain('id="dead-deliveries"');
-    expect(html).toContain(`data-retry="outbox:${elicitation}"`);
+    expect(html).toContain(`data-retry="outbox:${notice}"`);
     expect(html).toContain(`data-retry="job:${job}"`);
     expect(html).not.toContain(`data-retry="job:${otherJob}"`);
     const text = visibleText(html);
@@ -397,7 +397,7 @@ describe("one page per issue", () => {
     const moved = await snapshotOf(db);
     expect(moved.dead?.find((entry) => entry.target === `job:${job}`)?.retryable).toBe(false);
     const after = issuePage(moved);
-    expect(after).toContain(`data-retry="outbox:${elicitation}"`);
+    expect(after).toContain(`data-retry="outbox:${notice}"`);
     expect(after).not.toContain(`data-retry="job:${job}"`);
     expect(visibleText(after)).toContain(
       "From an earlier state of this issue. Paws will not retry it.",

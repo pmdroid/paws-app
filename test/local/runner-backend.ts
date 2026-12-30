@@ -2393,20 +2393,7 @@ items:
                 },
               );
               assert.equal(asked2.question.context, "Rows 1-16 are listed in report.md.");
-              const [elicitation] = await db.run((q) =>
-                q.all(
-                  q.orm
-                    .select({ payload: q.t.outbox.payload })
-                    .from(q.t.outbox)
-                    .where(
-                      and(
-                        eq(q.t.outbox.op, "elicitation"),
-                        eq(q.t.outbox.idempotencyKey, `question:${asked2.question.id}`),
-                      ),
-                    ),
-                ),
-              );
-              contextBody = (elicitation?.payload as { body?: string } | undefined)?.body;
+              contextBody = [asked2.question.body, asked2.question.context].join("\n");
               await answerQuestion(db, asked2.question.id, {
                 answer: "all",
                 answeredBy: "owner",
@@ -2529,11 +2516,9 @@ items:
       opened && answered,
       { opened, answered },
     );
-    observe(
-      "a remote question's context is stored and shown in the Linear elicitation body",
-      true,
-      { contextBody },
-    );
+    observe("a remote question's context is stored with the question in Paws", true, {
+      contextBody,
+    });
     const unpushed = await item();
     const pushQuestions: string[] = [];
     const pushing = backend.forItem(unpushed.id)(
