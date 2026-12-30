@@ -19,6 +19,8 @@ export async function openWithGitHub(env: Record<string, string>) {
   const ask = (path: string, init: RequestInit = {}) =>
     fetch(`http://127.0.0.1:${paws.server.port}${path}`, {
       redirect: "manual",
+      // Why: Waiting for work can outlast an idle socket. Start each request on a fresh connection.
+      keepalive: false,
       ...init,
       headers: {
         ...{ host: new URL(PUBLIC).host, origin: PUBLIC, "x-paws-csrf": csrf, cookie },
