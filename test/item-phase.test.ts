@@ -138,6 +138,30 @@ test("work held by a refused provider key asks for a new key and not for a sign-
   expect((await phase("sign-in"))?.text).toBe("Sign in again");
 });
 
+test.each([{ revokedAt: NOW }, { status: "revoked" }])(
+  "a setup hold stops naming a runner as soon as it is removed (%j)",
+  async (change) => {
+    const { db, queue, pair, phase } = await world();
+    const runnerId = await pair("Old VM", 1, null);
+    await queue("waiting");
+    await holdForRunnerSetup(db, {
+      itemId: "waiting",
+      ownerUserId: null,
+      reason: "agent-not-signed-in",
+      agent: "claude",
+      runnerId,
+      now: NOW,
+    });
+    expect((await phase("waiting"))?.text).toBe("Sign in on Old VM");
+    await seed(db, (q) => q.orm.update(q.t.runner).set(change).where(eq(q.t.runner.id, runnerId)));
+    expect(await phase("waiting")).toMatchObject({
+      code: "setup_agent-not-signed-in",
+      text: "Sign in on your runner",
+      since: iso(NOW),
+    });
+  },
+);
+
 test("a capacity wait keeps its start time across reads and admit passes", async () => {
   const { db, queue, pair, phase, linear } = await world();
   const runnerId = await pair("hetzner-02", 1, [REPOSITORY]);

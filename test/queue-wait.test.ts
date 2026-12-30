@@ -33,6 +33,7 @@ import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -157,6 +158,48 @@ test("a queued VM has a session wait without a slot position and the timeout use
     await close();
   }
 });
+
+test.each([true, false])(
+  "the owner cap explains the queue, summary and timeout (shared slots %s)",
+  async (shared) => {
+    const { db, close } = await tempStore();
+    const clock = new FakeClock(NOW);
+    const paws = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
+      store: db,
+      admission: workspaceAdmission(db),
+      jobs: new JobLoop(db, clock),
+      outbox: new OutboxDispatcher(db, clock),
+      clock,
+      pawsRoot: tempHome(),
+      scheduling: async () => ({ ownerCap: 1 }),
+    });
+    try {
+      const { pair, queue } = await workspaceWithRunners(db);
+      if (shared) await pair("box", 2, null, "none");
+      await queue("busy");
+      await applyWorkItemEvent(db, "busy", "dispatched", { now: NOW });
+      await queue("waiting");
+      await paws.reconcileExecution();
+      expect(Boolean(await getQueuePosition(db, "waiting"))).toBe(shared);
+      const updates = async () =>
+        (await listOutbox(db, "session-waiting")).map(
+          ({ payload }) => payload as SessionUpdate & { kind?: string; body?: string },
+        );
+      const current = await updates();
+      const reason = "Waiting for its owner to finish another task";
+      expect(current.find((row) => row.kind === "thought")?.body).toContain(reason);
+      expect(current.find((row) => row.summary)?.summary).toContain(reason);
+      expect(JSON.stringify(current)).not.toMatch(/in line|slot|items? ahead/);
+      clock.advance(DAY);
+      await paws.reconcileExecution();
+      expect((await updates()).find((row) => row.kind === "error")?.body).toContain(reason);
+    } finally {
+      await paws.shutdown();
+      await close();
+    }
+  },
+);
 
 test("a ready item waiting for a runner slot is queued once in Linear and fails after a day", async () => {
   const { db, close: closeDb } = await tempStore();
