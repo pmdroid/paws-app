@@ -75,7 +75,7 @@ export function* stoppedBlockersSteps(q: Q, itemId: string) {
     if (
       state !== "failed" &&
       state !== "cancelled" &&
-      !(state === "completed" && !blocker.splitClosed)
+      !(state === "completed" && blocker.delivery === "merge" && !blocker.splitClosed)
     )
       return [];
     return [{ node, id, key, state }];
