@@ -37,7 +37,22 @@ const vm = z.object({
   detail: nullable.optional(),
 });
 const list = z.object({
-  vms: vm.array(),
+  vms: z
+    .union([
+      vm,
+      vm
+        .pick({
+          identifier: true,
+          title: true,
+          state: true,
+          phase: true,
+          own: true,
+          stateSince: true,
+          installed: true,
+        })
+        .extend({ own: z.literal(true) }),
+    ])
+    .array(),
   allowance: z.object({ inUse: num, limit: num, grantEndsAt: num.nullable() }),
 });
 const grant = z.object({

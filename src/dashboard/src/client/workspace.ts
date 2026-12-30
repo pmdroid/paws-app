@@ -134,6 +134,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   setWorkspaceReader(
     JSON.stringify([session.userId ?? null, session.workspaceId, session.role]),
     true,
+    local,
   );
   signedInWorkspace =
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;

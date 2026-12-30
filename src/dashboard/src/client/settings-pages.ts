@@ -1,5 +1,6 @@
 import { workspaceSettingsBody } from "./workspace-settings";
-import { ArrowRight, Search, Users } from "lucide-react";
+import { localWorkspace } from "./workspace-identity";
+import { Search, Users } from "lucide-react";
 import { actionStyle, heading, icon, pageOwner } from "./work-pages";
 import { esc } from "./format";
 import { PLUGIN_GROUPS } from "./plugin-groups";
@@ -218,7 +219,8 @@ export type WorkspacePage = (typeof WORKSPACE_PAGES)[number]["id"];
 export type SettingsPage = UserSettingsPage | WorkspacePage;
 
 let settingsAdmin = false;
-export const userSettingsPages = () => USER_SETTINGS_PAGES;
+export const userSettingsPages = () =>
+  USER_SETTINGS_PAGES.filter((page) => page.id !== "vm-costs" || !localWorkspace());
 export const workspacePages = () =>
   ["overview" as const, ...workspaceGroups.flatMap(([, ids]) => ids)].map((id) =>
     WORKSPACE_PAGES.find((page) => page.id === id)!,
@@ -320,23 +322,21 @@ export function settingsSearchPath(route: Route, query: string): string {
 /* Security: Only admins open workspace pages, so a member lands on their own account page. */
 export function settingsRedirect(path: string): string | null {
   const [head] = path.split("/").filter((part) => part.length > 0);
+  if (localWorkspace() && path.split("/").filter(Boolean).join("/") === "settings/vm-costs")
+    return "/settings/account";
   return head === "workspace" && !settingsAdmin ? "/settings/account" : null;
 }
 
 function directoryHeader(page: UserSettingsPage | "overview") {
   const personal = page !== "overview";
   const tabs = personal
-    ? USER_SETTINGS_PAGES
+    ? userSettingsPages()
     : ["overview", "plugins", "members", "audit"].map((id) =>
         WORKSPACE_PAGES.find((entry) => entry.id === id)!,
       );
   const href = (id: SettingsPage) => routeHref(settingsPageRoute(id));
   const actions = personal
-    ? page === "agent-accounts"
-      ? ""
-      : settingsAdmin
-        ? `<a ${actionStyle("outline")} href="${href("overview")}">Workspace settings${icon(ArrowRight)}</a>`
-        : ""
+    ? ""
     : `<a ${actionStyle()} href="${href("members")}">${icon(Users)}Manage members</a>`;
   const own = USER_SETTINGS_PAGES.find((entry) => entry.id === "agent-accounts")!;
   const title =

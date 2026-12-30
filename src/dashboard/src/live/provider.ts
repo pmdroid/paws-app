@@ -243,7 +243,7 @@ export type LiveStatusOptions = {
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
   sessionIds?: readonly string[];
   viewerId?: string;
-  viewer?: { workspaceId: string; userId: string };
+  viewer?: { workspaceId: string; userId: string; admin?: boolean };
   now?: () => Date;
   pawsHome?: string;
   project?: {
@@ -735,13 +735,15 @@ async function readItemDetail(
   );
   let timeCost: StatusTimeCost | undefined;
   try {
-    timeCost = await readIssueTimeCost(store, {
-      current: current.record,
-      records,
-      visible,
-      facts,
-      now: nowMs,
-    });
+    // Security: The time meter includes all attempts and subscription estimates. Members use their paid ledger.
+    if (options.viewer === undefined || options.viewer.admin)
+      timeCost = await readIssueTimeCost(store, {
+        current: current.record,
+        records,
+        visible,
+        facts,
+        now: nowMs,
+      });
   } catch (error) {
     journalCaught(error, "provider.timeCost", current.record.id);
   }

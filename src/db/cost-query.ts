@@ -35,7 +35,6 @@ export type CostQuery = {
   group: Group;
   filters: Partial<Record<Exclude<(typeof COST_FILTERS)[number], "item">, string>>;
   itemIds?: readonly string[];
-  projects?: string[];
   excludeSystem?: boolean;
   billing?: (typeof COST_BILLING)[number];
 };
@@ -50,7 +49,6 @@ export function costConditions(query: CostQuery, dimensions: CostDimensions): (S
       const value = query.filters[filter];
       return value === undefined ? undefined : sql`${dimensions[filter]} = ${value}`;
     }),
-    query.projects === undefined ? undefined : inArray(dimensions.project, query.projects),
   ];
 }
 

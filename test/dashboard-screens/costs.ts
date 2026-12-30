@@ -14,7 +14,6 @@ interface CostTotals {
 interface CostRow extends CostTotals {
   key: string | null;
   label?: string;
-  scope?: "project";
 }
 
 const USD = 1_000_000;
@@ -123,14 +122,9 @@ const projects = split([
   [{ key: "webhooks", label: "Webhook reliability" }, 0.09, 0.05, 0.08],
   [{ key: null }, 0.03, 0.02, 0.02],
 ]);
-const sharedProjects = split([
-  [{ key: "audit", label: "Audit log export", scope: "project" }, 0.44, 0.24, 0.42],
-  [{ key: "webhooks", label: "Webhook reliability", scope: "project" }, 0.21, 0.11, 0.19],
-]);
-
 const costs = (group: string, extra = "") =>
-  `/api/costs?group=${group}&from=${dayKey(DAYS - 1)}&to=${dayKey(0)}${extra}`;
-const unusedRunnerTime = `/api/costs?from=${dayKey(DAYS - 1)}&to=${dayKey(0)}&group=kind&kind=unused+runner+time`;
+  `/api/costs?group=${group}&from=${dayKey(DAYS - 1)}&to=${dayKey(0)}&billing=paid${extra}`;
+const unusedRunnerTime = `/api/costs?from=${dayKey(DAYS - 1)}&to=${dayKey(0)}&billing=paid&group=kind&kind=unused+runner+time`;
 const unused = {
   total: { ...sum([]), runner: { micros: Math.round(total.runner.micros * 0.46) } },
   entries: [],
@@ -139,11 +133,20 @@ const unused = {
 const api = {
   ...statusApi(),
   [costs("day")]: { total, entries: days },
+  "/api/costs": { total, entries: days },
   [costs("repository")]: {
     total,
     entries: split([
       [{ key: "acme/platform" }, 0.68, 0.6, 0.63],
       [{ key: "acme/web" }, 0.32, 0.4, 0.37],
+    ]),
+  },
+  [costs("member")]: {
+    total,
+    entries: split([
+      [{ key: "alex", label: "Alex Rivera" }, 0.68, 0.31, 0.63],
+      [{ key: "micah", label: "Micah Bell" }, 0.32, 0.23, 0.37],
+      [{ key: null }, 0, 0.46, 0],
     ]),
   },
   [costs("model")]: { total, entries: models },
@@ -225,11 +228,16 @@ export default [
         setup: { repositories: 2, complete: true },
       },
       [costs("day")]: { total: sum(projects), entries: days },
+      "/api/costs": { total: sum(projects), entries: days },
       [costs("repository")]: {
         total: sum(projects),
         entries: [{ key: "acme/platform", ...sum(projects) }],
       },
-      [costs("project")]: { total: sum(projects), entries: [...projects, ...sharedProjects] },
+      [costs("item")]: {
+        total: sum(projects),
+        entries: issues.filter((row) => row.key && row.key !== "system").slice(0, 2),
+      },
+      [costs("project")]: { total: sum(projects), entries: projects },
     },
     act: press("Project"),
   },
