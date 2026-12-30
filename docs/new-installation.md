@@ -17,13 +17,13 @@ Paws deletes only the VMs in its own database. A VM that is left when the earlie
 
 The new Paws can't share these with an earlier one:
 
-| Shared by both        | What goes wrong                                                          | For the new Paws                                                                                       |
-| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| GitHub App            | It sends webhooks to one address, and both would act as the same bot.    | Create a new App. Or change the webhook and callback addresses of the old one after the steps above.   |
-| Linear app            | It sends webhooks to one address, and both would start the same issues.  | Create a new app. Or change the addresses of the old one after the steps above.                        |
-| Hetzner project       | Paws expects a project that no other Paws uses.                          | Use a new project.                                                                                     |
-| VM host               | A machine belongs to one Paws, which stops the VMs that it doesn't know. | Use a computer that never had a runner. Setting up the disks stops when it finds an earlier disk pool. |
-| `PAWS_HOME`, database | The new Paws would open the old data.                                    | Use a new folder or an empty database.                                                                 |
+| Shared by both        | What goes wrong                                                          | For the new Paws                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| GitHub App            | It sends webhooks to one address, and both would act as the same bot.    | Create a new App. Or change the webhook and callback addresses of the old one after the steps above.                           |
+| Linear app            | It sends webhooks to one address, and both would start the same issues.  | Create a new app. Or change the addresses of the old one after the steps above.                                                |
+| Hetzner project       | Paws expects a project that no other Paws uses.                          | Use a new project.                                                                                                             |
+| VM host               | A machine belongs to one Paws, which stops the VMs that it doesn't know. | Use a computer that never had a runner, or delete its issue VMs and disks first ([disks](../deploy/issue-vm/README.md#disks)). |
+| `PAWS_HOME`, database | The new Paws would open the old data.                                    | Use a new folder or an empty database.                                                                                         |
 
 VM names never clash, because each contains an ID of its own.
 
@@ -38,7 +38,7 @@ bun install --frozen-lockfile
 bun run build:dashboard
 ```
 
-Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it. Your VMs must reach it too.
+Choose the address that people open, such as `https://paws.example.com:8787`. It must use HTTPS. The browsers of the people who sign in must reach it, and GitHub must reach `/webhooks/github` on it, unless `PAWS_WEBHOOK_URL` gives webhooks [an address of their own](webhook-address.md). Your VMs must reach it too, unless they [reach Paws over Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
 
 Create a [GitHub App](github-app.md#create-the-app) for that address, with its three callback addresses, its webhook and a private key. Install it on the repositories that Paws will work on.
 
@@ -56,7 +56,7 @@ PAWS_TLS_CERT_PATH=/home/you/paws-tls/tls.crt
 - Run `chmod 600` on this file and the TLS key. Paws refuses to start when other users can read the TLS key.
 - Paws keeps its data in `~/.paws`. If an earlier Paws used that folder, set `PAWS_HOME` to the full path of a new one, such as `/home/you/.paws-new`. For a database of your own, set `PAWS_DATABASE_URL` as in [Postgres](postgres.md).
 - Behind a proxy that ends HTTPS, see [Behind a proxy](workspace-access.md#behind-a-proxy).
-- If only your tailnet reaches Paws, see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
+- If the internet doesn't reach Paws, cloud VMs can reach it over Tailscale: see [Paws reachable only on Tailscale](create-vm.md#paws-reachable-only-on-tailscale).
 
 Start Paws:
 
@@ -71,15 +71,15 @@ It is ready when it prints `Paws is ready for its first admin.` If your hosting 
 Paws comes with no plugins. It needs the GitHub plugin to change code, open pull requests and merge them, and at least one coding agent to work: Claude, Codex or OpenCode. Changes to code need a reviewer too: a second agent, or another model of the same one. You [choose both in a file](#choose-the-agents). It also needs [somewhere to run](#give-paws-somewhere-to-run), such as Boat. A tracker is optional: without one, work starts from **New work** in the dashboard. The other plugins in this repository are up to you.
 
 1. Stop Paws with Ctrl+C. The built-in database takes no plugin while Paws runs.
-2. Name the folder of each plugin that you want. Paws builds each one into a file and installs it. For GitHub, Boat, Claude and Codex without a tracker:
+2. Name the folder of each plugin that you want, with an [inference provider](plugins.md#choose-the-provider-of-an-agent) for each agent. Paws builds each one into a file and installs it. For GitHub, Boat, Claude with Anthropic and Codex with OpenAI, without a tracker:
 
    ```sh
-   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-github packages/plugin-boat packages/plugin-claude packages/plugin-codex
+   bun --env-file="$HOME/paws.env" run paws plugin install packages/plugin-github packages/plugin-boat packages/plugin-claude packages/plugin-anthropic packages/plugin-codex packages/plugin-openai
    ```
 
 3. Start Paws again with the same command as before.
 
-You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin, then **Restart Paws** once. Signing in with GitHub works before its plugin is installed. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
+You can also do this [on the Plugins page](plugins.md#install-our-plugins) after you sign in: select **Install** next to each plugin, then **Restart Paws** once. For an agent you choose its provider there. Signing in with GitHub works before its plugin is installed. To install on another computer than the one you build on, make the files with `bun run paws plugin pack <folder>` at the same commit and [choose them on the Plugins page](plugins.md#install-a-plugin-from-a-file) after you sign in.
 
 ## Sign in
 
@@ -94,7 +94,7 @@ Open the private link, [enter the GitHub App credentials](github-app.md#configur
 Then set up the rest in the dashboard:
 
 1. In **Workspace › Plugins › GitHub**, sign in with GitHub and choose the repositories. Before Paws changes code in one, it needs [`.agents/paws.yaml`](#choose-the-agents) and a [Closeout policy](closeout-policy.md) in `.agents/closeout.yaml` on its main branch.
-2. In **Settings › Agent accounts**, sign in to each agent that you installed.
+2. In **Settings › Agent accounts**, sign in to each agent that you installed, with a plan or an API key.
 
 ## Choose the agents
 
@@ -109,7 +109,7 @@ agents:
     agent: codex
 ```
 
-The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Work that finds no agents, or one that isn't installed, waits and says what to change.
+The file can hold [more settings](closeout-policy.md#configure-a-repository-in-agentspawsyaml). To set a model or an effort, or to use only one agent, see [Choose the agents in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml). Paws [installs](plugins.md#plugins-that-paws-installs-itself) an agent that the file names if it is one of ours. Work that finds no agents, or one that Paws can't install, waits and says what to change.
 
 ## Give Paws somewhere to run
 
@@ -126,7 +126,7 @@ Work runs in VMs. Set up one of these:
   2. [Add the computer](runner-enrollment.md#add-the-host) in **Runners**, including its last step, `vm-host init`, which builds the base disk and sets up the VMs.
   3. Select **Refresh runners** and **Turn on** in **Runners**.
 
-Once cloud VMs have cost $50 in a month, Paws starts no new ones for work. The two VMs for the Boat snapshot don't count. To change the limit, open **Workspace › Virtual machines** and set **Monthly limit**.
+Once cloud VMs have cost $50 in a month, for one member or for everyone together, Paws starts no new ones for that work. The two VMs for the Boat snapshot don't count. An admin changes both limits under **Workspace › Virtual machines**, in **Monthly limit for each member** and **Monthly limit for everyone**. Each member sees their own spend under **Settings › VM costs**.
 
 ## Check that it works
 

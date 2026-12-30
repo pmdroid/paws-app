@@ -122,10 +122,10 @@ for (const loss of ["before-start", "after-start", "running", "expiry", "stop"] 
           }),
           pendingCommands: () => [input],
           async pollCommands() {
-            return { commands: [], rejected: [], deniedRepositories: [] };
+            return { commands: [], rejected: [] };
           },
           async pollHelperCommands() {
-            return { commands: [input], rejected: [], deniedRepositories: [] };
+            return { commands: [input], rejected: [] };
           },
           async helperLease() {
             calls.push("lease");

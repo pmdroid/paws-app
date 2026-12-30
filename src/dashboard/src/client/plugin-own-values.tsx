@@ -125,9 +125,8 @@ export function OwnValuesForm({
           <SettingsRow
             key={key}
             label={label}
-            hint={[help, typed && !choice && fallback && `Leave empty to use the ${fallback}.`]
-              .filter(Boolean)
-              .join(" ")}
+            help={help}
+            hint={typed && !choice && fallback && `Leave empty to use the ${fallback}.`}
           >
             <fieldset disabled={busy} className="min-w-0">
               <Field
@@ -189,14 +188,12 @@ export function RepositoryValues({
   engine,
   pluginId,
   part,
-  admin,
   onSaved,
   reload,
 }: {
   engine: string;
   pluginId: string;
   part: RepositoryPart;
-  admin: boolean;
   onSaved: (repository: string, next: SavedValues) => void;
   reload: () => Promise<void>;
 }) {
@@ -259,11 +256,9 @@ export function RepositoryValues({
                     {label}
                   </th>
                 ))}
-                {admin && (
-                  <th scope="col">
-                    <span className="sr-only">Change</span>
-                  </th>
-                )}
+                <th scope="col">
+                  <span className="sr-only">Change</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -278,30 +273,28 @@ export function RepositoryValues({
                           {shownValue(field, part, values)}
                         </td>
                       ))}
-                      {admin && (
-                        <td className="settings-cell-end">
-                          <Button
-                            variant="outline"
-                            size="compact"
-                            data-repository={repository}
-                            aria-label={`Edit ${repository}`}
-                            aria-expanded={editing === repository}
-                            onClick={() => {
-                              setNote("");
-                              setEditing(repository);
-                            }}
-                          >
-                            Edit
-                          </Button>
-                        </td>
-                      )}
+                      <td className="settings-cell-end">
+                        <Button
+                          variant="outline"
+                          size="compact"
+                          data-repository={repository}
+                          aria-label={`Edit ${repository}`}
+                          aria-expanded={editing === repository}
+                          onClick={() => {
+                            setNote("");
+                            setEditing(repository);
+                          }}
+                        >
+                          Edit
+                        </Button>
+                      </td>
                     </tr>
-                    {(rest.note || refusal || (admin && rest.checkAgain)) && (
+                    {(rest.note || refusal || rest.checkAgain) && (
                       <tr className="settings-row-note">
-                        <td colSpan={fields.length + (admin ? 2 : 1)}>
+                        <td colSpan={fields.length + 2}>
                           {rest.note && <p>{rest.note}</p>}
                           {refusal && <p role="alert">{refusal}</p>}
-                          {admin && rest.checkAgain && (
+                          {rest.checkAgain && (
                             <Button
                               variant="outline"
                               size="compact"
@@ -325,7 +318,7 @@ export function RepositoryValues({
       <p role="status" className="empty:hidden">
         {note}
       </p>
-      {admin && row && (
+      {row && (
         <>
           <h3 className="ds-settings-section">{row.repository}</h3>
           <OwnValuesForm

@@ -13,6 +13,7 @@ import {
   bindingAccountHealthSteps,
   agentAccountNameSteps,
   getRunnerSteps,
+  runnerNameSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
   itemRunProfileSteps,
@@ -23,7 +24,6 @@ import {
   modelsNotProbedReason,
   recentFinishedAgentModelProbesSteps,
   runnerAccountUnsupportedSteps,
-  runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
   slotWaitRunnersSteps,
   type RunnerCapacityWaitState,
@@ -36,9 +36,10 @@ import {
   type Q,
   type Steps,
   workAccountPolicySteps,
-  accountServes,
+  servingAccountsSteps,
   providerRouteSteps,
   startsNewSession,
+  signInsForModel,
 } from "../db";
 import { catalogModelId, RunnerHealthResultSchema } from "../runner-protocol";
 import {
@@ -72,7 +73,7 @@ const ACCOUNT_REFUSAL_CODES: Partial<
   busy: "account_concurrency_limit",
   exhausted: "quota_cooldown",
   model: "model_not_offered",
-  "runner-fault": "runner_fault",
+  "runtime-unavailable": "runner_fault",
 };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
@@ -97,18 +98,6 @@ type SignInInput = {
   role?: "implementer" | "reviewer";
   catalog?: boolean;
 };
-
-export function* repositoryRejectionSteps(
-  q: Q,
-  runnerId: string,
-  repository: string,
-): Steps<string | null> {
-  const refusal = yield* runnerRepositoryRefusalSteps(q, runnerId, repository);
-  if (!refusal) return null;
-  return refusal.list === "admin"
-    ? "repository not allowed on the runner's page"
-    : "repository not allowed in the runner's host config";
-}
 
 export function* runnerModelCatalogSteps(
   q: Q,
@@ -174,10 +163,6 @@ function* notProbedSteps(q: Q, runnerId: string, agent: string): Steps<AccountRe
   return { reason, code: "model" };
 }
 
-/* Why: Only accounts of these sign-ins run the model, so a runner's own model list doesn't show it. */
-export const signInsForModel = (q: Q, agent: string, model: string | null | undefined) =>
-  (model && q.signIns?.(agent)?.filter(({ models }) => models?.includes(model))) || [];
-
 export function* modelRefusalSteps(
   q: Q,
   runnerId: string,
@@ -201,11 +186,11 @@ export function* modelRefusalSteps(
   return null;
 }
 
-/* Invariant: Null when the run stored no settings of the agent, so nobody can tell. */
+/* Invariant: Null when the run stored no settings of the provider, so nobody can tell. */
 function* runSettingOnSteps(
   q: Q,
   itemId: string,
-  agent: string,
+  provider: string,
   setting: string,
 ): Steps<boolean | null> {
   const profile = (yield* itemRunProfileSteps(q, itemId)) as {
@@ -214,7 +199,7 @@ function* runSettingOnSteps(
   } | null;
   if (profile?.repositoryConfig?.kind === "unavailable") return false;
   const input = profile?.pluginInputs?.find(
-    ({ pluginId }) => pluginId === `agent-provider:${agent}`,
+    ({ pluginId }) => pluginId === `inference-provider:${provider}`,
   );
   return input ? input.values[setting] === true : null;
 }
@@ -237,7 +222,7 @@ function* signInRefusalSteps(
   if (model && models && !models.includes(model))
     return { reason: `an account with ${label} runs only that sign-in's models`, code: "model" };
   if (!neededSetting) return null;
-  const on = itemId ? yield* runSettingOnSteps(q, itemId, agent, neededSetting) : false;
+  const on = itemId ? yield* runSettingOnSteps(q, itemId, signIn.provider, neededSetting) : false;
   if (on === false || (on === null && !admitting))
     return {
       reason:
@@ -270,11 +255,14 @@ export function* resolveRunnerAccountSteps(
     requesterId: input.requesterId ?? null,
     itemId: input.itemId,
   });
-  const accounts = (yield* runnerAgentBindingsSteps(q, {
-    workspaceId,
-    runnerId: runner.id,
-    agent: input.agent,
-  })).filter((account) => policy.mayPay(account) && accountServes(account, provider));
+  const bound = yield* runnerAgentBindingsSteps(q, { workspaceId, runnerId: runner.id, agent });
+  const accounts = yield* servingAccountsSteps(
+    q,
+    bound.filter(policy.mayPay),
+    { agent, provider },
+    policy.payer,
+  );
+  const keys = new Set(accounts.flatMap((a) => (a.auth === "api_key" ? a.binding.id : [])));
   const revisions = new Map(accounts.map((a) => [a.binding.id, a.routeRevision]));
   const bindings = accounts.map(({ binding }) => binding);
   if (input.preferredAccountId)
@@ -292,7 +280,7 @@ export function* resolveRunnerAccountSteps(
     )
       continue;
     // Why: A provider's key is no sign-in of the agent, so no sign-in's models or settings limit it.
-    const signInRefusal = provider
+    const signInRefusal = keys.has(binding.id)
       ? null
       : yield* signInRefusalSteps(
           q,
@@ -345,7 +333,7 @@ export function* resolveRunnerAccountSteps(
         readiness.reason === "busy"
           ? "account at its concurrency limit"
           : BINDING_REASON_TEXT[readiness.reason],
-      code: readiness.reason === "runtime-unavailable" ? "runner-fault" : readiness.reason,
+      code: readiness.reason,
       ...(readiness.until !== null ? { until: readiness.until } : {}),
       ...(readiness.reason === "exhausted"
         ? {
@@ -386,20 +374,22 @@ export function* capacityWaitReadySteps(
   runId: string,
   waited: RunnerCapacityWaitState,
   now: number,
+  itemId?: string,
 ): Steps<boolean> {
-  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now);
+  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now, itemId);
+  if (waited.runnerIds.length && !runners.length) return false;
   const slotWaits = runners.filter(
     (id) => !waited.accountLimits?.some((limit) => limit.runnerId === id),
   );
   if (
     (!runners.length || slotWaits.length) &&
-    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId))
+    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId, itemId))
   )
     return true;
   for (const limit of waited.accountLimits ?? [])
     if (
       runners.includes(limit.runnerId) &&
-      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId)) &&
+      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId, itemId)) &&
       (yield* accountLimitClearedSteps(q, limit, now))
     )
       return true;
@@ -428,12 +418,11 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
     now: input.now,
     includeRevoked: true,
   });
-  const repositoryRefusals = new Map<string, string | null>();
   const accountFits = new Map<string, AccountFit | AccountRefusal>();
   const runners: ItemRunnerVerdict[] = [];
   for (const runner of eligible) {
     if (!isInRunnerScope(runner.reason)) continue;
-    const name = (yield* getRunnerSteps(q, runner.id))?.name ?? runner.id;
+    const name = (yield* runnerNameSteps(q, runner.id)) ?? "the runner";
     const verdict = (
       rejection: string | null,
       hostConfig: ItemRunnerVerdict["hostConfig"],
@@ -453,19 +442,6 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
             ? "sign-in"
             : null,
           eligibleRefusalCode(runner.reason),
-        ),
-      );
-      continue;
-    }
-    const refused = repository ? yield* repositoryRejectionSteps(q, runner.id, repository) : null;
-    if (repository) repositoryRefusals.set(runner.id, refused);
-    if (refused) {
-      runners.push(
-        verdict(
-          refused,
-          (yield* runnerRepositoryRefusalSteps(q, runner.id, repository!))?.list === "host"
-            ? "repository"
-            : null,
         ),
       );
       continue;
@@ -502,7 +478,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
         : {}),
     });
   }
-  const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits };
+  const precomputed: PlacementPrecomputed = { eligible, accountFits };
   return { repository, runners, precomputed };
 }
 

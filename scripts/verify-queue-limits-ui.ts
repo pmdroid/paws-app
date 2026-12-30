@@ -31,8 +31,6 @@ const server = Bun.serve({
         runners: [],
         accounts: [],
       });
-    if (path === "/api/settings/skills")
-      return Response.json({ skills: [], rollouts: [], limitBytes: 1 });
     return (
       (await handleQueueSettingsRequest(request, { home: configPath, csrfToken: "fixture" })) ??
       (await handleTimeLimitSettingsRequest(request, {

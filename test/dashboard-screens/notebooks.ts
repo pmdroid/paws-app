@@ -22,7 +22,26 @@ function notebook(kind: Kind, id: string, name: string, notes: string[], changes
       revision: changes.length,
       size,
       limit,
-      entries: notes.map((body, index) => ({ id: `${id}-note-${index}`, body, updatedAt: NOW })),
+      episodicSize: id === "billing" ? notes[2]!.length : 0,
+      episodicLimit: limit * 10,
+      entries: notes.map((body, index) => ({
+        ...{ id: `${id}-note-${index}`, body, updatedAt: NOW, triggers: [], scopeGlobs: [] },
+        ...(id === "billing" && index === 0
+          ? { triggers: ["export", "column order"], scopeGlobs: ["src/billing/**"] }
+          : {}),
+        ...(id === "billing" && index === 2 ? { tier: "episodic" } : { tier: "core" }),
+        ...(id === "billing" && index === 1
+          ? {
+              expiresAt: NOW - 86_400_000,
+              expiresNote: "the exporter rewrite ships",
+              expired: true,
+            }
+          : {}),
+      })),
+      origins: [
+        { by: { itemId: "item-142" }, label: "ENG-142" },
+        { by: { actorId: "mara" }, label: "Mara Lind" },
+      ],
       changes: changes.map(({ hoursAgo, ...change }, index) => ({
         ...{ id: `${id}-change-${index}`, entryId: `${id}-note-${index}` },
         ...{ before: null, after: null, item: null, actor: null, undoable: true },
@@ -117,6 +136,22 @@ function api(yours: ReturnType<typeof notebook>, others: ReturnType<typeof noteb
         detail,
       ]),
     ),
+    "/api/notebooks/project/billing/forget": {
+      by: { itemId: "item-142" },
+      revision: 2,
+      entries: [
+        {
+          ...{ id: "billing-note-1", lineage: "single", others: [], earlier: null },
+          body: "Amounts are stored in minor units; format them only in the exporter.",
+        },
+        {
+          ...{ id: "billing-note-2", lineage: "mixed" },
+          body: "A failed export is retried three times, then a person decides.",
+          others: [{ item: null, actor: "Mara Lind" }],
+          earlier: "A failed export is retried twice.",
+        },
+      ],
+    },
   };
 }
 
@@ -150,6 +185,27 @@ export default [
       if (await at.locator("[data-notebook-select]").count())
         await at.getByLabel("Notes", { exact: true }).waitFor();
       else await at.getByText("Billing exports").click();
+    },
+  },
+  {
+    ...page,
+    name: "notebooks-audience",
+    api: filled,
+    async act(at) {
+      await at.getByRole("button", { name: "Projects 3" }).click();
+      await at.getByText("Where each note goes").click();
+      await at.getByRole("button", { name: /^Change settings of: Exports/ }).click();
+    },
+  },
+  {
+    ...page,
+    name: "notebooks-forget",
+    api: filled,
+    async act(at) {
+      await at.getByRole("button", { name: "Projects 3" }).click();
+      await at.getByText("Forget notes from an issue or person").click();
+      await at.getByRole("button", { name: "Show notes" }).click();
+      await at.getByLabel("Notes to forget").waitFor();
     },
   },
 ] satisfies Screen[];

@@ -13,7 +13,6 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "RunnerUnavailableError",
   "RunnerCapacityWait",
   "RunnerSetupRequired",
-  "RunnerRepositoryRefused",
   "AccountPolicyUnavailable",
   "PawsShutdown",
   "TimeoutError",
@@ -174,22 +173,30 @@ export class RunnerBlockedError extends Error {
 
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
+  readonly runnerIds: readonly string[];
   constructor(
-    readonly runnerIds: readonly string[],
+    busy: readonly string[] | { ids: readonly string[]; names: readonly string[] },
     readonly holdMs?: number,
     rejections: readonly string[] = [],
     readonly modelWait = false,
     readonly accountLimits: readonly RunnerAccountLimit[] = [],
     readonly modelProbe?: { agent: string; runnerIds: readonly string[] },
     readonly runnerFault = false,
+    // Why: Closeout and the merge queue can't be held for a sign-in, so the wait carries the one that the requester has to give.
+    readonly signIn?: AgentSignInNeed,
   ) {
+    const runnerIds = "ids" in busy ? busy.ids : busy;
+    const busyNames = "names" in busy ? busy.names : [];
     super(
       runnerIds.length
-        ? `Waiting for a free slot on runner ${runnerIds.join(", ")}`
+        ? busyNames.length
+          ? `Waiting for a free slot on runner ${busyNames.join(", ")}`
+          : "Waiting for a free runner slot"
         : rejections.length === 0 || rejections.some((entry) => entry.endsWith(": offline"))
-          ? `Waiting for a paired runner to come online${rejections.length ? ` (${rejections.join("; ")})` : ""}`
-          : `Waiting for a paired runner that can take this run (${rejections.join("; ")})`,
+          ? `Waiting for a runner to come online${rejections.length ? ` (${rejections.join("; ")})` : ""}`
+          : `Waiting for a runner that can take this run (${rejections.join("; ")})`,
     );
+    this.runnerIds = runnerIds;
   }
 }
 
@@ -219,13 +226,13 @@ export const HANG_ASK_AFTER = 3;
 export class AgentHungError extends Error {
   override readonly name = "AgentHungError";
   constructor(
-    readonly runnerId: string,
+    readonly runnerName: string,
     readonly runIds: readonly string[],
     readonly hangs: number,
     readonly minutes: number,
   ) {
     super(
-      `The agent hung ${hangs} times in a row after its first tool call on runner ${runnerId} (runs ${runIds.join(", ")}).`,
+      `The agent hung ${hangs} times in a row after its first tool call on ${runnerName} (runs ${runIds.join(", ")}).`,
     );
   }
 }
@@ -234,30 +241,6 @@ export class RemoteRunTimedOut extends Error {
   override readonly name = "RemoteRunTimedOut";
   constructor() {
     super("Remote run timed out");
-  }
-}
-
-export type RunnerRepositoryRefusal = {
-  runnerId: string;
-  runnerName: string;
-  code: "repository_admin" | "repository_host";
-  allowed: readonly string[];
-};
-
-export class RunnerRepositoryRefused extends Error {
-  override readonly name = "RunnerRepositoryRefused";
-  constructor(
-    readonly repository: string,
-    readonly refusals: readonly RunnerRepositoryRefusal[],
-  ) {
-    super(
-      `No runner can run ${repository} (${refusals
-        .map(
-          (refusal) =>
-            `${refusal.runnerName}: not allowed ${refusal.code === "repository_admin" ? "on the runner's page" : "in its host config"}`,
-        )
-        .join("; ")})`,
-    );
   }
 }
 
@@ -292,7 +275,6 @@ export type RunnerSetupNeed =
   | {
       reason: "no-agent-account";
       agent: string;
-      // Invariant: Named when paws.yaml asks for this provider's key and not for the agent's own sign-in.
       provider?: string;
       forReviews?: boolean;
       type?: "subscription" | "api_key";
@@ -310,9 +292,16 @@ export type RunnerSetupNeed =
       reason: "sign-in-expired";
       agent: string;
       provider?: string;
+      // Why: The refused login is the provider's key and no plan login.
+      key?: true;
       // Why: The workspace's own key failed, so an admin replaces it and not the requester.
       workspaceKey?: true;
     };
+
+export type AgentSignInNeed = Extract<
+  RunnerSetupNeed,
+  { reason: "no-agent-account" | "sign-in-expired" }
+>;
 
 export class RunnerSetupRequired extends Error {
   override readonly name = "RunnerSetupRequired";
@@ -321,7 +310,7 @@ export class RunnerSetupRequired extends Error {
       need.reason === "no-runner"
         ? "No issue VM is set up for this work"
         : need.reason === "sign-in-expired"
-          ? need.provider
+          ? need.key
             ? `${need.provider} refused the API key`
             : `${need.agent} sign-in was rejected by the provider`
           : `${need.agent} isn't signed in${need.reason === "agent-not-signed-in" ? ` on runner ${need.runnerName}` : ""}`,

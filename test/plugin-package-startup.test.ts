@@ -14,7 +14,7 @@ import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import {
   createFakeNpmRegistry,
   createPluginPackages,
-  takeOwnAgents,
+  liveAgents,
   missingStage,
   pluginSetup,
   pluginsNeedRestart,
@@ -26,7 +26,7 @@ import {
 
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
-import { installPackagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin, packagedPluginVersion } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 
 const pluginRows = (installed: { starts: Parameters<typeof runningPlugins>[0] }) =>
@@ -191,7 +191,7 @@ test("two secrets plugins never read the same addresses, and Paws' own one goes 
   expect(names).toEqual(["1password", "vault"]);
   const problem = (id: string) => installed.starts.get(`@acme/paws-${id}`)![0]!.problem;
   expect(problem("copycat")).toBe(
-    'Another plugin, "1password", already reads secrets that start with op://. Remove one of the two, then restart Paws.',
+    'Another plugin, "1password", already reads secrets that start with op://. Remove one of the two.',
   );
   expect(problem("other-vault")).toContain('"vault", already reads secrets that start with kv://');
 });
@@ -320,7 +320,8 @@ test("each broken plugin is left out with its reason, and the others start", asy
   await add(
     "agent",
     `export default () => ({
-      label: "Agent", signIns: [], defaultSignIn: "x",
+      label: "Agent",
+      inference: { usualProvider: "sample", protocols: ["openai-chat"] },
       definition: { kind: "agent-provider", name: "agent", apiVersion: 1,
         implementationVersion: "1.0.0", needs: [] },
     });`,
@@ -376,9 +377,7 @@ test("an inference provider starts only with every part and an address that is s
   const installed = await start();
   expect(installed.inferenceProviders?.map(({ definition }) => definition.name)).toEqual(["good"]);
   const problem = (id: string) => stateOf(installed, id, "1.0.0").problem;
-  expect(problem("no-check")).toBe("The plugin is incomplete. Missing: checkKey.");
-  expect(problem("no-models")).toBe("The plugin is incomplete. Missing: models.");
-  expect(problem("no-text")).toBe("The plugin is incomplete. Missing: key.");
+  for (const id of ["no-check", "no-models", "no-text"]) expect(problem(id)).toMatch(/ API key/);
   expect(problem("plain-link")).toContain("The provider's key");
   expect(problem("no-address")).toBe("The provider names no address.");
   expect(problem("other-format")).toBe("The provider names a format that Paws doesn't know: grpc.");
@@ -421,10 +420,10 @@ test("only our own package may carry Claude's, Codex's or OpenCode's ID, and run
   ] as const)
     expect(problem(name)).toBe(`The ID "${id}" belongs to one of Paws' own plugins.`);
 
-  const kept = takeOwnAgents(started);
-  expect(kept.ownAgents.map(({ definition }) => definition.name)).toEqual(["claude"]);
-  expect(kept.agentProviders.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
-  const details = pluginRows(kept).map(({ detail }) => detail);
+  const kept = liveAgents(started);
+  expect(kept.own.map(({ definition }) => definition.name)).toEqual(["claude"]);
+  expect(kept.added.map(({ definition }) => definition.name)).toEqual(["sample-agent"]);
+  const details = pluginRows(started).map(({ detail }) => detail);
   expect(details).toContain("Version 3.0.0: The plugin failed to start.");
   expect(details).toContain("Version 3.0.0 is running.");
 });
@@ -478,7 +477,7 @@ test("a check runs from its package, and work that needs one that doesn't run is
   expect(missingStage(installed, stored, "work")).toBe(
     "which didn't start: Paws only runs plugins that check finished work.",
   );
-  expect(missingStage(installed, stored, "later")).toContain("only after Paws restarts");
+  expect(missingStage(installed, stored, "later")).toContain("starts in a moment");
   expect(missingStage(installed, stored, "absent")).toContain("isn't installed");
   const off = await start({ off: true });
   expect(off.stages).toEqual([]);
@@ -552,7 +551,7 @@ test("Paws starts with an installed agent package", async () => {
     // Why: The agent's own rows say what Paws holds for it, here no account yet.
     expect(checks.find(({ name }) => name === "claude-accounts")).toMatchObject({
       detail: "no Claude account yet; work that names Claude waits until a member signs in",
-      plugin: { id: "agent-provider:claude", version: "1.2.0" },
+      plugin: { id: "agent-provider:claude", version: packagedPluginVersion("claude") },
     });
   } finally {
     await paws.stop();
@@ -788,6 +787,57 @@ test("a connected app starts under its installed identity and requires a handler
   const checked = await start();
   expect(checked.connectedApps).toHaveLength(1);
   expect(stateOf(checked, "other", "1.0.0").problem).toContain("handle");
+});
+
+test("a connected app declares its own route and static setup instructions", async () => {
+  const { db, start } = await fixture();
+  const code = (id: string, route: string, help: string) =>
+    connectedApp(tracker("1.0.0", "", id)).replace(
+      "provider()",
+      `setup: ${JSON.stringify({ route, configurationHelp: help })}, handle()`,
+    );
+  const prefix = "/api/integrations/";
+  for (const [id, route, help] of [
+    ["sample", "sample", "Configure the workspace."],
+    ["other", "hoot", "Reserved route"],
+    ["broken", "broken", "<invalid>"],
+  ] as const) {
+    await store(db, code(id, prefix + route + "/v1", help), {
+      package: "@acme/" + id,
+      kind: "connected-app",
+      id,
+    });
+  }
+  const apps = await start();
+  expect(apps.connectedApps?.map(({ id }) => id)).toEqual(["sample"]);
+  for (const id of ["other", "broken"]) {
+    expect(stateOf(apps, "@acme/" + id, "1.0.0").problem).toContain("Invalid connected app setup");
+  }
+});
+
+test("Hoot installs, leaves and returns live while another connected app stays put", async () => {
+  const { db, start } = await fixture();
+  const sample = connectedApp(tracker("1.0.0")).replace("provider()", "handle()");
+  await store(db, sample, { kind: "connected-app" });
+  const running = await start();
+  const other = running.connectedApps![0]!;
+  const name = "@pmdroid/paws-plugin-hoot";
+  await installPackagedPlugin(db, "hoot");
+  expect(await running.sync()).toBe(true);
+  const app = running.connectedApps?.find((entry) => entry.id === "hoot");
+  expect(app?.app.setup?.route).toBe("/api/integrations/hoot/v1");
+  expect(app?.app.setup?.webhook?.issued).toContain("Hoot");
+  expect(await app?.current()).toBe(true);
+  await db.run((q) => deletePluginPackageSteps(q, name));
+  expect(await app?.current()).toBe(false);
+  expect(await running.sync()).toBe(true);
+  expect(running.connectedApps).toEqual([other]);
+  await installPackagedPlugin(db, "hoot");
+  await running.sync();
+  expect(running.connectedApps?.find((entry) => entry.id === "hoot")).not.toBe(app);
+  expect(running.connectedApps?.find((entry) => entry.id === other.id)).toBe(other);
+  expect(await other.current()).toBe(true);
+  expect(await app?.current()).toBe(false);
 });
 
 test("a VM plugin without a network check doesn't load", async () => {

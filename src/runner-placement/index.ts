@@ -9,7 +9,6 @@ export {
   BINDING_REASON_TEXT,
   bindingReadinessSteps,
   classifyAgentFailure,
-  SKILLS_UNREADABLE,
   quotaOnlyRefusal,
   type AgentFailure,
   type AgentFailureKind,
@@ -20,9 +19,7 @@ export {
 export type PlacementPurpose = "prepare" | "work" | "helper";
 
 export type EligibleRunnerReason =
-  | "personal"
   | "issue-vm"
-  | "not-yours"
   | "vm-host"
   | "disk-full"
   | "offline"
@@ -62,21 +59,14 @@ export type EligibleRunner = {
   /* Invariant: The agent program that this runner is still without, and why its last install failed. */
   program?: { name: string; error: string | null };
 };
-export type RepositoryRefusal = {
-  runnerId: string;
-  runnerName: string;
-  code: "repository_admin" | "repository_host";
-  allowed: string[];
-};
 export {
   eligibleRunnersSteps,
   isInRunnerScope,
-  itemRepositoryAllowedOnSteps,
-  itemRepositoryRefusalsSteps,
   itemOwnerEligibleRunnerSteps,
   itemOwnerHasEligibleRunnerSteps,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
+  itemSignInNeedSteps,
   itemRepositoryRunnerSteps,
   itemRunnerOnReleaseSteps,
   RUNNER_ONLINE_MS,
@@ -159,9 +149,6 @@ export type RunnerPlacement = {
   previewSteps?(q: Q, input: PlacementRequest): Steps<readonly PlacementCandidate[]>;
   setupNeed?(input: PlacementRequest): Promise<RunnerSetupNeed | null>;
   canCreateIssueVm?(input: PlacementRequest): Promise<boolean>;
-  repositoryRefusals?(
-    input: PlacementRequest,
-  ): Promise<{ repository: string; refusals: RepositoryRefusal[] } | null>;
   startedSteps(q: Q, input: PlacementStart): Steps<void>;
   finishedSteps(q: Q, input: PlacementFinish): Steps<PlacementDisposition>;
 };
@@ -185,9 +172,9 @@ export {
   modelProbeSaves,
   runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
-  signInsForModel,
   type AccountRefusal,
 } from "./fit";
 export { createRunnerHostRefusals } from "./host-refusals";
 
 export { handedOverFromSteps, sessionHolderSteps, runRunnerSteps } from "./session";
+export { HTTP_CONTRACTS, runnerUsageContract } from "./http-contracts";

@@ -2,6 +2,10 @@ export { holdsExecution, isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
+import type { z } from "zod";
+import type { statusContracts } from "../../server-status";
+import type { dashboardContracts } from "..";
+import type { needsInputContract } from "../../questions";
 
 export * from "./time-cost-contract";
 /* Why: Dashboard resource responses served by the local Paws engine. Each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`); `source` is `"live"` because the body comes from the serving process. */
@@ -202,7 +206,7 @@ export const TIME_STAGES = ["implementation", "fixes", "closeout"] as const;
 export type TimeStage = (typeof TIME_STAGES)[number];
 export type StatusStageTimes = Record<TimeStage, { ms: number; limitMs: number }>;
 
-export const DOING_KINDS = ["running", "slot", "paused", "person", "idle"] as const;
+export const DOING_KINDS = ["running", "slot", "vm", "paused", "person", "idle"] as const;
 export type DoingKind = (typeof DOING_KINDS)[number];
 export const DOING_PHASES = ["preparing", "agent"] as const;
 export type DoingPhase = (typeof DOING_PHASES)[number];
@@ -373,7 +377,6 @@ export type StatusRunRoute =
     };
 
 export interface StatusRunSetup {
-  skills: { name: string; version: string; installing: boolean }[];
   hooks: { name: string; event: string }[];
 }
 
@@ -383,6 +386,7 @@ export interface StatusUsagePause {
 }
 
 export interface StatusQuestion {
+  undeliveredTo?: string;
   id: string;
   itemId: string;
   runId: string | null;
@@ -569,6 +573,7 @@ export interface StatusVerdict {
   policyDigest?: string | null;
   policyPath?: string | null;
   attempts?: StatusCloseoutAttempt[];
+  issueMatch?: StatusIssueMatch;
   reviews?: StatusReview[];
   skippedRules?: string[];
 }
@@ -608,6 +613,20 @@ export interface StatusFiledIssue {
   url: string | null;
 }
 
+export const ACCEPTANCE_PATH = "/api/review-findings/acceptance";
+export interface StatusIssueMatch {
+  itemId: string;
+  review: string;
+  points: {
+    id: string;
+    text: string;
+    verdict: "met" | "missing" | "settled" | "unclear" | "not_checked";
+    reason: string;
+    proof?: string;
+    choice?: { decision: "counts_as_met" | "not_needed"; by: string; at: string };
+  }[];
+  notAskedFor: { location: string; what: string }[];
+}
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
 export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
@@ -833,14 +852,16 @@ export function issueListItem(item: StatusItem): IssueListItem {
   };
 }
 
-export interface IssueListResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  issues: IssueListItem[];
-}
+export type IssueListResponse = z.infer<(typeof dashboardContracts.issues.responses)[200]>;
 
-type StatusCiRun = ReturnType<typeof readCiRun>;
+export {
+  ISSUE_VM_STATES,
+  ISSUE_VM_PHASES,
+  ISSUE_VM_ATTEMPT_STATES,
+  SESSION_ACTIVITY_KINDS,
+  SESSION_QUESTION_STATUSES,
+  UNTRUSTED_FEEDBACK_KINDS,
+};
 
 const ISSUE_VM_STATES = ["creating", "awake", "asleep", "unknown", "deleting", "failed"] as const;
 
@@ -922,39 +943,8 @@ export interface StatusAgentCheck {
   detail: string | null;
 }
 
-export interface IssueDetailResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  issue: StatusItem;
-  costItemId?: string;
-  preview?: { itemId: string; runId: string; url: string; head?: string };
-  issueVm?: StatusIssueVm;
-  /* Invariant: Every issue VM the item had, oldest first; absent when it never had one. */
-  issueVmAttempts?: StatusIssueVmAttempt[];
-  earlierSessions: StatusItem[];
-  blocks: string[];
-  risk: StatusItemRisk | null;
-  runs: StatusRun[];
-  questions: StatusQuestion[];
-  verdicts: StatusVerdict[];
-  agentChecks?: StatusAgentCheck[];
-  evidence: StatusEvidence[];
-  ciRounds: StatusCiRound[];
-  ciRuns?: StatusCiRun[];
-  mergeQueue: StatusMergeEntry[];
-  mergeHistory: StatusMergeOutcome[];
-  dead: StatusDeadDelivery[];
-  followUps: StatusFollowUp[];
-  filedFrom?: StatusFiledFrom;
-  untrustedFeedback?: StatusUntrustedFeedback[];
-  timeCost?: StatusTimeCost;
-  workspaceLimits?: { turns: number; spendUsd: number };
-  session?: StatusSessionTimeline;
-  split?: StatusSplit;
-  splitParent?: StatusSplitParent;
-  request?: StatusRequest;
-}
+export const SESSION_VISIBILITY_PATH = "/api/issues/session-search";
+export type IssueDetailResponse = z.infer<(typeof dashboardContracts.issue.responses)[200]>;
 
 export interface StatusRequest {
   description: string | null;
@@ -980,6 +970,7 @@ export interface StatusSessionTimeline {
   questions: {
     id: string;
     body: string;
+    undeliveredTo?: string;
     status: (typeof SESSION_QUESTION_STATUSES)[number];
     answer: string | null;
     answeredByName: string | null;
@@ -1073,15 +1064,7 @@ export interface StatusFiledFrom {
   path?: string;
 }
 
-export interface IssueCheckLogResponse {
-  findings?: string;
-  detail?: string;
-  generatedAt: string;
-  stdout: string;
-  stderr: string;
-  truncated: boolean;
-  fullPath: string | null;
-}
+export type IssueCheckLogResponse = z.infer<(typeof dashboardContracts.checkLog.responses)[200]>;
 
 export type IssueListParseResult =
   | { ok: true; response: IssueListResponse }
@@ -1193,11 +1176,21 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       const head = readResourceHead(body, path);
       const list = <T>(key: string, read: (entry: unknown, at: string) => T) =>
         array(body, key, path).map((entry, index) => read(entry, `${path}.${key}[${index}]`));
+      const search =
+        body.sessionSearch === undefined ? null : object(body.sessionSearch, "issue.sessionSearch");
       const preview = body.preview === undefined ? null : object(body.preview, "issue.preview");
       const vm = body.issueVm === undefined ? null : object(body.issueVm, "issue.issueVm");
       return {
         ...head,
         issue: readItem(body.issue, 0),
+        ...(search
+          ? {
+              sessionSearch: {
+                itemId: text(search, "itemId", path),
+                hidden: boolean(search, "hidden", path),
+              },
+            }
+          : {}),
         ...(preview && /^https?:\/\//.test(string(preview, "url", path))
           ? {
               preview: {
@@ -1326,26 +1319,8 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
 export const SETUP_API_PATH = "/api/setup";
 
 const PLUGIN_SETUP_STATES = ["ready", "restart", "missing"] as const;
-type PluginSetupState = (typeof PLUGIN_SETUP_STATES)[number];
 
-export interface SetupResponse {
-  accountNeeds?: {
-    agent: string;
-    type: "subscription" | "api_key" | "either";
-    state: "wrong_type" | "missing" | "expired";
-  }[];
-  /* Why: Whether GitHub, a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
-  plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
-  workspacePays?: boolean;
-  role: "admin" | "member";
-  /* Invariant: Set only on a local Paws. */
-  local?: boolean;
-  codeHost: boolean;
-  issueVms: boolean;
-  issueVmAllowance: boolean;
-  agent: boolean;
-  delegated: boolean;
-}
+export type SetupResponse = z.infer<(typeof statusContracts.setup.responses)[200]>;
 
 function pluginSetup(value: unknown, path: string): NonNullable<SetupResponse["plugins"]> {
   const plugins = object(value, path);
@@ -1364,6 +1339,9 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
+        ...(body["dataFolder"] === undefined
+          ? {}
+          : { dataFolder: string(body, "dataFolder", path) }),
         codeHost: boolean(body, "codeHost", path),
         ...(body.accountNeeds === undefined
           ? {}
@@ -1422,6 +1400,7 @@ export interface OverviewIssue extends Pick<
   | "activeMs"
   | "currentPhase"
 > {
+  message?: { id: number; at: string; preview: string };
   repository?: string;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
@@ -1435,7 +1414,9 @@ export interface OverviewIssue extends Pick<
 }
 
 export interface OverviewQuestion {
+  undeliveredTo?: string;
   id: string;
+  askedAt?: string;
   itemId: string;
   title: string;
   linkAsk:
@@ -1445,12 +1426,21 @@ export interface OverviewQuestion {
     | null;
 }
 
-export function overviewQuestion({ id, itemId, title, linkAsk }: StatusQuestion): OverviewQuestion {
+export function overviewQuestion({
+  id,
+  itemId,
+  title,
+  askedAt,
+  linkAsk,
+  undeliveredTo,
+}: StatusQuestion): OverviewQuestion {
   const rounds = linkAsk?.kind === "rounds" ? linkAsk.rounds : undefined;
   return {
     id,
     itemId,
     title,
+    askedAt,
+    ...(undeliveredTo ? { undeliveredTo } : {}),
     linkAsk: linkAsk
       ? {
           kind: linkAsk.kind,
@@ -1464,16 +1454,7 @@ export function overviewQuestion({ id, itemId, title, linkAsk }: StatusQuestion)
   };
 }
 
-export interface OverviewResponse {
-  source: StatusSource;
-  generatedAt: string;
-  issues: OverviewIssue[];
-  questions: OverviewQuestion[];
-  mergedTimes: StatusMergedTimes | null;
-  trackerAlerts: StatusTrackerAlert[];
-  pushOutages: StatusPushOutage[];
-  mergeQueueCount: number;
-}
+export type OverviewResponse = z.infer<(typeof dashboardContracts.overview.responses)[200]>;
 
 export type OverviewParseResult =
   | { ok: true; response: OverviewResponse }
@@ -1585,6 +1566,14 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     pr: readPr(body.pr, `${path}.pr`),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...optional("message", (inputMessage, at) => {
+      const message = object(inputMessage, at);
+      return {
+        id: count(message, "id", at),
+        at: dateString(message, "at", at),
+        preview: text(message, "preview", at),
+      };
+    }),
     ...listContext(body, path),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
@@ -1659,7 +1648,11 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
   return {
     id: text(body, "id", path),
     itemId: text(body, "itemId", path),
+    ...(body.undeliveredTo === undefined
+      ? {}
+      : { undeliveredTo: text(body, "undeliveredTo", path) }),
     title: string(body, "title", path),
+    ...(body.askedAt === undefined ? {} : { askedAt: dateString(body, "askedAt", path) }),
     linkAsk:
       ask === null
         ? null
@@ -1696,17 +1689,7 @@ export interface NeedsInputEntry {
   askedAt: number;
 }
 
-export interface NeedsInputResponse {
-  count: number;
-  items: NeedsInputEntry[];
-  results?: {
-    itemId: string;
-    itemKey: string;
-    title: string;
-    state: "failed" | "completed" | "merged";
-    endedAt: number;
-  }[];
-}
+export type NeedsInputResponse = z.infer<(typeof needsInputContract.responses)[200]>;
 
 export function parseNeedsInputResponse(input: unknown) {
   return parsed(
@@ -1717,6 +1700,9 @@ export function parseNeedsInputResponse(input: unknown) {
         const at = `${path}.items[${index}]`;
         const item = object(entry, at);
         return {
+          ...(item.undeliveredTo === undefined
+            ? {}
+            : { undeliveredTo: text(item, "undeliveredTo", at) }),
           questionId: nullableText(item, "questionId", at),
           itemId: text(item, "itemId", at),
           itemKey: text(item, "itemKey", at),
@@ -1762,17 +1748,9 @@ export interface QuestionCard extends StatusQuestion {
   issue: QuestionIssue;
 }
 
-export interface QuestionListResponse {
-  source: StatusSource;
-  generatedAt: string;
-  questions: QuestionCard[];
-}
+export type QuestionListResponse = z.infer<(typeof dashboardContracts.questions.responses)[200]>;
 
-export interface QuestionDetailResponse {
-  source: StatusSource;
-  generatedAt: string;
-  question: QuestionCard;
-}
+export type QuestionDetailResponse = z.infer<(typeof dashboardContracts.question.responses)[200]>;
 
 export function questionPath(id: string): string {
   return `${QUESTIONS_API_PATH}/${encodeURIComponent(id)}`;
@@ -1841,15 +1819,7 @@ export interface MergeQueueIssue extends Pick<StatusItem, "mergePhase" | "curren
   branch?: string | null;
 }
 
-export interface MergeQueueResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  entries: StatusMergeEntry[];
-  history: StatusMergeOutcome[];
-  issues: MergeQueueIssue[];
-  pushOutages: StatusPushOutage[];
-}
+export type MergeQueueResponse = z.infer<(typeof dashboardContracts.mergeQueue.responses)[200]>;
 
 export type MergeQueueParseResult =
   | { ok: true; response: MergeQueueResponse }
@@ -1895,20 +1865,11 @@ function readMergeQueueIssue(input: unknown, path: string): MergeQueueIssue {
 
 export const EVIDENCE_RESOURCE_PATH = "/api/evidence";
 
-export interface EvidenceListResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  evidence: StatusEvidence[];
-}
+export type EvidenceListResponse = z.infer<(typeof dashboardContracts.evidence.responses)[200]>;
 
-export interface EvidenceMetadataResponse {
-  source: StatusSource;
-  generatedAt: string;
-  project: StatusProject;
-  evidence: StatusEvidence;
-  related: StatusEvidence[];
-}
+export type EvidenceMetadataResponse = z.infer<
+  (typeof dashboardContracts.evidenceMetadata.responses)[200]
+>;
 
 export type EvidenceListParseResult =
   | { ok: true; response: EvidenceListResponse }
@@ -2372,6 +2333,9 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       const at = `${path}.questions.${index}`;
       const question = object(entry, at);
       return {
+        ...(question.undeliveredTo === undefined
+          ? {}
+          : { undeliveredTo: text(question, "undeliveredTo", at) }),
         id: text(question, "id", at),
         body: string(question, "body", at),
         status: oneOf(string(question, "status", at), SESSION_QUESTION_STATUSES, `${at}.status`),
@@ -2824,14 +2788,6 @@ function readRunRoute(input: unknown, path: string): StatusRunRoute {
 function readRunSetup(input: unknown, path: string): StatusRunSetup {
   const body = object(input, path);
   return {
-    skills: array(body, "skills", path).map((entry, index) => {
-      const skill = object(entry, `${path}.skills[${index}]`);
-      return {
-        name: text(skill, "name", `${path}.skills[${index}]`),
-        version: text(skill, "version", `${path}.skills[${index}]`),
-        installing: optionalBoolean(skill, "installing"),
-      };
-    }),
     hooks: array(body, "hooks", path).map((entry, index) => {
       const hook = object(entry, `${path}.hooks[${index}]`);
       return {
@@ -2885,6 +2841,9 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
     kind: oneOf(string(body, "kind", path), QUESTION_KINDS, `${path}.kind`),
     urgency: oneOf(string(body, "urgency", path), URGENCIES, `${path}.urgency`),
     options,
+    ...(body.undeliveredTo === undefined
+      ? {}
+      : { undeliveredTo: text(body, "undeliveredTo", path) }),
     recommendedOption: recommended,
     askedAt: dateString(body, "askedAt", path),
     claimedBy,
@@ -3080,6 +3039,9 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
             readAttempt(entry, `${path}.attempts[${attempt}]`),
           ),
         }),
+    ...(body.issueMatch === undefined
+      ? {}
+      : { issueMatch: readMatch(body.issueMatch, path + ".issueMatch") }),
     ...(body.reviews === undefined
       ? {}
       : {
@@ -3090,6 +3052,46 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
     ...(body.skippedRules === undefined
       ? {}
       : { skippedRules: stringArray(body, "skippedRules", path) }),
+  };
+}
+
+function readMatch(input: unknown, path: string): StatusIssueMatch {
+  const body = object(input, path);
+  return {
+    itemId: text(body, "itemId", path),
+    review: text(body, "review", path),
+    points: array(body, "points", path).map((entry) => {
+      const p = object(entry, path);
+      const choice = p.choice === undefined ? undefined : object(p.choice, path);
+      return {
+        id: text(p, "id", path),
+        text: string(p, "text", path),
+        verdict: oneOf(
+          string(p, "verdict", path),
+          ["met", "missing", "settled", "unclear", "not_checked"] as const,
+          path,
+        ),
+        reason: string(p, "reason", path),
+        ...(p.proof !== undefined ? { proof: string(p, "proof", path) } : {}),
+        ...(choice
+          ? {
+              choice: {
+                decision: oneOf(
+                  string(choice, "decision", path),
+                  ["counts_as_met", "not_needed"] as const,
+                  path,
+                ),
+                by: string(choice, "by", path),
+                at: string(choice, "at", path),
+              },
+            }
+          : {}),
+      };
+    }),
+    notAskedFor: array(body, "notAskedFor", path).map((entry) => {
+      const p = object(entry, path);
+      return { location: string(p, "location", path), what: string(p, "what", path) };
+    }),
   };
 }
 

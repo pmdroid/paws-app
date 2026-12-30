@@ -1622,8 +1622,113 @@
     {
       "idx": 231,
       "version": "7",
-      "when": 1798514180495,
-      "tag": "0231_issue_vm_delete_failures",
+      "when": 1798514745204,
+      "tag": "0231_issue_vm_member_spend",
+      "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1798521075007,
+      "tag": "0232_notebook_entry_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1798521341896,
+      "tag": "0233_notebook_entry_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1798521692685,
+      "tag": "0234_notebook_entry_tier",
+      "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1798522937802,
+      "tag": "0235_notebook_entry_expiry",
+      "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1798567452968,
+      "tag": "0236_issue_vm_member_monthly_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1798573800183,
+      "tag": "0237_share_model_lists",
+      "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1798584719495,
+      "tag": "0238_work_commit",
+      "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1798584923933,
+      "tag": "0239_acceptance_decision",
+      "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1798585238478,
+      "tag": "0240_session_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1798589067789,
+      "tag": "0241_session_embeddings",
+      "breakpoints": true
+    },
+    {
+      "idx": 242,
+      "version": "7",
+      "when": 1798592251666,
+      "tag": "0242_session_word_count",
+      "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1798595110201,
+      "tag": "0243_release_stopped_blocker",
+      "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1798603473661,
+      "tag": "0244_draft_pull_requests",
+      "breakpoints": true
+    },
+    {
+      "idx": 245,
+      "version": "7",
+      "when": 1798606820285,
+      "tag": "0245_wait_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 246,
+      "version": "7",
+      "when": 1798659912459,
+      "tag": "0246_issue_vm_delete_failures",
       "breakpoints": true
     }
   ]

@@ -36,10 +36,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
     return { ...row, hostRunnerId: row.hostRunnerId };
   }
 
-  /* Invariant: Until the host reports the unit running (or stopped) after now. To create, also
-   * until the VM's runner enrolled, once Paws gave its host a token for it: a host runner from
-   * before bootstrap tokens never gets one, and its VMs count as created on a running unit alone.
-   */
+  // Invariant: Until the host reports the unit running (or stopped) after now. To create, also until the VM's runner enrolled.
   async function until(
     id: string,
     signal: AbortSignal,
@@ -58,7 +55,7 @@ export function createHostIssueVmDriver(options: HostIssueVmDriverOptions): Issu
         row.unitSeenAt !== null &&
         row.unitSeenAt >= since &&
         row.unitRunning === running &&
-        (!enrolled || row.tokenMintedAt === null || row.runnerId !== null) &&
+        (!enrolled || row.runnerId !== null) &&
         (!diskGone || (report !== null && report.reportedAt >= since && !report.disks.includes(id)))
       )
         return;

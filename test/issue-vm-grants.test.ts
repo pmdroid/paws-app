@@ -3,9 +3,11 @@ import { eq } from "drizzle-orm";
 import type { Db, Q, WorkspaceRole } from "../src/db";
 import {
   handleIssueVmGrantRequest,
+  handleIssueVmListRequest,
   issueVmAdmissionSteps,
   recordIssueVmSteps,
   setIssueVmStateSteps,
+  type IssueVmAllowanceView,
 } from "../src/issue-vm";
 import { describePglite, seed, withoutForeignKeys, type PgliteTestDb } from "./pglite-fixtures";
 
@@ -56,6 +58,11 @@ async function connected(connect: () => Promise<PgliteTestDb>): Promise<Db> {
   return db;
 }
 
+function principal(role: WorkspaceRole) {
+  const userId = role === "member" ? "ada" : "admin";
+  return { workspaceId: "acme", userId, role, authenticatedAt: 0, teamIds: [] };
+}
+
 function call(
   db: Db,
   method: string,
@@ -72,13 +79,7 @@ function call(
       db,
       csrfToken: "csrf",
       now: () => options.at ?? NOW,
-      principal: {
-        workspaceId: "acme",
-        userId: options.role === "member" ? "ada" : "admin",
-        role: options.role ?? "admin",
-        authenticatedAt: 0,
-        teamIds: [],
-      },
+      principal: principal(options.role ?? "admin"),
     },
   );
 }
@@ -87,10 +88,8 @@ async function ada(db: Db) {
   const response = await call(db, "GET", "/api/settings/issue-vm/members");
   expect(response?.status).toBe(200);
   const body = (await response!.json()) as {
-    defaultLimit: number;
     members: { userId: string; limit: number; grant: { endsAt: number } | null; inUse: unknown }[];
   };
-  expect(body.defaultLimit).toBe(2);
   return body.members.find((member) => member.userId === "ada")!;
 }
 
@@ -178,23 +177,63 @@ describePglite((connect) => {
     ]);
   });
 
-  test("a member reads only their own row and never another member's", async () => {
+  test("a member can't read who may run how many VMs", async () => {
     const db = await connected(connect);
-    await call(db, "POST", "/api/settings/issue-vm/grants", {
-      body: { memberUserId: "ada", limit: 4, endsAt: NOW + DAY },
-    });
     const response = await call(db, "GET", "/api/settings/issue-vm/members", { role: "member" });
-    expect(response?.status).toBe(200);
-    const body = (await response!.json()) as {
-      members: { userId: string; limit: number; grant: { limit: number } | null }[];
-    };
-    expect(body).toMatchObject({ defaultLimit: 2, workspaceMax: 10, deleteAfterHours: 1 });
-    expect(body.members.map((member) => member.userId)).toEqual(["ada"]);
-    expect(body.members[0]).toMatchObject({ limit: 4, grant: { limit: 4 } });
-    expect(JSON.stringify(body)).not.toContain("Grace");
+    expect(response?.status).toBe(403);
+    expect(await response!.json()).toEqual({
+      error: "Only workspace admins can see and change issue VM settings.",
+    });
   });
 
-  test("admins see every failing issue VM delete and a member only their own", async () => {
+  test("a member sees the count and limit that block them", async () => {
+    const db = await connected(connect);
+    const own = async () => {
+      const response = await handleIssueVmListRequest(
+        new Request(`${ORIGIN}/api/runners/issue-vms`),
+        db,
+        principal("member"),
+        [],
+      );
+      const { allowance } = (await response.json()) as { allowance: IssueVmAllowanceView };
+      return allowance;
+    };
+    const at = Date.now();
+    const vm = (id: string, memberUserId = "ada") =>
+      db.run((q) =>
+        recordIssueVmSteps(q, {
+          id,
+          workspaceId: "acme",
+          itemId: `item-${id}`,
+          memberUserId,
+          provider: "exe-dev",
+          now: at,
+        }),
+      );
+    expect(await own()).toEqual({ inUse: 0, limit: 2, grantEndsAt: null });
+    await vm("one");
+    await vm("two");
+    await vm("theirs", "admin");
+    await db.run((q) => setIssueVmStateSteps(q, { id: "two", state: "asleep", now: at }));
+    expect(await own()).toEqual({ inUse: 2, limit: 2, grantEndsAt: null });
+    expect(await admit(db, at)).toEqual({ ok: false, reason: "member_limit", limit: 2, inUse: 2 });
+
+    const endsAt = at + DAY;
+    await call(db, "POST", "/api/settings/issue-vm/grants", {
+      at,
+      body: { memberUserId: "ada", limit: 4, endsAt },
+    });
+    expect(await own()).toEqual({ inUse: 2, limit: 4, grantEndsAt: endsAt });
+    expect(await admit(db, at)).toEqual({ ok: true });
+    await call(db, "POST", "/api/settings/issue-vm/grants", {
+      at,
+      body: { memberUserId: "ada", limit: 50, endsAt },
+    });
+    // Why: The workspace runs at most 10 VMs, so a larger grant can't be used up.
+    expect(await own()).toMatchObject({ limit: 10 });
+  });
+
+  test("admins see every failing issue VM delete", async () => {
     const db = await connected(connect);
     for (const [id, memberUserId] of [
       ["01KVMADA00000000000000000A", "ada"],
@@ -213,16 +252,12 @@ describePglite((connect) => {
           stateAt: NOW,
         }),
       );
-    const read = async (role: WorkspaceRole) => {
-      const response = await call(db, "GET", "/api/settings/issue-vm/members", { role });
-      const body = (await response!.json()) as { failingDeletes: { id: string }[] };
-      return body.failingDeletes.map((vm) => vm.id);
-    };
-    expect(await read("admin")).toEqual([
+    const response = await call(db, "GET", "/api/settings/issue-vm/members");
+    const { failingDeletes } = (await response!.json()) as { failingDeletes: { id: string }[] };
+    expect(failingDeletes.map((vm) => vm.id)).toEqual([
       "01KVMADA00000000000000000A",
       "01KVMGRACE000000000000000A",
     ]);
-    expect(await read("member")).toEqual(["01KVMADA00000000000000000A"]);
   });
 
   test("members get 403 from the grant routes", async () => {

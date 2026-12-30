@@ -1,3 +1,5 @@
+import { readBody, send } from "../http-contract";
+import { webhookContracts as routes } from "./http-contracts";
 import { networkFor } from "../network";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
@@ -35,7 +37,7 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 const match = (a: string, b: string) =>
   timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 const key = (workspaceId: string) => `workspace.webhooks.setup:${workspaceId}`;
-const refuse = (message: string, status: number) => jsonResponse({ error: message }, status);
+const refuse = (message: string, status: number) => send(routes.redeem, status, { error: message });
 const invalid = () => refuse("Webhook setup code is missing, invalid, or expired.", 401);
 const race = () =>
   refuse("Webhook setup changed or is already being verified. Retry the same request.", 409);
@@ -174,24 +176,29 @@ export async function manageWebhookSetup(
 ) {
   const { store, principal } = options;
   const { workspaceId, userId } = principal;
+  const denySetup = (message: string, status: number) =>
+    request.method === "DELETE"
+      ? send(routes.revoke, status, { error: message })
+      : jsonResponse({ error: message }, status);
   if (!isWorkspaceAdmin(principal.role))
-    return refuse("Workspace administration is required.", 403);
+    return denySetup("Workspace administration is required.", 403);
   if (request.method !== "POST" && request.method !== "DELETE")
-    return refuse("Method not allowed.", 405);
-  if (!mintLimit.take(workspaceId).allowed) return refuse("Too many webhook setup changes.", 429);
+    return denySetup("Method not allowed.", 405);
+  if (!mintLimit.take(workspaceId).allowed)
+    return denySetup("Too many webhook setup changes.", 429);
   const now = options.now ?? Date.now;
   const input =
     request.method === "POST"
       ? mintInput(await readBoundedJson(request, 4096).catch(() => null), options.store)
       : null;
   if (request.method === "POST" && (!input || !ULID_PATTERN.test(workspaceId)))
-    return refuse(
+    return denySetup(
       "Select events and specify a project or all projects; an optional callback pin must be a public HTTPS origin.",
       400,
     );
   return store.transaction(function* (q) {
     if (!(yield* issuerAllowed(q, workspaceId, userId)))
-      return refuse("Workspace administration is required.", 403);
+      return denySetup("Workspace administration is required.", 403);
     const grant = yield* lockGrant(q, workspaceId, now());
     if (!input) {
       yield* discardDraft(q, workspaceId, grant);
@@ -203,12 +210,15 @@ export async function manageWebhookSetup(
         subject: grant === null ? "setup" : (grant.projectId ?? "all_projects"),
         now: now(),
       });
-      return jsonResponse({ revoked: true });
+      return send(routes.revoke, 200, { revoked: true });
     }
     if (grant && grant.expiresAt > now())
-      return refuse("A webhook setup code still exists. Revoke it before creating another.", 409);
+      return denySetup(
+        "A webhook setup code still exists. Revoke it before creating another.",
+        409,
+      );
     if (!(yield* projectAllowed(q, workspaceId, input.projectId)))
-      return refuse("Unknown project.", 400);
+      return denySetup("Unknown project.", 400);
     yield* discardDraft(q, workspaceId, grant);
     const token = `paws-whs1.${workspaceId}.${randomBytes(32).toString("base64url")}`;
     const expiresAt = now() + TTL_MS;
@@ -257,7 +267,10 @@ function redeemInput(raw: unknown, store: Db) {
 }
 
 function response(workspaceId: string, row: WebhookSubscription) {
-  return jsonResponse({ workspaceId, subscription: { ...reveal(row), revision: row.revision } });
+  return send(routes.redeem, 200, {
+    workspaceId,
+    subscription: { ...reveal(row), revision: row.revision },
+  });
 }
 
 export async function redeemWebhookSetup(
@@ -284,7 +297,10 @@ export async function redeemWebhookSetup(
     return invalid();
   if (!verifyLimit.take(workspaceId).allowed)
     return refuse("Too many webhook setup attempts.", 429);
-  const input = redeemInput(await readBoundedJson(request, 1024).catch(() => null), options.store);
+  const input = redeemInput(
+    await readBody(routes.redeem, request, 1024).catch(() => null),
+    options.store,
+  );
   if (!input)
     return refuse("Provide a public HTTPS callback and a 64-character lowercase hex key.", 400);
   const callId = ulid();

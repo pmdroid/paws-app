@@ -1,6 +1,20 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { recordConfirmedRemoteMerge, type Db } from "../src/db";
+import {
+  createFakeTracker,
+  createLinearIssueProvider,
+  linearSourceDefinition,
+  type PolledIssue,
+} from "../packages/plugin-linear/src/linear";
+import { FakeClock, LINEAR_PROVIDER } from "../src/core";
+import { workspaceDispatchPg } from "./fake-workspace";
+import {
+  issueProviderEventKey,
+  issueProviderEventSteps,
+  listItemBlockerNodesSteps,
+  recordConfirmedRemoteMerge,
+  type Db,
+} from "../src/db";
 import { createFakeRunnerReleases } from "../packages/plugin-github/src/github";
 import { blockingIssuesSteps, itemReadiness } from "../src/intake";
 import {
@@ -25,7 +39,7 @@ afterEach(async () => {
   await store.close();
 });
 
-async function waiting(labels: readonly string[]) {
+async function seedMember() {
   const { db } = store;
   await seed(
     db,
@@ -51,6 +65,11 @@ async function waiting(labels: readonly string[]) {
         revokedAt: null,
       }),
   );
+}
+
+async function waiting(labels: readonly string[]) {
+  const { db } = store;
+  await seedMember();
   const provider = createFakeIssueProvider({ instance: "fake" });
   const releases = createFakeRunnerReleases();
   const deploys = new Set<string>();
@@ -211,4 +230,180 @@ test("a closed blocker without such a label is no blocker", async () => {
   expect(await f.hold()).toBe("blocked");
   await f.closeBlocker("completed");
   expect(await f.hold()).toBeNull();
+});
+
+async function linearWaiting(count = 1) {
+  const { db } = store;
+  await seedMember();
+  const clock = new FakeClock(Date.now());
+  const now = () => clock.now();
+  const epics = Array.from({ length: count }, (_, i) => ({
+    linearIssueId: "work-" + i,
+    identifier: "PAS-" + (i + 1),
+    title: "Widget " + i,
+    description: "Build it",
+    acceptanceCriteria: null,
+    subIssues: [],
+  }));
+  const tracker = createFakeTracker(epics);
+  const reads: string[] = [];
+  const unavailable = new Set<string>();
+  const issues: PolledIssue[] = [];
+  const sessions = epics.map(({ linearIssueId: issueId }) => ({
+    id: "session-" + issueId,
+    issueId,
+    creatorId: "linear-member",
+    createdAtMs: now(),
+    updatedAtMs: now(),
+  }));
+  for (const { linearIssueId } of epics)
+    tracker.deps.set(linearIssueId, [
+      { blockedLinearIssueId: linearIssueId, blockerLinearIssueId: "first" },
+    ]);
+  const provider = createLinearIssueProvider({
+    now,
+    tracker: {
+      loadEpic: tracker.loadEpic,
+      setStatus: tracker.setStatus,
+      async listDeps(id) {
+        reads.push(id);
+        if (unavailable.has(id)) throw new Error("Linear offline");
+        return tracker.listDeps(id);
+      },
+    },
+    webhookSecret: async () => null,
+    users: async (id) => ({ id, name: "Member", email: "member@example.test" }),
+    connection: async () => ({ connected: true }),
+    pollSource: {
+      poll: async () => ({
+        sessions,
+        issues,
+        comments: [],
+        activities: [],
+        queried: true,
+        caughtUp: true,
+        budget: null,
+      }),
+    },
+  });
+  const { intake, blockerHolds } = await wireSources(db, {
+    issueProviders: [{ instance: LINEAR_PROVIDER, definition: linearSourceDefinition, provider }],
+    now,
+  });
+  stop = () => intake.stop();
+  const poll = async () => {
+    await intake.pollOnce(LINEAR_PROVIDER);
+    await intake.drain();
+  };
+  await poll();
+  const rows = await db.run((q) =>
+    q.all(
+      q.orm
+        .select({ id: q.t.workItem.id, external: q.t.workItem.issueExternalId })
+        .from(q.t.workItem)
+        .orderBy(q.t.workItem.id),
+    ),
+  );
+  expect(rows).toHaveLength(count);
+  sessions.length = 0;
+  reads.length = 0;
+  const check = async () => {
+    clock.advance(120_000);
+    await blockerHolds.check();
+  };
+  return {
+    db,
+    clock,
+    now,
+    tracker,
+    issues,
+    unavailable,
+    reads,
+    rows,
+    poll,
+    check,
+    dispatch: () => workspaceDispatchPg(db, { now: now() }),
+  };
+}
+
+test("Linear releases work after all five close deliveries failed and the poll repeats the same event", async () => {
+  const { db, clock, now, tracker, issues, unavailable, reads, rows, poll, check, dispatch } =
+    await linearWaiting();
+  expect(await dispatch()).toEqual([]);
+  unavailable.add("work-0");
+  clock.advance(1);
+  const closedAtMs = now();
+  issues.push({
+    id: "first",
+    identifier: "PAS-0",
+    updatedAtMs: closedAtMs,
+    labeled: false,
+    delegated: false,
+    closed: { stateType: "completed", closedAtMs },
+  });
+  await poll();
+  for (const delay of [30_000, 60_000, 120_000, 240_000]) {
+    clock.advance(delay);
+    await poll();
+  }
+  const key = issueProviderEventKey(LINEAR_PROVIDER, "issue:first:closed:" + closedAtMs);
+  expect(await db.run((q) => issueProviderEventSteps(q, key))).toMatchObject({
+    attempts: 5,
+    outcome: "failed",
+  });
+  unavailable.clear();
+  tracker.deps.set("work-0", [
+    {
+      blockedLinearIssueId: "work-0",
+      blockerLinearIssueId: "first",
+      blockerStateType: "completed",
+    },
+  ]);
+  await poll();
+  expect(reads).toHaveLength(5);
+  expect(await dispatch()).toEqual([]);
+  await check();
+  expect(await dispatch()).toEqual([rows[0]!.id]);
+});
+
+for (const state of ["canceled", "duplicate", "removed", "needs deploy", "needs runner release"]) {
+  test("Linear blocker refresh observes " + state, async () => {
+    const { tracker, check, dispatch, rows, reads } = await linearWaiting();
+    const held = state.startsWith("needs");
+    tracker.deps.set(
+      "work-0",
+      state === "removed"
+        ? []
+        : [
+            {
+              blockedLinearIssueId: "work-0",
+              blockerLinearIssueId: "first",
+              blockerStateType: held ? "completed" : state,
+              blockerLabels: held ? [state] : [],
+            },
+          ],
+    );
+    await check();
+    expect(reads).toContain("work-0");
+    expect(await dispatch()).toEqual(held ? [] : [rows[0]!.id]);
+  });
+}
+
+test("Linear rotates 30 waits in two rounds, keeps unread blockers and notices a new blocker", async () => {
+  const { tracker, rows, unavailable, check, reads, db } = await linearWaiting(30);
+  const first = rows[0]!.external!;
+  const second = rows[1]!.external!;
+  unavailable.add(first);
+  tracker.deps.delete(first);
+  tracker.deps.set(second, [{ blockedLinearIssueId: second, blockerLinearIssueId: "new" }]);
+  const blockers = async (index: number) =>
+    (await db.run((q) => listItemBlockerNodesSteps(q, { id: rows[index]!.id }))).map((b) => b.ref);
+  await check();
+  expect(reads).toHaveLength(25);
+  expect(await blockers(0)).toEqual(["first"]);
+  expect(await blockers(1)).toEqual(["new"]);
+  unavailable.clear();
+  await check();
+  expect(new Set(reads).size).toBe(30);
+  expect(await blockers(0)).toEqual([]);
 });

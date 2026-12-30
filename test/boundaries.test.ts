@@ -8,7 +8,7 @@ const PACKAGES = new URL("../packages/", import.meta.url).pathname;
 const TEST_HELPERS = new URL("./", import.meta.url).pathname;
 const BOUNDARIES = new URL("./boundaries/", import.meta.url).pathname;
 
-const UNCHECKED = ["account-management", "probe-collector", "rulecheck-shadow"];
+const UNCHECKED = ["account-management", "rulecheck-shadow"];
 
 type ModuleName = string;
 
@@ -338,12 +338,12 @@ describe("plugin import boundary", () => {
   test("Paws ships none of its plugins", () => {
     const file = join(SRC, "plugins/index.ts");
     let source = readFileSync(file, "utf8");
-    // Why: Runners still start their own copy of each agent, and it needs these parts.
+    // Why: Runners need their own agent launchers and the pinned Rulecheck CLI protocol.
     for (const part of [
       "claude/src/runner",
       "codex/src/runner",
       "opencode/src/runner",
-      "codex/src/plugin",
+      "rulecheck/src/runner",
     ]) {
       expect(source).toContain(`"../../packages/plugin-${part}"`);
       source = source.replace(`"../../packages/plugin-${part}"`, `"runner"`);

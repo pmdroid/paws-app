@@ -159,7 +159,6 @@ export async function probeRunnerCoordinatorData(
     root: join(root, "daemon"),
     controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
-    allowedRepositories: ["fixture/repository"],
     now: () => now,
   };
   let daemon = openRunnerDaemon(options);

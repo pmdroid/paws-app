@@ -7,8 +7,7 @@ import {
   listAgentBindings,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordAccountObservation,
-  recordRunnerCapacity,
+  recordRunnerConversationsSteps,
   recordRunnerAccountCapability,
   recordRunnerAgentUsage,
   runnerAgentUsage,
@@ -315,26 +314,6 @@ test("a delayed runtime failure cannot block a newer successful sign-in check", 
   ).toEqual(["ok"]);
 });
 
-test("a successful login check cannot clear a skills fault from a work command", async () => {
-  const f = await fixture();
-  const runnerId = await f.runner("active", f.now(), ["codex"]);
-  await f.health.refresh();
-  const [check] = await f.checks(runnerId);
-  const bindingId = check!.account!.bindingId;
-  await recordAccountObservation(f.db, {
-    bindingId,
-    source: "result",
-    sourceId: "work",
-    state: "runner_fault",
-    observedAt: f.now() - 1,
-    now: f.now(),
-  });
-  await f.answer(check!);
-  expect(
-    (await bindingAccountHealth(f.db, bindingId)).find((row) => row.kind === "runner")?.state,
-  ).toBe("runner_fault");
-});
-
 test("background sign-in checks run once per agent per interval and never while one is in flight", async () => {
   const f = await fixture();
   const runnerId = await f.runner();
@@ -444,7 +423,7 @@ test("a pending legacy helper is not redelivered and its result has no effect", 
 test("a helper that expired unserved, or a conversation in its own lane, holds no check back", async () => {
   const f = await fixture();
   const runnerId = await f.runner();
-  await recordRunnerCapacity(f.db, runnerId, 1, 1, 2);
+  await f.db.run((q) => recordRunnerConversationsSteps(q, runnerId, 2));
   await f.health.refresh();
   await f.helper(runnerId, "conversation");
   expect((await f.delivered(runnerId)).map(({ type }) => type)).toEqual(["login_check"]);

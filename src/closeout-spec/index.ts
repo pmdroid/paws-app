@@ -1,5 +1,11 @@
 export { anyPathMatches } from "./policy/paths";
-export { SPEC_COMMIT, SPEC_VERSION, STALE_POLICY_EVIDENCE } from "./types";
+export {
+  DraftCiTimeout,
+  DraftConflict,
+  SPEC_COMMIT,
+  SPEC_VERSION,
+  STALE_POLICY_EVIDENCE,
+} from "./types";
 
 export type {
   CandidateIdentity,
@@ -31,6 +37,9 @@ export type {
   Gate,
   Independence,
   ItemState,
+  PointAnswer,
+  IssueMatch,
+  IssueMatchMode,
   PolicyCommand,
   PolicyDocument,
   PolicyEvidence,
@@ -90,7 +99,6 @@ export { scrubText } from "./run/scrub";
 export {
   addReview,
   approvalRules,
-  broadTestCheck,
   ciMappings,
   decision,
   candidatePolicyDigests,
@@ -122,7 +130,9 @@ export {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
+  trustedRulecheckDigest,
   checkoutPolicyFiles,
+  createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,
   trustedMirrorMain,
   readMainPolicy,
@@ -182,6 +192,9 @@ export {
   parseReviewEvents,
   REVIEW_COMMAND_RULE,
   REVIEW_INSTRUCTIONS_BYTES,
+  reviewAcceptance,
+  reaskPrompt,
+  uncheckedMatch,
   reviewBriefWithDecisions,
   reviewInstructions,
   runReviewCommand,
@@ -237,3 +250,4 @@ export { createFakeGitReader, type GitReader } from "./policy/git";
 export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
 export type { PolicyCheck } from "./checks-view";
+export { loadMemoryPolicy } from "./policy/resolve";

@@ -1,6 +1,7 @@
 import { providerOrderSteps } from "./provider-order";
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import {
+  activeIssueVmProviderHoldsSteps,
   afterCommit,
   deleteIssueVmOversizeSteps,
   errorText,
@@ -28,13 +29,18 @@ import {
   type ProbeProfile,
   type Q,
   type Steps,
-  type VmHostMachine,
-  type VmHostRow,
 } from "../db";
 import type { RepositoryBinding, VmProviderCatalogue } from "../core";
 import { readVmProviderToken, type VmSizes } from "../config";
 import { journal, journalCaught } from "../journal";
-import { MICROVM_SIZES, vmHostFits } from "../vm-hosts";
+import {
+  DEFAULT_VM_DISK_GB,
+  MAX_VM_DISK_GB,
+  MICROVM_SIZES,
+  vmHostFits,
+  vmHostRoom,
+  type VmHostMetrics,
+} from "../vm-hosts";
 import type { RepositoryVm } from "../repository-config";
 import {
   DEFAULT_ISSUE_VM,
@@ -46,9 +52,10 @@ import {
   limitTestGrowth,
 } from "./resources";
 import {
-  heldIssueVmProvidersSteps,
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
+  issueVmLimitSteps,
+  issueVmHoldReason,
   type IssueVmAdmission,
 } from "./admission";
 import {
@@ -137,12 +144,12 @@ type IssueVmDispatchInput = {
 
 function* freeVmHostSteps(
   q: Q,
-  machines: (VmHostMachine & { host: VmHostRow })[],
+  machines: (VmHostMetrics & { runnerId: string })[],
   spec: IssueVmSpec,
 ) {
   for (const machine of machines) {
     const live = yield* liveHostIssueVmsSteps(q, machine.runnerId);
-    if (vmHostFits(machine, machine.host, spec, live)) return machine.runnerId;
+    if (vmHostFits(machine, spec, live)) return machine.runnerId;
   }
   return null;
 }
@@ -159,7 +166,9 @@ function* availableProvidersSteps(
   providers: readonly IssueVmProvider[],
   at: number,
 ) {
-  const held = yield* heldIssueVmProvidersSteps(q, workspaceId, at);
+  const held = (yield* activeIssueVmProviderHoldsSteps(q, workspaceId, at)).map(
+    ({ provider }) => provider,
+  );
   const reserved = yield* openVmAllocationsSteps(q);
   return providers.filter(
     (provider) => !held.includes(provider) && !reserved.some((row) => row.provider === provider),
@@ -190,19 +199,22 @@ function* noIssueVmSteps(q: Q, given: IssueVmDispatchInput): Steps<{ wait: strin
     return {
       wait: "Waiting for an issue VM: no VM host or cloud provider is set up. An admin can add one under Workspace › Virtual machines",
     };
-  const held = (yield* heldIssueVmProvidersSteps(q, given.workspaceId, given.now)).filter(
-    (provider) => given.providers.includes(provider),
+  const held = (yield* activeIssueVmProviderHoldsSteps(q, given.workspaceId, given.now)).filter(
+    ({ provider }) => given.providers.includes(provider),
   );
   return {
     wait: held.length
-      ? `Waiting for an issue VM: ${held.join(" and ")} refused to create VMs. Paws tries again within 30 minutes`
+      ? `Waiting for an issue VM: ${held.map(issueVmHoldReason).join(". ")}. Paws tries again within 30 minutes`
       : "Waiting for an issue VM: no VM provider can take this item right now",
   };
 }
 
 export function* canCreateIssueVmSteps(
   q: Q,
-  input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & { at: number },
+  input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & {
+    at: number;
+    requireSlot?: boolean;
+  },
 ): Steps<boolean> {
   const providers = yield* availableProvidersSteps(q, input.workspaceId, input.providers, input.at);
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, {
@@ -211,7 +223,9 @@ export function* canCreateIssueVmSteps(
   });
   return (
     (configuredHosts.length > 0 || cloudProviders.length > 0) &&
-    (yield* issueVmAllowanceSteps(q, input)) > 0
+    (input.requireSlot
+      ? !(yield* issueVmLimitSteps(q, input))
+      : (yield* issueVmAllowanceSteps(q, input)) > 0)
   );
 }
 
@@ -265,9 +279,8 @@ function* chosenProviderSteps(
   )
     return { provider: latest.provider, hostRunnerId: null };
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, input);
-  const fittingHosts = configuredHosts.filter((machine) =>
-    vmHostFits(machine, machine.host, spec, []),
-  );
+  const fittingHosts = configuredHosts.filter((machine) => vmHostFits(machine, spec, []));
+  const hostRooms = configuredHosts.flatMap((machine) => vmHostRoom(machine) ?? []);
   const choices = cloudChoices(cloudProviders, input, spec);
   const fits = new Set(choices.filter((p) => p.fits).map((p) => p.id));
   const { workspaceId, now } = input;
@@ -279,14 +292,14 @@ function* chosenProviderSteps(
     !input.held &&
     !fits.size &&
     fittingHosts.length === 0 &&
-    configuredHosts.every((host) => host.cpuCount !== null && host.memoryTotalBytes !== null) &&
+    hostRooms.length === configuredHosts.length &&
     (choices.length || configuredHosts.length > 0)
   ) {
-    const sizes = configuredHosts.map(({ cpuCount, memoryTotalBytes, host }) => {
-      const cpu = Math.min(32, Math.max(0, cpuCount! - host.reserveVcpus));
-      const memory = Math.floor(memoryTotalBytes! / 1024 ** 3 - host.reserveMemoryGb);
-      return { vcpus: cpu, memoryGb: Math.min(128, Math.max(0, memory)), diskGb: 500 };
-    });
+    const sizes = hostRooms.map(({ vcpus, memoryGb }) => ({
+      vcpus: Math.min(32, vcpus),
+      memoryGb: Math.min(128, Math.floor(memoryGb)),
+      diskGb: MAX_VM_DISK_GB,
+    }));
     const largest = largestIssueVmSize([...sizes, ...choices.flatMap((p) => p.sizes)]);
     const row = { ...spec, workspaceId, repository, largest, since: now };
     if (write) yield* upsertIssueVmOversizeSteps(q, row);
@@ -304,7 +317,7 @@ function* chosenProviderSteps(
     hostWait =
       candidates.length === 0
         ? "Waiting for a VM host to come online"
-        : "Waiting for a free slot on a VM host";
+        : "Waiting for room on a VM host";
   }
   for (const provider of yield* providerOrderSteps(q, workspaceId))
     if (fits.has(provider)) return { provider, hostRunnerId: null };
@@ -330,8 +343,8 @@ function* testSizedSteps(
   for (const machine of configuredHosts)
     for (const vcpus of MICROVM_SIZES.vcpus)
       for (const memoryGb of MICROVM_SIZES.memoryGb)
-        if (vmHostFits(machine, machine.host, { ...base, vcpus, memoryGb }, []))
-          sizes.push({ vcpus, memoryGb, diskGb: base.diskGb ?? machine.host.vmDiskGb });
+        if (vmHostFits(machine, { ...base, vcpus, memoryGb }, []))
+          sizes.push({ vcpus, memoryGb, diskGb: base.diskGb ?? DEFAULT_VM_DISK_GB });
   for (const p of cloudChoices(cloudProviders, input, base)) sizes.push(...p.sizes);
   return limitTestGrowth(base, desired, sizes);
 }

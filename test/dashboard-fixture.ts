@@ -1,6 +1,6 @@
 import { ownAgents } from "./plugin-sources";
 import { TEST_VMS } from "./vm-providers";
-import { TEST_AGENTS } from "./agent-facts";
+import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { TEST_INFERENCE } from "./inference-catalogue";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host";
 import { codeHostGuide } from "../src/plugins";
@@ -58,7 +58,7 @@ export async function startDashboardFixture(
     : undefined;
   let statements = 0;
   const pg = await pgliteDb({ logger: { logQuery: () => void statements++ } });
-  const db = postgresDb(pg, TEST_AGENTS, TEST_VMS, undefined, undefined, TEST_INFERENCE);
+  const db = postgresDb(pg, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, undefined, TEST_INFERENCE);
   await seed(db, (q) =>
     q.orm
       .insert(q.t.workspace)

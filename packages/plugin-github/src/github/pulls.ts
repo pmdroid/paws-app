@@ -10,7 +10,6 @@ import {
   type GitExec,
 } from "../git";
 import { BranchMovedError } from "../host-fault";
-import { ciBranchForIssue } from "./branch";
 import { repoApiPath } from "./client";
 import { moveBranchToCandidate } from "./publication";
 import { pushDenial, pushWithLease } from "./push";
@@ -26,16 +25,13 @@ export async function pushBranch(
     issue: string;
     branchKey?: string;
     branch?: string;
-    ci?: boolean;
     owner: string;
     repo: string;
     remoteUrl?: string;
     gitExec?: GitExec;
   } & GitHubCredentialInput,
 ): Promise<{ branch: string; head: string }> {
-  const branch =
-    (!input.ci && input.branch) ||
-    (input.ci ? ciBranchForIssue : branchForIssue)(input.branchKey ?? input.issue);
+  const branch = input.branch || branchForIssue(input.branchKey ?? input.issue);
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
   const gitExec = input.gitExec ?? defaultGitExec();
   const token = await acquireOperationToken(input, "push");
@@ -49,7 +45,7 @@ export async function pushBranch(
       sha: input.candidate,
       expected: input.expected,
       token,
-      ...(!input.ci && input.branch ? { fastForward: true } : {}),
+      ...(input.branch ? { fastForward: true } : {}),
     }).catch((error: unknown) => {
       if (error instanceof BranchMovedError) throw error;
       throw new Error(`push failed: ${gitFailureReason(token, error)}`, { cause: error });

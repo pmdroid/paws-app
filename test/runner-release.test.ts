@@ -306,6 +306,7 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location("packager", sys.argv[1] + "package.py")
 packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packager)
+assert "rulecheck" in packager.RUNNER_PLUGINS
 packager.RUNNER_PLUGINS = ("example",)
 packager.RUNNER_DEPENDENCIES = ("left-pad", "shared")
 release = packager.release
@@ -403,16 +404,12 @@ print(json.dumps({"gh": {"mode": gh.mode, "uid": gh.uid, "content": archive.extr
     );
     for (const name of [
       "vm.sh",
-      "disk.sh",
       "base-disk.sh",
       "provision.sh",
       "seal.sh",
       "image.env",
       "paws-issue-vm@.service",
-      "paws-issue-vm-pool.service",
-      "paws-issue-vm-disk@.service",
       "paws-issue-vm.polkit",
-      "paws-issue-vm-disk.polkit",
       "paws-issue-vm.sysusers",
     ])
       expect(result.vmHost[`deploy/issue-vm/${name}`]).toBe(name.endsWith(".sh") ? 0o755 : 0o644);

@@ -10,12 +10,16 @@ import type {
   PullRequestHook,
   UpdatePlanHook,
 } from "../acp";
+import type { AcceptanceSnapshot } from "../core";
 import type { AgentProfile, AgentProfiles } from "../config";
 import { runAgent } from "../acp";
 import type { Reviewer, ReviewResult } from "../closeout";
 import {
   FINDING_FORMAT,
   parseFindings as parseReviewFindings,
+  reviewAcceptance,
+  reaskPrompt,
+  uncheckedMatch,
   reviewBriefWithDecisions,
   reviewInstructions,
   type Finding,
@@ -61,6 +65,7 @@ export type AcpAgentDeps = {
   reviewCommand?: string;
   brief?: string;
   decisions?: readonly string[];
+  acceptance?: AcceptanceSnapshot;
   signal?: AbortSignal;
   onCleanupFailure?: () => void | Promise<void>;
   agentRunner?: (options: RunAgentOptions) => Promise<RunAgentResult>;
@@ -75,6 +80,7 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
   return {
     async review(request): Promise<ReviewResult> {
       await deps.checkReviewer?.();
+      const acceptance = request.issueMatch === "off" ? undefined : deps.acceptance;
       const launchProfiles = await deps.profiles?.();
       const prompt = [
         ...(deps.reviewCommand
@@ -86,6 +92,7 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
         reviewInstructions({
           brief: deps.brief,
           decisions: deps.decisions,
+          acceptance,
           earlier: request.earlier,
         }),
         request.prompt ?? "Review the change.",
@@ -175,15 +182,19 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
       };
       const requestedThrough = deps.requestedThrough?.(launchProfiles?.reviewer);
       const first = await turn(prompt);
-      const parsed = parseReviewFindings(first.text);
-      if (parsed.ok)
+      const parsed = parseReviewFindings(first.text, acceptance, deps.decisions ?? []);
+      if (parsed.ok && (!acceptance || parsed.issueMatch))
         return {
           ...first.identity,
           ...(requestedThrough ? { requestedThrough } : {}),
           findings: parsed.findings,
+          ...(acceptance && parsed.issueMatch ? { issueMatch: parsed.issueMatch } : {}),
           ...(first.tokens === undefined ? {} : { tokens: first.tokens }),
         };
-      const followUp = findingsFollowUp(parsed.reason);
+      const followUp = reaskPrompt(
+        parsed.ok ? "The issue match was incomplete." : parsed.reason,
+        !!acceptance,
+      );
       const second = await turn(followUp, {
         sessionId: first.sessionId,
         replayPrompt: [prompt, "Your earlier reply:", first.text, followUp].join("\n\n"),
@@ -195,7 +206,12 @@ export function createAcpReviewer(deps: AcpAgentDeps): Reviewer {
       return {
         ...second.identity,
         ...(requestedThrough ? { requestedThrough } : {}),
-        findings: parseFindings(second.text),
+        ...reviewAnswer(
+          second.text,
+          acceptance,
+          deps.decisions,
+          parsed.ok ? parsed.findings : undefined,
+        ),
         ...(tokens === undefined ? {} : { tokens }),
       };
     },
@@ -207,6 +223,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
   return {
     async review(request): Promise<ReviewResult> {
       await deps.checkReviewer?.();
+      const acceptance = request.issueMatch === "off" ? undefined : deps.acceptance;
       const profiles = await deps.profiles?.();
       const requestedThrough = deps.requestedThrough?.(profiles?.reviewer);
       const reviewBrief = reviewBriefWithDecisions(deps.brief, deps.decisions);
@@ -216,6 +233,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
         reviewInstructions({
           brief: deps.brief,
           decisions: deps.decisions,
+          acceptance,
           earlier: request.earlier,
         }),
       ].join("\n");
@@ -243,6 +261,7 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
         mainSha: request.base,
         reviewCommand: {
           base: request.base,
+          ...(acceptance ? { acceptance: reviewAcceptance(acceptance) } : {}),
           ...(reviewBrief ? { brief: reviewBrief } : {}),
           ...(request.earlier?.length ? { earlier: request.earlier } : {}),
         },
@@ -271,18 +290,35 @@ export function createReviewCommandReviewer(deps: AcpAgentDeps): Reviewer {
       )
         throw new Error(result.errorMessage ?? `Review did not complete: ${result.stopReason}`);
       if (!result.identity) throw new Error("Reviewer did not report a concrete session model");
+      if (!text.trimStart().startsWith("{"))
+        throw new Error("Invalid review findings: expected a review object");
       return {
         ...result.identity,
         ...(requestedThrough ? { requestedThrough } : {}),
-        findings: parseFindings(text),
+        ...reviewAnswer(text, acceptance, deps.decisions),
         ...(result.tokens === undefined ? {} : { tokens: result.tokens }),
       };
     },
   };
 }
 
-function findingsFollowUp(reason: string): string {
-  return `Your findings were not valid JSON: ${reason}. Send only the findings array.`;
+function reviewAnswer(
+  text: string,
+  acceptance?: AcceptanceSnapshot,
+  decisions: readonly string[] = [],
+  firstFindings?: Finding[],
+) {
+  const parsed = parseReviewFindings(text, acceptance, decisions);
+  if (!parsed.ok && !firstFindings) throw new Error(`Invalid review findings: ${parsed.reason}`);
+  return {
+    findings: firstFindings ?? (parsed.ok ? parsed.findings : []),
+    ...(acceptance
+      ? {
+          issueMatch:
+            parsed.ok && parsed.issueMatch ? parsed.issueMatch : uncheckedMatch(acceptance),
+        }
+      : {}),
+  };
 }
 
 export function parseFindings(text: string): Finding[] {

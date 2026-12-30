@@ -1,6 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { renderDoctorChecks } from "./doctor-checks";
 import { renderIntakeAlerts } from "./intake";
+import { setSettingsAdmin } from "./settings-pages";
+
+beforeEach(() => setSettingsAdmin(true));
+afterEach(() => setSettingsAdmin(false));
 
 const generatedAt = "2026-10-09T22:15:00.000Z";
 const alert = {
@@ -16,6 +20,15 @@ test("the overview shows a tracker's warning in its own words and links to its p
   expect(page).toContain("Orbit is &lt;quiet&gt;</summary>");
   expect(page).toContain("Last confirmed delivery was 2h ago. Turn the webhook on again.");
   expect(page).toContain('href="/workspace/plugins/issue-provider/orbit">Open Orbit</a>');
+});
+
+test("a member learns that an admin has to look, without a link to a page they can't open", () => {
+  setSettingsAdmin(false);
+  const page = renderIntakeAlerts({ generatedAt, trackerAlerts: [alert] });
+  expect(page).toContain("Orbit is &lt;quiet&gt;</summary>");
+  expect(page).toContain("An admin has to check Orbit.");
+  expect(page).not.toContain("Turn the webhook on again.");
+  expect(page).not.toContain("/workspace/");
 });
 
 test("a warning without a time or a fix shows only its text, and no warning shows nothing", () => {

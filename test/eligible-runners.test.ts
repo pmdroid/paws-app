@@ -37,7 +37,6 @@ type Runner = {
   seenAgoMs?: number;
   ready?: number;
   authExpired?: number;
-  vmHost?: boolean;
 };
 
 const MEMBERS: Record<string, Member> = {
@@ -105,20 +104,6 @@ async function workspace(runners: Record<string, Runner>) {
         reportedAt: now,
       }),
     );
-    if (runner.vmHost)
-      await seed(db, (q) =>
-        q.orm.insert(q.t.vmHost).values({
-          runnerId: id,
-          vmVcpus: 4,
-          vmMemoryGb: 8,
-          vmDiskGb: 40,
-          reserveVcpus: 2,
-          reserveMemoryGb: 4,
-          slotCap: null,
-          updatedAt: now,
-          updatedBy: users[runner.owner]!,
-        }),
-      );
     if (runner.ready !== 0 && runner.status !== "revoked") {
       const account = await createAgentAccount(db, {
         ownerUserId: users[runner.owner]!,
@@ -201,35 +186,25 @@ const CASES: {
     reason: "offline",
   },
   {
-    name: "the delegator's own personal runner",
+    name: "the delegator's own runner that hosts issue VMs",
     runner: { owner: "me", isolation: "none" },
-    reason: "personal",
+    reason: "vm-host",
   },
   {
-    name: "the delegator's own runner that hosts issue VMs",
-    runner: { owner: "me", vmHost: true },
+    name: "the delegator's own runner that hosts issue VMs while preparing",
+    runner: { owner: "me", isolation: "none" },
+    purpose: "prepare",
+    reason: "vm-host",
+  },
+  {
+    name: "a project lead's runner that hosts issue VMs",
+    runner: { owner: "lead", isolation: "none" },
     reason: "vm-host",
   },
   {
     name: "another member's runner that hosts issue VMs",
-    runner: { owner: "colleague", vmHost: true },
-    reason: "vm-host",
-  },
-  {
-    name: "the delegator's own personal runner while preparing",
-    runner: { owner: "me", isolation: "none" },
-    purpose: "prepare",
-    reason: "personal",
-  },
-  {
-    name: "a project lead's runner without isolation",
-    runner: { owner: "lead", isolation: "none" },
-    reason: "not-yours",
-  },
-  {
-    name: "another member's runner without isolation",
     runner: { owner: "colleague", isolation: "none" },
-    reason: "not-yours",
+    reason: "vm-host",
   },
   {
     name: "another member's issue VM runner",
@@ -328,7 +303,7 @@ test("eligibleRunners lists every unrevoked runner in the workspace in id order"
   try {
     expect((await ws.check()).map(({ id, reason }) => [id, reason])).toEqual([
       ["a", "issue-vm"],
-      ["b", "not-yours"],
+      ["b", "vm-host"],
       ["c", "issue-vm"],
     ]);
   } finally {

@@ -1,7 +1,9 @@
 import { journalCaught } from "../journal";
 import { initializeMcpConnections } from "./mcp-connections-settings";
 import { mountPersonalPlugins } from "./plugin-personal";
-import { loadWhenShown } from "./settings-loads";
+import { connectionSummary, type Connections, type Clients } from "./account-summary";
+import type { ViewStatus } from "./issue-tracker";
+import { onSettingsVisit, loadWhenShown } from "./settings-loads";
 import { renderMarkup } from "./theme";
 
 const SOURCES_PATH = "/api/settings/issue-sources";
@@ -17,6 +19,7 @@ export type ConnectionsOptions = {
   /* Invariant: A local Paws has one owner and no sign-in, so it shows no MCP connections. */
   local: boolean;
   codeHostMissing: boolean;
+  summary?: (value: ViewStatus) => void;
 };
 
 export function initializeConnections(root: HTMLElement, options: ConnectionsOptions): void {
@@ -24,8 +27,34 @@ export function initializeConnections(root: HTMLElement, options: ConnectionsOpt
   if (local && options.codeHostMissing) initializeEmptyNote(root);
   const plugins = document.createElement("div");
   root.append(plugins);
-  loadWhenShown("connections", () => mountPersonalPlugins(plugins));
-  if (!local) initializeMcpConnections(root, csrfToken);
+  let entries: Connections | null | undefined;
+  let clients: Clients | null | undefined = local ? { connections: [] } : undefined;
+  let visible = false;
+  const report = () => {
+    if (!visible || !root.isConnected) return;
+    options.summary?.(
+      entries === null || clients === null
+        ? { tone: "warn", label: "Connections unavailable" }
+        : !entries || !clients
+          ? { tone: "mute", label: "Checking connections" }
+          : connectionSummary(entries, clients),
+    );
+  };
+  onSettingsVisit("connections", (shown) => {
+    visible = shown;
+    report();
+  });
+  loadWhenShown("connections", () =>
+    mountPersonalPlugins(plugins, (list) => {
+      entries = list ? { entries: list } : null;
+      report();
+    }),
+  );
+  if (!local)
+    initializeMcpConnections(root, csrfToken, (list) => {
+      clients = list ? { connections: list } : null;
+      report();
+    });
 }
 
 function initializeEmptyNote(root: HTMLElement) {

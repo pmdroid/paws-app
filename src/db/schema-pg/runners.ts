@@ -530,6 +530,7 @@ export const runnerEnrollment = pgTable(
     issueVmId: text("issue_vm_id"),
     issueVmGeneration: integer("issue_vm_generation"),
     kind: text().default("personal").notNull(),
+    // Why: Unused since a VM host has no size settings. Dropping the column needs a decision of its own.
     vmHostSettings: jsonb("vm_host_settings"),
   },
   (table) => [

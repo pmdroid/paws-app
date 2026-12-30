@@ -1,3 +1,4 @@
+import { fakeAgent } from "./plugin-sources";
 import { factsOf } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -50,9 +51,9 @@ async function world(agent: string = AGENT) {
   const opened = await tempStore();
   closers.push(opened.close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(opened.db);
-  const runnerId = await pair("vm", 1, null);
+  const runnerId = await pair("vm");
   await queue("item");
-  const provider = createFakeAgentProvider(AGENT, "plugin");
+  const provider = fakeAgent(AGENT, "plugin");
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings(),
@@ -149,7 +150,7 @@ async function world(agent: string = AGENT) {
   });
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
-    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
+    (await work.heartbeat(runnerId, {}, no, agents)).agents;
   const nextTurn = (implementer: string, reviewer = implementer, runner?: NewVmRunner) =>
     db.transaction((q) =>
       placeAndReportIssueVmSteps(

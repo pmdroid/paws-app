@@ -179,7 +179,6 @@ export async function probeRunnerHealth(
       runnerId,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: [],
       accountBindings: new Set([accountOf("codex").bindingId]),
       claimCommand: () => true,
     });

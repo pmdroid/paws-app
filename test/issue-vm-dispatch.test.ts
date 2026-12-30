@@ -2,6 +2,9 @@ import { TEST_AGENTS } from "./agent-facts";
 import { rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { FakeClock } from "../src/core";
+import { askSteps, questionEffects } from "../src/loop";
+import { answerPg } from "./questions";
 import { runAgent } from "../src/acp";
 import { startInstalledPlugins } from "../src/plugin-packages";
 import { useSettingsStore, vmProviderTokenPath } from "../src/config";
@@ -12,6 +15,7 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { alertKind, readAlerts } from "../src/alerts";
 import {
+  insertQueuedItem,
   insertPluginPackageSteps,
   clearSyncCursorSteps,
   postgresDb,
@@ -104,7 +108,6 @@ async function world() {
 }
 
 function vmHost(db: Db, cpuCount = 16) {
-  const size = { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 };
   return seed(
     db,
     runner("host"),
@@ -112,10 +115,7 @@ function vmHost(db: Db, cpuCount = 16) {
       q.orm
         .insert(q.t.runnerHostStatus)
         .values({ runnerId: "host", cpuCount, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
-    (q) =>
-      q.orm
-        .insert(q.t.vmHost)
-        .values({ runnerId: "host", ...size, slotCap: null, updatedAt: 0, updatedBy: "owner" }),
+    (q) => q.orm.insert(q.t.vmHost).values({ runnerId: "host", updatedAt: 0, updatedBy: "owner" }),
   );
 }
 
@@ -298,6 +298,55 @@ test("with a VM host on, an item waits for its VM, runs in it and sleeps on awai
   await setState(db, "running");
   await sweep();
   expect((await vms(db))[0]).toMatchObject({ state: "awake", want: "awake" });
+});
+
+test("a queued question releases admission, sleeps its VM after five minutes and wakes it on Retry", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  await withoutForeignKeys(db);
+  const item = await insertQueuedItem(db, { id: "PAS-1", sessionKey: "before-work" });
+  await vmHost(db);
+  const driver = createFakeIssueVmDriver();
+  const drivers = { host: driver };
+  await tick(db, drivers);
+  const clock = new FakeClock(Date.now());
+  const sweep = () => createIssueVmSweep(db, { drivers, now: () => clock.now() })();
+  await sweep();
+  const [vm] = await vms(db);
+  await db.run((q) => setIssueVmRunnerSteps(q, { id: vm!.id, runnerId: "vm-runner" }));
+  await issueVmRunnersSignedOut(db, clock.now());
+  const sessionId = item.sessionId;
+  await db.transaction((q) =>
+    askSteps(q, { itemId: item.id, sessionId, runId: null }, "agent", "Which color?", {
+      reason: "agent_question",
+      options: ["Retry", "Stop"],
+      now: clock.now(),
+    }),
+  );
+  expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("awaiting_input");
+  await insertQueuedItem(db, { id: "PAS-2", sessionKey: "other-work" });
+  expect(await workspaceDispatchPg(db, { now: clock.now(), ownerCap: 1 })).toEqual(["PAS-2"]);
+  clock.advance(299_999);
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("awake");
+  clock.advance(1);
+  await sweep();
+  expect((await vms(db))[0]?.state).toBe("asleep");
+  const now = clock.now();
+  expect(
+    (
+      await answerPg(
+        db,
+        { sessionId, deliveryId: "reply", body: "Retry", answeredBy: "owner", now },
+        questionEffects(db, { now }),
+      )
+    ).status,
+  ).toBe("answered");
+  expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("queued");
+  await tick(db, drivers);
+  await sweep();
+  expect((await vms(db))[0]).toMatchObject({ id: vm!.id, state: "awake" });
+  expect(driver.calls.map((call) => call.op)).toEqual(["create", "sleep", "wake"]);
 });
 
 test("an item that waits for an answer keeps its VM awake for five minutes", async () => {
@@ -846,34 +895,37 @@ test.each(["boat"] as const)(
   },
 );
 
-test("an awake issue VM that never enrolled a runner is failed after the create deadline", async () => {
-  const db = await world();
-  await member(db);
-  const clock = { at: Date.now() };
-  const id = await db.transaction(function* (q) {
-    const vm = yield* recordIssueVmSteps(q, {
-      workspaceId: "ws",
-      itemId: "PAS-1",
-      memberUserId: "owner",
-      provider: "boat",
-      now: clock.at,
+test.each(["boat", "host"])(
+  "an awake %s issue VM that never enrolled a runner is failed after the create deadline",
+  async (provider) => {
+    const db = await world();
+    await member(db);
+    const clock = { at: Date.now() };
+    const id = await db.transaction(function* (q) {
+      const vm = yield* recordIssueVmSteps(q, {
+        workspaceId: "ws",
+        itemId: "PAS-1",
+        memberUserId: "owner",
+        provider: provider,
+        now: clock.at,
+      });
+      yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+      return vm;
     });
-    yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
-    return vm;
-  });
-  const drivers = createIssueVmDrivers(db, undefined, cloud());
-  const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
-  clock.at += 15 * 60_000;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
-  clock.at += 1;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({
-    id,
-    state: "failed",
-    failure: "The VM did not enroll a runner before its deadline",
-  });
-});
+    const drivers = createIssueVmDrivers(db, undefined, cloud());
+    const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
+    clock.at += 15 * 60_000;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
+    clock.at += 1;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({
+      id,
+      state: "failed",
+      failure: "The VM did not enroll a runner before its deadline",
+    });
+  },
+);
 
 const oversize = (db: Db) => db.run((q) => listIssueVmOversizeSteps(q, "ws"));
 
@@ -908,7 +960,6 @@ test("an empty host's fit separates oversize from a full host", async () => {
   await tick(db, drivers, repository(24, 32));
   expect(await oversize(db)).toHaveLength(1);
   expect(await vms(db)).toEqual([]);
-  await seed(db, (q) => q.orm.update(q.t.vmHost).set({ slotCap: 1 }));
   await db.run((q) =>
     recordIssueVmSteps(q, {
       workspaceId: "ws",
@@ -916,11 +967,12 @@ test("an empty host's fit separates oversize from a full host", async () => {
       memberUserId: "owner",
       provider: "host",
       hostRunnerId: "host",
+      spec: { vcpus: 8, memoryGb: 16, diskGb: null, packages: [] },
       now: Date.now(),
     }),
   );
   await tick(db, drivers, repository(8, 16));
-  expect(await listItemHolds(db)).toEqual(hold("Waiting for a free slot on a VM host"));
+  expect(await listItemHolds(db)).toEqual(hold("Waiting for room on a VM host"));
   await tick(db, drivers, repository(24, 32));
   await tick(db, { ...drivers, boat: createFakeIssueVmDriver() }, repository(8, 16));
   expect((await vms(db)).find((vm) => vm.itemId === "PAS-1")?.provider).toBe("boat");
@@ -981,7 +1033,7 @@ test.each([402, 500])(
     for (const minutes of [0, 10, 29]) {
       clock = start + 20_000 + minutes * 60_000;
       expect(await place()).toEqual({
-        wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+        wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
       });
       await sweep();
     }
@@ -1040,7 +1092,7 @@ test("a refused create leaves no live VM, and its item says why it waits", async
   expect(
     await db.transaction((q) => issueVmPlacementSteps(q, { ...input, create: false })),
   ).toEqual({
-    wait: "Waiting for an issue VM: boat refused to create VMs. Paws tries again within 30 minutes",
+    wait: "Waiting for an issue VM: boat refused to create issue VMs. Paws tries again within 30 minutes",
   });
 });
 
@@ -1187,7 +1239,7 @@ function orderRequest(
   );
 }
 
-test("only workspace admins can change the order and each accepted change is audited", async () => {
+test("only workspace admins can read and change the order and each accepted change is audited", async () => {
   const db = await world();
   expect(await (await orderRequest(db))!.json()).toEqual(defaultOrder);
   expect((await orderRequest(db, boatFirst, "member"))!.status).toBe(403);
@@ -1200,10 +1252,9 @@ test("only workspace admins can change the order and each accepted change is aud
   ])
     expect((await orderRequest(db, invalid))!.status).toBe(400);
   expect((await orderRequest(db, boatFirst))!.status).toBe(200);
-  expect(await (await orderRequest(db, undefined, "member"))!.json()).toEqual(boatFirst);
-  expect(await (await orderRequest(db, undefined, "member", "other"))!.json()).toEqual(
-    defaultOrder,
-  );
+  expect(await (await orderRequest(db))!.json()).toEqual(boatFirst);
+  expect(await (await orderRequest(db, undefined, "admin", "other"))!.json()).toEqual(defaultOrder);
+  expect((await orderRequest(db, undefined, "member"))!.status).toBe(403);
   const audits = await db.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
   expect(audits).toEqual([
     expect.objectContaining({
@@ -1727,7 +1778,7 @@ async function snapshotProvider() {
     bootstrap: load,
     readToken: () => "fake",
     enabled: () => true,
-    controlPlaneUrl: "https://one.example",
+    controlPlaneUrl: () => "https://one.example",
     clock,
   };
   const job = createVmSnapshots(options)!;

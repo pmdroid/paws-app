@@ -54,7 +54,7 @@ export function runnerApproval(mode: "risk" | "visual" | "missing" | "moved"): P
     files: { ".gitignore": "*.png\n", ".rulecheck/rules/proof.yaml": "proof\n" },
     readRepositoryConfig: async () =>
       parseRepositoryConfig(
-        `${agentsYaml()}closeout: { test: runner }\n${visualReview ? "" : "merge: { high_risk_paths: [widgets.txt] }\n"}`,
+        `${agentsYaml()}${visualReview ? "" : "merge: { high_risk_paths: [widgets.txt] }\n"}`,
       ),
     policy: `specVersion: "0.1"
 items:

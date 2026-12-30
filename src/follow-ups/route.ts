@@ -1,3 +1,5 @@
+import { send, readBody } from "../http-contract";
+import { startContract, dismissContract } from "./http-contracts";
 import {
   auditWorkspaceAccessSteps,
   filedIssueOriginsSteps,
@@ -31,7 +33,8 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
   ): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (path !== FOLLOW_UP_START_PATH && path !== FOLLOW_UP_DISMISS_PATH) return null;
-    if (access === undefined) return Response.json({ error: "Sign in to Paws." }, { status: 401 });
+    const contract = path === FOLLOW_UP_START_PATH ? startContract : dismissContract;
+    if (access === undefined) return send(contract, 401, { error: "Sign in to Paws." });
     if (request.method !== "POST")
       return new Response(null, { status: 405, headers: { allow: "POST" } });
     const store = options.db;
@@ -42,24 +45,21 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
     ) {
       const audit = { ...principal, action: "access.denied", subject: path, now: now() };
       await store.run((q) => auditWorkspaceAccessSteps(q, audit));
-      return Response.json({ error: "A valid CSRF token is required." }, { status: 403 });
+      return send(contract, 403, { error: "A valid CSRF token is required." });
     }
-    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const itemId = body?.["itemId"];
-    const version = body?.["version"];
-    if (
-      typeof itemId !== "string" ||
-      (path === FOLLOW_UP_START_PATH && (typeof version !== "number" || !Number.isInteger(version)))
-    )
-      return Response.json(
-        {
-          error:
-            path === FOLLOW_UP_START_PATH
-              ? "Send the follow-up and the version you saw."
-              : "Send the follow-up.",
-        },
-        { status: 400 },
-      );
+    const body = await readBody<typeof contract.request>(
+      contract,
+      new Request(request, { headers: { "content-type": "application/json" } }),
+      25 * 1024 * 1024,
+    ).catch(() => null);
+    if (!body)
+      return send(contract, 400, {
+        error:
+          path === FOLLOW_UP_START_PATH
+            ? "Send the follow-up and the version you saw."
+            : "Send the follow-up.",
+      });
+    const { itemId } = body;
     const visible = await store.run(function* (q) {
       const origins = yield* filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId);
       for (const filed of origins) {
@@ -68,29 +68,29 @@ export function createFollowUpRoute(options: FollowUpRouteOptions) {
       }
       return origins.length > 0;
     });
-    if (!visible) return Response.json({ error: "Follow-up not found." }, { status: 404 });
+    if (!visible) return send(contract, 404, { error: "Follow-up not found." });
     const actor = { workspaceId: principal.workspaceId, userId: principal.userId };
     let result: StartWorkResult;
     try {
       result =
-        path === FOLLOW_UP_START_PATH
+        "version" in body
           ? await startWork(store, {
               actor,
               itemId,
-              expectedVersion: version as number,
+              expectedVersion: body.version,
               now: now(),
             })
           : await dismissWork(store, { actor, itemId, now: now() });
     } catch (error) {
       journalCaught(error, "follow-ups.decide", itemId);
-      return Response.json({ error: "Paws could not save that. Try again." }, { status: 500 });
+      return send(contract, 500, { error: "Paws could not save that. Try again." });
     }
     if (!result.ok)
-      return Response.json(
-        { error: result.refusal.message, reason: result.refusal.reason },
-        { status: STATUS[result.refusal.reason] },
-      );
-    return Response.json({
+      return send(contract, STATUS[result.refusal.reason], {
+        error: result.refusal.message,
+        reason: result.refusal.reason,
+      });
+    return send(contract, 200, {
       identifier: result.item.key,
       state: result.item.state,
       started: result.start.startedAt !== null,

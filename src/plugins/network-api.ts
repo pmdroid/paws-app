@@ -21,6 +21,8 @@ export type NetworkPlugin = Readonly<{
   join?: NetworkJoin;
   forgetMachine?(machine: NetworkMachine, signal?: AbortSignal): Promise<number>;
   addresses?: NetworkAddresses;
+  // Invariant: Reports how the computer that runs Paws is on this network and changes nothing there. Paws serves the runners of VMs elsewhere on that address over plain HTTP, so offer it only when the network encrypts its own traffic.
+  computer?(host: NetworkComputerHost): Promise<NetworkComputer>;
   // Why: Previews run on the runner, which has no host secrets, so this gets its own host there.
   preview?(runner: NetworkRunnerHost): NetworkPreview;
 }> &
@@ -75,6 +77,14 @@ export type NetworkAddresses = Readonly<{
   ranges: readonly string[];
   label: string;
 }>;
+
+/* Invariant: What Paws passes to `computer`. Never a shell. `code` is 127 when the program is missing and 124 when it took longer than 10 seconds. */
+export type NetworkComputerHost = Readonly<{ run: NetworkRunnerHost["run"] }>;
+
+/* Invariant: `name` is a host name the network resolves on every member, `address` the IP address it stands for on this computer. Paws shows `message` to people, so it holds no command output. */
+export type NetworkComputer =
+  | Readonly<{ ok: true; name: string; address: string }>
+  | Readonly<{ ok: false; message: string }>;
 
 /* Invariant: What the runner passes to `preview`. Only the plugin's own binaries, never a shell. */
 export type NetworkRunnerHost = Readonly<{

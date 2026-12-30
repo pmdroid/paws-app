@@ -3,6 +3,7 @@ import {
   and,
   desc,
   eq,
+  gt,
   gte,
   inArray,
   isNotNull,
@@ -20,7 +21,7 @@ import type { ProbeProfile } from "./schema-pg/issue-vms";
 import { workspaceMemberUsableWhere } from "./workspace";
 import { boundAgentAccountWhere } from "./agent-accounts";
 import { needsProviderRoute } from "./inference-route";
-import { wakeReviewerWaitsSteps } from "./runner-capacity";
+import { agentListSteps } from "./issue-vms";
 import { runnerAgentCurrentVersionSteps } from "./runner-agents";
 import { answeredItemQuestionSteps, REVIEWER_MODEL_REASON } from "./question-rows";
 
@@ -182,6 +183,28 @@ export function* issueVmItemAgentsSteps(q: Q, runnerId: string): Steps<ReadonlyS
   return agents;
 }
 
+/* Invariant: The item's agents that the VM can start. One on the VM's own list counts once the runner reports its install. */
+export function* issueVmReadyAgentsSteps(
+  q: Q,
+  runnerId: string,
+): Steps<ReadonlySet<string> | null> {
+  const agents = yield* issueVmItemAgentsSteps(q, runnerId);
+  if (!agents?.size) return agents;
+  const { issueVm: v } = q.t;
+  const lists = yield* q.all(
+    q.orm
+      .select({ sha256: v.agentsSha256 })
+      .from(v)
+      .where(and(eq(v.runnerId, runnerId), isNull(v.releasedAt), isNotNull(v.agentsSha256))),
+  );
+  const ready = new Set(agents);
+  for (const { sha256 } of lists)
+    for (const { agent } of yield* agentListSteps(q, sha256!))
+      if (ready.has(agent) && (yield* runnerAgentCurrentVersionSteps(q, runnerId, agent)) === null)
+        ready.delete(agent);
+  return ready;
+}
+
 export function* workspaceAgentRunnersSteps(q: Q, workspaceId: string) {
   const { runner: r, runnerAgentPolicy: p, workspaceMember: owner } = q.t;
   return yield* q.all(
@@ -249,8 +272,13 @@ export function* newestAgentModelsSteps(q: Q, sources: readonly ProbeOwner[]) {
   );
 }
 
-export function* pendingAgentModelProbesSteps(q: Q) {
-  const { agentModelProbe: p, runnerCommand: c, runnerHealthResult: h } = q.t;
+export function* pendingAgentModelProbesSteps(q: Q, runnerId?: string) {
+  const {
+    agentModelProbe: p,
+    runnerCommand: c,
+    runnerHealthResult: h,
+    runnerCommandAccount: used,
+  } = q.t;
   return yield* q.all(
     q.orm
       .select({
@@ -261,15 +289,24 @@ export function* pendingAgentModelProbesSteps(q: Q) {
         model: p.model,
         resultJson: h.resultJson,
         expiresAt: c.expiresAt,
+        accountId: used.accountId,
       })
       .from(p)
       .innerJoin(c, eq(c.id, p.commandId))
       .leftJoin(h, eq(h.commandId, p.commandId))
-      .where(isNull(p.finishedAt)),
+      .leftJoin(used, eq(used.commandId, p.commandId))
+      .where(
+        and(isNull(p.finishedAt), runnerId === undefined ? undefined : eq(p.runnerId, runnerId)),
+      ),
   );
 }
 
-type AgentModelEntry = ProbeOwner & { model: string; resultJson: string; updatedAt: number };
+type AgentModelEntry = ProbeOwner & {
+  model: string;
+  resultJson: string;
+  updatedAt: number;
+  accountId?: string | null;
+};
 
 export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
   const { agentModelCatalog: m } = q.t;
@@ -284,19 +321,79 @@ export function* saveAgentModelCatalogSteps(q: Q, entry: AgentModelEntry) {
           resultJson: sql`excluded.result_json`,
           updatedAt: sql`excluded.updated_at`,
           agentVersion: sql`excluded.agent_version`,
+          accountId: sql`excluded.account_id`,
         },
       }),
   );
-  yield* wakeReviewerWaitsSteps(q, entry.updatedAt);
 }
 
 export async function saveAgentModelCatalog(store: Db, entry: AgentModelEntry): Promise<void> {
   await store.run((q) => saveAgentModelCatalogSteps(q, entry));
 }
 
-export function* finishAgentModelProbeSteps(q: Q, commandId: string, at: number) {
+type SharedModelTarget = AgentModelSource & { accountId: string };
+
+/* Invariant: The same account and agent version offer the same models on every runner of a workspace.
+ * A copy keeps the time of the probe it came from, so it goes stale with it. True when a row was copied.
+ */
+export function* copyAgentModelCatalogSteps(
+  q: Q,
+  { workspaceId, accountId, ...owner }: SharedModelTarget,
+  since: { list: number; model: number },
+): Steps<boolean> {
+  const version = yield* runnerAgentCurrentVersionSteps(q, owner.runnerId, owner.agent);
+  if (version === null) return false;
+  const own = new Map(
+    (yield* cachedAgentModelsSteps(q, owner)).map((row) => [row.model, row] as const),
+  );
+  // Why: Paws took a refused model out of this list. Another runner's list can still name it.
+  if (own.get("")?.updatedAt === 0) return false;
+  const { agentModelCatalog: m, runner: r } = q.t;
+  const shared = yield* q.all(
+    q.orm
+      .selectDistinctOn([m.model], {
+        model: m.model,
+        resultJson: jsonText(m.resultJson),
+        updatedAt: m.updatedAt,
+      })
+      .from(m)
+      .innerJoin(r, eq(r.id, m.runnerId))
+      .where(
+        and(
+          eq(r.workspaceId, workspaceId),
+          ne(m.runnerId, owner.runnerId),
+          eq(m.agent, owner.agent),
+          eq(m.accountId, accountId),
+          eq(m.agentVersion, version),
+          or(
+            and(eq(m.model, ""), gt(m.updatedAt, since.list)),
+            and(ne(m.model, ""), gt(m.updatedAt, since.model)),
+          ),
+        ),
+      )
+      .orderBy(m.model, desc(m.updatedAt), m.runnerId),
+  );
+  let copied = false;
+  for (const row of shared) {
+    const held = own.get(row.model);
+    if (held && held.agentVersion === version && held.updatedAt >= row.updatedAt) continue;
+    yield* saveAgentModelCatalogSteps(q, { ...owner, ...row, accountId });
+    copied = true;
+  }
+  return copied;
+}
+
+/* Invariant: True for the one caller that finishes the probe. */
+export function* finishAgentModelProbeSteps(q: Q, commandId: string, at: number): Steps<boolean> {
   const { agentModelProbe: p } = q.t;
-  yield* q.exec(q.orm.update(p).set({ finishedAt: at }).where(eq(p.commandId, commandId)));
+  const finished = yield* q.all(
+    q.orm
+      .update(p)
+      .set({ finishedAt: at })
+      .where(and(eq(p.commandId, commandId), isNull(p.finishedAt)))
+      .returning({ commandId: p.commandId }),
+  );
+  return finished.length > 0;
 }
 
 type NewAgentModelProbe = ProbeOwner & { commandId: string; model: string; requestedAt: number };

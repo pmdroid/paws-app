@@ -1,3 +1,6 @@
+import { ContractResponseError, send } from "../http-contract";
+import { modelsContract } from "./http-contracts";
+export { modelsContract, HTTP_CONTRACTS } from "./http-contracts";
 import {
   afterCommit,
   getWorkItemSteps,
@@ -7,11 +10,13 @@ import {
   workAccountPolicySteps,
   agentModelSourcesSteps,
   availableRunnerIdentitySteps,
-  issueVmItemAgentsSteps,
+  issueVmReadyAgentsSteps,
   issueVmModelTargetsSteps,
   queuedModelWaitsSteps,
   runnerCapacityWait,
   cachedAgentModelsSteps,
+  copyAgentModelCatalogSteps,
+  emitJobReady,
   newestAgentModelsSteps,
   latestModelCatalogRowSteps,
   finishAgentModelProbeSteps,
@@ -30,6 +35,7 @@ import {
   saveAgentModelCatalogSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
+  wakeRunnerSlotWaitsSteps,
   agentFacts,
   ownAgent,
   type AgentFacts,
@@ -38,6 +44,7 @@ import {
   type Q,
   type Steps,
   type Db,
+  signInsForModel,
 } from "../db";
 import { journal, journalCaught } from "../journal";
 import type { AgentProvider } from "../plugins";
@@ -49,7 +56,6 @@ import {
   modelProbeSaves,
   PlacementUnavailableError,
   resolveRunnerAccountSteps,
-  signInsForModel,
   type RunnerPlacement,
 } from "../runner-placement";
 import { MODELS_DEV_URL } from "../core";
@@ -65,7 +71,7 @@ const ModelProbeSchema = RunnerHealthResultSchema.pick({ efforts: true, effort: 
 type ModelProbe = z.infer<typeof ModelProbeSchema>;
 type Principal = { workspaceId: string; userId: string };
 type ModelSelection = { agent: string | null; model: string | null };
-type ProbeCandidate = { source: Source; need?: ProbeProfile };
+type ProbeCandidate = { source: Source; issueVm: boolean; need?: ProbeProfile };
 export type AgentModelCatalog = {
   agent: Agent;
   models: Array<
@@ -214,13 +220,18 @@ export function createRunnerModels(
   const { store, work, catalog: modelCatalog = createRunnerModelCatalog(options) } = options;
   const now = options.now ?? Date.now;
   const skipInterval = 60 * 60_000;
-  async function receive() {
-    const pending = await store.run((q) => pendingAgentModelProbesSteps(q));
+  /* Invariant: The current time, never the list's own. A copied list is older than the work that waits for it. */
+  function* wakeWaitingSteps(q: Q, runnerId: string) {
+    if (yield* wakeRunnerSlotWaitsSteps(q, runnerId, now()))
+      afterCommit(q, () => emitJobReady(store));
+  }
+  async function receive(runnerId?: string) {
+    const pending = await store.run((q) => pendingAgentModelProbesSteps(q, runnerId));
     for (const probe of pending) {
       if (!probe.resultJson && probe.expiresAt > now()) continue;
       await store.transaction(function* (q) {
-        const saves = modelProbeSaves(probe);
-        if (saves)
+        if (!(yield* finishAgentModelProbeSteps(q, probe.commandId, now()))) return;
+        if (modelProbeSaves(probe)) {
           yield* saveAgentModelCatalogSteps(q, {
             runnerId: probe.runnerId,
             userId: probe.userId,
@@ -228,9 +239,11 @@ export function createRunnerModels(
             model: probe.model,
             resultJson: probe.resultJson!,
             updatedAt: now(),
+            accountId: probe.accountId,
           });
-        yield* finishAgentModelProbeSteps(q, probe.commandId, now());
-        if (saves) return;
+          yield* wakeWaitingSteps(q, probe.runnerId);
+          return;
+        }
         const failures = yield* modelProbeFailuresSteps(q, probe.runnerId, probe.agent);
         if (failures.count !== MODEL_PROBE_FAILURE_STREAK) return;
         const runner = (yield* getRunnerSteps(q, probe.runnerId))?.name ?? probe.runnerId;
@@ -249,18 +262,19 @@ export function createRunnerModels(
       if (vm.profiles.length) add(vm.runnerId, vm.profiles);
       else if (vm.agent) add(vm.runnerId, [{ agent: vm.agent, model: null }]);
     }
-    if (runnerId === undefined)
-      for (const { payload } of yield* queuedModelWaitsSteps(q)) {
-        const probe = runnerCapacityWait(payload)?.modelProbe;
-        if (probe) for (const id of probe.runnerIds) add(id, [{ agent: probe.agent, model: null }]);
-      }
+    for (const { payload } of yield* queuedModelWaitsSteps(q)) {
+      const probe = runnerCapacityWait(payload)?.modelProbe;
+      for (const id of probe?.runnerIds ?? [])
+        if (runnerId === undefined || id === runnerId)
+          add(id, [{ agent: probe!.agent, model: null }]);
+    }
     const ranked: Array<{ source: Source; lastAt: number; priority: number }> = [];
     const itemAgents = new Map<string, ReadonlySet<string> | null>();
     for (const source of yield* agentModelSourcesSteps(q, now(), undefined, runnerId)) {
       // Why: Only Paws' own agents have a model probe on the runner.
       if (!ownAgent(q, source.agent)) continue;
       if (!itemAgents.has(source.runnerId))
-        itemAgents.set(source.runnerId, yield* issueVmItemAgentsSteps(q, source.runnerId));
+        itemAgents.set(source.runnerId, yield* issueVmReadyAgentsSteps(q, source.runnerId));
       if (!(itemAgents.get(source.runnerId)?.has(source.agent) ?? true)) continue;
       const priority = Number(
         needs.get(source.runnerId)?.some(({ agent }) => agent === source.agent) ?? false,
@@ -271,16 +285,21 @@ export function createRunnerModels(
     const sources = ranked
       .sort((a, b) => b.priority - a.priority || a.lastAt - b.lastAt)
       .map(({ source }) => source);
-    return [...Map.groupBy(sources, (source) => source.runnerId)].map(([id, group]) => [
-      ...Map.groupBy(needs.get(id) ?? [], ({ agent, model, effort }) =>
-        JSON.stringify([agent, model, effort]),
-      )
-        .values()
-        .flatMap(([need]) =>
-          group.flatMap((source) => (source.agent === need!.agent ? [{ source, need }] : [])),
-        ),
-      ...group.map((source) => ({ source })),
-    ]);
+    return [...Map.groupBy(sources, (source) => source.runnerId)].map(([id, group]) => {
+      const issueVm = itemAgents.get(id) !== null;
+      return [
+        ...Map.groupBy(needs.get(id) ?? [], ({ agent, model, effort }) =>
+          JSON.stringify([agent, model, effort]),
+        )
+          .values()
+          .flatMap(([need]) =>
+            group.flatMap((source) =>
+              source.agent === need!.agent ? [{ source, issueVm, need }] : [],
+            ),
+          ),
+        ...group.map((source) => ({ source, issueVm })),
+      ];
+    });
   }
   function* dueSteps(
     q: Q,
@@ -353,7 +372,8 @@ export function createRunnerModels(
     if (yield* runnerHealthCommandOutstandingSteps(q, runnerId, now())) return null;
     for (const candidate of candidates) {
       const { source } = candidate;
-      const due = yield* dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
+      const dueNow = () => dueSteps(q, candidate, () => modelsInUse(source.workspaceId));
+      let due = yield* dueNow();
       if (due === undefined) continue;
       const fits = function* (provider: string | undefined) {
         return yield* resolveRunnerAccountSteps(q, { id: source.runnerId }, source.workspaceId, {
@@ -381,6 +401,18 @@ export function createRunnerModels(
           );
         }
         continue;
+      }
+      if (
+        candidate.issueVm &&
+        (yield* copyAgentModelCatalogSteps(
+          q,
+          { ...source, accountId: fit.account.accountId },
+          { list: now() - refreshMs, model: now() - modelRefreshMs },
+        ))
+      ) {
+        yield* wakeWaitingSteps(q, source.runnerId);
+        due = yield* dueNow();
+        if (due === undefined) continue;
       }
       return { source, due, account: fit.account };
     }
@@ -415,7 +447,7 @@ export function createRunnerModels(
     });
   }
   async function refresh(runnerId?: string) {
-    if (runnerId === undefined) await receive();
+    await receive(runnerId);
     const groups = await store.run((q) => availableSteps(q, runnerId));
     const byWorkspace = new Map<string, ModelSelection[]>();
     let enqueued = 0;
@@ -434,7 +466,7 @@ export function createRunnerModels(
 export function createRunnerModelCatalog(options: CatalogOptions) {
   const { store } = options;
   const now = options.now ?? Date.now;
-  const catalogsByQuery = new WeakMap<Q, Map<string, AgentModelCatalog[]>>();
+  const catalogsByQuery = new WeakMap<object, Map<string, AgentModelCatalog[]>>();
   const { agents = () => [] } = options;
   let added: ReadonlyMap<string, readonly string[]> = new Map();
   let addedAt = 0;
@@ -467,10 +499,11 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     principal: { workspaceId: string; userId: string },
   ): Steps<AgentModelCatalog[]> {
     const key = JSON.stringify([principal.workspaceId, principal.userId]);
-    let catalogsByPrincipal = catalogsByQuery.get(q);
+    const scope = q.transactionScope ?? q;
+    let catalogsByPrincipal = catalogsByQuery.get(scope);
     if (!catalogsByPrincipal) {
       catalogsByPrincipal = new Map();
-      catalogsByQuery.set(q, catalogsByPrincipal);
+      catalogsByQuery.set(scope, catalogsByPrincipal);
     }
     const cached = catalogsByPrincipal.get(key);
     if (cached) return cached;
@@ -561,15 +594,15 @@ export function createRunnerModelCatalog(options: CatalogOptions) {
     read: (principal: { workspaceId: string; userId: string }) =>
       store.run((q) => readSteps(q, principal)),
     async browser(request: Request, principal: { workspaceId: string; userId: string }) {
-      if (request.method !== "GET") return Response.json({ error: "Use GET." }, { status: 405 });
+      if (request.method !== "GET") return send(modelsContract, 405, { error: "Use GET." });
       try {
-        return Response.json(
-          { catalogs: await store.run((q) => readSteps(q, principal)) },
-          { headers: { "cache-control": "no-store" } },
-        );
+        return send(modelsContract, 200, {
+          catalogs: await store.run((q) => readSteps(q, principal)),
+        });
       } catch (caughtError1) {
+        if (caughtError1 instanceof ContractResponseError) throw caughtError1;
         journalCaught(caughtError1, "runner-models.browser.json", null);
-        return Response.json({ error: "Agent model choices are unavailable." }, { status: 403 });
+        return send(modelsContract, 403, { error: "Agent model choices are unavailable." });
       }
     },
   };

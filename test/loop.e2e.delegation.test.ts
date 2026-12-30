@@ -1262,7 +1262,10 @@ test("ACP review timeout rejects a partial clean array", async () => {
     steps: [
       {
         type: "update",
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[]" } },
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: JSON.stringify({ findings: [] }) },
+        },
       },
       { type: "hang" },
     ],

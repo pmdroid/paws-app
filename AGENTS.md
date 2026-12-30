@@ -6,6 +6,20 @@ The product is Paws. Do not rename it, and do not describe it as a factory.
 
 The loop lives in `src/loop` and is wired from `src/index.ts`. Workspace › Health in the dashboard shows the prerequisite checks. Do not invent the feature while touching a neighboring module. The dashboard in `src/dashboard` is owned separately.
 
+## Dashboard design
+
+Use these design targets for the flow you change. Check current API contracts and permissions first. Keep sample data, role switching and state replay in fixtures.
+
+- Reuse the React components in `src/dashboard/src/client/ui` (including `Toolbar`, `GridRow` and `StatusGlyph`) and the type, colour, radius and shadow tokens in `theme.css`. Keep the light/dark switch. Use compact rows with space on both sides of dividers. Start with `--s-3` for rows and `--s-4` between sections. Let labels wrap on phones.
+- Let the breadcrumb name the page. Keep an accessible heading, omit repeated titles and introductions, and retain issue titles, form labels and useful help. Show a short status in words (“Waiting for a slot”) and the action this person can take. Keep secondary details behind a disclosure.
+- **Overview** is a personal inbox. Show the selected transcript beside the list. Issue details start closed at the bottom and expand over the transcript. **Issues** opens on the board with a list option and a Backlog toggle. Filter by Linear project, GitHub repository or local folder. Show Paws work and imported GitHub issues together.
+- On an **issue**, show the original description and acceptance criteria while queued, waiting for capacity or starting a VM. Fold them when agent work begins. Respect a manual toggle for that run. Show startup progress and checks outside the conversation. Keep timing, owner, assignee, blockers and costs in Details.
+- Give admins and members the same **My settings** overview. Keep **Workspace settings** and **Runners** admin-only. Show each person their own VMs under My settings. Open Findings, Repositories and Costs directly on their data.
+- Render settings from installed plugin declarations. Show personal agent sign-in only when members pay. Keep shared keys with admins, project overrides with the project and repository policy in `.agents/paws.yaml` and `.agents/closeout.yaml`. Show effective checks under Repositories. Omit environment agent selectors and runner bindings.
+- Enforce access on the server before aggregating. Scope **My costs** to paid usage owned by the viewer, regardless of assignee. Exclude shared project totals and idle runner time from member responses, issue details and CSVs. **Workspace costs** lets admins see everyone’s spend and shared charges.
+
+For changes to markup, CSS or copy, capture a 1440×900 screenshot, compare it with the matching mockup and follow the [dashboard checks](.agents/skills/verify-paws/SKILL.md#browser-verification).
+
 ## Run
 
 ```sh
@@ -24,15 +38,7 @@ If the checkout contains rules under `.rulecheck/rules`, run `rulecheck test --s
 
 If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --show-toplevel` prints the checkout root, retry the failing Rulecheck command through the execution tool's per-command approval flow, if available. The workspace sandbox can make Node report `EPERM` after Git exits successfully.
 
-`bun run verify:pilot > pilot.json` compares built-in old, new and empty loopback fixtures without Paws. The JSON report includes passing and failing requests, timeouts and listener cleanup. A successful command writes the report even when a scenario fails. It accepts no arguments and never changes a Closeout decision.
-
-`bun run verify:proof [--changed <base>] [name…]` runs the end-to-end proof scenarios in `test/proofs/` (all, the named ones, or those whose `covers` globs match files changed since `<base>`). Each runs in a fresh throwaway home with fake Linear, fake GitHub and the scripted ACP agent, and writes `proof-<name>.md` and `proof-<name>.json` to `PAWS_EVIDENCE_DIR` (default `./proof-evidence`). A scenario exports `covers`, `summary`, the agent's steps and `run(proof)`, which scripts the person's actions and asserts on the fakes; `test/proofs/harness.ts` is the shared setup.
-
-`bun run build:dashboard && bun scripts/dashboard-screenshots.ts <dir> [--base <build>] [screen…]` takes 1440x900 and 1024x900 pictures, light and dark, of every screen listed in `test/dashboard-screens/`, on fixture data. With `--base` it also compares them with another dashboard build. The `dashboard screenshots` workflow runs it on each pull request that changes the dashboard and comments the pages that look different, before and after. It also publishes Dashboard screenshots (Markdown) and Visual Diff (an interactive HTML comparison) on the pull request’s Artifacts tab. A change to a page updates that page's entry, with invented names only: the pictures are public.
-
-`bun run verify:capacity [--steps 10,50,100] [--viewers 1000] [--out <dir>] [--inject-duplicate]` is the mixed-workload capacity test; CI does not run it. It seeds 1,000 signed-in viewers across 50 teams, 1,000 historical sessions and 10,000 completed jobs, then starts two Paws worker processes with scripted agents and the fake Linear tracker. Each viewer polls the dashboard every 5 s. Each step delegates its active runs, restarts one worker and revokes one viewer, then writes `capacity.json` and `capacity.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if a step fails: dashboard p95 of 1 s or more, any timeout or error, a runnable job older than 30 s, or a duplicate claim. The default is the 10-run step. It uses a PGlite socket server unless `PAWS_TEST_DATABASE_URL` names a PostgreSQL server, which is the setting that gives meaningful numbers. `--inject-duplicate` sends a second start for a running item and must fail.
-
-`bun run verify:github-deliveries [--steps 10,50,100] [--seconds 20] [--out <dir>]` measures signed GitHub webhook deliveries against a disposable store with seeded work items and jobs. Each step sends at the specified rate in deliveries per second. It writes `github-deliveries.json` and `github-deliveries.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if any response is non-200, a request times out, a step reaches a p95 of 1 second, or a database wait prevents counting rows or closing the store. It uses a PGlite socket server by default or the throwaway PostgreSQL database named by `PAWS_TEST_DATABASE_URL`. CI and `bun run check` do not run the load script.
+See the verification skill for [pilot and proof scenarios](.agents/skills/verify-paws/SKILL.md#behavioral-proofs), [capacity and GitHub delivery tests](.agents/skills/verify-paws/SKILL.md#load-tests) and [dashboard screenshots](.agents/skills/verify-paws/SKILL.md#browser-verification).
 
 ## Layout
 
@@ -71,6 +77,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/helper-models`              | Background helpers: provider choice, model calls, monthly token limit |
 | `src/host`                       | Sleep, wake and process supervision                                   |
 | `src/host-operation`             | Tracking which host operation runs, for the event-loop lag watchdog   |
+| `src/http-contract`              | HTTP request and response schemas, validation and OpenAPI generation  |
 | `src/infra-costs`                | The daily issue VM cost ledger, priced by each VM plugin              |
 | `src/model-prices`               | Token prices from models.dev for turns that report no cost            |
 | `src/cost-export`                | Daily cost exports, their buttons and the run history                 |
@@ -100,7 +107,6 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-checks`          | The checks a repository runs on main, for its dashboard page          |
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
-| `src/repository-summaries`       | Repository descriptions from GitHub and the workspace helper model    |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
 | `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
@@ -109,7 +115,7 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
 | `src/runner-coordinator`         | Runner service composition and the private enrollment address         |
 | `src/runner-daemon`              | Runner connection, durable state and work dispatch                    |
-| `src/runner-execution`           | Execution broker, jobs, processes, skills, spool and supervisor       |
+| `src/runner-execution`           | Execution broker, jobs, processes, spool and supervisor               |
 | `src/runner-health`              | Runner health commands and observations                               |
 | `src/runner-health-runtime`      | Runtime health probes on the runner                                   |
 | `src/runner-helpers`             | Runner helper commands and their lifecycle                            |
@@ -132,16 +138,16 @@ If Codex on Linux reports `is not a Git checkout` even though `git rev-parse --s
 | `src/runtimes`                   | Runtime definitions and parsing                                       |
 | `src/scheduler`                  | Job scheduling and admission                                          |
 | `src/server`                     | HTTP server, route composition and GitHub connection flows            |
+| `src/server-status`              | Setup, preview and doctor HTTP contracts                              |
 | `src/session-mirror`             | Source plugin session mirror: event delivery and acts sent back       |
-| `src/settings`                   | Settings API for agents, merge policy, hooks and skills               |
+| `src/settings`                   | Settings API for agents, merge policy and hooks                       |
 | `src/shared-storage`             | Shared storage mode: database, envelope key and bucket checks         |
-| `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: what Paws sends and how the export goes                  |
-| `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
+| `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |
@@ -190,6 +196,7 @@ Webhook handlers fail closed (HTTP 401) until the real HMAC check exists. Do not
 - Use `src/credentials` for encrypted database secrets and local secret files under `~/.paws/secrets` (directory mode `0700`). Never log them, never put them in the agent environment, and never commit them. No GitHub token goes to a runner: during a turn the agent's `gh` reads through Paws over a private socket that ends with the turn, and `hosts.yml` in its `GH_CONFIG_DIR` holds only the placeholder `paws` ([runner enrollment](docs/runner-enrollment.md#what-the-agent-can-read-on-github)).
 - A Claude account may pass its own long-lived OAuth token as `CLAUDE_CODE_OAUTH_TOKEN` to its agent process instead of a credentials file. API-key accounts may pass their own account file's key to that agent as `ANTHROPIC_API_KEY` (native Claude) or `OPENAI_API_KEY` (Codex). Native Claude prefers OAuth. A key for another provider goes only to the `https` address in the job's route, and only when the account's key file names that route's provider. Claude then gets it as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty and OAuth left out. OpenCode gets it in a private file that Paws removes after the turn, because its commands inherit its environment. Never log or store these environment values or pass them to tools, hooks or other processes.
 - The dashboard is static files under `src/dashboard` so it can ship on its own. The process serves them on localhost at `/dashboard`, and each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`). A new HTTP route, dashboard page or HTML entrypoint adds its entry to its area's file under `test/dashboard-routes/` (`pages.ts` for dashboard pages and HTML entrypoints, the first path segment after `/api/` for API routes, `other.ts` for the rest) in the same change; `test/dashboard-route-coverage.test.ts` fails on an unmapped route or a stale entry. `bun run verify:ui <dir>` is the dashboard's browser proof.
+- Register every new `/api/` method and path in the owning module’s `http-contracts.ts` with a response schema and export it in `HTTP_CONTRACTS`. Use a full path literal so Rulecheck can compare it with the route inventory. Run `bun test test/http-contracts.test.ts` to check all methods, including generated entries. Keep secret-bearing and non-JSON responses out of the spec and document each exception by exact method and path in `test/http-contract-exceptions.ts`.
 - Documentation describes the code as it is now. Delete a page that no longer matches instead of keeping it for history; `bun run links` fails on an orphaned doc, a broken local link or an inline `src/...` path that no longer exists. `bun run knip` fails on an unused file, dependency or duplicate export.
 
 ## Parallel work
@@ -205,10 +212,6 @@ Send an item back to the agent only with `restart()` and ask a person only with 
 A lifecycle transition records the operation that happened, one event per logical step. An operation that runs no agent turn does not pass through `running`: reusing accepted work applies `closeout_accepted` from the state it waits in, an answered split or a request with nothing to publish applies `answer_completed` from `awaiting_input`, an approval or access answer that continues verification applies `reverify_requested` from `awaiting_input`, an answered Stop applies `answer_stopped`, and a failure in the merge queue applies `work_failed`. No edge enters `planning`; the state stays for stored rows and the dashboard contract.
 
 Repository documentation is for people installing, configuring and using Paws. Read source and tests for implementation details; do not add architecture notes, API contracts, design specs or technical reports. Keep verification procedures in the verification skill. Update an existing user guide first. For a new user guide, add its exact path to the exclusions in `.rulecheck/rules/docs/user-facing-only.rule.ts` and link it from another user guide. Never exempt a directory to bypass the check.
-
-## Dashboard design
-
-Before changing markup, CSS or copy under `src/dashboard/src/client`, follow the existing dashboard components. Use the dashboard tokens for colours, font sizes, radii and shadows. Capture a 1440x900 screenshot and compare it with the matching mockup.
 
 ## Code comments
 

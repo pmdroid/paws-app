@@ -1,16 +1,21 @@
-import { z } from "zod";
+import type { z } from "zod";
+import { readBody, send, type RouteContract } from "../http-contract";
+import { notebookContracts as routes, ORIGIN } from "./http-contracts";
 import {
   linearProjectTeamsSteps,
   listWorkspaceRepositoriesSteps,
   notebookChangeLabelsSteps,
+  notebookOriginsSteps,
   workItemProjectsSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   workspaceNotebooksSteps,
   type Db,
+  type NotebookOrigin,
   type NotebookScope,
   type NotebookScopeKind,
 } from "../db";
+import { applyForget, previewForget } from "./forget";
 import {
   NOTEBOOK_LIMITS,
   editNotebook,
@@ -25,17 +30,6 @@ const BODY_LIMIT = 64 * 1024;
 const NO_STORE = { "cache-control": "no-store, private", vary: "cookie" };
 const NOT_FOUND = { error: "This notebook is not available." };
 
-const EDIT = z.object({
-  operations: z.array(
-    z.discriminatedUnion("action", [
-      z.object({ action: z.literal("add"), content: z.string() }),
-      z.object({ action: z.literal("patch"), old_text: z.string(), content: z.string() }),
-      z.object({ action: z.literal("remove"), old_text: z.string() }),
-    ]),
-  ),
-});
-const UNDO = z.object({ changeId: z.string().min(1).max(64) });
-
 type Principal = { readonly workspaceId: string; readonly userId: string };
 
 type Viewer = {
@@ -47,10 +41,15 @@ type Viewer = {
 
 type Access = { db: Db };
 
+const ACTIONS = new Set(["edits", "undo", "forget"]);
 const KINDS = new Set<string>(["repository", "project", "user"]);
 const OWN_NAME = "Your notebook";
 
-const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
+function answer(contract: RouteContract, body: unknown, status = 200) {
+  const response = send(contract, status, body);
+  for (const [name, value] of Object.entries(NO_STORE)) response.headers.set(name, value);
+  return response;
+}
 
 async function viewerFor(access: Access, principal: Principal): Promise<Viewer | null> {
   const { workspaceId, userId } = principal;
@@ -89,10 +88,10 @@ async function notebookAccess(
   });
 }
 
-async function list(access: Access, principal: Principal) {
+async function list(access: Access, principal: Principal, now: number) {
   const viewer = await viewerFor(access, principal);
   if (viewer === null) return [];
-  const stored = await access.db.run((q) => workspaceNotebooksSteps(q, viewer.workspaceId));
+  const stored = await access.db.run((q) => workspaceNotebooksSteps(q, viewer.workspaceId, now));
   const own =
     stored.find((notebook) => notebook.kind === "user" && notebook.id === viewer.userId) ??
     ({ kind: "user", id: viewer.userId, size: 0 } as const);
@@ -116,31 +115,69 @@ async function visible(access: Access, principal: Principal, scope: NotebookScop
   return viewer !== null && (await notebookAccess(access, viewer, scope)) !== null;
 }
 
-async function view(db: Db, scope: NotebookScope) {
-  const [notebook, changes] = await Promise.all([
-    readNotebook(db, scope),
+async function view(db: Db, scope: NotebookScope, now: number) {
+  const [notebook, changes, origins] = await Promise.all([
+    readNotebook(db, scope, now),
     notebookChanges(db, scope, 50),
+    db.run((q) => notebookOriginsSteps(q, scope)),
   ]);
-  const labels = await db.run((q) =>
-    notebookChangeLabelsSteps(q, {
-      actorIds: [...new Set(changes.flatMap((change) => change.actorId ?? []))],
-      itemIds: [...new Set(changes.flatMap((change) => change.itemId ?? []))],
-    }),
-  );
+  const labels = await db.run((q) => notebookChangeLabelsSteps(q, origins));
+  const all = [...notebook.entries, ...notebook.expired].toSorted((a, b) => (a.id < b.id ? -1 : 1));
+  const expired = new Set(notebook.expired);
   return {
     kind: scope.kind,
     id: scope.id,
     revision: notebook.revision,
     size: notebook.size,
     limit: notebook.limit,
-    entries: notebook.entries.map(({ id, body, updatedAt }) => ({ id, body, updatedAt })),
+    episodicSize: notebook.episodicSize,
+    episodicLimit: notebook.episodicLimit,
+    entries: all.map((entry) => {
+      const { id, body, updatedAt, tier, triggers, scopeGlobs, expiresAt, expiresNote } = entry;
+      const meta = { tier, triggers, scopeGlobs, expiresAt, expiresNote };
+      return { id, body, updatedAt, ...meta, expired: expired.has(entry) };
+    }),
+    origins: [
+      ...origins.itemIds.map((itemId) => ({
+        by: { itemId },
+        label: labels.items.get(itemId) ?? itemId,
+      })),
+      ...origins.actorIds.map((actorId) => ({
+        by: { actorId },
+        label: labels.actors.get(actorId) ?? actorId,
+      })),
+    ],
     changes: changes.map((change) => {
       const { id, entryId, action, before, after, itemId, actorId, at } = change;
+      const { beforeMeta, afterMeta } = change;
       const item = itemId === null ? null : (labels.items.get(itemId) ?? itemId);
       const actor = actorId === null ? null : (labels.actors.get(actorId) ?? null);
-      const undoable = undoableChange(scope, notebook.entries, change);
-      return { id, entryId, action, before, after, item, actor, at, undoable };
+      const undoable = undoableChange(scope, all, change, now);
+      const changed = { before, after, beforeMeta, afterMeta };
+      return { id, entryId, action, ...changed, item, actor, at, undoable };
     }),
+  };
+}
+
+async function forgetView(db: Db, scope: NotebookScope, by: NotebookOrigin) {
+  const { revision, entries } = await previewForget(db, scope, by);
+  const others = entries.flatMap((entry) => entry.others);
+  const labels = await db.run((q) =>
+    notebookChangeLabelsSteps(q, {
+      actorIds: [...new Set(others.flatMap(({ actorId }) => actorId ?? []))],
+      itemIds: [...new Set(others.flatMap(({ itemId }) => itemId ?? []))],
+    }),
+  );
+  return {
+    by,
+    revision,
+    entries: entries.map((entry) => ({
+      ...entry,
+      others: entry.others.map(({ itemId, actorId }) => ({
+        item: itemId === null ? null : (labels.items.get(itemId) ?? itemId),
+        actor: actorId === null ? null : (labels.actors.get(actorId) ?? null),
+      })),
+    })),
   };
 }
 
@@ -152,9 +189,18 @@ function decoded(part: string): string {
   }
 }
 
-async function json(request: Request): Promise<unknown> {
+async function json<S extends z.ZodType>(
+  contract: RouteContract & { request: S },
+  request: Request,
+): Promise<z.output<S> | undefined> {
   const text = await request.text();
-  return text.length > BODY_LIMIT ? undefined : new Response(text).json().catch(() => undefined);
+  if (text.length > BODY_LIMIT) return undefined;
+  const input = new Request(request.url, {
+    method: "POST",
+    body: text,
+    headers: { "content-type": "application/json" },
+  });
+  return readBody<S>(contract, input, BODY_LIMIT * 3).catch(() => undefined);
 }
 
 export function createNotebookHttp(options: { db: Db; now?: () => number }) {
@@ -164,45 +210,69 @@ export function createNotebookHttp(options: { db: Db; now?: () => number }) {
   return async (request: Request, principal: Principal): Promise<Response | null> => {
     const path = new URL(request.url).pathname;
     if (path === PATH) {
-      if (request.method !== "GET") return answer({ error: "List notebooks with GET." }, 405);
-      return answer({ notebooks: await list(access, principal) });
+      if (request.method !== "GET")
+        return answer(routes.list, { error: "List notebooks with GET." }, 405);
+      return answer(routes.list, { notebooks: await list(access, principal, now()) });
     }
     if (!path.startsWith(`${PATH}/`)) return null;
     const [kind = "", encoded = "", action, ...rest] = path.slice(PATH.length + 1).split("/");
     const id = decoded(encoded);
+    const contract =
+      action === "edits"
+        ? routes.edits
+        : action === "undo"
+          ? routes.undo
+          : action === "forget"
+            ? request.method === "GET"
+              ? routes.preview
+              : routes.forget
+            : routes.read;
     if (
       !KINDS.has(kind) ||
       id.length === 0 ||
       rest.length > 0 ||
-      (action !== undefined && action !== "edits" && action !== "undo")
+      (action !== undefined && !ACTIONS.has(action))
     )
-      return answer(NOT_FOUND, 404);
+      return answer(contract, NOT_FOUND, 404);
     const scope: NotebookScope = {
       workspaceId: principal.workspaceId,
       kind: kind as NotebookScopeKind,
       id,
     };
-    if (!(await visible(access, principal, scope))) return answer(NOT_FOUND, 404);
+    if (!(await visible(access, principal, scope))) return answer(contract, NOT_FOUND, 404);
+    if (action === "forget" && request.method === "GET") {
+      const by = ORIGIN.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+      if (!by.success) return answer(contract, { error: "Name one itemId or one actorId." }, 400);
+      return answer(contract, await forgetView(db, scope, by.data));
+    }
     if (request.method !== (action === undefined ? "GET" : "POST"))
-      return answer({ error: "Read with GET and change with POST." }, 405);
-    if (action === undefined) return answer(await view(db, scope));
+      return answer(contract, { error: "Read with GET and change with POST." }, 405);
+    if (action === undefined) return answer(contract, await view(db, scope, now()));
     const actor = { itemId: null, actorId: principal.userId, now: now() };
-    const input = await json(request);
     let result;
     if (action === "edits") {
-      const parsed = EDIT.safeParse(input);
-      if (!parsed.success) return answer({ error: "Send { operations }." }, 400);
-      result = await editNotebook(db, scope, parsed.data.operations, actor);
+      const parsed = await json(routes.edits, request);
+      if (!parsed) return answer(contract, { error: "Send { operations }." }, 400);
+      result = await editNotebook(db, scope, parsed.operations, actor);
+    } else if (action === "forget") {
+      const parsed = await json(routes.forget, request);
+      if (!parsed) return answer(contract, { error: "Send { by, revision, entries }." }, 400);
+      result = await applyForget(db, scope, parsed, actor);
     } else {
-      const parsed = UNDO.safeParse(input);
-      if (!parsed.success) return answer({ error: "Send { changeId }." }, 400);
-      result = await undoNotebookChange(db, scope, parsed.data.changeId, actor);
+      const parsed = await json(routes.undo, request);
+      if (!parsed) return answer(contract, { error: "Send { changeId }." }, 400);
+      result = await undoNotebookChange(db, scope, parsed.changeId, actor);
     }
     if (!result.ok)
       return answer(
-        { error: result.reason, operation: result.operation, notebook: await view(db, scope) },
+        contract,
+        {
+          error: result.reason,
+          operation: result.operation,
+          notebook: await view(db, scope, now()),
+        },
         409,
       );
-    return answer(await view(db, scope));
+    return answer(contract, await view(db, scope, now()));
   };
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { probeRunnerWorker } from "./local/runner-worker";
 import { scratchDirectory } from "./local/scratch";
+import { EXECUTION_TAG_ENV } from "../src/process";
 
 test("worker publications stay hidden until the file is private", async () => {
   const root = scratchDirectory("paws-worker-publication-");
@@ -15,6 +16,8 @@ test("worker publications stay hidden until the file is private", async () => {
   }));
   const observations: string[] = [];
   let instrumented = false;
+  const tag = process.env[EXECUTION_TAG_ENV];
+  delete process.env[EXECUTION_TAG_ENV];
   try {
     const build = await Bun.build({
       entrypoints: [source],
@@ -69,6 +72,7 @@ test("worker publications stay hidden until the file is private", async () => {
     );
     assert.equal(observations.length, 17);
   } finally {
+    if (tag !== undefined) process.env[EXECUTION_TAG_ENV] = tag;
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);

@@ -1,11 +1,16 @@
 import type { AccountRedaction } from "./account-redaction";
-import type { GitCommitIdentity, GitCommitPolicy, HookEvent, WorkspaceHook } from "../core";
+import type {
+  AcceptanceSnapshot,
+  GitCommitIdentity,
+  GitCommitPolicy,
+  HookEvent,
+  WorkspaceHook,
+} from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
   CloseoutFocus,
   CloseoutRoute,
-  CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
   PullRequestDraft,
@@ -111,8 +116,6 @@ export interface RunAgentOptions {
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
-  // Why: The folder that holds each agent's versioned skill folder.
-  agentSkills?: string;
   workspaceHooks?: readonly TurnHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
@@ -134,13 +137,6 @@ export interface RunAgentOptions {
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
-  testLane?: (placed: {
-    runId: string;
-    runnerId: string;
-    runner: string;
-    attached?: boolean;
-    hold(): Promise<void>;
-  }) => Promise<void>;
   testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: CloseoutRoute;
@@ -173,7 +169,6 @@ export interface RunAgentOptions {
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
   commitPolicy?: GitCommitPolicy;
-  withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   accountRedaction?: AccountRedaction;
@@ -217,7 +212,12 @@ export interface RunAgentOptions {
   mainSha?: string;
   commitIdentityAtPublish?: boolean;
   resume?: { sessionId: string; replayPrompt: string };
-  reviewCommand?: { base: string; brief?: string; earlier?: readonly EarlierFinding[] };
+  reviewCommand?: {
+    base: string;
+    acceptance?: AcceptanceSnapshot;
+    brief?: string;
+    earlier?: readonly EarlierFinding[];
+  };
 }
 
 export interface RunAgentResult {

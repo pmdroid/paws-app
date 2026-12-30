@@ -19,12 +19,12 @@ export type RuntimeConfig = {
   publicUrl: string | null;
   maxAwakeMs: number;
   webhooks: boolean;
-  localWebhooks: LocalWebhooks | null;
+  webhookAddress: WebhookAddress | null;
   databaseUrl: string | null;
 };
 
-/* Invariant: Where a local Paws takes signed webhooks: a port of its own on this computer, and the public address that leads there. */
-export type LocalWebhooks = Readonly<{ port: number; url: string }>;
+/* Invariant: The public address that GitHub, trackers and other services send webhooks to. A port is a listener of its own on this computer that takes only signed webhooks; without one they reach the dashboard's port. */
+export type WebhookAddress = Readonly<{ port: number | null; url: string }>;
 
 export function startupSettings(source: EnvSource = process.env) {
   const env = loadEnv(source);
@@ -83,22 +83,21 @@ export function loadRuntime(source: EnvSource = process.env): RuntimeConfig {
     publicUrl: optional(source, "PAWS_PUBLIC_URL"),
     maxAwakeMs: maxAwakeMsFrom(source),
     webhooks: resolveWebhooks(source),
-    localWebhooks: localWebhooksOf(source, env.port),
+    webhookAddress: webhookAddressOf(source, env.port),
     databaseUrl,
   };
 }
 
 /* Security: The dashboard's port is refused, because whoever reaches a local dashboard is its owner. */
-function localWebhooksOf(source: EnvSource, dashboardPort: number): LocalWebhooks | null {
+function webhookAddressOf(source: EnvSource, dashboardPort: number): WebhookAddress | null {
   const port = optional(source, "PAWS_WEBHOOK_PORT");
   const address = optional(source, "PAWS_WEBHOOK_URL");
   if (port === null && address === null) return null;
-  if (port === null || address === null)
-    throw new Error("Set PAWS_WEBHOOK_PORT and PAWS_WEBHOOK_URL together.");
-  const number = Number(port);
-  if (!Number.isInteger(number) || number < 0 || number > 65535)
+  if (address === null) throw new Error("PAWS_WEBHOOK_PORT needs PAWS_WEBHOOK_URL.");
+  const number = port === null ? null : Number(port);
+  if (number !== null && (!Number.isInteger(number) || number < 0 || number > 65535))
     throw new Error(`PAWS_WEBHOOK_PORT must be an integer from 0 to 65535, got ${port}`);
-  if (number !== 0 && number === dashboardPort)
+  if (number !== null && number !== 0 && number === dashboardPort)
     throw new Error("PAWS_WEBHOOK_PORT must differ from the dashboard's port.");
   const url = URL.parse(address);
   if (url?.protocol !== "https:" || url.username !== "" || url.href !== `${url.origin}/`)

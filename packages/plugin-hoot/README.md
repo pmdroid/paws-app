@@ -39,6 +39,24 @@ and pending approvals. Disable the old Paws configuration and restart all
 web instances before setting a new scope and a new bearer. Do not migrate
 old approvals to a new destination.
 
+## Upgrade or roll back
+
+Keep the current plugin file and the current service environment before you
+upgrade. Install the updated Paws version, then update Hoot under
+**Workspace › Plugins**. Paws picks up the package while running. Restart
+each web instance if you change its environment. Keep the workspace,
+callback, verifier and public address unchanged to preserve pending approvals,
+links and webhook subscriptions. Test the connection in Hoot. Retry any
+interrupted request with its original request ID and content.
+
+If you need to roll back, remove the new Hoot package, install the previously
+saved compatible file, and restore your previous Paws version if needed.
+Restart the web service on older versions. Requests return 404 while the
+package is absent. Work that already started continues and still needs a
+person to merge it. Keep the saved links and webhook subscriptions in place.
+
+## Service requests
+
 All service calls use `Authorization: Bearer <token>` over HTTPS.
 
 | Method and path                                 | Behavior                                                                                                                                                                  |

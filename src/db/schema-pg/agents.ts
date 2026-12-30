@@ -250,6 +250,7 @@ export const agentModelCatalog = pgTable(
     resultJson: jsonb("result_json").notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
     agentVersion: text("agent_version"),
+    accountId: text("account_id"),
   },
   (table) => [
     primaryKey({

@@ -1,3 +1,5 @@
+import { settleReactWork } from "./settle-react";
+import { unmountReactRoots } from "./react-roots";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import { waitFor } from "../../../../test/wait-for";
@@ -20,6 +22,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await settleReactWork();
+  await unmountReactRoots();
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) (globalThis as Record<string, unknown>)[name] = value;
   saved.clear();
@@ -31,15 +35,22 @@ const base = {
   enabled: true,
   status: "ready",
   model: "small-1",
+  embeddingModel: null,
   provider: "south",
   label: "South",
   limit: 3000,
   used: 12,
   providers: [
-    { name: "north", label: "North", models: ["large-2", "small-2"] },
-    { name: "south", label: "South", models: [] },
+    {
+      embeddings: false,
+      name: "north",
+      label: "North",
+      models: ["large-2", "small-2"],
+      state: "ready",
+    },
+    { embeddings: true, name: "south", label: "South", models: [], state: "ready" },
+    { embeddings: false, name: "east", label: "East", models: [], state: "no-key" },
   ],
-  withoutKey: ["East"],
 };
 
 async function mounted(stored: object, answer = () => Response.json(stored)) {
@@ -64,14 +75,22 @@ async function mounted(stored: object, answer = () => Response.json(stored)) {
 const models = (root: HTMLElement) =>
   [...root.querySelectorAll("datalist option")].map((option) => option.getAttribute("value"));
 
-test("the page offers each provider with a key, its models, and no field for a key", async () => {
+test("the page lists every provider, offers those with a key, and has no field for a key", async () => {
   const { root, puts, field, pick, save } = await mounted({ ...base });
   expect(root.querySelector("input[type=password]")).toBeNull();
-  expect([...root.querySelectorAll("option")].map((option) => option.textContent)).toEqual([
-    "North",
-    "South",
-  ]);
-  expect(root.textContent).toContain("The workspace's provider key pays for them");
+  expect(
+    [...root.querySelectorAll("#helper-provider option")].map((option) => option.textContent),
+  ).toEqual(["North", "South", "East (needs a workspace key)"]);
+  const east = root.querySelector<HTMLOptionElement>('option[value="east"]')!;
+  expect(east.disabled).toBe(true);
+  expect(root.textContent).toContain("East needs an API key of the workspace first.");
+  expect(
+    root.querySelector('[data-settings-help="Workspace key"] [role="tooltip"]')?.textContent,
+  ).toContain("The workspace's provider key pays for them");
+  expect(root.querySelector("#helper-limit-hint")?.textContent).toContain("tokens used this month");
+  expect(root.querySelector("#helper-embedding-hint")?.textContent).toContain(
+    "erases stored embeddings",
+  );
   expect(field("model").value).toBe("small-1");
   expect(models(root)).toEqual([]);
   pick("north");
@@ -81,7 +100,14 @@ test("the page offers each provider with a key, its models, and no field for a k
   save();
   await waitFor(() => root.textContent?.includes("Helper settings saved."));
   expect(puts).toEqual([
-    { revision: 1, provider: "north", model: "small-2", limit: 3000, enabled: true },
+    {
+      revision: 1,
+      embeddingModel: null,
+      provider: "north",
+      model: "small-2",
+      limit: 3000,
+      enabled: true,
+    },
   ]);
   expect(models(root)).toEqual([]);
 });
@@ -105,19 +131,23 @@ test("a refused choice keeps what was typed, and a conflict shows the latest val
 });
 
 test("the page names the missing key and links to where it is fixed", async () => {
+  const [north, south] = base.providers.map((entry) => ({ ...entry, state: "no-key" }));
+  const plan = { name: "plan", label: "Plan", models: [], state: "takes-no-key" };
   const none = await mounted({
     ...base,
-    ...{ status: "no-provider", provider: null, label: null, model: "", providers: [] },
-    withoutKey: ["North", "South"],
+    ...{ status: "no-provider", provider: null, label: null, model: "" },
+    providers: [north, south, plan],
   });
-  expect(none.root.textContent).toContain("The workspace has no key for North or South.");
+  expect(none.root.textContent).toContain(
+    "North and South need an API key of the workspace first.",
+  );
+  expect(none.root.textContent).toContain("Plan takes only a plan login");
   const target = (root: HTMLElement) =>
     root.querySelector("p[role=status] a")?.getAttribute("href") ?? "";
   expect(target(none.root)).toEndWith("/workspace/agent-accounts");
   expect(none.root.querySelector("select")).toBeNull();
 
-  const providers = base.providers.slice(0, 1);
-  const missing = { ...base, providers, withoutKey: ["South"] };
+  const missing = { ...base, providers: [base.providers[0], south] };
   const removed = await mounted({ ...missing, status: "no-key" });
   expect(removed.root.textContent).toContain("The workspace has no South key.");
   expect(target(removed.root)).toEndWith("/workspace/agent-accounts");
@@ -127,7 +157,31 @@ test("the page names the missing key and links to where it is fixed", async () =
   expect(refused.root.textContent).toContain("South refused the workspace's key.");
   expect(target(refused.root)).toEndWith("/workspace/agent-accounts");
 
-  const off = await mounted({ ...missing, status: "provider-off", label: "<b>South</b>" });
+  const off = await mounted({
+    ...base,
+    ...{ status: "provider-off", label: "<b>South</b>" },
+    providers: [base.providers[0], { ...south, label: "<b>South</b>", state: "provider-off" }],
+  });
   expect(off.root.textContent).toContain("<b>South</b> is off in this workspace.");
   expect(target(off.root)).toEndWith("/workspace/plugins");
+});
+
+test("embedding consent belongs to one provider and requires an explicit choice", async () => {
+  const { root, field, save, pick, puts } = await mounted(base);
+  expect(field("embedding").value).toBe("");
+  expect(root.textContent).toContain("past and future sessions");
+  field("embedding").value = "openai/text-embedding-3-small";
+  save();
+  await waitFor(() => root.textContent?.includes("Helper settings saved."));
+  expect(puts[0]).toMatchObject({
+    embeddingModel: "openai/text-embedding-3-small",
+    provider: "south",
+  });
+  field("embedding").value = "text-embedding-3-small";
+  pick("north");
+  expect(field("embedding").value).toBe("");
+  expect(field("embedding").disabled).toBe(true);
+  pick("south");
+  expect(field("embedding").disabled).toBe(false);
+  expect(field("embedding").value).toBe("");
 });

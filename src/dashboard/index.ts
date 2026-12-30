@@ -4,6 +4,8 @@ export { createLiveStatusProvider } from "./src/live/provider";
 export type { LiveStatusOptions } from "./src/live/provider";
 export { itemReviews } from "./src/live/reviews";
 export {
+  SESSION_VISIBILITY_PATH,
+  ACCEPTANCE_PATH,
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
@@ -32,3 +34,4 @@ export { handleFindingGroupsRequest } from "./src/server/finding-groups";
 export { FINDING_GROUPS_API_PATH } from "./src/finding-groups";
 export type { FindingGroupsResponse, FindingGroupView } from "./src/finding-groups";
 export { SETUP_API_PATH, parseSetupResponse, type SetupResponse } from "./src/contract";
+export { dashboardContracts, HTTP_CONTRACTS } from "./http-contracts";

@@ -248,12 +248,18 @@ export type * from "./agent-api";
 export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export type * from "./inference-api";
-export { inferenceProviderProblem } from "./inference-provider";
+export { inferenceProviderProblem, takesKey } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
 export type * from "./code-host-parts";
 export { codeHostGuide, type CodeHostGuide, type CodeHostSetupGuide } from "./code-host-guide";
-export { agentProgramTarget, agentSignIn, isOwnAgent } from "./agent-provider";
+export {
+  agentProgramTarget,
+  agentSignIn,
+  isOwnAgent,
+  withSignIns,
+  type AgentWithSignIns,
+} from "./agent-provider";
 export { signInFiles, signInModes } from "./agent-sign-in";
 export { createFakeAgentProvider } from "./fake-agent-provider";
 export { createFakeExporter, type FakeExporter } from "./fake-exporter";
@@ -292,12 +298,11 @@ export const validateAgentProvider = (provider: AgentProvider) =>
 
 /* Invariant: All that the rest of Paws knows of an installed agent is what its plugin declares. */
 export function agentFacts(provider: AgentProvider) {
-  const { definition, label, skills, hooks, review, reviewCommand, modelFamily } = provider;
+  const { definition, label, hooks, review, reviewCommand, modelFamily } = provider;
   const rules = runnerAgentRules(definition.name);
   return {
     label,
     own: isOwnAgent(definition.name),
-    skills,
     hooks,
     review,
     // Why: The runner side of a route ships with the runner, so only Paws' own agents have one.
@@ -341,18 +346,23 @@ export function createAgentProviderRegistry(options: {
   };
 }
 
-/* Why: Only the runner uses it, to renew the sign-in of the one agent whose access it can renew. */
-export { createCodexProvider } from "../../packages/plugin-codex/src/plugin";
-
 export {
   runVmProviderContract,
   vmCapabilityProblem,
   type VmProviderContract,
   type VmProviderContractFixture,
 } from "./vm-provider-contract";
-export { MOVED_PLUGINS, shippedPluginLabel, SHIPPED_PLUGIN_IDS } from "./shipped";
+export {
+  SETUP_PROVIDERS,
+  MOVED_PLUGINS,
+  shippedPluginLabel,
+  SHIPPED_PLUGIN_IDS,
+  usualAgentOf,
+} from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
+export type * from "./rulecheck-api";
+export { rulecheckRunner } from "../../packages/plugin-rulecheck/src/runner";
 export { KNOWN_VMS, knownVm } from "./known-vms";
 export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";

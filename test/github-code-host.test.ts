@@ -587,6 +587,43 @@ describe("GitHub as a code host", () => {
     expect(result).toMatchObject({ outcome: "opened", change: { ref: { number: 1 } } });
   });
 
+  test("only a draft-specific GitHub refusal retries as a regular PR", async () => {
+    for (const unsupported of [false, true]) {
+      const attempts: boolean[] = [];
+      const { plugin, context, connection, remote } = gitHubFixture(
+        {},
+        {
+          answer(req) {
+            if (req.method !== "POST" || !req.path.endsWith("/pulls")) return null;
+            const draft = (req.body as { draft?: boolean }).draft === true;
+            attempts.push(draft);
+            return draft
+              ? refuse(
+                  422,
+                  unsupported
+                    ? "Draft pull requests are not supported in this repository."
+                    : "Validation Failed",
+                )
+              : null;
+          },
+        },
+      );
+      const result = await plugin.host(context, connection).changes.open({
+        repository: "acme/widgets",
+        branch: "paws/contract",
+        base: "main",
+        expectedHead: remote.branches.get("paws/contract")!,
+        title: "Test",
+        body: "",
+        draft: true,
+      });
+      expect(attempts).toEqual(unsupported ? [true, false] : [true]);
+      expect(result).toMatchObject(
+        unsupported ? { outcome: "opened", change: { draft: false } } : { outcome: "refused" },
+      );
+    }
+  });
+
   test("publishing opens, updates and comments with GitHub's own requests", async () => {
     const { plugin, context, connection, remote } = gitHubFixture();
     const { changes, requestReviewers } = plugin.host(context, connection);
@@ -616,7 +653,7 @@ describe("GitHub as a code host", () => {
     expect(writes()).toEqual([
       {
         route: `POST ${pulls}`,
-        body: { title: "Add widgets", head: "paws/contract", base: "main", body },
+        body: { title: "Add widgets", head: "paws/contract", base: "main", draft: true, body },
       },
       { route: `POST ${pulls}/1/requested_reviewers`, body: { reviewers: ["ada"] } },
     ]);

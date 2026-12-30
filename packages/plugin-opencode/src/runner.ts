@@ -237,7 +237,6 @@ export const openCodeSide = {
   route: openCodeRoute,
   cliLogin: null,
   limits: null,
-  skillFolder: null,
   review: null,
   hooks: null,
   lateReplyMs: 250,

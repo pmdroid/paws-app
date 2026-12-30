@@ -16,6 +16,8 @@ const choices = {
   api_key: "API key",
   either: "Subscription or API key",
 };
+const explained =
+  "For new work paid by members, require a plan login, an API key, or either one. Choose Not required to allow any login. Paws prompts members who need to sign in. Saving leaves current work and workspace-paid work unchanged.";
 const labels = { ready: "Ready", wrong_type: "Wrong type", expired: "Expired", missing: "Missing" };
 type Agents = readonly InstalledAgent[] | null;
 type Requirements = Record<string, keyof typeof choices>;
@@ -51,7 +53,7 @@ function readiness(view: View, agents: Agents, page: number) {
   const count = view.members.length;
   return (
     settingsSection("Member readiness") +
-    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Requirements are off. This table shows the agents that your work can use."}</p>` +
+    `<p class="ds-hint">${saved.length ? "Based on saved requirements." : "Nothing is required yet. This table shows who is signed in to the agents that your work can use."}</p>` +
     table +
     (count <= 50
       ? ""
@@ -133,9 +135,6 @@ export function createRequiredAccounts() {
             {
               label: installedName(agents, agent),
               controlId: id,
-              hint: view.suggested.includes(agent)
-                ? "Suggested, because your work can use this agent."
-                : undefined,
             },
             `<select id="${esc(id)}" name="${esc(agent)}">${options}</select>`,
           );
@@ -143,7 +142,7 @@ export function createRequiredAccounts() {
         page = Math.max(0, Math.min(page, Math.ceil(view.members.length / 50) - 1));
         renderMarkup(
           root,
-          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements")}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
+          `<form id="${prefix}-settings-form">${settingsSection("Sign-in requirements", ids.size ? explained : undefined)}${note}${rows.join("")}</form>${saved ? '<p role="status">Requirements saved.</p>' : ""}<div data-readiness>${agents?.length === 0 && !ids.size ? "" : readiness(view, agents, page)}</div>`,
           { preserveEdits: false },
         );
         if (root.closest(".ws-layout"))

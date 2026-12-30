@@ -28,7 +28,6 @@ export function agentWaitTracker(
   let timer: unknown;
   let waiting: (ToolCall & { since: number }) | undefined;
   let last: string | undefined;
-  let explicit = false;
 
   function end() {
     if (timer !== undefined) timers.clear(timer);
@@ -41,7 +40,7 @@ export function agentWaitTracker(
   }
 
   function arm() {
-    if (explicit || !running.size) return;
+    if (!running.size) return;
     timer = timers.set(() => {
       timer = undefined;
       const call = (last && running.get(last)) || [...running.values()].at(-1);
@@ -53,21 +52,10 @@ export function agentWaitTracker(
 
   function stop() {
     running.clear();
-    if (!explicit) end();
+    end();
   }
 
   return {
-    begin(call: ToolCall) {
-      end();
-      explicit = true;
-      waiting = { ...call, since: timers.now() };
-      emit({ type: "agent_wait_started", ...call });
-      return () => {
-        explicit = false;
-        end();
-        arm();
-      };
-    },
     observe(event: AcpEvent) {
       if (event.type === "prompt_complete" || event.type === "cancelled" || event.type === "error")
         return stop();
@@ -91,10 +79,8 @@ export function agentWaitTracker(
           last = update.toolCallId;
         }
       }
-      if (!explicit) {
-        end();
-        arm();
-      }
+      end();
+      arm();
     },
     stop,
   };

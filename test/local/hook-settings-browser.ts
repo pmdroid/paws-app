@@ -3,8 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { saveHook } from "../../src/db";
-import { handleHookSettingsRequest, handleSkillSettingsRequest } from "../../src/settings";
-import { addSkill, fakeSkillResolver } from "../../src/skills";
+import { handleHookSettingsRequest } from "../../src/settings";
 import { bundledAgents } from "../installed-agents-fixture";
 import { tempStore } from "../pglite";
 
@@ -12,26 +11,15 @@ const root = resolve(import.meta.dir, "../..");
 const output = mkdtempSync(join(tmpdir(), "paws-hook-settings-browser-"));
 const store = await tempStore();
 const db = store.db;
-const resolver = fakeSkillResolver((request) => {
-  const name = request.kind === "npm" ? request.package : "review-paws";
-  return new Map([["SKILL.md", new TextEncoder().encode(`---\nname: ${name}\n---\n`)]]);
-});
-const skillsRoot = join(output, "skills");
-await addSkill(
-  { store: db, root: skillsRoot, resolver, now: Date.now() },
-  { kind: "git", url: "https://github.com/pmdroid/skills.git", subfolder: "review-paws" },
-  { agents: ["claude"] },
-);
 await saveHook(
   db,
   {
     id: "hook_guard",
     event: "before_shell",
     matcher: null,
-    command: '"$PAWS_SKILL_DIR/guard-secrets.sh"',
+    command: "./scripts/guard-secrets.sh",
     timeoutSeconds: 10,
     agents: ["claude"],
-    skill: "review-paws",
   },
   Date.now(),
 );
@@ -63,15 +51,6 @@ const server = Bun.serve({
         authenticatedAt: Date.now(),
         workspaces: [{ id: "workspace", name: "Team workspace", role: "admin" }],
       });
-    if (url.pathname === "/api/settings/skills")
-      return (await handleSkillSettingsRequest(req, {
-        store: db,
-        root: skillsRoot,
-        resolver,
-        csrfToken: "synthetic-csrf",
-        role: "admin",
-        audit: async () => {},
-      }))!;
     if (url.pathname === "/api/settings/hooks")
       return (await handleHookSettingsRequest(req, {
         store: db,
@@ -93,7 +72,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await page.goto(`http://127.0.0.1:${server.port}/workspace/brief`);
   await page.getByRole("heading", { name: "Hooks" }).waitFor();
-  await page.getByText('"$PAWS_SKILL_DIR/guard-secrets.sh"').waitFor();
+  await page.getByText("./scripts/guard-secrets.sh").waitFor();
   await page.locator("#hook-add > summary").click();
   await page.getByLabel("Event").selectOption("after_edit");
   await page.getByLabel("Command").fill("bun run fmt");

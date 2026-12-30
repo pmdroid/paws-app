@@ -11,23 +11,51 @@ You need to be an admin, and this Paws must have exactly one workspace.
 1. Open **Workspace › Plugins**.
 2. Under **Install a plugin**, enter the package name and an exact version, then select **Check package**.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
-4. Select **Restart Paws** at the top of the page. Until then the plugin shows **Starts after a restart**. You can install more plugins first and [restart once](#restart-paws).
+4. If the plugin shows **Starts after a restart**, select **Restart Paws** at the top of the page. You can install more plugins first and [restart once](#restart-paws). Any other plugin runs at once.
 
-A tracker then gets its page under **Workspace › Plugins**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues needs [GitHub](github-app.md), and on its page you [turn it on for each repository](setup-without-an-issue-source.md#start-work-from-github-issues). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own after the restart. If you install more than one of a kind, the last one installed runs. Set up the cost export on the **Costs** page, and [OpenTelemetry](configuration.md#opentelemetry) on its page under **Workspace › Plugins**.
+### Which plugins need a restart
+
+Coding agents, inference providers, agent tools, event plugins, secrets plugins, connected apps such as Hoot, exports and checks start and stop while Paws runs. A plugin that you remove finishes the work it is doing first.
+
+GitHub, trackers, networks and VM providers need a restart after you install, update or remove them. Paws sets up their sign-in pages, webhook addresses and running VMs once, when it starts.
+
+Restart the web service after changing its environment. Installing or updating the Hoot package alone keeps existing links, approvals and webhook subscriptions. The [Hoot guide](../packages/plugin-hoot/README.md) covers upgrades and rollback.
+
+### Choose the provider of an agent
+
+A coding agent needs an inference provider, the service that runs its models. When you install Claude, Codex or OpenCode, Paws asks which provider it should use. The usual one is chosen for you: Anthropic for Claude, OpenAI for Codex and OpenCode Console for OpenCode. The list has the other providers that work with the agent. Paws installs the one you choose together with the agent, and the agent uses it wherever [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml) names no provider. You can change it later on the agent's page.
+
+The provider also decides how people sign in:
+
+| Provider         | Plan                                   | API key |
+| ---------------- | -------------------------------------- | ------- |
+| Anthropic        | Claude plan, for Claude                | Yes     |
+| OpenAI           | ChatGPT plan, for Codex                | Yes     |
+| OpenRouter       | No                                     | Yes     |
+| OpenCode Console | OpenCode Console account, for OpenCode | No      |
+| Google AI plan   | Google AI plan, for OpenCode           | No      |
+
+Each person [signs in](runner-enrollment.md#sign-in-to-agent-accounts) under **Settings › Agent accounts**. An admin can switch each provider on or off for the workspace under **Workspace › Plugins**.
+
+### Plugins that Paws installs itself
+
+When a `paws.yaml` names one of our own agents or providers that isn't installed, Paws installs it, and an agent's usual provider with it. The work then waits until someone signs in. Paws does this only for [our own plugins](#install-our-plugins). A plugin from anyone else needs an admin. If you remove an agent that a `paws.yaml` still names, Paws installs it again when work needs it, so take it out of the file first.
+
+### Set up the plugin
+
+A tracker then gets its page under **Workspace › Plugins**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues needs [GitHub](github-app.md), and on its page you [turn it on for each repository](setup-without-an-issue-source.md#start-work-from-github-issues). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own. If you install more than one of a kind, the last one installed runs. Set up the cost export on the **Costs** page, and [OpenTelemetry](configuration.md#opentelemetry) on its page under **Workspace › Plugins**.
 
 During a turn, the agent reads pull requests, issues and logs with `gh` through the plugin of your code host. If you use a code host whose plugin doesn't offer this, the agent works without `gh` and its instructions say so.
 
 A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin). For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
-Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's sign-in, models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
-
-An inference provider is a service that runs models, such as Anthropic, OpenAI or OpenRouter. An admin can switch each one on or off for the workspace under **Workspace › Plugins**. An agent works with a provider's API key when [`provider` in paws.yaml](configuration.md#choose-the-agents-in-pawsyaml) names it. You save each provider's key once, under [Settings › Agent accounts](runner-enrollment.md#sign-in-to-agent-accounts), for all agents.
+Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
 ## Find a plugin and its settings
 
 **Workspace › Plugins** lists every installed plugin with its version, state and health, grouped by the job it does: trackers and code, agents and models, checks, machines, tools and secrets, and reports. Select a name to open the plugin's page. The settings search also finds a plugin by the name of a setting or by its help text.
 
-A plugin's page shows its state and health, its buttons, its links and addresses, its secrets, its settings and, for admins, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and an admin can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Members see the same list and pages without anything to change.
+A plugin's page shows its state and health, its buttons, its links and addresses, its secrets, its settings, its log and a way to remove it. A plugin that is off or can't start keeps its page. The page says why it doesn't run, and you can still change its settings. Hetzner is an exception: it stores its settings itself, so they only show while it runs. Only admins can open these pages. What a member sets for themselves is under **Settings › Connections**.
 
 Not every plugin has all of these parts:
 
@@ -45,34 +73,40 @@ What you set only for yourself, such as your own account at a service, is under 
 
 These plugins have their own packages:
 
-| Plugin            | Folder                          | Package                              |
-| ----------------- | ------------------------------- | ------------------------------------ |
-| GitHub            | `packages/plugin-github`        | `@pmdroid/paws-plugin-github`        |
-| Claude            | `packages/plugin-claude`        | `@pmdroid/paws-plugin-claude`        |
-| Codex             | `packages/plugin-codex`         | `@pmdroid/paws-plugin-codex`         |
-| OpenCode          | `packages/plugin-opencode`      | `@pmdroid/paws-plugin-opencode`      |
-| exe.dev           | `packages/plugin-exe-dev`       | `@pmdroid/paws-plugin-exe-dev`       |
-| Boat              | `packages/plugin-boat`          | `@pmdroid/paws-plugin-boat`          |
-| Hetzner           | `packages/plugin-hetzner`       | `@pmdroid/paws-plugin-hetzner`       |
-| Linear            | `packages/plugin-linear`        | `@pmdroid/paws-plugin-linear`        |
-| Jira              | `packages/plugin-jira`          | `@pmdroid/paws-plugin-jira`          |
-| GitHub Issues     | `packages/plugin-github-issues` | `@pmdroid/paws-plugin-github-issues` |
-| Anthropic         | `packages/plugin-anthropic`     | `@pmdroid/paws-plugin-anthropic`     |
-| OpenAI            | `packages/plugin-openai`        | `@pmdroid/paws-plugin-openai`        |
-| OpenRouter        | `packages/plugin-openrouter`    | `@pmdroid/paws-plugin-openrouter`    |
-| 1Password         | `packages/plugin-1password`     | `@pmdroid/paws-plugin-1password`     |
-| MCP servers       | `packages/plugin-mcp`           | `@pmdroid/paws-plugin-mcp`           |
-| Default branch CI | `packages/plugin-ci-main`       | `@pmdroid/paws-plugin-ci-main`       |
-| Sentry            | `packages/plugin-sentry`        | `@pmdroid/paws-plugin-sentry`        |
-| Hoot              | `packages/plugin-hoot`          | `@pmdroid/paws-plugin-hoot`          |
-| Cost export       | `packages/plugin-cost-export`   | `@pmdroid/paws-plugin-cost-export`   |
-| OpenTelemetry     | `packages/plugin-opentelemetry` | `@pmdroid/paws-plugin-opentelemetry` |
+| Plugin                 | Folder                             | Package                                 |
+| ---------------------- | ---------------------------------- | --------------------------------------- |
+| GitHub                 | `packages/plugin-github`           | `@pmdroid/paws-plugin-github`           |
+| Claude                 | `packages/plugin-claude`           | `@pmdroid/paws-plugin-claude`           |
+| Codex                  | `packages/plugin-codex`            | `@pmdroid/paws-plugin-codex`            |
+| OpenCode               | `packages/plugin-opencode`         | `@pmdroid/paws-plugin-opencode`         |
+| exe.dev                | `packages/plugin-exe-dev`          | `@pmdroid/paws-plugin-exe-dev`          |
+| Boat                   | `packages/plugin-boat`             | `@pmdroid/paws-plugin-boat`             |
+| Hetzner                | `packages/plugin-hetzner`          | `@pmdroid/paws-plugin-hetzner`          |
+| Linear                 | `packages/plugin-linear`           | `@pmdroid/paws-plugin-linear`           |
+| Jira                   | `packages/plugin-jira`             | `@pmdroid/paws-plugin-jira`             |
+| GitHub Issues          | `packages/plugin-github-issues`    | `@pmdroid/paws-plugin-github-issues`    |
+| Anthropic              | `packages/plugin-anthropic`        | `@pmdroid/paws-plugin-anthropic`        |
+| OpenAI                 | `packages/plugin-openai`           | `@pmdroid/paws-plugin-openai`           |
+| OpenRouter             | `packages/plugin-openrouter`       | `@pmdroid/paws-plugin-openrouter`       |
+| OpenCode Console       | `packages/plugin-opencode-console` | `@pmdroid/paws-plugin-opencode-console` |
+| Google AI plan         | `packages/plugin-google-ai-plan`   | `@pmdroid/paws-plugin-google-ai-plan`   |
+| 1Password              | `packages/plugin-1password`        | `@pmdroid/paws-plugin-1password`        |
+| MCP servers            | `packages/plugin-mcp`              | `@pmdroid/paws-plugin-mcp`              |
+| Rule suggestions       | `packages/plugin-rule-suggestions` | `@pmdroid/paws-plugin-rule-suggestions` |
+| Default branch CI      | `packages/plugin-ci-main`          | `@pmdroid/paws-plugin-ci-main`          |
+| Rulecheck              | `packages/plugin-rulecheck`        | `@pmdroid/paws-plugin-rulecheck`        |
+| Sentry                 | `packages/plugin-sentry`           | `@pmdroid/paws-plugin-sentry`           |
+| Hoot                   | `packages/plugin-hoot`             | `@pmdroid/paws-plugin-hoot`             |
+| Budget alerts for chat | `packages/plugin-alert-chat`       | `@pmdroid/paws-plugin-alert-chat`       |
+| Budget alerts by email | `packages/plugin-alert-email`      | `@pmdroid/paws-plugin-alert-email`      |
+| Cost export            | `packages/plugin-cost-export`      | `@pmdroid/paws-plugin-cost-export`      |
+| OpenTelemetry          | `packages/plugin-opentelemetry`    | `@pmdroid/paws-plugin-opentelemetry`    |
 
-The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, then [restart Paws](#restart-paws) once. The page says where a plugin comes from:
+The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, and [restart Paws](#restart-paws) once if the page asks for it. The page says where a plugin comes from:
 
 - **A version alone:** the package comes from npm, and its checksum has to match the one that this Paws knows.
-- **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, [update it](#update-a-plugin) to build it again.
-- **Install it from a file:** the plugin isn't on npm yet, and Paws runs from a package without its source. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
+- **Built from this Paws' source** means the plugin comes from the same revision as Paws. The Linux executable carries prebuilt packages for plugins without pinned npm releases. Install them offline under **Available**. A source checkout builds the plugin on demand. [Update it](#update-a-plugin) after upgrading Paws.
+- **Install it from a file** appears when neither a compatible release nor a local package is available. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
 
 ### Build our plugins as files
 
@@ -85,7 +119,7 @@ bun install --frozen-lockfile
 bun run paws plugin pack packages/plugin-claude packages/plugin-jira
 ```
 
-Each file is in the `dist` folder of its plugin. Sign in to Paws, [install each file](#install-a-plugin-from-a-file) under **Workspace › Plugins** and restart Paws once.
+Each file is in the `dist` folder of its plugin. Sign in to Paws, [install each file](#install-a-plugin-from-a-file) under **Workspace › Plugins** and restart Paws once if the page asks for it.
 
 If Paws runs from this repository, stop it and install the folders directly instead:
 
@@ -106,9 +140,20 @@ What happens in the tracker meanwhile depends on the tracker:
 - **GitHub Issues:** Paws can't catch up. If someone sets the start label or closes an issue while the package is missing, set the label again or close the work in Paws.
 - **Hoot:** its calls fail until the package runs.
 
+### Send budget alerts to chat or email
+
+Under **Workspace › Plugins**, install **Budget alerts for chat**, **Budget alerts by email** or both. Open **Costs › Settings › Budget alerts** as a workspace admin.
+
+- For Slack, Discord or Microsoft Teams, choose a service and enter its incoming webhook address. Changing the service requires a new address.
+- For email, enter the mail server, port, user, password, sender and up to 20 recipients. Use port 465 for direct TLS or a port that offers STARTTLS. Changing the server, port or user requires the password again.
+
+Save each destination and use **Send test**. Turn on the destinations that should receive monthly warnings and save them. Warnings also appear on **Alerts**.
+
+When upgrading, install the packages for your existing destinations. Paws keeps addresses, passwords, delivery history and pending messages. If a package is missing, that destination waits for the package. Other deliveries continue. To stop pending messages, turn off that destination in **Costs**. Removing the destination also deletes its saved credentials.
+
 ## Update a plugin
 
-Paws never updates a plugin by itself. Open **Update or remove** under **Workspace › Plugins**, select **Update** next to the plugin, enter the new version and [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. If the new version can't use the saved settings, the work stops and says so.
+Paws never updates a plugin by itself. Open **Update or remove** under **Workspace › Plugins**, select **Update** next to the plugin, enter the new version and, if the page asks for it, [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. If the new version can't use the saved settings, the work stops and says so.
 
 An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
@@ -119,7 +164,7 @@ Use a file to try a plugin that you are building, without publishing it.
 1. Run `paws plugin pack <folder>` with the plugin's source folder. It builds the plugin and writes one `.tgz` file to the `dist` folder.
 2. Open **Workspace › Plugins** and choose that file under **Install a plugin**.
 3. Read what the plugin is and what it needs, then select **Install plugin**.
-4. [Restart Paws](#restart-paws).
+4. [Restart Paws](#restart-paws) if the page asks for it.
 
 On the computer that runs Paws, `paws plugin install <folder>` does steps 1 to 3. It also takes the file. Run it as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`. If Paws keeps its database itself, stop Paws first. With your own Postgres, Paws can keep running.
 
@@ -129,7 +174,7 @@ Raise the version of a check for each new build, because Closeout keeps a check'
 
 ## Remove a plugin
 
-Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. Then [restart Paws](#restart-paws). Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. To turn the cost export off for good, do that on its page before you remove it. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
+Select **Remove** on the plugin's page, or under **Update or remove** on the Plugins page. If the page asks for it, [restart Paws](#restart-paws) then. Paws refuses while the plugin is in use: disconnect a tracker, remove an agent's accounts, or wait until a provider's VMs are deleted. A check stays while open work needs it, so finish or cancel that work first. An export can always be removed. Nothing is exported until one is installed again, and its settings stay stored. To turn the cost export off for good, do that on its page before you remove it. GitHub can be removed too: its connection stays stored, and work on your repositories waits until you install it again. A tracker or an agent that isn't running can be removed too. Its connection or accounts stay stored for when you install it again. To drop a tracker's connection as well, install the tracker, disconnect it and then remove it.
 
 ## Restart Paws
 
@@ -240,7 +285,7 @@ export const definition = definePlugin({
 - Your plugin's `runAction(id, context)` answers a button with `{ kind: "status", state, facts }`, `{ kind: "message", text }` or, for a `connect` button, `{ kind: "open", url }`. The context has the values and secrets of the form, also those that aren't saved yet, so don't keep them.
 - For an issue provider, Paws answers the buttons `connect`, `check`, `disconnect`, `link` and `unlink` itself. It calls your `start`, `callback`, `disconnect` and `identify` for them. It also says when the tracker or a member's account is connected, and fills in the `webhook-url` and `callback-url` addresses. Declare the ones you want, and write `runAction` only for others.
 - Paws stops waiting after 20 seconds. End your work when `context.signal` does.
-- A button is for admins. `adminOnly: false` shows it to members too. A button with `scope: "member"` acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
+- A button is on the plugin's page, for admins. A button with `scope: "member"` is under **Settings › Connections** and acts for the person who presses it, whose ID is `context.memberId`. `confirm` is a question to answer first.
 - With `when: "connected"` or `when: "disconnected"` a button shows only in that state. Your plugin says which one it is in `settingsStatus(context)`, and may add facts to show. The page waits for it, so read only what is saved.
 - A preset fills the form. Nothing is saved until an admin selects **Save settings**.
 - For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.
@@ -321,6 +366,16 @@ secrets:
 ```
 
 The default target is `checks`. Each value the agent may read requires an explicit `agent` target. A [live preview](closeout-policy.md#review-a-live-preview) can restrict its list further with `preview.secrets`. On the plugin page, choose a repository to see names by target. A missing or unauthorized value stops the run. The service account token stays on the Paws host.
+
+## Suggest Closeout rules
+
+Install **Rule suggestions** under **Workspace › Plugins**, turn on **Enable suggestions** and save. An admin with repository access can choose a repository or local folder on that page. **Collect** uses the [background helper](configuration.md#background-helpers) to look for repeatable checks in repository guidance, merged pull request discussions from the past 90 days and saved review examples. A local folder uses the main branch of the copy Paws keeps. Collection needs no runner. Choose **Refresh** to see the result, then expand **Sources** to inspect the evidence.
+
+To remember examples from accepted reviews, include `agent-tool:rule-suggestions` in `tools` in `.agents/paws.yaml`. **Remember findings by default** also covers repositories that omit `tools`. Paws keeps short excerpts and references from non-blocking findings, up to 100 findings and 32 work items per finding in each repository, with a total limit of 1 MiB. A warning means some examples may be missing. Recording an example spends no helper budget and starts no work.
+
+Select the rules you want and choose **Keep selected rules**. Paws creates one coding task to write the checks, prove them at the collected commit and put the changes through Closeout. You can read the last successful collection after a failed attempt. A new successful collection replaces it.
+
+After upgrading, opening a repository imports its previously saved collection and any linked work. An interrupted request needs a new **Collect**. Paws keeps the original data for recovery, including when it reports an invalid or oversized collection. Turn the plugin off to stop collection. Reinstall and enable the same package to see saved results again. Existing repository checks keep running with the plugin off or removed.
 
 ## Connect a read-only MCP server
 

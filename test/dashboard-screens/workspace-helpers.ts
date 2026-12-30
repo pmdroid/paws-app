@@ -7,16 +7,29 @@ const helpers = {
   provider: "north",
   label: "North",
   model: "north-small-2",
+  embeddingModel: null,
   limit: 10000000,
   enabled: true,
   status: "ready",
   used: 25400,
   providers: [
-    { name: "north", label: "North", models: ["north-large-2", "north-small-2"] },
-    { name: "south", label: "South", models: [] },
+    {
+      embeddings: true,
+      name: "north",
+      label: "North",
+      models: ["north-large-2", "north-small-2"],
+      state: "ready",
+    },
+    { embeddings: true, name: "south", label: "South", models: [], state: "ready" },
+    { embeddings: true, name: "east", label: "East", models: [], state: "no-key" },
+    { embeddings: true, name: "west", label: "West", models: [], state: "provider-off" },
   ],
-  withoutKey: ["East"],
 };
+const withoutKey = (...names: string[]) =>
+  helpers.providers.map((entry) => ({
+    ...entry,
+    ...(names.includes(entry.name) && { state: "no-key" }),
+  }));
 const api = (body: object) => ({ ...statusApi(), "/api/settings/helpers": body });
 
 export default [
@@ -28,8 +41,7 @@ export default [
     api: api({
       ...helpers,
       ...{ provider: null, label: null, model: "", status: "no-provider", used: 0 },
-      providers: [],
-      withoutKey: ["North", "South"],
+      providers: withoutKey("north", "south"),
     }),
   },
   {
@@ -39,8 +51,7 @@ export default [
     api: api({
       ...helpers,
       status: "no-key",
-      providers: helpers.providers.slice(1),
-      withoutKey: ["North", "East"],
+      providers: withoutKey("north"),
     }),
   },
   {

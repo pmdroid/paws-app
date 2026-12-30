@@ -1,6 +1,17 @@
 import { expect, test } from "bun:test";
 import { createBodyReader, readWebhookBody } from ".";
 
+test("empty and populated bodies can be passed directly to a Response", async () => {
+  for (const body of [undefined, "京都"]) {
+    const request = new Request("https://paws.example", { method: "POST", body });
+    const result = await readWebhookBody(request, 1024);
+    if (result instanceof Response) throw new Error(await result.text());
+    const bytes: Buffer<ArrayBuffer> = result;
+    expect(bytes.buffer).toBeInstanceOf(ArrayBuffer);
+    expect(await new Response(bytes).text()).toBe(body ?? "");
+  }
+});
+
 function pendingBody(signal?: AbortSignal) {
   let cancelled = false;
   const request = new Request("https://paws.example/webhooks/github", {

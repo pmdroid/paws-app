@@ -4,6 +4,7 @@ export default [
   "db",
   "evidence",
   "journal",
+  "http-contract",
   "run-files",
   "session-controls",
   "webhook-body",

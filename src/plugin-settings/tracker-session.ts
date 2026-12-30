@@ -1,6 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import {
   DEFAULT_TRACKER_SESSION,
+  projectTimingSteps,
+  PROJECT_TRACKER,
   itemOwnerScopeRowSteps,
   SESSION_DONE,
   workspaceMemberUsableWhere,
@@ -33,7 +35,7 @@ function* usableMemberSteps(q: Q, workspaceId: string, userId: string | null) {
 }
 
 /* Invariant: A value the tracker doesn't declare, or declares differently, counts as the default. */
-function sessionOf(values: PluginValues): TrackerSession {
+export function sessionOf(values: PluginValues): TrackerSession {
   const { updates, mirrorQuestions, sessionDone, sessionQuietMinutes: quiet } = values;
   const { sessionQuietMinutes } = DEFAULT_TRACKER_SESSION;
   return {
@@ -54,7 +56,7 @@ export function trackerSessionReader(
     const { workItem } = q.t;
     const item = yield* q.one(
       q.orm
-        .select({ tracker: workItem.issueProvider })
+        .select({ tracker: workItem.issueProvider, projectId: workItem.projectId })
         .from(workItem)
         .where(eq(workItem.id, itemId)),
     );
@@ -71,6 +73,10 @@ export function trackerSessionReader(
           userId!,
         ])
       : null;
-    return sessionOf({ ...values, ...own?.rows[0]?.effective });
+    const timing =
+      item?.tracker === PROJECT_TRACKER && item.projectId
+        ? yield* projectTimingSteps(q, workspaceId, item.projectId)
+        : null;
+    return sessionOf({ ...values, ...own?.rows[0]?.effective, ...timing });
   };
 }

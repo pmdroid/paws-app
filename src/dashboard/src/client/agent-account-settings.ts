@@ -1,5 +1,8 @@
+import { agentSummary } from "./account-summary";
+import { workspaceReader } from "./workspace-identity";
+import type { ViewStatus } from "./issue-tracker";
 import type { InstalledAgent } from "../agents";
-import type { AgentAccountUsage } from "../contract";
+import type { AgentAccountUsage, SetupResponse } from "../contract";
 import { journalCaught } from "../journal";
 import { openAgentDeviceDialog } from "./agent-device-dialog";
 import { signInOption } from "./agent-sign-in-options";
@@ -17,6 +20,8 @@ import { renderMarkup } from "./theme";
 import {
   gridRow,
   settingsChoice,
+  settingsFold,
+  settingsHelp,
   settingsRow,
   settingsSection,
   statusGlyph,
@@ -42,23 +47,25 @@ export type CentralAccount = {
 export type AccountsView = {
   canManage: boolean;
   offAgents?: string[];
+  requirements?: Record<string, keyof typeof policyNames>;
+  expanded?: Set<string>;
   accounts: CentralAccount[] | null;
   providers: ProviderKey[];
   /* Why: Null until the list loads. Accounts then show without sign-in, never as "not installed". */
   agents: InstalledAgent[] | null;
-  runners: Record<string, string> | null;
   busy: string | null;
   error: string | null;
   rowError?: { id: string; message: string } | null;
   confirm: string | null;
   removing?: string | null;
+  checkedKey?: string | null;
   editingKey?: string | null;
   open?: string | null;
   admin?: boolean;
+  workspacePays?: boolean;
   browser?: { id: string; url: string | null } | null;
 };
 
-const DAY = 86_400_000;
 const NOT_YOURS = new Set([
   "Agent account belongs to another member",
   "Runner belongs to another member",
@@ -87,21 +94,18 @@ export function accountState(account: CentralAccount) {
   return ["merged", "Signed in"] as const;
 }
 
-function accountBadge(account: CentralAccount): string {
+function accountBadge(account: CentralAccount, summary: string): string {
   const [state, label] = accountState(account);
-  return statusGlyph({ state, label });
+  return label === "Signed in" && summary === label ? "" : statusGlyph({ state, label });
 }
 
-function accountStatus(account: CentralAccount, runners: Record<string, string> | null): string {
-  const runner = (id: string | null) => (id ? (runners?.[id] ?? id) : "a runner");
+function accountStatus(account: CentralAccount): string {
   if (account.enabled === false) return "Disabled · runs skip this account";
   const parts: string[] = [];
   if (account.credential?.expiresAt)
     parts.push(`Token valid until ${new Date(account.credential.expiresAt).toLocaleDateString()}`);
   else if (account.credential)
-    parts.push(
-      `Refreshed ${when(account.credential.refreshedAt, true)}${account.credential.runner ? ` by ${runner(account.credential.runner)}` : ""}`,
-    );
+    parts.push(`Refreshed ${when(account.credential.refreshedAt, true)}`);
   if (account.health === "expiring") parts.push("paste a new token to renew it");
   return parts.join(" · ");
 }
@@ -118,15 +122,24 @@ function accountUsage(account: CentralAccount): string {
         : "Allowance reached";
     return `<p class="ds-hint" data-account-usage>${esc(account.email ?? "Email not known")}</p><p class="ds-hint" data-account-allowance>${esc(line)}</p>`;
   }
-  if (!usage) return account.credential ? '<p class="ds-hint">Usage not reported yet</p>' : "";
-  const soon = (time: number) => when(time, time - Date.now() > DAY / 2);
+  if (!usage?.limits.length)
+    return account.credential && !usage?.unavailable
+      ? '<p class="ds-hint">Usage not reported yet</p>'
+      : "";
+  const now = new Date();
   const meters = usage.limits
     .map((limit) => {
-      const used = Math.min(100, Math.max(0, Math.round(limit.usedPercent)));
-      const window =
-        limit.window === "5-hour" ? "5h" : limit.window === "Weekly" ? "7d" : limit.window;
-      const reset = limit.resetsAt === null ? "" : `Resets ${soon(limit.resetsAt)}`;
-      return `<div class="meter-row"><span class="meter-name">${esc(window)}</span><progress class="meter account-meter" max="100" value="${used}" aria-label="${esc(limit.window)} usage"></progress><span class="meter-value">${used}%</span><span class="meter-reset">${esc(reset)}</span></div>`;
+      const used = Math.min(100, Math.max(0, limit.usedPercent));
+      const label = limit.window === "5-hour" ? "5 hours" : limit.window;
+      const reset = limit.resetsAt;
+      const next =
+        reset === null ? "" : when(reset, new Date(reset).toDateString() !== now.toDateString());
+      const percent = used > 0 && used < 1 ? "&lt;1" : Math.floor(used);
+      return `<div class="meter-row">
+        <div class="meter-label"><span>${esc(label)}</span><strong>${percent}% used</strong></div>
+        <progress class="meter account-meter" max="100" value="${used}" aria-label="${esc(limit.window)} usage"></progress>
+        ${next ? `<span class="meter-reset">Resets ${esc(next)}</span>` : ""}
+      </div>`;
     })
     .join("");
   return `<div class="acct-usage" data-account-usage>${meters}</div>`;
@@ -135,13 +148,18 @@ function accountUsage(account: CentralAccount): string {
 function usageUpdated(account: CentralAccount): string {
   const usage = account.usage;
   if (!usage || account.enabled === false || account.allowance) return "";
-  const minutes = Math.max(0, Math.floor((Date.now() - usage.observedAt) / 60_000));
-  const freshness =
-    usage.unavailable ?? (usage.stale ? "Usage may be out of date" : `Updated ${minutes} min ago`);
+  const warning = usage.unavailable ?? (usage.stale ? "Usage may be out of date" : "");
   const checked = Number.isFinite(usage.observedAt)
-    ? ` title="Checked ${esc(when(usage.observedAt, true))}"`
+    ? settingsHelp(
+        "usage",
+        "Last checked " +
+          new Date(usage.observedAt).toLocaleString() +
+          ". Usage is the share of each limit already used.",
+      )
     : "";
-  return `<span class="ds-hint"${checked}>${esc(freshness)}</span>`;
+  return (
+    checked + (warning ? `<span class="ds-hint" data-usage-warning>${esc(warning)}</span>` : "")
+  );
 }
 
 type SignInKind = InstalledAgent["signIns"][number]["kind"];
@@ -186,14 +204,17 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
     `<button class="btn compact${kind}" type="button" data-account-action="${action}"${disabled}>${text}</button>`;
   const buttons = (...html: string[]) => `<div class="acct-buttons">${html.join("")}</div>`;
   const status = account.credential
-    ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account, view.runners))}</p>`
+    ? `<p class="ds-hint" data-account-status>${esc(accountStatus(account))}</p>`
     : "";
   const agent = view.agents?.find(({ id }) => id === account.agent);
   const signIn = account.credential
     ? settingsRow({ label: "Sign-in" }, `${buttons(button("sign-out", "Sign out"))}${status}`)
     : "";
   const again =
-    agent && account.credential && account.enabled !== false
+    agent &&
+    view.requirements?.[account.agent] !== "api_key" &&
+    account.credential &&
+    account.enabled !== false
       ? agent.signIns
           .filter(({ kind }) => kind !== "browser")
           .map((method) =>
@@ -201,7 +222,7 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
           )
       : [];
   const extra = settingsChoice({
-    kind: "checkbox",
+    kind: "toggle",
     label: "Keep running on extra usage",
     defaultChecked: account.extraUsage,
     disabled: Boolean(busy),
@@ -211,7 +232,12 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
   return `<div class="acct-panel">${[
     signIn,
     ...again,
-    agent?.supports.extraUsage ? settingsRow({ label: "Extra usage" }, extra) : "",
+    agent?.supports.extraUsage
+      ? settingsRow(
+          { label: "Extra usage", hint: "Your provider may bill usage beyond the subscription." },
+          extra,
+        )
+      : "",
     settingsRow(
       { label: "Account" },
       buttons(
@@ -222,11 +248,11 @@ function accountPanel(account: CentralAccount, view: AccountsView, busy: string)
   ].join("")}</div>`;
 }
 
-function accountRow(account: CentralAccount, view: AccountsView) {
+function accountRow(account: CentralAccount, view: AccountsView, summary: string) {
   const name = esc(agentName(view.agents ?? [], account.agent));
   const title = esc(accountTitle(account, view));
   const busy = view.busy ? " disabled" : "";
-  const status = view.canManage ? "" : accountStatus(account, view.runners);
+  const status = view.canManage ? "" : accountStatus(account);
   const statusLine = status ? `<p class="ds-hint" data-account-status>${esc(status)}</p>` : "";
   const error =
     view.rowError?.id === account.id
@@ -264,13 +290,15 @@ function accountRow(account: CentralAccount, view: AccountsView) {
       role: "group",
       "aria-label": `${agentName(view.agents ?? [], account.agent)} account`,
     },
-    `<div class="acct-title"><strong>${title}</strong>${usageUpdated(account)}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account)}<div class="acct-manage">${manage}</div>`,
+    `<div class="acct-title"><strong>${title}</strong>${usageUpdated(account)}${statusLine}</div><div class="acct-detail">${detail}</div>${accountBadge(account, summary)}<div class="acct-manage">${manage}</div>`,
   );
   const panel = open || [view.confirm, view.removing].includes(account.id);
   return `<li class="acct-item" data-account-id="${esc(account.id)}">${row}${error}${view.canManage && panel ? accountPanel(account, view, busy) : ""}</li>`;
 }
 
 function keyError({ name }: ProviderKey, view: AccountsView): string {
+  if (view.checkedKey === name)
+    return '<p class="ds-hint" role="status" data-key-checked>Key accepted</p>';
   return view.rowError?.id === providerKeyInput(name)
     ? `<p class="acct-error" role="alert" data-key-error>${esc(view.rowError.message)}</p>`
     : "";
@@ -292,12 +320,100 @@ function signInOptions(
     admin: view.admin === true,
   };
   const options = agent.signIns.map((method) =>
-    signInOption(agent, method, { busy: Boolean(view.busy), browser: open }),
+    signInOption(agent, method, { busy: Boolean(view.busy), personal: true, browser: open }),
   );
   return `<div class="acct-panel" data-sign-in-options="${esc(agent.id)}"${account ? ` data-option-account="${esc(account.id)}"` : ""}>${options.join("")}</div>`;
 }
 
+const policyNames = {
+  api_key: "API key",
+  subscription: "Subscription",
+  either: "Subscription or API key",
+};
+
+function accountGroups(view: AccountsView): string {
+  const agents = view.agents ?? [];
+  const accounts = view.accounts ?? [];
+  const removed = new Set(accounts.map(({ agent }) => agent));
+  for (const { id } of agents) removed.delete(id);
+  const required: string[] = [];
+  const optional: string[] = [];
+  const available = [...agents, ...Array.from(removed, (id) => ({ id, signIns: null }))];
+  const active = available.find(({ id }) => view.requirements?.[id])?.id ?? available[0]?.id;
+  for (const agent of available) {
+    const { id, signIns } = agent;
+    const account = accounts.find((row) => row.agent === id);
+    const off = view.offAgents?.includes(id);
+    const label = agentName(agents, id);
+    const rule = view.requirements?.[id];
+    const method = rule && policyNames[rule];
+    const option =
+      signIns && !off && rule !== "api_key"
+        ? signInOptions(agent as InstalledAgent, account, view)
+        : "";
+    const key =
+      rule !== "subscription" &&
+      view.providers.find((p) => p.saved && p.state === "ready" && p.agents.includes(label));
+    const note = off
+      ? "Off for this workspace"
+      : !view.agents
+        ? ""
+        : !signIns
+          ? "This agent is not installed. Its saved accounts cannot run."
+          : rule === "api_key"
+            ? "Use a compatible provider key below."
+            : !signIns.length
+              ? rule === "subscription"
+                ? "No installed provider has a plan login for this agent. Ask an admin to check the requirement."
+                : "No installed provider has a login for this agent. Save a key under Providers."
+              : "";
+    if (!account && !note && !option && !key && !rule) continue;
+    const value = off
+      ? "Off"
+      : !signIns
+        ? "Not installed"
+        : account?.signingIn
+          ? "Signing in"
+          : account?.credential && rule !== "api_key"
+            ? accountState(account)[1]
+            : key
+              ? (key.key?.label ?? key.label) + " · Connected"
+              : rule
+                ? "Sign in"
+                : "Optional";
+    const policy = method
+      ? settingsRow(
+          {
+            label: "Workspace requirement",
+            help: "Only the allowed methods are shown.",
+          },
+          method,
+        )
+      : "";
+    const list = account
+      ? `<ol class="acct-list" data-agent-group="${esc(id)}">${accountRow(account, view, value)}</ol>`
+      : "";
+    const fold = settingsFold(
+      {
+        id: "personal-agent-" + id,
+        label,
+        value,
+        open: view.expanded ? view.expanded.has(id) : id === active,
+      },
+      policy + (note ? `<p class="acct-message">${note}</p>` : "") + list + option,
+    );
+    (rule ? required : optional).push(fold);
+  }
+  const group = (heading: string, rows: string[]) =>
+    rows.length
+      ? `<section class="acct-group">${settingsSection(heading)}${rows.join("")}</section>`
+      : "";
+  return group("Required by your workspace", required) + group("Optional accounts", optional);
+}
+
 export function renderAgentAccountSettings(view: AccountsView): string {
+  if (view.workspacePays)
+    return `<section class="acct-page">${agentAccountsHeader()}<p class="acct-message" data-workspace-pays>Your workspace pays for agent work. You don't need an agent account.</p></section>`;
   const message = view.error
     ? `<p class="acct-message acct-error" role="alert">${esc(view.error)}</p>`
     : view.busy
@@ -305,40 +421,27 @@ export function renderAgentAccountSettings(view: AccountsView): string {
       : "";
   if (!view.accounts)
     return `<section class="acct-page">${agentAccountsHeader()}${message}</section>`;
-  const { accounts } = view;
   const agents = view.agents ?? [];
-  const removed = new Set(accounts.map(({ agent }) => agent));
-  for (const { id } of agents) removed.delete(id);
-  const groups = [...agents, ...Array.from(removed, (id) => ({ id, signIns: null }))]
-    .map((agent) => {
-      const { id, signIns } = agent;
-      const account = accounts.find((row) => row.agent === id);
-      const off = view.offAgents?.includes(id);
-      const note = off
-        ? "Off for this workspace"
-        : !view.agents
-          ? ""
-          : !signIns
-            ? "This agent is not installed. Its saved accounts cannot run."
-            : !signIns.length
-              ? "This agent has no login of its own."
-              : "";
-      const options = signIns && !off ? signInOptions(agent as InstalledAgent, account, view) : "";
-      if (!account && !note && !options) return "";
-      const list = account
-        ? `<ol class="acct-list" data-agent-group="${esc(id)}">${accountRow(account, view)}</ol>`
-        : "";
-      return `<section class="acct-group">${settingsSection(agentName(agents, id))}${note && `<p class="acct-message">${note}</p>`}${list}${options}</section>`;
-    })
-    .join("");
-  const keys = view.providers.length
-    ? `<section class="acct-group" data-providers>${settingsSection("Providers")}<p class="acct-message">One key per provider. Every agent that works with the provider can use it.</p><div class="acct-panel">${view.providers.map((key) => `${keyError(key, view)}${providerKeyRow(key, view.editingKey === key.name, Boolean(view.busy))}`).join("")}</div></section>`
+  const groups = accountGroups(view);
+  /* Why: Keep a saved key removable after a policy change, even if no agent can use it for new work. */
+  const providers = view.providers.filter(
+    (provider) =>
+      provider.saved ||
+      !view.agents ||
+      !provider.agents.length ||
+      provider.agents.some((label) => {
+        const agent = agents.find((entry) => entry.label === label);
+        return !agent || view.requirements?.[agent.id] !== "subscription";
+      }),
+  );
+  const keys = providers.length
+    ? `<section class="acct-group" data-providers>${settingsSection("Providers", "Save one personal API key per provider. Compatible agents share it when workspace policy allows API keys.")}<div class="acct-panel">${providers.map((key) => `${keyError(key, view)}${providerKeyRow(key, view.editingKey === key.name, Boolean(view.busy))}`).join("")}</div></section>`
     : "";
   const wide = view.accounts.some((account) => accountState(account)[1].length > 10);
-  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}${accountPlugins(view.agents, view.providers)}</section>`;
+  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}${view.admin ? accountPlugins(view.agents, view.providers) : ""}</section>`;
 }
 
-export function createAgentAccountSettings(): {
+export function createAgentAccountSettings(summary?: (status: ViewStatus) => void): {
   mount(root: HTMLElement, engine: string | null): void;
 } {
   let root: HTMLElement | null = null;
@@ -348,13 +451,24 @@ export function createAgentAccountSettings(): {
     accounts: null,
     providers: [],
     agents: null,
-    runners: null,
     busy: null,
     error: null,
     confirm: null,
   };
+  let reader = workspaceReader();
+  let headerStatus: ViewStatus | null = null;
   const paint = () => {
-    if (root) renderMarkup(root, renderAgentAccountSettings(view));
+    if (root && reader === workspaceReader()) {
+      const folds = root.querySelectorAll<HTMLDetailsElement>('details[id^="personal-agent-"]');
+      if (folds.length)
+        view.expanded = new Set(
+          [...folds]
+            .filter((fold) => fold.open)
+            .map((fold) => fold.id.slice("personal-agent-".length)),
+        );
+      renderMarkup(root, renderAgentAccountSettings(view));
+      if (headerStatus && root.isConnected) summary?.(headerStatus);
+    }
   };
   const request = async <T>(path: string, method = "GET", body?: unknown): Promise<T> => {
     const response = await fetch(new URL(path, engine!), {
@@ -375,42 +489,48 @@ export function createAgentAccountSettings(): {
     return result as T;
   };
   const load = async () => {
-    const [listing, installed, listed] = await Promise.all([
+    const owner = reader;
+    const [listing, installed, setup] = await Promise.all([
       request<{
         canManage: boolean;
         admin?: boolean;
         accounts: CentralAccount[];
         providers?: ProviderKey[];
         offAgents?: string[];
+        requirements?: AccountsView["requirements"];
       }>("/api/runners/agent-accounts"),
       loadAgents(engine!),
-      Promise.all([
-        request<{ userId: string }>("/api/auth/session"),
-        request<{ runners: { id: string; name: string; ownerUserId: string }[] }>("/api/runners"),
-      ]).catch((error) => {
-        journalCaught(error, "agent-account-settings.load.runners", null);
+      request<SetupResponse>("/api/setup").catch((error) => {
+        journalCaught(error, "agent-account-settings.load.setup", null);
         return null;
       }),
     ]);
+    if (owner !== reader || owner !== workspaceReader()) return;
+    view.workspacePays = setup?.workspacePays === true;
+    headerStatus = view.workspacePays
+      ? { tone: "ok", label: "Workspace pays" }
+      : setup && installed
+        ? agentSummary(setup, installed, listing)
+        : { tone: "warn", label: "Account status unavailable" };
     view.canManage = listing.canManage;
     view.admin = listing.admin === true;
     view.accounts = listing.accounts;
     view.providers = listing.providers ?? [];
     view.offAgents = listing.offAgents ?? [];
+    view.requirements = listing.requirements ?? {};
     view.agents = installed?.agents ?? view.agents;
-    view.runners = listed
-      ? Object.fromEntries(
-          listed[1].runners.flatMap((runner) =>
-            runner.ownerUserId === listed[0].userId ? [[runner.id, runner.name]] : [],
-          ),
-        )
-      : null;
-    if (!listed) view.error = "Your runners could not be loaded. Reload to try again.";
     if (!installed) view.error = UNREADABLE_AGENTS;
   };
   const run = async (busy: string, change?: () => Promise<void>, id?: string) => {
     if (!engine || (view.busy && change)) return;
-    Object.assign(view, { busy, error: null, confirm: null, removing: null, rowError: null });
+    Object.assign(view, {
+      busy,
+      checkedKey: null,
+      error: null,
+      confirm: null,
+      removing: null,
+      rowError: null,
+    });
     paint();
     try {
       await change?.();
@@ -473,6 +593,18 @@ export function createAgentAccountSettings(): {
   const keyPath = (name: string) =>
     `/api/runners/agent-accounts/provider-keys/${encodeURIComponent(name)}`;
   const keyClick = (action: string, name: string) => {
+    view.checkedKey = null;
+    if (action === "check") {
+      void run(
+        "Checking the key…",
+        async () => {
+          await request(keyPath(name) + "/check", "POST");
+          view.checkedKey = name;
+        },
+        providerKeyInput(name),
+      );
+      return;
+    }
     if (action === "remove") {
       const label = view.providers.find((key) => key.name === name)?.label ?? name;
       if (!confirm(`Remove your ${label} key? Work that uses it waits until you save another.`))
@@ -480,11 +612,10 @@ export function createAgentAccountSettings(): {
       void run("Removing the key…", () => request(keyPath(name), "DELETE"), providerKeyInput(name));
       return;
     }
-    view.editingKey = action === "replace" ? name : null;
+    view.editingKey = action === "replace" || action === "add" ? name : null;
     view.rowError = null;
     paint();
-    if (action === "replace")
-      root?.querySelector<HTMLInputElement>(`#${CSS.escape(providerKeyInput(name))}`)?.focus();
+    if (view.editingKey) document.getElementById(providerKeyInput(name))?.focus();
   };
   const target = (element: Element) => {
     const options = element.closest<HTMLElement>("[data-sign-in-options]")?.dataset;
@@ -642,8 +773,19 @@ export function createAgentAccountSettings(): {
       if (root === next && engine === nextEngine) return;
       for (const [name, listener] of Object.entries(listeners))
         root?.removeEventListener(name, listener);
-      if (engine !== nextEngine)
-        view = { ...view, accounts: null, providers: [], error: null, confirm: null, open: null };
+      if (engine !== nextEngine || reader !== workspaceReader()) {
+        reader = workspaceReader();
+        headerStatus = null;
+        view = {
+          canManage: false,
+          accounts: null,
+          agents: null,
+          providers: [],
+          busy: null,
+          error: null,
+          confirm: null,
+        };
+      }
       root = next;
       engine = nextEngine;
       for (const [name, listener] of Object.entries(listeners))

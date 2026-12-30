@@ -12,7 +12,7 @@ const api = {
       { source: "jira", label: "Jira", linked: false },
     ],
   },
-  "/api/settings/plugins": { admin: true, entries: [linearEntry, jiraEntry, gitHubEntry()] },
+  "/api/settings/plugins": { entries: [linearEntry, jiraEntry, gitHubEntry()] },
   "/api/mcp-connections": {
     connections: [
       {
@@ -48,7 +48,6 @@ const api = {
 const linked = {
   ...api,
   "/api/settings/plugins": {
-    admin: true,
     entries: [
       linearEntry,
       gitHubEntry({
@@ -81,6 +80,16 @@ export default [
     },
   },
   {
+    name: "settings-connections-access",
+    path: "/settings/connections",
+    api,
+    widths: [1440, 390],
+    ready: "#mcp-access-laptop",
+    async act(page) {
+      await page.locator("#mcp-access-laptop summary").click();
+    },
+  },
+  {
     name: "settings-connections-mcp",
     path: "/settings/connections",
     api,
@@ -108,7 +117,7 @@ export default [
       "/api/settings/issue-sources/identities": {
         sources: [{ source: "jira", label: "Jira", linked: false }],
       },
-      "/api/settings/plugins": { admin: true, entries: [jiraEntry, gitHubEntry()] },
+      "/api/settings/plugins": { entries: [jiraEntry, gitHubEntry()] },
     },
   },
   {
@@ -118,14 +127,14 @@ export default [
       ...local,
       "/api/auth/session": { ...localSession, codeHostMissing: true },
       "/api/settings/issue-sources/identities": { sources: [] },
-      "/api/settings/plugins": { admin: true, entries: [] },
+      "/api/settings/plugins": { entries: [] },
     },
     widths: [1440, 390],
   },
   {
     name: "settings-connections-plugin",
     path: "/settings/connections",
-    api: { ...api, "/api/settings/plugins": { admin: true, entries: [beacon] } },
+    api: { ...api, "/api/settings/plugins": { entries: [beacon] } },
     ready: "[data-personal-plugin] [aria-label=Language]",
     widths: [1440, 390],
   },

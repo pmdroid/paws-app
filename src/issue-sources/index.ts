@@ -18,3 +18,4 @@ export {
   issueSourceCallbackPath,
   type IssueSourceRoutesOptions,
 } from "./routes";
+export { HTTP_CONTRACTS, sourceContracts } from "./http-contracts";

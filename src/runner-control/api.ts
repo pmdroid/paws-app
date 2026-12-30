@@ -19,7 +19,8 @@ export type RunnerRequestLabels = { route: string; method: string; status_class:
 export type ConnectionTimeout = (seconds: number) => void;
 
 export type RunnerApi = {
-  fetch(request: Request, timeout?: ConnectionTimeout): Promise<Response>;
+  /* Security: `plain` is true only from an http enrollment address; every other caller takes runners over HTTPS alone. */
+  fetch(request: Request, timeout?: ConnectionTimeout, plain?: boolean): Promise<Response>;
   /* Security: Ends the runner's open requests at once. The runner must already be revoked. */
   disconnect(runnerId: string): void;
   /* Security: Ends open requests of every runner that may no longer connect, without waiting for the next check. */
@@ -188,14 +189,14 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
     }
   }
 
-  async function respond(request: Request, timeout: ConnectionTimeout) {
+  async function respond(request: Request, timeout: ConnectionTimeout, plain: boolean) {
     const started = now();
     const unknown = (response: Response) => {
       record(request, started, response.status, false, "");
       return response;
     };
     if (stopped) return unknown(refusal(503));
-    if (new URL(request.url).protocol !== "https:") return unknown(refusal(400));
+    if (!plain && new URL(request.url).protocol !== "https:") return unknown(refusal(400));
     const token = RunnerAccessTokenSchema.safeParse(request.headers.get(RUNNER_TOKEN_HEADER));
     if (!token.success) return unknown(identityRefusal(false));
     let runner: Runner | null;
@@ -210,8 +211,8 @@ export function createRunnerApi<Runner extends { id: string }>(options: {
   }
 
   return {
-    async fetch(request, timeout = () => undefined) {
-      const response = await respond(request, timeout);
+    async fetch(request, timeout = () => undefined, plain = false) {
+      const response = await respond(request, timeout, plain);
       response.headers.set(RUNNER_ANSWER_HEADER, "1");
       return response;
     },
@@ -337,7 +338,7 @@ function runnerRouteName(path: string): string {
   }
   return parts
     .slice(0, 6)
-    .map((part, index) => (index === 3 || (index === 4 && parts[2] === "skills") ? ":id" : part))
+    .map((part, index) => (index === 3 ? ":id" : part))
     .join("/");
 }
 

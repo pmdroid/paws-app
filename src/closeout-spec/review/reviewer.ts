@@ -3,7 +3,8 @@ import { journalCaught } from "../../journal";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Finding, ReviewProducer } from "../types";
+import type { AcceptanceSnapshot } from "../../core";
+import type { Finding, IssueMatch, ReviewProducer } from "../types";
 import {
   parseReviewEvents,
   type ReviewAgent,
@@ -11,7 +12,13 @@ import {
   type ReviewCommandRunner,
   type ReviewCommandUsage,
 } from "./command";
-import { convertPrompt, findingsJsonSchema, parseFindings, reaskPrompt } from "./findings";
+import {
+  convertPrompt,
+  findingsJsonSchema,
+  parseFindings,
+  reaskPrompt,
+  uncheckedMatch,
+} from "./findings";
 
 const SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -24,12 +31,13 @@ export type ReviewCommandOptions = {
   head: string;
   cwd: string;
   instructions?: string;
+  acceptance?: AcceptanceSnapshot;
   refresh?(): void;
   redact?(text: string): string;
 };
 
 export type ReviewCommandOutcome = { usage?: ReviewCommandUsage } & (
-  | { ok: true; producer: ReviewProducer; findings: Finding[] }
+  | { ok: true; producer: ReviewProducer; findings: Finding[]; issueMatch?: IssueMatch }
   | { ok: false; producer: ReviewProducer; reason: string }
 );
 
@@ -49,7 +57,7 @@ export async function runReviewCommand(
     return { ok: false, producer: blank, reason: messageOf(error) };
   }
   try {
-    const schema = JSON.stringify(findingsJsonSchema());
+    const schema = JSON.stringify(findingsJsonSchema(!!options.acceptance));
     const schemaPath = join(schemaDir, "findings.schema.json");
     await writeFile(schemaPath, schema);
     return await runCommand({ runner, options, schemaPath, schema });
@@ -94,13 +102,15 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
     }),
   );
   if (!first.ok) return first;
-  const firstParsed = parseFindings(first.reply.text);
-  if (firstParsed.ok) return verdict(options, first, firstParsed.findings);
+  const firstParsed = parseFindings(first.reply.text, options.acceptance);
+  if (firstParsed.ok && (!options.acceptance || firstParsed.issueMatch || !first.reply.session))
+    return verdict(options, first, firstParsed.findings, firstParsed.issueMatch);
+  const reason = firstParsed.ok ? "The issue match was incomplete." : firstParsed.reason;
   if (!first.reply.session) {
     return {
       ok: false,
       ...first.receipt,
-      reason: `${firstParsed.reason}; the review command reported no session to re-ask`,
+      reason: `${reason}; the review command reported no session to re-ask`,
     };
   }
   const second = await invoke(
@@ -113,21 +123,30 @@ async function runCommand(input: CommandInput): Promise<ReviewCommandOutcome> {
       schema: input.schema,
       prompt:
         options.agent.review.secondQuestion === "convert"
-          ? convertPrompt()
-          : reaskPrompt(firstParsed.reason),
+          ? convertPrompt(!!options.acceptance)
+          : reaskPrompt(reason, !!options.acceptance),
     }),
     first.reply,
   );
   if (!second.ok) return second;
-  const secondParsed = parseFindings(second.reply.text);
-  if (!secondParsed.ok) return { ok: false, ...second.receipt, reason: secondParsed.reason };
-  return verdict(options, second, secondParsed.findings);
+  const secondParsed = parseFindings(second.reply.text, options.acceptance);
+  if (!secondParsed.ok) {
+    if (firstParsed.ok) return verdict(options, second, firstParsed.findings);
+    return { ok: false, ...second.receipt, reason: secondParsed.reason };
+  }
+  return verdict(
+    options,
+    second,
+    firstParsed.ok ? firstParsed.findings : secondParsed.findings,
+    secondParsed.issueMatch,
+  );
 }
 
 function verdict(
   options: ReviewCommandOptions,
   result: Extract<Invocation, { ok: true }>,
   findings: Finding[],
+  issueMatch?: IssueMatch,
 ): ReviewCommandOutcome {
   if (result.reply.inspectionFailed && findings.length === 0)
     return {
@@ -135,7 +154,12 @@ function verdict(
       ...result.receipt,
       reason: `${options.agent.label} inspection failed. No successful retry or patch was recorded.`,
     };
-  return { ok: true, ...result.receipt, findings };
+  return {
+    ok: true,
+    ...result.receipt,
+    findings,
+    ...(options.acceptance ? { issueMatch: issueMatch ?? uncheckedMatch(options.acceptance) } : {}),
+  };
 }
 
 type ReviewReceipt = { producer: ReviewProducer; usage?: ReviewCommandUsage };

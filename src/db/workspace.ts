@@ -1,3 +1,4 @@
+import { startOnboardingSteps } from "./onboarding";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
@@ -335,6 +336,11 @@ export function* consumeWorkspaceBootstrapSteps(q: Q, input: WorkspaceBootstrapC
       checkedAt: input.now,
     }),
   );
+  yield* startOnboardingSteps(
+    q,
+    { workspaceId: input.id, userId: input.userId, role: "admin" },
+    input.now,
+  );
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: input.id,
     userId: input.userId,
@@ -492,7 +498,12 @@ export function* listPluginAuditSteps(
   plugin: { id: string; package: string | null },
 ) {
   const { workspaceAccessAudit: audit, workspaceUser: user } = q.t;
-  const actions = ["settings.plugins", "plugin.installed", "plugin.removed"];
+  const actions = [
+    "settings.plugins",
+    "plugin.installed",
+    "plugin.removed",
+    "agent.default_provider",
+  ];
   const rows = yield* q.all(
     q.orm
       .select({
@@ -512,7 +523,7 @@ export function* listPluginAuditSteps(
   const { package: name } = plugin;
   return rows
     .filter(({ subject }) => {
-      const words = subject.split(" ");
+      const words = subject.split(/:? /);
       return (
         words.includes(plugin.id) ||
         (name !== null && (words[0] === name || words[0]!.startsWith(`${name}@`)))

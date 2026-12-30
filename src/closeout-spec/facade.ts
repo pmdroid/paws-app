@@ -76,7 +76,6 @@ import {
   type CloseoutRunInput,
 } from "./run/run";
 import { withSince, type SinceRun } from "./since";
-import { planTestSelection } from "./tests";
 import {
   SPEC_VERSION,
   type CandidateIdentity,
@@ -150,6 +149,7 @@ export type DecisionInput = {
   trust?: EvaluateTrust;
   env?: NodeJS.ProcessEnv;
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
   bypassed?: readonly BypassedChecks[];
   policyCommit?: string;
@@ -174,6 +174,7 @@ export type RunRequest = {
   progress?: CloseoutProgress;
   commandRunner?: CloseoutCommandPort;
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
   bypassed?: readonly BypassedChecks[];
   fromCi?: readonly CiSource[];
@@ -347,6 +348,16 @@ export async function changedRepositoryConfigError(
   return parseRepositoryConfig(text, "all").error;
 }
 
+export async function trustedRulecheckDigest(
+  repo: string,
+  base: string,
+): Promise<string | undefined> {
+  const listed = await filled({ repo, git: gitReader }, () =>
+    gitReader.listBlobs(repo, base, ".rulecheck"),
+  );
+  return listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+}
+
 export async function trustedRulecheckPass(
   repo: string,
   passes: readonly TurnPass[],
@@ -371,10 +382,7 @@ export async function trustedRulecheckPass(
     )
   )
     return undefined;
-  const listed = await filled({ repo, git: gitReader }, () =>
-    gitReader.listBlobs(repo, base, ".rulecheck"),
-  );
-  const digest = listed.ok ? rulecheckTreeDigest(listed.blobs) : undefined;
+  const digest = await trustedRulecheckDigest(repo, base);
   return digest === undefined ? undefined : candidates.find((pass) => pass.command === digest);
 }
 
@@ -645,6 +653,7 @@ export async function reviewRequirements(
         independence: Independence;
         parallel: boolean;
         failOn: Severity;
+        issueMatch?: ResolvedReview["issueMatch"];
         paths?: string[];
         minChangedLines?: number;
         // Why: Set for an optional review. Only these profiles add it.
@@ -682,16 +691,29 @@ export async function reviewRequirements(
       : {}),
     items: loaded.policy.items
       .filter((item): item is ResolvedReview => item.kind === "review")
-      .map(({ id, gate, independence, parallel, failOn, paths, minChangedLines, optional }) => ({
-        id,
-        gate,
-        independence,
-        parallel: parallel === true,
-        failOn,
-        ...(paths !== undefined ? { paths } : {}),
-        ...(minChangedLines !== undefined ? { minChangedLines } : {}),
-        ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
-      })),
+      .map(
+        ({
+          id,
+          gate,
+          independence,
+          parallel,
+          failOn,
+          issueMatch,
+          paths,
+          minChangedLines,
+          optional,
+        }) => ({
+          id,
+          gate,
+          independence,
+          parallel: parallel === true,
+          failOn,
+          issueMatch,
+          ...(paths !== undefined ? { paths } : {}),
+          ...(minChangedLines !== undefined ? { minChangedLines } : {}),
+          ...(optional === true ? { profiles: profilesAdding(loaded.policy, id) } : {}),
+        }),
+      ),
   };
 }
 
@@ -718,8 +740,11 @@ export async function checksForChange(input: {
   return items.filter((item) => skipReason(item) === undefined);
 }
 
-export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: string }>> {
-  const loaded = await loadOrigin(repo);
+export async function ciMappings(
+  repo: string,
+  commit?: string,
+): Promise<Array<{ id: string; ci: string; runInCi?: boolean }>> {
+  const loaded = await loadOrigin(repo, [], gitReader, commit);
   if (!loaded.ok) return [];
   return commandCiMappings(loaded.policy);
 }
@@ -727,37 +752,16 @@ export async function ciMappings(repo: string): Promise<Array<{ id: string; ci: 
 function commandCiMappings(policy: ResolvedPolicy) {
   return policy.items.flatMap((item) =>
     item.kind === "command" && !("supported" in item) && item.ci !== undefined
-      ? [{ id: item.id, ci: item.ci, selectsTests: item.select !== undefined }]
+      ? [
+          {
+            id: item.id,
+            ci: item.ci,
+            ...(item.run_in ? { runInCi: true } : {}),
+            selectsTests: item.select !== undefined,
+          },
+        ]
       : [],
   );
-}
-
-const BROAD_TEST_FILES = 120;
-
-export async function broadTestCheck(input: {
-  id: string;
-  repo: string;
-  base: string;
-  head: string;
-  covers: (ci: string) => boolean;
-}): Promise<{ broad: boolean; selection: string }> {
-  const none = { broad: false, selection: "none/0" };
-  const loaded = await loadOrigin(input.repo);
-  if (!loaded.ok) return none;
-  const item = loaded.policy.items.find((entry) => entry.id === input.id);
-  if (item?.kind !== "command" || "supported" in item || item.gate !== "beforePR") return none;
-  if (item.ci === undefined || item.select === undefined || !input.covers(item.ci)) return none;
-  const selection = await planTestSelection({
-    item: { ...item, select: item.select },
-    cwd: input.repo,
-    base: input.base,
-    head: input.head,
-    env: scrubCommandEnv(),
-  });
-  if (!selection) return none;
-  if (selection.mode === "full") return { broad: true, selection: "full/0" };
-  const count = Math.max(selection.targets.length, selection.affected ?? 0);
-  return { broad: count > BROAD_TEST_FILES, selection: `selected/${count}` };
 }
 
 export async function approvalRules(repo: string, commit?: string): Promise<ResolvedRule[]> {
@@ -1716,6 +1720,7 @@ function requestOf(
     gate: Gate;
     task?: string;
     retryBaseline?: readonly string[];
+    acceptanceJudgement?: import("../core").AcceptanceJudgement;
   },
   candidate: CandidateIdentity,
   extra: Partial<EvaluateRequest> & { base?: string; head?: string },
@@ -1737,6 +1742,7 @@ function requestOf(
   if (extra.candidatePolicyError !== undefined)
     request.candidatePolicyError = extra.candidatePolicyError;
   if (extra.published !== undefined) request.published = extra.published;
+  if (input.acceptanceJudgement) request.acceptanceJudgement = input.acceptanceJudgement;
   if (extra.approvals !== undefined) request.approvals = extra.approvals;
   return request;
 }
@@ -1916,6 +1922,7 @@ function toReviewRecord(
     evaluator: { name: PAWS_CLOSEOUT_NAME, version: PAWS_CLOSEOUT_VERSION },
     producer: reviewed.producer,
     findings: reviewed.findings,
+    ...(reviewed.issueMatch ? { issueMatch: reviewed.issueMatch } : {}),
     artifacts: reviewed.artifacts,
   };
 }

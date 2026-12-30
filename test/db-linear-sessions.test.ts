@@ -9,7 +9,7 @@ import {
   getLinearSessionGenerationSteps,
   getLinearSessionSteps,
   linearSessionClientIdSteps,
-  listLinearTurnsForItemSteps,
+  listAppliedTurnsForItemSteps,
   listPendingLinearTurnsSteps,
   releaseIdleSessionItemSteps,
   workItemForSessionSteps,
@@ -123,7 +123,7 @@ describePglite((open) => {
       );
       const pending = async () =>
         (await db.run((q) => listPendingLinearTurnsSteps(q, "session"))).map((t) => t.eventKey);
-      const applied = () => db.run((q) => listLinearTurnsForItemSteps(q, "item"));
+      const applied = () => db.run((q) => listAppliedTurnsForItemSteps(q, "item"));
       expect(await pending()).toEqual(["a", "b", "c"]);
       const apply = (keys: string[]) =>
         db.transaction((q) => applyLinearTurnsSteps(q, "session", keys, "item"));
@@ -133,7 +133,7 @@ describePglite((open) => {
       await apply(["a"]);
       expect((await applied()).map((t) => t.eventKey)).toEqual(["a", "b"]);
       expect(JSON.parse((await applied())[0]!.payload)).toEqual({ eventKey: "a" });
-      expect(await db.run((q) => listLinearTurnsForItemSteps(q, "other"))).toEqual([]);
+      expect(await db.run((q) => listAppliedTurnsForItemSteps(q, "other"))).toEqual([]);
       expect(await pending()).toEqual(["c"]);
     }));
 

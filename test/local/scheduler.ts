@@ -413,10 +413,10 @@ export async function probeSchedulerRest(observe: Observe) {
       db,
       sql`CREATE TRIGGER fail_admission BEFORE INSERT ON scheduler_admission FOR EACH ROW EXECUTE FUNCTION fail_admission()`,
     );
-    await assert.rejects(dispatchReady(db, 1000), failedWith(/injected crash/));
+    assert.deepEqual(await dispatchReady(db, 1000), []);
     assert.equal(await count(db, "job"), 0);
     assert.equal(await count(db, "schedulerAdmission"), 0);
-    observed("Failure after job insertion rolls back the whole dispatch", {
+    observed("Each failed admission rolls back its own start job", {
       jobs: await count(db, "job"),
       admissions: await count(db, "schedulerAdmission"),
     });

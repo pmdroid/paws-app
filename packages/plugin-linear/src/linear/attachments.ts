@@ -34,7 +34,7 @@ export function createLinearAttachmentMethods(client: LinearClient) {
     async createIssueAttachment(
       input: IssueAttachment,
       options?: TrackerRequestOptions,
-    ): Promise<void> {
+    ): Promise<string> {
       validateAttachment(input);
       options?.signal?.throwIfAborted();
       const data = await client.query(LOOKUP, { id: input.id }, options);
@@ -46,24 +46,25 @@ export function createLinearAttachmentMethods(client: LinearClient) {
       if (nodes.length === 1) {
         if (!matches(nodes[0], input, true))
           throw new Error("Linear attachment identity does not match the deliverable");
-        return;
+        return input.id;
       }
       const { evidence: _evidence, ...fields } = input;
       const result = await client.query(CREATE, { input: fields }, options);
       options?.signal?.throwIfAborted();
       const receipt = isRecord(result) ? result["attachmentCreate"] : null;
-      if (
-        !isRecord(receipt) ||
-        receipt["success"] !== true ||
-        !matches(receipt["attachment"], input, false)
-      ) {
+      const created = isRecord(receipt) && receipt["success"] === true && receipt["attachment"];
+      if (!matches(created, input, false))
         throw new Error("Linear attachment creation was not confirmed");
-      }
+      return created.id;
     },
   };
 }
 
-function matches(value: unknown, input: IssueAttachment, exactId: boolean): boolean {
+function matches(
+  value: unknown,
+  input: IssueAttachment,
+  exactId: boolean,
+): value is { id: string } {
   if (!isRecord(value)) return false;
   const issue = value["issue"];
   return (

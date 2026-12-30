@@ -8,8 +8,9 @@ export { RunnerRequestError, RunnerTransportError, transportFailure } from "./tr
 export { isIdentityRejected, isTemporaryFailure } from "./transport";
 export {
   createFakeIssueVmDiskHelper,
+  fileIssueVmDiskHelper,
+  ISSUE_VM_DISK_DIR,
   issueVmDisks,
-  systemdIssueVmDiskHelper,
   type IssueVmClone,
   type IssueVmDisk,
   type IssueVmDiskHelper,

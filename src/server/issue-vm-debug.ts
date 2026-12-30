@@ -1,3 +1,5 @@
+import { ContractBodyError, ContractResponseError, readBody, send } from "../http-contract";
+import { repositorySetupContracts as routes } from "./repositories";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { dashboardIssuePath } from "../dashboard-links";
 import {
@@ -18,7 +20,7 @@ import {
   type IssueSource,
   type IssueProvider,
 } from "../plugins";
-import { json, readJson, sameToken } from "../settings";
+import { sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { issueVmProviderLabel, itemIssueVmStatusSteps } from "../issue-vm";
 
@@ -121,45 +123,46 @@ export function createIssueVmDebug(options: {
     access: Access,
     loadSessionIds: () => Promise<readonly string[]>,
   ): Promise<Response> => {
+    const contract = request.method === "GET" ? routes.status : routes.inspect;
     if (access.principal.workspaceId !== options.scope.workspaceId)
-      return json({ error: "Issue VM diagnostics are not configured." }, 404);
+      return send(contract, 404, { error: "Issue VM diagnostics are not configured." });
     if (!isWorkspaceAdmin(access.principal.role))
-      return json({ error: "Workspace administration is required." }, 403);
+      return send(contract, 403, { error: "Workspace administration is required." });
     const { workspaceId, organizationId } = options.scope;
     const missing =
       "No connected tracker has test issues for the configured account. Connect one in Settings.";
     if (request.method === "GET") {
       const tracker = await testTracker();
-      return json(
+      return send(
+        contract,
+        200,
         tracker ? { enabled: true, tracker: tracker.label } : { enabled: false, missing },
       );
     }
-    if (request.method !== "POST") return json({ error: "Method not allowed." }, 405);
+    if (request.method !== "POST") return send(contract, 405, { error: "Method not allowed." });
     if (
       request.headers.get("origin") !== access.origin ||
       !sameToken(request.headers.get("x-paws-csrf"), access.csrfToken)
     )
-      return json({ error: "A valid CSRF token is required." }, 403);
+      return send(contract, 403, { error: "A valid CSRF token is required." });
 
-    let input: unknown;
+    let identifier = "";
     try {
-      input = await readJson(request);
-    } catch {
-      return json({ error: "Expected a JSON issue identifier." }, 400);
+      const input = await readBody(routes.inspect, request, 128 * 1024);
+      identifier = input.identifier.trim().toUpperCase();
+    } catch (error) {
+      if (!(error instanceof ContractBodyError && error.issues.length))
+        return send(contract, 400, { error: "Expected a JSON issue identifier." });
     }
-    const identifier =
-      isRecord(input) && Object.keys(input).length === 1 && typeof input.identifier === "string"
-        ? input.identifier.trim().toUpperCase()
-        : "";
     if (!isIssueKey(identifier) || !/\d/.test(identifier))
-      return json({ error: "Enter an issue identifier, for example TEST-123." }, 400);
+      return send(contract, 400, { error: "Enter an issue identifier, for example TEST-123." });
 
     /* Why: Deliberately read-only. The operator hands the issue over in the tracker, as themselves, so the
      * ordinary Paws intake, placement and budget rules still apply.
      */
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
     try {
-      const unavailable = () => json({ error: missing }, 404);
+      const unavailable = () => send(contract, 404, { error: missing });
       const tracker = await testTracker();
       if (!tracker) return unavailable();
       const { label, row: initial, current, hosts } = tracker;
@@ -171,7 +174,9 @@ export function createIssueVmDebug(options: {
       const linkedAdmin = () =>
         options.store.run((q) => linkedAdminSteps(q, access.principal, initial.id));
       const denied = () =>
-        json({ error: `Your ${label} access to the test team could not be verified.` }, 403);
+        send(contract, 403, {
+          error: `Your ${label} access to the test team could not be verified.`,
+        });
       const externalId = await linkedAdmin();
       if (!externalId) return denied();
       const member = await tracker.member(workspaceId, externalId, signal, { fresh: true });
@@ -188,7 +193,9 @@ export function createIssueVmDebug(options: {
       const issue = await tracker.testIssues(workspaceId, options.scope, identifier, signal);
       const url = pluginAddress(issue?.url, hosts);
       if (!issue || issue.identifier !== identifier || !url)
-        return json({ error: `Issue not found in the configured ${label} test project.` }, 404);
+        return send(contract, 404, {
+          error: `Issue not found in the configured ${label} test project.`,
+        });
       const sessionIds = await loadSessionIds();
       const run = await options.store.run(function* (q) {
         if (sessionIds.length === 0) return null;
@@ -226,7 +233,7 @@ export function createIssueVmDebug(options: {
       });
       if (!(await unchanged())) return unavailable();
       if ((await linkedAdmin()) !== externalId) return denied();
-      return json({
+      return send(contract, 200, {
         identifier,
         url,
         tracker: label,
@@ -235,8 +242,9 @@ export function createIssueVmDebug(options: {
         phase: run?.phase ?? null,
         sessionStartedAt: run?.startedAt ?? null,
       });
-    } catch {
-      return json({ error: "Issue VM diagnostics could not be read. Try again." }, 503);
+    } catch (error) {
+      if (error instanceof ContractResponseError) throw error;
+      return send(contract, 503, { error: "Issue VM diagnostics could not be read. Try again." });
     }
   };
 }

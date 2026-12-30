@@ -4,6 +4,7 @@ import { JOB_KIND, type Checkpoint, type StartupDecision } from "../src/core";
 import {
   beginImplementRun,
   claimRun,
+  closeExpiredRunnerLeases,
   finishRunnerWorkSteps,
   getRun,
   getWorkItem,
@@ -21,6 +22,7 @@ import {
 } from "../src/db";
 import { recoverRunnerWorkStall } from "../src/runner-work";
 import { pgliteServer, sqlRows } from "./pglite";
+import { factsOf, HOUR, progressJobs, seedFixture, violations } from "./workflow-world";
 
 const NOW = 1_800_000_000_000;
 const DEAD_AT = NOW - 10 * 60_000;
@@ -235,3 +237,47 @@ describe("run takeover", () => {
     expect(await runOwner(db, unrelated)).toBe(current.id);
   });
 });
+
+test.each(["running_leased", "verifying_leased"] as const)(
+  "two workers close %s once and preserve the pending question",
+  async (id) => {
+    const [a, b] = await twoStores();
+    await seedFixture(a, id, DEAD_AT);
+    await seedFixture(a, "awaiting_input", DEAD_AT);
+    const item = (await getWorkItem(a, id))!;
+    const waiting = await factsOf(b, "awaiting_input");
+    expect(waiting.questions).toBe(1);
+    const at = NOW + HOUR;
+    const closed = await Promise.all([
+      closeExpiredRunnerLeases(a, at),
+      closeExpiredRunnerLeases(b, at + 1),
+    ]);
+    expect(closed.flat()).toEqual([item.currentRunId!]);
+    const current = async (db: Db, now: number) =>
+      progressJobs(db, (await getWorkItem(db, id))!, now);
+    const jobs = await current(b, at + 1);
+    expect(jobs.map((j) => j.queue)).toEqual([
+      id === "running_leased" ? JOB_KIND.resume : JOB_KIND.reverify,
+    ]);
+    for (const [store, time] of [
+      [a, at + 2],
+      [b, at + 3],
+    ] as const) {
+      await recoverOnStartup(store, time);
+      expect(await closeExpiredRunnerLeases(store, time)).toEqual([]);
+      expect(await current(store, time)).toEqual(jobs);
+      expect(await getWorkItem(store, id)).toMatchObject({
+        currentRunId: item.currentRunId,
+        checkpoint: item.checkpoint,
+        state: id === "running_leased" ? "recovering" : "verifying",
+      });
+      expect(await factsOf(store, "awaiting_input")).toMatchObject({
+        state: waiting.state,
+        version: waiting.version,
+        questions: 1,
+        liveJobs: waiting.liveJobs,
+      });
+      expect(await violations(store, time)).toEqual([]);
+    }
+  },
+);

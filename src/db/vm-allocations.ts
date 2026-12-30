@@ -86,7 +86,7 @@ export function* endVmAllocationSteps(
 
 export function* vmAllocationIntervalsSteps(
   q: Q,
-  input: { workspaceId: string; from: number; to: number },
+  input: { workspaceId: string; memberUserId?: string; from: number; to: number },
 ) {
   const { hetznerAllocation: a, issueVm: v } = q.t;
   return yield* q.all(
@@ -102,6 +102,7 @@ export function* vmAllocationIntervalsSteps(
       .where(
         and(
           eq(v.workspaceId, input.workspaceId),
+          input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
           lte(a.startedAt, input.to),
           or(isNull(a.endedAt), gte(a.endedAt, input.from)),
         ),

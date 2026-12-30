@@ -765,6 +765,57 @@ function heldGate() {
   return { gate, release: () => release() };
 }
 
+test.each(["pending", "approved"])(
+  "a failing reviewer retries while visual review is %s",
+  async (status) => {
+    const { gate, release } = heldGate();
+    const f = await pausedForReview({ gate });
+    try {
+      await f.until(async () => (await f.questions()).length === 1 && gate.runs.length === 1);
+      const open = (await findOpenQuestion(f.db, f.sessionId))!;
+      const fault = pendingHuman(gate.runs[0]!.headSha);
+      fault.result!.reviewerFault = "No usable review";
+      fault.result!.decision!.items = [
+        { id: "visual-proof", kind: "evidence", state: "missing", message: "approval" },
+        { id: "independent-review", kind: "review", state: "failed", message: "No usable review" },
+      ];
+      gate.next = fault;
+      release();
+      await f.turn;
+      const current = () => findOpenQuestion(f.db, f.sessionId);
+      expect((await current())?.id).toBe(open.id);
+      if (status === "approved") {
+        expect(await f.approve()).toBe("answered");
+        gate.next = ACCEPTED;
+      }
+      for (const [index, minutes] of [1, 5, 15].entries()) {
+        if (status === "pending") {
+          f.advance(minutes * 60_000 - 5000);
+          expect(await f.recheck()).toBeNull();
+          f.advance(5000);
+        } else f.advance(minutes * 60_000);
+        expect(await f.recheck()).not.toBeNull();
+        expect(gate.runs).toHaveLength(index + 2);
+        if (status === "approved") {
+          expect((await getVisualReview(f.db, open.id))?.outcome).toBe("accepted");
+          expect(await current()).toBeNull();
+          return;
+        }
+      }
+      expect((await current())?.kind).toBe("closeout-help");
+      expect((await current())?.body).toContain("No usable review");
+      expect((await getLinkAsk(f.db, open.id))?.closedAt).toBeNumber();
+      f.advance(30 * 60_000);
+      expect(await f.recheck()).toBeNull();
+      expect(gate.runs).toHaveLength(4);
+    } finally {
+      release();
+      await f.close();
+    }
+  },
+  90_000,
+);
+
 test("the visual review waits beside the commands and the independent review of the same head", async () => {
   const { gate, release } = heldGate();
   const f = await pausedForReview({ gate });
@@ -1143,6 +1194,7 @@ async function pausedForReview(
     db,
     sessionId: sessionId!,
     turn: running,
+    recheck: () => jobs.tick([JOB_KIND.reverify]),
     bare: layout.bare,
     root: layout.root,
     async until(done: () => boolean | Promise<boolean>) {

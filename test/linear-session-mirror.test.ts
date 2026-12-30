@@ -962,10 +962,10 @@ describe("the Linear plugin in Paws", () => {
       expect(response.status).toBe(200);
       await mirror.apply();
     };
-    return { mirror, tracker, followUps, send };
+    return { mirror, tracker, followUps, send, orchestrator };
   }
 
-  async function linearItem(id: string) {
+  async function linearItem(id: string, queued = false) {
     await insertQueuedItem(db, { id, title: "Sort widgets" });
     await seed(db, (q) =>
       q.orm
@@ -993,7 +993,7 @@ describe("the Linear plugin in Paws", () => {
         startedAt: NOW,
       }),
     );
-    await beginImplementRun(db, id, NOW);
+    if (!queued) await beginImplementRun(db, id, NOW);
     return (await getWorkItem(db, id))!;
   }
 
@@ -1006,6 +1006,29 @@ describe("the Linear plugin in Paws", () => {
       payload: { kind, body, itemId },
       now: NOW,
     });
+
+  test("a queued Linear reply is acknowledged once and reaches the first running agent", async () => {
+    const { mirror, tracker, followUps, send, orchestrator } = await paws();
+    await mirror.sync();
+    await send(sessionCreated(), "delivery-created");
+    const item = await linearItem("waiting-for-slot", true);
+    await says(item.id, "thought", "Waiting for capacity.");
+    await mirror.deliver();
+    const payload = prompted({ activityId: "prompt-early", body: "Keep the green badge." });
+    await send(payload, "early");
+    await send(payload, "repeat");
+    await mirror.deliver();
+    expect(followUps).toEqual([]);
+    expect(tracker.progress.filter((entry) => entry.body?.includes("next turn"))).toMatchObject([
+      { kind: "thought" },
+    ]);
+    await beginImplementRun(db, item.id, NOW + 1);
+    await orchestrator.deliverPendingSessionMessages(item.id);
+    await orchestrator.deliverPendingSessionMessages(item.id);
+    await mirror.deliver();
+    expect(followUps).toEqual([{ itemId: item.id, body: "Keep the green badge." }]);
+    expect(bodies(tracker.progress).filter((body) => body?.includes("green badge"))).toEqual([]);
+  });
 
   test("a delegated Linear issue's agent session shows the Paws session and takes a message, an answer and a stop", async () => {
     const { mirror, tracker, followUps, send } = await paws();

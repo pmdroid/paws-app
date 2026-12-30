@@ -1,5 +1,5 @@
 import type { Db } from "../db";
-import { authorizeHostedGitHubUser, githubAppAuthorization } from "../auth";
+import { authorizeHostedGitHubUser, githubAppAuthorization, createCodeHostContext } from "../auth";
 import type { CodeHostPlugin, GitHubSetupCalls, HostConnection } from "../plugins";
 import type { WorkspaceMode } from "../workspace";
 import { createHostedGitHubConnect } from "./github-connect";
@@ -31,8 +31,8 @@ export function createGitHubSetupPages(options: {
   host: () => CodeHostPlugin | null;
   repositories: Parameters<typeof createInstallationRepositoryCache>[0]["read"];
   workspace: () => Promise<Workspace>;
-  /* Why: Where webhooks reach a local Paws. Null when they can't. */
-  localWebhookOrigin: string | null;
+  /* Why: Where webhooks reach Paws, from PAWS_WEBHOOK_URL. Null when they can't. Without it, the page's own address. */
+  webhookOrigin?: string | null;
 }) {
   const cache = createGitHubStatusCache();
   const installations = createInstallationRepositoryCache({ read: options.repositories });
@@ -55,6 +55,8 @@ export function createGitHubSetupPages(options: {
       const setup = createRepositorySetup({
         ...shared,
         host: { label, repositorySetup },
+        policyHost: (connection) =>
+          host.host(createCodeHostContext({ db: options.store, home: options.home }), connection),
         signIn: gitHubUserSignIn(),
         installations,
         teams: (setupRequest, signal) => workspace.repositoryTeams(setupRequest, signal),
@@ -65,7 +67,7 @@ export function createGitHubSetupPages(options: {
           ...shared,
           github: options.github,
           repositories: repositorySetup,
-          ...(local ? { webhookOrigin: options.localWebhookOrigin } : {}),
+          ...(options.webhookOrigin !== undefined ? { webhookOrigin: options.webhookOrigin } : {}),
         })(request)
       );
     },

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import {
   createAgentAccount,
   commitIssueProviderEventsSteps,
+  changeWorkspaceWebhooksSteps,
+  workspaceWebhooksSteps,
   issueProviderEventKey,
   issueProviderEventSteps,
   openVmAllocationsSteps,
@@ -102,6 +104,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   expect(await first.failing()).toEqual([]);
   expect(JSON.stringify(await first.read("/api/settings/issue-sources"))).not.toContain("Jira");
   expect((await first.hoot()).status).toBe(404);
+  expect(await first.read("/api/settings/webhooks")).toMatchObject({ receiverHints: [] });
   const { workspaceId, userId } = first.session;
   const digest = sha(["paws-hoot-token-v3", workspaceId, CALLBACK, TOKEN].join("\0"));
   const now = Date.now();
@@ -141,6 +144,21 @@ test("Paws starts without the packages of plugins in use, names each one, and go
         .values({ workspaceId, repositories: '["acme/web"]' }),
     );
     yield* putHootStateSteps(q, "grant", sha(GRANT), grant, now);
+    yield* changeWorkspaceWebhooksSteps(q, workspaceId, () => ({
+      rows: [
+        {
+          id: "existing-subscription",
+          url: "https://hoot.example.test/webhook",
+          projectId: null,
+          events: ["pull_request.merged"],
+          revision: 2,
+          enabled: true,
+          verified: true,
+          encryptedSecret: "sealed",
+        },
+      ],
+      value: null,
+    }));
     yield* setIssueSourceValueSteps(q, "jira", "value", "account", JIRA, now);
     const event = { instance: "jira", eventId: "label", externalId: "10001", key: "PAS-7" };
     yield* commitIssueProviderEventsSteps(
@@ -164,6 +182,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     PAWS_HOOT_TOKEN_SHA256: digest,
   };
   const without = await running(env);
+  expect(await without.read("/api/settings/webhooks")).toMatchObject({ receiverHints: [] });
   const named = (await without.failing()).map(({ detail }) => detail).join("\n");
   for (const name of ["jira", "github-issues", "hoot"])
     expect(named).toContain(`install @pmdroid/paws-plugin-${name}`);
@@ -182,6 +201,20 @@ test("Paws starts without the packages of plugins in use, names each one, and go
 
   await installFromSource(home, ["jira", "github-issues", "hoot"]);
   const installed = await running(env);
+  expect(await installed.read("/api/settings/webhooks")).toMatchObject({
+    receiverHints: [{ invite: expect.stringContaining("Hoot") }],
+  });
+  expect(
+    await installed.paws.store.run((q) => workspaceWebhooksSteps(q, workspaceId)),
+  ).toMatchObject([
+    {
+      id: "existing-subscription",
+      enabled: true,
+      verified: true,
+      revision: 2,
+      encryptedSecret: "sealed",
+    },
+  ]);
   // Why: This home has no GitHub plugin, which GitHub Issues works through.
   expect(
     (await installed.failing())
@@ -202,11 +235,15 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   ).toEqual(grant);
 }, 60_000);
 
+const installCodex = async (db: Db) => {
+  for (const name of ["codex", "openai"]) await installPackagedPlugin(db, name);
+};
+
 test("work and accounts of an agent without its package wait, and go on once it is installed", async () => {
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const env = localEnv(home);
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  await withHomeStore(home, installCodex);
   const first = await running(env);
   const { workspaceId, userId } = first.session;
   const { id } = await createAgentAccount(first.paws.store, {
@@ -266,13 +303,13 @@ test("work and accounts of an agent without its package wait, and go on once it 
     "install @pmdroid/paws-plugin-codex",
   );
   expect(await agents(without)).toContain(
-    "names codex as the implementer, and that agent isn't installed",
+    "names Codex as the implementer, and that agent isn't installed",
   );
   expect(await without.read("/api/agents")).toMatchObject({ agents: [] });
   expect(await accounts(without)).toEqual([{ id, agent: "codex" }]);
   await without.stop();
 
-  await withHomeStore(home, (db) => installPackagedPlugin(db, "codex"));
+  await withHomeStore(home, installCodex);
   const installed = await running(env);
   expect(await agents(installed)).toMatchObject(chosen);
   expect(await accounts(installed)).toEqual([{ id, agent: "codex" }]);

@@ -13,7 +13,7 @@ export function createBodyReader({
     request: Request,
     maxBytes: number,
     timeoutMs = 5_000,
-  ): Promise<Buffer | Response> {
+  ): Promise<Buffer<ArrayBuffer> | Response> {
     const reject = (status: number, message: string) => {
       if (!request.body?.locked) void request.body?.cancel().catch(() => undefined);
       return new Response(message, { status, headers: { "cache-control": "no-store" } });

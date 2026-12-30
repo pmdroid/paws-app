@@ -15,7 +15,7 @@ import type { StatusItem } from "../contract";
 import { doingTimeLine, issueTimeLine, itemTimingDetail } from "../client/doing";
 import { createLiveStatusProvider } from "./provider";
 import { issueRecords } from "../../test/issue-records";
-import { STALL_MS } from "./doing";
+import { STALL_MS, doingOf } from "./doing";
 import { seed, withoutForeignKeys } from "../../../../test/pglite-fixtures";
 import { tempStore } from "../../../../test/pglite";
 
@@ -31,21 +31,18 @@ async function database() {
   const { db, close } = await tempStore();
   open.push(close);
   await withoutForeignKeys(db);
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.runner).values(
-        ["agentbox", "spare"].map((name) => ({
-          id: name,
-          workspaceId: "workspace",
-          ownerUserId: "owner",
-          name,
-          status: "active",
-          createdAt: 0,
-          lastSeenAt: START,
-        })),
-      ),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "agentbox", capacity: 2 }),
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runner).values(
+      ["agentbox", "spare"].map((name) => ({
+        id: name,
+        workspaceId: "workspace",
+        ownerUserId: "owner",
+        name,
+        status: "active",
+        createdAt: 0,
+        lastSeenAt: START,
+      })),
+    ),
   );
   return db;
 }
@@ -266,7 +263,7 @@ describe("runner slots", () => {
     const agentbox = (await listRunnerOverview(db, "workspace", now)).find(
       (r) => r.id === "agentbox",
     )!;
-    expect(agentbox.slots).toEqual({ used: 4, total: 2 });
+    expect(agentbox.slots).toEqual({ used: 4, total: 1 });
     expect(agentbox.running.map((session) => [session.title, session.movable]).sort()).toEqual([
       ["a", true],
       ["b", true],
@@ -274,4 +271,45 @@ describe("runner slots", () => {
       ["d", false],
     ]);
   });
+});
+
+const VM_NOW = Date.UTC(2027, 0, 15, 8);
+const vmFacts = {
+  liveRunner: null,
+  pinnedRunner: null,
+  liveJob: false,
+  ciWaitSince: null,
+  slotWait: null,
+  usagePause: null,
+  heldSince: VM_NOW - 60_000,
+};
+const vmHold = { itemId: "item", reason: "slot" as const, blockers: ["Waiting for a free runner"] };
+const vmInput = {
+  state: "queued",
+  facts: vmFacts,
+  hold: vmHold,
+  question: null,
+  phase: null,
+  lastChange: VM_NOW - 120_000,
+  now: VM_NOW,
+};
+
+test("an item whose issue VM is being set up is starting that VM, not waiting for a runner", () => {
+  const since = new Date(VM_NOW - 5_000).toISOString();
+  const booting = { code: "issue_vm_booting", since };
+  expect(doingOf({ ...vmInput, currentPhase: booting })).toEqual({
+    kind: "vm",
+    runners: [],
+    since,
+  });
+  expect(
+    doingOf({
+      ...vmInput,
+      hold: undefined,
+      facts: { ...vmFacts, slotWait: { since: VM_NOW - 60_000, runners: [] } },
+      currentPhase: booting,
+    })?.kind,
+  ).toBe("vm");
+  expect(doingOf({ ...vmInput, currentPhase: { code: "runner_wait", since } })?.kind).toBe("slot");
+  expect(doingOf(vmInput)?.kind).toBe("slot");
 });

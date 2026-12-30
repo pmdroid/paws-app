@@ -1,8 +1,28 @@
 import { itemKeySql } from "./item-key";
-import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNull,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import type { Q, Steps } from "./db";
-import type { notebookChange, notebookEntry, notebookMark, notebookUse } from "./schema-pg";
+import type {
+  notebookChange,
+  notebookEntry,
+  notebookMark,
+  NotebookMeta,
+  NotebookTier,
+  notebookUse,
+} from "./schema-pg";
 import { ulid } from "../core";
 
 export type NotebookScopeKind = "repository" | "project" | "channel" | "user";
@@ -13,21 +33,40 @@ export type NotebookScope = {
   readonly id: string;
 };
 
-export type NotebookEntryRow = typeof notebookEntry.$inferSelect;
+export type { NotebookMeta, NotebookTier };
+
+export type NotebookEntryRow = Omit<typeof notebookEntry.$inferSelect, "search">;
+
+export type NotebookMatchRow = NotebookEntryRow & {
+  readonly relevance: number;
+  readonly everyWord: boolean;
+};
 
 export type NotebookChangeRow = Omit<typeof notebookChange.$inferSelect, "action"> & {
   action: "add" | "patch" | "remove";
 };
 
 export type NotebookWrite =
-  | { readonly action: "add"; readonly entryId?: string; readonly body: string }
+  | {
+      readonly action: "add";
+      readonly entryId?: string;
+      readonly body: string;
+      readonly meta: NotebookMeta;
+    }
   | {
       readonly action: "patch";
       readonly entryId: string;
       readonly before: string;
+      readonly beforeMeta: NotebookMeta;
       readonly body: string;
+      readonly meta: NotebookMeta;
     }
-  | { readonly action: "remove"; readonly entryId: string; readonly before: string };
+  | {
+      readonly action: "remove";
+      readonly entryId: string;
+      readonly before: string;
+      readonly beforeMeta: NotebookMeta;
+    };
 
 type ScopeColumns = { workspaceId: PgColumn; scopeKind: PgColumn; scopeId: PgColumn };
 
@@ -42,6 +81,14 @@ function scoped(table: ScopeColumns, scope: NotebookScope, more?: SQL) {
 
 function columns(scope: NotebookScope) {
   return { workspaceId: scope.workspaceId, scopeKind: scope.kind, scopeId: scope.id };
+}
+
+const unexpired = (table: { expiresAt: PgColumn }, now: number) =>
+  or(isNull(table.expiresAt), gt(table.expiresAt, now));
+
+function entryColumns(q: Q) {
+  const { search: _search, ...entry } = getTableColumns(q.t.notebookEntry);
+  return entry;
 }
 
 export function* lockNotebookSteps(q: Q, scope: NotebookScope, now: number): Steps<void> {
@@ -70,9 +117,35 @@ export function* notebookStateSteps(
     q.orm.select({ revision: notebook.revision }).from(notebook).where(scoped(notebook, scope)),
   );
   const entries = yield* q.all(
-    q.orm.select().from(entry).where(scoped(entry, scope)).orderBy(asc(entry.id)),
+    q.orm.select(entryColumns(q)).from(entry).where(scoped(entry, scope)).orderBy(asc(entry.id)),
   );
   return { revision: row?.revision ?? 0, entries };
+}
+
+/* Invariant: Words hold only letters, marks and digits. Anything else could break the tsquery
+   syntax, and the stored search text has no punctuation either. */
+export function* searchNotebookSteps(
+  q: Q,
+  scope: NotebookScope,
+  words: readonly string[],
+  now: number,
+): Steps<NotebookMatchRow[]> {
+  if (words.length === 0) return [];
+  const { notebookEntry: entry } = q.t;
+  const terms = words.map((word) => `'${word}':*`);
+  const any = sql`to_tsquery('simple', ${terms.join(" | ")})`;
+  const every = sql`to_tsquery('simple', ${terms.join(" & ")})`;
+  return yield* q.all(
+    q.orm
+      .select({
+        ...entryColumns(q),
+        relevance: sql<number>`ts_rank(${entry.search}, ${any})`.mapWith(Number),
+        everyWord: sql<boolean>`${entry.search} @@ ${every}`,
+      })
+      .from(entry)
+      .where(scoped(entry, scope, and(sql`${entry.search} @@ ${any}`, unexpired(entry, now))))
+      .orderBy(asc(entry.id)),
+  );
 }
 
 export function* notebookChangesSteps(
@@ -89,6 +162,48 @@ export function* notebookChangesSteps(
           select.where(scoped(change, scope)).orderBy(desc(change.id)).limit(query.limit),
         );
   return rows as NotebookChangeRow[];
+}
+
+export type NotebookOrigin = { readonly itemId: string } | { readonly actorId: string };
+
+/* Why: Every change, oldest first, of each entry that this issue or person ever changed here. */
+export function* notebookLineageSteps(
+  q: Q,
+  scope: NotebookScope,
+  origin: NotebookOrigin,
+): Steps<NotebookChangeRow[]> {
+  const { notebookChange: change } = q.t;
+  const by =
+    "itemId" in origin ? eq(change.itemId, origin.itemId) : eq(change.actorId, origin.actorId);
+  const touched = q.orm
+    .select({ entryId: change.entryId })
+    .from(change)
+    .where(scoped(change, scope, by));
+  const rows = yield* q.all(
+    q.orm
+      .select()
+      .from(change)
+      .where(scoped(change, scope, inArray(change.entryId, touched)))
+      .orderBy(asc(change.id)),
+  );
+  return rows as NotebookChangeRow[];
+}
+
+export function* notebookOriginsSteps(
+  q: Q,
+  scope: NotebookScope,
+): Steps<{ itemIds: string[]; actorIds: string[] }> {
+  const { notebookChange: change } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .selectDistinct({ itemId: change.itemId, actorId: change.actorId })
+      .from(change)
+      .where(scoped(change, scope)),
+  );
+  return {
+    itemIds: [...new Set(rows.flatMap(({ itemId }) => itemId ?? []))],
+    actorIds: [...new Set(rows.flatMap(({ actorId }) => actorId ?? []))],
+  };
 }
 
 export function* notebookChangeCountsSteps(q: Q, scope: NotebookScope): Steps<Map<string, number>> {
@@ -128,12 +243,18 @@ export function* writeNotebookSteps(
           ...columns(scope),
           id: entryId,
           body: write.body,
+          ...write.meta,
           createdAt: now,
           updatedAt: now,
         }),
       );
     else if (write.action === "patch")
-      yield* q.exec(q.orm.update(entry).set({ body: write.body, updatedAt: now }).where(where));
+      yield* q.exec(
+        q.orm
+          .update(entry)
+          .set({ body: write.body, ...write.meta, updatedAt: now })
+          .where(where),
+      );
     else yield* q.exec(q.orm.delete(entry).where(where));
     changes.push({
       id: ids[index]!,
@@ -141,6 +262,8 @@ export function* writeNotebookSteps(
       action: write.action,
       before: write.action === "add" ? null : write.before,
       after: write.action === "remove" ? null : write.body,
+      beforeMeta: write.action === "add" ? null : write.beforeMeta,
+      afterMeta: write.action === "remove" ? null : write.meta,
       ...at,
     });
   }
@@ -157,6 +280,7 @@ export function* writeNotebookSteps(
 export function* workspaceNotebooksSteps(
   q: Q,
   workspaceId: string,
+  now: number,
 ): Steps<{ kind: NotebookScopeKind; id: string; size: number }[]> {
   const { notebook, notebookEntry: entry } = q.t;
   const rows = yield* q.all(
@@ -170,7 +294,9 @@ export function* workspaceNotebooksSteps(
     q.orm
       .select({ kind: entry.scopeKind, id: entry.scopeId, body: entry.body })
       .from(entry)
-      .where(eq(entry.workspaceId, workspaceId)),
+      .where(
+        and(eq(entry.workspaceId, workspaceId), eq(entry.tier, "core"), unexpired(entry, now)),
+      ),
   );
   const sizes = new Map<string, number>();
   for (const row of bodies) {

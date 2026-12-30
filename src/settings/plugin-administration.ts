@@ -4,6 +4,13 @@ import { z } from "zod";
 import { pawsPaths, vmProviderTokenPath } from "../config";
 import { openSecret, refreshStoredSecrets, sealSecret } from "../credentials";
 import {
+  agentProviderChoicesSteps,
+  changeProjectControlsSteps,
+  projectDirectorySteps,
+  projectControlsSteps,
+  connectedProjectTrackerSteps,
+  lockWorkspacePluginSwitchesSteps,
+  PROJECT_TRACKER,
   auditWorkspaceAccess,
   listPluginAuditSteps,
   releaseNetworkIssueVmHoldsSteps,
@@ -12,6 +19,7 @@ import {
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
   memberRepositoriesSteps,
+  listLocalRepositoriesSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   readSecretSteps,
@@ -38,10 +46,17 @@ import {
   type EntrySecretSlot,
   type SettingsEntry,
 } from "../plugins";
-import { pluginIdOf, type PluginValues } from "../plugin-settings";
+import {
+  readPluginSettingsSteps,
+  sessionOf,
+  pluginIdOf,
+  type PluginValues,
+} from "../plugin-settings";
 import { journalCaught } from "../journal";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
-import { json, localRequest, readJson, sameToken } from "./handler";
+import { readBody, send, ContractResponseError, type RouteContract } from "../http-contract";
+import { pluginContracts as routes, save, bind, check } from "./http-contracts";
+import { localRequest, sameToken } from "./handler";
 import { pluginHealth, pluginList, type InstalledPackages, type PluginCheck } from "./plugin-list";
 import {
   PLUGIN_ACTIONS_PATH,
@@ -56,6 +71,7 @@ import {
 } from "./plugin-parts";
 import { vmPluginForm, type VmFormPlugin } from "./vm-plugin-settings";
 
+export const PROJECT_SETTINGS_PATH = routes.projects.path;
 export const PLUGINS_SETTINGS_PATH = "/api/settings/plugins";
 export const PLUGIN_PACKAGES_PATH = "/api/settings/plugin-packages";
 
@@ -70,6 +86,7 @@ export type PluginCheckRun = (
 ) => Promise<Health>;
 type Values = Record<string, unknown>;
 export type PluginAdministration = PluginButtons & {
+  probeProvider?: string;
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
   availableSources?: () => readonly { id: string; label: string }[];
   installations: readonly PluginInstallation[];
@@ -108,29 +125,6 @@ type RequestOptions = {
   doctor?: (scope: { workspaceId: string; fresh: boolean }) => Promise<readonly PluginCheck[]>;
 };
 
-const revisionSchema = z.number().int().nonnegative();
-const save = z.strictObject({
-  id: z.string(),
-  expectedRevision: revisionSchema,
-  values: z.record(z.string(), z.unknown()),
-  secrets: z
-    .record(
-      z.string(),
-      z
-        .string()
-        .trim()
-        .regex(/^\S{1,8192}$/),
-    )
-    .optional(),
-});
-const bind = z.strictObject({
-  id: z.string(),
-  slot: z.string(),
-  version: revisionSchema,
-  secret: z.string().optional(),
-});
-const check = z.strictObject({ id: z.string() });
-
 const SETTINGS_PROBLEM =
   "Some of these settings are missing or no longer fit this version of the plugin. Check them and save.";
 const UNREADABLE = "Paws can’t read the saved settings of this plugin. Reload and try again.";
@@ -148,15 +142,28 @@ export function bindingName(workspace: string | null, id: string, slot: string, 
 
 export async function handlePluginSettings(request: Request, options: RequestOptions) {
   const { store, home, principal, plugins } = options;
-  const unavailable = () => json({ error: "Plugins unavailable." }, 404);
+  const { pathname } = new URL(request.url);
+  const mutation: RouteContract & { request: z.ZodType } =
+    pathname === PLUGIN_ACTIONS_PATH
+      ? routes.actions
+      : pathname === PLUGIN_VALUES_PATH
+        ? routes.values
+        : request.method === "PUT"
+          ? routes.save
+          : request.method === "POST"
+            ? routes.bind
+            : routes.remove;
+  const op =
+    request.method === "GET" && pathname === PLUGINS_SETTINGS_PATH ? routes.list : mutation;
+  const failure = (status: number, error: string) => send(op, status, { error });
+  const unavailable = () => failure(404, "Plugins unavailable.");
   if (!plugins) return unavailable();
   const { workspaceId, userId } = principal;
-  const denied = () => json({ error: "Workspace access denied." }, 403);
+  const denied = () => failure(403, "Workspace access denied.");
   if (!localRequest(request, options.trustedOrigin)) return denied();
   const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
   if (!workspaceMemberUsable(member)) return denied();
   const admin = isWorkspaceAdmin(principal.role) && isWorkspaceAdmin(member.role);
-  const { pathname } = new URL(request.url);
   // Security: A member reaches these two, and each checks what they may do there.
   const forMembers = pathname === PLUGIN_ACTIONS_PATH || pathname === PLUGIN_VALUES_PATH;
   if (
@@ -164,6 +171,61 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     (!(admin || forMembers) || !sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
   )
     return denied();
+  if (pathname === PROJECT_SETTINGS_PATH) {
+    if (!admin) return denied();
+    const change = request.method === "PUT";
+    const endpoint = change ? routes.editProject : routes.projects;
+    if (!change && request.method !== "GET")
+      return send(endpoint, 405, { error: "Method not allowed." });
+    const tracker = plugins.installations.find(
+      (entry) =>
+        entry.definition.kind === "issue-provider" && entry.definition.name === PROJECT_TRACKER,
+    );
+    if (!tracker) return unavailable();
+    const edit = change
+      ? await readBody(routes.editProject, request, 8192).catch(() => null)
+      : null;
+    if (change && !edit)
+      return send(endpoint, 400, { error: "Check the project, running limit and quiet time." });
+    return await store.transaction(function* (q) {
+      if (change) yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
+      const current = yield* workspaceMemberSteps(q, workspaceId, userId);
+      if (!workspaceMemberUsable(current) || !isWorkspaceAdmin(current.role)) return denied();
+      if (!(yield* connectedProjectTrackerSteps(q, workspaceId, change)))
+        return send(endpoint, 404, { error: "Connect the project tracker first." });
+      if (edit) {
+        const result = yield* changeProjectControlsSteps(q, workspaceId, userId, edit);
+        if (result === "stale")
+          return send(endpoint, 409, {
+            error: "Project settings have changed. Reload before saving.",
+          });
+        if (result === "unknown")
+          return send(endpoint, 404, { error: "Unknown workspace project." });
+        if (result === "ceiling")
+          return send(endpoint, 400, {
+            error: "Project limits must be within the workspace ceiling.",
+          });
+      }
+      const { definition } = tracker;
+      const stored = yield* readPluginSettingsSteps(q, { workspaceId, definition });
+      const { sessionDone, sessionQuietMinutes } = sessionOf(
+        vmSettingValues(definition, stored.values).values,
+      );
+      const { revision, ceiling, overrides } = yield* projectControlsSteps(q, workspaceId);
+      const directory = yield* projectDirectorySteps(q, workspaceId);
+      return send(endpoint, 200, {
+        revision,
+        ceiling,
+        tracker: pluginIdOf(definition),
+        trackerLabel: q.trackerLabels?.get(definition.name) ?? definition.name,
+        defaults: { sessionDone, sessionQuietMinutes },
+        projects: directory.map((project) => ({
+          ...project,
+          override: overrides[project.id] ?? { runningLimit: null, timing: null },
+        })),
+      });
+    });
+  }
   const packages = (await plugins.packages?.()) ?? { plugins: [], removed: [] };
   const list = pluginList(plugins.installations, plugins.vms ?? [], packages);
   const installations = [...plugins.installations, ...list.stopped];
@@ -231,8 +293,8 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     const registry = createPluginRegistry([{ definition: definitions.get(id)! }]);
     return resolvePluginInputs(registry, { [id]: values }, undefined, "settings")[0]!.values;
   }
-  const invalid = () => json({ error: "Check the plugin settings and try again." }, 400);
-  const stale = () => json({ error: "Settings changed. Reload before saving again." }, 409);
+  const invalid = () => failure(400, "Check the plugin settings and try again.");
+  const stale = () => failure(409, "Settings changed. Reload before saving again.");
   try {
     const switches = await store.run(function* (q) {
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
@@ -282,22 +344,35 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     };
     if (forMembers) {
       const values = pathname === PLUGIN_VALUES_PATH;
-      if (request.method !== (values ? "PUT" : "POST"))
-        return json({ error: "Method not allowed" }, 405);
-      const given = await readJson(request).catch(() => null);
-      return await (values ? savePluginValues(parts, given) : pressPluginButton(parts, given));
+      if (request.method !== (values ? "PUT" : "POST")) return failure(405, "Method not allowed");
+      return await (values ? savePluginValues(parts, request) : pressPluginButton(parts, request));
     }
     if (request.method === "GET") {
       const query = new URL(request.url).searchParams;
+      if (!admin) {
+        if (["health", "log", "repository"].some((name) => query.has(name))) return denied();
+        // Security: A member sets only their own part of a plugin, so nothing of the workspace's settings leaves here.
+        const own = await Promise.all(
+          [...definitions]
+            .filter(([id]) => !list.gone(id))
+            .map(async ([id, d]) => ({
+              id,
+              label: list.labelOf(id) ?? d.vm?.label ?? d.name,
+              member: (await readPluginParts(parts, id)).member,
+            })),
+        );
+        return send(routes.list, 200, { entries: own.filter((entry) => entry.member) });
+      }
       if (query.has("health")) {
         const checks = await options.doctor?.({ workspaceId, fresh: false });
-        return json({ health: pluginHealth(checks ?? [], admin) });
+        return send(routes.list, 200, { health: pluginHealth(checks ?? []) });
       }
       const logOf = query.get("log");
       if (logOf) {
-        if (!admin) return denied();
         const plugin = { id: logOf, package: list.packageOf(logOf) };
-        return json({ log: await store.run((q) => listPluginAuditSteps(q, workspaceId, plugin)) });
+        return send(routes.list, 200, {
+          log: await store.run((q) => listPluginAuditSteps(q, workspaceId, plugin)),
+        });
       }
       const repository = query.get("repository");
       if (repository && plugins.inspectRepository) {
@@ -307,7 +382,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           )
         )
           return denied();
-        return json({ access: await plugins.inspectRepository(workspaceId, repository) });
+        return send(routes.list, 200, {
+          access: await plugins.inspectRepository(workspaceId, repository),
+        });
       }
       const saved = await settings.current();
       // Why: One plugin whose saved settings no longer fit must not take the other plugins' pages down, nor its own, where an admin repairs it.
@@ -364,7 +441,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               id,
               version: d.implementationVersion,
               label: list.labelOf(id) ?? d.vm?.label ?? d.name,
-              ...list.about(id, admin),
+              ...list.about(id),
               schemaVersion: spec?.schemaVersion,
               schema: spec?.schema ?? false,
               scope: spec?.scope,
@@ -372,7 +449,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               restartRequired: spec?.restartRequired === true,
               repositoryKeys: spec?.repoOverrideKeys ?? [],
               ownSettings: list.ownSettings(id),
-              canEdit: admin && problems.get(id) !== UNREADABLE,
+              canEdit: problems.get(id) !== UNREADABLE,
               problem: problems.get(id),
               secrets: form?.secrets.map(({ id: slot, label, help }) => ({
                 id: slot,
@@ -383,7 +460,19 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               workspace: values,
               defaults: spec?.defaults ?? {},
               bindings,
-              canCheck: plugins.checks?.has(id) === true,
+              canCheck: plugins.checks?.has(id) === true && id !== plugins.probeProvider,
+              ...(id === plugins.probeProvider && values.enabled === true && !problems.has(id)
+                ? {
+                    probeFolders: (
+                      await store.run((q) => listLocalRepositoriesSteps(q, workspaceId))
+                    ).map(({ id: folder, name }) => ({ id: folder, label: name })),
+                  }
+                : {}),
+              ...(d.kind === "agent-provider"
+                ? {
+                    defaultProvider: await store.run((q) => agentProviderChoicesSteps(q, d.name)),
+                  }
+                : {}),
               ...(await readPluginParts(parts, id)),
             };
           }),
@@ -391,9 +480,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const repositories = plugins.inspectRepository
         ? await store.run((q) => memberRepositoriesSteps(q, workspaceId, userId))
         : undefined;
-      return json({ admin, entries, repositories, switches });
+      return send(routes.list, 200, { entries, repositories, switches });
     }
-    const body = await readJson(request).catch(() => null);
+    const body = await readBody(mutation, request, 128 * 1024).catch(() => null);
     if (request.method === "PUT") {
       const toggle = PluginSwitch.safeParse(body);
       if (toggle.success) {
@@ -401,7 +490,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         const result = await store.transaction((q) =>
           setWorkspacePluginSwitchSteps(q, principal, toggle.data, Date.now()),
         );
-        return json(result, result.status);
+        return send(op, result.status, result);
       }
     }
     if (request.method === "PUT") {
@@ -420,16 +509,13 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
         if (!moved?.some((entry) => entry.id === slot.entry)) continue;
         const name = secretName(id, slot);
         if ((await store.run((q) => readSecretSteps(q, name)))?.value)
-          return json(
-            {
-              error: `Remove the saved “${slot.label}” before you remove ${slot.entry} or change its address.`,
-            },
-            409,
-          );
+          return send(op, 409, {
+            error: `Remove the saved “${slot.label}” before you remove ${slot.entry} or change its address.`,
+          });
       }
       if (definitions.has(id)) {
         const saved = await savedSecrets(id);
-        const refused = secretStays(usedSlots(id), saved, await parts.savedValues(id), values);
+        const refused = secretStays(op, usedSlots(id), saved, await parts.savedValues(id), values);
         if (refused) return refused;
       }
       const form = forms.get(id);
@@ -445,10 +531,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       await plugins.saved?.(id);
       await plugins.changed?.(workspaceId, id);
       await audit("Updated settings of " + id);
-      return json({ saved: true, revision });
+      return send(op, 200, { saved: true, revision });
     }
     if (request.method !== "POST" && request.method !== "DELETE")
-      return json({ error: "Method not allowed" }, 405);
+      return failure(405, "Method not allowed");
     const health = check.safeParse(body);
     if (request.method === "POST" && health.success) {
       const id = health.data.id;
@@ -467,7 +553,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       }
       const state = z.enum(["working", "limited", "rejected", "unreachable"]).parse(result.state);
       await audit("Checked " + id);
-      return json({ state, facts });
+      return send(op, 200, { state, facts });
     }
     const parsed = bind.safeParse(body);
     if (!parsed.success) return invalid();
@@ -478,10 +564,10 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     if (secret === null) return invalid();
     const provider = vmKeyOwner(id, slot);
     if (provider !== null && secret && /\s/.test(secret))
-      return json({ error: "Enter a key without spaces." }, 400);
+      return failure(400, "Enter a key without spaces.");
     const network = plugins.networks?.find((p) => pluginIdOf(p.definition) === id);
     if (secret && network?.acceptsSecret?.(slot, secret) === false)
-      return json({ error: "Enter a valid " + binding.label + "." }, 400);
+      return send(op, 400, { error: "Enter a valid " + binding.label + "." });
     const name = secretName(id, binding);
     const value = secret ? sealSecret(dir, name, secret) : null;
     if ((await store.run((q) => replaceSecretSteps(q, name, value, version))) === null)
@@ -497,12 +583,11 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
     await plugins.saved?.(id);
     await plugins.changed?.(workspaceId, id);
     await audit((secret ? "Saved" : "Removed") + " credential for " + id + " " + slot);
-    return json({ saved: true });
+    return send(op, 200, { saved: true });
   } catch (error) {
+    if (error instanceof ContractResponseError) throw error;
     if (error instanceof PluginConfigError)
-      return error.message.includes("revision conflict")
-        ? stale()
-        : json({ error: error.message }, 400);
-    return json({ error: "Plugin settings unavailable. Reload and try again." }, 503);
+      return error.message.includes("revision conflict") ? stale() : failure(400, error.message);
+    return failure(503, "Plugin settings unavailable. Reload and try again.");
   }
 }

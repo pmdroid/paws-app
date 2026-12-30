@@ -206,6 +206,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         ...(pull.readiness.outcome === "pending" && pull.readiness.checks
           ? { checks: pull.readiness.checks }
           : {}),
+        ...(pull.readiness.missingChecks ? { missingChecks: pull.readiness.missingChecks } : {}),
         ...recheckOf(pull.readiness),
         ...(pull.readiness.pullRunMissing ? { ask: true as const } : {}),
         ...candidate,
@@ -224,6 +225,7 @@ function blocked(facts: SerialMergeFacts, block: LaneBlock, pull: PullFacts): Se
         reason: "review",
         queued: true,
         message: UNREADABLE_REVIEW,
+        waitReason: "review_unreadable",
         ...candidate,
       };
     case "protection":

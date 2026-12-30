@@ -4,9 +4,9 @@ export const GITHUB_TEXTS: CodeHostTexts = {
   health: {
     app: "Save the GitHub App through the setup link or on the GitHub page in Workspace › Plugins (docs/github-app.md).",
     webhook:
-      "Enable the GitHub App webhook at PAWS_PUBLIC_URL/webhooks/github with the secret saved in Paws and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
+      "Enable the GitHub App webhook at the Webhook URL on the GitHub plugin's page with the secret saved in Paws and the Check runs, Check suites, Statuses, Pull requests, Pull request reviews, Pull request review comments, Issue comments and Merge groups events (docs/github-app.md).",
     withoutWebhook:
-      "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/standalone.md)",
+      "no signed GitHub webhook has arrived; without webhooks no work starts from GitHub issues, and comments on pull requests don't reach the agent (docs/webhook-address.md)",
   },
   connectionMissing: (installation) => ({
     title: `The GitHub App installation ${installation} no longer exists`,

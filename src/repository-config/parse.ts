@@ -25,14 +25,13 @@ export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;
 
 type RepositoryCloseout = {
-  test?: "runner" | "ci";
   check_results?: "poll" | "notify";
 };
 
 type RepositoryLimits = {
   ci_fix_attempts?: number;
   ci_reruns?: number;
-  closeout_stall_retries?: number;
+  closeout_quiet_minutes?: number;
   turn_recoveries?: number;
   stop_hook_refusals?: number;
   closeout_unavailable?: number;
@@ -41,6 +40,7 @@ type RepositoryLimits = {
 };
 
 export type RepositoryMerge = {
+  readyForReview?: NonNullable<z.infer<typeof repositoryMergeSchema>["ready_for_review"]>;
   packages?: string[];
   parallelFiles?: string[];
   highRiskPaths?: string[];
@@ -58,6 +58,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
   RunConfiguration & {
     vm: RepositoryVm;
     description?: string;
+    session_search?: boolean;
     agents?: z.infer<typeof agentsSchema>;
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
@@ -69,12 +70,15 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     mainCommit?: string;
     missing?: true;
     error?: string;
+    /* Why: Paws tried to install the plugins that the file names, and this stopped it. */
+    installProblem?: string;
   };
 
 type ConfigDocument = RunConfiguration & {
   plugins?: Record<string, unknown>;
   version: 1;
   description?: string;
+  session_search?: boolean;
   vm?: Partial<RepositoryVm>;
   agents?: unknown;
   rulecheck?: RepositoryRulecheck;
@@ -186,6 +190,17 @@ export function parseRepositoryConfig(
     return invalidRepositoryConfig(
       "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
     );
+  if (
+    value &&
+    typeof value === "object" &&
+    "closeout" in value &&
+    value.closeout &&
+    typeof value.closeout === "object" &&
+    "test" in value.closeout
+  )
+    return invalidRepositoryConfig(
+      "Remove closeout.test. Set run_in: ci on the command in .agents/closeout.yaml to use pull request CI.",
+    );
   if (scope === "probes") {
     if (!value || typeof value !== "object" || !("probes" in value))
       return { vm: { packages: [] } };
@@ -230,6 +245,7 @@ export function parseRepositoryConfig(
   }
   return {
     ...(value.description === undefined ? {} : { description: value.description }),
+    ...(value.session_search === undefined ? {} : { session_search: value.session_search }),
     ...(value.rulecheck === undefined ? {} : { rulecheck: value.rulecheck }),
     ...(value.probes === undefined ? {} : { probes: value.probes }),
     ...(value.closeout === undefined ? {} : { closeout: value.closeout }),
@@ -254,6 +270,7 @@ export function parseRepositoryConfig(
 
 function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): RepositoryMerge {
   const keys = {
+    readyForReview: data.ready_for_review,
     packages: data.packages,
     parallelFiles: data.parallel_files,
     highRiskPaths: data.high_risk_paths,

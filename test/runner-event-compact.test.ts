@@ -84,7 +84,7 @@ test("events with too many fields fall back to a bounded progress note", () => {
 });
 
 test("tool output sent as an array of bytes becomes text", () => {
-  const output = "src/db/queue-wait.ts:3:export function queueWaitSince\n".repeat(200);
+  const output = "src/db/queue-wait.ts:3:export function listQueuePositions\n".repeat(200);
   const bytes = [...Buffer.from(output)];
   const grep = {
     type: "session_update",

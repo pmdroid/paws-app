@@ -1,8 +1,7 @@
 import { SAMPLE_AGENTS, TEST_AGENTS } from "./agent-facts";
-import { ownAgent, ownAgents } from "./plugin-sources";
+import { ownAgent, ownAgents, withUsage, fakeAgent } from "./plugin-sources";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { createFakeAgentProvider } from "../src/plugins";
 import { createAccountManagement, shareProviderKeys } from "../src/account-management";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,6 +23,7 @@ import {
   setAgentAccountEnabled,
   readAgentAuthSteps,
   updateRunnerStatusSteps,
+  updateSettingSteps,
   writeAgentCredentialCiphertextSteps,
   postgresDb,
   type Db,
@@ -118,16 +118,13 @@ describePglite((connect) => {
         now: () => time,
         provider: (agent) =>
           enabled && agent === id
-            ? {
-                ...createFakeAgentProvider(),
-                usage: async (credential) => {
-                  seen.push(credential.files);
-                  return {
-                    state: "ok",
-                    limits: [{ window: "Weekly", usedPercent, resetsAt: NOW + 60_000 }],
-                  };
-                },
-              }
+            ? withUsage(fakeAgent(), async (credential) => {
+                seen.push(credential.files);
+                return {
+                  state: "ok",
+                  limits: [{ window: "Weekly", usedPercent, resetsAt: NOW + 60_000 }],
+                };
+              })
             : undefined,
       });
       const stored = () => store.run((q) => providerUsageSteps(q, account.id));
@@ -147,7 +144,7 @@ describePglite((connect) => {
         const entered = Promise.withResolvers<void>();
         const resume = Promise.withResolvers<void>();
         const queued = Promise.withResolvers<void>();
-        const provider = createFakeAgentProvider();
+        const provider = fakeAgent();
         const method = provider.signIns[0];
         if (method?.kind !== "token") throw new Error("Expected a token method");
         let checks = 0;
@@ -155,7 +152,7 @@ describePglite((connect) => {
           checks++;
           return null;
         };
-        provider.usage = async (credential) => {
+        method.usage = async (credential) => {
           seen.push(credential.files);
           entered.resolve();
           await resume.promise;
@@ -228,6 +225,17 @@ describePglite((connect) => {
       const api = createAccountManagement({ store });
       const path = "http://localhost/api/runners/agent-accounts";
       const list = async () => (await api(new Request(path), principal))?.json();
+      await store.run((q) =>
+        updateSettingSteps(q, "required-accounts:acme", () =>
+          JSON.stringify({ [id]: "either", removed: "api_key" }),
+        ),
+      );
+      const personal = await (await api(new Request(path), {
+        ...principal,
+        role: "member",
+      }))!.json();
+      expect(personal).toHaveProperty("requirements", { [id]: "either" });
+      expect(personal).not.toHaveProperty("members");
       expect(await list()).toMatchObject({
         plugins: [{ id, label: "Sample agent", installed: true }],
       });
@@ -263,7 +271,7 @@ describePglite((connect) => {
       const id = "sample-agent";
       let enabled = true;
       const store = postgresDb(db.orm, () => (enabled ? SAMPLE_AGENTS() : TEST_AGENTS()));
-      const provider = { ...createFakeAgentProvider(), inference: OWN_KEY_INFERENCE.agent(id)! };
+      const provider = { ...fakeAgent(), inference: OWN_KEY_INFERENCE.agent(id)! };
       const checked = testInferenceProviders(["sample"], OWN_KEY_INFERENCE);
       const api = createAccountManagement({
         store,
@@ -314,6 +322,16 @@ describePglite((connect) => {
       expect(await usable()).toBe(false);
       expect((await put("sample")).status).toBe(200);
       const [key] = await saved();
+      const checkPath = "/provider-keys/key/check";
+      expect(await send("POST", checkPath)).toEqual({
+        status: 200,
+        text: JSON.stringify({ ok: true }),
+      });
+      expect((await send("DELETE", checkPath)).status).toBe(405);
+      checked.setOffline(true);
+      expect((await send("POST", checkPath)).status).toBe(503);
+      checked.setOffline(false);
+      expect(await saved()).toEqual([key!]);
       expect(key).toMatchObject({ agent: id, provider: "key", label: "Sample" });
       expect(await usable()).toBe(true);
       const listed = await send("GET");
@@ -331,6 +349,7 @@ describePglite((connect) => {
           { ...state, saved: false, state: "missing" },
         ]);
         expect((await send("DELETE", "/" + key!.id, undefined, other)).status).toBe(403);
+        expect((await send("POST", checkPath, { userId: "ada" }, other)).status).toBe(404);
         expect((await send("DELETE", "/provider-keys/key", undefined, other)).status).toBe(200);
         expect(await saved()).toEqual([key!]);
       }
@@ -375,7 +394,7 @@ describePglite((connect) => {
           now: NOW,
         }),
       );
-      const provider = createFakeAgentProvider("codex");
+      const provider = fakeAgent("codex");
       const api = createAccountManagement({ store: db, secretsDir, providers: [provider] });
       const request = new Request(
         `http://localhost/api/runners/agent-accounts/${account.id}/token`,

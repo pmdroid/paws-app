@@ -12,7 +12,7 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerCapacity,
+  recordRunnerConversationsSteps,
   type Db,
   type Q,
 } from "../../src/db";
@@ -87,7 +87,7 @@ export async function probeRunnerSessionHelpers(
       now,
     });
     await coordinator.control.setStatus(principal, runnerId, "active");
-    await recordRunnerCapacity(db, runnerId, 1, 1, 1);
+    await db.run((q) => recordRunnerConversationsSteps(q, runnerId, 1));
     return runnerId;
   }
   try {
@@ -158,7 +158,6 @@ export async function probeRunnerSessionHelpers(
       runnerId: runnerId,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: [],
       claimCommand: () => true,
     });
     assert(verified.ok);

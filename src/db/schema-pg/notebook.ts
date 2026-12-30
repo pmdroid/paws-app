@@ -9,6 +9,17 @@ import {
   primaryKey,
   text,
 } from "drizzle-orm/pg-core";
+import { tsvector } from "./types";
+
+export type NotebookTier = "core" | "episodic";
+
+export type NotebookMeta = {
+  readonly tier: NotebookTier;
+  readonly triggers: readonly string[];
+  readonly scopeGlobs: readonly string[];
+  readonly expiresAt: number | null;
+  readonly expiresNote: string | null;
+};
 
 export const notebook = pgTable(
   "notebook",
@@ -35,9 +46,19 @@ export const notebookEntry = pgTable(
     body: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    tier: text().$type<NotebookTier>().default("core").notNull(),
+    triggers: jsonb().$type<readonly string[]>().default([]).notNull(),
+    scopeGlobs: jsonb("scope_globs").$type<readonly string[]>().default([]).notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }),
+    expiresNote: text("expires_note"),
+    search: tsvector().generatedAlwaysAs(
+      sql`to_tsvector('simple', regexp_replace(body, '[[:punct:]]+', ' ', 'g'))`,
+    ),
   },
   (table) => [
     index("notebook_entry_scope").on(table.workspaceId, table.scopeKind, table.scopeId, table.id),
+    check("notebook_entry_tier", sql`tier IN ('core', 'episodic')`),
+    index("notebook_entry_search_idx").using("gin", table.search),
   ],
 );
 
@@ -52,6 +73,8 @@ export const notebookChange = pgTable(
     action: text().notNull(),
     before: text(),
     after: text(),
+    beforeMeta: jsonb("before_meta").$type<Partial<NotebookMeta>>(),
+    afterMeta: jsonb("after_meta").$type<Partial<NotebookMeta>>(),
     itemId: text("item_id"),
     actorId: text("actor_id"),
     at: bigint({ mode: "number" }).notNull(),

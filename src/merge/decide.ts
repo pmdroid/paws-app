@@ -10,6 +10,7 @@ export type MergeQuestion<Way extends "merge" | "queue"> = Readonly<{
 
 /* Why: `why` decides what Paws does next, as it does for a merge that the host refuses. */
 export type MergeBlockedBy =
+  | "draft"
   | "closed"
   | "unreadable"
   | "review"
@@ -46,6 +47,7 @@ export function decideMerge<Way extends "merge" | "queue">({
   const { change, checks, missingRuns, review, merges, behindBase, rules } = state;
   const blocked = (why: MergeBlockedBy, message: string) =>
     ({ outcome: "blocked", why, message }) as const;
+  if (change.draft) return blocked("draft", "Pull request is still a draft.");
   if (change.state !== "open") return blocked("closed", "pull request is no longer open");
   const unread = unreadPart(state);
   if (

@@ -4,7 +4,9 @@ export {
   recordPlacementRace,
   hintedPaths,
   projectLeadId,
+  registerRecoveryJobs,
   registerScheduler,
+  SCHEDULER_TICK_MS,
   type IssueVmPlacement,
   type SchedulerOptions,
 } from "./scheduler";

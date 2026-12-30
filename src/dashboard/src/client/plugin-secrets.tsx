@@ -102,7 +102,6 @@ function SecretInput({
 export function PluginSecrets({
   withSettings,
   bindings,
-  admin,
   busy,
   typed,
   type,
@@ -112,7 +111,6 @@ export function PluginSecrets({
   /* Why: These are saved together with the settings, because the plugin checks them together. */
   withSettings: readonly { id: string; label: string; help?: string }[];
   bindings: readonly SecretSlot[];
-  admin: boolean;
   busy: boolean;
   typed: Record<string, string>;
   type: (slot: string, value: string) => void;
@@ -128,7 +126,8 @@ export function PluginSecrets({
         <SettingsRow
           key={slot.id}
           label={slot.label}
-          hint={[slot.help, "Leave blank to keep the current one."].filter(Boolean).join(" ")}
+          help={slot.help}
+          hint="Leave blank to keep the current one."
         >
           <input
             type="password"
@@ -146,52 +145,46 @@ export function PluginSecrets({
         <SettingsRow
           key={slot.id}
           label={slot.label}
-          hint={[
-            slot.help,
-            slot.version ? "Saved. Paws never shows a saved secret again." : "Not saved yet.",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          help={slot.help}
+          hint={slot.version ? "Saved. Paws never shows a saved secret again." : "Not saved yet."}
         >
-          {admin && (
-            <form
-              className="settings-panel"
-              aria-label={`Secret: ${slot.label}`}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (ready[slot.id]) save(slot.id, slot.version, ready[slot.id]);
-              }}
-            >
-              <SecretInput
-                // Why: A browser clears a file field only with a new field, so each save starts one.
-                key={slot.version}
-                slot={slot}
-                value={typed[slot.id] ?? ""}
-                disabled={busy}
-                type={(value) => type(slot.id, value)}
-              />
-              <div className="settings-panel-actions">
+          <form
+            className="settings-panel"
+            aria-label={`Secret: ${slot.label}`}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (ready[slot.id]) save(slot.id, slot.version, ready[slot.id]);
+            }}
+          >
+            <SecretInput
+              // Why: A browser clears a file field only with a new field, so each save starts one.
+              key={slot.version}
+              slot={slot}
+              value={typed[slot.id] ?? ""}
+              disabled={busy}
+              type={(value) => type(slot.id, value)}
+            />
+            <div className="settings-panel-actions">
+              <Button
+                type="submit"
+                variant="outline"
+                size="compact"
+                disabled={busy || !ready[slot.id]}
+              >
+                {slot.version ? "Replace" : "Save"}
+              </Button>
+              {slot.version > 0 && (
                 <Button
-                  type="submit"
                   variant="outline"
                   size="compact"
-                  disabled={busy || !ready[slot.id]}
+                  disabled={busy}
+                  onClick={() => save(slot.id, slot.version)}
                 >
-                  {slot.version ? "Replace" : "Save"}
+                  {removeLabel}
                 </Button>
-                {slot.version > 0 && (
-                  <Button
-                    variant="outline"
-                    size="compact"
-                    disabled={busy}
-                    onClick={() => save(slot.id, slot.version)}
-                  >
-                    {removeLabel}
-                  </Button>
-                )}
-              </div>
-            </form>
-          )}
+              )}
+            </div>
+          </form>
         </SettingsRow>
       ))}
     </section>

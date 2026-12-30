@@ -6,8 +6,8 @@
   "license": "Apache-2.0",
   "files": {
     "decision.schema.json": "c62d78f6407a562e726624cf9ae6e67d304a795571199e7deee7f0c05be6afa5",
-    "evidence.schema.json": "a7273182a313748134b43810e018be4a2262898fcf6cda576e644b260f1aebda",
-    "policy.schema.json": "548c9b2a412b3a538c51061429e90fb8d5e9b2ac5b769154fee8c4f30dbe05e5"
+    "evidence.schema.json": "bb462cd970c4a0e1a5e9135825f894ca083d938e57ac4a9ad45791a9e0dc9f9e",
+    "policy.schema.json": "f8b9b0d2f9bebb0d1e5f7938cf77ae8b645e18095dae1ecde10b06968be66cb4"
   },
   "pawsExtensions": [
     "decision.items.stage",
@@ -33,6 +33,10 @@
     "optional",
     "profiles",
     "decision.items.waiting",
-    "evidence.producer.requestedThrough"
+    "evidence.producer.requestedThrough",
+    "evidence.review.issueMatch",
+    "review.issueMatch",
+    "run_in",
+    "evidence.ci.log"
   ]
 }

@@ -63,6 +63,7 @@ export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state" | "phase" | "d
   identifier: string;
   title: string;
   memberName: string | null;
+  own?: boolean;
   hostRunnerName: string | null;
   runnerId?: string | null;
   spec: { vcpus: number; memoryGb: number } | null;
@@ -78,7 +79,6 @@ export function issueVmsMarkup(
   vms: readonly IssueVmRow[] | null,
   needsSetup: boolean,
   now: number,
-  agentNotes?: (runnerId: string) => string,
 ): string {
   const settings = routeHref({ view: "workspace", page: "plugins" });
   const message =
@@ -104,13 +104,12 @@ export function issueVmsMarkup(
         vm.hostRunnerName ? `${provider} · ${vm.hostRunnerName}` : provider,
         vm.spec ? `${vm.spec.vcpus} vCPU / ${vm.spec.memoryGb} GB` : "Size unavailable",
       ];
-      const notes = vm.runnerId ? (agentNotes?.(vm.runnerId) ?? "") : "";
       const failed = glyph === "needs_human";
       const detail =
         vm.installed === false
           ? recoveryNote(vm)
           : (vm.detail ?? (failed ? vm.failure?.split(/\r?\n/, 1)[0] : null));
-      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}${vm.runnerId ? ` · <a href="${esc(routeHref({ view: "runners", id: vm.runnerId }))}">Runner</a>` : ""}</span>${notes}${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
+      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}${vm.runnerId ? ` · <a href="${esc(routeHref({ view: "runners", id: vm.runnerId }))}">Runner</a>` : ""}</span>${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
     })
     .join("");
   if (!rows && !message) return "";

@@ -1,1 +1,1 @@
-export default ["core", "db", "questions", "workspace", "work-start"];
+export default ["core", "db", "http-contract", "questions", "workspace", "work-start"];

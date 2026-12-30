@@ -27,7 +27,7 @@ const tracker = {
   kind: "issue-provider" as const,
   label: "Acme Tracker",
   needs: ["network"],
-  source: "npm" as "npm" | "clone",
+  source: "npm" as "npm" | "clone" | "file",
   rebuildable: false,
   installedAt: 1,
   state: "running" as const,
@@ -41,7 +41,6 @@ let health: Record<string, object>;
 let switches:
   | { revision: number; entries: { id: string; label: string; enabled: boolean }[] }
   | undefined;
-let admin: boolean;
 let calls: { method: string; body: unknown }[];
 let answers: (() => Response | Promise<Response>)[];
 
@@ -63,14 +62,13 @@ beforeEach(() => {
   pages = [];
   health = {};
   switches = undefined;
-  admin = true;
   calls = [];
   answers = [];
   globalThis.fetch = (async (url: URL, init: RequestInit) => {
     if (url.search === "?health=1") return Response.json({ health });
     if (url.pathname === "/api/settings/plugins" && init.method === "GET")
       return pages
-        ? Response.json({ admin, repositories: [], entries: pages, switches })
+        ? Response.json({ repositories: [], entries: pages, switches })
         : Response.json({ error: "Paws is restarting." }, { status: 503 });
     if (url.pathname === "/api/settings/restart")
       return Response.json({ refusal: null, instance: "one", live: ["one"], working: 0 });
@@ -113,7 +111,10 @@ const type = (id: string, value: string) => {
 };
 async function open() {
   mountPluginPackages(root, "https://paws.example.test");
-  await waitFor(() => !/Loading|^$/.test(text()), { what: "the page" });
+  await waitFor(
+    () => !!text() && text() !== "Manage packages" && !text().includes("Loading plugins…"),
+    { what: "the page" },
+  );
 }
 const asPage = ({
   id,
@@ -178,7 +179,10 @@ test("an admin installs a file, and the page says that it came from one", async 
   input.dispatchEvent(new window.Event("change", { bubbles: true }) as never);
   await shows("From a file. Paws can't check who made it");
   expect(text()).toContain("It replaces the installed build of the same version.");
-  answers.push(() => Response.json({ installed: {} }));
+  answers.push(() => {
+    listing.plugins = [{ ...tracker, source: "file", state: "waiting_for_restart" }];
+    return Response.json({ installed: {} });
+  });
   button("Update plugin").click();
   await shows("Acme Tracker 1.0.0 is installed. Restart Paws to start it.");
   expect(calls).toEqual([
@@ -262,6 +266,7 @@ test("an admin installs the package of a plugin in use with one button", async (
   expect(text()).toContain("This plugin isn’t installed, so its work waits.");
   answers.push(() => {
     listing.moved = [];
+    listing.plugins = [{ ...tracker, ...orbit, state: "waiting_for_restart" }];
     return Response.json({ installed: { package: orbit.package, version: orbit.version } });
   });
   button("Install Orbit").click();
@@ -293,14 +298,14 @@ test("one button installs the packages of all agents in use, also after one of t
   );
   button("Install Lantern, Quill").click();
   await shows("Lantern: npm is down.");
-  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  await shows("Quill 1.0.0 is installed.");
   expect(text()).toContain("Work for Lantern waits until its package is installed.");
   answers.push(() => {
     listing.moved = [orbit];
     return Response.json({ installed: {} });
   });
   button("Install Lantern").click();
-  await shows("Lantern 1.0.0 is installed. Restart Paws to start it.");
+  await shows("Lantern 1.0.0 is installed.");
   expect(calls.map(({ body }) => (body as { package: string }).package)).toEqual([
     "@acme/paws-lantern",
     "@acme/paws-quill",
@@ -309,7 +314,7 @@ test("one button installs the packages of all agents in use, also after one of t
   expect(button("Install Orbit")).toBeDefined();
 });
 
-test("a new Paws offers its known plugins, and all of them need one restart", async () => {
+test("a new Paws offers its known plugins, and says which of them need a restart", async () => {
   const agent = {
     ...orbit,
     package: "@acme/paws-quill",
@@ -319,11 +324,16 @@ test("a new Paws offers its known plugins, and all of them need one restart", as
   };
   listing.available = [agent, orbit];
   await open();
-  for (const label of ["Quill", "Orbit"]) {
-    answers.push(() => Response.json({ installed: {} }));
-    button(`Install ${label}`).click();
-    await shows(`${label} 1.0.0 is installed.`);
-  }
+  answers.push(() => Response.json({ installed: {} }));
+  button("Install Quill").click();
+  await shows("Quill 1.0.0 is installed.");
+  expect(text()).not.toContain("before you restart");
+  answers.push(() => {
+    listing.plugins = [{ ...tracker, ...orbit, state: "waiting_for_restart" }];
+    return Response.json({ installed: {} });
+  });
+  button("Install Orbit").click();
+  await shows("Orbit 1.0.0 is installed.");
   expect(text()).toContain("You can install more before you restart.");
   expect(calls.map(({ body }) => body)).toEqual([
     { package: "@acme/paws-quill", version: "1.0.0" },
@@ -361,12 +371,12 @@ test("the plugins on offer show the name of their kind", async () => {
   expect(text()).not.toContain("undefined");
 });
 
-test("a member sees that work waits and that an admin has to act", async () => {
+test("with several workspaces, a missing plugin says why nobody can install it here", async () => {
   listing.canInstall = false;
   listing.moved = [orbit];
   await open();
   expect(text()).toContain(
-    "This plugin isn’t installed, so its work waits. An admin has to install its package.",
+    "This plugin isn’t installed, so its work waits. This Paws has more than one workspace, so no single workspace can install it.",
   );
   expect(button("Install Orbit")).toBeUndefined();
 });
@@ -377,7 +387,7 @@ test("a plugin that isn't on npm yet asks for its file", async () => {
     { ...orbit, version: null, source: null, package: "@acme/paws-quill", label: "Quill" },
   ];
   await open();
-  expect(text()).toContain("Install @acme/paws-orbit from a file, then restart Paws.");
+  expect(text()).toContain("Install @acme/paws-orbit from a file.");
   expect(text()).toContain("@acme/paws-quill · install it from a file");
   expect(button("Install Orbit")).toBeUndefined();
   expect(button("Install Quill")).toBeUndefined();
@@ -389,15 +399,16 @@ test("a plugin that Paws builds from its own source installs, and updates, with 
   mountPluginPackages(root, "https://paws.example.test");
   await shows("@acme/paws-quill · version 1.0.0 · built from this Paws’ source");
   const answer = (version: string, unchanged: boolean) => () => {
+    const state = version === "1.0.0" ? "running" : "waiting_for_restart";
     listing.available = [];
     listing.plugins = [
-      { ...tracker, ...quill, version, source: "clone", rebuildable: true, state: "running" },
+      { ...tracker, ...quill, version, source: "clone", rebuildable: true, state },
     ];
     return Response.json({ installed: { package: quill.package, version }, unchanged });
   };
   answers.push(answer("1.0.0", false));
   button("Install Quill").click();
-  await shows("Quill 1.0.0 is installed. Restart Paws to start it.");
+  await shows("Quill 1.0.0 is installed.");
   expect(text()).toContain("version 1.0.0 · built from this Paws’ source");
   answers.push(answer("1.0.0", true));
   button("Update Quill").click();
@@ -414,11 +425,37 @@ test("a plugin that Paws builds from its own source installs, and updates, with 
 test("someone who can't install sees the list without the form", async () => {
   listing = { ...listing, canInstall: false, plugins: [tracker] };
   pages = [asPage(tracker)];
-  admin = false;
   await open();
   expect(text()).toContain("Acme Tracker");
   expect(root.querySelector("form")).toBeNull();
   expect(root.querySelectorAll("button")).toHaveLength(0);
+});
+
+test("the catalog connects agents with the providers offered by the workspace", async () => {
+  pages = [
+    {
+      id: "agent-provider:editor",
+      label: "Editor",
+      defaultProvider: {
+        current: "models",
+        choices: [
+          { id: "models", label: "Model service" },
+          { id: "alternative", label: "Alternative" },
+        ],
+      },
+    },
+    { id: "inference-provider:models", label: "Model service" },
+    { id: "inference-provider:alternative", label: "Alternative" },
+  ];
+  await open();
+  const hints = [...root.querySelectorAll("[data-plugin-group] .ds-hint")].map(
+    (el) => el.textContent,
+  );
+  expect(hints).toEqual([
+    "Inference provider · Editor",
+    "Coding agent · Model service",
+    "Inference provider · Editor",
+  ]);
 });
 
 test("every plugin shows once, under the job of its kind, and its name opens its page", async () => {
@@ -464,10 +501,19 @@ test("every plugin shows once, under the job of its kind, and its name opens its
   ]);
 });
 
-test("a group without a plugin doesn't show, and the forms stay below the list", async () => {
+test("the catalogue and package manager have separate views", async () => {
   listing.plugins = [tracker];
   pages = [asPage(tracker)];
   await open();
+  const catalog = root.querySelector<HTMLElement>("[data-catalog-list]")!;
+  const manager = root.querySelector<HTMLElement>("[data-package-manager]")!;
+  expect(catalog.hidden).toBe(false);
+  expect(manager.hidden).toBe(true);
+  button("Manage packages").click();
+  await waitFor(() => !manager.hidden, { what: "manager" });
+  expect(catalog.hidden).toBe(true);
+  button("Back to plugins").click();
+  await waitFor(() => !catalog.hidden, { what: "catalogue" });
   const headings = [...root.querySelectorAll("h2, h3")].map((h) => h.textContent);
   expect(headings.slice(0, 3)).toEqual([
     "Trackers and code",
@@ -557,16 +603,4 @@ test("a switch saves the exact revision and shows refusal without changing the s
     what: "off state saved",
   });
   expect(text()).not.toContain("Disconnect Linear before turning it off.");
-});
-
-test("members see workspace plugin state without a switch", async () => {
-  admin = false;
-  listing.canInstall = false;
-  switches = {
-    revision: 1,
-    entries: [{ id: "issue-provider:linear", label: "Linear", enabled: false }],
-  };
-  await open();
-  expect(text()).toContain("Off for this workspace");
-  expect(root.querySelector('[role="switch"]')).toBeNull();
 });

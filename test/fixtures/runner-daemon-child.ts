@@ -23,7 +23,6 @@ let daemon: ReturnType<typeof openRunnerDaemon> | undefined;
 try {
   daemon = openRunnerDaemon({
     ...config,
-    allowedRepositories: ["local/fixture"],
   });
   let result: unknown;
   switch (process.argv[3]) {

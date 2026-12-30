@@ -161,6 +161,7 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
     full: withQuestions([
       {
         id: "Q-51",
+        undeliveredTo: "Acme Tracker",
         title: "Should “Note” match “note”?",
         body: "These rules determine which passages match.",
         options: ["Match case exactly", "Ignore case"],
@@ -220,6 +221,21 @@ const SCENARIOS: Record<string, { full: FullStatus; ready: string }> = {
     }),
     ready: "#spend-budget",
   },
+  reminder: {
+    full: withAsk("Q-61", {
+      kind: "risk",
+      head: HEAD,
+      title: "High-risk changes in 7f65200 need your approval.",
+      detail: "High-risk paths changed: src/auth/keys.ts.",
+      link: `https://paws.example.com/dashboard/issues/${ITEM}#risk`,
+      risk: {
+        paths: ["src/auth/keys.ts"],
+        summary: "Expire signed export URLs when a session ends.",
+        findings: [],
+      },
+    }),
+    ready: "#risk",
+  },
   rounds: {
     full: reviewRounds(),
     ready: "#review-rounds",
@@ -251,8 +267,9 @@ async function detailed(page: Page): Promise<void> {
 const SIMPLE = new Set(["questions", "turns", "failed", "rounds"]);
 
 export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) => {
+  if (scenario === "reminder") full.runs.find((run) => run.id === "r-103")!.activity = [];
   const api = statusApi(full);
-  if (scenario === "rounds") {
+  if (scenario === "rounds" || scenario === "reminder") {
     const detail = api[`/api/issues/${ITEM}`] as IssueDetailResponse;
     detail.request = {
       description: "Expire signed export URLs when a session ends.",
@@ -264,7 +281,16 @@ export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) =
       mirrorQuestions: true,
       messageItemId: ITEM,
       questions: [],
-      activities: [],
+      activities:
+        scenario === "reminder"
+          ? [
+              {
+                kind: "thought",
+                at: "2026-10-10T22:01:00.000Z",
+                body: `This has been waiting for your decision for a day. [Review the commit](/dashboard/issues/${ITEM}#risk)`,
+              },
+            ]
+          : [],
     };
   }
   const base = { path: `/issues/${ITEM}`, api, widths: [1440, 390], ready };
@@ -281,7 +307,15 @@ export default Object.entries(SCENARIOS).flatMap(([scenario, { full, ready }]) =
           },
         ]
       : []),
-    { ...base, name: `issue-decision-${scenario}-detailed`, act: detailed },
+    {
+      ...base,
+      name: `issue-decision-${scenario}-detailed`,
+      act: async (page: Page) => {
+        await detailed(page);
+        if (scenario === "reminder")
+          await page.getByText("This has been waiting").first().scrollIntoViewIfNeeded();
+      },
+    },
   ];
 }) satisfies Screen[];
 

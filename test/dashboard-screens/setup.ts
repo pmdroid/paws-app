@@ -1,7 +1,8 @@
 import { emptyOverview } from "../../src/dashboard/src/live/overview";
 import type { SetupResponse } from "../../src/dashboard/src/contract";
 import { fullStatusFixture, mergeQueueOf } from "../../src/dashboard/test/fixtures";
-import { codeHost, gitHubConnected } from "./code-host";
+import { linearEntry } from "./workspace-plugins";
+import { codeHost, gitHubConnected, gitHubEntry } from "./code-host";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
 
 const api = statusApi();
@@ -65,7 +66,60 @@ const catalog = {
 
 const signedOut = { "/api/auth/session": 401 };
 
+function onboardingScreen(
+  role: "admin" | "member",
+  resumeAt: string,
+  preset = "local",
+  team = false,
+): Screen {
+  const isAdmin = role === "admin";
+  return {
+    name: "onboarding-" + role + "-" + resumeAt + (team ? "-team" : ""),
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/overview": overview,
+      "/api/setup": { ...setup, role, workspacePays: false },
+      "/api/repositories": { repositories: ["acme/web"] },
+      "/api/auth/session": {
+        ...session(role),
+        mode: !isAdmin || team ? "connected" : "local",
+        onboarding: { revision: 1, preset, resumeAt, status: "active" },
+      },
+      "/api/settings/issue-sources/identities": { sources: [] },
+      "/api/settings/plugins": { entries: isAdmin ? [gitHubEntry(), linearEntry] : [] },
+      ...(isAdmin && {
+        "/api/workspaces/github-app": githubApp,
+        "/api/settings/plugin-packages": {
+          available: [],
+          moved: [],
+          plugins: [],
+          canInstall: true,
+        },
+        "/api/settings/vm-providers": { plugins: [] },
+      }),
+      "/api/runners/issue-vms": { allowance: { limit: 2, inUse: 0, grantEndsAt: null }, vms: [] },
+    },
+    ready:
+      (resumeAt === "workflow"
+        ? "dialog.paws-guide .ob-options"
+        : preset !== "local"
+          ? "dialog.paws-guide .setup-plugin"
+          : "dialog.paws-guide[open] #guide-title") + ", [data-setup-screen]",
+  };
+}
+
 export default [
+  onboardingScreen("admin", "workflow"),
+  onboardingScreen("admin", "host", "host"),
+  onboardingScreen("admin", "tracker", "tracker"),
+  onboardingScreen("admin", "tracker", "tracker", true),
+  onboardingScreen("admin", "agents"),
+  onboardingScreen("admin", "review"),
+  onboardingScreen("member", "workspace"),
+  onboardingScreen("member", "connections"),
+  onboardingScreen("member", "review"),
   {
     name: "setup-overview",
     path: "/",
@@ -117,12 +171,14 @@ export default [
   {
     name: "setup-github-app",
     path: "/",
+    widths: [1440, 390],
     api: { "/api/auth/session": session("admin"), "/api/workspaces/github-app": githubApp },
     ready: "#workspace-github-integration form",
   },
   {
     name: "setup-github",
     path: "/",
+    widths: [1440, 390],
     ready: "[data-setup-screen]",
     api: {
       ...api,
@@ -140,6 +196,7 @@ export default [
   {
     name: "setup-github-repositories",
     path: "/",
+    widths: [1440, 390],
     api: {
       "/api/auth/session": session("admin"),
       ...repositories,
@@ -150,6 +207,7 @@ export default [
   {
     name: "setup-member",
     path: "/",
+    widths: [1440, 390],
     api: { "/api/auth/session": session("member") },
     ready: "[data-setup-screen=member]",
   },

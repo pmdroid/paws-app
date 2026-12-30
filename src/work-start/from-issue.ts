@@ -1,6 +1,8 @@
+import { projectTargetSteps } from "./project-routes";
 import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
 import {
   openSourceIssueWorkSteps,
+  workStartSteps,
   issueSourceInstallSteps,
   setWorkGroupParentSteps,
   workItemParentSteps,
@@ -190,6 +192,28 @@ export class IssueStartRefused extends Error {}
 
 function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): Steps<string> {
   const { brief } = request;
+  let repository = request.repository;
+  const { workspaceId } = request.owner;
+  if (!repository && brief.project) {
+    const install = yield* issueSourceInstallSteps(q, workspaceId, request.issue.provider, true);
+    if (install) {
+      if (
+        install.state !== "connected" ||
+        install.revokedAt !== null ||
+        install.instance !== request.instance
+      )
+        throw new IssueStartRefused("The tracker installation changed.");
+      const target = yield* projectTargetSteps(
+        q,
+        request.owner,
+        install,
+        brief.project.id,
+        brief.team?.id,
+      );
+      if (target.problem) throw new IssueStartRefused(target.problem);
+      repository = target.repository;
+    }
+  }
   const blockers = issuesBlocking(request);
   if (blockers.length > MAX_BLOCKERS)
     throw new IssueStartRefused(`More than ${MAX_BLOCKERS} open issues block this one.`);
@@ -197,6 +221,10 @@ function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): St
   for (const work of yield* openSourceIssueWorkSteps(q, target)) {
     if (work.workspaceId !== request.owner.workspaceId) continue;
     if (work.state === "proposed") {
+      if (repository && (yield* workStartSteps(q, work.itemId))?.repository !== repository)
+        throw new IssueStartRefused(
+          "The proposed work uses a different target. Review it before starting.",
+        );
       yield* takeIssueContentSteps(q, work, request, request.instance);
       const started = yield* startWorkSteps(q, { actor: request.owner, itemId: work.itemId, now });
       if (!started.ok) throw new IssueStartRefused(started.refusal.message);
@@ -212,7 +240,7 @@ function* startOne(q: Q, request: IssueStart, grouped: boolean, now: number): St
   const input: SaveWorkInput = {
     actor: request.owner,
     ...issueText(brief),
-    repository: request.repository ?? null,
+    repository: repository ?? null,
     source: request.issue,
     ...(request.closingLine ? { closingLine: request.closingLine } : {}),
     sourceInstance: request.instance,

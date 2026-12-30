@@ -1,0 +1,57 @@
+.ds-help {
+  display: inline-flex;
+  position: relative;
+  margin-inline-start: 3px;
+  vertical-align: middle;
+  line-height: 1;
+}
+.ds-help > button.ds-help-trigger {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--g7);
+  cursor: help;
+}
+.ds-help > .ds-help-trigger:is(:hover, :focus-visible),
+.ds-help:has(:popover-open) > .ds-help-trigger {
+  color: var(--accent-fg);
+  background: var(--accent-bg);
+}
+.ds-help > .ds-help-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.ds-help .ds-help-tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--s-3);
+  width: min(310px, 100vw - 16px);
+  max-height: 45dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+  text-transform: none;
+  color: var(--g9);
+  background: var(--g0);
+  font: 400 var(--t-meta)/1.55 var(--font-sans);
+  letter-spacing: normal;
+  border: 0;
+  border-radius: var(--radius-m);
+  box-shadow: var(--pop-shadow);
+}
+@media (pointer: coarse) {
+  .ds-help > button.ds-help-trigger {
+    height: 40px;
+    width: 40px;
+    margin-block: -10px;
+  }
+}

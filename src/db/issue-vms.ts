@@ -150,6 +150,7 @@ export function* listIssueVmsSteps(
   workspaceId: string,
   failedSince: number,
   sessionIds: readonly string[] | undefined,
+  owner?: string,
 ) {
   const { issueVm: vm, workItem: item, workspaceUser: member, runner } = q.t;
   const host = alias(runner, "host_runner");
@@ -169,6 +170,7 @@ export function* listIssueVmsSteps(
         failure: vm.failure,
         identifier: itemKeySql(item),
         title: item.title,
+        memberUserId: vm.memberUserId,
         memberName: member.name,
         hostRunnerName: host.name,
         runnerName: runner.name,
@@ -182,6 +184,7 @@ export function* listIssueVmsSteps(
       .where(
         and(
           eq(vm.workspaceId, workspaceId),
+          owner === undefined ? undefined : eq(vm.memberUserId, owner),
           ne(vm.state, "deleted"),
           or(
             ne(vm.state, "failed"),
@@ -269,11 +272,9 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return (row ?? null) as IssueVmPhaseRow | null;
 }
 
-export const DEDICATED_CHECK_RUNNER_REQUIRED =
-  "Check plugins require this work's awake dedicated VM; shared runners are not supported.";
+export const DEDICATED_CHECK_RUNNER_REQUIRED = "Check plugins require this work's awake VM.";
 
-/* Invariant: Check plugins inspect a mutable checkout owned exclusively by this
- * item. The existing issue-VM slot capacity is one, unlike shared runners. */
+/* Invariant: Check plugins inspect a mutable checkout that belongs to this item alone, so its own awake VM must hold it. */
 export function* dedicatedCheckRunnerSteps(q: Q, itemId: string, runnerId: string) {
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   if (!vm || vm.state !== "awake" || vm.runnerId !== runnerId || vm.releasedAt !== null)
@@ -589,7 +590,6 @@ export type HostIssueVmUnit = {
   deletedAt: number | null;
   unitRunning: boolean | null;
   unitSeenAt: number | null;
-  tokenMintedAt: number | null;
 };
 
 export function* hostIssueVmUnitSteps(q: Q, id: string) {
@@ -604,7 +604,6 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
         deletedAt: v.deletedAt,
         unitRunning: v.unitRunning,
         unitSeenAt: v.unitSeenAt,
-        tokenMintedAt: v.tokenMintedAt,
       })
       .from(v)
       .where(eq(v.id, id)),
@@ -760,7 +759,7 @@ export function* closeIssueVmAwakeSteps(q: Q, input: { issueVmId: string; now: n
 
 export function* issueVmAwakeIntervalsSteps(
   q: Q,
-  input: { workspaceId: string; from: number; to: number },
+  input: { workspaceId: string; memberUserId?: string; from: number; to: number },
 ) {
   const { issueVmAwake: a, issueVm: v } = q.t;
   const rows = yield* q.all(
@@ -780,6 +779,7 @@ export function* issueVmAwakeIntervalsSteps(
         and(
           isNull(q.t.hetznerAllocation.vmId),
           eq(v.workspaceId, input.workspaceId),
+          input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
           lt(a.startedAt, input.to),
           or(isNull(a.endedAt), gt(a.endedAt, input.from)),
         ),
@@ -788,14 +788,17 @@ export function* issueVmAwakeIntervalsSteps(
   return rows.map((row) => ({ ...row, provider: row.provider as IssueVmProvider }));
 }
 
-export type IssueVmSpendSettings = { monthlyLimitUsd: number };
+export type IssueVmSpendSettings = { monthlyLimitUsd: number; memberMonthlyLimitUsd: number };
 
 export function* issueVmSpendSettingsSteps(q: Q, workspaceId: string) {
   const { issueVmSpend: s } = q.t;
   return (
     (yield* q.one(
       q.orm
-        .select({ monthlyLimitUsd: s.monthlyLimitUsd })
+        .select({
+          monthlyLimitUsd: s.monthlyLimitUsd,
+          memberMonthlyLimitUsd: s.memberMonthlyLimitUsd,
+        })
         .from(s)
         .where(eq(s.workspaceId, workspaceId)),
     )) ?? null

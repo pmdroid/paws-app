@@ -20,6 +20,7 @@ import {
 import {
   authorizeWorkspaceMemberByEmail,
   createIssueIntake,
+  issueWebhookInstance,
   type IssueIntake,
   type IssueIntakeHandlers,
 } from "../issue-intake";
@@ -48,6 +49,8 @@ export type SourceWiringOptions = {
   paths: Pick<PawsPaths, "home" | "secretsDir">;
   env: EnvSource;
   publicUrl: string | null;
+  /* Why: PAWS_WEBHOOK_URL, the public address for webhooks when it differs from the dashboard's. */
+  webhookUrl?: string | null;
   local?: Parameters<typeof createIssueSources>[0]["local"];
   runsJobs: boolean;
   acts: SessionMirrorActs;
@@ -213,6 +216,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
     mirror: sessionMirror,
     secrets: installSecrets,
     publicUrl: options.publicUrl,
+    ...(options.webhookUrl ? { webhookUrl: options.webhookUrl } : {}),
     ...(options.local ? { local: options.local } : {}),
     now,
   });
@@ -239,6 +243,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             plugin: async (request, workspaceId) => {
               const active = trackerInstall(workspaceId);
               if (!active || !(await active.provider.connection()).connected) return null;
+              // Security: A signed event sent to another instance cannot attest to that receiver.
+              const target = issueWebhookInstance(new URL(request.url).pathname);
+              if (target !== null && target !== active.install.instance)
+                return new Response(null, { status: 404 });
               return issueIntake.handleWebhook(active.install.instance, request);
             },
             setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),

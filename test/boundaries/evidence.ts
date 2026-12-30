@@ -1,1 +1,1 @@
-export default ["journal", "db", "run-files", "core", "questions"];
+export default ["journal", "db", "run-files", "core", "http-contract", "questions"];

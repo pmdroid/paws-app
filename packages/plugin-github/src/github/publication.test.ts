@@ -220,32 +220,3 @@ test("clone, refresh, push, PR and serial rebase merge retain ordinary behavior"
   expect(merged.merged).toBe(true);
   expect(await captured(f.canary)).not.toContain(token);
 });
-
-for (const race of [false, true]) {
-  test(`a matching CI tip without a confirmed push is never adopted (race=${race})`, async () => {
-    const f = await fixture();
-    const head = await f.git("rev-parse", "HEAD");
-    const branch = "refs/heads/paws-ci/ENG-38";
-    const publish = () => f.git("push", f.remote, "HEAD:" + branch);
-    if (!race) await publish();
-    const run = defaultGitExec();
-    const gitExec: GitExec = async (args, options) => {
-      if (race && args.includes("push")) await publish();
-      return run(args, options);
-    };
-    await expect(
-      pushBranch({
-        expected: null,
-        ci: true,
-        worktree: f.worktree,
-        issue: "ENG-38",
-        owner: "synthetic",
-        repo: "repo",
-        remoteUrl: f.remote,
-        tokenProvider,
-        gitExec,
-      }),
-    ).rejects.toMatchObject({ code: "branch_moved", tip: head });
-    expect(await f.git("--git-dir", f.remote, "rev-parse", branch)).toBe(head);
-  });
-}

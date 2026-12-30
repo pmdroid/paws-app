@@ -1,5 +1,5 @@
 import {
-  currentItemSlotWaitSteps,
+  currentItemQueueWaitSteps,
   itemStartWaitSteps,
   latestItemIssueVmSteps,
   runnerStandingSteps,
@@ -14,7 +14,7 @@ import { redactAgentText } from "../runner-protocol";
 import { issueVmAgentSteps } from "./agent-ready";
 import { activeProviderProgress, providerProgressFailure } from "./provider-progress";
 
-const ISSUE_VM_PHASES = [
+export const ISSUE_VM_PHASES = [
   "waiting",
   "requested",
   "creating",
@@ -98,7 +98,7 @@ export function* itemIssueVmStatusSteps(
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   const wait =
     placementWait === undefined && (!vm || vm.deletedAt !== null)
-      ? yield* currentItemSlotWaitSteps(q, itemId)
+      ? yield* currentItemQueueWaitSteps(q, itemId)
       : placementWait
         ? { line: placementWait, since: now }
         : null;
@@ -126,7 +126,7 @@ export function* itemIssueVmStatusSteps(
 }
 
 function isIssueVmWait(line: string) {
-  return /^(Waiting for (an issue VM:|a VM host|a free slot on a VM host)|Reading the repository VM requirements$|VM request .* is larger than any available issue VM)/.test(
+  return /^(Waiting for (an issue VM:|a VM host|room on a VM host)|Reading the repository VM requirements$|VM request .* is larger than any available issue VM)/.test(
     line,
   );
 }

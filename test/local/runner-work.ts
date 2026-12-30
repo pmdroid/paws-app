@@ -17,10 +17,8 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerSkills,
   revokeLinearInstallation,
-  runAgentSetupSteps,
-  saveSkill,
+  runHooksSteps,
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
@@ -119,14 +117,10 @@ export async function probeRunnerWork(
   ) =>
     await work.heartbeat(
       runnerId,
-      1,
       {},
       undefined,
       undefined,
-      undefined,
-      undefined,
       [],
-      undefined,
       [{ runId: command.runId, generation: command.generation, commandId: command.id }],
     );
   const item = await insertQueuedItem(db, {
@@ -178,40 +172,6 @@ export async function probeRunnerWork(
       }),
       /repository or task changed/,
     );
-    const pin = {
-      source: { kind: "npm" as const, package: "impeccable" },
-      sha256: "a".repeat(64),
-      sizeBytes: 4,
-      updatedAt: now,
-    };
-    await saveSkill(db, {
-      ...pin,
-      name: "impeccable",
-      version: "2.4.1",
-      agents: ["claude", "codex"],
-    });
-    await saveSkill(db, {
-      ...pin,
-      name: "claude-only",
-      version: "1.0.0",
-      agents: ["claude"],
-    });
-    await saveSkill(db, {
-      ...pin,
-      name: "updating",
-      version: "3.0.0",
-      agents: ["codex"],
-    });
-    await recordRunnerSkills(
-      db,
-      firstRunner,
-      [
-        { name: "claude-only", version: "1.0.0", sha256: pin.sha256, status: "installed" },
-        { name: "impeccable", version: "2.4.1", sha256: pin.sha256, status: "installed" },
-        { name: "updating", version: "3.0.0", sha256: pin.sha256, status: "pending" },
-      ],
-      now,
-    );
     assert.equal(
       (await control.list(principal, [])).find((runner) => runner.id === firstRunner)?.hasRunWork,
       false,
@@ -226,7 +186,6 @@ export async function probeRunnerWork(
           command: "bun run fmt",
           timeoutSeconds: 60,
           agents: ["codex"],
-          skill: null,
         },
       ],
     });
@@ -235,24 +194,20 @@ export async function probeRunnerWork(
       true,
     );
     assert.equal(assigned.leaseUntil, now + 60_000);
-    assert.deepEqual(await db.run((q) => runAgentSetupSteps(q, run.id)), {
-      runnerId: firstRunner,
-      skills: [
-        { name: "impeccable", version: "2.4.1", status: "installed" },
-        { name: "updating", version: "3.0.0", status: "pending" },
-      ],
-      hooks: [
+    assert.deepEqual(
+      await db.run(function* (q) {
+        return (yield* runHooksSteps(q, [run.id])).get(run.id);
+      }),
+      [
         { name: "Paws Closeout", event: "stop" },
         { name: "bun run fmt", event: "after_edit" },
       ],
-      recordedAt: now,
-    });
+    );
     const verified = checkRunnerCommand(assigned.envelope, {
       agentRules: runnerAgentRules,
       runnerId: firstRunner,
       workspaceId: workspace.id,
       now,
-      allowedRepositories: ["fixture/repository"],
       claimCommand: () => true,
     });
     assert(verified.ok);
@@ -790,7 +745,7 @@ export async function probeRunnerWork(
         expiresAt: now + 60_000,
       };
       const commandsBeforeTeardown = await storedCommands(db);
-      await assert.rejects(work.assign(afterCancel), /(?:cancellation|free slot)/);
+      await assert.rejects(work.assign(afterCancel), /(?:cancellation|free runner slot)/);
       assert.equal(await storedCommands(db), commandsBeforeTeardown);
       const waitingForTeardown = await openStoreWithAgents({ url: postgres.url, pgliteDir: "" });
       try {
@@ -799,7 +754,10 @@ export async function probeRunnerWork(
           eventKey: Buffer.alloc(32, 7),
           now: () => now,
         });
-        await assert.rejects(reconstructed.assign(afterCancel), /(?:cancellation|free slot)/);
+        await assert.rejects(
+          reconstructed.assign(afterCancel),
+          /(?:cancellation|free runner slot)/,
+        );
         await reconstructed.acknowledge(firstRunner, cancellationId);
       } finally {
         await waitingForTeardown.close();
@@ -818,7 +776,7 @@ export async function probeRunnerWork(
       await work.assign({ ...released, id: workspaceId(), generation: 3 });
       await assert.rejects(work.assign(review), /occupied/);
       await work.finish(released.runId, 3);
-      await work.heartbeat(firstRunner, 1);
+      await work.heartbeat(firstRunner);
       await work.assign(review);
       const commandCount = await storedCommands(db);
       await assert.rejects(
@@ -879,7 +837,7 @@ export async function probeRunnerWork(
         assert.equal(cancellationJoined, false);
         await assert.rejects(
           work.assign({ ...review, id: workspaceId(), generation: 6 }),
-          /(?:cancellation|free slot)/,
+          /(?:cancellation|free runner slot)/,
         );
         await work.acknowledge(firstRunner, pendingCancellation.id);
         let retryJoined = false;
@@ -891,7 +849,7 @@ export async function probeRunnerWork(
         assert.equal(retryJoined, false, "a retry after receipt still waits for termination");
         await assert.rejects(
           work.assign({ ...review, id: workspaceId(), generation: 6 }),
-          /(?:cancellation|free slot)/,
+          /(?:cancellation|free runner slot)/,
         );
       } finally {
         await confirmStopped(firstRunner, { ...review, id: pendingCancellation.id, generation: 5 });
@@ -902,7 +860,7 @@ export async function probeRunnerWork(
       await work.finish(waiting.runId, 6);
       await work.assign({ ...review, id: workspaceId(), generation: 7 });
       const unacknowledged = backend.cancelItem(waiting.itemId);
-      const rejected = assert.rejects(unacknowledged, /free slot/);
+      const rejected = assert.rejects(unacknowledged, /free runner slot/);
       const latestCancel = async () => (await cancelCommands(7))[0] ?? null;
       await until(async () => (await latestCancel()) !== null);
       const expiredCancel = (await latestCancel())!;
@@ -916,7 +874,7 @@ export async function probeRunnerWork(
           issuedAt: now,
           expiresAt: now + 60_000,
         }),
-        /(?:cancellation|free slot)/,
+        /(?:cancellation|free runner slot)/,
       );
       const retriedCancel = backend.cancelItem(waiting.itemId);
       await until(async () => (await latestCancel())?.id !== expiredCancel.id);

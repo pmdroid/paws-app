@@ -114,6 +114,13 @@ export type RunnerResult = z.infer<typeof RunnerResultSchema>;
 
 export const AGENT_SIGNED_OUT = /(?:Not logged in|Invalid API key) · Please run \/login/;
 
+export const agentNotReadyMessage = (agent: string) =>
+  `The installed ${agent} program is not ready, or asks for more than Paws allows.`;
+
+export function agentNotReady(agent: string, message: string | undefined): boolean {
+  return message === agentNotReadyMessage(agent);
+}
+
 export function withSignedOutAuth<T extends { authRequired: boolean; errorMessage?: string }>(
   result: T,
 ): T {

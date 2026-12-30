@@ -16,7 +16,6 @@ export const SETTINGS_SECTIONS = [
   "brief",
   "time_limits",
   "item_limits",
-  "skills",
   "checkout",
   "experimental",
 ] as const;
@@ -129,8 +128,8 @@ export async function updateSettingSections(
 
 export function knownConfigSection(section: string): boolean {
   return (
-    /^(merge|queue|findings|vm_sizes|issue_vm|brief|time_limits|item_limits|skills|experimental)$/.test(
+    /^(merge|queue|findings|vm_sizes|issue_vm|brief|time_limits|item_limits|experimental)$/.test(
       section,
-    ) || /^(checkout|skills|brief|time_limits)\./.test(section)
+    ) || /^(checkout|brief|time_limits)\./.test(section)
   );
 }

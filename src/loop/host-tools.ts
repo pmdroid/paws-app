@@ -19,9 +19,10 @@ export const unavailableHostTool = (name: string) => ({
 export function* workStarterSteps(
   q: Q,
   item: WorkItemRecord,
+  requireStart = false,
 ): Steps<{ workspaceId: string; userId: string } | null> {
   const start = yield* workStartSteps(q, item.id);
-  const userId = start?.startedBy ?? start?.proposedBy;
+  const userId = start?.startedBy ?? (requireStart ? null : start?.proposedBy);
   if (!start || !userId) return null;
   const member = yield* workspaceMemberSteps(q, start.workspaceId, userId);
   return workspaceMemberUsable(member) ? { workspaceId: start.workspaceId, userId } : null;

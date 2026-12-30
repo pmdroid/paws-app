@@ -201,11 +201,13 @@ describe("connecting a source", () => {
       state: "disconnected",
       account: null,
     });
+    expect(await installRow()).toBeNull();
+    // Why: The address goes into the tracker's app before Paws has its credentials.
     expect(await host.addresses("workspace", NAME, "https://paws.example.test")).toEqual({
       "callback-url": CALLBACK,
-      "webhook-url": null,
+      "webhook-url": "https://paws.example.test/webhooks/issues/fake-source",
     });
-    expect(await installRow()).toBeNull();
+    expect(await installRow()).toMatchObject({ state: "disconnected" });
 
     const refused = await host.connect("workspace", NAME, {
       userId: "admin-workspace",
@@ -1010,14 +1012,11 @@ describe("the plugin page and the way back from a sign-in", () => {
     expect((await call("GET", `${ISSUE_SOURCES_PATH}/${NAME}/connect`))?.status).toBe(404);
 
     expect(await entry()).toMatchObject({
-      status: {
-        connected: false,
-        facts: [{ name: "Webhook URL", text: "Shows on this page after you save the settings." }],
-      },
+      status: { connected: false, facts: [] },
       actions: [{ id: "connect" }],
       copy: [
         { id: "callback-url", value: CALLBACK },
-        { id: "webhook-url", value: null },
+        { id: "webhook-url", value: "https://paws.example.test/webhooks/issues/fake-source" },
       ],
     });
     expect(await press("connect")).toMatchObject({ result: { text: 'Save "Site" first.' } });
@@ -1082,7 +1081,7 @@ describe("the plugin page and the way back from a sign-in", () => {
     const dev = routes(host, "dev");
     const body = { pluginId: "issue-provider:" + NAME, action: "connect" };
     expect((await dev.page("POST", "/actions", body)).status).toBe(403);
-    expect((await dev.page("GET", "")).answer.entries[0].actions).toEqual([]);
+    expect((await dev.page("GET", "")).answer.entries[0].actions).toBeUndefined();
     expect(await routes(host).press("connect")).toEqual({
       result: { kind: "message", text: "Fake source is connected." },
     });

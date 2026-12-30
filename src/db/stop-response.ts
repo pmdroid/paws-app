@@ -11,10 +11,13 @@ export type ItemBranchState = typeof itemBranchState.$inferSelect;
 
 export type ItemPullRequest = Omit<
   typeof itemPullRequest.$inferSelect,
-  "publishedHead" | "openFindingsLine"
+  "publishedHead" | "openFindingsLine" | "draft" | "readyMarkedAt"
 >;
 
-type RecordedPullRequest = ItemPullRequest & { published?: { head: string; line: string } };
+type RecordedPullRequest = ItemPullRequest & {
+  draft?: number;
+  published?: { head: string; line: string };
+};
 
 export function* recordItemBranchStateSteps(q: Q, state: ItemBranchState): Steps<void> {
   const { itemBranchState } = q.t;
@@ -58,6 +61,9 @@ export function* recordItemPullRequestSteps(q: Q, pull: RecordedPullRequest): St
       .onConflictDoUpdate({
         target: itemPullRequest.itemId,
         set: {
+          ...(before?.pullNumber !== pull.pullNumber
+            ? { readyMarkedAt: null, draft: pull.draft ?? 0 }
+            : {}),
           pullNumber: pull.pullNumber,
           pullUrl: sql`COALESCE(excluded.pull_url, ${itemPullRequest.pullUrl})`,
           ...findings,

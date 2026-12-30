@@ -31,13 +31,12 @@ function hint({ state, saved, agents }: ProviderKey): string {
     return "The saved key is kept, but isn't used. Install the provider's plugin to use it again.";
   if (state === "off") return `Off in this workspace. An admin turns it on under Plugins.${kept}`;
   if (!agents.length) return `No installed agent works with this provider.${kept}`;
-  const works = `Works with ${both.format(agents)}.`;
-  if (state === "missing") return `${works} Paws checks the key before saving it.`;
+  if (state === "missing") return "Paws checks the key before saving it.";
   if (state === "refused")
-    return `${works} The provider refused this key. Replace it to resume the waiting work.`;
+    return `The provider refused this key. Replace it to resume the waiting work.`;
   if (state === "used-up")
-    return `${works} Add credit with the provider and save the key again, or replace it.`;
-  return `${works} Paws never shows a saved key.`;
+    return `Add credit with the provider, or replace the key. The waiting work then goes on by itself.`;
+  return "Paws never shows a saved key.";
 }
 
 export function providerKeyState({ state }: ProviderKey) {
@@ -63,18 +62,29 @@ export function providerKeyRow(key: ProviderKey, editing: boolean, busy = false)
   const id = providerKeyInput(name);
   const off = busy ? " disabled" : "";
   const button = (action: string, text: string) =>
-    `<button type="button" class="btn compact" data-key-action="${action}" data-provider="${esc(name)}" aria-label="${text} the ${esc(label)} key"${off}>${text}</button>`;
+    `<button type="button" class="btn compact" data-key-action="${action}" data-provider="${esc(name)}" aria-label="${text} the ${esc(label)} key"${off}>${action === "check" ? "Check key" : text}</button>`;
   const usable = state !== "off" && state !== "not-installed" && key.agents.length > 0;
-  const form = usable && (!saved || editing);
+  const form = usable && editing;
   const controls = form
-    ? `<form class="acct-form" data-provider-key="${esc(name)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="API key" required><button type="submit" class="btn compact"${off}>Save key</button>${saved ? button("cancel", "Cancel") : ""}</form>`
+    ? `<form class="acct-form" data-provider-key="${esc(name)}"><input id="${esc(id)}" type="password" autocomplete="new-password" spellcheck="false" maxlength="512" placeholder="API key" required><button type="submit" class="btn compact"${off}>Save key</button>${button("cancel", "Cancel")}</form>`
     : saved
-      ? `<div class="settings-buttons">${usable ? button("replace", "Replace") : ""}${button("remove", "Remove")}</div>`
-      : "";
+      ? `<div class="settings-buttons">${usable ? button("replace", "Replace") + button("check", "Check") : ""}${button("remove", "Remove")}</div>`
+      : usable
+        ? button("add", "Add")
+        : "";
   const [tone, text] = STATES[state];
-  const row = `${settingsStatus(tone, text)} ${controls}`;
+  const row = form
+    ? controls
+    : `<div class="provider-actions">${settingsStatus(tone, text)}${controls}</div>`;
   const controlId = form ? id : undefined;
+  const advisory = usable && (state === "ready" || state === "missing");
+  const works = usable ? `Works with ${both.format(key.agents)}.` : "";
+  const message = hint(key);
+  const detail = [works, message].filter(Boolean).join(" ");
   return key.key
-    ? optionRow(key.key, row, { controlId, note: hint(key) })
-    : settingsRow({ label, hint: hint(key), controlId }, row);
+    ? optionRow(key.key, row, {
+        controlId,
+        ...(advisory ? { note: detail } : { note: works, warning: message }),
+      })
+    : settingsRow({ label, hint: detail, controlId }, row);
 }

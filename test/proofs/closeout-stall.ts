@@ -3,25 +3,23 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   claimNextJob,
-  markRun,
   enqueueJob,
   getWorkItem,
   insertQueuedItem,
-  insertRun,
   listJobs,
   saveCheckpoint,
-  setCurrentRun,
 } from "../../src/db";
 import { findOpenQuestion } from "../../src/questions";
 import { answerPg } from "../questions";
 import { tempStore } from "../pglite";
-import { recoverStalledCloseout } from "../../src/loop/closeout-stall";
+import { checkCloseout } from "../closeout-liveness";
 import { questionEffects } from "../../src/loop/question-effects";
 import type { Proof } from "./harness";
 
 export default {
   covers: [
-    "src/loop/closeout-stall.ts",
+    "src/loop/closeout-quiet.ts",
+    "src/liveness/sweep.ts",
     "packages/plugin-github/src/github/ci-result.ts",
     "src/loop/ci-recheck.ts",
     "src/db/item-activity.ts",
@@ -29,8 +27,7 @@ export default {
     "src/loop/orchestrator.ts",
     "test/closeout-rules-first.test.ts",
   ],
-  summary:
-    "Idle remote checks retry at fifteen minutes, then ask a person; a twenty-minute command continues.",
+  summary: "Quiet remote checks ask for help at the limit while a twenty-minute command continues.",
   agent: () => [],
   async run(proof) {
     const child = Bun.spawn(
@@ -73,12 +70,12 @@ export default {
         payload: { itemId: "quiet" },
         now: clock.now(),
       });
-      await claimNextJob(db, { now: clock.now(), leaseMs: 60 * 60_000 });
+      await claimNextJob(db, { now: clock.now(), leaseMs: 120 * 60_000 });
       const lines: string[] = [];
       let since = clock.now();
       let running = true;
       const recover = () =>
-        recoverStalledCloseout(db, {
+        checkCloseout(db, {
           now: clock.now(),
           checksActivity: () => ({ since, running }),
           cancel: async () => {},
@@ -89,35 +86,25 @@ export default {
       proof.expect("a twenty-minute command continues", lines.length === 0);
       running = false;
       since = clock.now();
-      for (let attempt = 0; attempt < 2; attempt++) {
-        clock.advance(15 * 60_000);
-        await recover();
-        since = clock.now();
-        if (attempt === 0) {
-          await markRun(db, (await getWorkItem(db, "quiet"))!.currentRunId!, "lost", clock.now());
-          const rerun = await insertRun(db, {
-            itemId: "quiet",
-            kind: "recheck",
-            agent: "cursor",
-            status: "active",
-            freshSession: true,
-            now: clock.now(),
-          });
-          await setCurrentRun(db, "quiet", rerun.id);
-        }
-      }
+      clock.advance(70 * 60_000 - 1);
+      await recover();
       proof.expect(
-        "only one automatic retry was queued",
+        "the quiet limit gives the command the full window",
+        (await getWorkItem(db, "quiet"))?.state === "verifying",
+      );
+      clock.advance(1);
+      await recover();
+      proof.expect(
+        "the sweep schedules no blind retries",
         (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.id !== oldJob)
-          .length === 1,
+          .length === 0,
       );
       proof.expect(
         "the leased quiet job was cancelled",
         (await listJobs(db)).find((job) => job.id === oldJob)?.status === "cancelled",
       );
-      proof.expect("one retry journal line", lines.length === 1, lines);
       proof.expect(
-        "second stall asks a person",
+        "the quiet deadline asks a person",
         (await getWorkItem(db, "quiet"))?.state === "awaiting_input",
         await findOpenQuestion(db, "quiet-session"),
       );

@@ -133,7 +133,7 @@ export function groupingRun(data: FindingGroupsResponse): string {
   if (!run) return "No grouping run yet. Daily grouping needs background helpers.";
   const when = `${utcDate(run.startedAt)} UTC`;
   if (run.status === "failed")
-    return `The run on ${when} failed. Check Workspace › Background helpers and try again tomorrow.`;
+    return `The run on ${when} failed. ${data.canChange ? "Check" : "An admin can check"} Workspace › Background helpers. The next run is tomorrow.`;
   if (run.finishedAt === null) return `Grouping has been running since ${when}.`;
   if (run.skipReason) return `Last run ${when}. Skipped: ${run.skipReason}`;
   const seconds = ((run.finishedAt - run.startedAt) / 1000).toFixed(1);

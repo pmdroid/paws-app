@@ -1,4 +1,7 @@
 import {
+  memberCreditSteps,
+  onboardingSteps,
+  saveOnboardingSteps,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   claimStandaloneWorkspaceSteps,
@@ -7,6 +10,8 @@ import {
   signInWithGitHub,
   standaloneWorkspaceSteps,
   countWorkspaceRepositoriesSteps,
+  workspacePayerSteps,
+  connectedProjectTrackerSteps,
   deleteWorkspaceSessionSteps,
   getWorkspaceSteps,
   standaloneTeamId,
@@ -17,7 +22,12 @@ import {
 } from "../db";
 import { refreshStoredSecrets } from "../credentials";
 import { GITHUB_APP_RECORD, type GitHubAppFields } from "../config";
-import { githubSetupPage, githubSetupFields, githubSetupForm } from "../onboarding";
+import {
+  invitationRefused,
+  githubSetupPage,
+  githubSetupFields,
+  githubSetupForm,
+} from "../onboarding";
 import type { GitHubAppClient } from "./github-identity";
 import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
@@ -37,7 +47,9 @@ import {
 } from "./github-sign-in";
 import { handleWorkspaceInvites } from "./invites";
 import { createRateLimiter, ONBOARDING_RATE_LIMITS, type RateLimiter } from "./rate-limit";
-import { handleWorkspaceAdministration, readWorkspaceJson } from "./administration";
+import { readBody, send, type RouteContract } from "../http-contract";
+import { HTTP_CONTRACTS, workspaceContracts as routes } from "./http-contracts";
+import { handleWorkspaceAdministration } from "./administration";
 import type { WorkspaceMode } from "./mode";
 import {
   clearLocalWorkspaceSessionCookie,
@@ -165,6 +177,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         ...(signIn === "github" ? GITHUB_SIGN_IN_PATHS : []),
         ...(local ? [] : [ADMIN_LINK_PATH]),
         "/api/auth/session",
+        "/api/setup/onboarding",
         "/api/workspaces/audit",
         "/api/workspaces/decisions",
         "/api/auth/logout",
@@ -176,12 +189,15 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       ].includes(path)
     )
       return null;
+    const contract = HTTP_CONTRACTS.find(
+      (route) => route.path === path && route.method === request.method,
+    );
     if (
       url.origin !== origin ||
       (request.headers.has("host") &&
         request.headers.get("host")?.toLowerCase() !== url.host.toLowerCase())
     )
-      return json({ error: "Use the configured Paws origin." }, 403);
+      return json({ error: "Use the configured Paws origin." }, 403, contract);
     if (path === ADMIN_LINK_PATH) {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
       const perIp = limits.startsPerIp.take(ip);
@@ -195,7 +211,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       const github = await githubRoutes(request, url, path, ip);
       if (github !== null) return github;
     }
-    return sessionRoutes(request, url, path);
+    return sessionRoutes(request, url, path, contract);
   }
   async function openDashboard(
     request: Request,
@@ -323,7 +339,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     client: GitHubAppClient | undefined,
   ): Promise<Response> {
     const refuse = (message: string) => {
-      const refusal = page(message, 403);
+      const refusal = page(message, 403, true);
       refusal.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
       return refusal;
     };
@@ -404,10 +420,11 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           now: now(),
         });
         if (signedIn.outcome === "revoked") throw new WorkspaceAccessRevoked();
-        if (signedIn.outcome === "not-invited")
-          return refuse(
-            `${result.user.login} has not been invited to this Paws workspace. Ask a workspace admin to invite your GitHub account.`,
-          );
+        if (signedIn.outcome === "not-invited") {
+          const refused = invitationRefused(result.user.login);
+          refused.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
+          return refused;
+        }
         userId = signedIn.userId;
       }
       return await openDashboard(request, { userId, workspaceId: workspace.id }, result.mcp);
@@ -429,7 +446,12 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       return response;
     }
   }
-  async function sessionRoutes(request: Request, url: URL, path: string): Promise<Response> {
+  async function sessionRoutes(
+    request: Request,
+    url: URL,
+    path: string,
+    contract?: RouteContract,
+  ): Promise<Response> {
     let access;
     try {
       access =
@@ -438,7 +460,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           : await authenticate(request);
     } catch (caughtError5) {
       journalCaught(caughtError5, "access.sessionRoutes.requestWorkspaceSession", null);
-      return json({ error: "Workspace access could not be checked." }, 503);
+      return json({ error: "Workspace access could not be checked." }, 503, contract);
     }
     if (access === null)
       return json(
@@ -450,28 +472,22 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
             }
           : { error: "Sign in to Paws." },
         401,
+        contract,
       );
     const selected = url.searchParams.get("workspaceId") ?? request.headers.get("x-paws-workspace");
     if (selected !== null && selected !== access.principal.workspaceId)
-      return json({ error: "Workspace access denied." }, 403);
+      return json({ error: "Workspace access denied." }, 403, contract);
     if (path === "/api/workspaces/select") {
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
       if (request.headers.get("origin") !== origin || !validWorkspaceCsrf(request, access.session))
-        return json({ error: "CSRF token required." }, 403);
-      const body = await readWorkspaceJson(request).catch((caughtError6) => {
+        return json({ error: "CSRF token required." }, 403, contract);
+      const body = await readBody(routes.select, request, 16 * 1024).catch((caughtError6) => {
         journalCaught(caughtError6, "access.sessionRoutes.readWorkspaceJson", null);
         return null;
       });
-      if (
-        typeof body !== "object" ||
-        body === null ||
-        Array.isArray(body) ||
-        Object.keys(body).length !== 1 ||
-        !("workspaceId" in body) ||
-        body.workspaceId !== access.principal.workspaceId
-      )
-        return json({ error: "This workspace is not installed or authorized." }, 403);
-      return json({ ok: true });
+      if (body?.workspaceId !== access.principal.workspaceId)
+        return json({ error: "This workspace is not installed or authorized." }, 403, contract);
+      return json({ ok: true }, 200, routes.select);
     }
     const decisionResponse = await handleDecisions(request, {
       store: options.store,
@@ -497,13 +513,59 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       now: now(),
     });
     if (invites !== null) return invites;
+    if (path === "/api/setup/onboarding" && request.method === "PUT") {
+      if (request.headers.get("origin") !== origin || !validWorkspaceCsrf(request, access.session))
+        return json({ error: "CSRF token required." }, 403, contract);
+      const change = await readBody(routes.onboarding, request, 2048).catch((error) => {
+        journalCaught(error, "access.onboarding.read", null);
+        return null;
+      });
+      if (
+        !change ||
+        (change.role === "member" &&
+          (change.preset !== "local" ||
+            !["workspace", "connections", "review"].includes(change.resumeAt))) ||
+        (change.role === "admin" && change.resumeAt === "connections")
+      )
+        return json({ error: "Invalid onboarding step." }, 400, contract);
+      const viewer = access.principal;
+      if (viewer.workspaceId !== change.workspaceId || viewer.role !== change.role)
+        return json({ error: "Workspace access changed." }, 403, contract);
+      const saved = await store.transaction(function* (q) {
+        const member = yield* workspaceMemberSteps(q, viewer.workspaceId, viewer.userId);
+        if (!workspaceMemberUsable(member) || member.role !== viewer.role) return false;
+        return yield* saveOnboardingSteps(q, viewer, change, now());
+      });
+      if (saved === false) return json({ error: "Workspace access changed." }, 403, contract);
+      if (!saved)
+        return json({ error: "Setup changed in another tab. Reload to continue." }, 409, contract);
+      return json(saved, 200, contract);
+    }
     if (path === "/api/auth/session" && request.method === "GET") {
       const member = await memberOf(access.principal.workspaceId, access.principal.userId);
-      const repositories = await store.run((q) =>
-        countWorkspaceRepositoriesSteps(q, access.principal.workspaceId),
-      );
+      const { repositories, payer, projects } = await store.run(function* (q) {
+        const workspaceKey = access.principal.workspaceId;
+        return {
+          repositories: yield* countWorkspaceRepositoriesSteps(q, workspaceKey),
+          payer: yield* workspacePayerSteps(q, workspaceKey),
+          projects:
+            access.principal.role === "admin" &&
+            !local &&
+            (yield* connectedProjectTrackerSteps(q, workspaceKey)),
+        };
+      });
       return json({
         ...access.principal,
+        ...(payer === "workspace" ? { workspacePays: true } : {}),
+        ...(projects ? { projects: true } : {}),
+        onboarding: await store.run((q) => onboardingSteps(q, access.principal)),
+        ...(access.principal.role === "member"
+          ? {
+              commitCredit: await store.run((q) =>
+                memberCreditSteps(q, access.principal.workspaceId, access.principal.userId),
+              ),
+            }
+          : {}),
         ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
         ...(options.codeHost ? { codeHost: options.codeHost } : {}),
         user: member ? { name: member.name, email: member.email } : null,
@@ -521,10 +583,10 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       });
     }
     if (path === "/api/workspaces" && request.method === "GET")
-      return json({ workspaces: await userWorkspaces(access.principal.userId) });
+      return json({ workspaces: await userWorkspaces(access.principal.userId) }, 200, routes.list);
     if (path === "/api/auth/logout" && request.method === "POST") {
       if (request.headers.get("origin") !== origin || !validWorkspaceCsrf(request, access.session))
-        return json({ error: "CSRF token required." }, 403);
+        return json({ error: "CSRF token required." }, 403, routes.logout);
       await deleteSession(access.session.tokenHash);
       const ended = {
         workspaceId: access.principal.workspaceId,
@@ -534,17 +596,12 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         now: now(),
       };
       await store.run((q) => auditWorkspaceAccessSteps(q, ended));
-      return Response.json(
-        { ok: true },
-        {
-          headers: {
-            "cache-control": "no-store",
-            "set-cookie": local
-              ? clearLocalWorkspaceSessionCookie()
-              : clearWorkspaceSessionCookie(),
-          },
-        },
+      const response = send(routes.logout, 200, { ok: true });
+      response.headers.set(
+        "set-cookie",
+        local ? clearLocalWorkspaceSessionCookie() : clearWorkspaceSessionCookie(),
       );
+      return response;
     }
     return json({ error: "Method not allowed" }, 405);
   }
@@ -593,7 +650,12 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
 
 export type WorkspaceAccess = ReturnType<typeof createWorkspaceAccess>;
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, contract?: RouteContract): Response {
+  if (contract) {
+    const response = send(contract, status, body);
+    response.headers.set("referrer-policy", "no-referrer");
+    return response;
+  }
   return Response.json(body, {
     status,
     headers: {
@@ -604,14 +666,14 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function page(message: string, status: number): Response {
+function page(message: string, status: number, retry = false): Response {
   const text = message
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
   return new Response(
-    `<!doctype html><meta charset="utf-8"><title>Paws</title><main><p>${text}</p></main>\n`,
+    `<!doctype html><meta charset="utf-8"><title>Paws</title><main><p>${text}</p>${retry ? '<a href="/auth/github">Use the invited account</a>' : ""}</main>\n`,
     {
       status,
       headers: {

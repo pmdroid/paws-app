@@ -69,7 +69,7 @@ export function createFakeSettingsPlugin(name = "sample"): FakeSettingsPlugin {
             when: "connected",
             confirm: "Paws stops getting messages.",
           },
-          { id: "refresh", label: "Refresh", kind: "run", adminOnly: false },
+          { id: "refresh", label: "Refresh", kind: "run" },
           { id: "link", label: "Link", kind: "connect", scope: "member", when: "disconnected" },
           { id: "unlink", label: "Unlink", kind: "run", scope: "member", when: "connected" },
         ],

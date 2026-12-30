@@ -41,7 +41,6 @@ export async function startClaudeTurn(input: AgentTurnInput): Promise<AgentTurnS
             ? { settingSources: [] }
             : options && { settingSources: ["user", "project"] }),
           settings: { ...options?.settings, attribution: { commit: "", pr: "" } },
-          ...(input.skills ? { additionalDirectories: [input.skills] } : {}),
         },
       },
     },

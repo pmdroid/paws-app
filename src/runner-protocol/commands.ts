@@ -138,10 +138,8 @@ export const RunnerHookSchema = z
     command: oneLine(4096),
     timeoutSeconds: z.number().int().min(1).max(600),
     agents: z.array(agent).min(1).max(PLUGIN_AGENT_LIMIT),
-    skill: z
-      .string()
-      .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)
-      .nullable(),
+    // Why: Runner 0.1.151 refuses a hook without it, so Paws sends it until a later runner is released.
+    skill: z.null().optional(),
   })
   .refine((hook) => hook.matcher === null || hook.event === "before_tool");
 
@@ -423,6 +421,19 @@ export const RunnerCommandSchema = z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
           brief: z.string().min(1).max(REVIEW_BRIEF_LIMIT).optional(),
+          acceptance: z
+            .strictObject({
+              hash: z.string().regex(/^[0-9a-f]{64}$/),
+              scenarios: z
+                .array(
+                  z.strictObject({
+                    id: z.string().regex(/^scenario-[1-9][0-9]?$/),
+                    text: z.string().min(1).max(4096),
+                  }),
+                )
+                .max(20),
+            })
+            .optional(),
           earlier: z
             .array(
               z.strictObject({
@@ -448,7 +459,6 @@ export const RunnerCommandSchema = z
         "select_repository",
         "finding_groups",
         "conversation",
-        "repository_summary",
         "probe_distill",
         "probe_write",
         "consult",
@@ -457,7 +467,6 @@ export const RunnerCommandSchema = z
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
-      summary: z.strictObject({ repository: ownerRepository }).optional(),
       probe: z
         .strictObject({ repository: ownerRepository, path: RunnerProbePathSchema })
         .optional(),
@@ -605,12 +614,6 @@ export const RunnerCommandSchema = z
   )
   .refine(
     (command) =>
-      command.type !== "helper" ||
-      (command.purpose === "repository_summary") === (command.summary !== undefined),
-    { path: ["summary"], message: "only repository_summary carries summary" },
-  )
-  .refine(
-    (command) =>
       command.type !== "helper" || !probeHelper(command.purpose) || command.account !== undefined,
     { path: ["account"], message: "probe helpers run under an agent account" },
   )
@@ -633,7 +636,6 @@ type HelperPurpose =
   | "select_repository"
   | "finding_groups"
   | "conversation"
-  | "repository_summary"
   | "probe_distill"
   | "probe_write"
   | "consult";
@@ -643,7 +645,6 @@ const probeHelper = (purpose: HelperPurpose) =>
 
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
-  if (purpose === "repository_summary") return 120_000;
   if (probeHelper(purpose) || purpose === "consult") return 900_000;
   return purpose === "finding_groups" ? 600_000 : 60_000;
 }

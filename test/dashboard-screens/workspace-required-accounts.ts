@@ -38,6 +38,14 @@ export default [
   ...screens,
   {
     ...screens[0]!,
+    name: "workspace-required-accounts-add",
+    async act(page) {
+      await page.locator('#work-payer-settings [data-key-action="add"]').click();
+      await page.locator('#work-payer-settings input[type="password"]').first().waitFor();
+    },
+  },
+  {
+    ...screens[0]!,
     name: "workspace-required-accounts-workspace-pays",
     api: {
       ...screens[0]!.api,
@@ -45,11 +53,20 @@ export default [
         ...payer,
         payer: "workspace",
         keys: [
-          providerKey("anthropic", "ready", ["Claude", "OpenCode"]),
+          providerKey("anthropic", "used-up", ["Claude", "OpenCode"]),
           providerKey("openai", "refused", ["Codex", "OpenCode"]),
           providerKey("openrouter", "off", ["Claude", "Codex", "OpenCode"]),
         ],
       },
+    },
+  },
+  {
+    ...screens[0]!,
+    name: "workspace-required-accounts-confirm",
+    widths: [1440, 1024, 390],
+    act: async (page) => {
+      await page.getByRole("button", { name: "Let the workspace pay" }).click();
+      await page.getByRole("alert").getByRole("button", { name: "Cancel" }).waitFor();
     },
   },
   {

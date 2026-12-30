@@ -229,7 +229,6 @@ export async function checkRunnerCompatibility(options: {
   runnerTree: string;
   root: string;
   unknownHostField?: string;
-  refusedIssueVmField?: string;
   pawsFirstPreDeploy?: boolean;
 }): Promise<CompatibilityReport> {
   const paws = await loadPaws(options.pawsTree);
@@ -271,8 +270,6 @@ export async function checkRunnerCompatibility(options: {
     if (new URL(request.url).pathname !== "/v1/issue-vms") return null;
     const keys = Object.keys((await request.clone().json()) as object);
     issueVmBodies.push(keys);
-    if (options.refusedIssueVmField && keys.includes(options.refusedIssueVmField))
-      return Response.json({ error: "The unit report is not valid." }, { status: 400 });
     return paws.vmHosts.handleVmHostRunnerRequest(request, runnerId, db);
   };
   const coordinator = await paws.coordinator
@@ -314,8 +311,6 @@ export async function checkRunnerCompatibility(options: {
     root: join(options.root, "runner"),
     controlPlaneUrl: `https://127.0.0.1:${address.port}`,
     serverCa: tls.cert,
-    allowedRepositories: ["fixture/repository"],
-    concurrency: 1,
     conversationConcurrency: 1,
     sampleHost: () =>
       ({
@@ -357,8 +352,8 @@ export async function checkRunnerCompatibility(options: {
       );
     assert.equal(written, "written", "The fixture sign-in was not stored.");
     const heartbeatError = await daemon
-      .heartbeat([], [], [], [], [])
-      .then(() => daemon.heartbeat([], [], [], [], []))
+      .heartbeat([], [], [], [])
+      .then(() => daemon.heartbeat([], [], [], []))
       .then(
         () => null,
         (error: unknown) => (error instanceof Error ? error.message : String(error)),
@@ -413,7 +408,6 @@ export async function checkRunnerCompatibility(options: {
     );
     const eventRefusals: string[] = [];
     for (const [index, event] of events.entries()) {
-      if (options.pawsFirstPreDeploy && event.type === "test_permit") continue;
       const before = logged.length;
       const failure = await daemon
         .sendEvent(
@@ -534,7 +528,7 @@ async function main(args: string[]) {
     for (const [index, pair] of pairs.entries()) {
       const revisions = { paws: await revision(pair.paws), runner: await revision(pair.runner) };
       const pawsFirstPreDeploy = pair.preDeploy ?? false;
-      const label = `runner ${revisions.runner} against Paws ${revisions.paws}${pawsFirstPreDeploy ? " (pre-deploy, excluding Closeout output and test permits)" : ""}`;
+      const label = `runner ${revisions.runner} against Paws ${revisions.paws}${pawsFirstPreDeploy ? " (pre-deploy, excluding Closeout output)" : ""}`;
       const dir = join(root, String(index));
       mkdirSync(dir);
       const failures = compatibilityFailures(

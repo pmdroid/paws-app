@@ -1,3 +1,4 @@
+import { RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { journalCaught } from "../journal";
 import { esc } from "./format";
 
@@ -93,7 +94,7 @@ export function renderRecordedRulecheck(output: string): string {
     result = JSON.parse(output);
   } catch (error) {
     journalCaught(error, "rulecheck-result.recorded", null);
-    return '<p class="issue-meta">Could not read Rulecheck findings.</p>';
+    return `<p class="issue-meta">Could not read ${RULECHECK_RESULT_LABEL} findings.</p>`;
   }
   if (!record(result) || !Array.isArray(result.findings)) return "";
   const findings = result.findings.map(finding).filter((entry) => entry !== null);

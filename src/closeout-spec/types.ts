@@ -51,6 +51,7 @@ export type PolicyCommand = {
   after?: string[];
   optional?: boolean;
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -75,6 +76,10 @@ export type TestSelect = {
   package_roots?: string[];
 };
 
+import type { IssueMatch } from "../core";
+export type IssueMatchMode = "inform" | "block" | "off";
+
+export type { PointAnswer, IssueMatch } from "../core";
 export type PolicyReview = {
   id: string;
   kind: "review";
@@ -82,6 +87,7 @@ export type PolicyReview = {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -228,6 +234,7 @@ export type ResolvedCommand = ProfileMarks & {
   except?: string[];
   after?: string[];
   ci?: string;
+  run_in?: "ci";
   recheck?: boolean;
   since?: string[];
   select?: TestSelect;
@@ -244,6 +251,7 @@ export type ResolvedReview = ProfileMarks & {
   skill: string;
   independence: Independence;
   failOn: Severity;
+  issueMatch?: IssueMatchMode;
   scope?: ReviewScope;
   parallel?: boolean;
   minChangedLines?: number;
@@ -449,6 +457,7 @@ export type CommandRecord = {
 };
 
 export type CiProvenance = {
+  log?: string;
   run: string | null;
   checks: CiCheckConclusion[];
 };
@@ -457,6 +466,8 @@ export type CiCheckConclusion = { name: string; conclusion: string; url: string 
 
 export type CiResult = CiProvenance & { id: string };
 
+export class DraftCiTimeout extends Error {}
+export class DraftConflict extends Error {}
 export type CiSource = CiResult | { id: string; later: () => Promise<CiResult | null> };
 
 export type CarriedPass = { id: string; head: string };
@@ -487,6 +498,7 @@ export type ReviewRecord = {
   evaluator: ProducerIdentity;
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
   carried?: { head: string };
 };
@@ -611,6 +623,7 @@ export type EarlierFinding = {
 export type ReviewResult = {
   producer: ReviewProducer;
   findings: Finding[];
+  issueMatch?: IssueMatch;
   artifacts: Artifact[];
 };
 

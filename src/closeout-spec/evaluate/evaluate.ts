@@ -66,6 +66,7 @@ export type EvaluateRequest = {
   policyUnread?: true;
   candidatePolicyError?: string;
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
 };
 
@@ -591,7 +592,7 @@ export function turnMessage(at: number): string {
 
 export function ciMessage(ci: CiProvenance): string {
   const checks = ci.checks.map((check) => `\`${check.name}\` ${check.conclusion}`).join(", ");
-  return `from CI run ${ci.run ?? "(no link)"}: ${checks}`;
+  return `from CI run ${ci.run ?? "(no link)"}: ${checks}${ci.log ? "\n" + ci.log : ""}`;
 }
 
 function judgeRule(
@@ -650,14 +651,29 @@ function judgeReview(
   const blocking = blockingFindings(record, request);
   const preExisting = preExistingNote(record.findings.length - blocking.length);
   const finding = record.carried ? undefined : failingFinding(blocking, item.failOn);
-  if (finding) {
+  const acceptance = request.acceptanceJudgement;
+  const match = record.issueMatch;
+  const missing =
+    item.issueMatch === "block" && acceptance && match?.hash === acceptance.hash
+      ? acceptance.points.flatMap((point) => {
+          const answer = match.points.find((entry) => entry.id === point.id);
+          return !point.settled && answer?.verdict === "missing"
+            ? [`Missing acceptance point ${JSON.stringify(point.text)} — ${answer.reason}`]
+            : [];
+        })
+      : [];
+  if (finding || missing.length)
     return row(
       item,
       "failed",
-      `finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`,
+      [
+        ...(finding
+          ? [`finding at ${finding.severity} meets failOn ${item.failOn}${preExisting}`]
+          : []),
+        ...missing,
+      ].join("\n"),
       attempt,
     );
-  }
   const failure = reviewIndependenceFailure(item.independence, request.candidate, record.producer);
   if (failure) return row(item, "independence", `reviewer does not satisfy ${failure}`, attempt);
   const { model, requestedThrough } = record.producer;

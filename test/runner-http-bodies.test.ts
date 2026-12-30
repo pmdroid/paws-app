@@ -92,11 +92,7 @@ const routes: Route[] = [
     handle: (request) => control.hostEnrollment(request),
     ...denied("Runner enrollment request is invalid.", 400),
   },
-  ...[
-    "/api/runners/enrollments",
-    `/api/runners/${RUNNER}/status`,
-    `/api/runners/${RUNNER}/repositories`,
-  ].map((path) => ({
+  ...["/api/runners/enrollments", `/api/runners/${RUNNER}/status`].map((path) => ({
     name: `runner-control ${path}`,
     path,
     limit: 24_576,
@@ -225,4 +221,11 @@ test("runner-control refuses a malformed content length before reading", async (
     const response = await route.handle(post(route, "{}", { "content-length": "2x" }));
     expect(await answer(response)).toEqual(expected(route.oversize));
   }
+});
+
+test("a runner response mismatch escapes the access error handler", async () => {
+  const broken = { list: async () => [], serverVersion: () => 42 } as unknown as RunnerControl;
+  const request = new Request("https://paws.invalid/api/runners");
+  const response = createRunnerHttp(broken).browser(request, principal, []);
+  await expect(response).rejects.toThrow("http_contract_mismatch route=GET /api/runners");
 });

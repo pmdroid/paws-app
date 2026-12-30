@@ -1,3 +1,4 @@
+import { rulecheckRunner } from "../plugins";
 import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
@@ -51,6 +52,8 @@ import {
   approvalRules,
   type EvidenceApproval,
   type PublishedEvidence,
+  DraftCiTimeout,
+  DraftConflict,
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
@@ -80,6 +83,7 @@ export type EvaluateInput = {
   bypasses?: readonly CloseoutBypass[];
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
+  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -127,6 +131,7 @@ export type GateInput = {
   bypasses?: readonly CloseoutBypass[];
   reviewRetryDelaysMs?: readonly number[];
   published?: () => Promise<readonly PublishedEvidence[]>;
+  acceptanceJudgement?: () => Promise<import("../core").AcceptanceJudgement>;
   approvals?: () => readonly EvidenceApproval[] | Promise<readonly EvidenceApproval[]>;
   fromCi?: readonly CiSource[];
   fromTurn?: readonly TurnPass[];
@@ -313,7 +318,13 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       },
     });
   const runFailed = (error: unknown): Evaluation => {
-    if (input.signal?.aborted || isTransient(error)) throw error;
+    if (
+      input.signal?.aborted ||
+      error instanceof DraftCiTimeout ||
+      error instanceof DraftConflict ||
+      isTransient(error)
+    )
+      throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);
@@ -614,7 +625,12 @@ async function loadReviewFindings(
       input.head,
       record.findings,
     );
-    reviewFindings.push({ itemId: item.id, findings: record.findings, preExisting });
+    reviewFindings.push({
+      itemId: item.id,
+      findings: record.findings,
+      preExisting,
+      issueMatch: record.issueMatch,
+    });
     reviewAttempts.set(item.id, record.attempt);
   }
   return null;
@@ -627,11 +643,16 @@ async function pullRequestOf(input: EvaluateInput): Promise<{ pullRequest?: Pull
 
 async function publishedOf(input: EvaluateInput): Promise<{
   published?: readonly PublishedEvidence[];
+  acceptanceJudgement?: import("../core").AcceptanceJudgement;
   approvals?: readonly EvidenceApproval[];
 }> {
   const published = await input.published?.();
   const approvals = await input.approvals?.();
-  return { ...(published ? { published } : {}), ...(approvals ? { approvals } : {}) };
+  return {
+    acceptanceJudgement: await input.acceptanceJudgement?.(),
+    ...(published ? { published } : {}),
+    ...(approvals ? { approvals } : {}),
+  };
 }
 
 export function snapshotRetryBaseline(taskId: string, pawsHome?: string): Promise<string[]> {
@@ -807,12 +828,7 @@ async function repairFeedback(
   }
   const check = evaluation.rulecheck;
   if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
-    parts.push(
-      ...check.findings.map(
-        ({ path: file, line, column, ruleId, remediation }) =>
-          `${file}:${line}:${column} [${ruleId}] ${remediation}`,
-      ),
-    );
+    parts.push(...check.findings.map(rulecheckRunner.remediation));
     if (check.findingsOmitted) parts.push(`${check.findingsOmitted} more Rulecheck findings.`);
   }
   return parts.join("\n\n");
@@ -1072,6 +1088,7 @@ async function addReviewEvidence(
                 worktree: request.worktree,
                 taskId: input.taskId,
                 itemId: request.item.id,
+                issueMatch: request.item.issueMatch,
                 base: request.base,
                 head: request.head,
                 candidate: {
@@ -1094,6 +1111,9 @@ async function addReviewEvidence(
                 ...(result.requestedThrough ? { requestedThrough: result.requestedThrough } : {}),
               },
               findings: result.findings,
+              ...(request.item.issueMatch !== "off" && result.issueMatch
+                ? { issueMatch: result.issueMatch }
+                : {}),
               artifacts: [],
             };
           },
@@ -1169,6 +1189,7 @@ async function addReviewEvidence(
       findings,
     );
     reviewFindings.push({
+      issueMatch: added.record.issueMatch,
       itemId: item.id,
       findings,
       ...(preExisting.length > 0 ? { preExisting } : {}),
@@ -1295,6 +1316,16 @@ async function publishReviews(
         ...(found ? { findingSeverities: found.findings.map((finding) => finding.severity) } : {}),
         findingLocations: found?.findings.map(({ location: at }) => (scrub(at) === at ? at : null)),
         failOn: failOn.get(item.id) ?? null,
+        ...(found?.issueMatch
+          ? {
+              issueMatch: {
+                ...found.issueMatch,
+                block:
+                  required.ok &&
+                  required.items.some((r) => r.id === item.id && r.issueMatch === "block"),
+              },
+            }
+          : {}),
         preExisting: found ? preExistingIndexes(found) : null,
       },
     );

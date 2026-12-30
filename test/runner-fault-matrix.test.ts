@@ -17,7 +17,7 @@ import { expect, test } from "bun:test";
 import { and, count, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { mirrorPath, providerFor, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useGitReader } from "../src/closeout-spec";
-import { JOB_KIND, systemClock } from "../src/core";
+import { FakeClock, JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -97,12 +97,7 @@ const RUN_HUNG = "The agent sent nothing for ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 test.each([
-  [
-    "no paired runner",
-    "unpaired",
-    "No available paired runner can access this task's repository",
-    1,
-  ],
+  ["no runner", "unpaired", "No available runner can access this task's repository", 1],
 ] as const)(
   "%s escapes failover, defers the task, and reaches Closeout once the runner is back",
   async (_label, fault, message, attempts) => {
@@ -226,7 +221,60 @@ test("a usage limit is waited out inside failover and the task reaches Closeout 
   ).toBe(true);
 }, 60_000);
 
-async function runRemoteFault(fault: Fault) {
+const FAULT_BUDGET_MS = 45_000;
+
+type HandoffProbe = {
+  beforePush: () => Promise<void>;
+  watch: (ms: number, due: () => void) => () => void;
+  report: (line: string) => void;
+};
+
+test.each([44_999, 45_000])(
+  "a pending worker handoff reports the blocked publication at its deadline (%i ms)",
+  async (elapsed) => {
+    const clock = new FakeClock();
+    const lines: string[] = [];
+    const reached = Promise.withResolvers<true>();
+    const release = Promise.withResolvers<void>();
+    let alarm: { at: number; due: () => void } | undefined;
+    const running = runRemoteFault("sealed-restart", {
+      beforePush: () => {
+        reached.resolve(true);
+        return release.promise;
+      },
+      watch: (ms, due) => {
+        alarm = { at: clock.now() + ms, due };
+        return () => {
+          alarm = undefined;
+        };
+      },
+      report: (line) => lines.push(line),
+    });
+    const blocked = await Promise.race([reached.promise, running]);
+    clock.advance(elapsed);
+    if (alarm && clock.now() >= alarm.at) alarm.due();
+    const snapshot = [...lines];
+    release.resolve();
+    const result = await running;
+    expect(blocked).toBe(true);
+    expect(lines).toEqual(snapshot);
+    const pending =
+      "F48 deadline foreground=tick helper=before-push last=attached takeovers=1 pushes=1 updates=0";
+    expect(snapshot).toEqual(elapsed < 45_000 ? [] : [pending]);
+    expect(alarm).toBeUndefined();
+    expect(result).toMatchObject({
+      state: "merge_queue",
+      turns: 1,
+      pushes: 1,
+      branchUpdates: 1,
+      results: 1,
+      issueVmChecks: 0,
+    });
+  },
+  60_000,
+);
+
+async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -360,6 +408,14 @@ async function runRemoteFault(fault: Fault) {
     takeOvers: 0,
     issueVmChecks: 0,
   };
+  let foreground = "start";
+  let helper = "runner";
+  let last = "none";
+  const report = (reason: string) => {
+    const line = `F48 ${reason} foreground=${foreground} helper=${helper} last=${last} takeovers=${runner.takeOvers} pushes=${runner.pushes} updates=${runner.branchUpdates}`;
+    if (probe) probe.report(line);
+    else console.error(line);
+  };
   const sealed = fault.startsWith("sealed");
   const reporting =
     fault === "restarted" ||
@@ -387,10 +443,7 @@ async function runRemoteFault(fault: Fault) {
   const heartbeat = async () =>
     await work.heartbeat(
       runnerId,
-      1,
       {},
-      undefined,
-      undefined,
       undefined,
       undefined,
       reporting
@@ -399,7 +452,6 @@ async function runRemoteFault(fault: Fault) {
             generation: command.generation,
           }))
         : undefined,
-      undefined,
       terminated,
     );
   const objects = createFakeRunFileObjects();
@@ -412,11 +464,15 @@ async function runRemoteFault(fault: Fault) {
     if (tip === stored.candidateSha) return;
     if (tip === null ? !allowed.absent : !allowed.heads.includes(tip))
       throw new BranchMovedError(ref, tip);
+    helper = "before-push";
+    if (probe) await probe.beforePush();
     await beforePush({
       git: (args) => git(["-C", source, ...args]),
       ...{ directory: source, tip, main: () => gitRef("refs/heads/main") },
     });
+    helper = "push";
     await git(["--git-dir", origin, "update-ref", `refs/heads/${ref}`, stored.candidateSha!]);
+    last = "pushed";
     runner.branchUpdates++;
     if (fault === "sealed-ack-lost" && runner.branchUpdates === 1)
       throw new Error("GitHub git push: the connection closed before the server replied");
@@ -440,7 +496,9 @@ async function runRemoteFault(fault: Fault) {
     const submit = late;
     late = null;
     await submit?.();
+    helper = "publication";
     await publishLost(job, context);
+    helper = "runner";
     await db.run((q) =>
       q.exec(q.orm.update(q.t.job).set({ runAt: 0 }).where(eq(q.t.job.id, job.id))),
     );
@@ -590,7 +648,7 @@ async function runRemoteFault(fault: Fault) {
                 sessionId,
                 update: {
                   sessionUpdate: "agent_message_chunk",
-                  content: { type: "text", text: "[]" },
+                  content: { type: "text", text: JSON.stringify({ findings: [] }) },
                 },
               });
             return {
@@ -753,16 +811,27 @@ async function runRemoteFault(fault: Fault) {
     if (lost.length === 0) return;
     restart.stopped = true;
     runner.stale = true;
-    await worker.orchestrator.shutdown().catch(() => undefined);
+    last = "scheduled";
+    helper = "shutdown";
+    await worker.orchestrator.shutdown().then(
+      () => {
+        last = "stopped";
+      },
+      () => report("shutdown-failed"),
+    );
+    helper = "restart";
     await heartbeatInstance(db, worker.instanceId, Date.now() - 2 * INSTANCE_DEAD_MS);
     const next = startWorker(await runnerFixtureInstance(db, clockNow()), true);
     next.jobs.register(
       JOB_KIND.runnerTurn,
       runnerTurnWaitHandler(db, {
         instanceId: next.instanceId,
-        takeOver: (only) => {
+        takeOver: async (only) => {
           runner.takeOvers++;
-          return takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker", only });
+          foreground = "takeover";
+          await takeOverGoneRuns(db, next.instanceId, Date.now(), { role: "worker", only });
+          last = "taken-over";
+          foreground = "tick";
         },
       }),
     );
@@ -778,12 +847,15 @@ async function runRemoteFault(fault: Fault) {
     });
     const wait = (await db.run((q) => runnerTurnWaitSteps(q, runId)))!;
     await db.transaction((q) => wakeRunnerTurnWaitSteps(q, wait, Date.now()));
+    helper = "await-attachment";
   }
   async function recoverAfterAttach() {
     const runId = (await listRuns(db))[0]?.id;
     if (restart.recovering || !runId) return;
     if ((await runnerReservationHolder(db, runId, Date.now())) !== worker.instanceId) return;
     restart.recovering = true;
+    last = "attached";
+    helper = "publication-tick";
     worker.jobs.register(PUBLISH_BUNDLE_JOB, recovery);
   }
   const loop = (async () => {
@@ -917,6 +989,7 @@ async function runRemoteFault(fault: Fault) {
         if (command.type !== "run") continue;
         runner.turns++;
         if (sealed && runner.faulty) {
+          helper = "seal";
           runner.faultedAttempts++;
           runner.faulty = false;
           const grant = { runnerId, runId: command.runId, commandId: command.id };
@@ -937,6 +1010,8 @@ async function runRemoteFault(fault: Fault) {
             ...{ candidateSha },
             outcome,
           });
+          last = "sealed";
+          helper = "await-loss";
           if (fault === "sealed-late-result")
             late = () =>
               results
@@ -1107,29 +1182,45 @@ async function runRemoteFault(fault: Fault) {
       }
       await Bun.sleep(5);
     }
-  })();
+  })().catch((error: unknown) => {
+    if (fault !== "sealed-restart") throw error;
+    report("helper-failed");
+    return "helper-failed";
+  });
 
+  let disarm: (() => void) | undefined;
   try {
+    if (fault === "sealed-restart") {
+      const due = () => report("deadline");
+      if (probe) disarm = probe.watch(FAULT_BUDGET_MS, due);
+      else {
+        const timer = setTimeout(due, FAULT_BUDGET_MS);
+        disarm = () => clearTimeout(timer);
+      }
+    }
     useGitReader(
       createRepositoryReader({
         locate: (path) => (path === mirror ? { access: remote, repository: "acme/fixture" } : null),
       }),
     );
     const item = await worker.orchestrator.startIssue();
-    const deadline = Date.now() + 45_000;
+    const deadline = Date.now() + FAULT_BUDGET_MS;
     while (
       Date.now() < deadline &&
       !["merge_queue", "merged", "failed", "awaiting_input"].includes(
         (await getWorkItem(db, item.id))?.state ?? "",
       )
     ) {
+      foreground = "tick";
       const ran = await worker.jobs.tick();
+      foreground = "poll";
       await recover();
       if (ran === null) {
         await outbox.tick();
         await Bun.sleep(10);
       }
     }
+    foreground = "outbox";
     while ((await outbox.tick()).length > 0) await outbox.idle();
     const progress = async (kind: string) =>
       (await postedTexts(db)).filter((update) => update.kind === kind).map((update) => update.body);
@@ -1194,12 +1285,15 @@ async function runRemoteFault(fault: Fault) {
       }),
     };
   } finally {
+    foreground = "cleanup";
     runner.stopped = true;
-    await loop;
+    const failed = await loop;
     await worker.orchestrator.shutdown().catch(() => undefined);
     useGitReader(null);
     await close();
     rmSync(root, { recursive: true, force: true });
+    disarm?.();
+    if (fault === "sealed-restart") expect(failed).toBeUndefined();
   }
 }
 

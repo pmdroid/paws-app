@@ -239,25 +239,16 @@ async function fixture(
       if (!sim.paused) {
         sim.busy = true;
         const { work } = services;
-        await work.heartbeat(runnerId, capacity);
+        await work.heartbeat(runnerId);
         for (const envelope of await work.commands(runnerId)) {
           const command = envelope.payload as RunnerCommand;
           if (handled.has(command.id)) continue;
           handled.add(command.id);
           await work.acknowledge(runnerId, command.id);
           if (command.type === "cancel")
-            await work.heartbeat(
-              runnerId,
-              capacity,
-              {},
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-            );
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
+              { runId: command.runId, generation: command.generation, commandId: command.id },
+            ]);
           if (command.type === "run" || command.type === "checks" || command.type === "review")
             placed.push(command);
         }
@@ -798,7 +789,7 @@ test("a checks command carries the route, and one kept with another route is can
   }
 }, 60_000);
 
-test("a verifying item whose runner lease ran past its grace re-verifies as before", async () => {
+test("a candidate whose runner lease expired survives repeated rechecks", async () => {
   const f = await fixture();
   try {
     await shutDownMidCommand(f, f.review);
@@ -814,13 +805,15 @@ test("a verifying item whose runner lease ran past its grace re-verifies as befo
     expect(await recoverOnStartup(f.db, later)).toEqual([{ type: "reverify", resumed: true }]);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "verifying",
-      recoveryAttempts: 1,
+      recoveryAttempts: 0,
     });
     const open = (await listJobs(f.db)).filter((job) => job.status === "pending");
     expect(open.map((job) => job.queue)).toEqual(["run.reverify"]);
     expect(open[0]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
     await f.restart();
-    expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([{ type: "ask_restart" }]);
+    expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([
+      { type: "reverify", resumed: true },
+    ]);
     expect((await listJobs(f.db)).some((job) => job.queue === "run.resume")).toBe(false);
   } finally {
     await f.close();
@@ -949,7 +942,11 @@ test("checks take the slot their item's finished turn left, and another item wai
         "Runner placement failed",
         expect.objectContaining({
           rejected: [
-            "fixture: no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
+            {
+              runnerId: f.runnerId,
+              detail:
+                "no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
+            },
           ],
         }),
       );
@@ -1126,7 +1123,7 @@ test("a signed check tool returns its private output without the issue publicati
       checkToolHead: f.head,
     };
     await expect(f.services.backend.forItem(f.item.id)(request)).rejects.toThrow(
-      "shared runners are not supported",
+      "Check plugins require this work's awake VM.",
     );
     expect(f.placed).toHaveLength(0);
     await f.dedicateRunner();

@@ -1,3 +1,4 @@
+import { recordWaitSteps } from "../../../db";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -714,17 +715,11 @@ describe("live status provider", () => {
       payload: { sessionId: "ses_1", kind: "thought", body: "Need a product decision." },
       now,
     });
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: "ask:q-archived",
-      payload: {
-        sessionId: "ses_1",
-        body: "Include archived rows?\n\nReply with one of the options, or answer in your own words.",
-        options: ["yes", "no"],
-      },
-      now,
+    await seedQuestion(db, waiting.id, "ses_1", {
+      id: "q-archived",
+      body: "Include archived rows?",
+      options: ["yes", "no"],
+      createdAt: now,
     });
     await enqueueOutbox(db, {
       target: "linear",
@@ -808,29 +803,6 @@ describe("live status provider", () => {
       state: "open",
     });
     expect(JSON.stringify(list)).not.toContain("Audit log export");
-  });
-
-  test("a waiting task without a question row shows its question:<id> elicitation", async () => {
-    const db = await database();
-    const now = 1_700_000_000_000;
-    const item = await insertQueuedItem(db, { id: "ENG-2", sessionKey: "ses_1", now });
-    await beginImplementRun(db, item.id, now);
-    await applyWorkItemEvent(db, item.id, "blocking_question");
-    await enqueueOutbox(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_1",
-      idempotencyKey: "question:q-help",
-      payload: { sessionId: "ses_1", body: "Closeout needs your help." },
-      now,
-    });
-    expect((await createLiveStatusProvider(db).questions()).questions).toEqual([
-      expect.objectContaining({
-        id: "q-help",
-        itemId: "ENG-2",
-        title: "Closeout needs your help.",
-      }),
-    ]);
   });
 
   test("a bypass link ask carries its failed checks and the policy it binds to", async () => {
@@ -1200,10 +1172,16 @@ describe("live status provider", () => {
           payload: {
             itemId: review.id,
             head,
-            mergeWait: { reason: "review", message: "Waiting for an approving review.", at: 4 },
           },
         })
         .where(sql`${q.t.job.payload}->>'itemId' = ${review.id}`),
+    );
+    await db.transaction((q) =>
+      recordWaitSteps(
+        q,
+        { itemId: review.id, reason: "review", line: "Waiting for an approving review." },
+        4,
+      ),
     );
     await keepTaskMergeSettings(
       db,
@@ -1990,7 +1968,7 @@ describe("live status provider", () => {
     const { run } = await beginImplementRun(db, item.id, now);
     await applyWorkItemEvent(db, item.id, "turn_ended");
     await withoutForeignKeys(db);
-    await seedRunner(db, "box");
+    await seedRunner(db, "box", { lastSeenAt: now + 180_000 });
     await seedCommand(db, `command-${run.id}`, { runnerId: "box", runId: run.id, kind: "review" });
     await seedWork(db, run.id, "box");
     const identity = {
@@ -2060,6 +2038,8 @@ describe("live status provider", () => {
       payload: { itemId: item.id, capacityWait: { since: now, attempt: 0, runnerIds: ["box"] } },
     });
     expect((await read()).waiting).toEqual({ kind: "slot" });
+    const offline = createLiveStatusProvider(db, { now: () => new Date(now + 300_000) });
+    expect((await offline.issue(item.id))!.verdicts[0]!.checks[0]!.waiting).toBeNull();
     const resetsAt = now + 240_000;
     await startUsagePause(db, {
       runId: run.id,

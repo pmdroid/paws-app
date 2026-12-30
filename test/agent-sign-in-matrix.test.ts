@@ -121,9 +121,6 @@ const LAUNCH_PATHS: Record<string, (agent: Agent) => Record<string, unknown> & {
   "helper conversation": helper("conversation", {
     conversation: { itemId: "item", runId: "run", resumeSessionId: "session" },
   }),
-  "helper repository_summary": helper("repository_summary", {
-    summary: { repository: "acme/app" },
-  }),
   "helper consult": helper("consult", { repositories: ["acme/app"] }),
   "probe collection probe_distill": helper("probe_distill"),
   "probe collection probe_write": helper("probe_write", {

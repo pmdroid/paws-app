@@ -145,6 +145,7 @@
         "optional": { "const": true },
         "except": { "$ref": "#/$defs/paths" },
         "paths": { "$ref": "#/$defs/paths" },
+        "run_in": { "const": "ci" },
         "ci": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\r\\n]+$" },
         "recheck": { "type": "boolean" },
         "since": {
@@ -210,6 +211,7 @@
           }
         },
         "failOn": { "enum": ["P0", "P1", "P2", "P3"] },
+        "issueMatch": { "enum": ["inform", "block", "off"] },
         "scope": { "enum": ["candidate", "diff"] },
         "parallel": { "type": "boolean" },
         "minChangedLines": { "type": "integer", "minimum": 1, "maximum": 1000000 },

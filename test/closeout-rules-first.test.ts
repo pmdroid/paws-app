@@ -5,6 +5,9 @@ import {
   TEST_STARTER,
   TEST_WORKSPACE,
 } from "./start-work";
+import { checkCloseout } from "./closeout-liveness";
+import { answerPg } from "./questions";
+import { questionEffects } from "../src/loop";
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -178,7 +181,7 @@ test("a checks run whose rule breaks asks the rule question before the checks, a
   }
 }, 90_000);
 
-test("idle checks resume once at fifteen minutes and a twenty-minute command keeps running", async () => {
+test("idle checks ask once at the quiet limit and a twenty-minute command keeps running", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paws-remote-steps-"));
   const bare = await originWithChecks(root);
   const pawsRoot = path.join(root, "paws");
@@ -224,7 +227,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
         for (let activity = 0; activity < 2; activity++) {
           elapsed += 10 * 60_000;
           await options.onEvent?.({ type: "progress", text: "Still checking" });
-          await orchestrator.recoverStalledCloseout();
+          await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
           expect(ended).toBe(0);
         }
         await options.closeoutProgress?.record({
@@ -289,7 +292,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
               expect(steps.find((step) => step.id === "test")?.liveTail === tail).toBe(true);
               midRun.push(Object.fromEntries(steps.map((step) => [step.id, step.state])));
               elapsed += 20 * 60_000;
-              await orchestrator.recoverStalledCloseout();
+              await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
               expect(ended).toBe(1);
               expect(await openQuestion(db)).toBeNull();
             }
@@ -369,7 +372,7 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
       if (waited) return;
       waited = true;
       elapsed += 14 * 60_000;
-      await orchestrator.recoverStalledCloseout();
+      await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
       expect(checksCommands).toBe(0);
       expect(await openQuestion(db)).toBeNull();
       elapsed -= 14 * 60_000;
@@ -387,11 +390,23 @@ test("idle checks resume once at fifteen minutes and a twenty-minute command kee
     const turn = jobs.tick();
     await attachRunnerLease(db);
     await idle;
-    elapsed += 15 * 60_000;
-    await orchestrator.recoverStalledCloseout();
+    elapsed += 70 * 60_000;
+    await checkCloseout(db, { now: clock.now(), ...orchestrator.closeoutMonitor() });
     await turn;
     expect(ended).toBe(1);
-    expect(await openQuestion(db)).toBeNull();
+    const question = (await openQuestion(db))!;
+    expect(question.reason).toBe("closeout_quiet");
+    await answerPg(
+      db,
+      {
+        sessionId: question.sessionId,
+        deliveryId: "retry",
+        body: "Retry Closeout",
+        answeredBy: TEST_STARTER,
+        now: clock.now(),
+      },
+      questionEffects(db, { now: clock.now() }),
+    );
     await jobs.tick([JOB_KIND.reverify]);
     await flush();
     expect(checksCommands).toBe(2);

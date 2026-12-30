@@ -35,7 +35,7 @@ bun run paws
 
 Sign-in sends the browser to GitHub and back to `/auth/github/callback`, so the address only has to be reachable from the browsers of the people who sign in. An address that only your tailnet reaches is enough.
 
-GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet.
+GitHub's servers send webhooks to `/webhooks/github`. They need a public address, or a tunnel that is open to the internet ([A public address for webhooks](webhook-address.md)).
 
 ## First sign-in
 
@@ -61,7 +61,7 @@ Admins change roles, revoke access and restore it on Workspace › Members, as d
 
 ## Set up issue VMs
 
-Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Virtual machines ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install the plugin of a coding agent](plugins.md#install-our-plugins), then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
+Each piece of work runs in a VM of its own. Add a VM host or a cloud provider in Workspace › Virtual machines ([Issue VMs](create-vm.md#issue-vms)). Until one is set up, work waits and says so. [Install a coding agent](plugins.md#choose-the-provider-of-an-agent) with its provider, then sign in to it in Settings › Agent accounts. Overview lists these steps until each is done. The repository [names its agents in `.agents/paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Start the first work item
 

@@ -22,14 +22,15 @@ import { startWorkFromIssue } from "../work-start";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
 import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
-import {
-  createHootIntegration,
-  HOOT_CONNECTION_PATH,
-  HOOT_LINK_CURRENT_PATH,
-  loadHootIntegration,
-} from "./hoot-integration";
-import { LINK_EXCHANGE, LINK_START, USER_GRANT } from "./hoot-links";
-import { HOOT_WORK_PATH } from "./hoot-work";
+import { configureApp, type AppEnvironment } from "./app-configuration";
+import { hootContracts } from "./hoot";
+import { USER_GRANT } from "./app-links";
+
+const LINK_START = "/api/integrations/hoot/v1/links/start";
+const LINK_EXCHANGE = "/api/integrations/hoot/v1/links/exchange";
+const HOOT_WORK_PATH = hootContracts.start.path;
+const HOOT_CONNECTION_PATH = hootContracts.connection.path;
+const HOOT_LINK_CURRENT_PATH = hootContracts.current.path;
 
 const token = "b".repeat(64);
 const workspaceId = "workspace";
@@ -101,16 +102,17 @@ afterAll(async () => {
   await store?.close();
 });
 
+function registration(app: ConnectedApp = packaged, current = async () => true) {
+  return { app, id: "hoot", package: "@pmdroid/paws-plugin-hoot", current };
+}
+
 function route(
-  config = loadHootIntegration(env)!,
+  settings: AppEnvironment = env,
   app: ConnectedApp = packaged,
   current = async () => true,
 ) {
-  return createHootIntegration({
-    config,
-    app: { app, current },
-    store: store.db,
-  });
+  const dispatch = connectedAppRoutes(store.db, [registration(app, current)], settings);
+  return (request: Request) => dispatch(request)!;
 }
 
 function service(path: string, body?: unknown, grant?: string, method?: string) {
@@ -165,13 +167,18 @@ async function link(handle: ReturnType<typeof route>, session = ada) {
 }
 
 test("Hoot requires a Paws workspace and only creates Paws work", () => {
-  expect(loadHootIntegration(env)!.workspaceId).toBe(workspaceId);
-  expect(loadHootIntegration({ ...env, PAWS_HOOT_CREATES: undefined })).toEqual(
-    loadHootIntegration(env),
-  );
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_WORKSPACE_ID: undefined })).toThrow();
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_WORKSPACE_ID: "../other" })).toThrow();
-  expect(() => loadHootIntegration({ ...env, PAWS_HOOT_CREATES: "tasks" })).toThrow();
+  const load = (settings: AppEnvironment) => configureApp(registration(), settings);
+  expect(load(env).config?.workspaceId).toBe(workspaceId);
+  expect(load({ ...env, PAWS_HOOT_CREATES: undefined })).toEqual(load(env));
+  for (const changes of [
+    { PAWS_HOOT_WORKSPACE_ID: undefined },
+    { PAWS_HOOT_WORKSPACE_ID: "../other" },
+    { PAWS_HOOT_CREATES: "tasks" },
+  ]) {
+    const result = load({ ...env, ...changes });
+    expect(result.config).toBeNull();
+    expect(result.problem).toBeTruthy();
+  }
 });
 
 test("with no tracker connected, a linked member starts Paws work through Hoot and gets its key and link", async () => {
@@ -185,9 +192,12 @@ test("with no tracker connected, a linked member starts Paws work through Hoot a
   const current = await handle(service(HOOT_LINK_CURRENT_PATH, undefined, grant!, "GET"));
   expect(await current.json()).toEqual({ valid: true });
 
-  const started = await handle(service(HOOT_WORK_PATH, work(), grant!));
+  const start = () => handle(service(HOOT_WORK_PATH, work(), grant!));
+  const [started, duplicate] = await Promise.all([start(), start()]);
   expect(started.status).toBe(200);
   const body = (await started.json()) as Record<string, string>;
+  expect(duplicate.status).toBe(200);
+  expect(await duplicate.json()).toEqual(body);
   expect(body).toEqual({
     item_id: expect.stringMatching(/^[0-9A-Z]{26}$/),
     key: expect.any(String),
@@ -313,16 +323,12 @@ test("only members of the configured workspace can link, and other work reads as
   expect(unrelated.length).toBeGreaterThan(0);
   // Invariant: A different workspace's setup cannot read this workspace's Hoot work.
   const otherToken = "c".repeat(64);
-  const other = createHootIntegration({
-    config: loadHootIntegration({
-      ...env,
-      PAWS_HOOT_WORKSPACE_ID: "other-workspace",
-      PAWS_HOOT_TOKEN_SHA256: sha(
-        ["paws-hoot-token-v3", "other-workspace", callback, otherToken].join("\0"),
-      ),
-    })!,
-    app: { app: packaged, current: async () => true },
-    store: store.db,
+  const other = route({
+    ...env,
+    PAWS_HOOT_WORKSPACE_ID: "other-workspace",
+    PAWS_HOOT_TOKEN_SHA256: sha(
+      ["paws-hoot-token-v3", "other-workspace", callback, otherToken].join("\0"),
+    ),
   });
   const read = await other(
     new Request(`${origin}${HOOT_WORK_PATH}/${unrelated[0]!.id}`, {
@@ -378,6 +384,7 @@ test("a connected app can start and read only its own marked work with a current
     const sample = make("sample");
     for (let n = 0; n < 61; n++)
       expect((await sample(new Request(origin + HOOT_WORK_PATH))).status).toBe(401);
+    expect((await sample(service(HOOT_CONNECTION_PATH))).status).toBe(401);
     const other = make("second");
     const grant = (await link(sample)).grant!;
     const otherGrant = (await link(other)).grant!;
@@ -401,11 +408,19 @@ test("a connected app can start and read only its own marked work with a current
       }),
     ).toBe(true);
     const read = (g: string) => service(HOOT_WORK_PATH + "/" + id, undefined, g);
+    expect((await sample(service(HOOT_WORK_PATH + "/" + id))).status).toBe(401);
     expect((await sample(read(grant))).status).toBe(200);
     installed = false;
     expect((await sample(read(grant))).status).toBe(404);
     installed = true;
-    expect((await other(read(otherGrant))).status).toBe(404);
+    const denied = await other(read(otherGrant));
+    expect(denied.status).toBe(404);
+    expect(await denied.text()).not.toContain("Hoot");
+    const revoke = await other(service(hootContracts.revoke.path, undefined, otherGrant, "POST"));
+    expect(await revoke.json()).toEqual({ revoked: true });
+    expect((await other(read(otherGrant))).status).toBe(401);
+    expect((await other(service(HOOT_WORK_PATH, work(), otherGrant))).status).toBe(401);
+    expect((await sample(read(grant))).status).toBe(200);
     expect((await route()(read(grant))).status).toBe(404);
     const save = await sample(service(HOOT_WORK_PATH.replace("/work", "/save"), {}, grant));
     expect(save.status).toBe(200);
@@ -445,7 +460,13 @@ test("a connected app can start and read only its own marked work with a current
 });
 
 test("a link and a work item from bundled Hoot survive the switch to the package", async () => {
-  const bundled = route(undefined, createHootApp());
+  const previous = createHootApp();
+  const oldApp = {
+    ...previous,
+    definition: { ...previous.definition, implementationVersion: "0.1.0" },
+    setup: undefined,
+  };
+  const bundled = route(undefined, oldApp);
   const renewed = await issueWorkspaceSession(store.db, {
     workspaceId,
     userId: "ada",
@@ -467,10 +488,16 @@ test("a link and a work item from bundled Hoot survive the switch to the package
   expect((await installed(service(HOOT_LINK_CURRENT_PATH, undefined, grant!))).status).toBe(200);
   expect((await installed(service(HOOT_WORK_PATH + "/" + item_id))).status).toBe(200);
   const resumed = await installed(service(HOOT_WORK_PATH, work("e".repeat(64)), grant!));
-  expect(await resumed.json()).toMatchObject({ item_id });
+  const resumedBody = await resumed.json();
+  expect(resumedBody).toMatchObject({ item_id });
   expect(paths).toEqual(["/links/current", "/work/" + item_id, "/work"]);
   const removed = route(undefined, packaged, async () => false);
   expect((await removed(service(HOOT_CONNECTION_PATH))).status).toBe(404);
+  const rollback = route(undefined, oldApp);
+  expect(
+    await (await rollback(service(HOOT_WORK_PATH, work("e".repeat(64)), grant!))).json(),
+  ).toMatchObject({ item_id });
+  expect((await rollback(service(HOOT_WORK_PATH + "/" + item_id))).status).toBe(200);
   const foreign = service(HOOT_CONNECTION_PATH);
   foreign.headers.set("origin", "https://elsewhere.test");
   expect((await installed(foreign)).status).toBe(400);
@@ -478,7 +505,7 @@ test("a link and a work item from bundled Hoot survive the switch to the package
   const limited = route(undefined, {
     ...packaged,
     async handle() {
-      return Response.json({});
+      return Response.json(resumedBody);
     },
   });
   const post = (description: string) =>

@@ -222,8 +222,8 @@ describe("roles", () => {
 
         const queues = await storeRecurringQueues(db);
         expect(queues).toContain("acme.worker-only");
-        for (const queue of ["repository.catalog.refresh", "skills.updates.check"])
-          expect(queues.filter((name) => name === queue)).toEqual([queue]);
+        const queue = "repository.catalog.refresh";
+        expect(queues.filter((name) => name === queue)).toEqual([queue]);
         const claims = await db.run((q) =>
           q.all(
             q.orm

@@ -18,12 +18,13 @@ import {
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
   metricMinutesSteps,
-  orphanedBlockerFactsSteps,
   listStartupPausesSteps,
   stuckIssueVmDeletesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
+  questionDeliverySteps,
+  oneLine,
   policyOutageAlertFactsSteps,
   runningAlertFactsSteps,
   type AlertJobRow,
@@ -34,7 +35,6 @@ import {
   type FailureOccurrence,
   type MergedPaths,
   type MetricMinuteRow,
-  type OrphanedBlockerRow,
   type StartupPause,
   type QuotaExhaustionFacts,
   type FailedWorkspaceKey,
@@ -43,17 +43,16 @@ import {
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
+import { itemDriversSteps } from "../liveness";
 import type { CodeHostPlugin, PluginId } from "../plugins";
 import { formatBytes, JOB_KIND, normalizeFailure, policyOutageCause } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
 
-export const ALERTS_PATH = "/api/alerts";
-
 const MINUTE_MS = 60_000;
 const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
-const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];
+const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_quiet"];
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
 const CONNECTION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
@@ -62,9 +61,6 @@ export const REPEATED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const TEST_TIMEOUT_THRESHOLD = 3;
 export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
-export const IDLE_FREE_SLOTS = 2;
-export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
-export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -205,47 +201,6 @@ function deadOutbox(
     since: Math.min(...group.at),
     count: group.at.length,
   }));
-}
-
-function idleCapacity(
-  facts: { queuedNow: boolean; lastQueuedAt: number | null; freeSlots: number },
-  now: number,
-): Alert[] {
-  if (facts.freeSlots < IDLE_FREE_SLOTS || facts.queuedNow) return [];
-  if (facts.lastQueuedAt !== null && facts.lastQueuedAt > now - IDLE_WINDOW_MS) return [];
-  return [
-    {
-      id: "idle_capacity",
-      severity: "info",
-      title: `${facts.freeSlots} runner slots are free and nothing is queued`,
-      detail: `No item has been queued for ${IDLE_WINDOW_MS / MINUTE_MS} minutes.`,
-      since: facts.lastQueuedAt ?? now - IDLE_WINDOW_MS,
-      count: facts.freeSlots,
-    },
-  ];
-}
-
-export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: number): Alert[] {
-  const groups = new Map<string, { row: OrphanedBlockerRow; blocked: string[]; since: number }>();
-  for (const row of rows) {
-    const since = Math.max(row.heldSince, row.endedAt);
-    if (now - since < ORPHANED_BLOCKER_MS) continue;
-    const found = groups.get(row.blocker) ?? { row, blocked: [], since };
-    if (!found.blocked.includes(row.blocked)) found.blocked.push(row.blocked);
-    groups.set(row.blocker, { ...found, since: Math.min(found.since, since) });
-  }
-  return [...groups.values()].map(({ row, blocked, since }) => {
-    const listed = [...blocked].sort().slice(0, 5).join(", ");
-    const more = blocked.length - 5;
-    return {
-      id: `orphaned_blocker:${row.blocker}`,
-      severity: "warning",
-      title: `${row.blocker} has no live Paws item (${row.state} ${new Date(row.endedAt).toISOString().slice(11, 16)}) and blocks ${listed}${more > 0 ? ` and ${more} more` : ""}`,
-      detail: `${blocked.length === 1 ? "1 queued item waits" : `${blocked.length} queued items wait`} on ${row.blocker}, whose latest Paws item is ${row.state}. Delegate ${row.blocker} again or remove the blocking relation.`,
-      since,
-      count: blocked.length,
-    };
-  });
 }
 
 function duration(ms: number): string {
@@ -395,9 +350,9 @@ export function workspaceKeyAlerts(keys: readonly FailedWorkspaceKey[]): Alert[]
       title: `The workspace's ${name} key ${reason === "used-up" ? "has no credit left" : "was refused"}`,
       detail: `Work that the workspace pays for with it waits. ${
         reason === "used-up"
-          ? "Add credit with the provider and save the key again, or save another key."
-          : "Save a new key. Paws also checks this key again every 10 minutes."
-      }`,
+          ? "Add credit with the provider, or save another key."
+          : "Save a new key."
+      } Paws checks this key again every 10 minutes, and the work goes on once it passes.`,
       since,
     };
   });
@@ -882,8 +837,6 @@ export async function readAlerts(
       deadOutbox: now - DEAD_OUTBOX_WINDOW_MS,
     }),
   );
-  const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
-  const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;
@@ -891,15 +844,18 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys, budget, stuckDeletes } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget, stuckDeletes, drivers } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [], budget: [], stuckDeletes: [] };
+    if (id === null)
+      return { oversize: [], holds: [], keys: [], budget: [], stuckDeletes: [], drivers: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
       budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
       stuckDeletes: yield* stuckIssueVmDeletesSteps(q, id),
+      drivers: (yield* itemDriversSteps(q, now, { workspaceId: id, codeHostMissing: !codeHost }))
+        .items,
     };
   });
   const failures = await db.run((q) =>
@@ -930,6 +886,8 @@ export async function readAlerts(
   const questions = await db.run((q) =>
     questionAlertFactsSteps(q, now - QUESTION_BURST_WINDOW_MS, now, QUESTION_INFRA_REASONS),
   );
+  const failed = [...(await db.run(questionDeliverySteps)).values()];
+  const last = failed.at(0);
   const outages = await db.run(policyOutageAlertFactsSteps);
   return [
     ...workspaceKeyAlerts(keys),
@@ -943,8 +901,35 @@ export async function readAlerts(
     ...setup,
     ...outages.map((outage) => policyOutageAlert(outage, codeHost?.label)),
     ...questionAlerts(questions),
+    ...(last
+      ? [
+          {
+            id: "question_not_delivered",
+            severity: "warning",
+            count: failed.length,
+            title: `${failed.length} open ${failed.length === 1 ? "question" : "questions"} could not reach the issue tracker`,
+            detail: `${last.undeliveredTo}: ${oneLine(last.error)}`,
+            since: failed.at(-1)!.at,
+          } satisfies Alert,
+        ]
+      : []),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
+    ...drivers.flatMap((item): Alert[] => {
+      if (item.driver !== "none") return [];
+      const since = Math.max(item.since, item.lastProgressAt ?? item.since);
+      if (now - since < MINUTE_MS) return [];
+      return [
+        {
+          id: `work_without_driver:${item.itemId}`,
+          severity: "warning",
+          title: `${item.key} has nothing scheduled to move it forward`,
+          detail:
+            "Paws has no active job, runner, open question or recorded wait for this item. Check its activity.",
+          since,
+        },
+      ];
+    }),
     ...runnerHttp4xx(metrics),
     ...(codeHost
       ? [
@@ -955,8 +940,6 @@ export async function readAlerts(
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
-    ...idleCapacity(facts, now),
-    ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now),
     ...mergeStalled(merges, now),
     ...stuck
@@ -983,9 +966,9 @@ export async function readAlerts(
       severity: "critical",
       title:
         status === ISSUE_VM_NETWORK_HOLD_STATUS
-          ? `The network refused the credential for ${provider} issue VMs`
+          ? `VMs at ${provider} can't reach this Paws`
           : `${provider} refused to create issue VMs with HTTP ${status}`,
-      detail: `${provider} said: ${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
+      detail: `${status === ISSUE_VM_NETWORK_HOLD_STATUS ? "" : `${provider} said: `}${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,
     })),
     ...stuckDeletes.map(

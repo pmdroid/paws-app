@@ -74,7 +74,7 @@ export async function askPaws(
       ...(grant === null ? {} : { runGrant: grant }),
     },
     {
-      agent: false,
+      reuse: false,
       signal: input.signal,
       headers: { ...input.headers, ...(body ? { "content-length": body.length } : {}) },
     },

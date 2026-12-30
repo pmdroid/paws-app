@@ -1,9 +1,12 @@
 export {
   NOTEBOOK_BRIEF_BUDGETS,
   NOTEBOOK_LIMITS,
+  rankNotebookMatches,
   editNotebook,
+  isScopedEntry,
   notebookBriefEntries,
   notebookMarkCounts,
+  notebookScopeMatcher,
   notebookChanges,
   readNotebook,
   renderNotebook,
@@ -27,3 +30,4 @@ export {
   type NotebookToolActor,
   type NotebookToolScope,
 } from "./tool";
+export { notebookContracts, HTTP_CONTRACTS } from "./http-contracts";

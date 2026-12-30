@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -21,6 +22,11 @@ export async function installPackagedPlugin(db: Db, name: string) {
   const dist = join(import.meta.dir, `../packages/plugin-${name}/dist`);
   const manifest = await Bun.file(join(dist, "paws-plugin.json")).json();
   await storePlugin(db, manifest, await Bun.file(join(dist, "plugin.js")).bytes());
+}
+
+export function packagedPluginVersion(name: string): string {
+  const manifest = join(import.meta.dir, `../packages/plugin-${name}/package.json`);
+  return (JSON.parse(readFileSync(manifest, "utf8")) as { version: string }).version;
 }
 
 export async function storePlugin(

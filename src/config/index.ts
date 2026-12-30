@@ -45,6 +45,7 @@ export {
 export type { PawsRole, RuntimeConfig, SignInSetting } from "./runtime";
 export {
   GITHUB_APP_RECORD,
+  appSchema as gitHubAppSchema,
   gitHubAppSources,
   gitHubWebhookSecret,
   gitHubWebhookSecrets,
@@ -122,7 +123,7 @@ export {
 } from "./queue";
 export type { QueueSettings } from "./queue";
 
-export { loadRunnerControl, loadRunnerRoles } from "./runner-control";
+export { loadNetworkControl, loadRunnerControl, loadRunnerRoles } from "./runner-control";
 
 export {
   savedVmProviderKeys,
@@ -137,12 +138,5 @@ export {
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
 
-export {
-  parseProjectSkillRoots,
-  projectSkillsRoot,
-  readProjectSkillRoots,
-  writeProjectSkills,
-} from "./skills";
-export type { ProjectSkills } from "./skills";
 export { resolveBriefTemplate, writeBriefTemplates } from "./brief";
 export type { BriefTemplates } from "./brief";

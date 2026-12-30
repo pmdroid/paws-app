@@ -1,6 +1,10 @@
 import { api, type RouteEntry } from "./entry";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
+  api("GET PUT", "/api/settings/network-setup", "canonical", "PAS-4999", {
+    sample: "/api/settings/network-setup",
+    member: 403,
+  }),
   api("GET PUT", "/api/settings/helpers", "canonical", "src/helper-models", {
     view: "helpers",
     sample: "/api/settings/helpers",
@@ -8,6 +12,10 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("GET PUT", "/api/settings/required-accounts", "canonical", "src/settings", {
     sample: "/api/settings/required-accounts",
+    member: 403,
+  }),
+  api("GET PUT", "/api/settings/plugins/projects", "canonical", "src/settings", {
+    sample: "/api/settings/plugins/projects",
     member: 403,
   }),
   api("GET", "/api/settings/plugins", "canonical", "src/settings", {
@@ -26,7 +34,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     sample: "/api/settings/plugins/values",
     member: 403,
   }),
-  api("GET POST DELETE", "/api/settings/plugin-packages", "canonical", "src/plugin-packages", {
+  api("GET POST PUT DELETE", "/api/settings/plugin-packages", "canonical", "src/plugin-packages", {
     sample: "/api/settings/plugin-packages",
     member: 403,
   }),
@@ -44,12 +52,17 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
     "issue-vm",
     "experimental",
     "merging",
-    "skills",
     "time-limits",
     "storage",
   ].map((page) =>
     api(
-      page === "brief/preview" ? "POST" : "GET PUT",
+      page === "brief/preview"
+        ? "POST"
+        : page === "hooks"
+          ? "GET POST"
+          : page === "findings"
+            ? "GET POST PUT"
+            : "GET PUT",
       `/api/settings/${page}`,
       "preserved",
       "src/settings",
@@ -60,7 +73,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   ),
   api("GET", "/api/settings/item-limits", "preserved", "src/settings", {
     sample: "/api/settings/item-limits",
-    member: 200,
+    member: 403,
   }),
   api("PUT", "/api/settings/item-limits", "preserved", "src/settings", {
     sample: "/api/settings/item-limits",
@@ -72,7 +85,7 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("GET", "/api/settings/issue-vm/members", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/members",
-    member: 200,
+    member: 403,
   }),
   api("POST", "/api/settings/issue-vm/grants", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/grants",
@@ -84,11 +97,15 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   api("POST", "/api/settings/issue-vm/debug", "canonical", "src/server"),
   api("GET PUT", "/api/settings/issue-vm/provider-order", "canonical", "src/issue-vm", {
     sample: "/api/settings/issue-vm/provider-order",
+    member: 403,
+  }),
+  api("GET", "/api/settings/issue-vm/own-spend", "canonical", "src/issue-vm", {
+    sample: "/api/settings/issue-vm/own-spend",
     member: 200,
   }),
   api("GET PUT", "/api/settings/issue-vm/spend", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/spend",
-    member: 200,
+    member: 403,
   }),
   api("DELETE", "/api/settings/issue-vm/grants/:id", "preserved", "src/issue-vm", {
     sample: "/api/settings/issue-vm/grants/01HZY",

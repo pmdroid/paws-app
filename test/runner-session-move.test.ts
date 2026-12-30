@@ -109,7 +109,7 @@ async function setup() {
   });
   const base = "1".repeat(40);
   const head = "2".repeat(40);
-  const refs = new Map([["refs/heads/main", base]]);
+  const refs = new Map<string, string | Promise<string>>([["refs/heads/main", base]]);
   const instanceId = await runnerFixtureInstance(db, now);
   const backend = createRemoteAgentRunner({
     store: db,
@@ -144,7 +144,6 @@ async function setup() {
             runnerId,
             workspaceId: workspace.id,
             now,
-            allowedRepositories: ["fixture/repository"],
             claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
           });
           if (verified.ok) {
@@ -759,7 +758,7 @@ test("a held start shows its step with an unchanged since and leaves no row howe
     ),
   );
   const rows = () => db.run((q) => itemPhaseObservationsSteps(q, [record.id]));
-  const turn = (held: Promise<void>) =>
+  const turn = () =>
     context.backend.forItem(record.id)({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
@@ -769,19 +768,21 @@ test("a held start shows its step with an unchanged since and leaves no row howe
       worktreePath: join(context.root, "workspace"),
       pawsRoot: context.root,
       networkGit: async () => "",
-      testLane: () => held,
     });
+  const branch = `refs/heads/${(await getWorkItem(db, record.id))!.branchName}`;
   let refuse!: (error: Error) => void;
-  const refused = turn(new Promise((_, reject) => (refuse = reject)));
+  context.refs.set(branch, new Promise<string>((_, reject) => (refuse = reject)));
+  const refused = turn();
   const preparing = await waitFor(async () => {
     const found = await context.phase(record.id);
     return found?.text === "Preparing starting commit" ? found : undefined;
   });
   expect(await context.phase(record.id, context.now + 1_953_000)).toEqual(preparing);
-  refuse(new Error("lane refused"));
-  await expect(refused).rejects.toThrow("lane refused");
+  refuse(new Error("start refused"));
+  await expect(refused).rejects.toThrow("start refused");
   expect(await rows()).toEqual([]);
-  const started = turn(Promise.resolve());
+  context.refs.delete(branch);
+  const started = turn();
   const command = (await context.next(runners.a)) as RunCommand;
   await waitFor(async () => (await rows()).length === 0, { what: "the start row to end" });
   await context.finish(command, runners.a);

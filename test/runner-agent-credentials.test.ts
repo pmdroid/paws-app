@@ -195,7 +195,7 @@ async function withRunner(
       ...(issueVm
         ? {
             memorySignIns: () => onTmpfs(home),
-            signInsLeft: () => runnerSleepLeftovers(home, true),
+            signInsLeft: () => runnerSleepLeftovers(home, true, home),
           }
         : {}),
       now: () => plane.now,
@@ -217,7 +217,7 @@ async function withRunner(
 }
 
 const beat = (daemon: ReturnType<typeof openRunnerDaemon>) =>
-  daemon.heartbeat(undefined, undefined, undefined, []);
+  daemon.heartbeat(undefined, undefined, []);
 
 const command = (id: string, agent: "claude" | "codex" | "opencode" = "claude"): RunnerCommand => ({
   id,
@@ -722,7 +722,9 @@ test.skipIf(!shmTmpfs)(
         await daemon.pollCommands();
         await daemon.prepareCredentials("check-vm");
         const accountHome = openRunnerAccountHome(home, account, "claude");
-        expect(runnerSleepLeftovers(home, true)).toEqual(["binding-1/.claude/.credentials.json"]);
+        expect(runnerSleepLeftovers(home, true, home)).toEqual([
+          "binding-1/.claude/.credentials.json",
+        ]);
         const signIns = () =>
           plane.bodies
             .filter((body) => body.includes('"signIns"'))
@@ -735,7 +737,7 @@ test.skipIf(!shmTmpfs)(
         hold(accountHome);
         removeRunnerSignIn(accountHome, "claude", EXECUTION);
         expect(existsSync(at(stored[0]!.path))).toBe(false);
-        expect(runnerSleepLeftovers(home, true)).toEqual([]);
+        expect(runnerSleepLeftovers(home, true, home)).toEqual([]);
         await beat(daemon);
         expect(signIns().at(-1)).toEqual({ left: [] });
         expect(plane.protocols).toContain(3);
@@ -786,7 +788,9 @@ test.skipIf(!shmTmpfs)(
   () => {
     const agentHome = mkdtempSync("/dev/shm/paws-sleep-check-");
     try {
-      expect(runnerSleepLeftovers(agentHome, true)).toEqual(["account homes are not on a tmpfs"]);
+      expect(runnerSleepLeftovers(agentHome, true, agentHome)).toEqual([
+        "account homes are not on a tmpfs",
+      ]);
       const claudeFolder = join(agentHome, ".paws-accounts/binding-1/.claude");
       mkdirSync(claudeFolder, { recursive: true });
       const id = "00000000-0000-0000-0000-000000000000";
@@ -796,9 +800,11 @@ test.skipIf(!shmTmpfs)(
         join(claudeFolder, `.credentials.json.${Bun.spawnSync(["true"]).pid}-${id}.tmp`),
         "t",
       );
-      expect(runnerSleepLeftovers(agentHome, true)).toEqual([`binding-1/.claude/${live}`]);
+      expect(runnerSleepLeftovers(agentHome, true, agentHome)).toEqual([
+        `binding-1/.claude/${live}`,
+      ]);
       rmSync(join(claudeFolder, live));
-      expect(runnerSleepLeftovers(agentHome, true)).toEqual([]);
+      expect(runnerSleepLeftovers(agentHome, true, agentHome)).toEqual([]);
       expect(readdirSync(claudeFolder)).toEqual([]);
       const staged = join(agentHome, EXECUTION + ".secrets");
       mkdirSync(staged);

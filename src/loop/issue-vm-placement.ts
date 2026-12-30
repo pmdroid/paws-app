@@ -1,6 +1,6 @@
 import { itemAgentSteps, itemAgentWaitSteps } from "./workspace-agent";
 import { loadSettings, type AgentProfile, type AgentProfiles } from "../config";
-import type { RepositoryBinding } from "../core";
+import type { AgentSignInNeed, RepositoryBinding } from "../core";
 import {
   getWorkItemSteps,
   hasLiveIssueVm,
@@ -23,7 +23,7 @@ import { replaceOldIssueVmSteps } from "../issue-vm";
 import type { RepositoryConfig } from "../repository-config";
 import type { IssueVmPlacement } from "../scheduler";
 import { reportIssueVmPhaseSteps } from "./issue-vm-progress";
-import { missingAgentAccountSteps, type MissingAgentAccount } from "./item-reads";
+import { missingAgentAccountSteps } from "./item-reads";
 import { missingModelReason } from "./runner-wait";
 import { settleItemAwake, type RunnerWaitState } from "./runner-waits";
 
@@ -54,7 +54,7 @@ export type IssueVmPlacementState = {
   readonly readRepositoryAdmission: (item: WorkItemRecord) => Promise<void>;
   readonly noteRunnerSetup: (
     itemIds: readonly string[],
-    missingAccounts: ReadonlyMap<string, MissingAgentAccount>,
+    missingAccounts: ReadonlyMap<string, AgentSignInNeed>,
     handoff?: string,
   ) => Promise<void>;
 };
@@ -86,7 +86,7 @@ export async function prepareIssueVm(
 async function noteMissingAccount(
   state: IssueVmPlacementState,
   itemId: string,
-  missing: MissingAgentAccount,
+  missing: AgentSignInNeed,
   handoff?: string,
 ) {
   await settleItemAwake(state, itemId);
@@ -202,9 +202,7 @@ export function* itemRunnersSteps(
       item.id,
       missingModelReason("implementer", profile.agent, profile.model),
     );
-    if (status === "open" || status === "queued") verdicts.awaitingModelAnswer = true;
-    if (verdicts.awaitingModelAnswer || (!status && missingModelOptions(verdicts.runners)))
-      modelVerdicts.set(itemId, verdicts);
+    if (!status && missingModelOptions(verdicts.runners)) modelVerdicts.set(itemId, verdicts);
   }
   return verdicts;
 }
@@ -213,7 +211,7 @@ export function* ownerHasRunnerSteps(
   state: IssueVmPlacementState,
   q: Q,
   itemId: string,
-): Steps<boolean | "no-agent-account" | MissingAgentAccount | null> {
+): Steps<boolean | "no-agent-account" | AgentSignInNeed | null> {
   const item = yield* getWorkItemSteps(q, itemId);
   if (!item) return null;
   if (yield* itemAgentWaitSteps(q, itemId)) {

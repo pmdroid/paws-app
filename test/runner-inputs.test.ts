@@ -153,7 +153,6 @@ test("input metadata reaches the runner unchanged and only on agent work", () =>
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,
-    allowedRepositories: ["fixture/repo"],
     claimCommand: () => true,
   };
   expect(checkRunnerCommand(envelope, context)).toEqual({ ok: true, command });

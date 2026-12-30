@@ -275,7 +275,7 @@ export async function probeRunnerTranscriptStartup(root: string, observe: Observ
   const missing = join(root, "startup-missing");
   await assert.rejects(
     () => startPaws({ PAWS_HOME: missing, PAWS_PORT: "0", PAWS_EXECUTION: "remote" }),
-    /Remote execution requires runner HTTPS/,
+    /Remote execution requires a runner address/,
   );
   assert(!existsSync(missing));
   const started = await startPaws({
@@ -298,7 +298,7 @@ export async function probeRunnerTranscriptStartup(root: string, observe: Observ
         },
         { runnerTranscriptObjects: createFakeRunnerTranscriptObjects() },
       ),
-    /Remote execution requires runner HTTPS/,
+    /Remote execution requires a runner address/,
   );
   assert(!existsSync(join(root, "startup-injected")));
   observe(

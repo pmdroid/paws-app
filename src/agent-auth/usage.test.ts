@@ -4,12 +4,12 @@ import {
   createOpencodeProvider,
 } from "../../test/plugin-sources";
 import { expect, test } from "bun:test";
-import { type AgentCredentialFile, type AgentProvider, type AgentUsageResult } from "../plugins";
+import { type AgentCredentialFile, type AgentUsageResult, type AgentWithSignIns } from "../plugins";
 
 const reader =
-  (provider: AgentProvider) =>
+  (provider: AgentWithSignIns) =>
   (credential: string): Promise<AgentUsageResult> =>
-    provider.usage!({
+    provider.signIns[0]!.usage!({
       files: JSON.parse(credential) as AgentCredentialFile[],
       expiresAt: 0,
     });

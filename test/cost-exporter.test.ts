@@ -75,9 +75,18 @@ async function runDaily(
 ) {
   let daily: JobHandler = () => {};
   const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
-  await registerCostExport(context.db, loop, context.storage, exporter, () => time, timeoutMs);
+  await registerCostExport(
+    context.db,
+    loop,
+    context.storage,
+    () => exporter,
+    () => time,
+    timeoutMs,
+  );
   const [job] = await listJobs(context.db);
-  await daily({ ...job!, payload: { day: time } }, {} as JobContext);
+  await daily({ ...job!, payload: { day: time } }, {
+    signal: new AbortController().signal,
+  } as JobContext);
   return context.db.orm.select().from(pgSchema.costExportRun);
 }
 

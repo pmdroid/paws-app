@@ -1,6 +1,7 @@
 export {
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
+  issueVmLimitSteps,
   issueVmWakeAdmissionSteps,
 } from "./admission";
 export type { IssueVmAdmission } from "./admission";
@@ -19,9 +20,15 @@ export {
   isIssueVmGrantPath,
   ISSUE_VM_MEMBERS_PATH,
   ISSUE_VM_ORDER_PATH,
+  ISSUE_VM_OWN_SPEND_PATH,
   ISSUE_VM_SPEND_PATH,
 } from "./http";
-export type { IssueVmGrantView, IssueVmHttpOptions, IssueVmMemberView } from "./http";
+export type {
+  IssueVmAllowanceView,
+  IssueVmGrantView,
+  IssueVmHttpOptions,
+  IssueVmMemberView,
+} from "./http";
 export { IssueVmLifecycleError, WakeCheckError } from "./wake-error";
 export { vmAllocationChecks } from "./vm-allocation";
 export { createPreparedIssueVms } from "./prepared-vms";
@@ -30,6 +37,7 @@ export type { PreparedIssueVms } from "./prepared-vms";
 export { issueVmDriverProblem } from "./plugin-driver";
 export { createIssueVmBootstrap } from "./bootstrap";
 export type { IssueVmBootstrapSource } from "./bootstrap";
+export { createIssueVmNetworkCheck } from "./network-check";
 export { createRemoteIssueVms } from "./remote-vms";
 export { createStartQueue } from "./start-queue";
 export type { StartQueue, StartQueueOptions } from "./start-queue";
@@ -104,3 +112,4 @@ export {
   type PreparedVm,
 } from "./own-vms";
 export { createVmPluginHost } from "./plugin-setup";
+export { HTTP_CONTRACTS, issueVmContracts } from "./http-contracts";

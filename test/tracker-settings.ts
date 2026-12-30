@@ -8,7 +8,7 @@ import {
   type PluginValues,
 } from "../src/plugin-settings";
 import type { PluginDefinition } from "../src/plugins";
-import { TEST_AGENTS } from "./agent-facts";
+import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { TEST_INFERENCE } from "./inference-catalogue";
 import { TEST_VMS } from "./vm-providers";
 
@@ -21,7 +21,7 @@ export function withTrackers(db: Db, trackers: readonly PluginDefinition[] = [TE
     db.orm,
     TEST_AGENTS,
     TEST_VMS,
-    undefined,
+    TEST_SIGN_INS,
     undefined,
     TEST_INFERENCE,
     undefined,

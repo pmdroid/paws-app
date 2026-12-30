@@ -1,3 +1,4 @@
+import { mergeWaitsSteps } from "./merge-waits";
 import { itemKeySql } from "./item-key";
 import { agentAccountNameSql } from "./agent-account-name";
 import {
@@ -26,7 +27,7 @@ import {
 } from "drizzle-orm";
 import type { AnyColumn } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { JOB_KIND, LINEAR_PROVIDER } from "../core";
+import { JOB_KIND } from "../core";
 import type { CloseoutFailedTests } from "./closeout-progress";
 import { agentLabel } from "./agent-id";
 import { type Q, type Steps } from "./db";
@@ -180,7 +181,7 @@ export type AlertJobRow = {
 };
 
 export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
-  const { job, outbox, closeoutStep, workItem, workItemEvent } = q.t;
+  const { job, outbox, closeoutStep, workItem } = q.t;
   const itemId = jsonItemId(sql`${job.payload}`);
   const jobs = yield* q.all(
     q.orm
@@ -226,29 +227,15 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
       )
       .orderBy(outbox.id),
   );
-  const queued = yield* q.one(
-    q.orm.select({ id: workItem.id }).from(workItem).where(eq(workItem.state, "queued")).limit(1),
-  );
-  const lastQueued = yield* q.one(
-    q.orm
-      .select({ at: max(workItemEvent.at) })
-      .from(workItemEvent)
-      .where(or(eq(workItemEvent.fromState, "queued"), eq(workItemEvent.toState, "queued"))),
-  );
-  let freeSlots = 0;
   let capacity = 0;
   for (const runnerId of yield* activeRunnerIdsSteps(q, now)) {
     const occupancy = yield* runnerOccupancySteps(q, runnerId, now);
     capacity += occupancy.capacity;
-    freeSlots += Math.max(0, occupancy.capacity - occupancy.occupied);
   }
   return {
     jobs: jobs.map((row) => ({ ...row, at: Number(row.at) })) as AlertJobRow[],
     testTimeouts: testTimeouts.map((row) => Number(row.finishedAt)),
     deadOutbox: deadOutbox.map((row) => ({ ...row, at: Number(row.at) })),
-    queuedNow: queued !== undefined,
-    lastQueuedAt: (lastQueued?.at ?? null) === null ? null : Number(lastQueued!.at),
-    freeSlots,
     capacity,
   };
 }
@@ -368,97 +355,6 @@ export function* closeoutTestPassesSteps(
       passes.push({ file, base: row.base, at: Number(row.at) });
   }
   return passes;
-}
-
-export type OrphanedBlockerRow = {
-  blocker: string;
-  state: string;
-  endedAt: number;
-  blocked: string;
-  heldSince: number;
-};
-
-export function* orphanedBlockerFactsSteps(q: Q): Steps<OrphanedBlockerRow[]> {
-  const { itemHold, workDependency, workItem, workItemEvent } = q.t;
-  const holds = (yield* q.all(
-    q.orm
-      .select({
-        id: workItem.id,
-        issueId: workItem.linearIssueId,
-        identifier: itemKeySql(workItem),
-        createdAt: workItem.createdAt,
-        blockers: jsonText(itemHold.blockers),
-      })
-      .from(itemHold)
-      .innerJoin(workItem, eq(workItem.id, itemHold.itemId))
-      .where(
-        and(
-          eq(itemHold.reason, "blocked"),
-          eq(workItem.state, "queued"),
-          isNotNull(workItem.linearIssueId),
-        ),
-      ),
-  )) as { id: string; issueId: string; identifier: string; createdAt: number; blockers: string }[];
-  if (holds.length === 0) return [];
-  const edges = yield* q.all(
-    q.orm
-      .select({
-        blockerLinearIssueId: workDependency.blockerRef,
-        blockedLinearIssueId: workDependency.blockedRef,
-      })
-      .from(workDependency)
-      .where(
-        and(
-          eq(workDependency.blockerKind, LINEAR_PROVIDER),
-          eq(workDependency.blockedKind, LINEAR_PROVIDER),
-          inArray(workDependency.blockedRef, [...new Set(holds.map((h) => h.issueId))]),
-        ),
-      ),
-  );
-  if (edges.length === 0) return [];
-  const latest = new Map<string, { id: string; identifier: string; state: string }>();
-  for (const row of yield* q.all(
-    q.orm
-      .select({
-        id: workItem.id,
-        issueId: workItem.linearIssueId,
-        identifier: itemKeySql(workItem),
-        state: workItem.state,
-      })
-      .from(workItem)
-      .where(
-        inArray(workItem.linearIssueId, [...new Set(edges.map((e) => e.blockerLinearIssueId))]),
-      )
-      .orderBy(desc(workItem.createdAt), desc(workItem.id)),
-  ))
-    if (row.issueId !== null && !latest.has(row.issueId)) latest.set(row.issueId, row);
-  const lastAt = function* (itemId: string, state: string) {
-    const row = yield* q.one(
-      q.orm
-        .select({ at: max(workItemEvent.at) })
-        .from(workItemEvent)
-        .where(and(eq(workItemEvent.itemId, itemId), eq(workItemEvent.toState, state))),
-    );
-    return row?.at == null ? null : Number(row.at);
-  };
-  const rows: OrphanedBlockerRow[] = [];
-  for (const hold of holds) {
-    const named = new Set(JSON.parse(hold.blockers) as string[]);
-    for (const edge of edges) {
-      const blocker = latest.get(edge.blockerLinearIssueId);
-      const ended = blocker?.state === "cancelled" || blocker?.state === "failed";
-      if (edge.blockedLinearIssueId !== hold.issueId || !ended || !named.has(blocker.identifier))
-        continue;
-      rows.push({
-        blocker: blocker.identifier,
-        state: blocker.state,
-        endedAt: (yield* lastAt(blocker.id, blocker.state)) ?? 0,
-        blocked: hold.identifier,
-        heldSince: (yield* lastAt(hold.id, "queued")) ?? Number(hold.createdAt),
-      });
-    }
-  }
-  return rows;
 }
 
 export function* admittedRunnerVersionsSteps(q: Q) {
@@ -628,12 +524,10 @@ export type MergeStallFacts = {
 function mergeHold(lastError: string | null, payload: string): string | null {
   const parsed = JSON.parse(payload) as {
     mergeFailure?: { message?: unknown };
-    mergeWait?: { message?: unknown };
   };
   const failure = parsed.mergeFailure?.message;
-  const wait = parsed.mergeWait?.message;
   if (typeof failure === "string") return failure;
-  return lastError ?? (typeof wait === "string" ? wait : null);
+  return lastError;
 }
 
 export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
@@ -660,6 +554,10 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
   if (items.length === 0) return { waiting: [], lastMergeAt, mainFailedChecks: null };
   const itemId = jsonItemId(sql`${job.payload}`);
   const holds = new Map<string, string | null>();
+  const waits = yield* mergeWaitsSteps(
+    q,
+    items.map((i) => i.id),
+  );
   for (const row of yield* q.all(
     q.orm
       .select({
@@ -679,7 +577,11 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
       )
       .orderBy(desc(job.id)),
   ))
-    if (!holds.has(row.itemId)) holds.set(row.itemId, mergeHold(row.lastError, row.payload));
+    if (!holds.has(row.itemId))
+      holds.set(
+        row.itemId,
+        mergeHold(row.lastError, row.payload) ?? waits.get(row.itemId)?.line ?? null,
+      );
   const waiting: MergeStallFacts["waiting"] = [];
   for (const item of items) {
     const entered = yield* q.one(
@@ -726,7 +628,7 @@ type OccurrenceText = Record<"itemId" | "identifier" | "text", string>;
 export type FailureOccurrence = OccurrenceText & RunTraits & { at: number };
 const NO_RUN: RunTraits = { runner: null, account: null, profile: null };
 
-const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait", "runner-repository"];
+const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait"];
 
 export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
   const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;

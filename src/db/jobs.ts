@@ -167,7 +167,7 @@ function executionSql(alias: string): string {
   return `(${alias}.queue IN (${EXCLUSIVE_QUEUES.map(sqlLiteral).join(", ")}))`;
 }
 
-function claimWhere(
+export function claimWhere(
   q: Q,
   now: number,
   queues?: readonly string[],
@@ -227,6 +227,14 @@ export function* actionableDueSteps(q: Q, now: number) {
   return { count: row?.count ?? 0, oldestRunAt: row?.oldest ?? null };
 }
 
+function isDelivery(queue: string) {
+  return queue === "item.ask" || queue === JOB_KIND.command;
+}
+
+function attemptLimit(input: NewJob) {
+  return input.maxAttempts ?? (isDelivery(input.queue) ? 20 : 10);
+}
+
 function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
   const { job } = q.t;
   const now = input.now ?? Date.now();
@@ -237,7 +245,7 @@ function* insertJobRowSteps(q: Q, input: NewJob, skipDuplicateKey: boolean) {
     payload,
     priority: input.priority ?? 5,
     runAt: input.runAt ?? now,
-    maxAttempts: input.maxAttempts ?? 10,
+    maxAttempts: attemptLimit(input),
     createdAt: now,
     recurringEveryMs: input.recurringEveryMs ?? null,
     itemVersion: itemVersionOf(jsonFromText(JSON.stringify(payload))),
@@ -332,7 +340,7 @@ export function* reenqueueJobSteps(
         itemVersion: itemVersionOf(jsonFromText(JSON.stringify(next))),
         activationId: drizzleSql`nextval('job_activation_seq')`,
         priority: input.priority ?? 5,
-        maxAttempts: input.maxAttempts ?? 10,
+        maxAttempts: attemptLimit(input),
         recurringEveryMs: input.recurringEveryMs ?? null,
         lockedBy: null,
         lockedUntil: null,
@@ -592,7 +600,7 @@ export function* failJobSteps(
       retryBackoffMs(
         job.attempts,
         options.baseMs ?? DEFAULT_BACKOFF_BASE_MS,
-        options.capMs ?? DEFAULT_BACKOFF_CAP_MS,
+        options.capMs ?? (isDelivery(job.queue) ? 600_000 : DEFAULT_BACKOFF_CAP_MS),
       ),
       retryAfterMs(error) ?? 0,
     );
@@ -641,10 +649,11 @@ export function* releaseJobKeySteps(q: Q, job: Job) {
   return (yield* updateLeasedSteps(q, job, { jobKey: null })) > 0;
 }
 
-export function* isJobCurrentSteps(q: Q, job: Job) {
+export function* isJobCurrentSteps(q: Q, job: Job, now?: number) {
   const current = yield* getJobSteps(q, job.id);
   return (
     current?.status === "running" &&
+    (now === undefined || (current.lockedUntil ?? 0) > now) &&
     current.lockedBy === job.lockedBy &&
     current.activationId === job.activationId
   );
@@ -824,6 +833,29 @@ export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
       .update(q.t.job)
       .set({ lastError: errorSummary(error) })
       .where(eq(q.t.job.id, id)),
+  );
+}
+
+export function* cancelLostStartSteps(q: Q, itemId: string, owner: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({
+        status: "cancelled",
+        lastError: "owner_gone",
+        lockedBy: null,
+        lockedUntil: null,
+        finishedAt: now,
+      })
+      .where(
+        and(
+          eq(job.queue, JOB_KIND.start),
+          eq(job.status, "running"),
+          eq(jobItemId(q), itemId),
+          drizzleSql`split_part(${job.lockedBy}, ':', 1) = ${owner}`,
+        ),
+      ),
   );
 }
 

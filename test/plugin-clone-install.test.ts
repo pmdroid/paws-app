@@ -1,3 +1,4 @@
+import { noPlugins } from "./no-plugins";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -94,15 +95,7 @@ async function fixture(options: Partial<Parameters<typeof createPluginPackages>[
       {
         store: db,
         packages,
-        installed: {
-          off: false,
-          issueSources: [],
-          agentProviders: [],
-          vmProviders: [],
-          exporters: [],
-          stages: [],
-          starts: new Map(),
-        },
+        installed: noPlugins,
         csrfToken: "token",
         principal: actor as Parameters<typeof handlePluginPackages>[1]["principal"],
       },
@@ -235,6 +228,10 @@ test("a local Paws offers what it can use, installs it with one request and runs
     body: { available: { label: string; source: string }[] };
   };
   expect(body.available.map(({ label }) => label)).toEqual([
+    "Budget alerts for chat",
+    "Budget alerts by email",
+    "Rule suggestions",
+    "Rulecheck",
     "Tailscale",
     "1Password",
     "MCP servers",
@@ -256,6 +253,8 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Anthropic",
     "OpenAI",
     "OpenRouter",
+    "OpenCode Console",
+    "Google AI plan",
   ]);
   expect(new Set(body.available.map(({ source }) => source))).toEqual(new Set(["clone"]));
   const name = "@pmdroid/paws-plugin-boat";

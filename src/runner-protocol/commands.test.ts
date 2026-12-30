@@ -61,7 +61,6 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandV
     runnerId: common.runnerId,
     workspaceId: common.workspaceId,
     now: 1500,
-    allowedRepositories: ["ACME/PROJECT"],
     claimCommand(id) {
       if (claimed.has(id)) return false;
       claimed.add(id);
@@ -239,13 +238,8 @@ const checks = {
   carried: ["lint"],
 } satisfies RunnerCommand;
 
-test("checks are accountless and their repository must be allowed", () => {
+test("checks are accountless", () => {
   expect(runnerCommandAccount(RunnerCommandSchema.parse(checks))).toBeNull();
-  expect(checkRunnerCommand(sent(checks), context({ allowedRepositories: [] }))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/project",
-  });
   for (const field of [
     "profile",
     "account",
@@ -405,18 +399,6 @@ test.each([
   { now: Number.NaN, reason: "not_yet_valid" },
 ])("command time bounds reject $reason", ({ now, reason }) => {
   expect(checkRunnerCommand(sent(), context({ now }))).toEqual({ ok: false, reason });
-});
-
-test("repositories outside the allowlist are refused", () => {
-  expect(checkRunnerCommand(sent(), context({ allowedRepositories: ["acme/another"] }))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/project",
-  });
-});
-
-test("a runner without an allowlist accepts every repository", () => {
-  expect(checkRunnerCommand(sent(), context({ allowedRepositories: undefined })).ok).toBe(true);
 });
 
 test("atomic replay claims reject duplicate commands and fail closed on storage failure", () => {
@@ -613,47 +595,6 @@ test("a run command carries at most 16 well-formed Paws-defined tools within 32,
   expect(parses(wide(16))).toBe(true);
 });
 
-test("a repository summary helper names one repository and carries no tools or Slack thread", () => {
-  const helper = {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + 120_000,
-    sessionId: "summary-request",
-    sessionGeneration: 0,
-    purpose: "repository_summary",
-    profile,
-    prompt: "Summarise this README.",
-    summary: { repository: "acme/web" },
-  };
-  expect(RunnerCommandSchema.safeParse(helper).success).toBe(true);
-  for (const refused of [
-    { ...helper, summary: undefined },
-    { ...helper, summary: { repository: "acme" } },
-    { ...helper, summary: { repository: "acme/web/extra" } },
-    { ...helper, summary: { repository: "acme/web", token: "secret" } },
-    { ...helper, tools: [{ name: "linear_issue", description: "Read.", inputSchema: {} }] },
-    {
-      ...helper,
-      slack: {
-        requestId: "summary-request",
-        teamId: "T0ACME",
-        channelId: "C0GENERAL",
-        threadTs: "1795053091.151000",
-        memberUserId: "member-ada",
-        installGeneration: 0,
-      },
-    },
-    {
-      ...helper,
-      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
-    },
-    { ...helper, expiresAt: common.issuedAt + 120_001 },
-    { ...helper, prompt: "x".repeat(65_537) },
-    { ...helper, purpose: "classify", expiresAt: common.issuedAt + 60_000 },
-  ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
 test("a probe_distill helper runs under an account and carries no repositories or tools", () => {
   const distill = {
     ...common,
@@ -692,14 +633,7 @@ test("a signed probe_write helper names one repository and its probe path under 
     probe: { repository: "acme/web", path: ".agents/probes/no-raw-sql.ts" },
   };
   const bound = { now: 2000, accountBindings: new Set(["binding-ada"]) };
-  expect(
-    checkRunnerCommand(sent(write), context({ ...bound, allowedRepositories: ["ACME/WEB"] })),
-  ).toEqual({ ok: true, command: write });
-  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/web",
-  });
+  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({ ok: true, command: write });
   for (const refused of [
     { ...write, account: undefined },
     { ...write, probe: undefined },
@@ -709,7 +643,6 @@ test("a signed probe_write helper names one repository and its probe path under 
     { ...write, probe: { repository: "acme/web", path: ".agents/probes/../x.ts" } },
     { ...write, probe: { repository: "acme/web", path: ".agents/probes/Rule.ts" } },
     { ...write, purpose: "probe_distill" },
-    { ...write, purpose: "repository_summary", summary: { repository: "acme/web" } },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
 });
@@ -861,7 +794,6 @@ test("a consult helper reads up to five repositories and carries no tools, conve
         installGeneration: 2,
       },
     },
-    { ...helper, summary: { repository: "acme/web" } },
     { ...helper, prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2 + 1) },
     { ...helper, expiresAt: common.issuedAt + 900_001 },
     { ...helper, repositories: ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"] },

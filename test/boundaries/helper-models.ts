@@ -1,1 +1,1 @@
-export default ["core", "credentials", "db", "workspace"];
+export default ["core", "credentials", "db", "http-contract", "workspace"];

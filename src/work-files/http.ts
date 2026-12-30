@@ -1,3 +1,5 @@
+import { send } from "../http-contract";
+import { workFileContracts as routes } from "./http-contracts";
 import { ULID_PATTERN } from "../core";
 import {
   auditWorkspaceAccessSteps,
@@ -89,9 +91,17 @@ export async function handleWorkFilesRequest(
   const url = new URL(request.url);
   if (!isWorkFilesPath(url.pathname)) return null;
   const { principal } = options;
+  if (url.pathname === WORK_FILES_API_PATH) {
+    const contract = request.method === "GET" ? routes.list : routes.add;
+    const response =
+      principal === undefined
+        ? send(contract, 401, { error: "Sign in to Paws." })
+        : await listOrAdd(request, url, options, principal);
+    response.headers.set("cache-control", PRIVATE["cache-control"]);
+    return response;
+  }
   if (principal === undefined)
     return Response.json({ error: "Sign in to Paws." }, { status: 401, headers: PRIVATE });
-  if (url.pathname === WORK_FILES_API_PATH) return listOrAdd(request, url, options, principal);
   if (!FILE_METHODS.split(", ").includes(request.method))
     return new Response(null, { status: 405, headers: { ...PRIVATE, allow: FILE_METHODS } });
   const id = fileId(url.pathname);
@@ -114,26 +124,20 @@ async function listOrAdd(
     return new Response(null, { status: 405, headers: { ...PRIVATE, allow: "GET, POST" } });
   const itemId = url.searchParams.get("item") ?? "";
   const seen = await seeWorkFiles(options.store, principal, itemId, options.sessionIds);
-  if (seen === null) return Response.json({ error: NOT_FOUND }, { status: 404, headers: PRIVATE });
+  const contract = request.method === "GET" ? routes.list : routes.add;
+  if (seen === null) return send(contract, 404, { error: NOT_FOUND });
   if (request.method === "GET")
-    return Response.json(await filesResponse(options, principal, seen), { headers: PRIVATE });
+    return send(contract, 200, await filesResponse(options, principal, seen));
   const refusal = addRefusal(principal, seen);
-  if (refusal !== null) return Response.json({ error: refusal }, { status: 403, headers: PRIVATE });
-  if (!options.storage)
-    return Response.json(
-      { error: "Paws has no place to keep files." },
-      { status: 503, headers: PRIVATE },
-    );
+  if (refusal !== null) return send(contract, 403, { error: refusal });
+  if (!options.storage) return send(contract, 503, { error: "Paws has no place to keep files." });
   const uploads = options.uploads ?? uploadLimits;
   const admitted = uploads.admit(request, principal, MAX_UPLOAD);
   if (!admitted.ok) return tooManyUploads(admitted.error, admitted.retryAfterSeconds);
   try {
     const files = await formFiles(request);
     if (typeof files === "string")
-      return Response.json(
-        { error: files },
-        { status: files === TOO_LARGE ? 413 : 400, headers: PRIVATE },
-      );
+      return send(contract, files === TOO_LARGE ? 413 : 400, { error: files });
     const wait = uploads.take(principal, files.length);
     if (wait !== null) return tooManyUploads(TOO_MANY_UPLOADS, wait);
     const stored = await storeWorkFormFiles(options.store, options.storage, {
@@ -142,21 +146,17 @@ async function listOrAdd(
       files,
       ...(options.now ? { now: options.now() } : {}),
     });
-    if (stored !== null) return Response.json({ error: stored }, { status: 400, headers: PRIVATE });
-    return Response.json(await filesResponse(options, principal, seen), {
-      status: 201,
-      headers: PRIVATE,
-    });
+    if (stored !== null) return send(contract, 400, { error: stored });
+    return send(contract, 201, await filesResponse(options, principal, seen));
   } finally {
     admitted.release();
   }
 }
 
 function tooManyUploads(error: string, retryAfterSeconds: number): Response {
-  return Response.json(
-    { error },
-    { status: 429, headers: { ...PRIVATE, "retry-after": String(retryAfterSeconds) } },
-  );
+  const response = send(routes.add, 429, { error });
+  response.headers.set("retry-after", String(retryAfterSeconds));
+  return response;
 }
 
 const TOO_LARGE = "The files are too large to send at once.";

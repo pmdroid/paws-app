@@ -30,6 +30,7 @@ import {
 } from "../db";
 import { startupFailedSteps } from "../intake";
 import { journal } from "../journal";
+import { networkFor, networkLabel } from "../network";
 import { isBootstrapError, isProvisioningError } from "../provisioning";
 import { redactAgentText } from "../runner-protocol";
 import {
@@ -48,6 +49,7 @@ import {
 } from "./records";
 
 import { IssueVmAgentError, issueVmAgentSteps, waitForIssueVmAgent } from "./agent-ready";
+import { IssueVmNetworkError } from "./network-check";
 import { WakeCheckError } from "./wake-error";
 import { DEFAULT_ISSUE_VM, IssueVmTooLargeError } from "./resources";
 
@@ -67,8 +69,11 @@ type ProviderHold = { status: number; message: string; gone: boolean };
 function createHold(error: unknown): ProviderHold | undefined {
   if (error instanceof PluginVmRefusal)
     return { status: error.status, message: error.message, gone: false };
-  if (isBootstrapError(error) && error.join === "rejected")
-    return { status: ISSUE_VM_NETWORK_HOLD_STATUS, message: error.message, gone: false };
+  const status = ISSUE_VM_NETWORK_HOLD_STATUS;
+  // Why: Paws asked the provider for nothing yet, so there is no VM to delete.
+  if (error instanceof IssueVmNetworkError) return { status, message: error.message, gone: true };
+  if (isBootstrapError(error) && (error.join === "rejected" || error.unreachable))
+    return { status, message: error.message, gone: false };
   const found = isProvisioningError(error)
     ? error
     : error instanceof Error && isProvisioningError(error.cause)
@@ -315,7 +320,7 @@ export function createIssueVmLifecycle(
           workspaceId: vm.workspaceId,
           provider: vm.provider,
           status: hold.status,
-          message: failureText(hold.message),
+          message: failureText(holdMessage(hold)),
           since: at,
           until: at + ISSUE_VM_PROVIDER_HOLD_MS,
         });
@@ -344,6 +349,12 @@ export function createIssueVmLifecycle(
       hold ? { hold } : {},
     );
   }
+
+  /* Why: The alert and the waiting text name the network, so an admin knows which one to fix. */
+  const holdMessage = ({ status, message }: ProviderHold) =>
+    status === ISSUE_VM_NETWORK_HOLD_STATUS
+      ? `${networkLabel(networkFor(store)?.settings.network ?? "direct")} network: ${message}`
+      : message;
 
   const unknown = (vm: IssueVm, failure: string) => stopped(vm, { state: "unknown" }, failure);
 
@@ -537,6 +548,8 @@ export function createIssueVmLifecycle(
       !released &&
       (vm.operation === "create" || vm.operation === "wake") &&
       now() > (vm.deadlineAt ?? 0);
+    const missedCreate =
+      vm.operation === "create" && vm.runnerId === null && vm.failure === MISSED.create;
     const set: IssueVmMove =
       released &&
       vm.operation === "create" &&
@@ -548,7 +561,9 @@ export function createIssueVmLifecycle(
             ? { state: "failed", failure: "The VM runner did not check in; cleanup is required" }
             : overdue
               ? { state: "failed", failure: `The VM woke after its ${vm.operation} deadline` }
-              : { state: found, failure: null };
+              : missedCreate
+                ? { state: "failed", failure: vm.failure }
+                : { state: found, failure: null };
     return move(vm, { ...set, operation: null, deadlineAt: null }, `found=${found}`);
   }
 
@@ -634,12 +649,7 @@ export function createIssueVmLifecycle(
       return unknown(vm, MISSED[vm.operation]);
     }
     if (!(await present(vm, driver))) return false;
-    if (
-      vm.runnerId === null &&
-      vm.provider !== "host" &&
-      vm.state !== "creating" &&
-      now() > vm.createdAt + limits.create
-    )
+    if (vm.runnerId === null && vm.state !== "creating" && now() > vm.createdAt + limits.create)
       return stopped(vm, { state: "failed" }, "The VM did not enroll a runner before its deadline");
     const op = nextOperation(vm);
     if (op === null || (driver.placementProblem && op !== "sleep")) return false;

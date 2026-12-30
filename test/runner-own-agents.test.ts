@@ -14,11 +14,11 @@ import {
   runnerAgentBindingsSteps,
   saveRunProfileSteps,
 } from "../src/db";
-import { startInstalledPlugins, takeOwnAgents } from "../src/plugin-packages";
+import { liveAgents, startInstalledPlugins } from "../src/plugin-packages";
 import { groupPluginChecks, runningPlugins } from "../src/doctor";
 import { checkRunnerCommand, RunnerCommandSchema } from "../src/runner-protocol";
 import { createRunnerWork, createRunnerWorkHttp, providerProgramPin } from "../src/runner-work";
-import { installPackagedPlugin } from "./packaged-plugin";
+import { installPackagedPlugin, packagedPluginVersion } from "./packaged-plugin";
 import { bindFixtureAccounts, seed, shareIssueVmRunners } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { ownAgents } from "./plugin-sources";
@@ -38,7 +38,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
   const folder = mkdtempSync(join(tmpdir(), "own-agents-"));
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
   const { workspace, pair, queue } = await workspaceWithRunners(store.db);
-  const runnerId = await pair("box", 4, null);
+  const runnerId = await pair("box");
   await seed(store.db, (q) =>
     q.orm.insert(q.t.runnerAgentPolicy).values([
       { runnerId, agent: "codex" },
@@ -56,20 +56,19 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
 
   for (const start of ["first", "again"]) {
     const started = await startInstalledPlugins({ store: store.db, folder, off: false });
-    const installed = takeOwnAgents(started, ownAgents());
+    const installed = liveAgents(started, { own: ownAgents() });
     expect(
-      groupPluginChecks({ rows: [], plugins: runningPlugins(installed.starts) }).map(
+      groupPluginChecks({ rows: [], plugins: runningPlugins(started.starts) }).map(
         ({ detail }) => detail,
       ),
-    ).toEqual(["1.2.0", "1.2.0", "1.3.0"].map((version) => `Version ${version} is running.`));
+    ).toEqual(AGENTS.map((agent) => `Version ${packagedPluginVersion(agent)} is running.`));
     expect(started.agentProviders.map(({ program }) => program?.agent).toSorted()).toEqual([
       ...AGENTS,
     ]);
-    expect(installed.ownAgents.map(({ program }) => program?.agent).toSorted()).toEqual([
-      ...AGENTS,
-    ]);
-    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, () =>
-      installed.ownAgents.map((provider) => ({
+    expect(installed.own.map(({ program }) => program?.agent).toSorted()).toEqual([...AGENTS]);
+    let removed = false;
+    const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, undefined, (_id, assigned) =>
+      (removed && !assigned ? [] : installed.own).map((provider) => ({
         id: provider.definition.name,
         label: provider.label,
         version: provider.definition.implementationVersion,
@@ -82,15 +81,15 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
       now: () => clock,
       providerPilot: {
         forWorkspace: () => ({
-          resolve: (id: string) => started.agentProviders.find((p) => p.definition.name === id)!,
+          resolve: (id: string) => installed.find(id)!,
         }),
       },
     });
     const own = AGENTS.map((agent) => ({ agent, version: "0.9.0", status: "current" as const }));
     // Invariant: Only a runner of a VM that is being made gets a list of agents.
     const answer = await work.heartbeat(
-      ...([runnerId, 4, {}, undefined, undefined, undefined, own] as const),
-      ...([undefined, undefined, undefined, undefined] as const),
+      ...([runnerId, {}, undefined, own] as const),
+      ...([undefined, undefined, undefined] as const),
       ...([{ protocol: 3, bindings: [] as never[] }] as const),
     );
     expect(answer).not.toHaveProperty("agents");
@@ -123,7 +122,10 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
           repository: { id: REPOSITORY, baseSha: "a".repeat(40) },
           prompt: "Work",
         });
+      // Invariant: A turn that was assigned before its agent's plugin was removed is still delivered.
+      removed = type !== "probe";
       const sent = await work.commands(runnerId, { providerLaunch: true });
+      removed = false;
       const mine = sent
         .map((envelope) =>
           checkRunnerCommand(envelope, {
@@ -166,7 +168,7 @@ test("a runner's list of agent versions is shown, and a malformed one is refused
   const { db, close } = await tempStore();
   cleanups.push(close);
   const { workspace, pair } = await workspaceWithRunners(db);
-  const runnerId = await pair("box", 4, null);
+  const runnerId = await pair("box");
   const work = createRunnerWork({
     store: db,
     eventKey: Buffer.alloc(32, 7),

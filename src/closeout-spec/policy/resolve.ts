@@ -151,6 +151,17 @@ function loadTree(tree: PolicyTree): TreeLoad {
     if (typeof rule === "string") return { ok: false, message: rule, probes: true };
     state.rules.push(rule);
   }
+  const reviews = state.items.filter(
+    (item): item is ResolvedReview => item.kind === "review" && !("supported" in item),
+  );
+  const selected = reviews.filter((item) => item.issueMatch && item.issueMatch !== "off");
+  if (selected.length > 1)
+    return {
+      ok: false,
+      message: `Only one review can judge issueMatch. Both ${selected.map(({ id }) => id).join(" and ")} enable it.`,
+    };
+  const judge = selected[0] ?? reviews[0];
+  for (const review of reviews) review.issueMatch ??= review === judge ? "inform" : "off";
   const crossed =
     checkAfter(state.items, new Set(state.setup.map((step) => step.id))) ??
     checkRerun(state) ??
@@ -330,6 +341,10 @@ function walk(
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.ci !== undefined) item.ci = raw.ci;
+      if (raw.run_in === "ci") {
+        if (!raw.ci?.trim()) return `Check ${id} needs a ci job pattern for run_in: ci.`;
+        item.run_in = "ci";
+      }
       if (raw.recheck === true) item.recheck = true;
       if (raw.since !== undefined) item.since = raw.since;
       if (raw.parallel !== undefined) item.parallel = raw.parallel;
@@ -411,6 +426,7 @@ function walk(
       },
       failOn: raw.failOn,
     };
+    if (raw.issueMatch !== undefined) item.issueMatch = raw.issueMatch;
     if (raw.scope !== undefined) item.scope = raw.scope;
     if (raw.parallel !== undefined) item.parallel = raw.parallel;
     if (raw.minChangedLines !== undefined) item.minChangedLines = raw.minChangedLines;

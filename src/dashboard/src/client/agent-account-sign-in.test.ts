@@ -27,6 +27,8 @@ let sent: string[];
 let refuse: boolean;
 let providers: ProviderKey[];
 let answers: Record<string, () => Response>;
+let setup: () => Response;
+let listing: { admin?: boolean };
 
 const account = (id: string, agent = "claude"): CentralAccount => ({
   id,
@@ -50,13 +52,17 @@ beforeEach(async () => {
   refuse = false;
   providers = [];
   answers = {};
+  setup = () => Response.json({});
+  listing = {};
   globalThis.fetch = (async ({ pathname }: URL, init: RequestInit) => {
     const error = (message: string, status: number) =>
       Response.json({ error: message }, { status });
     if (pathname === "/api/agents") return Response.json({ admin: true, agents: bundledAgents });
     if (pathname === "/api/auth/session") return Response.json({ userId: "user-1" });
     if (pathname === "/api/runners") return Response.json({ runners: [] });
-    if (init.method === "GET") return Response.json({ canManage: true, accounts, providers });
+    if (pathname === "/api/setup") return setup();
+    if (init.method === "GET")
+      return Response.json({ canManage: true, accounts, providers, ...listing });
     sent.push(`${init.method} ${pathname} ${String(init.body)}`);
     const answer = answers[pathname];
     if (answer) return answer();
@@ -121,7 +127,9 @@ async function mountAgain(ready: string) {
 test("a key for a provider that was removed meanwhile says why it wasn't saved", async () => {
   const north = { name: "north", label: "North", saved: false, state: "missing" as const };
   providers = [{ ...north, key: null, agents: ["Claude"] }];
-  await mountAgain('[data-provider-key="north"]');
+  await mountAgain('[data-key-action="add"]');
+  root.querySelector<HTMLButtonElement>('[data-key-action="add"]')!.click();
+  await waitFor(() => !!root.querySelector('[data-provider-key="north"]'));
   answers[`${ACCOUNTS}/provider-keys/north`] = () => {
     providers = [];
     return Response.json({ error: "This provider isn't installed." }, { status: 404 });
@@ -155,4 +163,48 @@ test("an account another tab signed in to isn't signed in to a second time", asy
   const credential = { refreshedAt: 1, runner: null };
   await browserSignIn({ noticeAccepted: true, credential }, ".acct-detail .ds-hint");
   expect(sent).toEqual([]);
+});
+
+test.each([true, false])(
+  "a workspace that pays asks nobody for an account (admin: %p)",
+  async (admin) => {
+    accounts = [account("A1")];
+    setup = () => Response.json({ workspacePays: true });
+    listing = { admin };
+    const paid = document.body.appendChild(document.createElement("div"));
+    createAgentAccountSettings().mount(paid, "http://127.0.0.1:8787");
+    await waitFor(() => paid.querySelector("[data-workspace-pays]") !== null);
+    expect(paid.querySelector("[data-workspace-pays]")!.textContent).toBe(
+      "Your workspace pays for agent work. You don't need an agent account.",
+    );
+    expect(
+      paid.querySelectorAll("button, form, input, table, [data-sign-in-options]"),
+    ).toHaveLength(0);
+  },
+);
+
+test("accounts still show when Paws can't say who pays", async () => {
+  setup = () => Response.json({ error: "down" }, { status: 500 });
+  const other = document.body.appendChild(document.createElement("div"));
+  createAgentAccountSettings().mount(other, "http://127.0.0.1:8787");
+  await waitFor(() => other.querySelector("[data-account-token]") !== null);
+  expect(other.querySelector("[data-workspace-pays]")).toBeNull();
+});
+
+test("checking a saved provider key sends no key and keeps the result by the provider", async () => {
+  const path = ACCOUNTS + "/provider-keys/north/check";
+  providers = [
+    { name: "north", label: "North", saved: true, state: "ready", key: null, agents: ["Claude"] },
+  ];
+  const selector = '[data-key-action="check"]';
+  await mountAgain(selector);
+  answers[path] = () => Response.json({ ok: true });
+  root.querySelector<HTMLButtonElement>(selector)!.click();
+  await waitFor(() => !!root.querySelector("[data-key-checked]"));
+  expect(sent).toEqual([`POST ${path} undefined`]);
+  answers[path] = () => Response.json({ error: "Check failed." }, { status: 400 });
+  root.querySelector<HTMLButtonElement>(selector)!.click();
+  await waitFor(() => !!root.querySelector("[data-key-error]"));
+  expect(root.querySelector("[data-key-checked]")).toBeNull();
+  expect(root.querySelector("[data-key-error]")?.textContent).toContain("Check failed.");
 });

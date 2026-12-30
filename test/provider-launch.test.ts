@@ -1,3 +1,4 @@
+import { fakeAgent } from "./plugin-sources";
 import { factsOf } from "./agent-facts";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -39,11 +40,10 @@ import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { OWN_KEY_INFERENCE } from "./inference-catalogue";
 import {
-  createAgentProviderRegistry,
-  createFakeAgentProvider,
   createPluginRegistry,
   resolvePluginInputs,
   runnerAgentRules,
+  type AgentWithSignIns,
 } from "../src/plugins";
 import { repositoryBinding } from "./repository-binding";
 import { workspaceSettings } from "./plugin-values";
@@ -52,16 +52,12 @@ test("provider commands require a dedicated current binding, frozen profile and 
   const root = mkdtempSync(join(tmpdir(), "paws-pilot-"));
   const store = await tempStore();
   const agent = "sample-agent";
-  const provider = createFakeAgentProvider();
+  const provider = fakeAgent() as { -readonly [K in keyof AgentWithSignIns]: AgentWithSignIns[K] };
   provider.definition = {
     ...provider.definition,
     settings: workspaceSettings({ label: { type: "string" } }),
   };
-  const installed = createAgentProviderRegistry({
-    builtins: [],
-    installed: () => [provider],
-    allowed: new Set([agent]),
-  });
+  const installed = { resolve: () => provider };
   const db = postgresDb(
     store.db.orm,
     () => factsOf(provider),
@@ -360,6 +356,7 @@ test("provider commands require a dedicated current binding, frozen profile and 
     provider.signIns = [
       ...provider.signIns,
       {
+        provider: "example-inference",
         id: "device",
         kind: "device",
         label: "Sample plan",

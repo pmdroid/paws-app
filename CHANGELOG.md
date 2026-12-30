@@ -2,6 +2,34 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-29: Cloud issue VMs reach Paws over Tailscale by default
+
+### Changed
+
+- **Allow port 8791 instead of 8787 in your Tailscale policy file, update the Tailscale plugin to 0.1.2, and restart Paws.** Finish or stop running work first. Paws now serves cloud VMs at this computer's own `.ts.net` name, without a certificate and without the dashboard ([Paws reachable only on Tailscale](docs/create-vm.md#paws-reachable-only-on-tailscale)). `PAWS_RUNNER_NETWORK_PORT` changes the port. A `PAWS_RUNNER_ENROLLMENT_URL` with a Tailscale address still wins and keeps its port.
+- **Workspace › Virtual machines › Network starts on Automatic.** Paws uses an installed network plugin such as Tailscale once its key is saved, and Direct otherwise. The page shows which one runs now, which one runs after a restart, and why. MicroVMs on your own hosts and Hetzner VMs keep their address.
+- **Paws creates no cloud VM that can't reach it.** It checks the network first. When that check or a new VM fails, it pauses the provider and says what to fix, and it goes on as soon as the network works. If your VMs reach a private address through a VPN of your own, list that network under **Private networks** ([The check before each VM](docs/create-vm.md#the-check-before-each-vm)).
+
+## 2026-12-29: New issue VMs start work sooner
+
+### Changed
+
+- **A new issue VM gets its models as soon as its agent is installed.** Paws checks them then, reads each result when it arrives, and starts the waiting work. When another VM in the workspace already checked the same agent account and agent version, the new VM uses that list.
+- **A sign-in check before the agent is installed no longer counts as a missing sign-in.** Paws also checks a refused sign-in on an issue VM once more after a minute.
+
+## 2026-12-29: Paws notices credit added to a workspace key
+
+### Changed
+
+- **Waiting work goes on by itself after you add credit to a used-up workspace key.** You no longer save the key again. Every 10 minutes Paws asks one of the provider's paid models for a one-word answer with that key. The provider bills only the answer that shows that there is credit again, usually far below one US cent ([Sign in to agent accounts](docs/runner-enrollment.md#sign-in-to-agent-accounts)).
+
+## 2026-12-29: Runners can reach Paws over plain HTTP
+
+### Added
+
+- **`PAWS_RUNNER_ENROLLMENT_URL` can be an `http://` origin**, for local and on-premises networks without certificates. Paws then serves the runners' address without `PAWS_TLS_KEY_PATH` and `PAWS_TLS_CERT_PATH`, and runners, VM hosts and issue VMs work through it. Their tokens, the agents' sign-ins and each run's work cross that network unencrypted, and **Workspace › Health** says so ([Plain HTTP](docs/runner-enrollment.md#plain-http)). Runners need the runner release that comes with this version. The dashboard still needs HTTPS off this computer.
+- **The Add a machine command removes a `serverCa` that Paws no longer gives** from an existing `/etc/paws-runner/config.json`.
+
 ## 2026-12-28: Cloud VM plugins own their firewalls
 
 ### Changed
@@ -26,7 +54,6 @@ This version of Paws and the runner package released with it work only with each
 - **An issue VM works for one issue only.** It sleeps while its issue waits and is deleted when the issue is finished. New work always starts on a new VM.
 - **Agents read GitHub through Paws.** No GitHub token goes to a runner. Update the GitHub plugin to 0.2.0, or `gh` doesn't work in a turn. Update the Hetzner plugin to 0.2.0 and the Boat plugin to 0.1.1.
 - **Only Paws renews agent sign-ins.** An older Claude account that was signed in through the browser asks you to sign in again when its access ends. Paste the token that `claude setup-token` prints under **Settings › Agent accounts**. Nothing saved is deleted.
-- **`agents.helper` and `agents.reviewer_fallback` in `paws.yaml` are errors.** Paws read past them until now. Take them out of the file.
 - **Finish or cancel questions, plans and files, and their schedules, before you update.** Paws only makes code changes now and no longer tells such saved work apart, so it would run as a code change. Finish or stop running work too: the new runner stops work that it can't read instead of going on with it. A pull request text that Paws held back because of the old Connections tool is no longer held back, and an open question about a plan can no longer be answered.
 
 ## 2026-12-28: Prices come from providers, models.dev and VM plugins

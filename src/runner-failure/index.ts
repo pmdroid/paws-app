@@ -30,13 +30,7 @@ const UNREACHABLE_CODES = new Set([
 ]);
 const TLS_CODE =
   /^(ERR_SSL_|ERR_TLS_|CERT_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|HOSTNAME_MISMATCH|ERR_OSSL_)|_CERT/;
-const CONFIG_KEYS = new Set([
-  "controlPlaneUrl",
-  "allowedRepositories",
-  "serverCa",
-  "concurrency",
-  "conversationConcurrency",
-]);
+const CONFIG_KEYS = new Set(["controlPlaneUrl", "serverCa", "conversationConcurrency"]);
 /* Security: A fixed English sentence: letters, spaces and light punctuation only. Messages that
  * carry data (paths, URLs, numbers, quoted values, tokens with digits or `_`) do not match and
  * are reduced to their error class.

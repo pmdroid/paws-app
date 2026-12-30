@@ -536,3 +536,25 @@ test("revoking an idle member revokes their runner and notifies the connection o
     },
   );
 });
+
+test("member updates require exactly one role or revocation change", async () => {
+  await fixtureTest(async (f) => {
+    const invalidRole = "Choose a workspace member and role.";
+    const invalidAccess = "Choose a workspace member and set revoked to true or false.";
+    for (const [body, error] of [
+      [null, "Invalid workspace settings."],
+      [{ userId: "outside" }, invalidRole],
+      [{ userId: "outside", role: "owner" }, invalidRole],
+      [{ userId: "outside", role: "admin", revoked: false }, invalidAccess],
+      [{ userId: "outside", revoked: true, extra: 1 }, invalidAccess],
+    ] as const) {
+      const response = await fetch(f.origin + "/api/workspaces/members", {
+        method: "PUT",
+        headers: f.headers("admin"),
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+  });
+});

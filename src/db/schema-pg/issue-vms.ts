@@ -155,6 +155,7 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
     .primaryKey()
     .references(() => workspace.id),
   monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+  memberMonthlyLimitUsd: doublePrecision("member_monthly_limit_usd"),
   snapshots: providerJson("snapshots").$type<Record<string, string | null>>().notNull().default({}),
   // Invariant: Older processes still read these columns during rolling upgrades.
   boatSnapshot: text("boat_snapshot"),
@@ -162,6 +163,22 @@ export const issueVmSpend = pgTable("issue_vm_spend", {
   updatedBy: text("updated_by").references(() => workspaceUser.id),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 });
+
+// Why: Unused since admins set one limit for each member. Dropping the table needs a decision of its own.
+export const issueVmMemberSpend = pgTable(
+  "issue_vm_member_spend",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    memberUserId: text("member_user_id")
+      .notNull()
+      .references(() => workspaceUser.id),
+    monthlyLimitUsd: doublePrecision("monthly_limit_usd").notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.memberUserId] })],
+);
 
 export const issueVmOversize = pgTable(
   "issue_vm_oversize",

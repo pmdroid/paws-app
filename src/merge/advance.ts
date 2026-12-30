@@ -31,6 +31,7 @@ import {
   type Steps,
   type WorkItemRecord,
   getItemCandidate,
+  clearWaitSteps,
   mcpWorkOriginSteps,
   recordItemCandidateSteps,
   wakeMergesBehindSteps,
@@ -425,7 +426,15 @@ export async function advanceMerge(
               approval: await caps.riskApproval(item, { ...published, head: facts.head }),
             }
           : { head: published.head, approval: riskApproval };
-      return mergeFacts(store, item.id, facts, mainPolicy, mergeSettings.mainMoved, risk);
+      return mergeFacts(
+        store,
+        item.id,
+        facts,
+        mainPolicy,
+        mergeSettings.mainMoved,
+        risk,
+        caps.now(),
+      );
     },
     rebase: async (facts) => {
       const rebased =
@@ -433,13 +442,17 @@ export async function advanceMerge(
           ? await updateOnHost(store, item, caps, lane, facts)
           : await rebaseOnRunner(item, caps, lane, facts);
       if (rebased.rebased)
-        await store.run((q) =>
-          recordItemCandidateSteps(q, {
-            itemId: item.id,
-            sha: rebased.head,
-            branch: rebased.branch,
-            recordedAt: caps.now(),
-          }),
+        await store.transaction((q) =>
+          recordItemCandidateSteps(
+            q,
+            {
+              itemId: item.id,
+              sha: rebased.head,
+              branch: rebased.branch,
+              recordedAt: caps.now(),
+            },
+            { start: false },
+          ),
         );
 
       return rebased;
@@ -863,6 +876,7 @@ async function holdForRepositoryConfig(
   return {
     kind: "wait",
     reason: "policy",
+    waitReason: "repository_config",
     queued: true,
     message,
     ...(candidate.base ? { base: candidate.base } : {}),
@@ -946,13 +960,17 @@ async function updateOnHost(
   journal(`item ${item.key} rebases without GitHub's update-branch: ${reason}`);
   if (moved !== null) {
     const sha = moved;
-    await store.run((q) =>
-      recordItemCandidateSteps(q, {
-        itemId: item.id,
-        sha,
-        branch: pull.branch,
-        recordedAt: caps.now(),
-      }),
+    await store.transaction((q) =>
+      recordItemCandidateSteps(
+        q,
+        {
+          itemId: item.id,
+          sha,
+          branch: pull.branch,
+          recordedAt: caps.now(),
+        },
+        { start: false },
+      ),
     );
   }
   return rebaseOnRunner(item, caps, lane, pull, moved ?? undefined);
@@ -1073,7 +1091,7 @@ async function reverifyAfterRestart(
 ): Promise<void> {
   const job = await store.transaction(function* (q) {
     yield* endMergeCallSteps(q, item.id);
-    yield* applyWorkItemEventSteps(q, item.id, "reverify_requested");
+    yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
     return yield* enqueueJobOnceSteps(q, {
       queue: JOB_KIND.reverify,
       jobKey: `reverify:restart:${item.id}:${jobId}`,
@@ -1124,6 +1142,7 @@ async function mergeFacts(
   read: PolicyRead,
   mainMoved: TaskMergeSettings["mainMoved"],
   risk: { head: string; approval: RiskApproval },
+  now: number,
 ): Promise<MergeFacts> {
   const policy = read !== null && !("ok" in read) ? read : null;
   const { acceptedHead, accepted, carried, headVerdict } = await store.run(function* (q) {
@@ -1141,6 +1160,12 @@ async function mergeFacts(
     };
   });
   const { readiness } = pull;
+  if (
+    readiness.outcome === "ci_failed" ||
+    readiness.outcome === "ready" ||
+    readiness.unresolvedThreads !== undefined
+  )
+    await store.run((q) => clearWaitSteps(q, itemId, "ci", now));
   return {
     head: pull.head,
     headMoved: readiness.outcome === "sha_moved",
@@ -1198,7 +1223,7 @@ async function reverify(
   jobId: number,
 ): Promise<void> {
   const job = await store.transaction(function* (q) {
-    yield* applyWorkItemEventSteps(q, item.id, "reverify_requested");
+    yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: caps.now() });
     return yield* enqueueJobOnceSteps(q, {
       queue: JOB_KIND.reverify,
       jobKey: `reverify:${item.id}:${step.head}:merge:${jobId}`,

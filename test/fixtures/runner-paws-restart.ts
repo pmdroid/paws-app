@@ -45,7 +45,7 @@ import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../
 import { githubClient } from "../e2e-harness";
 import { workspaceAdmission } from "../fake-workspace";
 import { runtimeProcess } from "./runner-runtime-process";
-import { ownAgents } from "../plugin-sources";
+import { ownAgents, ownInferenceProviders } from "../plugin-sources";
 import { postedTexts } from "../start-work";
 import { waitFor } from "../wait-for";
 import { forGitHub } from "../github-repository";
@@ -194,7 +194,11 @@ const start = () =>
       PAWS_HOME: home,
       PAWS_PORT: "0",
     },
-    { refreshRepositories: false, ownAgents: ownAgents() },
+    {
+      refreshRepositories: false,
+      ownAgents: ownAgents(),
+      inferenceProviders: ownInferenceProviders(),
+    },
   );
 let paws = await start();
 await paws.ready;
@@ -370,15 +374,12 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       },
     },
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       reachable();
       heartbeats++;
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
-        skills,
         runtimes,
         agents,
         live,
@@ -394,7 +395,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {
@@ -566,7 +567,7 @@ function finish(command: RunnerCommand) {
       commandId: command.id,
       run: result(command, id),
       ...(candidate ? { candidateSha: head } : {}),
-      ...(command.type === "review" ? { reviewText: "[]" } : {}),
+      ...(command.type === "review" ? { reviewText: JSON.stringify({ findings: [] }) } : {}),
     }),
     { mode: 0o600 },
   );

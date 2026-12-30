@@ -1,5 +1,4 @@
 import {
-  ownAgents,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   createRunnerEnrollmentSteps,
@@ -7,20 +6,14 @@ import {
   enrollRunnerSteps,
   findRunnerEnrollmentSteps,
   getRunnerSteps,
-  bindingAccountHealthSteps,
-  listAgentBindingsSteps,
   listRunnerOverviewSteps,
   runSessionKeysSteps,
   type Db,
   type Q,
-  setRunnerAdminRepositoriesSteps,
   updateRunnerStatusSteps,
   workspaceMemberSteps,
-  type RunnerEnrollmentKind,
   type RunnerRecord,
-  type VmHostSettings,
 } from "../db";
-import { parseVmHostSettings } from "../vm-hosts";
 import {
   isWorkspaceAdmin,
   workspaceId,
@@ -31,13 +24,6 @@ import {
 import { journalCaught } from "../journal";
 import { realpathSync } from "node:fs";
 import { releaseVersionFromPath } from "../runner-protocol";
-import { bindingReadinessSteps, type BindingUnavailableReason } from "../runner-placement";
-
-type AgentSignIn = { agent: string } & (
-  | { state: "signed-in" | "needs-sign-in" }
-  | { state: "limit"; resetsAt: number | null }
-  | { state: "unavailable"; reason: BindingUnavailableReason }
-);
 
 export function createRunnerControl(options: {
   store: Db;
@@ -65,11 +51,6 @@ export function createRunnerControl(options: {
       principal: WorkspacePrincipal,
       input: {
         name: string;
-        adminRepositories?: readonly string[];
-        kind?: RunnerEnrollmentKind;
-        vmHost?: unknown;
-        ownerUserId?: string;
-        addedByAdmin?: boolean;
       },
     ) {
       const name = runnerName(input.name);
@@ -77,37 +58,19 @@ export function createRunnerControl(options: {
       const id = workspaceId(at);
       const token = workspaceSecret();
       const expiresAt = at + 10 * 60_000;
-      const kind = input.kind ?? "personal";
       const denied = await store.transaction(function* (q) {
         const member = yield* enrollingMemberSteps(q, principal.workspaceId, principal.userId);
-        if ((input.addedByAdmin || kind === "vm_host") && !isWorkspaceAdmin(member.role)) {
+        if (!isWorkspaceAdmin(member.role)) {
           yield* auditWorkspaceAccessSteps(q, {
             workspaceId: principal.workspaceId,
             userId: principal.userId,
             action: "runner.enrollment_denied",
-            subject: kind,
+            subject: "vm_host",
             now: at,
           });
           return true;
         }
-        if (
-          input.kind === "personal" ||
-          input.ownerUserId !== undefined ||
-          (input.addedByAdmin && kind !== "vm_host")
-        )
-          throw new RunnerEnrollmentInvalid(
-            "Personal runners are going away. Use a VM host for microVMs or a cloud provider for issue VMs.",
-          );
         const ownerUserId = principal.userId;
-        let vmHostSettings: VmHostSettings | undefined;
-        if (kind === "vm_host")
-          try {
-            vmHostSettings = parseVmHostSettings(input.vmHost ?? {});
-          } catch (error) {
-            throw new RunnerEnrollmentInvalid(
-              error instanceof Error ? error.message : "Invalid VM host settings",
-            );
-          }
         yield* createRunnerEnrollmentSteps(q, {
           id,
           tokenHash: workspaceTokenHash(token),
@@ -116,8 +79,7 @@ export function createRunnerControl(options: {
           name,
           expiresAt,
           now: at,
-          ...(input.adminRepositories ? { adminRepositories: input.adminRepositories } : {}),
-          ...(vmHostSettings ? { kind, vmHostSettings } : {}),
+          kind: "vm_host",
         });
         yield* auditWorkspaceAccessSteps(q, {
           workspaceId: principal.workspaceId,
@@ -169,43 +131,7 @@ export function createRunnerControl(options: {
         throw new Error("Workspace membership is required.");
       const scope = new Set(sessionIds);
       const at = now();
-      const runners = await store.run(function* (q) {
-        const overview = yield* listRunnerOverviewSteps(q, principal.workspaceId, at);
-        const bindings = yield* listAgentBindingsSteps(q, principal.workspaceId);
-        const byRunner = Map.groupBy(bindings, (binding) => binding.runnerId);
-        const rows = [];
-        for (const runner of overview) {
-          const agents: AgentSignIn[] = ownAgents(q).map((agent) => ({
-            agent,
-            state: "needs-sign-in",
-          }));
-          for (const binding of byRunner.get(runner.id) ?? []) {
-            const index = agents.findIndex(({ agent }) => agent === binding.agent);
-            const previous = agents[index];
-            if (binding.removedAt !== null || !previous || previous.state === "signed-in") continue;
-            const readiness = yield* bindingReadinessSteps(q, {
-              bindingId: binding.id,
-              now: at,
-              runnerCapacity: false,
-            });
-            const agent = previous.agent;
-            if (readiness.ready) agents[index] = { agent, state: "signed-in" };
-            else if (readiness.reason === "busy")
-              agents[index] = { agent, state: "unavailable", reason: readiness.reason };
-            else if (previous.state !== "needs-sign-in") continue;
-            else if (readiness.reason === "exhausted") {
-              const resetsAt =
-                (yield* bindingAccountHealthSteps(q, binding.id)).find(
-                  (row) => row.state === "exhausted",
-                )?.resetsAt ?? null;
-              agents[index] = { agent, state: "limit", resetsAt };
-            } else if (readiness.reason !== "auth-required")
-              agents[index] = { agent, state: "unavailable", reason: readiness.reason };
-          }
-          rows.push({ ...runner, agents });
-        }
-        return rows;
-      });
+      const runners = await store.run((q) => listRunnerOverviewSteps(q, principal.workspaceId, at));
       const runIds = runners.flatMap((runner) => runner.running.map((session) => session.runId));
       const visibleRuns = new Set(
         (await store.run((q) => runSessionKeysSteps(q, runIds)))
@@ -247,23 +173,6 @@ export function createRunnerControl(options: {
       });
       if (status === "active") emitJobReady(store);
       if (status === "revoked") options.disconnect(runnerId);
-    },
-    async setRepositories(
-      principal: WorkspacePrincipal,
-      runnerId: string,
-      repositories: readonly string[] | null,
-    ) {
-      const enqueued = await store.transaction(function* (q) {
-        yield* adminSteps(q, principal);
-        return yield* setRunnerAdminRepositoriesSteps(q, {
-          runnerId,
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-          repositories,
-          now: now(),
-        });
-      });
-      if (enqueued) emitJobReady(store);
     },
   };
 }

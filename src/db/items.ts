@@ -1,3 +1,6 @@
+import { pauseCiSteps } from "./merge-waits";
+import { clearWaitSteps } from "./wait-record";
+import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
@@ -305,7 +308,9 @@ export function* applyWorkItemEventSteps(
       .set({
         state: result.to,
         version: sql`${workItem.version} + 1`,
-        ...(event === "turn_ended" ? { turnCount: sql`${workItem.turnCount} + 1` } : {}),
+        ...(event === "turn_ended"
+          ? { turnCount: sql`${workItem.turnCount} + 1`, recoveryAttempts: 0 }
+          : {}),
         ...(untracked ? { lastMonoMs: null } : {}),
       })
       .where(
@@ -328,7 +333,16 @@ export function* applyWorkItemEventSteps(
   ) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
+  if (current.state !== result.to) {
+    const now = record.now ?? Date.now();
+    const rechecking =
+      (current.state === "merge_queue" && result.to === "verifying") ||
+      (current.state === "verifying" && result.to === "merge_queue");
+    if (rechecking) yield* pauseCiSteps(q, id, now);
+    const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
+    if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
+    yield* wakeMergesBehindSteps(q, now);
+  }
   if (result.to === "cancelled")
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
@@ -613,25 +627,39 @@ function* setItemSteps(q: Q, id: string, values: Partial<PgWorkItem>) {
 }
 
 export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | null) {
-  const kept = checkpoint ? (yield* getWorkItemSteps(q, id))?.checkpoint : undefined;
+  const kept = checkpoint ? (yield* getWorkItemSteps(q, id, true))?.checkpoint : undefined;
   const { adoptedPatchIds, localTestHead } = { ...kept, ...checkpoint };
-  // Security: A checkpoint from a worker cannot grant permission to overwrite or delete a branch.
   const saved = checkpoint && {
     ...checkpoint,
     adoptedPatchIds,
     localTestHead,
-    ciPublication: kept?.ciPublication,
+    closeoutWaitMs: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutWaitMs : undefined,
+    closeoutResultAt: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutResultAt : undefined,
   };
   yield* setItemSteps(q, id, { checkpoint: saved });
 }
 
-export function* recordCiPublicationSteps(
-  q: Q,
-  id: string,
-  ciPublication: NonNullable<Checkpoint["ciPublication"]>,
-) {
-  const checkpoint = (yield* getWorkItemSteps(q, id, true))?.checkpoint;
-  if (checkpoint) yield* setItemSteps(q, id, { checkpoint: { ...checkpoint, ciPublication } });
+export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: number, now: number) {
+  const saved = item.checkpoint;
+  if (item.state !== "verifying" || !saved) return;
+  const spent = Math.max(0, now - Math.max(since, saved.closeoutResultAt ?? 0));
+  if (spent)
+    yield* setItemSteps(q, item.id, {
+      checkpoint: { ...saved, closeoutWaitMs: (saved.closeoutWaitMs ?? 0) + spent },
+    });
+}
+
+export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
+  const saved = item.checkpoint;
+  if (
+    item.state !== "verifying" ||
+    saved?.wipCommit !== head ||
+    (saved.closeoutResultAt ?? 0) >= at
+  )
+    return;
+  yield* setItemSteps(q, item.id, {
+    checkpoint: { ...saved, closeoutResultAt: at, closeoutWaitMs: undefined },
+  });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -1873,7 +1901,6 @@ function failureEvent(state: WorkItemState): WorkItemEvent | null {
     case "recovering":
       return "crash_budget_used";
     case "queued":
-      return "start_timed_out";
     case "merge_queue":
       return "work_failed";
     default:

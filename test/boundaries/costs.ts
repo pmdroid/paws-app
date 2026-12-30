@@ -1,1 +1,1 @@
-export default ["db", "issue-vm", "runner-protocol", "settings", "webhook-body", "workspace"];
+export default ["http-contract", "db", "issue-vm", "runner-protocol", "settings", "workspace"];

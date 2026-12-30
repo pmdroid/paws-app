@@ -34,6 +34,7 @@ test("every page of the menu opens at its own address for an admin", () => {
   expect(new Set(addresses).size).toBe(addresses.length);
   for (const address of [
     "/settings/connections",
+    "/settings/vm-costs",
     "/workspace/health",
     "/workspace/virtual-machines",
     "/workspace/agent-accounts",
@@ -50,25 +51,20 @@ test("an unknown address opens the overview for an admin and the account page fo
   expect(shownAt("/settings/unknown")).toBe("account");
 });
 
-test("a member opens four workspace pages and lands on the account page for the others", () => {
+test("a member lands on the account page for every workspace page", () => {
   setSettingsAdmin(false);
-  const open = ["item-limits", "virtual-machines", "plugins", "experimental"];
-  expect(
-    openableSettingsPages()
-      .map((page) => page.id as string)
-      .filter((id) => WORKSPACE_PAGES.some((page) => page.id === id))
-      .toSorted(),
-  ).toEqual(open.toSorted());
+  const own = openableSettingsPages().map((page) => page.id as string);
+  expect(own).toContain("vm-costs");
+  expect(WORKSPACE_PAGES.filter((page) => own.includes(page.id))).toEqual([]);
   expect(settingsRedirect("/workspace")).toBe("/settings/account");
   for (const page of WORKSPACE_PAGES) {
     const address = routePath(settingsPageRoute(page.id));
-    const reached = open.includes(page.id);
     expect([address, settingsRedirect(address), shownAt(address)]).toEqual([
       address,
-      reached ? null : "/settings/account",
-      reached ? page.id : "account",
+      "/settings/account",
+      "account",
     ]);
-    if (!reached) expect(renderSettingsPage(page.id)).toBe(renderSettingsPage("account"));
+    expect(renderSettingsPage(page.id)).toBe(renderSettingsPage("account"));
   }
 });
 
@@ -85,14 +81,19 @@ test("search shows a member no admin page and no admin section", () => {
   expect(renderSettingsPage("virtual-machines")).not.toContain("test-vm");
 });
 
-test("search finds both pages named Agent accounts, and each title says whose it is", () => {
+test("search distinguishes personal sign-ins from workspace accounts and payment", () => {
   expect(searchSettings("Agent accounts").map((match) => match.id)).toEqual(
     expect.arrayContaining(["agent-accounts", "required-accounts"]),
   );
   expect(paletteTitles("agent accounts")).toEqual(
-    expect.arrayContaining(["Settings · Agent accounts", "Workspace · Agent accounts"]),
+    expect.arrayContaining([
+      "Settings · Agent accounts",
+      "Workspace · Accounts & payment · Agent accounts",
+    ]),
   );
-  const title = (html: string) => /page-owner">([^<]*)<\/p><h1>([^<]*)</.exec(html)?.slice(1);
-  expect(title(renderSettingsPage("agent-accounts"))).toEqual(["Yours", "Agent accounts"]);
-  expect(title(renderSettingsPage("required-accounts"))).toEqual(["Workspace", "Agent accounts"]);
+  expect(renderSettingsPage("agent-accounts")).toContain('aria-label="Personal settings"');
+  expect(renderSettingsPage("agent-accounts")).toContain('<h1 class="sr-only">Agent accounts</h1>');
+  expect(renderSettingsPage("required-accounts")).toContain(
+    '<h1 class="sr-only">Accounts &amp; payment</h1>',
+  );
 });

@@ -83,7 +83,7 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
   return `<section id="merge-lanes">${settingsSection("Merge lanes")}${settingsRow(
     {
       label: "Each lane has its own",
-      hint: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
+      help: "Pull requests in one lane merge in order. Lanes don't wait for each other.",
     },
     `<div data-design-primitive><ul class="settings-options">${parts.map((part) => `<li>${part}</li>`).join("")}</ul></div><small class="ds-hint" id="merge-lanes-preview">${esc(lanePreview(queue))}</small>`,
   )}${settingsRow(
@@ -93,7 +93,7 @@ function lanesSection(data: MergeSettingsView, queue: readonly LaneItem[] | unde
     {
       label: "Merges at once in a lane",
       controlId: "merge-parallel",
-      hint: "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
+      help: "Green pull requests that change none of the same files merge together. If main's CI fails after a batch, the lane merges one at a time until main is green again.",
     },
     `<select id="merge-parallel" name="merge-parallel" aria-describedby="merge-parallel-hint">${counts.map((count) => `<option value="${count}"${count === parallel ? " selected" : ""}>${count}</option>`).join("")}</select>`,
   )}</section>`;
@@ -130,7 +130,7 @@ function choiceFields(
       {
         label: "Merge order",
         controlId: order,
-        hint: `Used by every project. ${orderHelp(choice.order)}`,
+        help: `Used by every project. ${orderHelp(choice.order)}`,
       },
       `<select id="${order}" name="${order}" aria-describedby="${order}-hint">${options(ORDERS, choice.order)}</select>`,
     ) +
@@ -138,7 +138,7 @@ function choiceFields(
       {
         label: "When main moved before the merge",
         controlId: main,
-        hint: "What Paws does if main has moved since Closeout accepted the work.",
+        help: "What Paws does if main has moved since Closeout accepted the work.",
       },
       `<select id="${main}" name="${main}" aria-describedby="${main}-hint ${main}-help">${options(MAIN_MOVED, choice.mainMoved)}</select><small class="ds-hint" id="${main}-help">${esc(mainMovedHelp(choice.mainMoved, repos.upToDate))}</small>`,
     )
@@ -178,18 +178,7 @@ export function renderMergeSettings(view: View): string {
       ${data.parallel === undefined ? "" : lanesSection(data, view.queue)}
       ${riskApprovalSection(data)}
       ${more.trim() ? `${settingsSection("More")}\n      ${more}` : ""}
-    </fieldset></form>
-    <fieldset id="rule-suggestions">${settingsSection("Closeout rules")}${settingsRow(
-      {
-        label: "Repository",
-        controlId: "rule-repository",
-        hint: "Suggesting rules from reviews and docs needs background helpers. Start one code task for the rules you select.",
-      },
-      `<div class="settings-stack"><input id="rule-repository" placeholder="owner/repo" autocomplete="off">
-      <div><button type="button" class="btn" data-rules="collect">Suggest rules</button>
-      <button type="button" class="btn" data-rules="read">Show saved</button></div>
-      <small class="ds-hint" role="status"></small><div data-suggestions></div></div>`,
-    )}</fieldset>`;
+    </fieldset></form>`;
 }
 
 export function mergeSaveBar(view: View): SaveBarState | null {
@@ -336,7 +325,7 @@ function hotFileSection(data: MergeSettingsView, view: View): string {
     `<div id="merge-hot-files">${hold}${conflictProneFields(data, view)}${settingsRow(
       {
         label: "Files now",
-        hint: `These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.`,
+        help: `These files caused merge conflicts in the last ${days} days. Paws starts only one item at a time that changes them, so the next one doesn't hit the same conflict.`,
       },
       files,
     )}</div>`,
@@ -354,7 +343,7 @@ function checksSection({ ciFixAttempts, source }: MergeSettingsView): string {
     `<div id="merge-pull-request-checks">${settingsRow(
       {
         label: "CI fix attempts",
-        hint: "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks what to do in the Paws session.",
+        help: "When CI fails on a pull request, Paws sends the failing checks and their links back to the implementing agent. After the last attempt, Paws asks what to do in the Paws session.",
       },
       `<div data-design-primitive><span>${ciFixAttempts}</span></div>${source ? `<div data-env-source="ciFixAttempts">${environmentHint(source.variable)}</div>` : ""}<p class="ds-hint"><code>limits.ci_fix_attempts</code> in a repository's <code>.agents/paws.yaml</code> overrides it.</p>`,
     )}</div>`,
@@ -556,9 +545,6 @@ export function createMergeSettings(invalidate: () => void): {
       }
     });
   const click = (event: Event) => {
-    const rules = (event.target as Element).closest<HTMLButtonElement>("[data-rules]");
-    if (rules && engine)
-      void requestRules(rules.closest("fieldset")!, engine, rules.dataset.rules!);
     const button = (event.target as Element).closest<HTMLButtonElement>("[data-merge]");
     if (!button || view.busy || !engine) return;
     if (button.dataset.merge === "reload") void load();
@@ -639,50 +625,4 @@ export function createMergeSettings(invalidate: () => void): {
       else paint();
     },
   };
-}
-
-type Rule = { id: string; summary: string; sources: { quote: string }[] };
-async function requestRules(root: HTMLFieldSetElement, engine: string, action: string) {
-  const status = root.querySelector<HTMLElement>('[role="status"]')!;
-  const list = root.querySelector<HTMLElement>("[data-suggestions]")!;
-  const repository = root.querySelector<HTMLInputElement>("#rule-repository")!.value.trim();
-  const keep = [...list.querySelectorAll<HTMLInputElement>("input:checked")].map(
-    (box) => box.value,
-  );
-  root.disabled = true;
-  status.textContent = "Loading…";
-  try {
-    const response = await fetch(new URL("/api/settings/probes/collect", engine), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-      body: JSON.stringify({ repository, action, keep, id: list.dataset.id }),
-    });
-    const { collection, message, error } = await response.json();
-    status.textContent = error ?? message;
-    if (action === "keep") return;
-    list.dataset.id = collection?.id ?? "";
-    const rules: Rule[] = collection?.candidates ?? [];
-    const choices = rules
-      .map((rule) =>
-        settingsChoice({
-          kind: "checkbox",
-          value: rule.id,
-          label: rule.summary,
-          hint: rule.sources.map((s) => s.quote).join(" · "),
-        }),
-      )
-      .join("");
-    renderMarkup(
-      list,
-      rules.length
-        ? `<div class="settings-options">${choices}</div><button class="btn primary" type="button" data-rules="keep">Start selected checks</button>`
-        : "",
-      { preserveEdits: false },
-    );
-  } catch (error) {
-    journalCaught(error, "merge-settings.rules", null);
-    status.textContent = "Could not load rules. Try again.";
-  } finally {
-    root.disabled = false;
-  }
 }

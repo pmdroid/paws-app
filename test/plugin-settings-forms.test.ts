@@ -238,7 +238,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       servers(...Array.from({ length: 13 }, () => server)),
     ],
   },
-  "agent-provider:opencode": {
+  "inference-provider:google-ai-plan": {
     accepted: [{}, { googleAiPlan: false }],
     refused: [{ googleAiPlan: "no" }, { googleAiPlan: null }, { model: "x" }],
   },
