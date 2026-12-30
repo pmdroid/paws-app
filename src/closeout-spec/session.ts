@@ -1,3 +1,4 @@
+import { rulecheckRunner } from "../plugins";
 import { allowsParallel, runCommandBatches } from "./run/batches";
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
@@ -317,7 +318,7 @@ export function createCloseoutSession(
 
   const prepare = async (): Promise<Prepared> => {
     const source = await options.policy();
-    if (!source.ok) return { kind: "blocked", ...source };
+    if (!source.ok) return { ...source, kind: "blocked" };
     if (source.absent) {
       const changes = await changedPaths(workspace, false);
       return {
@@ -1107,18 +1108,7 @@ async function runRulecheckCheck(
     const output = options.signal?.aborted ? "" : reason;
     return { ...NOT_STARTED, cancelled: options.signal?.aborted === true, output, full: output };
   }
-  const output = [
-    result.outcome === "unjudged"
-      ? `Rulecheck couldn't judge this head (${result.reason}).`
-      : undefined,
-    ...result.findings.map(
-      (finding) =>
-        `${finding.path}:${finding.line}:${finding.column} ${finding.ruleId}: ${finding.remediation}`,
-    ),
-    result.findingsOmitted ? `${result.findingsOmitted} more findings.` : undefined,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const output = rulecheckRunner.output(result);
   return {
     code: rulecheckPasses(result, mode) ? 0 : 1,
     timedOut: false,

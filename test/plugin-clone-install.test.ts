@@ -228,6 +228,10 @@ test("a local Paws offers what it can use, installs it with one request and runs
     body: { available: { label: string; source: string }[] };
   };
   expect(body.available.map(({ label }) => label)).toEqual([
+    "Budget alerts for chat",
+    "Budget alerts by email",
+    "Rule suggestions",
+    "Rulecheck",
     "Tailscale",
     "1Password",
     "MCP servers",

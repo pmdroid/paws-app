@@ -10,10 +10,9 @@ import { seed } from "./pglite-fixtures";
 const HOUR = 3_600_000;
 
 let f: DashboardFixture;
-let start: number;
 beforeAll(async () => {
   f = await startDashboardFixture();
-  start = Date.now() - 2 * HOUR;
+  const start = Date.UTC(2026, 11, 1, 10);
   const usage = (id: string, itemId: string, workspaceId: string, micros: number) => ({
     id,
     commandId: `command-${id}`,
