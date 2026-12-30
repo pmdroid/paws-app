@@ -9,12 +9,7 @@ import { signInOption } from "./agent-sign-in-options";
 import { addAgentNotice, agentName, loadAgents, refreshAgents } from "./agents";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import {
-  accountPlugins,
-  providerKeyInput,
-  providerKeyRow,
-  type ProviderKey,
-} from "./provider-keys";
+import { providerKeyInput, providerKeyRow, type ProviderKey } from "./provider-keys";
 import { agentAccountsHeader } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import {
@@ -438,7 +433,7 @@ export function renderAgentAccountSettings(view: AccountsView): string {
     ? `<section class="acct-group" data-providers>${settingsSection("Providers", "Save one personal API key per provider. Compatible agents share it when workspace policy allows API keys.")}<div class="acct-panel">${providers.map((key) => `${keyError(key, view)}${providerKeyRow(key, view.editingKey === key.name, Boolean(view.busy))}`).join("")}</div></section>`
     : "";
   const wide = view.accounts.some((account) => accountState(account)[1].length > 10);
-  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}${view.admin ? accountPlugins(view.agents, view.providers) : ""}</section>`;
+  return `<section class="acct-page${wide ? " acct-status-wide" : ""}">${agentAccountsHeader()}${message}${!view.agents || agents.length ? "" : addAgentNotice(view.admin === true)}${groups || (agents.length ? '<p class="acct-message">No agent accounts yet.</p>' : "")}${keys}</section>`;
 }
 
 export function createAgentAccountSettings(summary?: (status: ViewStatus) => void): {

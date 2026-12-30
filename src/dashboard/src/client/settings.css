@@ -166,6 +166,9 @@
   gap: var(--s-3);
   width: 100%;
 }
+.settings-panel[role="status"]:empty {
+  display: none;
+}
 .settings-panel-field {
   gap: var(--s-1);
 }

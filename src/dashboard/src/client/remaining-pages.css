@@ -215,6 +215,8 @@
   }
   .workspace-sections,
   .workspace-trail button,
+  .workspace-trail a:not(:first-of-type),
+  .workspace-trail a:not(:first-of-type) + svg,
   .workspace-trail span {
     display: none;
   }

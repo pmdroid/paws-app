@@ -239,7 +239,7 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
     await page.goto(f.origin + "/dashboard");
     const guide = page.locator("dialog.paws-guide");
     const titles = member
-      ? [/^Welcome to /, /^Your connections$/, /^Review your access$/]
+      ? [/^Join /, /^Your connections$/, /^Review your access$/]
       : [
           /^Where will work start/,
           /^Who will use Paws/,

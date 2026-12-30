@@ -220,10 +220,12 @@ export function WorkspaceNavigation({ page }: { page: Section }) {
 
 export function WorkspaceTrail({
   page,
+  plugin,
   folded,
   toggle,
 }: {
   page: Section;
+  plugin?: string | undefined;
   folded: boolean;
   toggle: () => void;
 }) {
@@ -247,7 +249,15 @@ export function WorkspaceTrail({
         </button>
         <Link to={path("overview")}>Workspace</Link>
         <ChevronRight />
-        <span>{nameOf(section)}</span>
+        {plugin ? (
+          <>
+            <Link to={path(section)}>{nameOf(section)}</Link>
+            <ChevronRight />
+            <span aria-current="page">{plugin}</span>
+          </>
+        ) : (
+          <span>{nameOf(section)}</span>
+        )}
         <select
           aria-label="Choose workspace section"
           value={section}

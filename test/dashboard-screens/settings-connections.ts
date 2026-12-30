@@ -68,7 +68,13 @@ const local = {
 };
 
 export default [
-  { name: "settings-connections", path: "/settings/connections", api, widths: [1440, 1024, 390] },
+  {
+    name: "settings-connections",
+    path: "/settings/connections",
+    api,
+    ready: PERSONAL,
+    widths: [1440, 1024, 390],
+  },
   {
     name: "settings-connections-credit",
     path: "/settings/connections",

@@ -379,7 +379,7 @@ for (const who of ["admin", "member"] as const)
     await openConnections(who);
     expect(own()!.querySelector("h2")!.textContent).toBe("sample");
     expect(own()!.textContent).toContain("Not connected");
-    expect(options("Language")).toEqual(["Use workspace default (de)", "en", "de"]);
+    expect(options("Language")).toEqual(["Use workspace default · de", "en", "de"]);
     for (const part of ["Region", "Test connection", "Refresh", "Access key"])
       expect(own()!.textContent).not.toContain(part);
     await fill(control("Language"), "0");

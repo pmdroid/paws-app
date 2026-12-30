@@ -25,6 +25,18 @@ export type MovedPlugin = Readonly<{
   release: Readonly<{ version: string; integrity: string }> | null;
   /* Why: A plugin that isn't installed can't say which others it works with, and an agent needs a provider from its first turn. */
   setup?: "host" | "tracker";
+  catalogIcon?:
+    | "code"
+    | "branch"
+    | "workflow"
+    | "chart"
+    | "bot"
+    | "terminal"
+    | "server"
+    | "cloud"
+    | "webhook"
+    | "audio"
+    | "database";
   setupIcon?: "burst" | "code" | "frame";
   usualProvider?: string;
   agents?: readonly string[];
@@ -98,6 +110,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "exporter",
     id: "parquet",
+    catalogIcon: "database",
     label: "Cost export",
     package: "@pmdroid/paws-plugin-cost-export",
     release: null,
@@ -105,6 +118,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "exporter",
     id: "opentelemetry",
+    catalogIcon: "audio",
     label: "OpenTelemetry",
     package: "@pmdroid/paws-plugin-opentelemetry",
     release: null,
@@ -112,6 +126,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "code-host",
     id: "github",
+    catalogIcon: "code",
     setup: "host",
     label: "GitHub",
     package: "@pmdroid/paws-plugin-github",
@@ -120,6 +135,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "connected-app",
     id: "hoot",
+    catalogIcon: "webhook",
     label: "Hoot",
     package: "@pmdroid/paws-plugin-hoot",
     release: null,
@@ -127,6 +143,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "vm-provider",
     id: "boat",
+    catalogIcon: "server",
     label: "Boat",
     package: "@pmdroid/paws-plugin-boat",
     release: null,
@@ -134,6 +151,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "vm-provider",
     id: "exe-dev",
+    catalogIcon: "terminal",
     label: "exe.dev",
     package: "@pmdroid/paws-plugin-exe-dev",
     release: null,
@@ -141,6 +159,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "vm-provider",
     id: "hetzner",
+    catalogIcon: "cloud",
     label: "Hetzner",
     package: "@pmdroid/paws-plugin-hetzner",
     release: null,
@@ -148,6 +167,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "issue-provider",
     id: "github-issues",
+    catalogIcon: "branch",
     label: "GitHub Issues",
     package: "@pmdroid/paws-plugin-github-issues",
     release: null,
@@ -155,6 +175,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "issue-provider",
     id: "jira",
+    catalogIcon: "workflow",
     label: "Jira",
     package: "@pmdroid/paws-plugin-jira",
     release: null,
@@ -162,6 +183,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "issue-provider",
     id: "linear",
+    catalogIcon: "chart",
     setup: "tracker",
     label: "Linear",
     package: "@pmdroid/paws-plugin-linear",
@@ -170,6 +192,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "agent-provider",
     id: "claude",
+    catalogIcon: "bot",
     label: "Claude",
     package: "@pmdroid/paws-plugin-claude",
     release: null,
@@ -179,6 +202,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "agent-provider",
     id: "codex",
+    catalogIcon: "terminal",
     label: "Codex",
     package: "@pmdroid/paws-plugin-codex",
     release: null,

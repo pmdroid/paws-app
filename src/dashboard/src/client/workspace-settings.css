@@ -406,13 +406,8 @@
   display: none;
 }
 .workspace-home-settings,
-.ws-layout:has(.plugin-catalog, #plugin-page) {
-  .ws-layout > aside .ws-facts {
-    margin: 10px 0;
-  }
-  .ws-layout > aside .ws-link {
-    margin-top: 9px;
-  }
+.setup-guide .ob-current,
+.ws-layout:where(:has(.plugin-catalog, #plugin-page)) {
   .flag {
     display: inline-flex;
     align-items: center;
@@ -423,6 +418,7 @@
   }
   .flag svg {
     flex: none;
+    stroke-width: 1.8;
   }
   .flag.ok {
     color: var(--ok-text);
@@ -457,25 +453,28 @@
 .workspace-detail .settings-head:has([data-packages-action]),
 .plugin-catalog .settings-head {
   padding-bottom: var(--s-4);
-  border-bottom: var(--hair);
+  border-bottom: var(--line);
 }
-.workspace-detail #plugin-head .settings-head .btn {
+.workspace-detail #plugin-head .settings-head .btn,
+.workspace-detail .settings-head button[data-packages-action] {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 32px;
   padding: 5px 11px;
-  border: var(--hair);
+  border: var(--line);
   border-radius: var(--radius-m);
   font-size: var(--t-body);
+  line-height: 1.4;
   font-weight: 500;
   color: var(--g8);
 }
 .workspace-detail #plugin-head .settings-head .btn:hover {
   background: var(--g2);
 }
-.workspace-detail .settings-head button[data-packages-action] {
-  min-height: 32px;
+.workspace-detail .settings-head button[data-packages-action] svg {
+  width: 15px;
+  height: 15px;
 }
 .plugin-catalog {
   .plugin-search {
@@ -488,6 +487,7 @@
     strong {
       font-size: var(--t-head);
       font-weight: 600;
+      letter-spacing: -0.018em;
     }
     input {
       width: min(55%, 225px);
@@ -523,9 +523,9 @@
     }
     a svg {
       position: absolute;
-      top: 50%;
+      inset-block: 0;
+      margin-block: auto;
       left: 0;
-      transform: translateY(-50%);
       color: var(--g7);
       stroke-width: 1.7;
     }
@@ -543,21 +543,20 @@
       justify-content: end;
       gap: 13px;
     }
-    .settings-panel-actions .flag svg {
-      stroke-width: 1.8;
-    }
     .settings-panel-actions :is(button, input, label) {
       position: relative;
     }
     .settings-panel-actions > svg:last-child {
       color: var(--g6);
+      stroke-width: 1.7;
+      flex: none;
     }
   }
   [hidden] {
     display: none;
   }
 }
-.ws-layout:has(.plugin-catalog) > aside {
+.ws-layout:has(.plugin-catalog, #plugin-page) > aside {
   .ws-link {
     margin-top: 9px;
   }
@@ -582,9 +581,12 @@
 }
 
 .plugin-catalog .plugin-search strong .ds-hint {
-  display: inline;
+  display: inline-block;
   font-size: var(--t-meta);
-  font-weight: 400;
+  font-weight: 500;
+  margin: 0;
+  line-height: 18px;
+  letter-spacing: inherit;
 }
 :is(.workspace-home-settings, .project-controls) .ws-layout > aside h2 {
   margin-bottom: 8px;
@@ -609,10 +611,11 @@
     gap: 9px;
     padding-inline-start: 26px;
   }
-  .plugin-catalog .settings-panel-actions {
+  .plugin-catalog [data-plugin-group] .ds-setting .settings-panel-actions {
     max-width: 112px;
+    gap: 9px;
   }
-  .plugin-catalog .settings-panel-actions .flag {
+  .plugin-catalog [data-plugin-group] .settings-panel-actions .flag {
     font-size: 11px;
   }
 }
@@ -622,10 +625,6 @@
   }
 }
 
-.ws-audit-details {
-  margin-top: var(--s-4);
-  font-size: var(--t-meta);
-}
 .ws-audit-details summary {
   cursor: pointer;
   color: var(--g7);
@@ -635,4 +634,58 @@
 }
 .ws-layout .plugin-address {
   overflow-wrap: anywhere;
+}
+
+:is(#plugin-status, #plugin-page) {
+  .ds-settings-section {
+    margin: 22px 0 7px;
+  }
+  [data-slot="native-select"] {
+    padding-right: 30px;
+    text-overflow: ellipsis;
+  }
+  .ds-setting .ds-hint {
+    max-width: 52ch;
+  }
+}
+@container (min-width: 661px) {
+  #plugin-page .plugin-removal .ds-setting {
+    grid-template-columns: minmax(0, 1fr) clamp(175px, 16vw, 300px);
+  }
+}
+@container (max-width: 620px) {
+  #plugin-page .plugin-removal [data-slot="button"] {
+    min-height: 34px;
+  }
+  #plugin-status .ds-choice {
+    min-height: 30px;
+    align-items: center;
+  }
+  #plugin-status .ds-choice-mark {
+    margin-top: 0;
+  }
+}
+
+.workspace-detail[data-workspace-page="plugins"] #content {
+  padding-bottom: var(--s-4);
+}
+.provider-billing {
+  margin-top: 10px;
+  border-bottom: var(--hair);
+  padding: var(--s-3) 0;
+}
+.provider-billing .settings-agents {
+  border-top: var(--hair);
+}
+.provider-billing [role="status"]:empty {
+  display: none;
+}
+.provider-billing[open] > summary {
+  margin-bottom: var(--s-3);
+}
+.provider-billing > summary {
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+  cursor: pointer;
 }

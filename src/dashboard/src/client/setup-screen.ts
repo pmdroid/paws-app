@@ -40,7 +40,7 @@ export function renderSetupScreen(
   if (!options.admin || host?.app === undefined) {
     renderMarkup(
       content,
-      `<section class="setup" data-setup-screen="member"><h1>Waiting for your admin</h1><p class="setup-lede">An admin needs to finish setup and connect ${label}. You can check again once your workspace is ready.</p><div class="settings-buttons"><button type="button" class="btn primary" data-setup-recheck>Check again</button>${signOut}</div></section>`,
+      `<section class="setup" data-setup-screen="member"><h1 class="sr-only">Waiting for your admin</h1><p class="setup-lede">An admin needs to finish setup and connect ${label}. You can check again once your workspace is ready.</p><div class="settings-buttons"><button type="button" class="btn primary" data-setup-recheck>Check again</button>${signOut}</div></section>`,
     );
     content
       .querySelector("[data-setup-recheck]")!

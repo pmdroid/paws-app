@@ -7,9 +7,15 @@ import {
   CheckCircle2,
   Server,
   Webhook,
-  ShieldCheck,
+  Terminal,
+  Cloud,
+  ChartNoAxesCombined,
+  AudioLines,
+  Database,
+  Workflow,
   ChevronRight,
 } from "lucide-react";
+import { MOVED_PLUGINS } from "../../../plugins/shipped";
 import { pluginHref } from "./route";
 import { groupPlugins, pluginKindLabel } from "./plugin-groups";
 import {
@@ -22,6 +28,20 @@ import {
   type WorkspaceSwitches,
 } from "./plugin-state";
 import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
+
+const catalogIcons = {
+  code: Code2,
+  branch: GitBranch,
+  workflow: Workflow,
+  chart: ChartNoAxesCombined,
+  bot: Bot,
+  terminal: Terminal,
+  server: Server,
+  cloud: Cloud,
+  webhook: Webhook,
+  audio: AudioLines,
+  database: Database,
+};
 
 export type PluginSettingsListing = {
   entries: PluginSummary[];
@@ -96,17 +116,8 @@ export function PluginList({
           <SettingsSection>{name}</SettingsSection>
           {group.map((plugin) => {
             const { id, label, version, package: from } = plugin;
-            const Icon =
-              (
-                {
-                  "agent-provider": Bot,
-                  "issue-provider": GitBranch,
-                  "code-host": Code2,
-                  stage: ShieldCheck,
-                  "vm-provider": Server,
-                  "event-source": Webhook,
-                } as Record<string, typeof Box>
-              )[id.split(":")[0]!] ?? Box;
+            const icon = MOVED_PLUGINS.find((p) => p.kind + ":" + p.id === id)?.catalogIcon;
+            const Icon = icon ? catalogIcons[icon] : Box;
             const { glyph, label: state, reason, works } = pluginState(plugin, switches);
             const about = [
               pluginKindLabel(id.split(":")[0]!),
@@ -142,9 +153,11 @@ export function PluginList({
                     plugin.state === "failed" ||
                     plugin.state === "waiting_for_restart") &&
                     (state === "Running" ? (
-                      <span className="flag ok">
-                        <CheckCircle2 size={14} />
-                        {state}
+                      <span className="item-extra">
+                        <span className="flag ok">
+                          <CheckCircle2 size={14} />
+                          {state}
+                        </span>
                       </span>
                     ) : (
                       <StatusGlyph state={glyph} label={state} />

@@ -991,7 +991,12 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               }
             >
               {authenticated && nested && (
-                <WorkspaceTrail page={nested} folded={folded} toggle={() => fold((v) => !v)} />
+                <WorkspaceTrail
+                  page={nested}
+                  plugin={route.view === "workspace" && route.plugin ? summary?.detail : undefined}
+                  folded={folded}
+                  toggle={() => fold((v) => !v)}
+                />
               )}
               <ControllerRegions />
             </div>
