@@ -65,10 +65,10 @@ export async function readRepositoryHooks(checkout: string): Promise<CodexHooks>
 /* Why: Codex runs a hook only when its settings hold this fingerprint, under the place of the hook in its file. */
 export function codexHookTrust(path: string, hooks: CodexHooks): { key: string; hash: string }[] {
   return Object.entries(hooks).flatMap(([event, groups]) =>
-    groups.flatMap(({ matcher, hooks }, group) =>
-      hooks.map((hook, index) => ({
-        key: `${path}:${eventLabel(event)}:${group}:${index}`,
-        hash: codexHookHash(event, hook, matcher),
+    groups.flatMap((group, groupIndex) =>
+      group.hooks.map((hook, index) => ({
+        key: `${path}:${eventLabel(event)}:${groupIndex}:${index}`,
+        hash: codexHookHash(event, hook, group.matcher),
       })),
     ),
   );
