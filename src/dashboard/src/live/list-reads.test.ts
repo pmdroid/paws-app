@@ -207,17 +207,17 @@ async function reads(extra: number) {
   const issues = stable(await provider.issues());
   const calls = store.calls();
   const response = await provider.overview();
-  expect(response.issues.find((item) => item.id === "PAS-2")).toMatchObject({
+  expect(response.issues.find((issue) => issue.id === "PAS-2")).toMatchObject({
     state: "queued",
     workItemId: "PAS-2",
     version: 0,
   });
-  expect(response.issues.find((item) => item.id === "PAS-1")).toMatchObject({
+  expect(response.issues.find((issue) => issue.id === "PAS-1")).toMatchObject({
     state: "running",
     workItemId: "PAS-1",
     version: 1,
   });
-  expect(response.issues.find((item) => item.id === "PAS-3")).not.toHaveProperty("workItemId");
+  expect(response.issues.find((issue) => issue.id === "PAS-3")).not.toHaveProperty("workItemId");
   const overview = stable(response);
   expect(overview).not.toContain('"linearRequests":');
   return { calls, overviewCalls: store.calls() - calls, json: [issues, overview].map(digest) };
