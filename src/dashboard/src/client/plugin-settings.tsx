@@ -1,4 +1,4 @@
-import { personalSignIn } from "./settings-pages";
+import { personalSignIn, workspacePays } from "./settings-pages";
 import { loadAgents } from "./agents";
 import type { InstalledAgent } from "../agents";
 import type { ViewStatus } from "./issue-tracker";
@@ -241,6 +241,7 @@ function PluginConnections({
       )}
       <SettingsSection>Payment</SettingsSection>
       <SettingsRow label="New work">
+        <span>{workspacePays() ? "Workspace pays" : "Personal sign-in"}</span>
         <a className="ws-link" href={routeHref({ view: "workspace", page: "required-accounts" })}>
           Accounts &amp; payment <ArrowRight size={14} />
         </a>

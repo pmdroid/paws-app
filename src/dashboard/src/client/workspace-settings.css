@@ -406,7 +406,7 @@
   display: none;
 }
 .workspace-home-settings,
-.ws-layout:has(.plugin-catalog) {
+.ws-layout:has(.plugin-catalog, #plugin-page) {
   .ws-layout > aside .ws-facts {
     margin: 10px 0;
   }
@@ -459,7 +459,21 @@
   padding-bottom: var(--s-4);
   border-bottom: var(--hair);
 }
-.workspace-detail #plugin-head .settings-head .btn,
+.workspace-detail #plugin-head .settings-head .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border: var(--hair);
+  border-radius: var(--radius-m);
+  font-size: var(--t-body);
+  font-weight: 500;
+  color: var(--g8);
+}
+.workspace-detail #plugin-head .settings-head .btn:hover {
+  background: var(--g2);
+}
 .workspace-detail .settings-head button[data-packages-action] {
   min-height: 32px;
 }

@@ -217,6 +217,7 @@ export type SettingsPage = UserSettingsPage | WorkspacePage;
 let settingsAdmin = false;
 let personalPayment = true;
 let installedAgents: boolean | undefined;
+export const workspacePays = () => !personalPayment;
 export function personalSignIn() {
   return personalPayment && installedAgents !== false;
 }

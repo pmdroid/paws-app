@@ -43,6 +43,19 @@ export const settingsRow = (
   controls: string,
 ) => markup(<design.SettingsRow {...props}>{slot(controls)}</design.SettingsRow>);
 /* Security: A plugin wrote this text, so it is drawn as plain text and its link only when it is https. */
+export function optionHint(link: OptionText["link"], message?: string) {
+  const href = httpsHref(link.url);
+  if (!href) return message;
+  return (
+    <>
+      {message && message + " "}
+      <a href={href} target="_blank" rel="noopener noreferrer" data-option-link="">
+        {link.label}
+      </a>
+    </>
+  );
+}
+
 export function optionRow(
   { label, description, link }: OptionText,
   controls: string,
@@ -52,22 +65,8 @@ export function optionRow(
     warning,
   }: { controlId?: string | undefined; note?: string; warning?: string } = {},
 ): string {
-  const href = httpsHref(link.url);
-  const hint = (
-    <>
-      {warning}
-      {href && (
-        <>
-          {" "}
-          <a href={href} target="_blank" rel="noopener noreferrer" data-option-link="">
-            {link.label}
-          </a>
-        </>
-      )}
-    </>
-  );
   const help = [description, note].filter(Boolean).join(" ");
-  return settingsRow({ label, controlId, help, hint: href || warning ? hint : null }, controls);
+  return settingsRow({ label, controlId, help, hint: optionHint(link, warning) }, controls);
 }
 export const settingsFold = (
   props: Omit<Parameters<typeof design.SettingsFold>[0], "children">,

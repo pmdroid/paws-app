@@ -545,18 +545,25 @@
 
 @media (max-width: 767px) {
   .setup-guide .ob-index {
-    margin-top: 28px;
+    margin-top: 30px;
   }
-  .ob-option {
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 12px;
-  }
-  .ob-option > svg {
-    display: none;
-  }
-  .ob-option .ob-mark {
+  .setup-guide .guide-tools > button {
     width: 32px;
     height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  .ob-option {
+    padding: 15px 0;
+    gap: 10px;
+    align-items: start;
+  }
+  .ob-option > svg {
+    margin-top: var(--s-1);
+  }
+  .ob-option .ob-mark {
+    width: 30px;
+    height: 30px;
   }
 }
 body:has(.guide-signin) .ds-topbar {

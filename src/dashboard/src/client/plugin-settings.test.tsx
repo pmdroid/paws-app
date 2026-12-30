@@ -4,7 +4,7 @@ import { waitFor } from "../../../../test/wait-for";
 import { takePluginsNote } from "./plugin-requests";
 import { mountPluginPage } from "./plugin-settings";
 import { unmountReactRoots } from "./react-roots";
-import { renderSettingsPage, setSettingsAdmin } from "./settings-pages";
+import { renderSettingsPage, setPersonalAgents, setSettingsAdmin } from "./settings-pages";
 import { settleReactWork } from "./settle-react";
 
 const ENGINE = "https://paws.example.test";
@@ -134,6 +134,7 @@ afterEach(async () => {
   await settleReactWork();
   await unmountReactRoots();
   setSettingsAdmin(true);
+  setPersonalAgents(true, true);
   globalThis.fetch = realFetch;
   for (const [name, value] of saved) host[name] = value;
   saved.clear();
@@ -603,6 +604,7 @@ test("the installed agent lists its real models, provider and payment settings",
   await open("agent-provider:editor");
   await shows("Fast model");
   expect(status()).toContain("Supported models");
+  expect(status()).toContain("Personal sign-in");
   expect(status()).toContain("low · high");
   expect(
     document.querySelector('#plugin-status a[href="/workspace/plugins/inference-provider/north"]')
@@ -611,4 +613,13 @@ test("the installed agent lists its real models, provider and payment settings",
   expect(
     document.querySelector('#plugin-status a[href="/workspace/agent-accounts"]')?.textContent,
   ).toContain("Accounts & payment");
+});
+
+test("workspace-paid plugins show the payer without offering personal sign-in", async () => {
+  setPersonalAgents(false);
+  entries = [{ ...harbor, id: "inference-provider:north", label: "North" }];
+  await open("inference-provider:north");
+  await shows("Workspace pays");
+  expect(status()).toContain("Accounts & payment");
+  expect(status()).not.toContain("Your agent accounts");
 });

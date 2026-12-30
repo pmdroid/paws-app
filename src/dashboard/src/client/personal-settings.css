@@ -361,12 +361,21 @@
   color: var(--accent-fg);
   font-size: var(--t-meta);
 }
+.personal-settings [data-sign-in-option] .ds-hint [data-option-link] {
+  display: block;
+  width: fit-content;
+}
+.personal-token-actions:has([open]) .ds-status {
+  display: none;
+}
+.personal-token-actions,
 .provider-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2) var(--s-4);
   align-items: center;
 }
+.personal-settings .acct-group .ds-setting:has(.personal-token-actions),
 .personal-settings .acct-group[data-providers] .ds-setting:has(.acct-form),
 .personal-settings .acct-group[data-providers] .ds-setting:has(.provider-actions) {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
@@ -376,6 +385,7 @@
   min-width: 0;
 }
 @container (max-width:600px) {
+  .personal-settings .acct-group .ds-setting:has(.personal-token-actions),
   .personal-settings .acct-group[data-providers] .ds-setting:has(.acct-form),
   .personal-settings .acct-group[data-providers] .ds-setting:has(.provider-actions) {
     grid-template-columns: minmax(0, 1fr);
