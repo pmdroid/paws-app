@@ -192,11 +192,13 @@ const setup = issueApi(
 
 const detailed = async (page: Page) => {
   await showIssueView(page, "detailed");
-  // Why: The previous Detailed view opens the meter automatically.
   if (!(await page.locator(".issue-meter[open]").isVisible())) {
     if (await page.locator(".work-details-open").isVisible())
       await page.locator(".work-details-open").click();
-    await page.locator(".issue-meter > summary").click();
+    const usage = page.locator(".issue-rail-usage");
+    if (!(await usage.evaluate((element) => element.hasAttribute("open"))))
+      await usage.locator("summary").first().click();
+    await page.getByRole("button", { name: "Time and cost breakdown" }).click();
   }
   await page.locator(".issue-meter[open]").waitFor();
 };
