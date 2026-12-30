@@ -204,8 +204,8 @@ For F45, take the first matching row. Sample 1,799,999 ms, 1,800,000 ms and 1,80
 | Remaining merge queue item or merge queue checkpoint                         | reverify    | Check the candidate again.                                           |
 | Runner holds verifying work                                                  | reverify    | Check the candidate again.                                           |
 | Runner holds other resumable work                                            | resume      | Reattach in a fresh session using the supplied checkpoint.           |
+| Verifying with a verifying checkpoint and a nonempty work-in-progress commit | reverify    | Recheck the candidate without spending a turn resume.                |
 | Prior recovery less than 30 minutes ago, missing elapsed time counts as zero | ask_restart | Wait for the owner.                                                  |
-| Verifying with a verifying checkpoint and a nonempty work-in-progress commit | reverify    | Mark verification as resumed.                                        |
 | Other resumable work                                                         | resume      | Start a fresh session using the supplied checkpoint, including null. |
 
 ## Fixture choices

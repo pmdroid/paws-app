@@ -22,7 +22,7 @@ import {
   saveCheckpoint,
   type Db,
 } from "../src/db";
-import { attachOrchestrator, questionEffects } from "../src/loop";
+import { askSteps, attachOrchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { answerPg as answer } from "./questions";
 import { workspaceAdmission } from "./fake-workspace";
@@ -211,10 +211,20 @@ describe("restart hold", () => {
       expect(await db.run((q) => q.all(q.orm.select().from(q.t.restartHold)))).toEqual([]);
       expect(await executions(db)).toHaveLength(1);
       expect((await executions(db))[0]?.jobKey).toStartWith("resume:answer:");
-      await applyWorkItemEvent(db, "item", "blocking_question");
+      await applyWorkItemEvent(db, "item", "dispatched");
+      await db.transaction((q) =>
+        askSteps(
+          q,
+          { itemId: item.id, runId: item.currentRunId, sessionId: item.sessionId },
+          "agent",
+          "Which direction?",
+          { now: reply.now + 1 },
+        ),
+      );
       await recoverOnStartup(db, reply.now + 1);
       expect(await liveAsks(db)).toEqual([]);
       expect(await actionableQuestions(db)).toEqual([]);
+      expect((await findOpenQuestion(db, item.sessionId))?.body).toBe("Which direction?");
     },
   );
 

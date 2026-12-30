@@ -70,11 +70,11 @@ test("restart decisions match all ordered rules across checkpoint and retry boun
       { matches: merge || checkpoint?.phase === "merge_queue" },
       { matches: runnerHoldsWork && verify },
       { matches: runnerHoldsWork, extra: { ...resume, reattach: true } },
-      { matches: recoveryAttempts > 0 && (sinceResumeMs ?? 0) < 1800000 },
       {
         matches: verify && checkpoint?.phase === "verifying" && !!checkpoint.wipCommit,
         extra: { resumed: true },
       },
+      { matches: recoveryAttempts > 0 && (sinceResumeMs ?? 0) < 1800000 },
       { matches: true, extra: resume },
     ];
     const rule = cases.findIndex((c) => c.matches);
