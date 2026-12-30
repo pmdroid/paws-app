@@ -1,3 +1,4 @@
+import { answerStoppedBlockersSteps } from "./stopped-blockers";
 import { applyVmRetrySteps } from "./vm-retry";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
 import { SLOW_CI_REASON } from "./merge-jobs";
@@ -527,7 +528,10 @@ export function questionEffects(
       });
     },
     agent: resume,
-    clarification: resume,
+    clarification: function* (q, question) {
+      if (!(yield* answerStoppedBlockersSteps(q, question, input.now, commandInstance(store))))
+        yield* resume(q, question);
+    },
     repository: resume,
     "ci-help": mergeHelp,
     "closeout-help": closeoutHelp,
