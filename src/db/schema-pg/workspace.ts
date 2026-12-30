@@ -36,18 +36,9 @@ export const workspace = pgTable(
     linearOrganizationId: text("linear_organization_id"),
     name: text().notNull(),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
-    pullRequestReady: text("pull_request_ready").notNull().default("green_and_quiet"),
-    pullRequestQuietMinutes: integer("pull_request_quiet_minutes").notNull().default(10),
     findingGroupingOff: integer("finding_grouping_off").notNull().default(0),
   },
-  (table) => [
-    check(
-      "workspace_ready_mode",
-      sql`pull_request_ready IN ('green_and_quiet','checks_passed','never')`,
-    ),
-    check("workspace_quiet_minutes", sql`pull_request_quiet_minutes BETWEEN 1 AND 120`),
-    unique().on(table.linearOrganizationId),
-  ],
+  (table) => [unique().on(table.linearOrganizationId)],
 );
 
 export const workspaceUser = pgTable(

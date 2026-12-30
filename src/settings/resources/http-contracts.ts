@@ -214,26 +214,7 @@ export const metricContracts = {
     responses: { 200: report, ...load, 400: errorBody },
   }),
 };
-const readyChoice = z
-  .object({
-    mode: z.enum(["green_and_quiet", "checks_passed", "never"]),
-    minutes: z.number().int().min(1).max(120),
-  })
-  .strict();
 export const resourceContracts = {
-  pullReady: route({
-    method: "GET",
-    path: "/api/settings/pull-request-ready",
-    summary: "Read workspace draft policy",
-    responses: { 200: readyChoice, ...read },
-  }),
-  savePullReady: route({
-    method: "PUT",
-    path: "/api/settings/pull-request-ready",
-    summary: "Save workspace draft policy",
-    request: readyChoice,
-    responses: { 200: readyChoice, 400: errorBody, ...read },
-  }),
   storage: route({
     method: "GET",
     path: "/api/settings/storage",

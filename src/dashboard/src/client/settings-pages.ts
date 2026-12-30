@@ -57,10 +57,10 @@ export const WORKSPACE_PAGES = [
   {
     id: "merging",
     name: "Merging",
-    description: "Choose when drafts become ready and how accepted pull requests reach main.",
+    description:
+      "Choose how accepted pull requests reach main. An item keeps the settings it had when it started.",
 
     sections: [
-      "Draft pull requests",
       "Merge lanes",
       "Merge order",
       "Merges at once in a lane",
@@ -364,8 +364,7 @@ const mountPoint = (id: string, className = "") =>
 const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => string> = {
   overview: () => mountPoint("settings-overview"),
   helpers: () => mountPoint("helper-settings", "agent-settings"),
-  merging: () =>
-    mountPoint("pull-ready-settings", "pull-ready-settings") + mountPoint("merge-settings"),
+  merging: () => mountPoint("merge-settings"),
   brief: () =>
     mountPoint("brief-settings", "settings-instructions") +
     mountPoint("skill-settings", "settings-instructions") +

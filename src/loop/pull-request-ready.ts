@@ -1,4 +1,4 @@
-import { markedReadySteps, pullPreferenceSteps, type Db, type ReadyChoice } from "../db";
+import { markedReadySteps, pullDraftSteps, type Db } from "../db";
 import type { MergePublication, MergeStep } from "../merge";
 import { readyValue } from "../git";
 import type { FailedCiCheck } from "../merge";
@@ -8,21 +8,18 @@ import { isPawsComment } from "./review-replies";
 type MergeSettings = ReturnType<
   typeof import("../repository-config").resolveRepositoryMergeSettings
 >;
-export function readyPolicy(
-  defaults: ReadyChoice,
-  policy: MergeSettings["readyForReview"],
-): ReadyChoice {
-  if (!policy) return defaults;
+export function readyPolicy(policy: MergeSettings["readyForReview"]) {
   return {
-    mode: policy.mode,
-    minutes:
-      policy.mode === "green_and_quiet"
-        ? (policy.quiet_minutes ?? defaults.minutes)
-        : defaults.minutes,
+    mode: policy?.mode ?? "green_and_quiet",
+    minutes: policy?.mode === "green_and_quiet" ? (policy.quiet_minutes ?? 10) : 10,
   };
 }
 
-export function readyAfter(preference: ReadyChoice, green: boolean, last: number) {
+export function readyAfter(
+  preference: ReturnType<typeof readyPolicy>,
+  green: boolean,
+  last: number,
+) {
   if (preference.mode === "checks_passed") return 0;
   if (preference.mode === "never" || !green) return Infinity;
   return last + preference.minutes * 60000;
@@ -38,7 +35,7 @@ export async function waitForReady(
   fix: (checks: FailedCiCheck[]) => Promise<boolean>,
 ): Promise<MergeStep | null> {
   const { host, change, head, signal } = published;
-  const { pull, defaults } = await store.run((q) => pullPreferenceSteps(q, itemId));
+  const pull = await store.run((q) => pullDraftSteps(q, itemId));
   if (!pull || pull.pullNumber !== change.number) return null;
   const call = { signal };
   const current = readyValue(await host.changes.read(change, call));
@@ -59,7 +56,7 @@ export async function waitForReady(
   }
   if (pull.readyMarkedAt !== null || pull.draft === 0) return manual;
   const config = await settings();
-  const preference = readyPolicy(defaults, config.readyForReview);
+  const preference = readyPolicy(config.readyForReview);
   if (preference.mode === "never")
     return unsupported
       ? wait("This repository has no drafts. Merge the pull request manually.")

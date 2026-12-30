@@ -109,7 +109,6 @@ import {
   SKILL_SETTINGS_PATH,
   handleQueueSettingsRequest,
   REQUIRED_ACCOUNTS_PATH,
-  handlePullReady,
   handleRequiredAccountsRequest,
   handleMergeSettingsRequest,
   type MergeSettingsOptions,
@@ -863,7 +862,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             path.startsWith(ISSUE_SOURCES_PATH + "/") &&
             /^\/[a-z][a-z0-9-]*\/callback$/.test(path.slice(ISSUE_SOURCES_PATH.length))
           ) &&
-          path !== "/api/settings/pull-request-ready" &&
           path !== ISSUE_VM_OWN_SPEND_PATH &&
           path !== PLUGIN_ACTIONS_PATH &&
           path !== PLUGIN_VALUES_PATH) ||
@@ -1390,8 +1388,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     }))!;
   }
 
-  if (path === "/api/settings/pull-request-ready" && principal && secrets.store)
-    return handlePullReady(request, secrets.store, principal, csrfToken, workspace?.origin);
   if (path === REQUIRED_ACCOUNTS_PATH && principal && secrets.agentSettings && secrets.store) {
     return handleRequiredAccountsRequest(request, {
       store: secrets.store,

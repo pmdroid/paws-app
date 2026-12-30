@@ -1,5 +1,5 @@
 {
-  "id": "7596077e-d160-4ece-8379-009fa47a6164",
+  "id": "5ed1278d-7bdd-4691-88b0-99d75fc880e0",
   "prevId": "ace75f63-ed6c-44cf-b604-473f0df3539e",
   "version": "7",
   "dialect": "postgresql",
@@ -18345,20 +18345,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "pull_request_ready": {
-          "name": "pull_request_ready",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'green_and_quiet'"
-        },
-        "pull_request_quiet_minutes": {
-          "name": "pull_request_quiet_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 10
-        },
         "finding_grouping_off": {
           "name": "finding_grouping_off",
           "type": "integer",
@@ -18380,16 +18366,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "workspace_ready_mode": {
-          "name": "workspace_ready_mode",
-          "value": "pull_request_ready IN ('green_and_quiet','checks_passed','never')"
-        },
-        "workspace_quiet_minutes": {
-          "name": "workspace_quiet_minutes",
-          "value": "pull_request_quiet_minutes BETWEEN 1 AND 120"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.workspace_access_audit": {
@@ -19104,18 +19081,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "pull_request_ready": {
-          "name": "pull_request_ready",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pull_request_quiet_minutes": {
-          "name": "pull_request_quiet_minutes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
         "linear_session_detail": {
           "name": "linear_session_detail",
           "type": "text",
@@ -19177,14 +19142,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "workspace_member_ready_mode": {
-          "name": "workspace_member_ready_mode",
-          "value": "pull_request_ready IN ('green_and_quiet','checks_passed','never')"
-        },
-        "workspace_member_quiet_minutes": {
-          "name": "workspace_member_quiet_minutes",
-          "value": "pull_request_quiet_minutes BETWEEN 1 AND 120"
-        },
         "workspace_member_check_1": {
           "name": "workspace_member_check_1",
           "value": "role IN ('owner','admin','member','observer')"

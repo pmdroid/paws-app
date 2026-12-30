@@ -1,4 +1,3 @@
-import { initializePullRequests } from "./pull-request-settings";
 import { createWorkspaceRelated } from "./workspace-related";
 import { createAgentAccountSettings } from "./agent-account-settings";
 import { mountHelpers } from "./helper-settings";
@@ -65,9 +64,6 @@ export function createSettingsMounts(paint: () => void, open: (path: string) => 
       if (skillsRoot) skillSettings.mount(skillsRoot, engine);
       const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
       mergeSettings.mount(mergeRoot, engine);
-      const readyRoot = document.querySelector<HTMLElement>("#pull-ready-settings");
-      if (readyRoot && engine && !readyRoot.hasChildNodes())
-        initializePullRequests(readyRoot, engine);
       const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
       if (hooksRoot) hookSettings.mount(hooksRoot, engine);
       const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
