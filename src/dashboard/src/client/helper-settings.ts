@@ -124,7 +124,7 @@ function fields(data: Helpers) {
   ${settingsRow(
     {
       label: "Workspace key",
-      hint: "Helpers choose the kind of work and repository, describe repositories, group findings and suggest rules. The workspace's provider key pays for them, also when each member pays for their own work.",
+      hint: "Helpers choose the kind of work and repository, group findings and suggest rules. The workspace's provider key pays for them, also when each member pays for their own work.",
     },
     `<p role="status">${states[data.status](data)}</p><p class="ds-hint">Without helpers, new work starts as a code task and Paws asks which repository to use.</p>`,
   )}

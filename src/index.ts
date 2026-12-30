@@ -32,7 +32,6 @@ import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
 import { browserSetup, deploymentSettings, pendingLink, seedPreset } from "./first-run";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
-import { createRepositorySummaries } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -1124,12 +1123,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
-  const repositorySummaries = createRepositorySummaries({
-    store,
-    codeHost: repositoryHost,
-    readConfig: readRepositoryConfig,
-    secretsDir: paths.secretsDir,
-  });
   const probeCollection = createProbeCollection({
     store,
     plugin: () => extensions.suggestions,
@@ -1163,10 +1156,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       queue: "repository.catalog.refresh",
       everyMs: 600_000,
       atStartup: true,
-      run: async (signal) => {
+      run: async () => {
         // Why: Without a code host there is nothing to read, and the saved repositories must stay.
         if (codeHost) await refreshRepositoryCatalog(store, listCatalog);
-        await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
   const pluginPackages = createPluginPackages({
