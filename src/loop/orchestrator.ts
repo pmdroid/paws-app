@@ -522,6 +522,7 @@ import {
   readSettingSectionsSteps,
   setItemBranchNameSteps,
   emitJobReady,
+  whileJobSlotReleased,
   fixRoundsSteps,
   restartsSinceHumanTurnSteps,
   type Db,
@@ -703,7 +704,13 @@ import {
   repositoryCommentFilter,
   type PullCommentFilter,
 } from "./pull-comments";
-import { artifactScreenshots, pullRequestScreenshots } from "./pull-screenshots";
+import {
+  pullRequestEvidenceSection,
+  runEvidenceUpload,
+  showEvidenceUploads,
+  uploadPullRequestEvidenceSteps,
+} from "./evidence-uploads";
+import { pullRequestScreenshots } from "./pull-screenshots";
 import { closeoutEvidence, publishCloseoutArtifact } from "./pull-request-artifact";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
@@ -1213,6 +1220,7 @@ export class Orchestrator {
     { journal: (line) => (this.options.journal ?? journal)(line) },
   );
   private shuttingDown = false;
+  private lastUpload: Promise<unknown> = Promise.resolve();
   private readonly repositoryAdmissions = new Map<
     string,
     {
@@ -1739,6 +1747,33 @@ export class Orchestrator {
           this.now(),
           PULL_REVIEW_POLL_MS,
         );
+    });
+    jobs.register(JOB_KIND.evidenceUpload, async (job, context) => {
+      const uploadId = readString(job.payload, "uploadId");
+      const attempt = (job.payload as { attempt?: unknown }).attempt;
+      if (!uploadId || typeof attempt !== "number") return;
+      const run = async () => {
+        if (!(await context.isCurrent())) return;
+        await runEvidenceUpload({
+          store: this.store,
+          job: { uploadId, attempt },
+          storage: this.evidenceStorage(),
+          hostFor: async (item, destination) => {
+            const repository = await this.repositoryForItem(item);
+            return repository && repositoryIdOf(repository) === destination
+              ? this.codeHost(repository)
+              : null;
+          },
+          now: () => this.now(),
+          signal: context.signal,
+        });
+      };
+      // Why: One file at a time keeps one file in memory, and without a job slot no other work waits for it.
+      await whileJobSlotReleased(() => {
+        const upload = this.lastUpload.then(run);
+        this.lastUpload = upload.catch(() => undefined);
+        return upload;
+      });
     });
     this.options.outbox.setHandler((message) => {
       if (message.target !== "github")
@@ -7835,10 +7870,11 @@ export class Orchestrator {
     if (newPublication)
       await (await openSessionProgress(this.sessionActivityState(), item))?.phase("publishing");
     const draft = facts.draft;
-    const committed = await pullRequestScreenshots({
+    const storage = this.evidenceStorage();
+    const screenshots = await pullRequestScreenshots({
       db: this.store,
       itemId: item.id,
-      storage: this.evidenceStorage(),
+      storage,
       store: (files) =>
         github.storeEvidenceFiles({
           issue: item.key,
@@ -7848,6 +7884,7 @@ export class Orchestrator {
       ...(this.options.journal ? { journal: this.options.journal } : {}),
     });
     if (await this.stopped(item.id)) return { kind: "obsolete" };
+    const knownPull = item.linkedPull?.number ?? facts.pull?.pullNumber;
     const report = {
       closeout: formatStoredPullRequestCloseout(summary, riskLine(risk)),
       visualReview: await visualReviewPullRequestNote(
@@ -7856,7 +7893,14 @@ export class Orchestrator {
         this.options.evidence?.publicUrl ?? null,
         this.now(),
       ),
-      screenshots: committed.section,
+      screenshots: await pullRequestEvidenceSection({
+        store: this.store,
+        host: configuredHost,
+        itemId: item.id,
+        ref: knownPull === undefined ? null : { repository: repositoryName, number: knownPull },
+        storage,
+        screenshots,
+      }),
       credit: policy ? policyPullRequestCredit(policy) : "",
       findings: openFindingsSection(open),
     };
@@ -7990,15 +8034,6 @@ export class Orchestrator {
           ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
           linked: Boolean(item.linkedPull),
           report,
-          attachments: (attach) =>
-            artifactScreenshots({
-              db: this.store,
-              itemId: item.id,
-              storage: this.evidenceStorage(),
-              committed,
-              attach,
-              ...(this.options.journal ? { journal: this.options.journal } : {}),
-            }),
           shown: published.evidence,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         })
@@ -8006,6 +8041,7 @@ export class Orchestrator {
     const current = await this.store.run((q) => this.publicationStateSteps(q, item.id));
     if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
     const now = () => this.now();
+    const pullRef = { repository: repositoryName, number: published.pull.number };
     await this.store.transaction(function* (q) {
       if (newPublication)
         yield* recordItemCandidateSteps(
@@ -8042,7 +8078,27 @@ export class Orchestrator {
           },
           now(),
         );
+      if (storage)
+        yield* uploadPullRequestEvidenceSteps(q, { itemId: item.id, ref: pullRef }, now());
     });
+    emitJobReady(this.store);
+    // Why: An upload that settled during this publication wrote its link into the text that this one replaced.
+    await showEvidenceUploads({
+      store: this.store,
+      host: configuredHost,
+      itemId: item.id,
+      ref: pullRef,
+      now: now(),
+      signal: live.controller.signal,
+    }).catch((error: unknown) =>
+      journalCaught(
+        error,
+        "orchestrator.publishForMerge.showEvidenceUploads",
+        item.id,
+        "keeping the links in Paws",
+        this.options.journal,
+      ),
+    );
     if (risk?.tier === "high")
       await this.riskDisplayReader.remember(
         item.id,

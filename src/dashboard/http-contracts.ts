@@ -337,6 +337,14 @@ const evidence = z.object({
   publishedAt: text,
   publisher: text,
   verdict: z.enum(view.VERDICT_DECISIONS).optional(),
+  upload: z
+    .object({
+      id: text,
+      state: z.enum(view.EVIDENCE_UPLOAD_STATES),
+      url: nullable,
+      error: nullable,
+    })
+    .optional(),
 });
 const evidenceHead = { ...resource, project: workspace };
 const checkLog = z.object({

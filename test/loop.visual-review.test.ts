@@ -35,7 +35,10 @@ import {
   type FakeCloseoutGate,
 } from "../src/closeout";
 import { createEvidenceStore } from "../src/evidence";
-import { createFakeGitHub } from "../packages/plugin-github/src/github";
+import {
+  createFakeGitHub,
+  createFakePullRequestArtifactAttachments,
+} from "../packages/plugin-github/src/github";
 import { VISUAL_REVIEW_NEEDS_LINK, type AgentLaunch } from "../src/loop";
 import { restartSteps } from "../src/loop/operations";
 import { addTestMember } from "./saved-work-item";
@@ -255,6 +258,11 @@ test("Approve on the page records the approval, passes the check and opens the p
     expect(body).toContain(`Visual review accepted by Ada in Paws for ${wip!.slice(0, 7)}.`);
     for (const shot of await listEvidence(f.db, item.id))
       expect(body).toContain(`[${shot.displayName}](<https://paws.example/evidence/${shot.id}>)`);
+    await f.driveUntil(async () => (await f.pullBody()).includes("/user-attachments/assets/2)"));
+    expect(f.attachments.uploads).toHaveLength(2);
+    expect(await f.pullBody()).toContain(
+      "![shot-1.png](https://github.com/user-attachments/assets/1)\n\n![shot-2.png](https://github.com/user-attachments/assets/2)\n\n<!-- /paws:evidence -->",
+    );
     expect(f.prompts).toHaveLength(1);
     expect(await f.questions()).toHaveLength(1);
     expect((await getWorkItem(f.db, item.id))?.state).not.toBe("awaiting_input");
@@ -1103,6 +1111,8 @@ async function pausedForReview(
     now: () => clock.now() + spacing,
   });
   const github = createFakeGitHub();
+  const attachments = createFakePullRequestArtifactAttachments();
+  const client = githubClient(layout.bare, github);
   const results: string[] = [];
   const prompts: string[] = [];
   const implementResults: string[] = [];
@@ -1160,7 +1170,12 @@ async function pausedForReview(
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
-      client: githubClient(layout.bare, github),
+      client: {
+        request: async (request) =>
+          request.path === "/repos/pmdroid/paws-demo"
+            ? { status: 200, body: { id: 42 } }
+            : (attachments.respond(request) ?? client.request(request)),
+      },
     })),
     launch,
     ...(options.gate ? { closeoutGate: () => options.gate! } : {}),
@@ -1206,6 +1221,15 @@ async function pausedForReview(
       }
     },
     github,
+    attachments,
+    async pullBody() {
+      const answer = await client.request({
+        method: "GET",
+        path: "/repos/pmdroid/paws-demo/pulls/1",
+        token: "",
+      });
+      return (answer.body as { body: string }).body;
+    },
     prompts,
     orchestrator,
     evidenceRoot,

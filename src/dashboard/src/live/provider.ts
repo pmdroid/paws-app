@@ -45,6 +45,7 @@ import {
   listMcpWorkOriginViewsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
+  listEvidenceUploadsSteps,
   listRunsForItemsSteps,
   listLinearTurnsForItemsSteps,
   listTaskBlockersOfSteps,
@@ -1618,7 +1619,7 @@ async function evidenceFor(
   withVerdicts = false,
 ): Promise<StatusEvidence[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const { stored, runs, decisions } = await store.run(function* (q) {
+  const { stored, runs, decisions, uploads } = await store.run(function* (q) {
     const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
     const found = new Map<string, StoredRun | null>(
       (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
@@ -1626,8 +1627,12 @@ async function evidenceFor(
     for (const row of [...rows.values()].flat())
       if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
     const decided = withVerdicts ? yield* latestCloseoutDecisionsSteps(q, [...rows.keys()]) : null;
-    return { stored: rows, runs: found, decisions: decided };
+    const sent = yield* listEvidenceUploadsSteps(q, [...rows.keys()]);
+    return { stored: rows, runs: found, decisions: decided, uploads: sent };
   });
+  const uploadOf = new Map(
+    uploads.map(({ evidenceId, id, state, url, error }) => [evidenceId, { id, state, url, error }]),
+  );
   const verdictOf = (itemId: string, head: string) => {
     const decision = decisions?.get(`${itemId} ${head}`);
     const verdict = decision === undefined ? null : decisionOf(decision ?? "running");
@@ -1648,6 +1653,7 @@ async function evidenceFor(
       publishedAt: new Date(row.createdAt).toISOString(),
       publisher: agentName(store, runs.get(row.runId)?.agent ?? "paws"),
       ...verdictOf(itemId, row.headCommit),
+      ...(uploadOf.has(row.id) ? { upload: uploadOf.get(row.id)! } : {}),
     })),
   );
   return evidence.sort(

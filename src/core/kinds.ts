@@ -12,6 +12,7 @@ export const JOB_KIND = {
   pullReview: "github.pull_review",
   pullComments: "github.pull_comments",
   ciHistory: "github.ci_history",
+  evidenceUpload: "evidence.upload",
   itemLimitsSaved: "item.limits_saved",
   workSchedule: "work.schedule",
   workLiveness: "work.liveness",

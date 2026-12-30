@@ -12,4 +12,7 @@ export const EVIDENCE_ROUTES: RouteEntry[] = [
     member: 200,
   }),
   api("GET HEAD", "/api/evidence/*", "preserved", "src/evidence"),
+  api("POST", "/api/evidence-uploads/retry", "preserved", "src/evidence", {
+    sample: "/api/evidence-uploads/retry",
+  }),
 ];

@@ -255,7 +255,7 @@ export function gitHubParts(
     attach: (ref, file, call) =>
       on(ref, call, async (repo) => {
         const problem = attachmentProblem(file.name, file.contentType, file.bytes.byteLength);
-        if (problem) throw new Refusal(problem);
+        if (problem) return { outcome: "unsupported", message: problem };
         const { id } = await repo.get("", z.object({ id: z.number() }));
         return uploadPullRequestArtifactAttachment({
           ...repo,

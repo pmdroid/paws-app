@@ -6,6 +6,7 @@ import type {
   EvidenceMetadataResponse,
   ItemState,
   StatusEvidence,
+  StatusEvidenceUpload,
   StatusRun,
   VerdictDecision,
 } from "../contract";
@@ -142,6 +143,31 @@ function verdictGlyph(evidence: StatusEvidence): string {
   return statusGlyph({ state, label });
 }
 
+const UPLOADS: Record<StatusEvidenceUpload["state"], [ItemState, string]> = {
+  waiting: ["queued", "Waiting to upload"],
+  sending: ["running", "Uploading"],
+  confirmed: ["merged", "Uploaded"],
+  failed: ["needs_human", "Upload failed"],
+  unsupported: ["stopped", "Not supported"],
+  uncertain: ["needs_human", "Upload uncertain"],
+};
+
+export function uploadStatus({ upload }: StatusEvidence): string {
+  if (!upload) return "";
+  const [state, label] = UPLOADS[upload.state];
+  const glyph = statusGlyph({ state, label });
+  if (upload.url && /^https?:\/\//.test(upload.url))
+    return `<a href="${esc(upload.url)}" target="_blank" rel="noreferrer" title="In a private repository, only people with access to it can open this link.">${glyph}</a>`;
+  const retry =
+    upload.state === "failed"
+      ? ` <button type="button" class="evidence-copy" data-action="evidence-upload-retry" data-upload="${esc(upload.id)}">Try again</button>`
+      : "";
+  return `<span title="${esc(upload.error ?? "")}">${glyph}</span>${retry}`;
+}
+
+export const uploadProblem = ({ upload }: StatusEvidence): string =>
+  upload?.error ? `<p class="evidence-note">${esc(upload.error)}</p>` : "";
+
 function issueLink(evidence: StatusEvidence): string {
   return `<a class="evidence-mono" data-issue-link href="${esc(routeHref({ view: "issues", id: evidence.itemId }))}">${esc(evidence.itemId)}</a>`;
 }
@@ -158,7 +184,17 @@ function publishedAge(evidence: StatusEvidence, generatedAt: string): string {
   return `<time datetime="${esc(evidence.publishedAt)}" title="${esc(new Date(evidence.publishedAt).toLocaleString())}">${esc(compactAge(Date.parse(generatedAt) - Date.parse(evidence.publishedAt)))}</time>`;
 }
 
-const EVIDENCE_COLUMNS = ["Issue", "File", "Kind", "Check", "Attempt", "Commit", "Verdict", "Age"];
+const EVIDENCE_COLUMNS = [
+  "Issue",
+  "File",
+  "Kind",
+  "Check",
+  "Attempt",
+  "Commit",
+  "Verdict",
+  "Pull request",
+  "Age",
+];
 
 function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
   const cells = [
@@ -169,6 +205,7 @@ function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
     String(entry.attempt),
     commitLabel(entry),
     verdictGlyph(entry),
+    uploadStatus(entry),
     publishedAge(entry, generatedAt),
   ];
   return gridRow(
@@ -184,6 +221,7 @@ function evidenceRow(entry: StatusEvidence, generatedAt: string): string {
           entry.checkId,
           entry.headCommit,
           entry.verdict ? VERDICTS[entry.verdict][1] : "",
+          entry.upload ? UPLOADS[entry.upload.state][1] : "",
         ]
           .join(" ")
           .toLowerCase(),
@@ -252,13 +290,14 @@ export function renderEvidencePage(
     `<span data-evidence-measure="${esc(evidence.id)}" data-evidence-kind="${evidence.kind}">${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span>`,
     `<span title="${esc(evidence.mediaType)}">${esc(sizeLabel(evidence.sizeBytes))}</span>`,
     publishedAge(evidence, page.generatedAt),
+    ...(evidence.upload ? [uploadStatus(evidence)] : []),
   ];
   return `<div data-design-primitive><article class="proof-page" data-proof-item="${esc(evidence.itemId)}">
   ${heading("Evidence", evidence.itemId + " · " + page.project.repo, `<a ${actionStyle("outline")} data-issue-link href="${issue}">${icon(ArrowLeft)}Back to issue</a>`)}
   <div class="ov-top"><div class="line ov-tabs">${tabs}</div><small data-review-count role="status"></small></div>
   <div class="proof-body"><div>
    <div class="line proof-head"><h2>${title(evidence)}</h2><a class="line ml-auto" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">${icon(Download)}Download</a></div>
-   <details id="proof-details" class="proof-details"><summary>File details</summary><div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div><p>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</p>
+   <details id="proof-details" class="proof-details"><summary>File details</summary><div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div>${uploadProblem(evidence)}<p>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</p>
    <div class="line"><button ${actionStyle("outline")} type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a ${actionStyle("outline")} href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></details>
    <figure class="proof-media"><div id="evidence-player" data-evidence="${esc(evidence.id)}"></div></figure>
    <div class="line proof-foot"><small>${esc(evidence.displayName)} · <span data-evidence-measure="${esc(evidence.id)}" data-evidence-kind="${evidence.kind}">${esc(mediaSummary(evidence.kind, info.get(evidence.id)))}</span></small>

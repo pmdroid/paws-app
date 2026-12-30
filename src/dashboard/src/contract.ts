@@ -1983,6 +1983,22 @@ export interface StatusTrackerAlert {
 export const EVIDENCE_KINDS = ["video", "image"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
+export const EVIDENCE_UPLOAD_STATES = [
+  "waiting",
+  "sending",
+  "confirmed",
+  "failed",
+  "unsupported",
+  "uncertain",
+] as const;
+
+export interface StatusEvidenceUpload {
+  id: string;
+  state: (typeof EVIDENCE_UPLOAD_STATES)[number];
+  url: string | null;
+  error: string | null;
+}
+
 export interface StatusEvidence {
   id: string;
   itemId: string;
@@ -1997,6 +2013,7 @@ export interface StatusEvidence {
   publishedAt: string;
   publisher: string;
   verdict?: VerdictDecision;
+  upload?: StatusEvidenceUpload;
 }
 
 export class DashboardContractError extends Error {
@@ -2406,6 +2423,17 @@ function readEvidence(input: unknown, path: string): StatusEvidence {
     ...(body.verdict === undefined
       ? {}
       : { verdict: oneOf(string(body, "verdict", path), VERDICT_DECISIONS, `${path}.verdict`) }),
+    ...(body.upload === undefined ? {} : { upload: readUpload(body.upload, `${path}.upload`) }),
+  };
+}
+
+function readUpload(input: unknown, path: string): StatusEvidenceUpload {
+  const body = object(input, path);
+  return {
+    id: text(body, "id", path),
+    state: oneOf(string(body, "state", path), EVIDENCE_UPLOAD_STATES, `${path}.state`),
+    url: optionalText(body, "url"),
+    error: optionalText(body, "error"),
   };
 }
 

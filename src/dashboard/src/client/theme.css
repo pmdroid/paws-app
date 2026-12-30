@@ -453,7 +453,7 @@ html.dark
 .evidence-row {
   grid-template-columns:
     88px minmax(0, 1fr) 56px minmax(72px, 160px) 56px 64px 136px
-    56px;
+    192px 56px;
   scroll-margin-block: calc(88px + var(--control)) var(--row);
 }
 .evidence-row.ds-column-head {
@@ -689,7 +689,7 @@ span.evidence-meta:has(> span),
 }
 @media (max-width: 1100px) {
   .evidence-row {
-    grid-template-columns: 88px minmax(0, 1fr) minmax(72px, 120px) 64px 136px 56px;
+    grid-template-columns: 88px minmax(0, 1fr) minmax(72px, 120px) 64px 136px 192px 56px;
   }
   .evidence-row > :is(:nth-child(3), :nth-child(5)) {
     display: none;
@@ -708,7 +708,7 @@ span.evidence-meta:has(> span),
   .evidence-row {
     grid-template-columns: 72px minmax(0, 1fr) auto 40px;
   }
-  .evidence-row > :is(:nth-child(4), :nth-child(6)) {
+  .evidence-row > :is(:nth-child(4), :nth-child(6), :nth-child(8)) {
     display: none;
   }
 }

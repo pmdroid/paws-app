@@ -1,12 +1,10 @@
-import { hostPart } from "../code-host";
 import { publishedPullRequestBody } from "../core";
 import { readyValue } from "../git";
 import { journalCaught } from "../journal";
 import type { ChangeRef, CodeHost } from "../plugins";
-import type { AttachScreenshot } from "./pull-screenshots";
 import { publishedMarker } from "./publish-change";
 
-type ReportHost = Pick<CodeHost, "changes" | "attach">;
+type ReportHost = Pick<CodeHost, "changes">;
 
 export type CloseoutReport = Record<
   "closeout" | "visualReview" | "screenshots" | "credit" | "findings",
@@ -19,7 +17,7 @@ export const closeoutEvidence = (r: CloseoutReport) =>
   join([r.closeout, r.visualReview, r.screenshots, r.credit, r.findings]);
 
 function shortCloseoutEvidence(shown: string, report: CloseoutReport, link: string): string | null {
-  const moved = join([report.closeout, report.visualReview, report.screenshots]);
+  const moved = join([report.closeout, report.visualReview]);
   if (!moved || !shown.startsWith(moved)) return null;
   return `${report.closeout.split("\n", 1)[0]}${link}${shown.slice(moved.length)}`;
 }
@@ -47,12 +45,6 @@ async function writeLinkedComment(
   return edits.some(({ each }) => each.body.includes(marker));
 }
 
-function attachTo(host: ReportHost, ref: ChangeRef): AttachScreenshot | null {
-  const attach = hostPart(host, "attach");
-  if ("state" in attach) return null;
-  return async (file) => readyValue(await attach(ref, file)).url;
-}
-
 export async function publishCloseoutArtifact(input: {
   host: ReportHost;
   pull: ChangeRef;
@@ -66,7 +58,6 @@ export async function publishCloseoutArtifact(input: {
   description?: string;
   linked?: boolean;
   report: CloseoutReport;
-  attachments?: (attach: AttachScreenshot) => Promise<string>;
   shown: string;
   journal?: (line: string) => void;
 }): Promise<string> {
@@ -87,11 +78,8 @@ export async function publishCloseoutArtifact(input: {
       input.journal,
     );
   try {
-    const attach = attachTo(host, pull);
-    const screenshots =
-      input.attachments && attach ? await input.attachments(attach) : report.screenshots;
     const artifact = await input.publishReport(
-      join([report.closeout, report.visualReview, screenshots, report.findings]),
+      join([report.closeout, report.visualReview, report.findings]),
     );
     const link = ` · [Closeout report](<${artifact.url}>)`;
     const evidence = shortCloseoutEvidence(shown, report, link);

@@ -921,7 +921,7 @@ describe("GitHub's optional parts", () => {
     expect(await host.threads!.list(change.ref)).toMatchObject({ known: false });
   });
 
-  test("it adds labels, asks reviewers and attaches a picture", async () => {
+  test("it adds labels, asks reviewers and attaches a picture, and says when it can't or doesn't know", async () => {
     const attachments = createFakePullRequestArtifactAttachments();
     const added: unknown[] = [];
     const { host, change, remote } = await opened(
@@ -954,12 +954,32 @@ describe("GitHub's optional parts", () => {
     const file = { name: "a.png", contentType: "image/png", bytes: new Uint8Array([1]) };
     expect(await host.attach!(change.ref, file)).toEqual({
       state: "ready",
-      value: { url: "https://github.com/user-attachments/assets/1" },
+      value: { outcome: "attached", url: "https://github.com/user-attachments/assets/1" },
     });
     expect(attachments.grants[0]?.path).toContain("/repositories/42/pulls/1/");
     expect(
       await host.attach!(change.ref, { ...file, name: "a.txt", contentType: "text/plain" }),
-    ).toMatchObject({ state: "refused" });
+    ).toMatchObject({ state: "ready", value: { outcome: "unsupported" } });
+    const huge = { ...file, bytes: new Uint8Array(10 * 1024 * 1024 + 1) };
+    expect(await host.attach!(change.ref, huge)).toMatchObject({
+      state: "ready",
+      value: { outcome: "unsupported", message: expect.stringContaining("over GitHub's limit") },
+    });
+    expect(attachments.calls).toEqual(["grant", "upload"]);
+    attachments.assetId = 7;
+    expect(await host.attach!(change.ref, file)).toMatchObject({ value: { id: "7" } });
+    attachments.uploadAnswer = { status: 422, message: "Not an image" };
+    expect(await host.attach!(change.ref, file)).toMatchObject({
+      state: "refused",
+      message: expect.stringContaining("Not an image"),
+    });
+    attachments.uploadAnswer = { status: 502 };
+    expect(await host.attach!(change.ref, file)).toMatchObject({
+      state: "ready",
+      value: { outcome: "unknown" },
+    });
+    attachments.grantAnswer = { status: 502 };
+    expect(await host.attach!(change.ref, file)).toMatchObject({ state: "unavailable" });
   });
 
   test("it reads code owners and who may push", async () => {

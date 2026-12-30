@@ -1574,6 +1574,14 @@ function onClick(event: MouseEvent): void {
     }
     return;
   }
+  if (action === "evidence-upload-retry") {
+    const button = target.closest<HTMLButtonElement>("button[data-upload]");
+    if (button && !button.disabled)
+      void saveWorkChoice(button, "/api/evidence-uploads/retry", {
+        uploadId: button.dataset.upload,
+      });
+    return;
+  }
   if (action === "work-archive") {
     const button = target.closest<HTMLButtonElement>("button[data-work-archive]");
     if (button && !button.disabled)

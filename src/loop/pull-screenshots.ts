@@ -1,30 +1,16 @@
 import { createHash } from "node:crypto";
 import { readEvidenceBytes, type EvidenceStorage } from "../evidence";
-import { listEvidenceSteps, type StoredEvidence, type Db } from "../db";
+import { type StoredEvidence, type Db } from "../db";
 import { journalCaught } from "../journal";
-import { rejectedEvidenceIdsSteps } from "../questions";
-import { EVIDENCE_INLINE_LIMITS } from "./artifacts";
+import { EVIDENCE_INLINE_LIMITS, evidenceFilesSteps } from "./artifacts";
 
 export const PULL_REQUEST_SCREENSHOT_LIMIT = 20;
-const ATTACHMENT_IMAGE_LIMIT = 10_000_000;
 
-export type PullRequestScreenshots = { section: string; rows: StoredEvidence[]; links: string[] };
-
-export type AttachScreenshot = (file: {
-  name: string;
-  contentType: string;
-  bytes: Uint8Array;
-}) => Promise<string>;
-
-const NO_SCREENSHOTS: PullRequestScreenshots = { section: "", rows: [], links: [] };
+export const screenshotLine = ({ displayName }: StoredEvidence, link: string) =>
+  `![${displayName.replace(/[\\[\]]/g, "\\$&")}](${link})`;
 
 const screenshotSection = (rows: StoredEvidence[], links: string[]) =>
-  [
-    "## Screenshots",
-    ...rows.map(
-      (row, index) => `![${row.displayName.replace(/[\\[\]]/g, "\\$&")}](${links[index]})`,
-    ),
-  ].join("\n\n");
+  ["## Screenshots", ...rows.map((row, index) => screenshotLine(row, links[index]!))].join("\n\n");
 
 const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
@@ -36,16 +22,10 @@ export async function pullRequestScreenshotRows(
   store: Db,
   itemId: string,
 ): Promise<StoredEvidence[]> {
-  const rejected = await store.run((q) => rejectedEvidenceIdsSteps(q, itemId));
-  const latest = new Map<string, StoredEvidence>();
-  for (const row of await store.run((q) => listEvidenceSteps(q, itemId)))
-    latest.set(JSON.stringify([row.checkId, row.displayName]), row);
-  return [...latest.values()]
+  return (await store.run((q) => evidenceFilesSteps(q, itemId)))
     .filter(
       (row) =>
-        !rejected.has(row.id) &&
-        EXTENSIONS[row.mediaType] !== undefined &&
-        row.sizeBytes <= EVIDENCE_INLINE_LIMITS.image,
+        EXTENSIONS[row.mediaType] !== undefined && row.sizeBytes <= EVIDENCE_INLINE_LIMITS.image,
     )
     .slice(0, PULL_REQUEST_SCREENSHOT_LIMIT);
 }
@@ -56,19 +36,18 @@ export async function pullRequestScreenshots(input: {
   storage: EvidenceStorage | undefined;
   store: (files: { bytes: Uint8Array; extension: string }[]) => Promise<string[]>;
   journal?: (line: string) => void;
-}): Promise<PullRequestScreenshots> {
+}): Promise<string> {
   const rows = await pullRequestScreenshotRows(input.db, input.itemId);
-  if (rows.length === 0 || input.storage === undefined) return NO_SCREENSHOTS;
+  if (rows.length === 0 || input.storage === undefined) return "";
   const storage = input.storage;
   try {
     const files = await Promise.all(
       rows.map(async (row) => ({
-        bytes: await readEvidence(input.db, storage, row),
+        bytes: await readPullRequestFile(input.db, storage, row),
         extension: EXTENSIONS[row.mediaType]!,
       })),
     );
-    const links = await input.store(files);
-    return { section: screenshotSection(rows, links), rows, links };
+    return screenshotSection(rows, await input.store(files));
   } catch (error) {
     journalCaught(
       error,
@@ -77,47 +56,11 @@ export async function pullRequestScreenshots(input: {
       undefined,
       input.journal,
     );
-    return NO_SCREENSHOTS;
+    return "";
   }
 }
 
-export async function artifactScreenshots(input: {
-  db: Db;
-  itemId: string;
-  storage: EvidenceStorage | undefined;
-  committed: PullRequestScreenshots;
-  attach: AttachScreenshot;
-  journal?: (line: string) => void;
-}): Promise<string> {
-  const { rows, links, section } = input.committed;
-  const storage = input.storage;
-  if (rows.length === 0 || storage === undefined) return section;
-  try {
-    const attached: string[] = [];
-    for (const [index, row] of rows.entries())
-      attached.push(
-        row.sizeBytes > ATTACHMENT_IMAGE_LIMIT
-          ? links[index]!
-          : await input.attach({
-              name: `${row.sha256}.${EXTENSIONS[row.mediaType]!}`,
-              contentType: row.mediaType,
-              bytes: await readEvidence(input.db, storage, row),
-            }),
-      );
-    return screenshotSection(rows, attached);
-  } catch (error) {
-    journalCaught(
-      error,
-      "orchestrator.pullRequestArtifact.attachments",
-      input.itemId,
-      "linking the committed screenshots",
-      input.journal,
-    );
-    return section;
-  }
-}
-
-async function readEvidence(
+export async function readPullRequestFile(
   store: Db,
   storage: EvidenceStorage,
   row: StoredEvidence,
