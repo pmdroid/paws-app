@@ -26,8 +26,8 @@ afterEach(() => {
 const candidate = { session: "impl", model: "model", provider: "provider" };
 const NOWHERE = "1".repeat(40);
 
-/* Why: A folder with only `master` and no remote. The agent's commit asks for more fix rounds, no
- * approval and a check that always passes.
+/* Why: A folder with only `master` and no remote. The agent's commit asks for more fix rounds and a
+ * check that always passes.
  */
 function folder() {
   const repo = mkdtempSync(join(tmpdir(), "paws-rules-commit-"));
@@ -43,7 +43,7 @@ function folder() {
 retry: { scope: task, fix_rounds_per_item: ${rounds}, narrow_after_lines: ${narrow} }
 items:
   - { id: ${check}, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 30 }
-  - { id: shot-${check}, kind: evidence, gate: beforePR, artifact: screenshot, approval: human }
+  - { id: shot-${check}, kind: evidence, gate: beforePR, artifact: screenshot }
 `,
       ".agents/paws.yaml": `version: 1
 probes:

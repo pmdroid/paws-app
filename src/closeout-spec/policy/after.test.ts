@@ -93,6 +93,61 @@ describe("after in closeout.yaml", () => {
   });
 });
 
+describe("config.evidence", () => {
+  const proof = (extra = "") =>
+    `  - { id: visual-proof, kind: evidence, gate: beforePR, media: [image]${extra} }\n`;
+  const look = (after: string, evidence = "visual-proof") =>
+    [
+      "  - id: look",
+      "    kind: flow",
+      "    gate: beforePR",
+      `    after: [${after}]`,
+      "    config:",
+      `      evidence: ${evidence}`,
+      "",
+    ].join("\n");
+
+  test("reads an evidence check that runs before, whose files then count only at their own commit", () => {
+    const { items } = loaded(
+      checks(look("visual-proof") + proof() + proof().replace("visual", "other")),
+    );
+    expect(items.map((item) => [item.id, "thisCommit" in item && item.thisCommit])).toEqual([
+      ["look", false],
+      ["visual-proof", true],
+      ["other-proof", false],
+    ]);
+  });
+
+  test("in an imported file names the check of that file", () => {
+    const entry = checks(command("lint"), "imports:\n  - as: web\n    path: web.yaml\n");
+    const { items } = loaded(entry, { "web.yaml": checks(proof() + look("visual-proof")) });
+    expect(items.find(({ id }) => id === "web/look")).toMatchObject({
+      after: ["web/visual-proof"],
+      config: { evidence: "web/visual-proof" },
+    });
+    expect(failure(entry, { "web.yaml": checks(look("test") + command("test")) })).toStartWith(
+      "web.yaml:8: item web/look: config.evidence names web/visual-proof, which is not a check",
+    );
+  });
+
+  test("is an error with file and line when the name is missing, no evidence, or runs later", () => {
+    const at = `${PUBLIC_POLICY_PATH}:9: item look: config.evidence names`;
+    const wrong = (items: string) => failure(checks(command("lint") + items));
+    expect(wrong(look("lint", "nothing"))).toBe(`${at} nothing, which is not a check`);
+    expect(wrong(look("lint", "lint"))).toBe(`${at} lint, which is a command check, not evidence`);
+    for (const extra of ["", ", after: [look]"])
+      expect(wrong(look("lint") + proof(extra))).toBe(
+        `${at} visual-proof, which doesn't run before it; list visual-proof under after`,
+      );
+  });
+
+  test("an evidence check that asks a person itself is refused at its line", () => {
+    expect(failure(checks(command("lint") + proof(", approval: human")))).toStartWith(
+      `${PUBLIC_POLICY_PATH}:4: item visual-proof: an evidence check only collects files`,
+    );
+  });
+});
+
 test("the order of the file stays where after leaves it open", () => {
   const steps = [
     { id: "report", after: ["flow"] },

@@ -127,6 +127,7 @@ function installed(plugin: VerifyRegistration["plugin"], config: JsonValue) {
 async function agentEvidence(
   store: Db,
   itemId: string,
+  head: string,
   accepted: AcceptedEvidence,
 ): Promise<AgentEvidence> {
   if (accepted.state !== "ready") return accepted;
@@ -134,6 +135,8 @@ async function agentEvidence(
   const files = rows.flatMap((row) => (row?.itemId === itemId ? [row] : []));
   if (files.length !== accepted.ids.length)
     return { state: "unavailable", reason: "Paws no longer has one of the files" };
+  if (files.some((row) => row.headCommit !== head))
+    return { state: "unavailable", reason: "one of the files is from another commit" };
   return {
     state: "ready",
     files: files
@@ -295,7 +298,7 @@ export function closeoutStages(
             checkId: candidate.itemId,
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
-            agentEvidence: (id) => agentEvidence(host.store, item.id, accepted(id)),
+            agentEvidence: (id) => agentEvidence(host.store, item.id, candidate.head, accepted(id)),
           }).catch((error: unknown) => {
             if (error instanceof ApprovalRefused) throw error;
             if (error instanceof StageToolBlocked)

@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-agent-pictures",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ask a person to approve the pictures and videos that the agent recorded, with the live preview if you want it.",
+  "type": "module",
+  "paws": {
+    "label": "Agent pictures",
+    "entry": "src/index.ts"
+  }
+}

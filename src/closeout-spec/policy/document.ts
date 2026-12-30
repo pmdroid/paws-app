@@ -3,7 +3,7 @@ import { REPOSITORY_CONFIG_PATH } from "../../repository-config";
 import Ajv2020 from "ajv/dist/2020";
 import type { AnySchema, ErrorObject, ValidateFunction } from "ajv/dist/2020";
 import { posix } from "node:path";
-import { parse, YAMLParseError } from "yaml";
+import { isNode, LineCounter, parse, parseDocument, YAMLParseError } from "yaml";
 import { selectExecError } from "../tests/select";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
 import type {
@@ -38,7 +38,7 @@ export type ParsedPolicy =
       document: PolicyDocument;
       unknownKeys: string[];
     }
-  | { ok: false; message: string };
+  | { ok: false; message: string; line?: number };
 
 export type PolicyParser = (text: string) => ParsedPolicy;
 
@@ -82,6 +82,13 @@ export function createPolicyParser(schemaDocument: AnySchema): PolicyParser {
     }
     const schemaError = schemaMessage(validators, known);
     if (schemaError !== undefined) return { ok: false, message: schemaError };
+    const asking = evidenceApproval(known);
+    if (asking !== undefined)
+      return {
+        ok: false,
+        message: asking.message,
+        line: yamlLine(text, ["items", asking.index, "approval"]),
+      };
     try {
       return {
         ok: true,
@@ -171,6 +178,30 @@ export function tryParseYamlValue(text: string): unknown | undefined {
     journalCaught(caughtError1, "document.tryParseYamlValue.parse", null);
     return undefined;
   }
+}
+
+/* Why: Only an error needs a line, so the text is read again for one instead of keeping every position. */
+export function yamlLine(text: string, path: readonly (string | number)[]): number {
+  const lineCounter = new LineCounter();
+  const document = parseDocument(text, { ...YAML_OPTIONS, lineCounter });
+  for (let depth = path.length; depth > 0; depth--) {
+    const node = document.getIn(path.slice(0, depth), true);
+    if (isNode(node) && node.range) return lineCounter.linePos(node.range[0]).line;
+  }
+  return 1;
+}
+
+function evidenceApproval(value: unknown): { index: number; message: string } | undefined {
+  const items: unknown[] = isRecord(value) && Array.isArray(value.items) ? value.items : [];
+  const index = items.findIndex(
+    (item) => isRecord(item) && item.kind === "evidence" && item.approval !== undefined,
+  );
+  if (index < 0) return undefined;
+  const { id } = items[index] as { id: string };
+  return {
+    index,
+    message: `item ${id}: an evidence check only collects files, so remove approval: human. To have a person approve them, install the Agent pictures plugin and add a check with kind: agent-pictures, after: [${id}] and config: { evidence: ${id} }`,
+  };
 }
 
 export function decodeUtf8(bytes: Uint8Array): string | undefined {
@@ -504,7 +535,6 @@ function decodeItem(value: unknown): PolicyItem {
     if (value.media !== undefined) item.media = expectStrings(value.media).map(expectMedia);
     if (value.minimum !== undefined) item.minimum = expectInt(value.minimum);
     if (value.hint !== undefined) item.hint = expectString(value.hint);
-    if (value.approval !== undefined) item.approval = expectApproval(value.approval);
     if (paths !== undefined) item.paths = paths;
     if (value.except !== undefined) item.except = expectStrings(value.except);
     if (recheck !== undefined) item.recheck = recheck;

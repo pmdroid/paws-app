@@ -279,6 +279,8 @@ export type ResolvedEvidence = ProfileMarks & {
   except?: string[];
   after?: string[];
   recheck?: boolean;
+  /* Why: Another check shows these files to a person, so only files of the commit being checked count. */
+  thisCommit?: true;
 };
 
 export type ResolvedPreview = ProfileMarks & {

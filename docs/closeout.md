@@ -16,7 +16,34 @@ Open each evidence file and compare it with the requested change. A visual revie
 
 The Approvals page lists every open request of a check that you can see, oldest first, and its menu entry counts the ones you may answer. You can answer there or on the page of the work.
 
-An approval applies to the evidence and candidate you reviewed. Changed evidence may require another approval.
+An approval counts for one commit and for exactly what the request showed. A new commit asks again.
+
+### Approve the pictures the agent made
+
+An evidence check has the building agent record pictures or videos of its own work. The Agent pictures check shows them to you before the pull request opens. [Install the plugin](plugins.md#install-our-plugins) and add both checks to `.agents/closeout.yaml` on main:
+
+```yaml
+- id: visual-proof
+  kind: evidence
+  gate: beforePR
+  media: [image, video]
+  minimum: 2
+  paths: ["src/dashboard/**"]
+- id: look-at-the-pictures
+  kind: agent-pictures
+  gate: beforePR
+  after: [visual-proof]
+  config:
+    evidence: visual-proof
+    preview: true
+```
+
+- `evidence` names the evidence check, and `after` lists it too, so it runs first.
+- `preview: true` adds the work's [live preview](closeout-policy.md#review-a-live-preview) to the request. It opens only while the preview runs. Otherwise the request says so, and you can still answer from the pictures.
+
+The request shows the files in the order the agent recorded them, up to 41 things in one request. You can draw on a picture and add a note, and both go to the agent when you ask for changes.
+
+The files count only for the commit they were recorded at. After every new commit the agent records them again and Paws asks again. If the work changes nothing under `paths`, the evidence check is skipped and nobody is asked. If files are missing, can't be read or the list is empty, the pull request stays blocked and Closeout says which of these it is.
 
 ### Compare pages before and after the work
 

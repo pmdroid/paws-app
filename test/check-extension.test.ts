@@ -23,6 +23,7 @@ import {
   workspacePluginSwitchesSteps,
   type Db,
 } from "../src/db";
+import { publishedEvidence } from "../src/loop/artifacts";
 import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
 import { missingStage, runPluginCli, startInstalledPlugins } from "../src/plugin-packages";
@@ -74,6 +75,11 @@ async function packed(db: Db, source: string, out = join(source, "dist")) {
 /* Why: Each call is one Paws process that starts with the plugins in the shared database. */
 const start = (db: Db) => startInstalledPlugins({ store: db, folder: folder("start"), off: false });
 
+function named<Row extends { id: string }>(items: readonly Row[]) {
+  const row = (name: string) => items.find(({ id }) => id === name);
+  return { look: row("look"), proof: row("visual-proof") };
+}
+
 const POLICY = `specVersion: "0.1"
 retry:
   maxFailedAttemptsPerItem: 3
@@ -86,7 +92,7 @@ items:
 `;
 
 /* Why: A real repository, Closeout file, database and plugin. Only the machine with the browser is made up. */
-async function closeout(kind: string, config: object) {
+async function closeout(kind: string, config: object, evidence?: string) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -110,14 +116,19 @@ async function closeout(kind: string, config: object) {
       ],
       repo,
     );
+  const policy = POLICY.replace("KIND", kind).replace("CONFIG", JSON.stringify(config));
   write(repo, {
-    ".agents/closeout.yaml": POLICY.replace("KIND", kind).replace("CONFIG", JSON.stringify(config)),
+    ".agents/closeout.yaml": evidence
+      ? policy.replace("items:\n", `items:\n${evidence}`) + "    after: [visual-proof]\n"
+      : policy,
   });
   git("add", ".");
   git("commit", "-qm", "policy");
   git("push", "-q", "origin", "HEAD:main");
   const base = git("rev-parse", "HEAD");
-  const next = () => {
+  const next = (files: Record<string, string> = {}) => {
+    write(repo, files);
+    git("add", ".");
     git("commit", "--allow-empty", "-qm", "work");
     git("push", "-q", "origin", "HEAD:main");
     return git("rev-parse", "HEAD");
@@ -207,9 +218,10 @@ async function closeout(kind: string, config: object) {
         },
       },
       verifyStages: stages,
+      published: () => publishedEvidence(db, item.id),
     });
     if (!result.decision?.items.length) throw new Error(JSON.stringify(result).slice(0, 1500));
-    return { outcome: result.outcome, look: result.decision?.items[0] };
+    return { outcome: result.outcome, ...named(result.decision.items) };
   }
   const receipts = () => {
     const dir = join(evidencePath("ENG-1", pawsHome), "verify");
@@ -225,9 +237,26 @@ async function closeout(kind: string, config: object) {
       await db.transaction((q) => setWorkspacePluginSwitchSteps(q, who, change, NOW)),
     ).toMatchObject({ status: 200 });
   }
+  /* Why: What the building agent recorded with publish_artifact. */
+  async function record(id: string, of: Partial<Parameters<typeof saveEvidence>[1]> = {}) {
+    await saveEvidence(db, {
+      id,
+      itemId: item.id,
+      runId: item.currentRunId!,
+      checkId: "visual-proof",
+      attempt: 1,
+      displayName: `${id}.png`,
+      headCommit: head,
+      mediaType: "image/png",
+      sizeBytes: 1,
+      sha256: createHash("sha256").update(id).digest("hex"),
+      createdAt: NOW,
+      ...of,
+    });
+  }
   return {
-    ...{ db, check, receipts, visits, saved, signal, turn },
-    next: () => (head = next()),
+    ...{ db, check, receipts, visits, saved, signal, turn, record },
+    next: (files?: Record<string, string>) => (head = next(files)),
   };
 }
 
@@ -535,5 +564,55 @@ test("the packed Screenshots check asks about new, deleted and changed pages in 
 
   async function check(read: Parameters<typeof work.check>[1]) {
     return (await work.check(paws, read)).look;
+  }
+}, 60_000);
+
+test("the packed Agent pictures check asks about the files the agent recorded for this commit, and only those", async () => {
+  const proof = `  - id: visual-proof
+    kind: evidence
+    gate: beforePR
+    paths: ["web/**"]
+`;
+  const work = await closeout("agent-pictures", { evidence: "visual-proof", preview: true }, proof);
+  const file = await packed(work.db, join(root, "packages/plugin-agent-pictures"));
+  expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+  const paws = await start(work.db);
+  const look = () =>
+    work.check(paws, () => {
+      throw new Error("The check opened a page");
+    });
+
+  // Why: Nothing under web/ changed, so the evidence check is skipped and nobody is asked.
+  expect(await look()).toMatchObject({ proof: { state: "skipped" }, look: { state: "passed" } });
+
+  const old = work.next({ "web/page.html": "one" });
+  const nothing = await look();
+  expect(nothing.proof).toMatchObject({ state: "failed" });
+  expect(nothing.proof!.message).toStartWith("0 of 1 screenshot or video published.");
+  expect(nothing.look).toMatchObject({ state: "waiting", message: "waiting for visual-proof" });
+
+  await work.record("b", { createdAt: NOW + 1 });
+  await work.record("a", { createdAt: NOW + 2, displayName: "Menu", mediaType: "video/webm" });
+  await insertQueuedItem(work.db, { id: "other", branchName: "paws/other" });
+  await work.record("foreign", { itemId: "other", runId: "other-run" });
+  const asked = await look();
+  expect(asked.look).toMatchObject({
+    state: "missing",
+    message: "Does this look right?",
+    stage: { displayName: "Agent pictures", visualReview: true, approval: { draw: true } },
+  });
+  expect(titles(asked)).toEqual(["image b.png", "video Menu", "preview Live preview"]);
+
+  // Why: A picture of an older commit never stands in for one of this commit, also when nothing under web/ changed since.
+  work.next({ "README.md": "two" });
+  await work.record("late", { headCommit: old, createdAt: NOW + 3 });
+  expect(await look()).toMatchObject({ proof: { state: "failed" }, look: { state: "waiting" } });
+  await work.record("c", { createdAt: NOW + 4 });
+  const again = await look();
+  expect(titles(again)).toEqual(["image c.png", "preview Live preview"]);
+  expect(again.look!.stage!.approval!.digest).not.toBe(asked.look!.stage!.approval!.digest);
+
+  function titles(result: Awaited<ReturnType<typeof work.check>>) {
+    return result.look?.stage?.approval?.show.map(({ kind, title }) => `${kind} ${title}`);
   }
 }, 60_000);

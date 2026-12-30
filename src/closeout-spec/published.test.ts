@@ -99,6 +99,27 @@ describe("an accepted visual review across a rebase", () => {
     ).toHaveLength(1);
   });
 
+  test("files that another check shows count only at the commit they were published at", async () => {
+    const { approved } = taskApproved();
+    const { head, base } = mainMovesAndTaskRebases();
+    const items = [{ ...ITEMS[0]!, thisCommit: true as const }, { id: "logs" }];
+    const entry = (id: string, checkId: string, at: string): PublishedEvidence => ({
+      id,
+      checkId,
+      media: "image",
+      commit: at,
+    });
+    const kept = await publishedAtHead(
+      repo,
+      head,
+      [entry("old", "visual-proof", approved), entry("new", "visual-proof", head)],
+      items,
+      scrubCommandEnv(),
+      base,
+    );
+    expect(kept.map(({ id }) => id)).toEqual(["new"]);
+  });
+
   test("a change to the task's own screens after the rebase asks again", async () => {
     const { approved } = taskApproved();
     const { base } = mainMovesAndTaskRebases();

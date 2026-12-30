@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
+import agentPictures from "../../../packages/plugin-agent-pictures/src/index";
 import { candidateRef, git, mirrorPath } from "../../../src/acp";
 import type { FakeStep } from "../../../src/acp/testing/script";
 import {
@@ -59,7 +60,10 @@ export function runnerApproval(mode: "risk" | "visual" | "missing" | "moved"): P
     policy: `specVersion: "0.1"
 items:
   - { id: test, kind: command, gate: beforePR, exec: ["true"], timeoutSeconds: 10 }
-${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media: [image], minimum: 1, approval: human }\n" : ""}`,
+${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media: [image], minimum: 1 }\n  - { id: look, kind: agent-pictures, gate: beforePR, after: [visual-review], config: { evidence: visual-review } }\n" : ""}`,
+    ...(visualReview
+      ? { verifyStages: [{ plugin: agentPictures(), displayName: "Agent pictures" }] }
+      : {}),
     agent(input) {
       return visualReview && input.purpose === "implement"
         ? publishScreenshot({

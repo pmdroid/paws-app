@@ -13,7 +13,7 @@ import {
   sha256Text,
   sortPolicyFiles,
 } from "./canonical";
-import { decodeUtf8, isRecord, parsePolicy, parseProbe } from "./document";
+import { decodeUtf8, isRecord, parsePolicy, parseProbe, yamlLine } from "./document";
 import { checkAfter, earlyCommands } from "./after";
 import { checkProfiles } from "./profiles";
 import { checkPathPatterns, insideDir, isSlug, patternCovers, repoPath } from "./paths";
@@ -138,6 +138,7 @@ function loadTree(tree: PolicyTree): TreeLoad {
     skillFiles: new Map(),
     probeFiles: new Map(),
     ids: new Set<string>(),
+    evidenceNames: [],
     importFiles: {},
     unknownKeys: [],
   };
@@ -168,6 +169,8 @@ function loadTree(tree: PolicyTree): TreeLoad {
     checkReviewFirst(state) ??
     checkProfiles(state.items, state.profiles);
   if (crossed !== undefined) return { ok: false, message: `${PUBLIC_POLICY_PATH}: ${crossed}` };
+  const unread = checkEvidenceNames(state);
+  if (unread !== undefined) return { ok: false, message: unread };
   const skills = hashSkills(state);
   if (skills !== undefined) return { ok: false, message: skills };
   if (
@@ -229,6 +232,7 @@ type WalkState = {
   files: PolicyFile[];
   seenFiles: Set<string>;
   ids: Set<string>;
+  evidenceNames: { by: ResolvedVerify; name: string; line: () => string }[];
   importFiles: Record<string, string>;
   unknownKeys: string[];
 };
@@ -249,7 +253,8 @@ function walk(
   const text = decodeUtf8(read.bytes);
   if (text === undefined) return `${safe}: could not read the policy file`;
   const parsed = parsePolicy(text);
-  if (!parsed.ok) return `${safe}: ${parsed.message}`;
+  if (!parsed.ok)
+    return `${safe}${parsed.line === undefined ? "" : `:${parsed.line}`}: ${parsed.message}`;
   for (const key of parsed.unknownKeys) state.unknownKeys.push(`${safe}:${key}`);
   const document = parsed.document;
   if (prefix.length > 0 && document.retry !== undefined) {
@@ -317,16 +322,16 @@ function walk(
       state.setup.push(resolved);
     }
   }
-  for (const raw of document.items ?? []) {
+  for (const [index, raw] of (document.items ?? []).entries()) {
     if (!isSlug(raw.id)) return `invalid id ${raw.id}`;
     const id = prefix.length === 0 ? raw.id : `${prefix}/${raw.id}`;
     if (state.ids.has(id)) return `duplicate requirement id ${id}`;
     state.ids.add(id);
     const scoped = narrowScope(scope, `item ${id}`, raw);
     if (typeof scoped === "string") return scoped;
+    const inFile = (name: string) => (prefix.length === 0 ? name : `${prefix}/${name}`);
     const add = (item: ResolvedRequirement) => {
-      if (raw.after !== undefined)
-        item.after = raw.after.map((name) => (prefix.length === 0 ? name : `${prefix}/${name}`));
+      if (raw.after !== undefined) item.after = raw.after.map(inFile);
       if (raw.optional === true) item.optional = true;
       state.items.push(item);
     };
@@ -403,6 +408,12 @@ function walk(
         config: raw.config,
         gate: "beforePR",
       };
+      if (isRecord(raw.config) && typeof raw.config.evidence === "string") {
+        const name = inFile(raw.config.evidence);
+        item.config = { ...raw.config, evidence: name };
+        const line = () => `${safe}:${yamlLine(text, ["items", index, "config", "evidence"])}`;
+        state.evidenceNames.push({ by: item, name, line });
+      }
       if (raw.approval !== undefined) item.approval = raw.approval;
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
@@ -465,6 +476,21 @@ function narrowScope(
   const dir = [outer.dir, declared.dir].filter((part) => part !== undefined).join("/");
   if (dir !== "") scope.dir = dir;
   return scope;
+}
+
+/* Invariant: A check can only read files that were collected before it, so what `config.evidence` names is listed under `after`. */
+function checkEvidenceNames(state: WalkState): string | undefined {
+  for (const { by, name, line } of state.evidenceNames) {
+    const wrong = `${line()}: item ${by.id}: config.evidence names ${name}, which`;
+    const item = state.items.find((entry) => entry.id === name);
+    if (item === undefined) return `${wrong} is not a check`;
+    if (item.kind !== "evidence" || "supported" in item)
+      return `${wrong} is a ${item.kind} check, not evidence`;
+    if (!by.after?.includes(name))
+      return `${wrong} doesn't run before it; list ${name} under after`;
+    item.thisCommit = true;
+  }
+  return undefined;
 }
 
 function checkRerun(state: WalkState): string | undefined {
