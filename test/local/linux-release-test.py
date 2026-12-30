@@ -681,6 +681,21 @@ class AgentInstallation(unittest.TestCase):
         self.requests.unlink()
         self.assertEqual(list(self.run_installer()["agents"]), ["claude"])
 
+    def test_an_unreachable_registry_fails_the_install_at_once_and_says_so(self):
+        target = self.target("claude")
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        with mock.patch.object(self.registry, "url", f"http://127.0.0.1:{port}/"):
+            status = self.process([target])
+        state = status["agents"]["claude"]
+        self.assertEqual(state["status"], "failed")
+        self.assertIn(f"can't reach the package registry 127.0.0.1:{port}", state["error"])
+        self.assertIn("forwarding and NAT", state["error"])
+        self.assertNotIn("final", state)
+        self.assertEqual(self.folders(), [])
+
     def test_a_damaged_agent_is_installed_again(self):
         files = {"dist/acp.js": (node_agent("acme", "1.0.0"), 0o644), "review.js": (node_agent("review", "1.0.0"), 0o755)}
         target = self.target(files=files, review={"package": "@acme/acme-agent", "command": "review.js"})
