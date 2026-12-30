@@ -52,7 +52,6 @@ import {
   schedulingProjectLead,
   type SchedulerItem,
   latestCandidatePathsSteps,
-  requeueOrphanedWorkSteps,
   releaseStrandedQueuedRunsSteps,
   requeueUnplacedRunsSteps,
   runnerCapacityWait,
@@ -1552,7 +1551,6 @@ export async function registerRecoveryJobs(jobs: JobLoop, requestExecution: () =
     [
       "work.recovery",
       [
-        requeueOrphanedWorkSteps,
         requeueUnplacedRunsSteps,
         (q, now, signal) => releaseStrandedQueuedRunsSteps(q, now, undefined, signal),
       ],

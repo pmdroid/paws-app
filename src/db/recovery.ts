@@ -525,17 +525,17 @@ function* hasPendingAnswerResumeSteps(q: Q, itemId: string): Steps<boolean> {
 
 type RecoveryResult = { ids: string[]; armed: boolean };
 
-function orphanedWork(q: Q, now: number, id?: string) {
+function undrivenItem(q: Q, now: number, id: string) {
   const { workItem } = q.t;
   const lastActivity = sql<number>`coalesce(
     (SELECT MAX(j.finished_at) FROM job j WHERE j.payload->>'itemId' = work_item.id),
     ${itemStateSinceSql(q)}, work_item.created_at)`.mapWith(Number);
   return q.orm
-    .select({ id: workItem.id, finished: lastActivity })
+    .select({ finished: lastActivity })
     .from(workItem)
     .where(
       and(
-        id === undefined ? undefined : eq(workItem.id, id),
+        eq(workItem.id, id),
         inArray(workItem.state, ["running", "verifying", "recovering", "merge_queue"]),
         eq(workItem.cancelRequested, 0),
         sql`NOT ${progressJobSql(q, now)}
@@ -543,7 +543,7 @@ function orphanedWork(q: Q, now: number, id?: string) {
          AND w.ended_at IS NULL AND w.lease_until > ${runnerLeaseCutoff(now)})
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.status IN ('pending', 'running')
          AND j.job_key LIKE ${PUBLISH_BUNDLE_JOB} || ':' || work_item.current_run_id || ':%')
-       AND ${lastActivity} < ${now - ORPHAN_GRACE_MS}`,
+       AND ${lastActivity} <= ${now - ORPHAN_GRACE_MS}`,
       ),
     );
 }
@@ -579,48 +579,23 @@ function* repairCandidates<T extends { id: string }>(
   return { ids, armed };
 }
 
-export function* requeueOrphanedWorkSteps(
-  q: Q,
-  now: number,
-  signal?: AbortSignal,
-): Steps<RecoveryResult> {
-  const orphans = yield* q.all(orphanedWork(q, now));
-  return yield* repairCandidates(
-    q,
-    "work.recovery.orphan",
-    orphans,
-    function* (tx, { id }) {
-      const result = yield* recoverOrphanSteps(tx, id, now, "orphan");
-      return { ids: result === "requeued" ? [id] : [], armed: result !== null };
-    },
-    signal,
-  );
-}
-
-export function driveItemSteps(q: Q, id: string, now: number) {
-  return recoverOrphanSteps(q, id, now, "liveness");
-}
-
-function* recoverOrphanSteps(
+export function* driveItemSteps(
   q: Q,
   id: string,
   now: number,
-  sweep: "liveness" | "orphan",
 ): Steps<"schedule" | "requeued" | "ask" | null> {
   const found = yield* getWorkItemSteps(q, id, true);
   if (!found || found.cancelRequested) return null;
-  if (sweep === "liveness") {
-    if (yield* itemHasOpenQuestionSteps(q, id, found.state === "verifying")) return null;
-    if (found.state === "queued") {
-      if (
-        (yield* jobOwnsProgressSteps(q, id, now)) ||
-        (found.currentRunId && (yield* runnerHoldsRunWorkSteps(q, found.currentRunId, now)))
-      )
-        return null;
-      return "schedule";
-    }
+  if (yield* itemHasOpenQuestionSteps(q, id, found.state === "verifying")) return null;
+  if (found.state === "queued") {
+    if (
+      (yield* jobOwnsProgressSteps(q, id, now)) ||
+      (found.currentRunId && (yield* runnerHoldsRunWorkSteps(q, found.currentRunId, now)))
+    )
+      return null;
+    return "schedule";
   }
-  const orphan = yield* q.one(orphanedWork(q, now, id));
+  const orphan = yield* q.one(undrivenItem(q, now, id));
   if (!orphan) return null;
   const runless = yield* runlessSinceSteps(q, found, orphan.finished);
   if (runless !== null && runless > now - RUNLESS_BREACH_MS) return null;
@@ -644,7 +619,6 @@ function* recoverOrphanSteps(
     return queued ? "requeued" : null;
   }
   if (
-    sweep === "liveness" &&
     found.state === "merge_queue" &&
     found.delivery === "merge" &&
     found.acceptedHead &&
@@ -817,12 +791,6 @@ function* runlessRestartedSteps(q: Q, itemId: string, now: number): Steps<boolea
       .limit(1),
   );
   return row !== undefined;
-}
-
-export async function requeueOrphanedWork(store: Db, now: number): Promise<string[]> {
-  const result = await store.run((q) => requeueOrphanedWorkSteps(q, now));
-  if (result.armed) emitJobReady(store);
-  return result.ids;
 }
 
 /* Invariant: Close abandoned runner work once per scheduler dispatch. Live job owners handle
