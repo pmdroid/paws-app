@@ -152,21 +152,12 @@ test("Claude and Codex take a route only for fresh turns, and OpenCode for any r
     account: { ...account, route: { ...route, agent: "opencode", protocol: "openai-chat" } },
     profile: { agent: "opencode", model: route.model },
   } as const;
-  const hook = {
-    id: "shell",
-    event: "stop",
-    matcher: null,
-    command: "true",
-    timeoutSeconds: 1,
-    agents: ["codex"],
-    skill: null,
-  };
   for (const command of [
     claude,
     routed,
     routedReview,
     openCode,
-    { ...openCode, hooks: [hook], resumeSessionId: "native" },
+    { ...openCode, resumeSessionId: "native" },
     { ...openCode, type: "review" },
   ]) {
     expect(RunnerCommandSchema.parse(command) as unknown).toEqual(command);
@@ -178,7 +169,6 @@ test("Claude and Codex take a route only for fresh turns, and OpenCode for any r
     { ...routed, profile: { ...routed.profile, model: "other/model:free" } },
     { ...routed, profile: claude.profile },
     { ...routed, account: { ...account, accountId: "other" } },
-    { ...routed, hooks: [hook] },
     { ...routed, resumeSessionId: "native" },
     { ...routed, provider },
     { ...routedReview, version: "1.0.0" },
@@ -245,7 +235,6 @@ test("checks are accountless", () => {
     "account",
     "prompt",
     "inputFiles",
-    "hooks",
     "skillsInputId",
     "checkpoint",
     "githubRead",

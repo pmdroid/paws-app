@@ -37,8 +37,6 @@ export interface AgentProvider extends Partial<PluginActions> {
   program?: AgentProgram;
   runnerIntegrationId: string;
   restoresSessions: boolean;
-  /* Why: Paws offers its hooks only to agents that take them. */
-  hooks: boolean;
   /* Why: Reviews run through the agent's own review command or as a normal session. Without a way, the agent can't review. */
   review: "command" | "session" | null;
   /* Why: What starts a review inside a session, such as "/review". Only for `review: "session"`. */

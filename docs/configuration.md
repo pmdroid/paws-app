@@ -95,7 +95,7 @@ A plan works only with its own agent: the Claude plan with Claude, the ChatGPT p
 
 - The entry must name one of the provider's models in `model`, and can't set `effort`.
 - Claude can write code but can't review.
-- Claude and Codex start a new session for each turn, and don't run the hooks of the workspace. OpenCode continues its session.
+- Claude and Codex start a new session for each turn. OpenCode continues its session.
 - The agent's maker may not support the model. Paws shows a note on the work when it knows that.
 
 ## Settings
@@ -216,8 +216,8 @@ Rebase returns are not configurable: three in a row on a known main commit or a 
 Workspace › Agent instructions.
 
 - **Agent brief** › **Template** replaces the built-in agent brief for every repository; clearing it uses the built-in default.
-- **Hooks** › **Add a hook** runs a command in the agent's checkout, for the **Agents** you check, after a file edit, before a shell command or tool call, when a session starts or when the agent stops.
 - Skills come from the repository the agent works in: commit them where that agent looks for them, such as `.claude/skills` for Claude and `.agents/skills` for Codex.
+- Hooks come from the repository too. Claude runs the ones in `.claude/settings.json` when it works with its own sign-in. Codex runs none of the repository's hooks. A turn that uses a provider's key doesn't start when the repository has settings for that agent, such as `.claude/settings.json` or `.codex/hooks.json`.
 
 ### GitHub access
 

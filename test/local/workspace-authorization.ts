@@ -309,7 +309,6 @@ export async function probeWorkspaceAuthorization(
     });
     const adminRoutes = [
       "/api/settings/merging",
-      "/api/settings/hooks",
       "/api/settings/checkout",
       "/api/workspaces/members",
       "/api/workspaces/audit",

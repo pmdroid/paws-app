@@ -1,6 +1,6 @@
 import { RUNNER_ARTIFACT_LIMITS } from "./artifacts";
 import { z } from "zod";
-import { PLUGIN_AGENT_LIMIT, RunnerAgentIdSchema } from "./agents";
+import { RunnerAgentIdSchema } from "./agents";
 import { ProviderLaunchRefSchema, RunnerAccountSchema } from "./accounts";
 import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } from "./inputs";
 import { HostToolDefinitionsSchema } from "./host-tools";
@@ -128,20 +128,6 @@ export const PullRequestLabelsSchema = z
   .array(oneLine(50))
   .max(10)
   .transform((labels) => [...new Set(labels)]);
-const hookEvent = z.enum(["after_edit", "before_shell", "before_tool", "stop", "session_start"]);
-
-export const RunnerHookSchema = z
-  .strictObject({
-    id,
-    event: hookEvent,
-    matcher: oneLine(256).nullable(),
-    command: oneLine(4096),
-    timeoutSeconds: z.number().int().min(1).max(600),
-    agents: z.array(agent).min(1).max(PLUGIN_AGENT_LIMIT),
-    // Why: Runner 0.1.151 refuses a hook without it, so Paws sends it until a later runner is released.
-    skill: z.null().optional(),
-  })
-  .refine((hook) => hook.matcher === null || hook.event === "before_tool");
 
 export const RunnerRuntimeSchema = z.strictObject({
   tool: z
@@ -334,7 +320,6 @@ export const RunnerCommandSchema = z
       ...agentWork,
       provider: ProviderLaunchRefSchema.optional(),
       skillsInputId: z.number().int().min(0).max(20).optional(),
-      hooks: z.array(RunnerHookSchema).max(20).optional(),
       checkpointBot: RunnerCommitBotSchema.optional(),
       commitPolicy: RunnerCommitPolicySchema.optional(),
       checkpoint: z.literal(false).optional(),

@@ -681,7 +681,6 @@ export type RunnerWorkerEvent =
           | "progress"
           | "reply"
           | "closeout"
-          | "hook_failed"
           | "session_restore"
           | "handover"
           | "handover_interrupted"
@@ -2085,7 +2084,6 @@ async function executeParsedCommand(
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
-      ...(command.type === "run" && command.hooks?.length ? { workspaceHooks: command.hooks } : {}),
       env: agentEnv,
       agentSecretEnv: envByTarget.agent,
       accountRedaction: redaction,
@@ -2249,10 +2247,6 @@ async function executeParsedCommand(
           }
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
-          if (event.type === "hook_failed") {
-            const parsed = RunnerEventSchema.safeParse(event);
-            if (parsed.success && parsed.data.type === "hook_failed") emit(parsed.data);
-          }
           if (event.type === "progress") {
             const parsed = RunnerEventSchema.safeParse({ type: "progress", text: event.text });
             if (

@@ -148,9 +148,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "brief",
     name: "Agent instructions",
-    description: "What coding agents are told: the brief and hooks.",
-
-    sections: ["Agent brief", "Template", "Insert a placeholder", "Preview", "Hooks", "Add a hook"],
+    description: "The brief that every coding agent gets.",
+    sections: ["Agent brief", "Template", "Insert a placeholder", "Preview"],
   },
   {
     id: "webhooks",
@@ -383,9 +382,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   onboarding: () => mountPoint("workspace-onboarding"),
   helpers: () => mountPoint("helper-settings", "agent-settings"),
   merging: () => mountPoint("merge-settings"),
-  brief: () =>
-    mountPoint("brief-settings", "settings-instructions") +
-    mountPoint("hook-settings", "settings-instructions"),
+  brief: () => mountPoint("brief-settings", "settings-instructions"),
   storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
   limits: () => mountPoint("limit-settings"),
   "item-limits": () => mountPoint("item-limit-settings"),

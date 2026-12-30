@@ -34,7 +34,7 @@ export type AgentRouteSupport = Readonly<{
   protocols: readonly InferenceProtocol[];
   /* Security: Files of the repository that could send the provider's key somewhere else. A turn that finds one doesn't start. */
   refusedSettings: readonly string[];
-  /* Why: Whether such a turn can also resume a session, run workspace hooks and review. */
+  /* Why: Whether such a turn can also resume a session and review. */
   full: boolean;
   env(route: AgentRoute, key: string): Record<string, string>;
   /* Security: For an agent that hands its environment to each command. It gets the key in a private folder instead. */
@@ -48,24 +48,6 @@ export type AgentRouteSupport = Readonly<{
   /* Why: What such a session needs before its first prompt. One agent would otherwise ask the model for a title, and in another a restored session keeps the model it last ran with. */
   atStart: "set-title" | "select-model" | null;
   modelName(route: Readonly<{ model: string }>): string;
-}>;
-
-export type AgentHookEvent = Readonly<{
-  name: "PreToolUse" | "PostToolUse" | "Stop" | "SessionStart";
-  key: string;
-  matcher?: string;
-}>;
-type HookGroup = { matcher?: string; hooks: Record<string, unknown>[] };
-export type AgentHooks = Partial<Record<AgentHookEvent["name"], HookGroup[]>>;
-export type InstalledAgentHook = Readonly<{
-  event: AgentHookEvent;
-  scriptPath: string;
-  interpreter: string;
-  timeout: number;
-}>;
-
-export type AgentHookSupport = Readonly<{
-  editMatcher: string;
 }>;
 
 export type AgentTurnInput = Readonly<{
@@ -82,7 +64,6 @@ export type AgentTurnInput = Readonly<{
     timeout: number;
     blocks: number;
   }> | null;
-  hooks: readonly InstalledAgentHook[];
 }>;
 export type AgentTurnStart = Readonly<{
   env: Record<string, string>;
@@ -161,7 +142,8 @@ export interface AgentRunnerSide {
   cliLogin: AgentCliLogin | null;
   limits: AgentCliLimits | null;
   review: ReviewProgram | null;
-  hooks: AgentHookSupport | null;
+  /* Why: Whether the agent runs Closeout's check at the end of a turn. */
+  stopHook: boolean;
   /* Why: How long the rest of a reply can come after the agent ended its turn. */
   lateReplyMs: number | null;
   /* Why: Whether the data of a failed request says that the account's limit is spent. */

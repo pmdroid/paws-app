@@ -88,7 +88,7 @@ export function agentTarget(declared: unknown): RunnerPluginAgentTarget {
   return { id: createHash("sha256").update(JSON.stringify(program)).digest("hex"), ...program };
 }
 
-export const PLUGIN_AGENT_LIMIT = 8;
+const PLUGIN_AGENT_LIMIT = 8;
 /* Invariant: The installer reads at most this many bytes too. */
 export const AGENT_LIST_LIMIT = 1024 * 1024;
 

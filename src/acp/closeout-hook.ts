@@ -2,12 +2,10 @@ import { journalCaught } from "../journal";
 import { constants } from "node:fs";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { TurnHook } from "./types";
 import type { InferenceRoute } from "../runner-protocol";
 import { routeFits } from "./env";
 import type { RunAgentOptions } from "./types";
 import { agentRunner, type AgentTurnStart } from "../plugins";
-import { installWorkspaceHooks } from "./workspace-hooks";
 
 export const DEFAULT_STOP_HOOK_REFUSALS = 3;
 export const DEFAULT_CLOSEOUT_UNAVAILABLE = 3;
@@ -172,20 +170,18 @@ function turnInput({ agent, runDirectory, sourceEnv, turnHome, networkAccess, ro
 export async function prepareAgentTurn(input: AgentTurn): Promise<AgentTurnStart> {
   const side = agentRunner(input.agent);
   if (!side) return { env: {} };
-  return side.startTurn({ ...turnInput(input), stop: null, hooks: [] });
+  return side.startTurn({ ...turnInput(input), stop: null });
 }
 
 export async function installCloseoutStopHook(
   input: AgentTurn & {
     socketPath: string;
-    // Invariant: Registered workspace hooks. Each one runs after Closeout's, never in its place.
-    workspaceHooks?: readonly TurnHook[];
     closeoutStopLimits?: RunAgentOptions["closeoutStopLimits"];
     waitMs?: number;
   },
 ): Promise<(AgentTurnStart & { scriptPath: string }) | undefined> {
   const side = agentRunner(input.agent);
-  if (!side?.hooks) return undefined;
+  if (!side?.stopHook) return undefined;
   const bunPath = process.execPath;
   try {
     await access(bunPath, constants.X_OK);
@@ -200,12 +196,6 @@ export async function installCloseoutStopHook(
     mode: 0o700,
   });
   await chmod(scriptPath, 0o700);
-  const hooks = await installWorkspaceHooks({
-    agent: input.agent,
-    side: side.hooks,
-    hooks: input.workspaceHooks ?? [],
-    runDirectory: input.runDirectory,
-  });
   const limits = input.closeoutStopLimits;
   const stop = {
     bunPath,
@@ -216,7 +206,7 @@ export async function installCloseoutStopHook(
       limits?.unavailable ?? DEFAULT_CLOSEOUT_UNAVAILABLE,
     ),
   };
-  return { scriptPath, ...(await side.startTurn({ ...turnInput(input), stop, hooks })) };
+  return { scriptPath, ...(await side.startTurn({ ...turnInput(input), stop })) };
 }
 
 function block(reason: string): string {

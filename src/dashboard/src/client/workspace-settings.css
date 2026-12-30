@@ -398,11 +398,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
-.workspace-detail:has([aria-controls="brief-settings"][aria-current="page"]) #hook-settings,
-.workspace-detail:has([aria-controls="hook-settings"][aria-current="page"])
-  :is(#brief-settings, .ws-layout:not([data-unsaved]) #workspace-save) {
-  display: none;
-}
 .ws-layout #brief-settings-form:focus-within #brief-template {
   min-height: min(320px, 45vh);
 }

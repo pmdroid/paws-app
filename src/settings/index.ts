@@ -22,8 +22,6 @@ export type { BriefSettingsOptions } from "./brief";
 export type { QueueSettingsOptions } from "./handler";
 export { handleMergeSettingsRequest } from "./merging";
 export type { HotFileView, MergeSettingsOptions, OverlapHoldView } from "./merging";
-export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";
-export type { HookSettingsOptions } from "./hooks";
 export { FINDING_SETTINGS_PATH, handleFindingSettingsRequest } from "./findings";
 export type { FindingSettingsOptions } from "./findings";
 export {
