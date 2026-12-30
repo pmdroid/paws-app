@@ -845,34 +845,37 @@ test.each(["boat"] as const)(
   },
 );
 
-test("an awake issue VM that never enrolled a runner is failed after the create deadline", async () => {
-  const db = await world();
-  await member(db);
-  const clock = { at: Date.now() };
-  const id = await db.transaction(function* (q) {
-    const vm = yield* recordIssueVmSteps(q, {
-      workspaceId: "ws",
-      itemId: "PAS-1",
-      memberUserId: "owner",
-      provider: "boat",
-      now: clock.at,
+test.each(["boat", "host"])(
+  "an awake %s issue VM that never enrolled a runner is failed after the create deadline",
+  async (provider) => {
+    const db = await world();
+    await member(db);
+    const clock = { at: Date.now() };
+    const id = await db.transaction(function* (q) {
+      const vm = yield* recordIssueVmSteps(q, {
+        workspaceId: "ws",
+        itemId: "PAS-1",
+        memberUserId: "owner",
+        provider: provider,
+        now: clock.at,
+      });
+      yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
+      return vm;
     });
-    yield* markIssueVmAwakeSteps(q, { id: vm, now: clock.at });
-    return vm;
-  });
-  const drivers = createIssueVmDrivers(db, undefined, cloud());
-  const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
-  clock.at += 15 * 60_000;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
-  clock.at += 1;
-  await sweep();
-  expect((await vms(db))[0]).toMatchObject({
-    id,
-    state: "failed",
-    failure: "The VM did not enroll a runner before its deadline",
-  });
-});
+    const drivers = createIssueVmDrivers(db, undefined, cloud());
+    const sweep = createIssueVmSweep(db, { drivers, now: () => clock.at });
+    clock.at += 15 * 60_000;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({ id, state: "awake" });
+    clock.at += 1;
+    await sweep();
+    expect((await vms(db))[0]).toMatchObject({
+      id,
+      state: "failed",
+      failure: "The VM did not enroll a runner before its deadline",
+    });
+  },
+);
 
 const oversize = (db: Db) => db.run((q) => listIssueVmOversizeSteps(q, "ws"));
 
