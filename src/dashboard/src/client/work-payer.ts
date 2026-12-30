@@ -54,8 +54,8 @@ function markup(view: View, editing: string | null, confirming: boolean) {
   const action = workspace
     ? `<button type="button" class="btn compact" data-action="member">Let members pay</button>`
     : `<button type="button" class="btn compact" data-action="workspace" ${missing ? "disabled" : ""}>Let the workspace pay</button>`;
-  return `<fieldset class="settings-agents">
-  ${settingsSection("Who pays")}
+  return `<fieldset class="settings-agents" data-workspace-status="${workspace ? "Workspace pays" : "Members pay"}" data-workspace-tone="mute" data-workspace-detail="${view.machines ? "VMs ready" : "VMs not set up"}">
+  ${settingsSection("Payment responsibility")}
   ${
     confirming
       ? confirmation()
@@ -70,12 +70,12 @@ function markup(view: View, editing: string | null, confirming: boolean) {
         )
   }
   ${settingsRow(
-    { label: "Machines", hint: "Work the workspace pays for runs only in issue VMs." },
+    { label: "Machines", help: "Work the workspace pays for runs only in issue VMs." },
     view.machines
       ? settingsStatus("ok", "Ready")
       : `${settingsStatus("attention", "Not set up")} <a class="btn compact" href="${routeHref({ view: "workspace", page: "virtual-machines" })}">Set up VMs</a>`,
   )}
-  ${settingsSection("Providers")}
+  ${settingsSection("Workspace keys")}
   ${view.agents?.length === 0 ? addAgentNotice(true) : ""}${view.keys.map((key) => providerKeyRow(key, key.name === editing)).join("")}${view.keys.length ? "" : NO_PROVIDER}${accountPlugins(view.agents, view.keys)}
   </fieldset>`;
 }

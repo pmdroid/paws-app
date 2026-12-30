@@ -656,6 +656,17 @@
     padding-inline: 3px;
   }
 }
+.issue-list .ds-toolbar h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 @media (max-width: 1540px) {
   .issue-list:has([data-issue-filter="backlog"]) .ds-toolbar {
     flex-wrap: wrap;
@@ -696,7 +707,7 @@
   .issue-list:has([data-issue-filter="backlog"][aria-pressed="true"]) .issue-table {
     grid-template-columns: minmax(0, 1fr);
   }
-  .app-view .issue-list:has([data-issue-filter="backlog"][aria-pressed="true"]) .issue-grid {
+  .issue-list:has([data-issue-filter="backlog"][aria-pressed="true"]) .issue-grid {
     min-width: 0;
     width: 100%;
   }

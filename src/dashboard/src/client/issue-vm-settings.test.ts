@@ -928,3 +928,24 @@ test("a refused order change keeps the current order and other unsaved edits", a
   expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("41");
   expect(puts()).toHaveLength(1);
 });
+
+test("machine tabs retain drafts and reveal fields matched in hidden panels", async () => {
+  const root = await mount();
+  const capacity = root.querySelector<HTMLElement>("#vm-capacity")!;
+  const providersPanel = root.querySelector<HTMLElement>("#vm-providers")!;
+  const diagnostics = document.querySelector<HTMLElement>("#test-vm")!;
+  type(root, "#issue-vm-perMember", "3");
+  await press(root, '[data-vm-tab="test-vm"]');
+  expect(capacity.hidden).toBe(true);
+  expect(providersPanel.hidden).toBe(true);
+  expect(diagnostics.hidden).toBe(false);
+  globalThis.requestAnimationFrame = ((done: () => void) => setTimeout(done, 0)) as never;
+  scrollToSettingsMatch(root, `provider-search-${crypto.randomUUID()}`, "cloud providers");
+  await settle();
+  expect(providersPanel.hidden).toBe(false);
+  expect(diagnostics.hidden).toBe(true);
+  expect(root.querySelector("[aria-current=page]")?.textContent).toBe("Providers");
+  await press(root, '[data-vm-tab="vm-capacity"]');
+  expect(capacity.hidden).toBe(false);
+  expect(root.querySelector<HTMLInputElement>("#issue-vm-perMember")?.value).toBe("3");
+});

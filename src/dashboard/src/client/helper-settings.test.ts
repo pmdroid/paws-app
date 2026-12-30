@@ -53,7 +53,7 @@ const base = {
   ],
 };
 
-async function mounted(stored: object, answer = () => Response.json(stored)) {
+async function mounted(stored: object, answer = () => Response.json(stored), workspace = false) {
   const puts: unknown[] = [];
   globalThis.fetch = (async (_url, init) => {
     if (init?.method !== "PUT") return Response.json(stored);
@@ -61,7 +61,11 @@ async function mounted(stored: object, answer = () => Response.json(stored)) {
     return answer();
   }) as typeof fetch;
   const root = document.createElement("div");
-  document.body.append(root);
+  if (workspace) {
+    document.body.innerHTML =
+      '<div class="ws-layout"><div class="settings-body"><div id="workspace-save"></div></div><div data-ws-summary></div></div>';
+    document.querySelector(".settings-body")!.prepend(root);
+  } else document.body.append(root);
   mountHelpers(root, ENGINE);
   await waitFor(() => root.querySelector("#helper-form"));
   const field = (id: string) => root.querySelector<HTMLInputElement>("#helper-" + id)!;
@@ -184,4 +188,42 @@ test("embedding consent belongs to one provider and requires an explicit choice"
   pick("south");
   expect(field("embedding").disabled).toBe(false);
   expect(field("embedding").value).toBe("");
+});
+
+test("the workspace bar discards helper edits and retries a rejected save with the draft intact", async () => {
+  let rejected = true;
+  const { field, puts, root } = await mounted(
+    base,
+    () =>
+      rejected
+        ? Response.json({ error: "model" }, { status: 400 })
+        : Response.json({ ...base, model: "custom" }),
+    true,
+  );
+  const editModel = () => {
+    field("model").value = "custom";
+    field("model").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const save = () => document.querySelector<HTMLButtonElement>("#helper-save")!;
+  expect(save().disabled).toBe(true);
+  expect(document.querySelector("[data-ws-summary]")?.textContent).toContain("Token usage");
+  expect(root.querySelector("button[type=submit]")).toBeNull();
+  editModel();
+  await waitFor(() => document.querySelector("#helper-discard"));
+  document.querySelector<HTMLButtonElement>("#helper-discard")!.click();
+  await waitFor(() => field("model").value === base.model && save().disabled);
+  expect(puts).toHaveLength(0);
+  editModel();
+  await waitFor(() => !save().disabled);
+  save().click();
+  await waitFor(() => document.querySelector("#helper-feedback [role=alert]"));
+  expect(field("model").value).toBe("custom");
+  rejected = false;
+  save().click();
+  await waitFor(() =>
+    document.querySelector("#helper-feedback")?.textContent?.includes("Helper settings saved."),
+  );
+  expect(puts).toHaveLength(2);
+  expect(save().disabled).toBe(true);
+  expect(root.querySelector("form")?.dataset.workspaceDetail).toBe("custom");
 });

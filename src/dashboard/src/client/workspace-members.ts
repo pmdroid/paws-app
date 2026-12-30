@@ -8,10 +8,13 @@ import {
 import { journalCaught } from "../journal";
 import { readCsrfToken } from "./csrf";
 import { esc } from "./format";
-import { paintSettingsActions, settingsStatus, settingsTable } from "./settings-markup";
+import { RefreshCw } from "lucide-react";
+import { actionStyle, icon } from "./work-pages";
+import { plainMarkup } from "./settings-forms";
+import { settingsStatus } from "./settings-markup";
 import { settingsTime } from "./settings-time";
 import { renderMarkup } from "./theme";
-import { filterTab } from "./ui/design-markup";
+import { filterTab, settingsHelp } from "./ui/design-markup";
 import { workspaceReader, workspaceUserId } from "./workspace";
 
 export type WorkspaceMemberRow = {
@@ -41,10 +44,6 @@ const EMPTY: Record<MemberFilter, string> = {
   revoked: "No member has revoked access.",
 };
 const ROLES = { admin: "Admin", member: "Member" } as const;
-const COLUMNS = ["Member", "Role", "Status", "Last sign-in", "Runners", "Open items"].map(
-  (label) => ({ label }),
-);
-
 function memberStatus(member: WorkspaceMemberRow): "active" | "revoked" | "inactive" {
   if (member.revokedAt !== null) return "revoked";
   return member.active ? "active" : "inactive";
@@ -69,23 +68,26 @@ function roleCell(member: WorkspaceMemberRow, own: boolean, lastAdmin: boolean):
   const role = ROLES[member.role];
   const status = memberStatus(member);
   const other = member.role === "admin" ? "member" : "admin";
-  const actions = [
-    ...(status === "active" && !lastAdmin
-      ? [
-          `<button type="button" data-member-role="${id}" value="${other}">Make ${ROLES[other].toLowerCase()}</button>`,
-        ]
-      : []),
-    ...(status === "revoked"
-      ? [`<button type="button" data-member-restore="${id}">Restore access</button>`]
+  const roleMenu =
+    status === "active" && !lastAdmin
+      ? `<button class="settings-menu-button" type="button" id="member-actions-${id}" popovertarget="member-menu-${id}">${role}<span class="sr-only">, change role for ${esc(member.name)}</span><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><div class="settings-menu" id="member-menu-${id}" popover><button type="button" data-member-role="${id}" value="${other}">Make ${ROLES[other].toLowerCase()}</button></div>`
+      : role;
+  const access =
+    status === "revoked"
+      ? `<button ${actionStyle("outline")} type="button" data-member-restore="${id}">Restore access</button>`
       : own || lastAdmin
-        ? []
-        : [`<button type="button" data-member-revoke="${id}">Revoke access</button>`]),
-  ];
-  if (actions.length === 0) return role;
-  return `<div data-design-primitive><button class="settings-menu-button" type="button" id="member-actions-${id}" popovertarget="member-menu-${id}">${role}<span class="sr-only">, change role or access for ${esc(member.name)}</span><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><div class="settings-menu" id="member-menu-${id}" popover>${actions.join("")}</div></div>`;
+        ? ""
+        : `<button ${actionStyle("outline")} type="button" data-member-revoke="${id}">Revoke access</button>`;
+  return roleMenu + access;
 }
 
-export function membersTableMarkup(
+function memberRow(member: WorkspaceMemberRow, own: boolean, lastAdmin: boolean) {
+  const signIn = member.lastSignInAt === null ? "Never" : settingsTime(member.lastSignInAt);
+  const activity = `<details><summary>${esc(member.name)}${own ? " (you)" : ""}</summary><span class="ds-hint">${esc(member.email)}</span><dl class="ws-facts"><div><dt>Last sign-in</dt><dd>${signIn}</dd></div><div><dt>Runners</dt><dd>${esc(String(member.runners))}</dd></div><div><dt>Open items</dt><dd>${esc(String(member.openItems))}</dd></div></dl></details>`;
+  return `<div class="ds-setting" data-member="${esc(member.id)}"><div>${activity}<div class="ds-markup-slot">${statusCell(member)}</div></div><div class="ds-controls">${roleCell(member, own, lastAdmin)}</div></div>`;
+}
+
+function memberRows(
   members: readonly WorkspaceMemberRow[],
   input: { userId: string | null; filter: MemberFilter; query?: string },
 ): string {
@@ -93,36 +95,27 @@ export function membersTableMarkup(
     (member) => member.role === "admin" && memberStatus(member) === "active",
   ).length;
   const term = input.query?.trim().toLowerCase();
-  return settingsTable({
-    label: "Workspace members",
-    columns: COLUMNS,
-    rows: members
-      .filter(
-        (member) =>
-          matches(member, input.filter) &&
-          (!term ||
-            [member.name, member.email, member.role].some((value) =>
-              value.toLowerCase().includes(term),
-            )),
+  const shown = members.filter(
+    (member) =>
+      matches(member, input.filter) &&
+      (!term ||
+        [member.name, member.email, member.role].some((value) =>
+          value.toLowerCase().includes(term),
+        )),
+  );
+  if (!shown.length)
+    return `<p class="settings-empty">${term ? "No matching members." : EMPTY[input.filter]}</p>`;
+  return plainMarkup(
+    shown
+      .map((member) =>
+        memberRow(
+          member,
+          member.id === input.userId,
+          member.role === "admin" && memberStatus(member) === "active" && usableAdmins <= 1,
+        ),
       )
-      .map((member) => {
-        const own = member.id === input.userId;
-        const lastAdmin =
-          member.role === "admin" && memberStatus(member) === "active" && usableAdmins <= 1;
-        return {
-          attributes: `data-member="${esc(member.id)}"`,
-          cells: [
-            `<strong>${esc(member.name)}</strong>${own ? " (you)" : ""} ${esc(member.email)}`,
-            roleCell(member, own, lastAdmin),
-            statusCell(member),
-            member.lastSignInAt === null ? "Never" : settingsTime(member.lastSignInAt),
-            String(member.runners),
-            String(member.openItems),
-          ],
-        };
-      }),
-    empty: term ? "No matching members." : EMPTY[input.filter],
-  });
+      .join(""),
+  );
 }
 
 function filtersMarkup(members: readonly WorkspaceMemberRow[], shown: MemberFilter): string {
@@ -160,13 +153,8 @@ export function createMembersSettings() {
   }
 
   function paintRefresh() {
-    if (!root?.isConnected) return;
-    paintSettingsActions(
-      `<button class="btn" type="button" id="members-refresh" data-members-refresh${loading ? " disabled" : ""}>Refresh members</button>`,
-    );
-    document
-      .querySelector("[data-members-refresh]")
-      ?.addEventListener("click", () => void load("Members refreshed."));
+    const button = root?.querySelector<HTMLButtonElement>("[data-members-refresh]");
+    if (button) button.disabled = loading;
   }
 
   function paint() {
@@ -174,6 +162,9 @@ export function createMembersSettings() {
     if (!filters || !table || !members) return;
     const query = root?.querySelector<HTMLInputElement>("[data-member-query]")?.value;
     const active = members.filter((member) => memberStatus(member) === "active");
+    const revoked = members.filter((member) => memberStatus(member) === "revoked").length;
+    table.dataset.workspaceStatus = active.length + " active";
+    table.dataset.workspaceDetail = revoked ? revoked + " revoked" : "Workspace members";
     workspaceContext(
       table,
       contextSection(
@@ -182,16 +173,13 @@ export function createMembersSettings() {
           contextFacts([
             ["Admins", active.filter((member) => member.role === "admin").length],
             ["Members", active.filter((member) => member.role === "member").length],
-            ["Revoked", members.filter((member) => memberStatus(member) === "revoked").length],
+            ["Revoked", revoked],
           ]) +
           contextLink("Audit history", { view: "workspace", page: "audit" }),
       ),
     );
     renderMarkup(filters, filtersMarkup(members, filter));
-    renderMarkup(
-      table,
-      `<div>${membersTableMarkup(members, { userId: workspaceUserId(), filter, query })}<p class="ds-hint settings-records-note">The workspace must keep an active admin. Revoke is on each row's menu.</p></div>`,
-    );
+    renderMarkup(table, memberRows(members, { userId: workspaceUserId(), filter, query }));
   }
 
   async function load(done = "") {
@@ -312,10 +300,15 @@ export function createMembersSettings() {
       }
       renderMarkup(
         root,
-        `<div class="settings-records"><div class="settings-records-bar"><input class="ws-filter" type="search" aria-label="Find a member" placeholder="Find a member" data-member-query><div data-members-filters></div><p class="ds-hint" role="status" data-members-feedback>${esc(message)}</p></div><div data-members-table></div><div data-members-dialog></div></div>`,
+        plainMarkup(
+          `<div class="settings-records"><div class="ws-record-tools"><h2>People<div class="ds-markup-slot">${settingsHelp("People", "Expand a name to see their email, last sign-in and work. The workspace must keep an active admin.")}</div></h2><input class="ws-filter" type="search" aria-label="Find a member" placeholder="Find a member" data-member-query><div data-members-filters></div><button ${actionStyle("ghost")} type="button" id="members-refresh" data-members-refresh aria-label="Refresh members" title="Refresh members">${icon(RefreshCw)}</button></div><p class="ds-hint" role="status" data-members-feedback>${esc(message)}</p><div data-members-table></div><div data-members-dialog></div></div>`,
+        ),
       );
       const search = root.querySelector<HTMLInputElement>("[data-member-query]");
       if (search) search.oninput = paint;
+      root
+        .querySelector("[data-members-refresh]")
+        ?.addEventListener("click", () => void load("Members refreshed."));
       paintRefresh();
       paint();
       if (!members) void load();

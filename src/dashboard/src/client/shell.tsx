@@ -1,4 +1,4 @@
-import { showsBoard } from "./board-view";
+import { showsBacklog, showsBoard } from "./board-view";
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
 import type { ViewStatus } from "./issue-tracker";
@@ -92,6 +92,9 @@ const ICONS = {
 };
 function WorkspaceEditStatus({ section }: { section: string }) {
   const [state, show] = useState("idle");
+  const [label, setLabel] = useState("");
+  const [detail, setDetail] = useState("");
+  const [tone, setTone] = useState<"ok" | "warn" | "mute">("ok");
   useEffect(() => {
     const root = document.querySelector("#page-content");
     if (!root) return;
@@ -99,6 +102,13 @@ function WorkspaceEditStatus({ section }: { section: string }) {
       const problem = [...root.querySelectorAll<HTMLElement>('[role="alert"]')].some(
         (e) => e.getClientRects().length && e.textContent?.trim(),
       );
+      const status = [...root.querySelectorAll<HTMLElement>("[data-workspace-status]")].find(
+        (el) => el.getClientRects().length,
+      );
+      const level = status?.dataset.workspaceTone;
+      setTone(level === "mute" || level === "warn" ? level : "ok");
+      setLabel(status?.dataset.workspaceStatus ?? "");
+      setDetail(status?.dataset.workspaceDetail ?? "");
       show(
         problem
           ? "error"
@@ -115,12 +125,19 @@ function WorkspaceEditStatus({ section }: { section: string }) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-unsaved", "hidden"],
+      attributeFilter: [
+        "data-unsaved",
+        "hidden",
+        "data-workspace-status",
+        "data-workspace-detail",
+        "data-workspace-tone",
+      ],
     });
     return () => observer.disconnect();
   }, [section]);
   if (state === "error") return <PageStatus tone="warn" label="Needs attention" detail={section} />;
   if (state === "dirty") return <PageStatus tone="warn" label="Unsaved changes" detail={section} />;
+  if (label) return <PageStatus tone={tone} label={label} detail={detail} />;
   if (state === "saved") return <PageStatus tone="ok" label="All changes saved" detail={section} />;
   return (
     <PageStatus tone="mute" label={localWorkspace() ? "Local owner" : "Admin"} detail={section} />
@@ -868,6 +885,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             {setup === "member" && <PageStatus tone="warn" label="Waiting for admin" />}
             {authenticated &&
               (board ||
+                (issueList && showsBacklog(routeSearch)) ||
                 overview ||
                 route.view === "settings" ||
                 route.view === "findings" ||
@@ -884,7 +902,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               !summary &&
               settingsPage && (
                 <WorkspaceEditStatus
-                  key={settingsPage}
+                  key={settingsPage + routeSearch}
                   section={SETTINGS_PAGES.find((p) => p.id === settingsPage)!.name}
                 />
               )}
