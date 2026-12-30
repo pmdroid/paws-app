@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
-import { chatServiceSchema, chatUrlSchema } from "./chat";
-import { emailSchema, emailSettingsSchema } from "./email";
+import { chatServiceSchema, chatUrlSchema, emailSchema, emailSettingsSchema } from "./schemas";
 const chatInput = z.strictObject({
   chat: z
     .strictObject({
@@ -22,7 +21,28 @@ const state = {
   enabled: z.boolean(),
   last: z.object({ status: z.string(), error: z.string().nullable(), at: z.number() }).nullable(),
 };
+const adapters = z.object({
+  chat: z
+    .object({
+      services: z.array(z.object({ id: chatServiceSchema, label: z.string() })),
+      webhook: z.object({ label: z.string(), hint: z.string() }),
+    })
+    .nullable(),
+  email: z
+    .object({
+      fields: z.array(
+        z.object({
+          name: emailSchema.keyof(),
+          label: z.string(),
+          type: z.enum(["text", "number", "email", "password"]),
+          hint: z.string().optional(),
+        }),
+      ),
+    })
+    .nullable(),
+});
 const listing = z.object({
+  adapters,
   chat: z.object({ ...state, service: chatServiceSchema }).nullable(),
   email: z.object({ ...emailSettingsSchema.shape, ...state }).nullable(),
 });
@@ -39,7 +59,11 @@ export const destinationContracts = {
     method: "PUT",
     path,
     summary: "Change an alert destination",
-    request: z.union([chatInput, emailInput]),
+    request: z.union([
+      chatInput,
+      emailInput,
+      z.strictObject({ disable: z.enum(["chat", "email"]) }),
+    ]),
     responses: { 200: listing, ...denied, 400: errorBody },
   }),
   test: route({

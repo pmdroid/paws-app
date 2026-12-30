@@ -125,6 +125,7 @@ export {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
+  trustedRulecheckDigest,
   checkoutPolicyFiles,
   createGitReader,
   COMMIT_LOOKUP_UNREACHABLE,

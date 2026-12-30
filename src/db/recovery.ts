@@ -1,4 +1,4 @@
-import { journalCaught } from "../journal";
+import { journalCaught, journalReason } from "../journal";
 import { journal } from "./journal";
 import {
   heartbeatInstanceSteps,
@@ -10,6 +10,7 @@ import { finishOrphanedCommandDeliveriesSteps } from "./command-delivery";
 import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import {
   decideStartup,
+  isTransientDatabaseError,
   hasVerificationCandidate,
   JOB_KIND,
   MAX_TRANSIENT_RETRIES,
@@ -19,7 +20,8 @@ import {
 } from "../core";
 import { stopRunningCloseoutSteps } from "./closeout-progress";
 import { applyDecisionSteps } from "./decisions";
-import { emitJobReady, enqueueJobOnceSteps } from "./jobs";
+import { cancelLostStartSteps, claimWhere, emitJobReady, enqueueJobOnceSteps } from "./jobs";
+import { itemStateSinceSql } from "./item-state-since";
 import { recordSessionActivitySteps } from "./session-activity";
 import {
   applyWorkItemEventSteps,
@@ -125,10 +127,32 @@ async function recoverItems(
   const decisions: StartupDecision[] = [];
   const taken: RecoveryCandidate[] = [];
   for (const candidate of candidates) {
-    const recovered = await store.transaction(function* (q) {
-      if (only && !(yield* only.guard(q))) return null;
-      return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
-    });
+    let recovered;
+    try {
+      recovered = await store.transaction(function* (q) {
+        if (only && !(yield* only.guard(q))) return null;
+        return yield* recoverCandidateSteps(q, candidate, instanceId, unowned, pass, wake);
+      });
+    } catch (error) {
+      if (isTransientDatabaseError(error)) throw error;
+      const { item } = candidate;
+      journalCaught(error, "recovery.recoverItems", item.id);
+      try {
+        await store.transaction((q) =>
+          recordSessionActivitySteps(q, {
+            sessionId: item.sessionId,
+            itemId: item.id,
+            kind: "error",
+            body: `Paws could not recover ${item.key}. ${journalReason(error)}`,
+            sourceKey: `recovery-error:${item.id}:${item.version}`,
+            now,
+          }),
+        );
+      } catch (noteError) {
+        journalCaught(noteError, "recovery.recordError", item.id);
+      }
+      continue;
+    }
     if (recovered === null) continue;
     taken.push(candidate);
     if (recovered.decision) decisions.push(recovered.decision);
@@ -194,6 +218,8 @@ function* recoverCandidateSteps(
       ? candidate.item
       : yield* claimCandidateSteps(q, candidate, instanceId, unowned, pass.now);
   if (item === null) return null;
+  if (instanceId !== undefined && candidate.owner !== null)
+    yield* cancelLostStartSteps(q, item.id, candidate.owner, pass.now);
   return { decision: yield* decideRecoverySteps(q, item, pass, wake) };
 }
 
@@ -404,15 +430,13 @@ function* runnerHoldsWorkSteps(q: Q, item: WorkItemRecord, now: number) {
 
 const ORPHAN_GRACE_MS = 5 * 60_000;
 
-function progressJobSql(q: Q, running: SQL = sql`j.status = 'running'`): SQL {
-  return sql`EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
-    AND (${running} OR (j.status = 'pending' AND (j.item_version IS NULL
-      OR j.item_version = i.version OR j.queue IN (${JOB_KIND.command}, ${JOB_KIND.reverify})))))`;
-}
-
-function reclaimableRunningJobSql(now: number): SQL {
-  return sql`(j.status = 'running' AND (j.locked_until IS NULL
-  OR j.locked_until > ${now} OR j.item_version IS NULL OR j.item_version = i.version))`;
+function progressJobSql(q: Q, now: number): SQL {
+  return sql`EXISTS (SELECT 1 FROM job candidate WHERE candidate.payload->>'itemId' = work_item.id
+    AND ((candidate.status = 'running' AND candidate.locked_until > ${now})
+      OR ((candidate.status = 'pending' OR (candidate.status = 'running' AND ${claimWhere(q, now, undefined, 1, false)}))
+        AND (candidate.item_version = work_item.version OR candidate.queue = ${JOB_KIND.command}
+          OR (candidate.queue = ${JOB_KIND.reverify} AND candidate.payload->>'verificationWaitRunId' = work_item.current_run_id)
+          OR (candidate.item_version IS NULL AND candidate.queue <> ${JOB_KIND.reverify})))))`;
 }
 
 function jobPayloadText(q: Q, alias: "job" | "j", key: "itemId" | "retry"): SQL {
@@ -424,8 +448,8 @@ function* jobOwnsProgressSteps(q: Q, itemId: string, now: number): Steps<boolean
   const rows = yield* q.all(
     q.orm
       .select({ one: sql`1` })
-      .from(sql`work_item i`)
-      .where(sql`i.id = ${itemId} AND ${progressJobSql(q, reclaimableRunningJobSql(now))}`),
+      .from(q.t.workItem)
+      .where(and(eq(q.t.workItem.id, itemId), progressJobSql(q, now))),
   );
   return rows.length > 0;
 }
@@ -450,24 +474,24 @@ function* hasPendingAnswerResumeSteps(q: Q, itemId: string): Steps<boolean> {
 type RecoveryResult = { ids: string[]; armed: boolean };
 
 function orphanedWork(q: Q, now: number, id?: string) {
+  const { workItem } = q.t;
+  const lastActivity = sql<number>`coalesce(
+    (SELECT MAX(j.finished_at) FROM job j WHERE j.payload->>'itemId' = work_item.id),
+    ${itemStateSinceSql(q)}, work_item.created_at)`.mapWith(Number);
   return q.orm
-    .select({
-      id: sql<string>`i.id`,
-      finished: sql<number>`(SELECT MAX(j.finished_at) FROM job j
-          WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)`.mapWith(Number),
-    })
-    .from(sql`work_item i`)
+    .select({ id: workItem.id, finished: lastActivity })
+    .from(workItem)
     .where(
       and(
-        id === undefined ? undefined : sql`i.id = ${id}`,
-        sql`i.state IN ('running','verifying','recovering','merge_queue') AND i.cancel_requested = 0
-       AND NOT ${progressJobSql(q)}
-       AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id
+        id === undefined ? undefined : eq(workItem.id, id),
+        inArray(workItem.state, ["running", "verifying", "recovering", "merge_queue"]),
+        eq(workItem.cancelRequested, 0),
+        sql`NOT ${progressJobSql(q, now)}
+       AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = work_item.current_run_id
          AND w.ended_at IS NULL AND w.lease_until > ${runnerLeaseCutoff(now)})
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.status IN ('pending', 'running')
-         AND j.job_key LIKE ${PUBLISH_BUNDLE_JOB} || ':' || i.current_run_id || ':%')
-       AND (SELECT MAX(j.finished_at) FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id)
-         < ${now - ORPHAN_GRACE_MS}`,
+         AND j.job_key LIKE ${PUBLISH_BUNDLE_JOB} || ':' || work_item.current_run_id || ':%')
+       AND ${lastActivity} < ${now - ORPHAN_GRACE_MS}`,
       ),
     );
 }

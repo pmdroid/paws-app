@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-rule-suggestions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Suggest Closeout rules from repository guidance, reviews and recurring findings",
+  "type": "module",
+  "paws": {
+    "label": "Rule suggestions",
+    "entry": "src/index.ts"
+  }
+}

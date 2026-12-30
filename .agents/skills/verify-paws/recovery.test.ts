@@ -70,11 +70,11 @@ test("restart decisions match all ordered rules across checkpoint and retry boun
       { matches: merge || checkpoint?.phase === "merge_queue" },
       { matches: runnerHoldsWork && verify },
       { matches: runnerHoldsWork, extra: { ...resume, reattach: true } },
-      { matches: recoveryAttempts > 0 && (sinceResumeMs ?? 0) < 1800000 },
       {
         matches: verify && checkpoint?.phase === "verifying" && !!checkpoint.wipCommit,
         extra: { resumed: true },
       },
+      { matches: recoveryAttempts > 0 && (sinceResumeMs ?? 0) < 1800000 },
       { matches: true, extra: resume },
     ];
     const rule = cases.findIndex((c) => c.matches);
@@ -209,9 +209,12 @@ test("every work and VM state survives provider loss, reconnection and repeated 
                 ? "awake"
                 : "asleep";
           const discard = vm === "creating" && requested === "asleep";
+          const finished = ["completed", "merged", "cancelled", "failed"].includes(work);
+          const deleteSleeping =
+            finished && (vm === "asleep" || (pass === 4 && (vm === "awake" || vm === "unknown")));
           const state = !online
             ? vm
-            : discard || vm === "deleting"
+            : discard || deleteSleeping || vm === "deleting"
               ? "deleted"
               : live
                 ? requested
@@ -219,11 +222,14 @@ test("every work and VM state survives provider loss, reconnection and repeated 
           expect(records.get(id), label).toEqual({ id, state, want: requested });
           if (!online) continue;
           const observed = vm === "unknown" ? want : vm;
-          const ops: (typeof driver.calls)[number]["op"][] = vm === "unknown" ? ["reconcile"] : [];
+          const ops: (typeof driver.calls)[number]["op"][] = [];
+          if ((vm === "awake" || vm === "unknown") && requested === "asleep") ops.push("reconcile");
+          if (vm === "unknown") ops.push("reconcile");
           if (vm === "failed" || vm === "deleting") ops.push("delete");
           if (vm === "creating" && !discard) ops.push("create");
           if (observed === "awake" && requested === "asleep") ops.push("sleep");
           if (observed === "asleep" && requested === "awake") ops.push("wake");
+          if (deleteSleeping) ops.push("delete");
           expect(
             driver.calls.filter((c) => c.name === id).map((c) => c.op),
             label,
@@ -381,7 +387,8 @@ test.each([
             });
             expect(driver.vms.get(op)).toBe(power);
           } else {
-            expect(calls).toEqual(retry ? [check, check, retry] : [check, check]);
+            const expected = op === "sleep" ? [check, check, check] : [check, check];
+            expect(calls).toEqual(retry ? [...expected, retry] : expected);
             expect(vm).toMatchObject({ state: result, operation: null });
             if (result === "deleted" || result === "failed") expect(vm?.deletedAt).toBe(restored);
             expect(driver.vms.get(op)).toBe(

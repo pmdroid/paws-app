@@ -15,9 +15,11 @@ You need to be an admin, and this Paws must have exactly one workspace.
 
 ### Which plugins need a restart
 
-Coding agents, inference providers, agent tools, event plugins, secrets plugins, exports and checks start and stop while Paws runs. A plugin that you remove finishes the work it is doing first.
+Coding agents, inference providers, agent tools, event plugins, secrets plugins, connected apps such as Hoot, exports and checks start and stop while Paws runs. A plugin that you remove finishes the work it is doing first.
 
-GitHub, trackers, networks, VM providers and Hoot need a restart after you install, update or remove them. Paws sets up their sign-in pages, webhook addresses and running VMs once, when it starts.
+GitHub, trackers, networks and VM providers need a restart after you install, update or remove them. Paws sets up their sign-in pages, webhook addresses and running VMs once, when it starts.
+
+Restart the web service after changing its environment. Installing or updating the Hoot package alone keeps existing links, approvals and webhook subscriptions. The [Hoot guide](../packages/plugin-hoot/README.md) covers upgrades and rollback.
 
 ### Choose the provider of an agent
 
@@ -71,30 +73,34 @@ What you set only for yourself, such as your own account at a service, is under 
 
 These plugins have their own packages:
 
-| Plugin            | Folder                             | Package                                 |
-| ----------------- | ---------------------------------- | --------------------------------------- |
-| GitHub            | `packages/plugin-github`           | `@pmdroid/paws-plugin-github`           |
-| Claude            | `packages/plugin-claude`           | `@pmdroid/paws-plugin-claude`           |
-| Codex             | `packages/plugin-codex`            | `@pmdroid/paws-plugin-codex`            |
-| OpenCode          | `packages/plugin-opencode`         | `@pmdroid/paws-plugin-opencode`         |
-| exe.dev           | `packages/plugin-exe-dev`          | `@pmdroid/paws-plugin-exe-dev`          |
-| Boat              | `packages/plugin-boat`             | `@pmdroid/paws-plugin-boat`             |
-| Hetzner           | `packages/plugin-hetzner`          | `@pmdroid/paws-plugin-hetzner`          |
-| Linear            | `packages/plugin-linear`           | `@pmdroid/paws-plugin-linear`           |
-| Jira              | `packages/plugin-jira`             | `@pmdroid/paws-plugin-jira`             |
-| GitHub Issues     | `packages/plugin-github-issues`    | `@pmdroid/paws-plugin-github-issues`    |
-| Anthropic         | `packages/plugin-anthropic`        | `@pmdroid/paws-plugin-anthropic`        |
-| OpenAI            | `packages/plugin-openai`           | `@pmdroid/paws-plugin-openai`           |
-| OpenRouter        | `packages/plugin-openrouter`       | `@pmdroid/paws-plugin-openrouter`       |
-| OpenCode Console  | `packages/plugin-opencode-console` | `@pmdroid/paws-plugin-opencode-console` |
-| Google AI plan    | `packages/plugin-google-ai-plan`   | `@pmdroid/paws-plugin-google-ai-plan`   |
-| 1Password         | `packages/plugin-1password`        | `@pmdroid/paws-plugin-1password`        |
-| MCP servers       | `packages/plugin-mcp`              | `@pmdroid/paws-plugin-mcp`              |
-| Default branch CI | `packages/plugin-ci-main`          | `@pmdroid/paws-plugin-ci-main`          |
-| Sentry            | `packages/plugin-sentry`           | `@pmdroid/paws-plugin-sentry`           |
-| Hoot              | `packages/plugin-hoot`             | `@pmdroid/paws-plugin-hoot`             |
-| Cost export       | `packages/plugin-cost-export`      | `@pmdroid/paws-plugin-cost-export`      |
-| OpenTelemetry     | `packages/plugin-opentelemetry`    | `@pmdroid/paws-plugin-opentelemetry`    |
+| Plugin                 | Folder                             | Package                                 |
+| ---------------------- | ---------------------------------- | --------------------------------------- |
+| GitHub                 | `packages/plugin-github`           | `@pmdroid/paws-plugin-github`           |
+| Claude                 | `packages/plugin-claude`           | `@pmdroid/paws-plugin-claude`           |
+| Codex                  | `packages/plugin-codex`            | `@pmdroid/paws-plugin-codex`            |
+| OpenCode               | `packages/plugin-opencode`         | `@pmdroid/paws-plugin-opencode`         |
+| exe.dev                | `packages/plugin-exe-dev`          | `@pmdroid/paws-plugin-exe-dev`          |
+| Boat                   | `packages/plugin-boat`             | `@pmdroid/paws-plugin-boat`             |
+| Hetzner                | `packages/plugin-hetzner`          | `@pmdroid/paws-plugin-hetzner`          |
+| Linear                 | `packages/plugin-linear`           | `@pmdroid/paws-plugin-linear`           |
+| Jira                   | `packages/plugin-jira`             | `@pmdroid/paws-plugin-jira`             |
+| GitHub Issues          | `packages/plugin-github-issues`    | `@pmdroid/paws-plugin-github-issues`    |
+| Anthropic              | `packages/plugin-anthropic`        | `@pmdroid/paws-plugin-anthropic`        |
+| OpenAI                 | `packages/plugin-openai`           | `@pmdroid/paws-plugin-openai`           |
+| OpenRouter             | `packages/plugin-openrouter`       | `@pmdroid/paws-plugin-openrouter`       |
+| OpenCode Console       | `packages/plugin-opencode-console` | `@pmdroid/paws-plugin-opencode-console` |
+| Google AI plan         | `packages/plugin-google-ai-plan`   | `@pmdroid/paws-plugin-google-ai-plan`   |
+| 1Password              | `packages/plugin-1password`        | `@pmdroid/paws-plugin-1password`        |
+| MCP servers            | `packages/plugin-mcp`              | `@pmdroid/paws-plugin-mcp`              |
+| Rule suggestions       | `packages/plugin-rule-suggestions` | `@pmdroid/paws-plugin-rule-suggestions` |
+| Default branch CI      | `packages/plugin-ci-main`          | `@pmdroid/paws-plugin-ci-main`          |
+| Rulecheck              | `packages/plugin-rulecheck`        | `@pmdroid/paws-plugin-rulecheck`        |
+| Sentry                 | `packages/plugin-sentry`           | `@pmdroid/paws-plugin-sentry`           |
+| Hoot                   | `packages/plugin-hoot`             | `@pmdroid/paws-plugin-hoot`             |
+| Budget alerts for chat | `packages/plugin-alert-chat`       | `@pmdroid/paws-plugin-alert-chat`       |
+| Budget alerts by email | `packages/plugin-alert-email`      | `@pmdroid/paws-plugin-alert-email`      |
+| Cost export            | `packages/plugin-cost-export`      | `@pmdroid/paws-plugin-cost-export`      |
+| OpenTelemetry          | `packages/plugin-opentelemetry`    | `@pmdroid/paws-plugin-opentelemetry`    |
 
 The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, and [restart Paws](#restart-paws) once if the page asks for it. The page says where a plugin comes from:
 
@@ -133,6 +139,17 @@ What happens in the tracker meanwhile depends on the tracker:
 - **Jira:** Paws catches up on the last 7 days. Set older start labels again.
 - **GitHub Issues:** Paws can't catch up. If someone sets the start label or closes an issue while the package is missing, set the label again or close the work in Paws.
 - **Hoot:** its calls fail until the package runs.
+
+### Send budget alerts to chat or email
+
+Under **Workspace › Plugins**, install **Budget alerts for chat**, **Budget alerts by email** or both. Open **Costs › Settings › Budget alerts** as a workspace admin.
+
+- For Slack, Discord or Microsoft Teams, choose a service and enter its incoming webhook address. Changing the service requires a new address.
+- For email, enter the mail server, port, user, password, sender and up to 20 recipients. Use port 465 for direct TLS or a port that offers STARTTLS. Changing the server, port or user requires the password again.
+
+Save each destination and use **Send test**. Turn on the destinations that should receive monthly warnings and save them. Warnings also appear on **Alerts**.
+
+When upgrading, install the packages for your existing destinations. Paws keeps addresses, passwords, delivery history and pending messages. If a package is missing, that destination waits for the package. Other deliveries continue. To stop pending messages, turn off that destination in **Costs**. Removing the destination also deletes its saved credentials.
 
 ## Update a plugin
 
@@ -349,6 +366,16 @@ secrets:
 ```
 
 The default target is `checks`. Each value the agent may read requires an explicit `agent` target. A [live preview](closeout-policy.md#review-a-live-preview) can restrict its list further with `preview.secrets`. On the plugin page, choose a repository to see names by target. A missing or unauthorized value stops the run. The service account token stays on the Paws host.
+
+## Suggest Closeout rules
+
+Install **Rule suggestions** under **Workspace › Plugins**, turn on **Enable suggestions** and save. An admin with repository access can choose a repository or local folder on that page. **Collect** uses the [background helper](configuration.md#background-helpers) to look for repeatable checks in repository guidance, merged pull request discussions from the past 90 days and saved review examples. A local folder uses the main branch of the copy Paws keeps. Collection needs no runner. Choose **Refresh** to see the result, then expand **Sources** to inspect the evidence.
+
+To remember examples from accepted reviews, include `agent-tool:rule-suggestions` in `tools` in `.agents/paws.yaml`. **Remember findings by default** also covers repositories that omit `tools`. Paws keeps short excerpts and references from non-blocking findings, up to 100 findings and 32 work items per finding in each repository, with a total limit of 1 MiB. A warning means some examples may be missing. Recording an example spends no helper budget and starts no work.
+
+Select the rules you want and choose **Keep selected rules**. Paws creates one coding task to write the checks, prove them at the collected commit and put the changes through Closeout. You can read the last successful collection after a failed attempt. A new successful collection replaces it.
+
+After upgrading, opening a repository imports its previously saved collection and any linked work. An interrupted request needs a new **Collect**. Paws keeps the original data for recovery, including when it reports an invalid or oversized collection. Turn the plugin off to stop collection. Reinstall and enable the same package to see saved results again. Existing repository checks keep running with the plugin off or removed.
 
 ## Connect a read-only MCP server
 

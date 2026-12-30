@@ -26,7 +26,12 @@ import {
 import { setJournalSink } from "../src/journal";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { TEST_AGENTS } from "./agent-facts";
-import { tempHome } from "./helpers";
+import { tempHome, policyFixtureRepo } from "./helpers";
+import { createProbeCollection } from "../src/probe-collector";
+import { savePluginValues } from "./plugin-values";
+import suggestionPlugin from "../packages/plugin-rule-suggestions/src";
+import { getJob } from "../src/db";
+import { REPOSITORY } from "./runner-slot-fixture";
 import { inferenceModels, TEST_INFERENCE, testInferenceProviders } from "./inference-catalogue";
 import { tempStore } from "./pglite";
 import { ownAgents } from "./plugin-sources";
@@ -749,6 +754,101 @@ test("hybrid session search backfills once, preserves exact lookups and degrades
     expect(sent).toHaveLength(before);
     expect((await all()).some((row) => row.itemId === "history")).toBe(false);
     expect(await find("request stalled")).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("only an authorized collection spends helper budget, and cancellation preserves the last successful collection", async () => {
+  const f = await setup();
+  try {
+    await f.saveKey("west");
+    expect(await f.change({ provider: "west", model: "small", limit: 10 })).toMatchObject({
+      status: "ready",
+    });
+    const { workspaceId, userId } = f.admin;
+    const plugin = suggestionPlugin();
+    await savePluginValues(f.store, plugin.definition, workspaceId, { enabled: true });
+    const repo = policyFixtureRepo(tempHome());
+    await Bun.write(repo + "/AGENTS.md", "Keep the API independent of dashboard code.");
+    for (const args of [
+      ["add", "AGENTS.md"],
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "commit",
+        "-qm",
+        "Guidance",
+      ],
+    ]) {
+      expect(Bun.spawnSync(["git", "-C", repo, ...args]).exitCode).toBe(0);
+    }
+    const main = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"]).stdout.toString().trim();
+    const model = new MockLanguageModelV4({
+      doGenerate: [
+        output(
+          JSON.stringify({
+            candidates: [
+              {
+                id: "api-boundary",
+                decidable: true,
+                summary: "Keep dashboard imports out of the API.",
+                sources: [{ source: "S1", line: 1 }],
+              },
+            ],
+          }),
+        ),
+      ],
+    });
+    const service = createProbeCollection({
+      ...f.host,
+      model,
+      plugin: () => plugin,
+      pawsRoot: repo,
+      clientId: async () => "",
+      locate: () => ({
+        repository: { owner: "pmdroid", repo: "paws-app", remoteUrl: "" },
+        local: { path: repo + "/.git", ref: "refs/heads/main" },
+      }),
+    });
+    const actor = { workspaceId, userId, repository: REPOSITORY };
+    const collect = async () => {
+      const reply = await service.start(actor);
+      expect(reply.status).toBe(202);
+      return (await getJob(f.store, (reply.body as { jobId: number }).jobId))!;
+    };
+    const job = await collect();
+    await service.run(job.payload, f.input.signal, job.id);
+    await service.run(job.payload, f.input.signal, job.id);
+    const read = { ...actor, action: "read" };
+    expect((await service.start(read)).body).toMatchObject({
+      collection: {
+        main,
+        included: 1,
+        omitted: 0,
+        candidates: [{ id: "api-boundary", sources: [{ url: "AGENTS.md#L1" }] }],
+      },
+    });
+    expect((await service.start(actor)).body).toMatchObject({
+      error: expect.stringContaining("budget"),
+    });
+    await f.change({ limit: 50 });
+    const next = await collect();
+    await expect(service.run(next.payload, AbortSignal.abort(), next.id)).rejects.toThrow(
+      "cancelled",
+    );
+    expect((await service.start(read)).body).toMatchObject({
+      message: "Collection cancelled.",
+      collection: { main },
+    });
+    const off = await collect();
+    await savePluginValues(f.store, plugin.definition, workspaceId, { enabled: false });
+    await expect(service.run(off.payload, f.input.signal, off.id)).rejects.toThrow(
+      "Access changed",
+    );
+    expect(model.doGenerateCalls).toHaveLength(1);
   } finally {
     await f.close();
   }

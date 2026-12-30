@@ -18,6 +18,7 @@ import {
   getWorkItem,
   insertQueuedItem,
   listJobs,
+  listOpenQuestions,
   listOutbox,
   markCloseoutAccepted,
   markJobAwakeWait,
@@ -315,7 +316,7 @@ describe("awake-time cap after Closeout accepted the work", () => {
     const verifying = await accrueAwake(db, item.id, clock.mono(), clock.now());
     expect(verifying.capped).toBe(false);
     expect(verifying.item.state).toBe("verifying");
-    expect((await listOutbox(db)).filter((row) => row.op === "elicitation")).toEqual([]);
+    expect(await listOpenQuestions(db)).toEqual([]);
   });
 
   test("a resumed agent at the cap asks in Linear instead of failing", async () => {

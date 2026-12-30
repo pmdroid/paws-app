@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
 import { AgentDefaultProvider, type DefaultProvider } from "./agent-provider";
 import { CodeHostSetupPart } from "./code-host-page";
+import { ProbeCollections } from "./probe-collections";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
   PluginActionBar,
@@ -51,6 +52,7 @@ export type Entry = PluginSummary &
     workspace: Values;
     bindings: SecretSlot[];
     canCheck: boolean;
+    probeFolders?: { id: string; label: string }[];
     status?: PluginConnection;
     actions?: PluginAction[];
     presets?: { id: string; label: string; help?: string; values: Values }[];
@@ -705,13 +707,28 @@ export function PluginPage({
               .
             </p>
           )}
-          {head && (kind === "agent-tool" || kind === "secrets-provider") && (
-            <RepositoryAccess
+          {head && plugin.probeFolders && pluginState(plugin, data.switches).works && (
+            <ProbeCollections
               key={plugin.revision}
               engine={engine}
-              repositories={data.repositories ?? []}
+              choices={[
+                ...(data.repositories ?? []).map((repositoryId) => ({
+                  id: repositoryId,
+                  label: repositoryId,
+                })),
+                ...plugin.probeFolders,
+              ]}
             />
           )}
+          {head &&
+            !plugin.probeFolders &&
+            (kind === "agent-tool" || kind === "secrets-provider") && (
+              <RepositoryAccess
+                key={plugin.revision}
+                engine={engine}
+                repositories={data.repositories ?? []}
+              />
+            )}
           {head && <PluginLog engine={engine} id={id} revision={data} />}
           {head && plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
         </div>

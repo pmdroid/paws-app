@@ -10,7 +10,6 @@ import {
   ensureLinearSession,
   getWorkItem,
   insertQueuedItem,
-  listOutbox,
   putWorkspaceUser,
   recordLinearInstallation,
   recordRunnerRepositories,
@@ -20,6 +19,7 @@ import {
   type Db,
 } from "../src/db";
 import { asc, eq } from "drizzle-orm";
+import { findOpenQuestion } from "../src/questions";
 import { Orchestrator } from "../src/loop";
 import {
   itemOwnerEligibleRunnerSteps,
@@ -164,10 +164,6 @@ function questions(db: Db) {
   );
 }
 
-async function elicitations(db: Db): Promise<number> {
-  return (await listOutbox(db)).filter((row) => row.op === "elicitation").length;
-}
-
 async function start(jobs: JobLoop) {
   while ((await jobs.tick([JOB_KIND.start, JOB_KIND.resume])) !== null);
 }
@@ -211,15 +207,12 @@ test("the only runner's host list lacks the repository: one question names the r
       "runner-1 allows only acme/monorepo in its host config (`/etc/paws-runner/config.json`, `allowedRepositories`). Add acme/cli there, or remove `allowedRepositories` so the [runner's page]",
     );
     expect(question!.body).toContain(`${RUNNERS_URL}/runner-1`);
-    const asked = await elicitations(db);
-    expect(asked).toBe(1);
-
     clock.advance(60_000);
     await seed(db, (q) => q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }));
     await paws.reconcileExecution();
     await start(jobs);
     expect(await questions(db)).toHaveLength(1);
-    expect(await elicitations(db)).toBe(asked);
+    expect((await questions(db))[0]?.id).toBe(question!.id);
     expect(await startJobs(db)).toBe(0);
   });
 });
@@ -290,7 +283,7 @@ test.each([false, true])(
       ).toBe("answered");
       expect(await startJobs(db)).toBe(1);
       await start(jobs);
-      expect((await getWorkItem(db, "cli"))?.state).toBe(remote ? "queued" : "awaiting_input");
+      expect((await getWorkItem(db, "cli"))?.state).toBe("awaiting_input");
       const [, second, ...rest] = await questions(db);
       expect(rest).toEqual([]);
       expect(second!.status).toBe("open");
@@ -379,3 +372,36 @@ test("only a runner that now allows the repository answers, and it is recorded a
     expect((await questions(db))[0]).toMatchObject({ status: "answered", by: "runner:runner-2" });
   });
 });
+
+for (const answer of ["Stop", "Retry"]) {
+  test("an error before the first run waits for " + answer, async () => {
+    await withPaws(async ({ db, clock, paws }) => {
+      const item = await getWorkItem(db, "cli");
+      if (!item) throw new Error("Missing queued item");
+      expect(await paws["askUnchangingError"](item, "Sign in first.")).toBe(true);
+      const question = await findOpenQuestion(db, item.sessionId);
+      if (!question) throw new Error("Missing sign-in question");
+      expect(await getWorkItem(db, item.id)).toMatchObject({
+        state: "awaiting_input",
+        currentRunId: null,
+      });
+      for (let tick = 0; tick < 10; tick++) {
+        clock.advance(30_000);
+        await paws.reconcileExecution();
+        expect(await startJobs(db)).toBe(0);
+      }
+      expect(
+        await paws.answerFromPaws({
+          questionId: question.id,
+          answer,
+          answeredBy: "me",
+          answeredByName: "me",
+        }),
+      ).toBe("answered");
+      expect((await getWorkItem(db, item.id))?.state).toBe(
+        answer === "Stop" ? "cancelled" : "queued",
+      );
+      expect(await startJobs(db)).toBe(answer === "Stop" ? 0 : 1);
+    }, true);
+  });
+}

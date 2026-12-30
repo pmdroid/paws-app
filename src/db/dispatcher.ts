@@ -9,7 +9,6 @@ import {
   currentOutboxIdsSteps,
   isOutboxCurrentSteps,
   onOutboxReady,
-  OutboxQuestionHold,
   OutboxWait,
   retryOutbox,
   releaseOutboxLeaseSteps,
@@ -211,12 +210,7 @@ export class OutboxDispatcher {
         outcome = "delivered";
       }
     } catch (error) {
-      outcome =
-        error instanceof OutboxQuestionHold && error.drop
-          ? "dropped"
-          : error instanceof OutboxQuestionHold || error instanceof OutboxWait
-            ? "deferred"
-            : "failed";
+      outcome = error instanceof OutboxWait ? "deferred" : "failed";
       failure = { error };
       if (outcome === "failed")
         journalCaught(error, "dispatcher.deliver", journalItemId(message.payload));

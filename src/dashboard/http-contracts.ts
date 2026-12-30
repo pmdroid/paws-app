@@ -179,7 +179,15 @@ const ask = z.object({
 const overview = z.object({
   ...resource,
   issues: z.array(overviewItem),
-  questions: z.array(z.object({ id: text, itemId: text, title: text, linkAsk: ask.nullable() })),
+  questions: z.array(
+    z.object({
+      id: text,
+      itemId: text,
+      title: text,
+      undeliveredTo: text.optional(),
+      linkAsk: ask.nullable(),
+    }),
+  ),
   mergedTimes: z
     .object({ since: text, merged: number, medianMs: number, p90Ms: number, states: z.array(time) })
     .nullable(),
@@ -295,6 +303,7 @@ const linkAsk = z.object({
   decisions: z.array(z.enum(view.LINK_ASK_DECISION_NAMES)).optional(),
 });
 const question = z.object({
+  undeliveredTo: text.optional(),
   id: text,
   itemId: text,
   runId: nullable,
@@ -677,6 +686,7 @@ const activity = z.object({
   personMessage: flag.optional(),
 });
 const prompt = z.object({
+  undeliveredTo: text.optional(),
   id: text,
   body: text,
   status: z.enum(view.SESSION_QUESTION_STATUSES),

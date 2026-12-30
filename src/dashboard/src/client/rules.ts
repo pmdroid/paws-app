@@ -70,17 +70,17 @@ function ruleRow(
   const open = isOpen(view, verdict.itemId, attempt.number, rule);
   const anchor = checkAnchor(attempt.number, rule.id, verdict.itemId);
   const log = view.logs?.[checkKey(verdict.itemId, attempt.number, rule.id)];
-  const rulecheck = parseRulecheckResult(
+  const parsedReport = parseRulecheckResult(
     log?.status === "loaded" ? log.stdout : (rule.stdout ?? ""),
   );
   const result =
-    rulecheck?.error && !rule.approval ? { label: "Error", tone: "failed" } : ruleResult(rule);
+    parsedReport?.error && !rule.approval ? { label: "Error", tone: "failed" } : ruleResult(rule);
   const hash = rule.probeSha256
     ? `<span class="mono muted check-command" title="${esc(rule.probeSha256)}">probe ${esc(shortHash(rule.probeSha256))}</span>`
     : '<span class="muted check-command">probe hash not recorded</span>';
   const meta = [
-    rulecheck
-      ? `${rulecheck.rules} rules · ${rulecheck.passed} pass · ${rulecheck.failed} fail`
+    parsedReport
+      ? `${parsedReport.rules} rules · ${parsedReport.passed} pass · ${parsedReport.failed} fail`
       : "",
     typeof rule.exitCode === "number" ? `exit ${rule.exitCode}` : "",
     typeof rule.elapsedMs === "number" ? durationLabel(rule.elapsedMs) : "",
@@ -89,7 +89,7 @@ function ruleRow(
     .join(" · ");
   const head = `<button class="chk${open ? " on" : ""}" type="button" data-action="toggle-check" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(rule.id)}" aria-expanded="${open}" aria-controls="${anchor}-out"><span class="ico ${esc(rule.state)}" aria-label="${esc(rule.state)}">${checkMark(rule.state)}</span><span class="mono check-name">${esc(rule.id)}</span>${hash}<span class="check-meta">${meta}</span><span class="tag ${result.tone}">${esc(result.label)}</span><span class="check-chevron" aria-hidden="true">${open ? "⌄" : "›"}</span></button>`;
   const body = open
-    ? `<div class="check-detail" id="${anchor}-out">${rulecheck ? rulecheckBlock(rulecheck) : ""}${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
+    ? `<div class="check-detail" id="${anchor}-out">${parsedReport ? rulecheckBlock(parsedReport) : ""}${checkBody(verdict, attempt, rule, view, engineUrl)}</div>`
     : "";
   return `<div class="check-row rule-row" id="${anchor}">${head}${decision(rule, verdict.itemId)}${body}</div>`;
 }
