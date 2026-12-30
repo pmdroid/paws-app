@@ -88,6 +88,7 @@ const preview = z.object({
   ),
 });
 const path = "/api/notebooks/:kind/:id";
+const forgetPath = "/api/notebooks/:kind/:id/forget";
 const errors = { 404: errorBody, 405: errorBody };
 const mutations = {
   200: notebook,
@@ -110,27 +111,27 @@ export const notebookContracts = {
   }),
   edits: route({
     method: "POST",
-    path: path + "/edits",
+    path: "/api/notebooks/:kind/:id/edits",
     summary: "Edit notebook entries",
     request: EDIT,
     responses: mutations,
   }),
   undo: route({
     method: "POST",
-    path: path + "/undo",
+    path: "/api/notebooks/:kind/:id/undo",
     summary: "Undo a notebook change",
     request: UNDO,
     responses: mutations,
   }),
   preview: route({
     method: "GET",
-    path: path + "/forget",
+    path: forgetPath,
     summary: "Preview entries from an item or actor",
     responses: { 200: preview, 400: errorBody, ...errors },
   }),
   forget: route({
     method: "POST",
-    path: path + "/forget",
+    path: forgetPath,
     summary: "Remove or revert selected notebook entries",
     request: FORGET,
     responses: mutations,
