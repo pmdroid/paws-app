@@ -54,7 +54,6 @@ export {
 } from "./visual-review";
 export {
   failedReviewFindings,
-  inertMarkdown,
   openFindingsLine,
   openFindingsSection,
   pawsIssueUrl,

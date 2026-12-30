@@ -262,6 +262,7 @@
         },
         "gate": { "const": "beforePR" },
         "config": {},
+        "approval": { "const": "always" },
         "after": { "$ref": "#/$defs/after" },
         "optional": { "const": true },
         "except": { "$ref": "#/$defs/paths" },

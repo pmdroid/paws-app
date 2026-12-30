@@ -307,3 +307,5 @@ export { CodeHostError, isCodeHostError } from "./code-host-error";
 export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
 export * from "./waits";
 export * from "./hold-line";
+export * from "./approval";
+export { inertMarkdown } from "./inert-markdown";

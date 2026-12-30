@@ -20,7 +20,7 @@ export const POLICY_SCHEMA_SUMMARY = `Closeout policy schema (.agents/closeout.y
 - items[] kind "review": requires id, gate="beforePR", skill, independence, failOn=P0|P1|P2|P3; optional issueMatch=inform|block|off, scope, parallel, minChangedLines, after, optional, except, paths, recheck
 - items[] kind "evidence": requires id, gate="beforePR"; optional media, minimum, hint, approval, after, optional, except, paths, recheck
 - items[] kind "preview": requires id, gate="beforePR", approval="human"; optional hint, after, optional, except, paths, recheck
-- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional after, optional, except, paths, recheck
+- items[] kind <registered verify stage name>: requires id, gate="beforePR", config; optional approval, after, optional, except, paths, recheck
 - setup[]: requires id, exec, timeoutSeconds; optional except, paths`;
 
 export function summarizePolicySchema(schema: PolicySchemaDocument): string {

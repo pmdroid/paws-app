@@ -626,7 +626,7 @@ import {
 } from "./host-fault";
 import type { CiRerunTarget, RepositoryHost } from "../plugins";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
-import { openStageReview } from "./stage-review";
+import { openStageReview, reviewStillAsked } from "./stage-review";
 import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
 import {
   createAdmission,
@@ -11547,8 +11547,11 @@ export class Orchestrator {
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     if (pending) {
       const reviewed = pending.review.headCommit;
-      if (reviewed && (await this.sameCandidatePatch(item, worktree, reviewed, head, base)))
-        return true;
+      // Invariant: A check's own question covers one commit, so a rebase asks again even with the same patch.
+      const stands = pending.review.approval
+        ? reviewed === head
+        : reviewed && (await this.sameCandidatePatch(item, worktree, reviewed, head, base));
+      if (stands) return true;
       await this.store.transaction((q) =>
         cancelVisualReviewQuestionSteps(q, pending.question.id, "head_moved", this.now()),
       );
@@ -11638,7 +11641,13 @@ export class Orchestrator {
     head: string,
     stageChecks: readonly import("../closeout-spec").DecisionItem[],
   ): Promise<boolean> {
-    if ((await this.store.run((q) => pendingVisualReviewSteps(q, item))) === null) {
+    const open = await this.store.run((q) => pendingVisualReviewSteps(q, item));
+    const kept = open !== null && reviewStillAsked(open.review, stageChecks);
+    if (open !== null && !kept)
+      await this.store.transaction((q) =>
+        cancelVisualReviewQuestionSteps(q, open.question.id, "cancelled", this.now()),
+      );
+    if (!kept) {
       const opened = await this.openVisualReviewCheck(item, worktree, base, head);
       const sessionId = this.questionSession(item);
       const evidence = this.options.evidence;
@@ -11690,6 +11699,7 @@ export class Orchestrator {
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     const reviewed = pending?.review.headCommit;
     if (pending?.question.kind !== "link" || !reviewed || reviewed === head) return [];
+    if (pending.review.approval) return [];
     return (await this.sameCandidatePatch(item, worktree, reviewed, head, base))
       ? [pending.question.id]
       : [];
@@ -11808,7 +11818,9 @@ export class Orchestrator {
     base: string,
     head: string,
   ): Promise<boolean> {
-    const reviews = await this.store.run((q) => acceptedVisualReviewsSteps(q, item.id));
+    const reviews = (await this.store.run((q) => acceptedVisualReviewsSteps(q, item.id))).filter(
+      (review) => review.approval === null,
+    );
     if (reviews.length === 0) return false;
     const requirements = await this.visualReviewRequirements(item, worktree, base, head);
     if (requirements.length === 0) return false;

@@ -1,7 +1,7 @@
 import { getWorkItemSteps } from "./items";
 import { workspaceReachesItemSteps } from "./item-workspace";
 import { readSettingSteps, readSettingForUpdateSteps, updateSettingSteps } from "./settings";
-import type { Db, Q } from "./db";
+import type { Db, Q, Steps } from "./db";
 
 type Preview = {
   itemId: string;
@@ -102,6 +102,12 @@ export function approvePreview(
 export function* latestPreviewSteps(q: Q, itemId: string, now: number) {
   const runId = yield* readSettingSteps(q, "preview-last.v1:" + itemId);
   return runId ? { live: yield* livePreviewSteps(q, itemId, runId, now) } : null;
+}
+/* Invariant: Names the item's latest preview, also after it stopped, so an open request outlives the preview that it shows. */
+export function* previewIdentitySteps(q: Q, itemId: string): Steps<string | null> {
+  const runId = yield* readSettingSteps(q, "preview-last.v1:" + itemId);
+  const row = runId ? yield* readSettingSteps(q, key(itemId, runId)) : null;
+  return row ? JSON.stringify([runId, (JSON.parse(row) as Preview).url ?? null]) : null;
 }
 export function* previewApprovalsSteps(q: Q, itemId: string, task: string) {
   const row = JSON.parse(

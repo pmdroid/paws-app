@@ -60,11 +60,12 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       policyDigest: attempt.policyDigest,
       itemId: "widget-check",
     };
+    const none = () => ({ state: "skipped" as const });
     const resolved = await usable(stages, name, { count: 7 });
     expect(resolved.displayName).toBe("Widget audit");
     expect(resolved.inputDigests.scenario).toBe(scenario);
-    expect((await resolved.run(candidate)).kind).toBe("pass");
-    await expect(resolved.run({ ...candidate, head: "c".repeat(40) })).rejects.toThrow(
+    expect((await resolved.run(candidate, none)).kind).toBe("pass");
+    await expect(resolved.run({ ...candidate, head: "c".repeat(40) }, none)).rejects.toThrow(
       "Obsolete verifier candidate",
     );
     scenario = "2".repeat(64);
@@ -91,7 +92,7 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
         },
       },
     });
-    expect(await (await usable(withEvidence, name)).run(candidate)).toMatchObject({
+    expect(await (await usable(withEvidence, name)).run(candidate, none)).toMatchObject({
       kind: "pass",
       evidence: [{ id: "ev" }],
     });

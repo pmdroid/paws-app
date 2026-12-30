@@ -151,11 +151,7 @@ test("the visual review is a link ask with options, asked once", async () => {
     question.id,
   );
   expect(await askedQuestions(db)).toHaveLength(1);
-  expect(question.options).toEqual([
-    `Accept the screens of ${HEAD.slice(0, 7)}`,
-    "Request changes",
-    "Stop",
-  ]);
+  expect(question.options).toEqual([`Approve ${HEAD.slice(0, 7)}`, "Request changes", "Stop"]);
   expect(await listJobs(db)).toEqual([]);
 });
 
@@ -187,7 +183,7 @@ test("Approve on the page passes the check for that head and those files", async
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
   expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
   expect((await postedTexts(db)).map(({ body }) => body)).toContain(
-    "Ada accepted the screens of 4b317d5 in Paws.",
+    "Ada approved 4b317d5 in Paws.",
   );
 });
 

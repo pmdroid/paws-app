@@ -1,5 +1,5 @@
-import { LINEAR_PROVIDER, type WorkBrief } from "../core";
-import { and, asc, eq, inArray, isNull, ne, or, sql, type Column } from "drizzle-orm";
+import { LINEAR_PROVIDER, type RecordedApproval, type WorkBrief } from "../core";
+import { and, asc, eq, inArray, isNull, ne, or, sql, type Column, type SQL } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 import { trackerLabel } from "./tracker-label";
@@ -21,6 +21,7 @@ export type VisualReviewRecord = {
   feedback: string | null;
   headCommit: string | null;
   carried: VisualReviewCarriedFile[];
+  approval: RecordedApproval | null;
 };
 
 export type VisualReviewCarriedFile = {
@@ -55,6 +56,7 @@ export function* listVisualReviewsForItemsSteps(
         feedback: visualReview.feedback,
         headCommit: visualReview.headCommit,
         carried: jsonText(visualReview.carried),
+        approval: jsonText(visualReview.approval) as SQL<string | null>,
       })
       .from(visualReview)
       .leftJoin(workspaceUser, answeredByUser(workspaceUser, visualReview.answeredBy))
@@ -69,6 +71,7 @@ export function* listVisualReviewsForItemsSteps(
       outcome: row.outcome as VisualReviewRecord["outcome"],
       evidenceIds: JSON.parse(row.evidenceIds) as string[],
       carried: yield* carriedFilesSteps(q, row.carried),
+      approval: row.approval ? (JSON.parse(row.approval) as RecordedApproval) : null,
     });
     reviews.set(itemId, list);
   }
@@ -215,6 +218,7 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
         evidenceIds: jsonText(visualReview.evidenceIds),
         carried: jsonText(visualReview.carried),
         headCommit: visualReview.headCommit,
+        approval: jsonText(visualReview.approval) as SQL<string | null>,
       })
       .from(visualReview)
       .innerJoin(question, eq(question.id, visualReview.questionId))
@@ -238,6 +242,7 @@ export function* openVisualReviewFilesSteps(q: Q, questionId: string) {
     checkId: row.checkId,
     headCommit: row.headCommit,
     evidenceIds: (JSON.parse(row.evidenceIds) as string[]).filter((id) => !carried.has(id)),
+    approval: row.approval ? (JSON.parse(row.approval) as RecordedApproval) : null,
   };
 }
 
@@ -249,6 +254,7 @@ export async function openVisualReviewFiles(
   checkId: string;
   headCommit: string | null;
   evidenceIds: string[];
+  approval: RecordedApproval | null;
 } | null> {
   return store.run((q) => openVisualReviewFilesSteps(q, questionId));
 }

@@ -471,7 +471,7 @@ function judgeEvidence(
   );
 }
 
-function countedEvidence(
+export function countedEvidence(
   item: ResolvedEvidence,
   published: readonly PublishedEvidence[],
 ): PublishedEvidence[] {

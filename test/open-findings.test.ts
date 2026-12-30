@@ -1,12 +1,7 @@
+import { inertMarkdown } from "../src/core";
 import { expect, test } from "bun:test";
 import { applyWorkCommand, insertQueuedItem, listOutbox, recordItemPullRequest } from "../src/db";
-import {
-  inertMarkdown,
-  openFindingsLine,
-  openFindingsSection,
-  pawsIssueUrl,
-  type OpenFinding,
-} from "../src/loop";
+import { openFindingsLine, openFindingsSection, pawsIssueUrl, type OpenFinding } from "../src/loop";
 import { tempStore } from "./pglite";
 
 const P1: OpenFinding = {

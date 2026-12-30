@@ -3,6 +3,9 @@ import { checkStage } from "./check-extension";
 import { compareStageScreenshots } from "./stage-image";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import {
+  approvalFiles,
+  ApprovalRefused,
+  parseApproval,
   parseFindings,
   reviewIndependenceFailure,
   type CandidateIdentity,
@@ -14,6 +17,7 @@ import {
   createPluginRegistry,
   type JsonValue,
   type CandidateSide,
+  type AgentEvidence,
   type StageTool,
   type ToolRequest,
   type ToolResult,
@@ -62,6 +66,7 @@ export type StageHost = {
   };
   evidence?: Pick<EvidenceStore, "save">;
   reportProgress?(note: string): Promise<void>;
+  agentEvidence?(checkId: string): Promise<AgentEvidence>;
 };
 
 // Security: Spreading a work item could leak private fields into the plugin.
@@ -268,6 +273,14 @@ export function installStage<N extends StageNeed>(
       async reportProgress(note) {
         await host.reportProgress!(note);
       },
+      async readAgentEvidence(checkId) {
+        if (typeof checkId !== "string" || !checkId || checkId.length > 200)
+          throw new Error("Invalid evidence check");
+        const found = await host.agentEvidence!(checkId);
+        if (found.state === "ready")
+          for (const { id, sha256 } of found.files) saved.add(id + ":" + sha256);
+        return structuredClone(found);
+      },
     };
     if (!host.candidate && !host.pages) delete capabilities.launchTrustedCandidate;
     if (!host.tools) delete capabilities.runTool;
@@ -276,6 +289,7 @@ export function installStage<N extends StageNeed>(
       delete capabilities.runIndependentVerifier;
     if (!host.evidence) delete capabilities.storeEvidence;
     if (!host.reportProgress) delete capabilities.reportProgress;
+    if (!host.agentEvidence) delete capabilities.readAgentEvidence;
     try {
       const turn = { signal: host.signal, checkId: host.checkId ?? definition.name };
       return await withStageContext<StageNeed>(
@@ -336,6 +350,13 @@ export async function withStageContext<N extends StageNeed>(
     });
     if (failure) throw failure.error;
     await current();
+    if (verdict.kind === "needs_approval") {
+      const approval = parseApproval(verdict);
+      for (const entry of approval.show)
+        if (approvalFiles([entry]).some((ref) => !saved.has(ref.id + ":" + ref.sha256)))
+          throw new ApprovalRefused(`"${entry.title}" shows a file that this run didn't save`);
+      return { kind: "needs_approval" as const, ...approval };
+    }
     if (
       "evidence" in verdict &&
       verdict.evidence.some((ref) => !saved.has(ref.id + ":" + ref.sha256))

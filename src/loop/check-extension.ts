@@ -18,26 +18,40 @@ export type CheckTurn = Readonly<{ signal: AbortSignal; checkId: string }>;
 const NEEDS: Readonly<Record<CheckNeed, readonly StageNeed[]>> = {
   browser: ["launchTrustedCandidate", "visitPages"],
   evidence: ["storeEvidence"],
+  compare: ["compareScreenshots"],
+  progress: ["reportProgress"],
+  agentEvidence: ["readAgentEvidence"],
 };
-const VERDICTS: ReadonlySet<unknown> = new Set(["pass", "send_back", "blocked"]);
+const VERDICTS: ReadonlySet<unknown> = new Set(["pass", "needs_approval", "send_back", "blocked"]);
 
 /* Why: One plugin type for everything a check may use, so its limits hold for every check in the same place. */
 function partsOf(needs: readonly CheckNeed[], context: VerifyContext, signal: AbortSignal) {
   const parts: { [K in CheckNeed]: () => CheckParts[K] } = {
     browser: () => ({
       open: async (side) => (await context.launchTrustedCandidate(side)) as unknown as Site,
-      visit: (site, { paths, script, viewport, colorScheme }) =>
-        context.visitPages({
+      visit: (site, request) => {
+        const { paths, script, viewport, colorScheme } = request;
+        const { fixedTime, disableAnimations, ignoreSelectors } = request;
+        return context.visitPages({
           handle: site as unknown as ObservationHandle,
           paths,
           script,
           viewport,
           ...(colorScheme ? { colorScheme } : {}),
-        }),
+          ...(fixedTime === undefined ? {} : { fixedTime }),
+          ...(disableAnimations === undefined ? {} : { disableAnimations }),
+          ...(ignoreSelectors === undefined ? {} : { ignoreSelectors }),
+        });
+      },
     }),
     evidence: () => ({
       store: (displayName, source) => context.storeEvidence({ displayName, source }),
     }),
+    compare: () => ({
+      pictures: (before, after) => context.compareScreenshots(before, after),
+    }),
+    progress: () => ({ report: (note) => context.reportProgress(note) }),
+    agentEvidence: () => ({ read: (checkId) => context.readAgentEvidence(checkId) }),
   };
   return Object.freeze({
     ...Object.fromEntries(needs.map((need) => [need, Object.freeze(parts[need]())])),

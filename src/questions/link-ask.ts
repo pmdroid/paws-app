@@ -8,12 +8,13 @@ import {
   type LinkAskRounds,
   type LinkAskSpend,
 } from "../db";
+import { inertMarkdown } from "../core";
 import { askSteps as askQuestionSteps, type QuestionAsker } from "./lifecycle";
 import { type StoredQuestion } from "./store";
 
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
-  screenshots: "Review screenshots",
+  screenshots: "Review and decide",
   risk: "Review risk",
   question: "Answer question",
   rounds: "Answer question",
@@ -54,7 +55,7 @@ function linkAskChoices(
     case "risk":
       return [{ label: `Approve ${commit}`, decision: "approve" }, changes, stop];
     case "screenshots":
-      return [{ label: `Accept the screens of ${commit}`, decision: "approve" }, changes, stop];
+      return [{ label: `Approve ${commit}`, decision: "approve" }, changes, stop];
     case "bypass":
       return [
         ...[...checks]
@@ -186,7 +187,7 @@ function decided(ask: LinkAsk, decision: LinkAskDecision): string {
   if (decision === "stop") return `stopped the work${commit ? ` at ${commit}` : ""} in Paws`;
   return {
     bypass: `bypassed the failed checks on ${commit} in Paws`,
-    screenshots: `accepted the screens of ${commit} in Paws`,
+    screenshots: `approved ${commit} in Paws`,
     risk: `approved the high-risk changes in ${commit} in Paws`,
     question: "answered in Paws",
     rounds: "answered in Paws",
@@ -331,6 +332,8 @@ type OpenLinkAsk = {
   link: string;
   title?: string;
   detail: string;
+  /* Security: The title and the detail hold text of a plugin, so a tracker must show them as plain text. */
+  plain?: boolean;
   answerers: readonly string[];
   rounds?: LinkAskRounds;
   findings?: string;
@@ -359,13 +362,14 @@ export function* openLinkAskSteps(
         ? `The fixes on ${shortCommit(input.head)} aren't converging.`
         : linkAskTitle(input.kind, input.head));
   const detail = input.spend ? spendDetail(input.spend) : input.detail;
+  const shown = (text: string) => (input.plain ? inertMarkdown(text) : text);
   const { question } = yield* (input.ask ?? askQuestionSteps)(
     q,
     input.asker,
     "link",
     linkAskBody({
-      title,
-      detail: [detail, input.findings].filter(Boolean).join("\n"),
+      title: shown(title),
+      detail: [shown(detail), input.findings].filter(Boolean).join("\n"),
       link: input.link,
     }),
     {

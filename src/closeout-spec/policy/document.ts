@@ -532,6 +532,7 @@ function decodeItem(value: unknown): PolicyItem {
     gate: "beforePR",
     config: value.config,
   };
+  if (value.approval === "always") item.approval = value.approval;
   if (paths !== undefined) item.paths = paths;
   if (value.except !== undefined) item.except = expectStrings(value.except);
   if (recheck !== undefined) item.recheck = recheck;

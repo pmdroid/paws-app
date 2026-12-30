@@ -12,6 +12,7 @@ import {
   type Steps,
   type Db,
 } from "../db";
+import type { RecordedApproval } from "../core";
 import { askSteps } from "./lifecycle";
 import type { StoredQuestion } from "./store";
 
@@ -53,6 +54,8 @@ export type StoredVisualReview = {
   feedback: string | null;
   headCommit: string | null;
   carried: VisualReviewCarry[];
+  /* Invariant: What a check asked and showed. Null for the review of an evidence check's own files. */
+  approval: RecordedApproval | null;
 };
 
 type VisualReviewRow = {
@@ -68,6 +71,7 @@ type VisualReviewRow = {
   feedback: string | null;
   head_commit: string | null;
   carried: string | null;
+  approval: string | null;
 };
 
 type StepsAsk = (
@@ -86,6 +90,7 @@ type InsertInput = {
   headCommit: string;
   now: number;
   carried?: readonly VisualReviewCarry[];
+  approval?: RecordedApproval;
 };
 
 export function* insertVisualReviewSteps(q: Q, input: InsertInput): Steps<StoredVisualReview> {
@@ -97,6 +102,7 @@ export function* insertVisualReviewSteps(q: Q, input: InsertInput): Steps<Stored
     createdAt: input.now,
     headCommit: input.headCommit,
     ...(input.carried?.length ? { carried: input.carried } : {}),
+    ...(input.approval ? { approval: input.approval } : {}),
   });
   return (yield* getVisualReviewSteps(q, input.questionId))!;
 }
@@ -293,6 +299,57 @@ export function visualReviewAcceptedHandoff(checkId: string): string {
   ].join("\n");
 }
 
+export function approvalLinkDetail(
+  checkId: string,
+  head: string,
+  approval: RecordedApproval,
+): string {
+  const listed = approval.show.slice(0, 5).map((entry) => entry.title);
+  const more = approval.show.length - listed.length;
+  return `${checkId} asks about ${head.slice(0, 7)} and shows: ${listed.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`;
+}
+
+export function approvalGivenHandoff(checkId: string): string {
+  return [
+    "Handoff from the previous session.",
+    `A person approved what check ${checkId} showed. That counts for this one commit.`,
+    "Finish Closeout and open the pull request. Do not commit again unless you have to: Paws asks again for every new commit.",
+  ].join("\n");
+}
+
+export function approvalChangesHandoff(
+  checkId: string,
+  question: string,
+  feedback: string,
+  marked: readonly VisualReviewMarkedFile[],
+  republish: readonly string[],
+): string {
+  return [
+    "Handoff from the previous session.",
+    `Check ${checkId} asked a person: ${question}`,
+    "The person asked for changes:",
+    feedback,
+    ...markedLines(marked),
+    ...republish.map(
+      (id) =>
+        `The files you published for ${id} no longer count. Publish new ones with publish_artifact and checkId "${id}".`,
+    ),
+    `Fix this and commit. Check ${checkId} runs again on the new commit, and a person decides again.`,
+  ].join("\n");
+}
+
+function markedLines(marked: readonly VisualReviewMarkedFile[]): string[] {
+  return marked.length
+    ? [
+        "The reviewer drew on these screenshots to show what to change. Open each image and look at the marks:",
+        ...marked.map(
+          (file) =>
+            `- ${file.path}: ${file.displayName} (evidence ${file.evidenceId}, published at commit ${file.headCommit.slice(0, 7)})`,
+        ),
+      ]
+    : [];
+}
+
 export type VisualReviewMarkedFile = {
   path: string;
   displayName: string;
@@ -309,15 +366,7 @@ export function visualReviewChangesHandoff(
     "Handoff from the previous session.",
     `The reviewer requested changes in the visual review of check ${checkId}:`,
     feedback,
-    ...(marked.length
-      ? [
-          "The reviewer drew on these screenshots to show what to change. Open each image and look at the marks:",
-          ...marked.map(
-            (file) =>
-              `- ${file.path}: ${file.displayName} (evidence ${file.evidenceId}, published at commit ${file.headCommit.slice(0, 7)})`,
-          ),
-        ]
-      : []),
+    ...markedLines(marked),
     `The screenshots you published for ${checkId} no longer count. Fix the screens, then publish new screenshots with publish_artifact and checkId "${checkId}". Paws asks for another visual review.`,
   ].join("\n");
 }
@@ -356,5 +405,6 @@ function mapVisualReview(row: VisualReviewRow): StoredVisualReview {
     feedback: row.feedback,
     headCommit: row.head_commit,
     carried: row.carried ? (JSON.parse(row.carried) as VisualReviewCarry[]) : [],
+    approval: row.approval ? (JSON.parse(row.approval) as RecordedApproval) : null,
   };
 }

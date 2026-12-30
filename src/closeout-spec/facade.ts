@@ -1575,7 +1575,7 @@ async function finish(
     input.trust,
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
-    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute);
+    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute, published);
   }
   if (chosen.note !== undefined)
     result.warnings.push({ code: PROFILE_KEPT_ALL_CODE, message: chosen.note });
