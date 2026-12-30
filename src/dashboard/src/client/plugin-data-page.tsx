@@ -1,36 +1,23 @@
 import { ArrowDown, ArrowUp, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { journalCaught } from "../journal";
 import {
-  PLUGIN_PAGES_PATH,
   type PluginField,
   type PluginPage,
   type PluginPageProblem,
   type PluginPageResponse,
   type PluginPageRow,
+  type PluginPressResponse,
+  type PluginPressEntry,
   type PluginRowResponse,
 } from "../plugin-pages";
+import { RowButtons } from "./plugin-page-buttons";
+import { pluginPageRequest, type Answer, type Problem } from "./plugin-page-requests";
 import { FieldValue, fieldLabel, isLong, optionsOf, Time, WorkLink } from "./plugin-page-values";
 import { routeHref } from "./route";
 import { settingsAreEditable } from "./settings-pages";
 import { Button } from "./ui/button";
 import { NativeSelect, NativeSelectOption } from "./ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
-
-type Problem = { problem: PluginPageProblem | null; error: string };
-type Answer<T> = { value: T } | Problem;
-
-async function read<T>(path: string, signal: AbortSignal): Promise<Answer<T>> {
-  try {
-    const response = await fetch(PLUGIN_PAGES_PATH + path, { cache: "no-store", signal });
-    const body = (await response.json()) as T & Partial<Problem>;
-    if (response.ok) return { value: body };
-    return { problem: body.problem ?? null, error: body.error ?? "Paws couldn't load this page." };
-  } catch (caught) {
-    if (!signal.aborted) journalCaught(caught, "plugin-data-page.read", null);
-    return { problem: null, error: "Paws couldn't be reached. Check your connection." };
-  }
-}
 
 /* Why: The last answer stays on screen while the next one loads, so the page doesn't jump. */
 function useRead<T>(path: string | null) {
@@ -39,7 +26,7 @@ function useRead<T>(path: string | null) {
   useEffect(() => {
     if (path === null) return;
     const abort = new AbortController();
-    void read<T>(path, abort.signal).then((answer) => {
+    void pluginPageRequest<T>(path, { signal: abort.signal }).then((answer) => {
       if (!abort.signal.aborted) setState({ path, answer });
     });
     return () => abort.abort();
@@ -58,6 +45,7 @@ const HEADINGS: Record<PluginPageProblem, string> = {
   removed: "This page doesn't exist",
   no_row: "This row isn't here",
   invalid: "This address doesn't work",
+  refused: "This didn't work",
 };
 
 function Message({ title, children }: { title: string; children?: ReactNode }) {
@@ -227,7 +215,12 @@ function Rows({
   );
 }
 
-function Details({ page, row }: PluginRowResponse) {
+const RESULTS: Record<PluginPressEntry["kind"], string> = {
+  ...{ saved: "saved", done: "done", refused: "refused", failed: "failed" },
+  ...{ conflict: "not saved, the row had changed", uncertain: "nobody knows the result" },
+};
+
+function Details({ page, row, presses }: PluginRowResponse) {
   const long = (field: PluginField) => field.kind === "text" && isLong(row.values[field.name]);
   return (
     <>
@@ -262,6 +255,11 @@ function Details({ page, row }: PluginRowResponse) {
       <section aria-label="History">
         <h3>History</h3>
         <ul className="pp-history">
+          {presses.map(({ at, person, button, kind }) => (
+            <li key={`${at} ${person} ${button}`}>
+              {person} pressed {button}, {RESULTS[kind]} <Time at={at} />
+            </li>
+          ))}
           {row.updatedAt > row.createdAt && (
             <li>
               Changed <Time at={row.updatedAt} />
@@ -276,10 +274,26 @@ function Details({ page, row }: PluginRowResponse) {
   );
 }
 
-function OpenRow({ plugin, id, close }: { plugin: string; id: string; close: string }) {
+function OpenRow({
+  plugin,
+  id,
+  close,
+  latest,
+  changed,
+}: {
+  plugin: string;
+  id: string;
+  close: string;
+  latest: Latest;
+  changed(row: number, now: PluginPageRow | null): void;
+}) {
   const { answer, reload } = useRead<PluginRowResponse>(
     `/${encodeURIComponent(plugin)}/rows/${encodeURIComponent(id)}`,
   );
+  const pressed = (press: PluginPressResponse | null) => {
+    if (press) changed(Number(id), press.row);
+    reload();
+  };
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return (
@@ -295,12 +309,26 @@ function OpenRow({ plugin, id, close }: { plugin: string; id: string; close: str
       {!answer ? (
         <p role="status">Loading this row…</p>
       ) : "value" in answer ? (
-        <Details {...answer.value} />
+        <>
+          <RowButtons
+            {...{ plugin, changed: pressed }}
+            buttons={answer.value.page.buttons}
+            row={newest(latest, answer.value.row) ?? answer.value.row}
+          />
+          <Details {...answer.value} row={newest(latest, answer.value.row) ?? answer.value.row} />
+        </>
       ) : (
         <Failed {...answer} retry={reload} />
       )}
     </aside>
   );
+}
+
+/* Why: After a press the list takes over only this row. Reading all of it again would lose the person's place. */
+type Latest = ReadonlyMap<number, PluginPageRow | null>;
+function newest(latest: Latest, row: PluginPageRow): PluginPageRow | null {
+  const now = latest.get(row.id);
+  return now === undefined || (now && now.revision <= row.revision) ? row : now;
 }
 
 function useRows(plugin: string, query: string) {
@@ -315,9 +343,9 @@ function useRows(plugin: string, query: string) {
   const showMore = async () => {
     if (!start || !next || state.busy) return;
     setState({ busy: true });
-    const answer = await read<PluginPageResponse>(
+    const answer = await pluginPageRequest<PluginPageResponse>(
       `/${encodeURIComponent(plugin)}${withParams(query, { after: next })}`,
-      AbortSignal.timeout(30_000),
+      { signal: AbortSignal.timeout(30_000) },
     );
     setState({ busy: false, ...("value" in answer ? {} : { error: answer.error }) });
     if (!("value" in answer)) return;
@@ -328,9 +356,14 @@ function useRows(plugin: string, query: string) {
       rows: [...(added?.rows ?? []), ...answer.value.rows.filter(({ id }) => !seen.has(id))],
     });
   };
+  const [latest, setLatest] = useState<Latest>(new Map());
   return {
-    ...first,
-    rows: [...(start?.rows ?? []), ...(added?.rows ?? [])],
+    ...{ ...first, latest },
+    changed: (id: number, row: PluginPageRow | null) =>
+      setLatest((before) => new Map(before).set(id, row)),
+    rows: [...(start?.rows ?? []), ...(added?.rows ?? [])].flatMap(
+      (row) => newest(latest, row) ?? [],
+    ),
     more: { ...state, next, show: () => void showMore() },
   };
 }
@@ -345,7 +378,7 @@ export function PluginDataPage({
   show(search: string): void;
 }) {
   const query = withParams(search, { row: null });
-  const { answer, loading, reload, rows, more } = useRows(plugin, query);
+  const { answer, loading, reload, rows, more, latest, changed } = useRows(plugin, query);
   const open = new URLSearchParams(search).get("row");
   const href = (next: string) => routeHref({ view: "page", plugin }) + next;
   if (!answer)
@@ -390,7 +423,13 @@ export function PluginDataPage({
         {open && (
           <OpenRow
             key={open}
-            {...{ plugin, id: open, close: href(withParams(search, { row: null })) }}
+            {...{
+              plugin,
+              id: open,
+              latest,
+              changed,
+              close: href(withParams(search, { row: null })),
+            }}
           />
         )}
       </div>

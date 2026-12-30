@@ -63,11 +63,15 @@ export async function openPluginPage(
   root.render(<App />);
   const body = document.body as unknown as HTMLElement;
   const all = (selector: string) => [...body.querySelectorAll<HTMLElement>(selector)];
-  const named = (name: string) =>
-    all("a, button").find(
+  const named = (name: string, within = "") =>
+    all(`${within} a, ${within} button`).find(
       (entry) => entry.textContent === name || entry.getAttribute("aria-label") === name,
     );
   const labelled = (label: string) => {
+    const direct = all("input, select, textarea").find(
+      (entry) => entry.getAttribute("aria-label") === label,
+    );
+    if (direct) return direct as HTMLInputElement;
     const found = all("label").find((entry) => entry.querySelector("span")?.textContent === label);
     const id = found?.getAttribute("for");
     return (id
@@ -79,13 +83,14 @@ export async function openPluginPage(
     address: () => address,
     text: () => body.textContent ?? "",
     shows: (part: string) => waitFor(() => (body.textContent ?? "").includes(part), { what: part }),
-    click: async (name: string) => {
-      await waitFor(() => named(name) !== undefined, { what: name });
-      named(name)!.click();
+    click: async (name: string, within?: string) => {
+      await waitFor(() => named(name, within) !== undefined, { what: name });
+      named(name, within)!.click();
       await settleReactWork();
     },
     enter: async (label: string, value: string) => {
       const field = labelled(label);
+      field.focus();
       const kind =
         field.tagName === "TEXTAREA"
           ? "HTMLTextAreaElement"
@@ -94,9 +99,9 @@ export async function openPluginPage(
             : "HTMLInputElement";
       const { prototype } = inWindow[kind] as { prototype: object };
       Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
-      const { Event } = window;
-      for (const type of ["input", "change"])
-        field.dispatchEvent(new Event(type, { bubbles: true }) as unknown as globalThis.Event);
+      /* Why: React loaded without a window here, so it reads a text field on a key and a select on a change. */
+      for (const event of ["change", "keyup"])
+        field.dispatchEvent(new window.Event(event, { bubbles: true }) as unknown as Event);
       await settleReactWork();
     },
     close: async () => {

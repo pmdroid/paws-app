@@ -257,8 +257,9 @@ export function* pluginRowCountsSteps(q: Q): Steps<Map<string, number>> {
 }
 
 export function* deletePluginDataSteps(q: Q, name: string): Steps<number> {
-  const { pluginRow: r } = q.t;
+  const { pluginRow: r, pluginPagePress: p } = q.t;
   yield* lockPluginRowsSteps(q, name);
+  yield* q.exec(q.orm.delete(p).where(eq(p.package, name)));
   const gone = yield* q.all(q.orm.delete(r).where(eq(r.package, name)).returning({ id: r.id }));
   return gone.length;
 }

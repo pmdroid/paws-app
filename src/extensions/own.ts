@@ -1,10 +1,12 @@
 import { openSecret } from "../credentials";
 import {
+  expirePluginPressesSteps,
   expirePluginRowsSteps,
   readSecretSteps,
   workspacePluginSwitchesSteps,
   type Db,
   type Q,
+  type Steps,
 } from "../db";
 import type { InstalledExtension } from "../plugin-packages";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
@@ -37,6 +39,7 @@ export type Ready = Readonly<{ values: Values; revision: number }>;
 export type NotReady = "off" | "settings_missing";
 
 const DAY = 86_400_000;
+const PRESS_DAYS = 180;
 const PRUNE_AT_ONCE = 1_000;
 
 export const ownerOf = (
@@ -124,16 +127,18 @@ export function createOwnExtensions(
   /* Why: Only a running plugin says how long its rows stay, so nothing expires after an update that couldn't start. */
   async function prune(signal: AbortSignal, now = Date.now()): Promise<number> {
     let gone = 0;
+    const every = async (step: (q: Q) => Steps<number>) => {
+      for (let count = PRUNE_AT_ONCE; count === PRUNE_AT_ONCE; gone += count) {
+        signal.throwIfAborted();
+        count = await store.run(step);
+      }
+    };
+    await every((q) => expirePluginPressesSteps(q, now - PRESS_DAYS * DAY, PRUNE_AT_ONCE));
     for (const { package: name, extension } of running())
       for (const { name: collection, keepDays } of extension.data ?? []) {
         if (keepDays === undefined) continue;
         const of = { package: name, plugin: extension.definition.name, collection };
-        for (let step = PRUNE_AT_ONCE; step === PRUNE_AT_ONCE; gone += step) {
-          signal.throwIfAborted();
-          step = await store.run((q) =>
-            expirePluginRowsSteps(q, of, now - keepDays * DAY, PRUNE_AT_ONCE),
-          );
-        }
+        await every((q) => expirePluginRowsSteps(q, of, now - keepDays * DAY, PRUNE_AT_ONCE));
       }
     return gone;
   }

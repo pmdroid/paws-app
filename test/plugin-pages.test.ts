@@ -1,17 +1,36 @@
 import { afterEach, expect, test } from "bun:test";
-import { setWorkspacePluginSwitchSteps } from "../src/db";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+import { sealSecret } from "../src/credentials";
+import {
+  deletePluginDataSteps,
+  listWorkspaceAudit,
+  replaceSecretSteps,
+  setWorkspacePluginSwitchSteps,
+  syncWorkspaceMember,
+} from "../src/db";
 import type { PluginPageResponse, PluginRowResponse } from "../src/dashboard/src/plugin-pages";
-import type { Extension } from "../src/plugins/api";
+import { button, pluginSettings } from "../src/plugins/api";
+import { bindingName } from "../src/settings";
 import { seed } from "./pglite-fixtures";
-import { incidents, PACKAGE, pageFixture, type PageFixture } from "./plugin-page-fixture";
+import {
+  incidents,
+  needs,
+  PACKAGE,
+  pageFixture,
+  withButtons,
+  type PageFixture,
+} from "./plugin-page-fixture";
 import { fillRows } from "./plugin-rows-fixture";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
 });
-async function fixture(change?: Partial<Extension>) {
-  const opened = await pageFixture(change);
+async function fixture(...args: Parameters<typeof pageFixture>) {
+  const opened = await pageFixture(...args);
   cleanups.push(opened.close);
   return opened;
 }
@@ -201,4 +220,221 @@ test("a page that is off, failed, gone or for admins says so and leaves the menu
   page.starts.set(PACKAGE, [start]);
   expect(await refused("admin")).toEqual([409, "failed"]);
   expect(JSON.stringify(await page.get("member", "/incidents"))).not.toContain("secret");
+});
+
+const row = async (page: PageFixture, person: "admin" | "member" = "admin") =>
+  (await list(page, person)).body.rows[0]!;
+async function pressable(more?: object, options?: Parameters<typeof pageFixture>[1]) {
+  const page = await fixture(withButtons(more), options);
+  await page.data().add(incidents, "one", incident("One"), "one");
+  return { page, id: (await row(page)).id };
+}
+
+test("a button writes the row, and its history and the audit log name the person", async () => {
+  const { page, id } = await pressable();
+  expect((await row(page, "member")).buttons).toEqual(["edit", "close"]);
+  const { body } = await page.press("member", { row: id, button: "close" });
+  expect(body.result).toEqual({ kind: "saved", message: null });
+  expect(body.row).toMatchObject({
+    ...{ id, revision: 2, values: { severity: "done" }, buttons: ["edit"] },
+  });
+  await page.press("admin", { row: id, button: "escalate", revision: 2 });
+  const { presses } = (await page.get("member", `/incidents/rows/${id}`)).body;
+  expect(presses).toMatchObject([
+    { button: "Escalate", person: "Ada", kind: "done" },
+    { button: "Close", person: "Mia", kind: "saved" },
+  ]);
+  const { entries } = await listWorkspaceAudit(page.db, "w", Number.MAX_SAFE_INTEGER);
+  expect(entries.map(({ actorName, action, subject }) => [actorName, action, subject])).toEqual([
+    ["Ada", "plugin.page.pressed", `extension:incidents escalate row ${id}`],
+    ["Mia", "plugin.page.pressed", `extension:incidents close row ${id}`],
+  ]);
+});
+
+test("two people press at once: one is saved, the other gets the newer row", async () => {
+  const { page, id } = await pressable();
+  const form = { note: "Seen", severity: "low", known: true };
+  const answers = await Promise.all(
+    (["admin", "member"] as const).map(async (person) => {
+      const { body } = await page.press(person, {
+        ...{ row: id, button: "edit", form: { ...form, title: person } },
+      });
+      return { person, ...body };
+    }),
+  );
+  const saved = answers.find(({ result }) => result.kind === "saved")!;
+  const late = answers.find(({ result }) => result.kind === "conflict")!;
+  for (const { row: newer } of [saved, late])
+    expect(newer).toMatchObject({ revision: 2, values: { title: saved.person } });
+  const again = await page.press(late.person, {
+    ...{ row: id, button: "edit", revision: late.row.revision },
+    form: { ...form, title: late.person },
+  });
+  expect(again.body.row).toMatchObject({ revision: 3, values: { title: late.person } });
+});
+
+test("a wrong form, a missing right and a button that doesn't fit never reach the plugin", async () => {
+  let ran = 0;
+  const run = async () => {
+    ran += 1;
+    return { kind: "done" as const };
+  };
+  const form = z.strictObject({ reason: z.string().min(1).max(5) });
+  const { page, id } = await pressable({
+    ask: button(needs, incidents, { label: "Ask", form, run }),
+    reopen: button(needs, incidents, { label: "Reopen", when: { severity: "done" }, run }),
+    admins: button(needs, incidents, { label: "Admins", adminOnly: true, run }),
+  });
+  const tries: [object, number, string][] = [
+    [{ button: "ask" }, 400, "invalid"],
+    [{ button: "ask", form: { reason: "too long" } }, 400, "invalid"],
+    [{ button: "ask", form: { reason: "ok", more: 1 } }, 400, "invalid"],
+    [{ button: "close", form: { more: 1 } }, 400, "invalid"],
+    [{ button: "ask", form: "text" }, 400, "invalid"],
+    [{ button: "ask", id: "1" }, 400, "invalid"],
+    [{ button: "reopen" }, 409, "refused"],
+    [{ button: "toString" }, 409, "refused"],
+    [{ button: "admins" }, 403, "no_access"],
+    [{ button: "close", row: 999_999 }, 404, "no_row"],
+  ];
+  for (const [body, status, problem] of tries)
+    expect(await page.press("member", { row: id, ...body })).toMatchObject({
+      ...{ status, body: { problem } },
+    });
+  const old = await page.press("member", { row: id, button: "admins", revision: 7 });
+  expect(old.status).toBe(403);
+  expect(ran).toBe(0);
+  expect((await page.press("admin", { row: id, button: "admins" })).body.result.kind).toBe("done");
+  expect(ran).toBe(1);
+  expect((await row(page)).revision).toBe(1);
+});
+
+test("a person who lost access while the page was open can't act", async () => {
+  const { page, id } = await pressable();
+  const act = () => page.press("member", { row: id, button: "close" });
+  page.sees.member.length = 0;
+  expect(await act()).toMatchObject({ status: 404, body: { problem: "no_row" } });
+  page.sees.member.push("item:one");
+  await syncWorkspaceMember(page.db, {
+    ...{ workspaceId: "w", userId: "member", role: "member", active: false, teamIds: [], now: 2 },
+  });
+  expect(await act()).toMatchObject({ status: 403, body: { problem: "no_access" } });
+  expect((await row(page)).revision).toBe(1);
+});
+
+test("one press ID acts once, also when it is sent twice at the same time", async () => {
+  let ran = 0;
+  const { page, id } = await pressable(
+    {
+      count: button(needs, incidents, {
+        label: "Count",
+        run: async (_paws, { change }) => {
+          ran += 1;
+          return change({ score: ran });
+        },
+      }),
+    },
+    { pressMs: 1_000 },
+  );
+  const body = { id: crypto.randomUUID(), row: id, button: "count" };
+  const both = await Promise.all([page.press("member", body), page.press("member", body)]);
+  const answers = [...both, await page.press("member", body)];
+  expect(answers.map((answer) => answer.body.result.kind)).toEqual(["saved", "saved", "saved"]);
+  expect(answers.at(-1)!.body.row).toMatchObject({ revision: 2, values: { score: 1 } });
+  expect(ran).toBe(1);
+  for (const [person, other] of [
+    ["member", { button: "close" }],
+    ["member", { revision: 2 }],
+    ["admin", {}],
+  ] as const)
+    expect(await page.press(person, { ...body, ...other })).toMatchObject({
+      ...{ status: 409, body: { problem: "refused" } },
+    });
+
+  await seed(page.db, (q) =>
+    q.orm.update(q.t.pluginPagePress).set({ result: null, createdAt: Date.now() - 60_000 }),
+  );
+  const broken = await page.press("member", body);
+  expect(broken.body.result.kind).toBe("uncertain");
+  expect(broken.body.result.message).toContain("nobody knows what it did");
+  expect(ran).toBe(1);
+});
+
+test("a plugin that throws, is too slow or gives a secret away gets a short message", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paws-page-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const KEY = "correct-horse-battery";
+  let late: Promise<unknown> | undefined;
+  const { page, id } = await pressable(
+    {
+      throws: button(needs, incidents, {
+        label: "Throws",
+        run: async () => {
+          throw new Error(`Bad key ${KEY}`);
+        },
+      }),
+      odd: button(needs, incidents, { label: "Odd", run: async () => ({ html: "<b>" }) as never }),
+      tells: button(needs, incidents, {
+        label: "Tells",
+        run: async (paws) => ({
+          ...{ kind: "refused" as const },
+          reason: `${await paws.secret("api-key")} was refused. ${"x".repeat(1_000)}`,
+        }),
+      }),
+      slow: button(needs, incidents, {
+        label: "Slow",
+        run: async (paws, { change }) => {
+          await new Promise((resolve) => paws.signal.addEventListener("abort", resolve));
+          late = change({ title: "Too late" });
+          return late as never;
+        },
+      }),
+    },
+    { dir, pressMs: 300 },
+  );
+  const installed = page.running[0]!;
+  const set = (values: z.ZodObject) => {
+    const secrets = z.strictObject({
+      "api-key": z.string().meta({ title: "API key", credentialKind: "api-key" }),
+    });
+    const settings = pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets });
+    const definition = { ...installed.extension.definition, settings };
+    page.running[0] = { ...installed, extension: { ...installed.extension, definition } };
+  };
+  set(z.strictObject({ team: z.string().meta({ title: "Team" }) }));
+  const early = await page.press("member", { row: id, button: "tells" });
+  expect(early).toMatchObject({ status: 409, body: { problem: "refused" } });
+  expect(early.body.error).toContain("settings of this plugin");
+  set(z.strictObject({}));
+  const name = bindingName("w", "extension:incidents", "api-key", "api-key");
+  await page.db.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, KEY), 0));
+  const result = async (what: string) => {
+    const { status, body } = await page.press("member", { row: id, button: what });
+    expect(status).toBe(200);
+    expect(JSON.stringify(body)).not.toContain(KEY);
+    expect(body.result.message.length).toBeLessThanOrEqual(400);
+    return body.result.kind;
+  };
+  expect(await result("throws")).toBe("failed");
+  expect(await result("odd")).toBe("failed");
+  expect(await result("tells")).toBe("refused");
+  expect(await result("slow")).toBe("uncertain");
+  await expect(late).rejects.toThrow();
+  expect((await row(page)).revision).toBe(1);
+});
+
+test("presses go after 180 days, and with the plugin's data", async () => {
+  const { page, id } = await pressable();
+  await page.press("admin", { row: id, button: "escalate" });
+  const presses = async () =>
+    (await page.get("admin", `/incidents/rows/${id}`)).body.presses.length;
+  const { signal } = new AbortController();
+  const days = (count: number) => Date.now() + count * 86_400_000;
+  expect(await page.own.prune(signal, days(179))).toBe(0);
+  expect(await presses()).toBe(1);
+  expect(await page.own.prune(signal, days(181))).toBe(1);
+  expect(await presses()).toBe(0);
+  await page.press("admin", { row: id, button: "escalate" });
+  await page.db.transaction((q) => deletePluginDataSteps(q, PACKAGE));
+  expect(await page.db.run((q) => q.all(q.orm.select().from(q.t.pluginPagePress)))).toEqual([]);
 });

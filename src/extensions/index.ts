@@ -37,6 +37,7 @@ import { createOwnExtensions, type CreateIssue } from "./own";
 import { branchEvent, choosesPlugin, createOwnEvents, type OwnEvent } from "./own-events";
 import { createOwnTools, toolAnswer, toolDescription, type OwnTools } from "./own-tools";
 
+export { bounded } from "./bounded";
 export { createPluginIssues } from "./issues";
 export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
 export type { OwnEvent } from "./own-events";

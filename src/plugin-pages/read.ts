@@ -15,10 +15,12 @@ import {
 import type { OwnExtensions } from "../extensions";
 import { fieldKind, type InstalledExtension } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
-import { pluginAddress, type ExtensionPage } from "../plugins";
+import { pluginAddress, type ExtensionPage, type PageButton } from "../plugins";
 
 const AT_ONCE = 50;
 const LIST_TEXT = 300;
+/* Security: The same words for a row that is gone and for one that this person may not see. */
+export const NO_ROW = "This row doesn't exist, or you don't have access to it.";
 
 export class PageProblem extends Error {
   constructor(
@@ -34,6 +36,8 @@ export type PageOptions = Readonly<{
   store: Db;
   extensions: OwnExtensions;
   starts: () => ReadonlyMap<string, readonly Start[]>;
+  /* Why: A test of a slow plugin doesn't wait for 20 seconds. */
+  pressMs?: number | undefined;
 }>;
 export type Reader = PluginPageReader & Readonly<{ workspaceId: string }>;
 export type OpenPage = Readonly<{
@@ -43,6 +47,10 @@ export type OpenPage = Readonly<{
   fields: readonly PluginField[];
   view: PluginPage;
 }>;
+
+const valueOf = (row: StoredPluginRow) => row.value as Record<string, unknown>;
+export const fits = ({ when = {} }: PageButton, row: StoredPluginRow) =>
+  Object.entries(when).every(([name, value]) => valueOf(row)[name] === value);
 
 type Schema = Readonly<Record<string, unknown>>;
 export function fieldsOf(schema: Schema): PluginField[] {
@@ -103,6 +111,12 @@ export async function openPage(
     throw new PageProblem("off", "This plugin is off in this workspace.");
   const shown = data.find(({ name }) => name === page.shows)!;
   const fields = fieldsOf(shown.schema);
+  const buttons = Object.entries(page.buttons ?? {})
+    .filter(([, button]) => admin || !button.adminOnly)
+    .map(([id, { label, question = null, form = {} }]) => ({
+      ...{ id, label, question },
+      fields: fieldsOf(form),
+    }));
   return {
     ...{ installed, page, fields },
     of: {
@@ -112,7 +126,7 @@ export async function openPage(
     view: {
       ...linkOf(installed, page),
       ...{ fields, columns: [...page.columns], filters: [...(page.filters ?? [])] },
-      sort: page.sort ?? null,
+      ...{ sort: page.sort ?? null, buttons },
     },
   };
 }
@@ -163,17 +177,16 @@ function cursorOf(text: string | null): PluginPageCursor | null {
 /* Security: Everything that names work or an address is decided here, for this person. The browser only draws it. */
 export function* rowViewsSteps(
   q: Q,
-  { installed, fields }: OpenPage,
+  { installed, page, view, fields }: OpenPage,
   { keys }: Reader,
   rows: readonly StoredPluginRow[],
   shown: readonly string[] | null,
 ) {
   const drawn = fields.filter(({ name }) => shown?.includes(name) ?? true);
-  const valuesOf = (row: StoredPluginRow) => row.value as Record<string, unknown>;
   const every = (kind: PluginField["kind"]) =>
     rows.flatMap((row) =>
       drawn.flatMap((field) => {
-        const value = valuesOf(row)[field.name];
+        const value = valueOf(row)[field.name];
         return field.kind === kind && typeof value === "string" ? [value] : [];
       }),
     );
@@ -188,29 +201,30 @@ export function* rowViewsSteps(
   );
   const hosts = [...own, ...(yield* trackerHostsSteps(q, [...new Set(others)], keys))];
   return rows.map((row): PluginPageRow => {
-    const view: Pick<PluginPageRow, "values" | "links" | "work"> = {
+    const shape: Pick<PluginPageRow, "values" | "links" | "work"> = {
       values: {},
       links: {},
       work: {},
     };
     for (const { name, kind } of drawn) {
-      const value = valuesOf(row)[name];
+      const value = valueOf(row)[name];
       if (value === undefined || value === null) continue;
       if (kind === "work") {
-        view.work[name] = work.get(String(value)) ?? null;
+        shape.work[name] = work.get(String(value)) ?? null;
         continue;
       }
       const address = kind === "link" ? pluginAddress(value, hosts) : null;
-      if (address) view.links[name] = address;
-      view.values[name] =
+      if (address) shape.links[name] = address;
+      shape.values[name] =
         shown && typeof value === "string" && value.length > LIST_TEXT
           ? `${value.slice(0, LIST_TEXT)}…`
           : value;
     }
     return {
       ...{ id: row.id, revision: row.revision, repository: row.scope || null },
-      ...{ createdAt: row.createdAt, updatedAt: row.updatedAt, ...view },
+      ...{ createdAt: row.createdAt, updatedAt: row.updatedAt, ...shape },
       items: row.itemIds.flatMap((id) => work.get(id) ?? []),
+      buttons: view.buttons.flatMap(({ id }) => (fits(page.buttons![id]!, row) ? [id] : [])),
     };
   });
 }

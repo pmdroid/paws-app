@@ -1,2 +1,3 @@
-export { createPluginPageRoute, type PageAccess } from "./route";
+export { createPluginPageRoute } from "./route";
+export type { PageAccess } from "./press";
 export { HTTP_CONTRACTS } from "./http-contracts";

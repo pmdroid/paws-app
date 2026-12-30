@@ -1,12 +1,19 @@
 import { afterEach, expect, test } from "bun:test";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router";
 import { setWorkspacePluginSwitchSteps } from "../../../db";
+import { button } from "../../../plugins/api";
 import {
   incidents,
+  needs,
   PACKAGE,
   pageFixture,
+  withButtons,
   type PageFixture,
 } from "../../../../test/plugin-page-fixture";
+import { loadPluginPages } from "./plugin-page-links";
 import { openPluginPage } from "./plugin-page-ui";
+import { Navigation } from "./shell";
 import { fillRows } from "../../../../test/plugin-rows-fixture";
 import { waitFor } from "../../../../test/wait-for";
 
@@ -163,4 +170,149 @@ test("loading, empty, off, failed, removed and no access each say what is up", a
   await says("This page doesn't exist");
   page.starts.set("one", [{ kind: "extension", pluginId: "incidents", problem: "It broke." }]);
   await says("This plugin didn't start");
+});
+
+async function withRow(value: object = {}, more: object = {}) {
+  const page = await fixture(withButtons(more));
+  await page.data().add(incidents, "full", { ...full, ...value }, "one");
+  const { body } = await page.get("member", "/incidents");
+  const ui = await show(page, "member", `?row=${body.rows[0].id}`);
+  await ui.shows("Details");
+  const presses = () => ui.net.calls.filter(({ path }) => path.endsWith("/press"));
+  const stored = async () => (await page.get("admin", `/incidents/rows/${body.rows[0].id}`)).body;
+  return { page, ui, presses, stored, id: body.rows[0].id as number };
+}
+
+test("a form has a labelled field for each kind and saves what a person typed", async () => {
+  const { ui, stored } = await withRow();
+  expect(ui.named("Escalate")).toBeUndefined();
+  await ui.click("Edit");
+  const drawn = ui
+    .all("form :is(input, select, textarea)")
+    .map((field) => [
+      field.getAttribute("aria-label"),
+      field.getAttribute("role") ?? field.getAttribute("type") ?? field.tagName.toLowerCase(),
+    ]);
+  expect(drawn).toEqual([
+    ["New title", "text"],
+    ["Reason", "textarea"],
+    ["Severity", "select"],
+    ["Known", "switch"],
+    ["Score (optional)", "number"],
+    ["Last seen (optional)", "datetime-local"],
+    ["Source (optional)", "text"],
+  ]);
+  expect(ui.window.document.activeElement?.getAttribute("aria-label")).toBe("New title");
+  const at = new Date(2026, 0, 2, 3, 4);
+  await ui.enter("New title", "");
+  await ui.click("Edit", "form");
+  await ui.shows("Fill in New title.");
+  await ui.enter("New title", "<i>New</i>");
+  await ui.enter("Reason", "One\nTwo");
+  await ui.enter("Score (optional)", "7");
+  await ui.enter("Last seen (optional)", "2026-01-02T03:04");
+  ui.labelled("Known").click();
+  await ui.click("Edit", "form");
+  await ui.shows("Saved.");
+  const { row, presses } = await stored();
+  expect(row.values).toEqual({
+    ...{ title: "<i>New</i>", note: "One\nTwo", severity: "high", known: true, score: 7 },
+    ...{ seen: at.getTime(), source: full.source },
+  });
+  expect(presses).toMatchObject([{ person: "Mia", button: "Edit", kind: "saved" }]);
+  await ui.shows("Mia pressed Edit, saved");
+  expect(ui.all("form")).toEqual([]);
+  expect(ui.all(".pp-open").map((link) => link.textContent)).toEqual(["<i>New</i>"]);
+});
+
+test("on a conflict the newer row appears, the typed text stays, and saving again works", async () => {
+  const { page, ui, stored, id } = await withRow();
+  await ui.click("Edit");
+  await ui.enter("New title", "Mine");
+  const form = { title: "Theirs", note: "", severity: "low", known: false };
+  await page.press("admin", { row: id, button: "edit", form });
+  await ui.click("Edit", "form");
+  await ui.shows("This row changed in the meantime");
+  await waitFor(() => ui.all("aside dd")[0]?.textContent === "Theirs", { what: "the newer row" });
+  expect(ui.labelled("New title").value).toBe("Mine");
+  await ui.click("Edit", "form");
+  await ui.shows("Saved.");
+  expect((await stored()).row).toMatchObject({ revision: 3, values: { title: "Mine" } });
+});
+
+test("a question comes first, and a double click acts once", async () => {
+  const { ui, presses, stored } = await withRow();
+  await ui.click("Close");
+  await ui.shows("Close this incident for everyone?");
+  await ui.click("Cancel", '[role="alertdialog"]');
+  await waitFor(() => !ui.text().includes("for everyone?"), { what: "the closed question" });
+  expect(presses()).toEqual([]);
+  await ui.click("Close");
+  await ui.shows("Close this incident for everyone?");
+  const yes = ui.named("Close", '[role="alertdialog"]')!;
+  yes.click();
+  yes.click();
+  await ui.shows("Saved.");
+  expect(presses()).toHaveLength(1);
+  expect((await stored()).row).toMatchObject({ revision: 2, values: { severity: "done" } });
+  await waitFor(() => ui.named("Close") === undefined, { what: "no button that doesn't fit" });
+});
+
+test("a retry after a lost answer keeps its ID and acts once", async () => {
+  const { ui, presses, stored } = await withRow();
+  await ui.click("Edit");
+  await ui.enter("New title", "Once");
+  const { answered } = ui.net;
+  ui.net.answered = async () => {
+    throw new TypeError("The connection broke off.");
+  };
+  await ui.click("Edit", "form");
+  await ui.shows("Paws does this only once");
+  ui.net.answered = answered;
+  await ui.click("Edit", "form");
+  await ui.shows("Saved.");
+  const ids = presses().map(({ body }) => (body as { id: string }).id);
+  expect(ids).toHaveLength(2);
+  expect(ids[0]).toBe(ids[1]!);
+  expect(await stored()).toMatchObject({ row: { revision: 2 }, presses: [{ kind: "saved" }] });
+});
+
+test("a refused or failed press says why, and its form stays", async () => {
+  const run = async () => ({ kind: "refused" as const, reason: "<b>Not on a Friday.</b>" });
+  const ask = button(needs, incidents, { label: "Ask", run });
+  const { page, ui } = await withRow({}, { ask });
+  await ui.click("Ask");
+  await ui.shows("<b>Not on a Friday.</b>");
+  expect(ui.all("[role=alert] b")).toEqual([]);
+  await ui.click("Edit");
+  page.running.length = 0;
+  await ui.click("Edit", "form");
+  await ui.shows("No installed plugin has this page.");
+});
+
+test("the menu lists a page with its title and icon while a person may open it", async () => {
+  const page = await fixture();
+  const ui = await show(page);
+  const { signal } = new AbortController();
+  await loadPluginPages(true, signal);
+  const place = ui.body.appendChild(document.createElement("div"));
+  const root = createRoot(place);
+  cleanups.push(async () => {
+    root.unmount();
+    await loadPluginPages(false, signal);
+  });
+  const route = { view: "page", plugin: "incidents" } as const;
+  root.render(
+    <MemoryRouter>
+      <Navigation route={route} counts={{}} />
+    </MemoryRouter>,
+  );
+  const link = () => place.querySelector('a[href="/pages/incidents"]');
+  await waitFor(() => link() !== null, { what: "the menu entry" });
+  expect(link()!.textContent).toBe("Incidents");
+  expect(link()!.getAttribute("aria-current")).toBe("page");
+  expect(link()!.querySelector("svg.lucide-bell")).not.toBeNull();
+  page.running.length = 0;
+  await loadPluginPages(true, signal);
+  await waitFor(() => link() === null, { what: "the menu without the page" });
 });
