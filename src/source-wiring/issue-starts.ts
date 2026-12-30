@@ -23,7 +23,7 @@ export type IssueStart =
 
 type ActiveSource = {
   install: { id: string; instance: string; connectedAt: number | null };
-  provider: Pick<IssueProvider, "connection">;
+  provider: Pick<IssueProvider, "connection" | "projects">;
 };
 
 type Connected = {
@@ -127,6 +127,36 @@ export function createIssueStarts(options: {
   }
 
   return {
+    async discoverProjects(
+      workspaceId: string,
+      source: string | null,
+      cursor: string | null,
+      signal: AbortSignal,
+    ) {
+      const eligible = options.sources.filter(
+        ({ definition }) =>
+          (!source || source === definition.name) &&
+          active(workspaceId, definition.name)?.provider.projects,
+      );
+      for (const { definition, label } of eligible) {
+        const connection = await connected(workspaceId, definition.name);
+        if (!("accountId" in connection)) continue;
+        const { current, row, accountId } = connection;
+        if (!current.provider.projects || row.connectedAt === null) continue;
+        const page = await current.provider.projects(cursor, { signal });
+        if (active(workspaceId, definition.name) !== current)
+          throw new Error("Tracker installation changed.");
+        return {
+          ...page,
+          source: definition.name,
+          label,
+          installId: row.id,
+          connectedAt: row.connectedAt,
+          accountId,
+        };
+      }
+      return null;
+    },
     async trackers(workspaceId: string): Promise<IssueStartTracker[]> {
       const offered: IssueStartTracker[] = [];
       for (const { source, start } of starting)

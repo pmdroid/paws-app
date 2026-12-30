@@ -160,3 +160,10 @@ test("a delivery for an unknown workspace records no webhook cursor", async () =
   expect((await handle(delivery({ ...session, organizationId: "org-9" }))).status).toBe(503);
   expect(await cursors(db)).toEqual({ webhook: null, session: null });
 });
+
+test("a signed delivery to an unrelated instance cannot update the health cursors", async () => {
+  const db = await store();
+  const handle = route(async () => new Response(null, { status: 404 }), db);
+  expect((await handle(delivery(session))).status).toBe(404);
+  expect(await cursors(db)).toEqual({ webhook: null, session: null });
+});

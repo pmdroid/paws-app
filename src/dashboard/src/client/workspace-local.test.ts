@@ -109,6 +109,12 @@ test("a local owner saves the GitHub App on the GitHub page without signing in t
       webhookSecret: "fixture-webhook",
     };
     for (const [name, value] of Object.entries(credentials)) {
+      if (name === "privateKeyPem") {
+        Object.defineProperty(panel.querySelector('[name="privateKeyPem"]')!, "files", {
+          value: [new window.File([value], "app.pem")],
+        });
+        continue;
+      }
       panel.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!.value =
         value;
     }

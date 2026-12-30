@@ -610,7 +610,11 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const settingsPage = shownSettingsPage(route);
-    const projects = route.view === "projects" && settingsAreEditable() && hasProjects();
+    const projects =
+      route.view === "projects" &&
+      settingsAreEditable() &&
+      hasProjects() &&
+      new URLSearchParams(routeSearch).get("view") !== "setup";
     const settings = settingsPage !== null || projects;
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
