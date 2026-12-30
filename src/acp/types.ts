@@ -248,7 +248,7 @@ export interface RunAgentResult {
   interrupted?: boolean;
   handedOver?: boolean;
   handoverFailure?: "commit" | "snapshot" | "publication";
-  failureReason?: "out_of_memory" | "worker_stalled";
+  failureReason?: RunnerResult["failureReason"];
   missingObjects?: { commit: string; objects: string[] };
   transcriptPath?: string;
   authRequired: boolean;

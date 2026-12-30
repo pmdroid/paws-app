@@ -935,6 +935,25 @@ export function openExecutionJournal(root: string) {
         );
       });
     },
+    preparation(
+      id: string,
+      event: Extract<z.infer<typeof RunnerEventSchema>, { type: "preparation" }>,
+    ) {
+      const sequence =
+        orm
+          .select({ last: sql<number>`COALESCE(MAX(${delivery.sequence}),0)` })
+          .from(delivery)
+          .where(eq(delivery.executionId, id))
+          .get()!.last + 1;
+      orm
+        .insert(delivery)
+        .values({
+          executionId: id,
+          sequence,
+          payload: JSON.stringify(RunnerEventSchema.parse(event)),
+        })
+        .run();
+    },
     pending(id: string) {
       return orm
         .select({ sequence: delivery.sequence, payload: delivery.payload })

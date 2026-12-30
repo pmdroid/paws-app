@@ -232,9 +232,16 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
 export const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [
   ...RUNNER_QUESTION_EVENT_TYPES,
   "checkpoint",
+  "preparation",
 ];
 
 export const RunnerEventSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("preparation"),
+    state: z.enum(["started", "retrying", "finished"]),
+    attempt: z.number().int().min(1).max(5),
+    error: z.string().max(2048).optional(),
+  }),
   z.object({
     type: z.literal("artifact"),
     artifact: RunnerArtifactSchema,
