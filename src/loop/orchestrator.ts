@@ -245,6 +245,8 @@ import {
   unsupportedModelsSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  itemHasOpenQuestionSteps,
+  listJobsForItemsSteps,
   openSpendLinkAsksSteps,
   type LinkAsk,
   publicationHeldWorkSteps,
@@ -373,6 +375,7 @@ import {
   trustedPolicyFiles,
   trustedProbePassIds,
   trustedRulecheckPass,
+  trustedRulecheckDigest,
   RULECHECK_REUSED,
   rulecheckPasses,
   type RulecheckResult,
@@ -673,6 +676,7 @@ import {
   visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
   visualReviewHandoffSteps,
+  postNoteSteps,
 } from "./visual-review";
 import {
   closeLinkAsksOnHead,
@@ -745,6 +749,7 @@ import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { runChecksStage } from "./checks-stage";
+import { installedRulecheck } from "./rulecheck-adapter";
 import { runImplementStage } from "./implement-stage";
 import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
@@ -919,7 +924,7 @@ import {
 import { TEST_LANE_ACTIVITY, waitForTestLane } from "./test-lane";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
-import { recordAcceptedFindings } from "./review-findings";
+import { acceptedReviewEvent, recordAcceptedFindings } from "./review-findings";
 import {
   failedReviewFindings,
   openFindings,
@@ -975,6 +980,7 @@ export type OrchestratorOptions = {
   extensions?: RunExtensions;
   pluginHost?: PluginHost;
   verifyStages?: readonly VerifyRegistration[];
+  requireRulecheckAdapter?: boolean;
   /* Why: Says why a stage that a check names isn't registered. */
   missingStage?: (stageId: string) => Promise<string>;
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
@@ -4248,6 +4254,7 @@ export class Orchestrator {
           head,
           executed.run.closeoutReport,
           pullRequestDraftKey(await this.savedDraft(item.id)),
+          { itemId: item.id, attemptId: run.id, base },
         );
       else await this.store.run((q) => closeActiveRunSteps(q, run.id, this.now()));
       await this.pushCloseoutEvidence(item).catch((error: unknown) =>
@@ -4605,7 +4612,14 @@ export class Orchestrator {
           acceptedHead !== verdict.result.decision.head
         )
           throw new Error("The candidate changed after verification");
+        const reviewJob = this.options.extensions?.suggestions
+          ? await this.acceptedReviewJob(item, acceptedHead).catch((error: unknown) => {
+              journalCaught(error, "orchestrator.acceptedReviewJob", item.id);
+              return undefined;
+            })
+          : undefined;
         const mergeJob = await acceptCloseout(this.store, {
+          reviewJob,
           itemId: item.id,
           expected: verdict.owner,
           base,
@@ -4839,6 +4853,31 @@ export class Orchestrator {
       await this.signalForItem(item.id),
     );
     return true;
+  }
+
+  private async acceptedReviewJob(item: WorkItemRecord, head: string) {
+    const extensions = this.options.extensions;
+    if (!extensions) return;
+    const binding = await this.repositoryForItem(item);
+    if (!binding) return;
+    const workspaceId = await this.store.run(function* (q) {
+      return (
+        (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId ??
+        (yield* delegationWorkspaceIdSteps(q, item.delegationId))
+      );
+    });
+    if (!workspaceId) return;
+    const event = await acceptedReviewEvent(this.store, {
+      itemId: item.id,
+      head,
+      version: item.version,
+      now: this.now(),
+      repository: repositoryIdOf(binding),
+      pawsRoot: this.options.pawsRoot,
+    });
+    if (!event) return;
+    const file = await this.readRepositoryFile(item.id, binding);
+    return extensions.reviewJob(workspaceId, file, event);
   }
 
   private async recordFindings(
@@ -5675,8 +5714,33 @@ export class Orchestrator {
       runnerChecks.clear();
       return await gate.run(evaluated);
     };
+    const installed = () => installedRulecheck(this.options.verifyStages ?? []);
+    const useAdapter = rulecheckScheduled && (this.options.requireRulecheckAdapter || installed());
     try {
+      const rulesDigest =
+        useAdapter && mirror ? await trustedRulecheckDigest(mirror.path, base) : undefined;
       return await runChecksStage(request, {
+        adapter: useAdapter
+          ? {
+              required: this.options.requireRulecheckAdapter === true,
+              installed,
+              warn: (reason) => (this.options.journal ?? journal)(`${item.key}: ${reason}`),
+              attempt: (body) => {
+                const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
+                const origin = saved?.execution;
+                if (
+                  !rulesDigest ||
+                  !origin ||
+                  origin.itemId !== item.id ||
+                  origin.base !== base ||
+                  saved?.head !== head ||
+                  saved.report !== body
+                )
+                  return undefined;
+                return { ...origin, head, rulesDigest };
+              },
+            }
+          : undefined,
         remote: !!this.options.remoteExecution,
         decide,
         reportDir,
@@ -5848,6 +5912,7 @@ export class Orchestrator {
             head,
             result.closeoutReport,
             pullRequestDraftKey(draft),
+            { itemId: item.id, attemptId: checksRunId, base: input.base },
           );
           return;
         }
@@ -11989,7 +12054,31 @@ export class Orchestrator {
   }
 
   private async answerInStore(reply: QuestionReply, effects: AnswerEffects) {
-    const outcome = await this.store.transaction((q) => answerSteps(q, reply, effects));
+    const now = reply.now ?? this.now();
+    const outcome = await this.store.transaction(function* (q) {
+      const result = yield* answerSteps(q, reply, effects);
+      if (result.status !== "answered") return result;
+      const { question } = result;
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.state !== "awaiting_input" || (yield* itemHasOpenQuestionSteps(q, item.id)))
+        return result;
+      const jobs = yield* listJobsForItemsSteps(q, [item.id]);
+      if (
+        !jobs.some(
+          (job) =>
+            job.status === "pending" || (job.status === "running" && (job.lockedUntil ?? 0) > now),
+        )
+      )
+        yield* postNoteSteps(
+          q,
+          question.sessionId,
+          item,
+          "Paws saved your answer, but work did not resume.",
+          `answer-idle:${question.id}`,
+          now,
+        );
+      return result;
+    });
     emitJobReady(this.store);
     return outcome;
   }

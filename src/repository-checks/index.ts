@@ -37,6 +37,7 @@ export function createRepositoryChecksHandler(options: {
   store: Db;
   mirror(repository: string): string;
   readConfig(repository: string): Promise<RepositoryConfig>;
+  rulecheckProblem?(): string | undefined;
   plugin(check: { id: string; stage: NonNullable<PolicyCheck["stage"]> }): Promise<CheckPlugin>;
 }) {
   async function view(
@@ -58,7 +59,12 @@ export function createRepositoryChecksHandler(options: {
       config.mainCommit,
       paths.length > 0 ? { paths, ...(route ? { route } : {}) } : undefined,
     );
-    const error = policy.error ?? (config.missing ? undefined : config.error);
+    const mode = config.rulecheck?.mode ?? "shadow";
+    const problem = rulecheck ? options.rulecheckProblem?.() : undefined;
+    const error =
+      policy.error ??
+      (config.missing ? undefined : config.error) ??
+      (mode === "enforce" ? problem : undefined);
     return {
       repository,
       mainCommit: config.mainCommit,
@@ -74,7 +80,7 @@ export function createRepositoryChecksHandler(options: {
               },
         ),
       ),
-      ...(rulecheck ? { rulecheck: config.rulecheck?.mode ?? "shadow" } : {}),
+      ...(rulecheck ? { rulecheck: mode } : {}),
       routes: routes.map(({ name, checks }) => ({ name, profile: checks ?? null })),
       ...(policy.preview ? { preview: policy.preview } : {}),
     };

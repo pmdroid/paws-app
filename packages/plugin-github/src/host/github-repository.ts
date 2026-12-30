@@ -226,10 +226,10 @@ export function guardedGitHub(
     gitExec: guard.gitExec,
     tokenProvider: {
       mode: provider.mode,
-      async tokenFor(purpose) {
+      async tokenFor(purpose, signal) {
         await guard.check(purpose);
         await guard.current();
-        const token = await provider.tokenFor(purpose);
+        const token = await provider.tokenFor(purpose, guard.within(signal));
         await guard.check(purpose, false, true);
         await guard.current();
         return token;

@@ -8,6 +8,7 @@ import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
+  shareIssueVmRunners,
 } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import assert from "node:assert/strict";
@@ -1697,7 +1698,7 @@ items:
     const reviewCommandInput = (record: Awaited<ReturnType<typeof item>>) =>
       input(record, {
         role: "reviewer",
-        profile: { agent: "codex", model: "review-model" },
+        profile: { agent: "codex", model: "reviewer-v2" },
         readOnly: true,
         reviewCommand: { base: reviewBase },
       });
@@ -1754,7 +1755,8 @@ items:
         commandText === "[]" &&
         refusedReviews.length === 2 &&
         /read-only reviewer work/.test(refusedReviews[0]!) &&
-        /Claude or Codex model/.test(refusedReviews[1]!),
+        refusedReviews[1] ===
+          "A review command needs a reviewer with a model and a review command of its own",
       { reviewCommand: commandReview.reviewCommand, commandText, refusedReviews },
     );
     const transcriptObjects = createFakeRunnerTranscriptObjects();
@@ -2714,13 +2716,14 @@ items:
           .values({ runnerId: id, agent: "codex", virtualFinish: index * 10 }),
       );
     }
+    await shareIssueVmRunners(db);
     await bindFixtureAccounts(db);
     for (const id of hostIds)
       await offerFixtureModels(db, id, "codex", [
         "model",
         "new-model",
-        "review-model",
-        "independent-model",
+        "reviewer-v2",
+        "independent-v3",
       ]);
     const placement = createRunnerPlacement({
       store: db,
@@ -2796,7 +2799,7 @@ items:
           })
         )[0]!.id;
         const step = async (host: string, role: "implementer" | "reviewer") => {
-          const model = role === "reviewer" ? "review-model" : "model";
+          const model = role === "reviewer" ? "reviewer-v2" : "model";
           const affinityTurn = affinityBackend.forItem(record.id)(
             input(record, {
               role,
@@ -2850,7 +2853,7 @@ items:
         const replacement = (
           await placement.candidates({
             itemId: record.id,
-            profile: { agent: "codex", model: "review-model" },
+            profile: { agent: "codex", model: "reviewer-v2" },
             role: "reviewer",
             purpose: "work",
             previousRunnerId: firstHost,
@@ -3258,7 +3261,7 @@ items:
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
-          profile: { agent: "codex", model: "review-model" },
+          profile: { agent: "codex", model: "reviewer-v2" },
           signal: failoverAbort.signal,
           onEvent(event) {
             if (
@@ -3328,7 +3331,7 @@ items:
         token: independentGrant.token,
         result: {
           ...result(independent, "reviewer"),
-          identity: { ...result(independent, "reviewer").identity, model: "independent-model" },
+          identity: { ...result(independent, "reviewer").identity, model: "independent-v3" },
           reviewText: "Independent approval",
         },
       });
@@ -3361,7 +3364,7 @@ items:
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
-          profile: { agent: "codex" as const, model: "review-model" },
+          profile: { agent: "codex" as const, model: "reviewer-v2" },
           signal: failoverAbort.signal,
           onEvent(event) {
             if (event.type === "session_update") rejectedReviewEvents.push(JSON.stringify(event));
@@ -3469,7 +3472,7 @@ items:
       await delay(20);
       assert.equal(finished, false);
       assert.deepEqual(lines, [
-        usageLimitNotice("codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
+        usageLimitNotice("Codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
       ]);
       await advance(now + 240_000);
       for (const hostId of hostIds) await work.heartbeat(hostId);

@@ -18,7 +18,7 @@ import type { TokenPurpose, TokenSignIn } from "./types";
 export type GitHubRepositoryAccess = RepositoryAccess & Required<Pick<CodeHost, "agentRead">>;
 
 export type GitHubAccount = {
-  signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
+  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<TokenSignIn>;
   botIdentity?(): Promise<AppBotIdentity>;
   /* Invariant: Changes with the GitHub App and its installation, so no kept token outlives either. */
   connection?(): Promise<string>;
@@ -62,7 +62,7 @@ export function createGitHubRepositoryAccess(options: {
   return {
     gitAccess: (repository, mode, { signal } = {}) =>
       answer(repository, mode, signal, async (account, url) => {
-        const { token, expiresAt } = await account.signIn("push");
+        const { token, expiresAt } = await account.signIn("push", signal);
         return { url, signIn: { username: "x-access-token", token, expiresAt } };
       }),
     bot: (repository, { signal } = {}) =>

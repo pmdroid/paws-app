@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, like, notExists, notInArray } from "drizzle-orm";
+import { and, asc, eq, inArray, like, notExists, notInArray, or } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import type { itemFiledIssue } from "./schema-pg";
 import { ITEM_DEPENDENCY } from "./task-blocks";
@@ -8,7 +8,12 @@ export type ItemFiledIssue = typeof itemFiledIssue.$inferSelect;
 export const MANAGED_KINDS = ["managed-parent", "managed-blocker"] as const;
 
 export function* recordItemFiledIssueSteps(q: Q, row: ItemFiledIssue): Steps<void> {
-  yield* q.exec(q.orm.insert(q.t.itemFiledIssue).values(row).onConflictDoNothing());
+  yield* recordItemFiledIssuesSteps(q, [row]);
+}
+
+export function* recordItemFiledIssuesSteps(q: Q, rows: ItemFiledIssue[]): Steps<void> {
+  if (rows.length)
+    yield* q.exec(q.orm.insert(q.t.itemFiledIssue).values(rows).onConflictDoNothing());
 }
 
 export function* itemFiledIssuesSteps(
@@ -25,7 +30,10 @@ export function* itemFiledIssuesSteps(
       and(
         eq(table.sourceKind, ITEM_DEPENDENCY),
         eq(workStart.itemId, table.sourceRef),
-        like(workStart.idempotencyKey, "finding-group:%"),
+        or(
+          like(workStart.idempotencyKey, "finding-group:%"),
+          like(workStart.idempotencyKey, "probes:%"),
+        ),
       ),
     );
   return yield* q.all(

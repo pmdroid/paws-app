@@ -182,7 +182,7 @@ export async function adoptRunnerRebase(
   const gitExec = input.gitExec ?? defaultGitExec();
   const run = async (args: string[]) =>
     (await gitExec(args, { cwd: input.worktree, env: gitEnv(), signal })).stdout.trim();
-  const token = await operationToken(input, "merge");
+  const token = await operationToken(input, "merge", signal);
   const url = input.remoteUrl ?? githubHttpsUrl(input.owner, input.repo);
   await withCredential(
     token,
@@ -289,7 +289,7 @@ export async function updateBranchOnGitHub(
   const branch = laneBranch(input);
   if (typeof branch !== "string") return { rebased: false, result: branch };
   if (await input.isCancelled?.()) return { rebased: false, result: cancelled(branch) };
-  const token = await operationToken(input, "push");
+  const token = await operationToken(input, "push", signal);
   input.onCredential?.("push", token);
   const ask = async (query: string, variables: Record<string, unknown>) => {
     signal.throwIfAborted();
@@ -476,7 +476,7 @@ async function rebaseInClone(
     const committer: Record<string, string> = ident
       ? { GIT_COMMITTER_NAME: ident[1]!, GIT_COMMITTER_EMAIL: ident[2]! }
       : {};
-    const token = await operationToken(input, "push");
+    const token = await operationToken(input, "push", deadline);
     return await withCredential(token, gitExec, async (helper) => {
       const bounded = scrubGitErrors(token, (args, options) =>
         gitExec([...helper.argsPrefix, ...args], {
@@ -674,10 +674,15 @@ export function capCommitMessage(message: string): string {
   return `${kept}\n${TRUNCATED_LINE}`;
 }
 
-function operationToken(input: FetchUpstreamMainInput, purpose: "push" | "merge"): Promise<string> {
+function operationToken(
+  input: FetchUpstreamMainInput,
+  purpose: "push" | "merge",
+  signal?: AbortSignal,
+): Promise<string> {
   return acquireOperationToken(
     {
       tokenProvider: input.tokenProvider,
+      signal,
       client: input.client,
       appId: input.appId,
       installationId: input.installationId,

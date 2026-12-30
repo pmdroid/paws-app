@@ -6,6 +6,8 @@ import type {
   IssueWebhookResult,
   CodeHostEvent,
   HostCheck,
+  ChangeComment,
+  HostThread,
 } from "./api";
 
 export type ExtensionContext = Readonly<{
@@ -63,6 +65,8 @@ export interface AgentToolPlugin extends Partial<PluginActions> {
     context: ExtensionContext,
     call: AgentToolCall,
   ): Promise<{ text: string; isError?: boolean }>;
+  readonly events?: readonly ReviewCompletedEvent["name"][];
+  readonly ruleSuggestions?: RuleSuggestions;
   catalog?(context: ExtensionContext): Promise<readonly AgentToolDefinition[]>;
 }
 export type WorkSignal = Readonly<{
@@ -98,4 +102,73 @@ export interface EventSource extends Partial<PluginActions> {
       checks?: readonly HostCheck[];
     },
   ): Promise<readonly WorkSignal[]>;
+}
+
+export type ReviewCompletedEvent = Readonly<{
+  name: "review.completed";
+  id: string;
+  repository: string;
+  itemId: string;
+  head: string;
+  occurredAtMs: number;
+  truncated?: boolean;
+  findings: readonly {
+    key: string;
+    review: string;
+    severity: "P0" | "P1" | "P2" | "P3";
+    location: string;
+    explanation: string;
+    why: "pre-existing" | "below failOn";
+  }[];
+}>;
+
+export type ReviewExample = ReviewCompletedEvent["findings"][number] & {
+  items: { itemId: string; deliveryId: string; head: string; at: number }[];
+};
+export type ReviewExamples = { rows: ReviewExample[]; full: boolean };
+export type RuleSource = {
+  id: string;
+  kind: "review_thread" | "pull_comment" | "closeout_finding" | "doc";
+  url: string;
+  title: string;
+  text: string;
+  pull?: number;
+  itemIds?: string[];
+};
+export type RuleCandidate = {
+  id: string;
+  summary: string;
+  decidable: boolean;
+  reason?: string;
+  sources: { source: string; kind: RuleSource["kind"]; url: string; quote: string }[];
+  breaks: ({ commit: string } | { pull: number })[];
+};
+export type RuleReply = {
+  candidates: (Omit<RuleCandidate, "sources" | "breaks"> & {
+    sources: { source: string; line?: number; quote?: string }[];
+    breaks?: RuleCandidate["breaks"];
+  })[];
+};
+export interface RuleSuggestions {
+  onEvent(previous: ReviewExamples, event: ReviewCompletedEvent): ReviewExamples;
+  pulls(input: {
+    number: number;
+    title: string;
+    url: string;
+    comments: readonly ChangeComment[];
+    threads: readonly HostThread[];
+  }): Omit<RuleSource, "id">[];
+  document(path: string, url: string, text: string): Omit<RuleSource, "id"> | null;
+  sources(
+    pulls: Omit<RuleSource, "id">[],
+    examples: ReviewExample[],
+    documents: Omit<RuleSource, "id">[],
+  ): RuleSource[];
+  prompt(
+    repository: string,
+    sources: readonly RuleSource[],
+    take: number,
+  ): { prompt: string; included: readonly RuleSource[]; omitted: number };
+  candidates(reply: RuleReply, sources: readonly RuleSource[]): RuleCandidate[];
+  brief(main: string, rules: RuleCandidate[]): string;
 }

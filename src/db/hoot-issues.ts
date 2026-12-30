@@ -2,14 +2,20 @@ import { and, desc, eq, like, lt, or } from "drizzle-orm";
 import { pluginIssueWhere } from "./linear-project-issues";
 import { type Db, type Q, type Steps } from "./db";
 import { personMergeKey, markPersonMergeSteps, hootWriteKey } from "./person-merge";
-import { readSettingSteps } from "./settings";
+import { readSettingForUpdateSteps, readSettingSteps } from "./settings";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 
 const authKey = (kind: HootStateKind, id: string) => `integration.hoot.${kind}:${id}`;
 type HootStateKind = "request" | "provider" | "code" | "grant";
 
-export function* readHootStateSteps<T>(q: Q, kind: HootStateKind, id: string): Steps<T | null> {
-  const row = yield* readSettingSteps(q, authKey(kind, id));
+export function* readHootStateSteps<T>(
+  q: Q,
+  kind: HootStateKind,
+  id: string,
+  options?: { forUpdate: boolean },
+): Steps<T | null> {
+  const read = options?.forUpdate ? readSettingForUpdateSteps : readSettingSteps;
+  const row = yield* read(q, authKey(kind, id));
   return row === null ? null : (JSON.parse(row) as T);
 }
 
