@@ -17,7 +17,7 @@
   align-items: center;
   gap: var(--s-2);
 }
-.extra-page :where(svg:not(.ds-glyph)),
+.extra-page :where(svg:not(.ds-glyph, .repo-checks svg)),
 .workspace-trail svg,
 .workspace-sections svg {
   width: 16px;

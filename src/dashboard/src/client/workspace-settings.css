@@ -670,10 +670,10 @@
 }
 
 @container (max-width:660px) {
-  .workspace-home-settings .ws-layout .item-extra {
+  :is(.workspace-home-settings, .project-controls) .ws-layout .item-extra {
     max-width: 32%;
   }
-  .workspace-home-settings .ws-layout .item-extra .flag {
+  :is(.workspace-home-settings, .project-controls) .ws-layout .item-extra :is(.flag, .repo-flag) {
     font-size: 11px;
   }
 }
@@ -695,7 +695,11 @@
   }
 }
 @media (max-width: 395px) {
-  :is(.workspace-home-settings, .project-controls) .ws-layout .item-extra .flag svg {
+  :is(.workspace-home-settings, .project-controls)
+    .ws-layout
+    .item-extra
+    :is(.flag, .repo-flag)
+    svg {
     display: none;
   }
 }

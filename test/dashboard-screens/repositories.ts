@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import type { RepositoryChecksView } from "../../src/dashboard";
 import { statusApi, type Screen } from "./screen";
 
@@ -13,6 +14,8 @@ const view: RepositoryChecksView = {
       ...plain,
       id: "test",
       kind: "command",
+      fast: true,
+      timeoutSeconds: 180,
       file: ".agents/closeout.yaml",
       except: ["**/*.md"],
       skippedBy: ["docs"],
@@ -75,7 +78,22 @@ const widths = [1440, 390];
 
 export default [
   { name: "repositories", path: "/repositories", api, widths },
-  { name: "repository-checks", path, api, widths },
+  {
+    name: "repository-checks",
+    path,
+    api,
+    widths,
+    async act(page) {
+      const row = page.locator('[data-check="test"]');
+      const heading = row.locator("summary");
+      await expect(heading).toContainText("Fast");
+      await heading.press("Enter");
+      await expect(row.locator(".check-details")).toBeVisible();
+      await heading.press("Enter");
+      await expect(row.locator(".check-details")).toBeHidden();
+      await expect(heading).toBeFocused();
+    },
+  },
   {
     name: "repository-checks-preview",
     path,
