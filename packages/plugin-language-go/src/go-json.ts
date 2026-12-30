@@ -1,6 +1,4 @@
-import type { FailedTest } from "./types";
-
-export const MAX_GO_REPORT_BYTES = 64 * 1024 * 1024;
+import type { FailedTest } from "../../../src/plugins/api";
 
 const KEPT_OUTPUT = 4096;
 const NOISE = /^(=== (RUN|PAUSE|CONT|NAME)|--- (FAIL|PASS|SKIP)|PASS$|FAIL$|FAIL\t|ok\s)/;

@@ -174,7 +174,8 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<b
   const { issueSourceInstall: s, issueVm: v } = q.t;
   const { workspaceGithubConnection: g } = q.t;
   // Why: An export can always be removed. Nothing is exported until it is installed again.
-  if (kind === "connected-app" || kind === "exporter") return false;
+  if (kind === "language" || kind === "connected-app" || kind === "exporter") return false;
+  if (kind === "model-catalog") return false;
   if (kind === "issue-provider" && pluginId === "github-issues")
     return yield* gitHubIssuesInUseSteps(q);
   if (kind === "issue-provider")

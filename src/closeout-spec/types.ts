@@ -66,15 +66,8 @@ export type TestResources = { cpus: number; memory_gb: number };
 export type { FailedTest } from "./tests/types";
 import type { FailedTest, StoredTestSelection } from "./tests/types";
 
-export type TestSelect = {
-  runner: "bun" | "vitest" | "jest" | "go" | "cargo" | "nextest" | "pytest";
-  always?: string[];
-  full_on?: string[];
-  ci_only?: string[];
-  max_selected?: number;
-  over_max?: "full" | "direct";
-  package_roots?: string[];
-};
+import type { TestSelect } from "../plugins";
+export type { TestSelect };
 
 import type { IssueMatch } from "../core";
 export type IssueMatchMode = "inform" | "block" | "off";

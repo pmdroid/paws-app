@@ -19,6 +19,7 @@ import { RestartPaws } from "./restart-paws";
 import { SettingsFold, SettingsRow, SettingsSection } from "./ui/design";
 
 type Manifest = {
+  detection?: string;
   package: string;
   version: string;
   id: string;
@@ -41,6 +42,7 @@ type Preview = Manifest & {
   providers?: AgentProviderChoice[];
 };
 type Installed = Manifest & {
+  automatic?: boolean;
   source: "npm" | "file" | "clone";
   sha256: string;
   /* Why: Paws can build this plugin again from the source that it runs from. */
@@ -77,9 +79,10 @@ function detail(plugin: Installed): string {
   const parts = [plugin.package, `version ${plugin.version}`];
   if (plugin.source === "file") parts.push("installed from a file");
   if (plugin.source === "clone") parts.push("built from this Paws’ source");
+  if (plugin.automatic) parts.push("installed automatically");
   parts.push(`build ${plugin.sha256.slice(0, 12)}`);
   if (plugin.needs.length) parts.push(`needs ${plugin.needs.join(", ")}`);
-  return `${parts.join(" · ")}.`;
+  return [`${parts.join(" · ")}.`, plugin.detection].filter(Boolean).join(" ");
 }
 
 function abilities({ check, events, tools, skills, data, page }: Parts): string[] {
@@ -639,7 +642,12 @@ function PluginPackages({
               <Fragment key={plugin.package}>
                 <SettingsRow
                   label={plugin.label}
-                  hint={`${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`}
+                  hint={[
+                    `${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`,
+                    plugin.detection,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                 >
                   {data.canInstall && plugin.version !== null && !isPicking(plugin) && (
                     <Button

@@ -967,7 +967,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       );
     },
     pollCommands: () =>
-      pollCommands("/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1"),
+      pollCommands("/v1/commands?closeoutStopLimits=1&testRetries=1&providerLaunch=1&languages=1"),
     pollHelperCommands: () => pollCommands("/v1/helper-commands"),
     async helperLease(id: string) {
       helperCommand(id, true);

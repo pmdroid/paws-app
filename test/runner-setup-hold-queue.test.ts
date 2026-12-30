@@ -2,6 +2,7 @@ import { TEST_AGENTS, TEST_SIGN_INS } from "./agent-facts";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { bindFixtureAccounts, bindFixtureRepository, withInstalledAgents } from "./pglite-fixtures";
 import { inferenceModels, TEST_INFERENCE, testInferenceProviders } from "./inference-catalogue";
+import { helpers } from "../packages/plugin-openrouter/src/helpers";
 import { ownAgents } from "./plugin-sources";
 import { TEST_VMS } from "./vm-providers";
 import { waitFor } from "./wait-for";
@@ -722,14 +723,12 @@ async function heldForSignIn(implementer: AgentProfile) {
   const clock = new FakeClock(START);
   const jobs = new JobLoop(db, clock);
   const agents = ["claude", "codex"].map((id) => ({ id, label: id, version: "1.0.0" }));
-  const store = postgresDb(
-    db.orm,
-    TEST_AGENTS,
-    TEST_VMS,
-    TEST_SIGN_INS,
-    () => agents,
-    TEST_INFERENCE,
-  );
+  const store = postgresDb(db.orm, TEST_AGENTS, TEST_VMS, TEST_SIGN_INS, () => agents, {
+    ...TEST_INFERENCE,
+    providers: TEST_INFERENCE.providers.map((provider) =>
+      provider.name === "north" ? { ...provider, helpers } : provider,
+    ),
+  });
   const file = {
     implementer,
     reviewer: { agent: "codex", model: null } as AgentProfile,

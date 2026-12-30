@@ -824,7 +824,7 @@ async function verifyCostsSettings() {
     const prices = page.getByRole("region", { name: "Prices" });
     const about = prices.getByRole("button", { name: "About Prices" });
     const tip = prices.locator('[role="tooltip"]');
-    await expect(tip).toContainText("models.dev");
+    await expect(tip).toContainText("the model catalog");
     await expect(tip).toBeHidden();
     const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");
     await link.focus();

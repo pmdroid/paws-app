@@ -33,6 +33,15 @@ export const TEST_INFERENCE: InferenceCatalogue = {
     },
     {
       name: "north",
+      helpers: {
+        text: [
+          {
+            format: "openai-chat",
+            path: "/chat/completions",
+            generate: async () => ({ reason: "unavailable" }),
+          },
+        ],
+      },
       label: "North",
       endpoints: {
         "anthropic-messages": "https://north.example/api",

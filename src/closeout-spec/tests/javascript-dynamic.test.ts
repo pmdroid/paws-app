@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { TestSelect } from "../types";
-import { bunTestAdapter } from "./runners";
+import { adapterFor } from "./index";
 import type { Snapshot } from "./types";
 
 const FILES = {
@@ -16,7 +16,7 @@ function plan(files: Record<string, string>, select: Partial<TestSelect> = {}) {
   };
   const base = snapshot(files);
   const head = snapshot({ ...files, "src/a.ts": "export const a = 2;" });
-  return bunTestAdapter.plan({
+  return adapterFor("bun").plan({
     item: {
       id: "test",
       kind: "command",

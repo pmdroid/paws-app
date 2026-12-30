@@ -1,50 +1,63 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { languagePath, languageRunners, type LanguageMatch } from "../plugins";
 import { formatToolchainQuestion } from "../runner-protocol";
 
-type PackageJson = { packageManager?: unknown; engines?: Record<string, unknown> };
-
-const TOOLS = [
-  ["Cargo.toml", "cargo", "rust", "stable"],
-  ["go.mod", "go", "go", "latest"],
-  ["pyproject.toml", "python3", "python", "3.12"],
-  ["Gemfile", "ruby", "ruby", "3.3"],
-  ["bun.lock", "bun", "bun", "latest"],
-  ["bun.lockb", "bun", "bun", "latest"],
-  ["package.json", "node", "node", "lts"],
-] as const;
-
-export function missingToolchainQuestion(worktree: string, path: string): string | undefined {
-  const directories = [""];
-  for (const entry of readdirSync(worktree, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === ".git") continue;
-    directories.push(entry.name);
-    if (entry.name === "apps" || entry.name === "packages")
-      for (const child of readdirSync(join(worktree, entry.name), { withFileTypes: true }))
-        if (child.isDirectory()) directories.push(`${entry.name}/${child.name}`);
-  }
+export function missingToolchainQuestion(
+  worktree: string,
+  path: string,
+  languages: readonly LanguageMatch[] = [],
+): string | undefined {
   const missing = new Map<string, { manifest: string; count: number }>();
   const entries = new Map<string, string>();
-  for (const directory of directories.sort()) {
-    const root = join(worktree, directory);
-    const pkg = existsSync(join(root, "package.json"))
-      ? readPackageJson(join(root, "package.json"))
-      : undefined;
-    for (const [manifest, tool, name, fallback] of TOOLS) {
-      if (manifest === "package.json" && pkg && !needsNode(worktree, directory, pkg)) continue;
-      if (!existsSync(join(root, manifest)) || Bun.which(tool, { PATH: path, cwd: worktree }))
+  const base = realpathSync(worktree);
+  for (const match of languages) {
+    const plugin = languageRunners.find(
+      (p) => p.language.id === match.id && p.language.version === match.version,
+    );
+    if (!plugin) continue;
+    for (const directory of match.roots) {
+      if (!languagePath(directory)) continue;
+      const root = join(base, directory);
+      // Security: A candidate can replace a trusted directory or manifest with a symlink.
+      if (!existsSync(root) || realpathSync(root) !== root || !lstatSync(root).isDirectory())
         continue;
-      const found = missing.get(tool);
-      if (found) found.count++;
-      else
-        missing.set(tool, { manifest: `${directory ? `${directory}/` : ""}${manifest}`, count: 1 });
-      if (!entries.has(name)) entries.set(name, declaredVersion(pkg, name) ?? fallback);
+      const stat = (dir: string, name: string) => {
+        const entry = lstatSync(join(dir, name), { throwIfNoEntry: false });
+        return entry?.isFile() ? entry : undefined;
+      };
+      const tools = plugin.tools({
+        has: (file) => !!stat(root, file),
+        read(file) {
+          const entry = stat(root, file);
+          return entry && entry.size <= 256 * 1024
+            ? readFileSync(join(root, file), "utf8")
+            : undefined;
+        },
+        inherited(file) {
+          for (let at = root; ; at = dirname(at)) {
+            if (stat(at, file)) return true;
+            if (at === base) return false;
+          }
+        },
+      });
+      for (const { binary, name, version, marker } of tools) {
+        if (Bun.which(binary, { PATH: path, cwd: worktree })) continue;
+        const current = missing.get(binary);
+        if (current) current.count++;
+        else
+          missing.set(binary, {
+            manifest: directory ? directory + "/" + marker : marker,
+            count: 1,
+          });
+        if (!entries.has(name)) entries.set(name, version);
+      }
     }
   }
   if (!missing.size) return;
   const descriptions = [...missing].map(
     ([tool, { manifest, count }]) =>
-      `${manifest.slice(0, 1_000)}${count > 1 ? ` (and ${count - 1} other manifests)` : ""} needs ${tool}, which isn't installed on the runner.`,
+      `${manifest.slice(0, 1000)}${count > 1 ? ` (and ${count - 1} other manifests)` : ""} needs ${tool}, which isn't installed on the runner.`,
   );
   const toolVersions =
     existsSync(join(worktree, ".tool-versions")) &&
@@ -55,45 +68,4 @@ export function missingToolchainQuestion(worktree: string, path: string): string
     file: toolVersions ? ".tool-versions" : "mise.toml",
     entries: [...entries].map(([name, version]) => ({ name, version })),
   });
-}
-
-function readPackageJson(file: string): PackageJson {
-  try {
-    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
-    return value && typeof value === "object" ? (value as PackageJson) : {};
-  } catch {
-    return {};
-  }
-}
-
-function needsNode(worktree: string, directory: string, pkg: PackageJson): boolean {
-  if (typeof pkg.engines?.node === "string") return true;
-  if (typeof pkg.packageManager === "string" && pkg.packageManager.startsWith("bun@")) return false;
-  if (typeof pkg.engines?.bun === "string") return false;
-  for (let at = directory; ; at = dirname(at)) {
-    const root = join(worktree, at === "." ? "" : at);
-    if (existsSync(join(root, "bun.lock")) || existsSync(join(root, "bun.lockb"))) return false;
-    if (at === "" || at === ".") return true;
-  }
-}
-
-function declaredVersion(pkg: PackageJson | undefined, name: string): string | undefined {
-  const range = pkg?.engines?.[name];
-  return typeof range === "string" ? lowestSatisfying(range) : undefined;
-}
-
-function lowestSatisfying(range: string): string | undefined {
-  const candidates = new Set<string>();
-  for (const match of range.matchAll(/(\d+)(?:\.(\d+))?(?:\.(\d+))?/g)) {
-    const major = Number(match[1]);
-    const minor = Number(match[2] ?? 0);
-    const patch = Number(match[3] ?? 0);
-    candidates.add(`${major}.${minor}.${patch}`);
-    candidates.add(`${major}.${minor}.${patch + 1}`);
-    candidates.add(`${major}.${minor + 1}.0`);
-    candidates.add(`${major + 1}.0.0`);
-  }
-  return [...candidates]
-    .sort((left, right) => Bun.semver.order(left, right))
-    .find((version) => Bun.semver.satisfies(version, range));
 }

@@ -78,6 +78,7 @@ export function* saveInferenceModelsSteps(
       .set({ listed: false })
       .where(and(eq(table.provider, provider), notInArray(table.model, names))),
   );
+  if (!models.length) return;
   const fresh = (column: { name: string }) => sql`excluded.${sql.identifier(column.name)}`;
   yield* q.exec(
     q.orm

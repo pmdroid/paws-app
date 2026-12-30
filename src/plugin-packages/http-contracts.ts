@@ -28,7 +28,9 @@ const text = z.string(),
   source = z.enum(["clone", "npm"]).nullable();
 const identity = z.object({ id: text, label: text, package: text });
 const providers = identity.extend({ installed: flag, source }).array().optional();
-const moved = identity.extend({ kind: text, version: text.nullable(), source, providers }).array();
+const moved = identity
+  .extend({ detection: text.optional(), kind: text, version: text.nullable(), source, providers })
+  .array();
 const manifest = identity.extend({
   kind: text,
   version: text,
@@ -40,6 +42,8 @@ const plugin = manifest.extend({
   rebuildable: flag,
   installedAt: z.number(),
   rows: z.number().optional(),
+  detection: text.optional(),
+  automatic: flag.optional(),
   source: z.enum(["npm", "file", "clone"]),
   state: z.enum(["running", "waiting_for_restart", "failed", "off"]),
   problem: text.nullable(),

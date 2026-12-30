@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import type { RepositoryPermission } from "../core";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -11,7 +12,6 @@ import {
   listOutbox,
   type Db,
 } from "../db";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
 import { linkReviewers, reviewer } from "../../test/linked-reviewers";
@@ -43,7 +43,7 @@ async function setup(permission: RepositoryPermission = "read") {
     repositoryPermission: async () => permission,
   };
   const review = (id: number, author: string, at: number, body = "Please rename this.") =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: `review-${id}`,

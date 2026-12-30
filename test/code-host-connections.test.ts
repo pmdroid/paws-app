@@ -133,6 +133,12 @@ test("connections stored before the plugin each show only their own repositories
       verified: true,
       deliveryId: "delivery-1",
       connection: id,
+      delivery: {
+        event: "pull_request",
+        repository,
+        pullNumber: 7,
+        detail: expect.objectContaining({ kind: "change" }),
+      },
       events: [{ kind: "change", change: { repository, number: 7 } }],
     });
   }

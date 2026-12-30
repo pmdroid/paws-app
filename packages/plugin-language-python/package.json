@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-language-python",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Python toolchain and test support for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Python",
+    "entry": "src/index.ts"
+  }
+}

@@ -5,6 +5,7 @@ import {
   defaultProviderKey,
   deletePluginDataSteps,
   deletePluginPackageSteps,
+  deleteSettingSteps,
   deletePluginVersionSteps,
   endExtensionEventsSteps,
   forgetExtensionFailuresSteps,
@@ -27,6 +28,7 @@ import {
   updateSettingSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
+  workspacePluginOffSteps,
   type Db,
   type Q,
 } from "../db";
@@ -96,6 +98,20 @@ function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
     );
 }
 
+type AutomaticKind = "language" | "model-catalog";
+const removalKey = (kind: string, id: string) => `plugin-removed:${kind}:${id}`;
+
+/* Security: A repository can request only an approved package on a single workspace. A deliberate
+ * removal stays in force until an admin installs that package again. */
+export function* automaticInstallBlockedSteps(q: Q, kind: AutomaticKind, id: string) {
+  const workspace = yield* onlyWorkspaceSteps(q);
+  return (
+    !workspace ||
+    (yield* workspacePluginOffSteps(q, workspace, kind + ":" + id)) ||
+    (yield* readSettingSteps(q, removalKey(kind, id))) !== null
+  );
+}
+
 const integrityOf = (archive: Uint8Array) =>
   `sha512-${createHash("sha512").update(archive).digest("base64")}`;
 
@@ -137,7 +153,7 @@ function* storePluginSteps(
   actor: PluginActor | null,
   now: number,
   /* Invariant: Only the command line may move a plugin to a new ID, because a running Paws still reads the rows under the old one. */
-  mayMove = false,
+  { automatic = false, mayMove = false } = {},
 ) {
   const { manifest, code, integrity, source } = plugin;
   const { package: name, version, kind, id } = manifest;
@@ -172,6 +188,8 @@ function* storePluginSteps(
   // Why: A developer builds one version many times, so a new build takes the place of the one before it.
   if (same) yield* deletePluginVersionSteps(q, name, version);
   yield* dropConvertedPluginRowsSteps(q, name);
+  if (!automatic && (kind === "language" || kind === "model-catalog"))
+    yield* deleteSettingSteps(q, removalKey(kind, id));
   yield* insertPluginPackageSteps(q, {
     package: name,
     version,
@@ -182,7 +200,7 @@ function* storePluginSteps(
     integrity,
     sha256: manifest.sha256,
     code,
-    installedBy: actor?.userId ?? "command line",
+    installedBy: actor?.userId ?? (automatic ? "Paws" : "command line"),
     // Why: Startup and pruning use installation order, even when two writes share a millisecond.
     installedAt: Math.max(now, (old?.installedAt ?? -1) + 1),
   });
@@ -193,7 +211,7 @@ function* storePluginSteps(
     subject:
       source === "npm"
         ? `${name}@${version}`
-        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}${move && old ? `, in place of ${move.from} ${old.version}, SHA-256 ${old.sha256}` : ""}`,
+        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : automatic ? " automatically" : " on the command line"}, SHA-256 ${manifest.sha256}${move && old ? `, in place of ${move.from} ${old.version}, SHA-256 ${old.sha256}` : ""}`,
     now,
   });
   return { manifest, replaced: same?.source ?? null, unchanged: false };
@@ -249,7 +267,7 @@ function* saveDefaultProviderSteps(
 /* Security: For the command line only. Whoever can open this Paws' database already stands above its admins. */
 export function installPluginFile(store: Db, file: Uint8Array, now = Date.now()) {
   const plugin = readPluginFile(file);
-  return store.transaction((q) => storePluginSteps(q, plugin, null, now, true));
+  return store.transaction((q) => storePluginSteps(q, plugin, null, now, { mayMove: true }));
 }
 
 async function download(request: RegistryFetch, url: string, signal: AbortSignal) {
@@ -297,12 +315,13 @@ export function createPluginPackages(options: {
   /* Why: A tracker that can't start can't be disconnected either, so then its package can go. */
   running?: (name: string) => boolean;
   clone?: PluginClone;
+  shutdown?: AbortSignal;
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const { moved = MOVED_PLUGINS, savedVmKeys = () => [] } = options;
   const { usedExporters = async () => [], running = () => true } = options;
-  const { clone = createPluginClone() } = options;
+  const { shutdown, clone = createPluginClone({ shutdown }) } = options;
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -354,7 +373,8 @@ export function createPluginPackages(options: {
   }
 
   async function fetchFromNpm(name: string, version: string): Promise<NewPlugin> {
-    const signal = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = shutdown ? AbortSignal.any([shutdown, timeout]) : timeout;
     const integrity = await listedIntegrity(name, version, signal);
     const stored = await store.run((q) => pluginPackageSteps(q, name, version));
     refuseChanged(stored, integrity);
@@ -444,6 +464,28 @@ export function createPluginPackages(options: {
   }
 
   return {
+    async installOwn(kind: AutomaticKind, id: string): Promise<boolean> {
+      shutdown?.throwIfAborted();
+      const own = moved.find((plugin) => plugin.kind === kind && plugin.id === id);
+      function* missing(q: Q) {
+        if (yield* automaticInstallBlockedSteps(q, kind, id)) return false;
+        const rows = yield* pluginPackagesSteps(q);
+        if (kind === "model-catalog") return !rows.some((row) => row.kind === kind);
+        return !holds(rows, kind, id);
+      }
+      if (!own || !(await store.run(missing))) return false;
+      const plugin = await fetchOwn(own);
+      if (plugin.manifest.kind !== kind || plugin.manifest.id !== id)
+        throw new PluginPackageError("The offered package has another plugin ID or kind.");
+      return store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        if (!(yield* missing(q))) return false;
+        shutdown?.throwIfAborted();
+        yield* storePluginSteps(q, plugin, null, now(), { automatic: true });
+        return true;
+      });
+    },
+
     /* Security: Installs only plugins from the fixed list, because a file in a repository asks for them and no admin. */
     async installNamed({ agent, provider }: NamedPlugins): Promise<void> {
       if ((await store.run(onlyWorkspaceSteps)) === null) return;
@@ -536,7 +578,8 @@ export function createPluginPackages(options: {
         ),
       );
       return store.run(function* (q) {
-        const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
+        const rows = yield* pluginPackagesSteps(q);
+        const installed = new Set(rows.map((row) => row.package));
         const inUse: MovedPluginInUse[] = [];
         const available: MovedPluginInUse[] = [];
         const stopped: { label: string; vms: readonly string[] }[] = [];
@@ -650,6 +693,9 @@ export function createPluginPackages(options: {
             yield* forgetPluginChangesSteps(q, `${kind}:${pluginId}`, now());
           }
         }
+        for (const { kind, pluginId } of rows)
+          if (kind === "language" || kind === "model-catalog")
+            yield* updateSettingSteps(q, removalKey(kind, pluginId), () => "removed", now());
         yield* deletePluginPackageSteps(q, name);
         const gone = deleteData ? yield* deletePluginDataSteps(q, name) : null;
         yield* auditWorkspaceAccessSteps(q, {

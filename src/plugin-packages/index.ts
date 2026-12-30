@@ -1,9 +1,10 @@
 export { liveAgents, type LiveAgents } from "./agents";
+export { activeCatalog } from "./catalog";
 export { packPluginPackage } from "./build";
 export { fieldKind, skillFiles } from "./extension-parts";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
-export { createPluginPackages } from "./install";
+export { automaticInstallBlockedSteps, createPluginPackages } from "./install";
 export type { PluginManifest } from "./manifest";
 export { createNamedPluginInstall } from "./named";
 export {
@@ -29,3 +30,4 @@ export {
   type InstalledExtension,
 } from "./startup";
 export { HTTP_CONTRACTS, packageContracts } from "./http-contracts";
+export { createLanguageSupport } from "./languages";

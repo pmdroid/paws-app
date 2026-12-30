@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadHomePolicy } from "../src/closeout-spec/policy/resolve";
-import { bunTestAdapter, type TestAdapter, type TestPlan } from "../src/closeout-spec/tests";
+import { adapterFor, type TestAdapter, type TestPlan } from "../src/closeout-spec/tests";
 import { snapshotAt, testChanges } from "../src/closeout-spec/tests/git";
-import { testFilesOf } from "../src/closeout-spec/tests/graph";
+import { testFilesOf } from "../packages/plugin-language-javascript/src/graph";
 import type { SelectedCommand, Snapshot, TestSelection } from "../src/closeout-spec/tests/types";
 
 const GROWTH = 3;
@@ -64,8 +64,9 @@ async function mainAdapter(
   try {
     const module = (await import(join(dir, "src/closeout-spec/tests/index.ts"))) as {
       bunTestAdapter: TestAdapter;
+      adapterFor?: typeof adapterFor;
     };
-    return { adapter: module.bunTestAdapter, done };
+    return { adapter: module.adapterFor?.("bun") ?? module.bunTestAdapter, done };
   } catch (error) {
     done();
     throw error;
@@ -111,7 +112,7 @@ async function replay(args: string[]): Promise<number> {
     for (const commit of commits) {
       const base = git(root, "rev-parse", `${commit}^`);
       const headSnapshot = await snapshot(commit);
-      const current = await plan(bunTestAdapter, base, commit);
+      const current = await plan(adapterFor("bun"), base, commit);
       const before = await plan(main.adapter, base, commit);
       const [now, was] = [current, before].map((entry) => selectedCount(entry, headSnapshot));
       const subject = git(root, "log", "-1", "--format=%s", commit);

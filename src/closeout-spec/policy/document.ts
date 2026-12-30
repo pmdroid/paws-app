@@ -4,7 +4,7 @@ import Ajv2020 from "ajv/dist/2020";
 import type { AnySchema, ErrorObject, ValidateFunction } from "ajv/dist/2020";
 import { posix } from "node:path";
 import { parse, YAMLParseError } from "yaml";
-import { selectExecError } from "../tests/select";
+import { selectExecError, selectorCapabilities } from "../tests/select";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
 import type {
   PolicyCommand,
@@ -378,19 +378,19 @@ function decodeDir(owner: string, dir: string): string {
 }
 
 function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
-  const runners: unknown[] = ["bun", "vitest", "jest", "go", "cargo", "nextest", "pytest"];
-  if (!isRecord(value) || !runners.includes(value.runner))
+  if (!isRecord(value) || !selectorCapabilities.has(value.runner as TestSelect["runner"]))
     throw new Error("document does not match the schema");
   if (item.since !== undefined)
     throw new Error(`item ${item.id}: select cannot be used with since`);
   const runner = value.runner as TestSelect["runner"];
+  const capability = selectorCapabilities.get(runner)!;
   const shape = selectExecError(runner, item.exec);
   if (shape !== undefined) throw new Error(`item ${item.id}: ${shape}`);
   const select: TestSelect = { runner };
   if (value.always !== undefined) select.always = expectStrings(value.always);
   if (value.full_on !== undefined) select.full_on = expectStrings(value.full_on);
   if (value.ci_only !== undefined) {
-    if (!["bun", "vitest", "jest", "pytest"].includes(runner))
+    if (!capability.ciOnly)
       throw new Error(
         `item ${item.id}: select.ci_only needs a file-based runner (bun, vitest, jest or pytest)`,
       );
@@ -400,14 +400,14 @@ function decodeSelect(item: PolicyCommand, value: unknown): TestSelect {
   if (value.over_max !== undefined) {
     if (value.over_max !== "full" && value.over_max !== "direct")
       throw new Error("document does not match the schema");
-    if (value.over_max === "direct" && !["bun", "vitest", "jest"].includes(runner))
+    if (value.over_max === "direct" && !capability.direct)
       throw new Error(
         `item ${item.id}: select.over_max direct needs select.runner bun, vitest or jest`,
       );
     select.over_max = value.over_max;
   }
   if (value.package_roots !== undefined) {
-    if (runner !== "pytest")
+    if (!capability.packageRoots)
       throw new Error(`item ${item.id}: select.package_roots needs select.runner pytest`);
     select.package_roots = expectStrings(value.package_roots);
     const outside = select.package_roots.find((root) => !insideRoot(root));

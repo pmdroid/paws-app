@@ -11,7 +11,6 @@ export {
   STARTUP_PAUSE_WINDOW_MS,
   STARTUP_PROBE_EVERY_MS,
   liftStartupPausesSteps,
-  mainCommitRepository,
   startupFailedSteps,
   startupPauseLine,
   startupPausedSteps,

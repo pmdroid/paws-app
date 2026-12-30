@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import {
   memberGitHubCommit,
   createFakeMergeQueue,
@@ -31,7 +32,6 @@ import {
 } from "../db";
 import { advanceMerge, type MergeCapabilities } from "../merge";
 import { findOpenQuestion } from "../questions";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import type { PullCommentFilter } from "./pull-comments";
 import {
   CONTRADICTION_INSTRUCTION,
@@ -149,7 +149,7 @@ async function setup(
     author?: string;
     permission?: RepositoryPermission;
   }) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: `d-${(delivery += 1)}`,

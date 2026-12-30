@@ -243,6 +243,9 @@ test("work and accounts of an agent without its package wait, and go on once it 
   const home = await migratedHome();
   closers.push(() => rmSync(home, { recursive: true, force: true }));
   const env = localEnv(home);
+  fakeService("models.dev", () =>
+    Response.json({ openai: { models: { example: { id: "example" } } } }),
+  );
   await withHomeStore(home, installCodex);
   const first = await running(env);
   const { workspaceId, userId } = first.session;

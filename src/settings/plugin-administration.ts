@@ -303,7 +303,9 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
       const state = yield* workspacePluginSwitchesSteps(q, workspaceId);
       const choices = [
         ...plugins.installations.flatMap(({ definition: d }) =>
-          ["agent-tool", "event-source", "secrets-provider"].includes(d.kind)
+          ["language", "model-catalog", "agent-tool", "event-source", "secrets-provider"].includes(
+            d.kind,
+          )
             ? [{ id: pluginIdOf(d), label: d.name }]
             : [],
         ),

@@ -4,6 +4,7 @@ const path = "/workspace/helpers";
 const ready = "#helper-form";
 const helpers = {
   revision: 1,
+  defaultProvider: { name: "north", label: "North" },
   provider: "north",
   label: "North",
   model: "north-small-2",
@@ -14,15 +15,15 @@ const helpers = {
   used: 25400,
   providers: [
     {
-      embeddings: true,
+      embeddingModels: ["north-vector-1", "north-vector-2"],
       name: "north",
       label: "North",
       models: ["north-large-2", "north-small-2"],
       state: "ready",
     },
-    { embeddings: true, name: "south", label: "South", models: [], state: "ready" },
-    { embeddings: true, name: "east", label: "East", models: [], state: "no-key" },
-    { embeddings: true, name: "west", label: "West", models: [], state: "provider-off" },
+    { embeddingModels: [], name: "south", label: "South", models: [], state: "ready" },
+    { embeddingModels: [], name: "east", label: "East", models: [], state: "no-key" },
+    { embeddingModels: [], name: "west", label: "West", models: [], state: "provider-off" },
   ],
 };
 const withoutKey = (...names: string[]) =>
@@ -33,7 +34,40 @@ const withoutKey = (...names: string[]) =>
 const api = (body: object) => ({ ...statusApi(), "/api/settings/helpers": body });
 
 export default [
-  { name: "workspace-helpers", path, ready, api: api(helpers) },
+  { name: "workspace-helpers", path, ready, widths: [1440, 390], api: api(helpers) },
+  {
+    name: "workspace-helpers-default",
+    path,
+    ready,
+    widths: [1440, 390],
+    api: api({
+      ...helpers,
+      provider: null,
+      label: null,
+      model: "",
+      status: "no-provider",
+      used: 0,
+    }),
+  },
+  {
+    name: "workspace-helpers-missing-provider",
+    path,
+    ready,
+    widths: [1440, 390],
+    api: api({
+      ...helpers,
+      embeddingModel: "north-vector-2",
+      status: "not-installed",
+      providers: helpers.providers.slice(1),
+    }),
+  },
+  {
+    name: "workspace-helpers-restored",
+    path,
+    ready,
+    widths: [1440, 390],
+    api: api({ ...helpers, embeddingModel: "north-vector-2" }),
+  },
   {
     name: "workspace-helpers-no-key",
     path,

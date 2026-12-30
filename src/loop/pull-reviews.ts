@@ -9,7 +9,6 @@ import {
   getPullReviewSteps,
   pendingPullCommentsSteps,
   settlePullCommentsSteps,
-  getItemPullRequestSteps,
   getWorkItemSteps,
   recordPullReviewSteps,
   recordReviewEscapeSteps,
@@ -17,7 +16,6 @@ import {
   settlePullReviewSteps,
   type PullReviewRecord,
   type PullFeedbackWait,
-  type PullReviewState,
   type NewOutbox,
   type Q,
   type ReviewCheckWait,
@@ -31,6 +29,8 @@ import { feedbackNoticeSteps } from "./fix-round-notice";
 import { askSteps, restartSteps } from "./operations";
 import {
   commentDigest,
+  feedbackItemSteps,
+  type FeedbackDelivery,
   trustedFeedbackSteps,
   UNTRUSTED,
   type FeedbackTrust,
@@ -63,65 +63,36 @@ export { REVIEW_FIX_INSTRUCTION } from "./review-instructions";
 
 export function* recordReviewDeliverySteps(
   q: Q,
-  event: string,
-  body: unknown,
+  delivery: FeedbackDelivery | null,
   now: number,
   wait?: PullFeedbackWait,
-  trust: FeedbackTrust | null = UNTRUSTED,
+  trust: FeedbackTrust = UNTRUSTED,
 ): Steps<{ recorded: boolean; enqueued: boolean }> {
   const none = { recorded: false, enqueued: false };
-  if (event !== "pull_request_review") return none;
-  const payload = record(body);
-  const review = record(payload.review);
-  const pull = record(payload.pull_request);
-  const head = record(pull.head);
-  const state = typeof review.state === "string" ? review.state.toLowerCase() : "";
-  if (payload.action !== "submitted" || state !== "changes_requested") return none;
-  const reviewId = review.id;
-  const pullNumber = pull.number;
-  const branch = head.ref;
-  const repository = record(payload.repository);
-  const owner = record(repository.owner).login;
-  const repo = repository.name;
-  const headRepository = record(head.repo);
-  if (
-    typeof reviewId !== "number" ||
-    typeof pullNumber !== "number" ||
-    typeof branch !== "string" ||
-    typeof owner !== "string" ||
-    typeof repo !== "string" ||
-    /* Invariant: Paws pushes its branch to the base repository. A fork's pull request can reuse
-     * the branch name, so the head must live in the same repository.
-     */
-    typeof headRepository.id !== "number" ||
-    headRepository.id !== repository.id
-  )
-    return none;
-  const item = yield* itemForBranchSteps(q, owner, repo, branch);
-  if (item === null) return none;
-  const opened = yield* getItemPullRequestSteps(q, item.id);
-  if (opened !== null && opened.pullNumber !== pullNumber) return none;
+  if (delivery?.source !== "review" || delivery.feedback.state !== "changes_requested") return none;
+  const { feedback: review, pullNumber, repository } = delivery;
+  const item = yield* feedbackItemSteps(q, delivery);
+  if (!item) return none;
   const at = { itemId: item.id, pullNumber };
   const drop = {
-    repository: `${owner}/${repo}`,
+    repository,
     kind: "review" as const,
-    githubId: reviewId,
-    url: review.html_url,
+    githubId: review.id,
+    url: review.url,
     body: review.body,
     now,
   };
-  if (!(yield* trustedFeedbackSteps(q, review.user, trust ?? UNTRUSTED, at, drop))) return none;
+  if (!(yield* trustedFeedbackSteps(q, review.actor, trust, at, drop))) return none;
   const receipt = yield* recordPullReviewSteps(
     q,
     {
-      reviewId,
+      reviewId: review.id,
       itemId: item.id,
-      state: state as PullReviewState,
+      state: "changes_requested",
       pullNumber,
-      head: typeof review.commit_id === "string" ? review.commit_id : null,
-      reviewer:
-        typeof record(review.user).login === "string" ? String(record(review.user).login) : null,
-      body: typeof review.body === "string" ? review.body : "",
+      head: review.commit,
+      reviewer: review.actor.login,
+      body: review.body,
       receivedAt: now,
     },
     wait,
@@ -468,10 +439,4 @@ function reviewer(review: PullReviewRecord): string {
 
 export function clip(text: string, chars = COMMENT_CHARS): string {
   return text.length <= chars ? text : `${text.slice(0, chars - 1)}…`;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }

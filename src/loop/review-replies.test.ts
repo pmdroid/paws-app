@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import {
   createFakeMergeQueue,
   createFakeReviewThreads,
@@ -28,7 +29,6 @@ import {
 import { pullCommentOutcome } from "../../test/pglite-fixtures";
 import type { CodeHost, HostThread, Known } from "../plugins";
 import { answerSteps, findOpenQuestion } from "../questions";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import { handlePullComments, type PullCommentFilter } from "./pull-comments";
 import { handlePullReview, type PullReviewCapabilities } from "./pull-reviews";
 import { questionEffects } from "./question-effects";
@@ -172,7 +172,7 @@ async function setup() {
   let delivery = 0;
   let wait: PullFeedbackWait | undefined;
   const send = (event: string, payload: Record<string, unknown>) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: `d-${(delivery += 1)}`,

@@ -53,6 +53,7 @@ export async function handlePluginPackages(
     store: Db;
     packages: PluginPackages;
     installed: InstalledPlugins;
+    languageStatus?: (workspace: string) => Promise<Record<string, string>>;
     principal: WorkspacePrincipal;
     csrfToken: string;
     trustedOrigin?: string;
@@ -76,6 +77,9 @@ export async function handlePluginPackages(
   if (!workspaceMemberUsable(member) || !isWorkspaceAdmin(member.role)) return denied();
   if (request.method === "GET") {
     const plugins = await packages.list();
+    const languages = await options.languageStatus?.(actor.workspaceId);
+    const detection = ({ kind, id }: { kind: string; id: string }) =>
+      kind === "language" && languages?.[id] ? { detection: languages[id] } : {};
     const moved = await packages.moved();
     const rebuildable = await packages.rebuildable();
     const canInstall = await packages.mayInstall(actor);
@@ -85,6 +89,7 @@ export async function handlePluginPackages(
       Promise.all(
         list.map(async ({ vms: _vms, ...plugin }) => ({
           ...plugin,
+          ...detection(plugin),
           ...(await packages.providers(plugin)),
         })),
       );
@@ -94,8 +99,10 @@ export async function handlePluginPackages(
       canInstall,
       pluginsOff: options.installed.off,
       needsRestart: pluginsNeedRestart(options.installed, plugins),
-      plugins: plugins.map(({ manifest, source, installedAt }) => ({
+      plugins: plugins.map(({ manifest, source, installedAt, installedBy }) => ({
         ...shown(manifest),
+        ...detection(manifest),
+        ...(installedBy === "Paws" ? { automatic: true } : {}),
         rows: rows.get(manifest.package),
         sha256: manifest.sha256,
         source,

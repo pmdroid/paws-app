@@ -1,4 +1,4 @@
-import { INFERENCE_PROTOCOLS, isInferenceAddress } from "../core";
+import { INFERENCE_PROTOCOLS, isInferenceAddress, validInferenceHelpers } from "../core";
 import type { InferenceProvider, KeyProvider, ProviderSignIn } from "./api";
 import { optionTextProblem } from "./option-text";
 
@@ -11,13 +11,18 @@ export const takesKey = (provider: InferenceProvider): provider is KeyProvider =
 export function inferenceProviderProblem(
   provider: Pick<
     InferenceProvider,
-    "definition" | "endpoints" | "key" | "checkKey" | "models" | "signIns"
+    "definition" | "endpoints" | "key" | "checkKey" | "models" | "signIns" | "helpers"
   >,
 ) {
   const { endpoints, key, checkKey, models, signIns = [] } = provider;
   if (!key && !signIns.length) return "The provider has no plan login and takes no API key.";
   if ([key, endpoints, checkKey, models].some((part) => !part !== !key))
     return "The provider has only some of the parts that an API key needs.";
+  if (
+    provider.helpers !== undefined &&
+    (!key || !provider.helpers || !validInferenceHelpers(endpoints!, provider.helpers))
+  )
+    return "The provider's helper routes or model declarations are invalid.";
   const problem = key ? keyProblem(key, endpoints!) : null;
   return problem ?? signInsProblem(signIns, provider.definition.settings?.schema);
 }
