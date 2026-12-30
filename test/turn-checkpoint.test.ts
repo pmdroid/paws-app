@@ -19,7 +19,7 @@ import { fixtureRepositoryConfig } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-async function fixture() {
+async function fixture(stopBeforePush = false) {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1000);
   const home = tempHome();
@@ -44,6 +44,7 @@ async function fixture() {
   });
   const seen: WorkItemRecord[] = [];
   paws["pushCiCandidate"] = async (current) => {
+    if (stopBeforePush) throw new Error("process lost");
     seen.push(current);
     return false;
   };
@@ -80,10 +81,11 @@ test("a rejected checkpoint rolls back the turn event and version", async () => 
   expect(seen).toEqual([]);
 });
 
-for (const interrupted of [false, true]) {
-  test(`the saved commit is visible before publication and survives restart (interrupted after turn ${interrupted})`, async () => {
-    const { db, id, item, clock, seen, verify } = await fixture();
-    if (interrupted)
+for (const stop of ["before push", "after turn", "none"]) {
+  test(`restart checks the saved commit (interruption: ${stop})`, async () => {
+    const { db, id, item, clock, seen, verify } = await fixture(stop === "before push");
+    if (stop === "before push") await expect(verify()).rejects.toThrow("process lost");
+    else if (stop === "after turn")
       await expect(
         verify(async () => {
           throw new Error("process lost");
@@ -91,12 +93,15 @@ for (const interrupted of [false, true]) {
       ).rejects.toThrow("process lost");
     else await verify();
     const saved = await getWorkItem(db, id);
+    if (!saved) throw new Error("Missing item after verification");
     expect(saved).toMatchObject({
       state: "verifying",
       version: item.version + 1,
       checkpoint: { phase: "verifying", baseSha: "base", wipCommit: "finished", turn: 2 },
     });
-    expect(seen).toEqual(interrupted ? [saved] : [saved, saved]);
+    expect(seen).toEqual(
+      stop === "before push" ? [] : stop === "after turn" ? [saved] : [saved, saved],
+    );
     expect(await recoverOnStartup(db, clock.now() + 1)).toEqual([
       { type: "reverify", resumed: true },
     ]);
