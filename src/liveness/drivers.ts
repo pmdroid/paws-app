@@ -144,6 +144,8 @@ export function* itemDriversSteps(
               row.reason !== "item_clock" &&
               row.reason !== sources.holds.get(id)?.reason,
           );
+        if (record?.reason === "issue_vm" && phase?.code.startsWith("issue_vm_"))
+          return wait(record.reason, record.since, phase.text);
         if (record) return wait(record.reason, record.since, record.line);
         const setup = sources.setupHolds.get(id);
         if (state === "queued" && setup)
