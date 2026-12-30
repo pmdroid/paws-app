@@ -1,6 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
+import type { BunPlugin } from "bun";
 import { z } from "zod";
 import { PLUGIN_API_VERSION, type PluginDefinition } from "../plugins";
 import { readPluginArchive, writePluginArchive } from "./archive";
@@ -60,6 +62,27 @@ export async function readPluginSource(folder: string) {
   };
 }
 
+const WASM_READ =
+  /const path = require\('path'\)\.join\(__dirname, '[^']+_bg\.wasm'\);\s*const bytes = require\('fs'\)\.readFileSync\(path\);/;
+
+/* Why: wasm-bindgen's Node.js output reads its WebAssembly file from its own folder, which an installed plugin doesn't have. The compressed bytes go into the bundle instead. Quality 5 takes a fraction of a second for a 15 MB file, and the best quality half a minute for a sixth less. */
+const inlineWasm: BunPlugin = {
+  name: "inline-wasm",
+  setup(build) {
+    build.onLoad({ filter: /\.js$/ }, async ({ path }) => {
+      const wasm = Bun.file(path.replace(/\.js$/, "_bg.wasm"));
+      if (!(await wasm.exists())) return undefined;
+      const source = await readFile(path, "utf8");
+      if (!WASM_READ.test(source)) return undefined;
+      const packed = brotliCompressSync(await wasm.bytes(), {
+        params: { [constants.BROTLI_PARAM_QUALITY]: 5 },
+      }).toString("base64");
+      const bytes = `require("node:zlib").brotliDecompressSync(Buffer.from("${packed}", "base64"))`;
+      return { contents: source.replace(WASM_READ, () => `const bytes = ${bytes};`), loader: "js" };
+    });
+  },
+};
+
 async function bundle(entry: string) {
   const result = await Bun.build({
     entrypoints: [entry],
@@ -69,6 +92,7 @@ async function bundle(entry: string) {
     // Why: A bundled CommonJS library would otherwise carry the build machine's folder into the package.
     define: { __dirname: '"/"', __filename: '"/index.js"' },
     metafile: true,
+    plugins: [inlineWasm],
     throw: false,
   });
   const [output, ...more] = result.outputs;

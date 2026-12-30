@@ -415,7 +415,7 @@ A VM plugin keeps its VMs firewalled at the provider; Paws sets up no firewall o
 
 ## Give a run test credentials
 
-Install the 1Password plugin and the 1Password CLI (`op`) on the machine that runs Paws. Give a service account read access to a dedicated test vault. In **Workspace › Plugins › 1password**, add a vault by its exact name and list the repositories allowed to read it. Save the service account token in the credential field and test the connection.
+Install the 1Password plugin. Give a service account read access to a dedicated test vault. In **Workspace › Plugins › 1password**, add a vault by its exact name and list the repositories allowed to read it. Save the service account token in the credential field and test the connection.
 
 Use test credentials only. Code written by an agent can read values supplied to checks or the preview. Choose a short lifetime and limit what each credential can do. Paws masks known values in output, but code can copy them or change their representation.
 
