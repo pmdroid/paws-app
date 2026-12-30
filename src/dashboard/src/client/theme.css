@@ -6048,3 +6048,5 @@ div:has(> #content .costs-page) {
 @import "./repositories.css";
 @import "./workspace-settings.css";
 @import "./view-status.css";
+@import "./issue-tracker.css";
+@import "./issue-details.css";

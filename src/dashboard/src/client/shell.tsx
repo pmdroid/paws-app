@@ -1,5 +1,6 @@
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
+import type { ViewStatus } from "./issue-tracker";
 import { loadBudget } from "./costs-settings";
 import { costSums, fetchCosts, money } from "./costs";
 import { journalCaught } from "../journal";
@@ -19,6 +20,8 @@ import {
   Layers,
   Inbox,
   Info,
+  CircleAlert,
+  CircleCheck,
   Lightbulb,
   CircleCheckBig,
   Server,
@@ -80,6 +83,25 @@ const ICONS = {
   costs: CircleDollarSign,
   repositories: FolderGit2,
 };
+function PageStatus({ tone, label, detail }: ViewStatus) {
+  const Icon =
+    tone === "ok"
+      ? CircleCheck
+      : tone === "warn"
+        ? TriangleAlert
+        : tone === "bad"
+          ? CircleAlert
+          : Info;
+  return (
+    <div className="view-status" role="status" aria-atomic="true">
+      <span className={"flag " + tone}>
+        <Icon size={14} aria-hidden="true" />
+        {label}
+      </span>
+      {detail && <span className="status-detail">{detail}</span>}
+    </div>
+  );
+}
 function MonthlySpend() {
   const [label, setLabel] = useState("Loading costs…");
   const admin = settingsAreEditable();
@@ -124,23 +146,20 @@ function MonthlySpend() {
     return () => controller.abort();
   }, [today, admin]);
   const over = admin && budget != null && spent >= budget;
-  const Icon = over ? TriangleAlert : Info;
   return (
-    <div className="view-status" role="status" aria-atomic="true">
-      <span className={over ? "flag warn" : "flag accent"}>
-        <Icon size={14} aria-hidden="true" />
-        {label}
-      </span>
-      <span className="status-detail">
-        {!admin
+    <PageStatus
+      label={label}
+      tone={over ? "warn" : "accent"}
+      detail={
+        !admin
           ? "Your usage"
           : budget === undefined
             ? ""
             : budget === null
               ? "No budget set"
-              : "$" + budget.toLocaleString("en-US") + " monthly budget"}
-      </span>
-    </div>
+              : "$" + budget.toLocaleString("en-US") + " monthly budget"
+      }
+    />
   );
 }
 
@@ -369,6 +388,7 @@ interface PageDetail {
   issueId: string | null;
   entityId: string;
   view?: IssueViewToggle;
+  status?: ViewStatus;
 }
 
 function IssueViewButton({ view }: { view: IssueViewToggle }) {
@@ -386,7 +406,7 @@ function IssueViewButton({ view }: { view: IssueViewToggle }) {
         ? { "data-mode": view.value }
         : { "data-full": view.value })}
     >
-      <Layers className="size-4" aria-hidden="true" />
+      <Layers size={14} aria-hidden="true" />
       <span>{view.label}</span>
     </Button>
   );
@@ -436,17 +456,15 @@ export function Breadcrumb({
             <span aria-hidden="true" className="ds-crumb-sep">
               /
             </span>
-            <code className="truncate" aria-current="page">
-              {detail.entityId}
-            </code>
             <button
               type="button"
-              className="copy-key"
-              aria-label="Copy issue ID"
+              className="issue-key truncate"
+              aria-label={"Copy issue ID " + detail.entityId}
               title="Copy issue ID"
               data-copy-issue={detail.entityId}
             >
-              <Copy aria-hidden="true" />
+              <code aria-current="page">{detail.entityId}</code>
+              <Copy aria-hidden="true" size={13} />
             </button>
           </>
         ) : (
@@ -721,6 +739,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
+            {authenticated && issueDetail && detail?.status && <PageStatus {...detail.status} />}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
               {authenticated && issueDetail && detail?.view && (

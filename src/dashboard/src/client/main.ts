@@ -36,7 +36,7 @@ import { toggleTranscriptFilter } from "./transcript-filter";
 import { viewToggle } from "./issue-layout";
 import { captureLogs, followLog, restoreLogs } from "./log-scroll";
 import { earlierRoundsKey, findingIssueKey } from "./review-findings";
-import { createIssueCosts } from "./costs";
+import { createIssueCosts } from "./issue-costs";
 import { createLocalChange } from "./local-change";
 import { createWorkFiles } from "./work-files";
 import { createIssueRelations } from "./issue-relations-submit";
@@ -829,7 +829,7 @@ function paint(): void {
     missingEvidence: page.missingEvidence,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
-    closeout,
+    closeout: { ...closeout, linkedChecks: location.hash === "#issue-closeout" },
     issueViewMode: issueMode(),
     issueFullTranscript: fullTranscript(),
     issueRailDefault: railDefault(),
@@ -934,19 +934,6 @@ function paint(): void {
       ? page.evidence.evidence
       : null;
 
-  if (route.view === "settings") {
-    const toggle = document.getElementById("issue-details-preference");
-    if (toggle) {
-      const key = "section\nissue-rail";
-      const open = () => closeout.open[key] ?? railDefault();
-      const sync = () => toggle.setAttribute("aria-checked", String(open()));
-      sync();
-      toggle.onclick = () => {
-        closeout.open[key] = !open();
-        sync();
-      };
-    }
-  }
   if (route.view === "overview" && page.overview !== null)
     shell.setCounts({ mergeQueue: page.overview.mergeQueueCount });
   else if (route.view === "mergeQueue" && page.mergeQueue !== null)
@@ -961,7 +948,12 @@ function paint(): void {
             issueId: null,
             entityId: model.route.id,
             ...(openDetail(model) && model.issueViewMode
-              ? { view: viewToggle(model.issueViewMode, model.issueFullTranscript) }
+              ? {
+                  view: viewToggle(model.issueViewMode, model.issueFullTranscript),
+                  ...(model.issue && pageRenderer.value
+                    ? { status: pageRenderer.value.issueHeader(model.issue) }
+                    : {}),
+                }
               : {}),
           }
         : null,
@@ -1464,7 +1456,7 @@ function onClick(event: MouseEvent): void {
   if (action === "section-toggle") {
     // Why: A disclosure's summary toggles through the saved state, not natively, so a refresh keeps it.
     if (holder instanceof HTMLElement && holder.tagName === "SUMMARY") event.preventDefault();
-    if (itemId.startsWith("time-cost:")) holder?.closest("dialog")?.close();
+
     closeout.open[`section\n${itemId}`] = holder?.getAttribute("data-open") !== "true";
     paint();
   }
