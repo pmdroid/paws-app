@@ -228,28 +228,31 @@ describe("shared storage", () => {
     }
   });
 
-  test("missing settings are refused before a local key or PGlite takes over", async () => {
-    const noKeyHome = tempHome();
+  test("a missing PAWS_SECRET_KEY is refused before a local key takes over", async () => {
+    const home = tempHome();
     expect(
-      await refused(spawnPaws(noKeyHome, shared({ PAWS_ROLE: "web", PAWS_SECRET_KEY: undefined }))),
+      await refused(spawnPaws(home, shared({ PAWS_ROLE: "web", PAWS_SECRET_KEY: undefined }))),
     ).toContain("Shared storage needs PAWS_SECRET_KEY");
-    expect(existsSync(join(noKeyHome, "secrets", ".envelope-key"))).toBe(false);
+    expect(existsSync(join(home, "secrets", ".envelope-key"))).toBe(false);
+  });
 
-    const noDatabaseHome = tempHome();
+  test("a missing PAWS_DATABASE_URL is refused before PGlite takes over", async () => {
+    const home = tempHome();
     expect(
-      await refused(
-        spawnPaws(noDatabaseHome, shared({ PAWS_ROLE: "worker", PAWS_DATABASE_URL: undefined })),
-      ),
+      await refused(spawnPaws(home, shared({ PAWS_ROLE: "worker", PAWS_DATABASE_URL: undefined }))),
     ).toContain("Shared storage needs PAWS_DATABASE_URL");
-    expect(existsSync(join(noDatabaseHome, "pglite"))).toBe(false);
+    expect(existsSync(join(home, "pglite"))).toBe(false);
+  });
 
+  test("a PAWS_SECRET_KEY of the wrong length is refused", async () => {
     expect(
       await refused(spawnPaws(tempHome(), shared({ PAWS_ROLE: "web", PAWS_SECRET_KEY: "short" }))),
     ).toContain("PAWS_SECRET_KEY must be 32 bytes in base64.");
+  });
 
-    const noBucket = Object.fromEntries(Object.keys(s3.env).map((name) => [name, undefined]));
+  test("a missing bucket is refused", async () => {
     expect(
-      await refused(spawnPaws(tempHome(), shared({ PAWS_ROLE: "worker", ...noBucket }))),
+      await refused(spawnPaws(tempHome(), shared({ PAWS_ROLE: "worker", ...noS3() }))),
     ).toContain("Shared storage needs an S3-compatible bucket");
   });
 
