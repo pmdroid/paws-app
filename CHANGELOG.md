@@ -2,6 +2,12 @@
 
 Changes that need action on upgrade come first in each entry. Settings are in the [configuration reference](docs/configuration.md).
 
+## 2026-12-30: Start works on proposals from Sentry and CI
+
+### Fixed
+
+- **Start on the overview now starts work that Sentry or a failed CI run proposed.** Paws refused it before with "This work waits for an approval before it starts." Work added through `/mcp` still needs its own approval ([Propose work from CI or Sentry](docs/plugins.md#propose-work-from-ci-or-sentry)).
+
 ## 2026-12-30: Work made from outside work keeps its merge approval
 
 ### Changed
