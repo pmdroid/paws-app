@@ -784,7 +784,7 @@ export default {
         asked?.reason === "unchanging_error" &&
           asked.body.includes("Sign in a Claude account for Member") &&
           Bun.deepEquals(asked.options, ["Retry", "Stop"]) &&
-          (await getWorkItem(store, boundId))?.state === "queued",
+          (await getWorkItem(store, boundId))?.state === "awaiting_input",
         asked ?? {
           state: (await getWorkItem(store, boundId))?.state,
           holds: await listItemHolds(store),
