@@ -1,4 +1,5 @@
 import { resolve, sep } from "node:path";
+import { checkStage } from "./check-extension";
 import { compareStageScreenshots } from "./stage-image";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import {
@@ -19,6 +20,7 @@ import {
   type VisitPagesRequest,
   type PageObservation,
   type ObservationHandle,
+  type CheckExtension,
   type StageNeed,
   type StagePlugin,
   type VerifyContext,
@@ -31,6 +33,8 @@ type Attempt = Omit<VerifyInput, "config">;
 // Security: A checkout reviewer has access to the candidate source. Require an isolated host instead.
 export type StageHost = {
   signal: AbortSignal;
+  /* Why: The check's name in the Closeout file, which may differ from the plugin's. */
+  checkId?: string;
   assertCurrent(): Promise<void>;
   candidate?: {
     commands: CloseoutCommandPort;
@@ -151,13 +155,16 @@ async function untilStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T
   }
 }
 
-export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config: JsonValue = {}) {
+export function installStage<N extends StageNeed>(
+  installed: StagePlugin<N> | CheckExtension,
+  config: JsonValue = {},
+) {
+  const plugin = checkStage(installed as StagePlugin<StageNeed> | CheckExtension);
   if (plugin.phase !== "verify" && plugin.phase !== "work") throw new Error("Invalid stage phase");
   const registry = createPluginRegistry([{ definition: plugin.definition, config }]);
   const definition = registry.resolveInstalled("stage", plugin.definition.name)!;
   const needs = definition.needs;
   const pinned = structuredClone(config);
-  const run = plugin.run.bind(plugin);
   return async (input: Attempt, host: StageHost): Promise<VerifyVerdict> => {
     if (needs.includes("runIndependentVerifier") && host.isolatedVerifier && host.candidate) {
       const workspace = resolve(host.isolatedVerifier.workspace) + sep;
@@ -270,11 +277,13 @@ export function installStage<N extends StageNeed>(plugin: StagePlugin<N>, config
     if (!host.evidence) delete capabilities.storeEvidence;
     if (!host.reportProgress) delete capabilities.reportProgress;
     try {
-      return await withStageContext<N>(
+      const turn = { signal: host.signal, checkId: host.checkId ?? definition.name };
+      return await withStageContext<StageNeed>(
         definition,
         host,
         capabilities,
-        (context) => untilStopped(run(stageInput(input, pinned), context), host.signal),
+        (context) =>
+          untilStopped(plugin.run(stageInput(input, pinned), context, turn), host.signal),
         saved,
       );
     } finally {

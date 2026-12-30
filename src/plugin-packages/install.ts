@@ -608,7 +608,7 @@ export function createPluginPackages(options: {
                 ? "This plugin is still in use. Disconnect it or turn it off on its page first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
-                  : kind === "stage"
+                  : kind === "stage" || kind === "extension"
                     ? "Open work still needs this check. Finish or cancel that work first."
                     : "This plugin still has accounts. Remove them first.",
             );

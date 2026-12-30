@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
-import { PLUGIN_API_VERSION } from "../plugins";
+import { PLUGIN_API_VERSION, type PluginDefinition } from "../plugins";
 import { readPluginArchive, writePluginArchive } from "./archive";
 import { bundledLicenses, PLUGIN_LICENSES } from "./licenses";
 import { startPlugin } from "./load";
@@ -97,7 +97,7 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
   try {
     const built = join(scratch, "plugin.js");
     await writeFile(built, code);
-    const { definition } = await startPlugin(built);
+    const { definition }: { definition: PluginDefinition } = await startPlugin(built);
     refuseReserved(definition.kind, definition.name, source.name);
     if (definition.implementationVersion !== source.version)
       throw new PluginPackageError(
@@ -114,6 +114,9 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
           label: source.label,
           apiVersion: PLUGIN_API_VERSION,
           needs: [...definition.needs].sort(),
+          ...(definition.kind === "extension" && definition.configSchema !== undefined
+            ? { check: { configSchema: definition.configSchema } }
+            : {}),
           ...(definition.tools ? { tools: definition.tools } : {}),
           ...(definition.settings ? { settings: definition.settings } : {}),
           ...(definition.hosts?.length ? { hosts: definition.hosts } : {}),

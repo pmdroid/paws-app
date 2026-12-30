@@ -68,7 +68,7 @@ import {
   stageToolCommandsEnabled,
   stageToolResult,
 } from "./stage-tool";
-import { stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
+import { pathsIn, stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
 import { drainPendingSessionMessages } from "../session-controls";
 import { queueWaitingFor } from "./queue-waiting-for";
 import { routeChoiceSteps } from "./route-selection";
@@ -973,6 +973,8 @@ export type OrchestratorOptions = {
   requireRulecheckAdapter?: boolean;
   /* Why: Says why a stage that a check names isn't registered. */
   missingStage?: (stageId: string) => Promise<string>;
+  /* Why: Says that a workspace has turned a check's plugin off. */
+  stageOff?: (stageId: string, workspaceId: string) => Promise<string | undefined>;
   closeoutGate?: (options: CloseoutGateOptions) => CloseoutGate;
   reviewRequirements?: typeof reviewRequirements;
   ciRecheckWait?: { pollMs: number; maxWaitMs: number };
@@ -5424,6 +5426,10 @@ export class Orchestrator {
     const gate = (this.options.closeoutGate ?? createCloseoutGate)({
       verifyStages: closeoutStages(this.options.verifyStages ?? [], {
         missing: this.options.missingStage,
+        off: async (stageId) => {
+          const scope = await this.store.run((q) => itemOwnerScopeRowSteps(q, item.id));
+          return scope?.workspaceId && this.options.stageOff?.(stageId, scope.workspaceId);
+        },
         store: this.store,
         evidence: this.options.evidence?.store,
         item,
@@ -5472,19 +5478,10 @@ export class Orchestrator {
           : {}),
         ...(preview && deps.agentRunner
           ? {
-              pages: (config) => {
-                const paths =
-                  config &&
-                  typeof config === "object" &&
-                  !Array.isArray(config) &&
-                  "paths" in config
-                    ? config.paths
-                    : undefined;
-                if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string"))
-                  return undefined;
-                return stageBrowserPages(
+              pages: (config) =>
+                stageBrowserPages(
                   preview,
-                  paths as string[],
+                  pathsIn(config),
                   { base, head },
                   async (command, pinnedRunner) => {
                     await assertCurrent();
@@ -5515,8 +5512,7 @@ export class Orchestrator {
                     await assertCurrent();
                     return result;
                   },
-                );
-              },
+                ),
             }
           : {}),
         reportProgress: async (note) => report(note),

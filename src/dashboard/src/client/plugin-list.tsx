@@ -103,6 +103,7 @@ export function PluginList({
                   "issue-provider": GitBranch,
                   "code-host": Code2,
                   stage: ShieldCheck,
+                  extension: ShieldCheck,
                   "vm-provider": Server,
                   "event-source": Webhook,
                 } as Record<string, typeof Box>

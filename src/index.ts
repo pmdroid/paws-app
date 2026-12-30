@@ -1957,6 +1957,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   installedPlugins.onChange(() => refreshModelPricesSoon(store));
   const whyStageMissing = async (id: string) =>
     missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
+  const whyStageOff = async (id: string, workspaceId: string) =>
+    (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off.includes(
+      `extension:${id}`,
+    )
+      ? "which is turned off for this workspace. An admin can turn it on under Workspace › Plugins."
+      : undefined;
   let server: TlsServer;
   let webhookServer: WebhookServer | null = null;
   try {
@@ -1990,12 +1996,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return mirrorPath(paths.home, owner ?? "", repo);
         },
         readConfig: readRepositoryConfig,
-        plugin: async (check) => {
+        plugin: async (check, workspaceId) => {
           const start = [...installedPlugins.starts.values()]
             .flat()
-            .find((entry) => entry.kind === "stage" && entry.pluginId === check.stage.id);
+            .find(
+              (entry) =>
+                (entry.kind === "stage" || entry.kind === "extension") &&
+                entry.pluginId === check.stage.id,
+            );
           return {
-            ...(await verifyStageInfo(verifyStages, check, whyStageMissing)),
+            ...(await verifyStageInfo(verifyStages, check, {
+              missing: whyStageMissing,
+              off: (id) => whyStageOff(id, workspaceId),
+            })),
             ...(start && start.problem === null ? { version: start.version } : {}),
           };
         },
@@ -2670,6 +2683,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         verifyStages,
         requireRulecheckAdapter,
         missingStage: whyStageMissing,
+        stageOff: whyStageOff,
         extensions,
         pluginHost: {
           installations: runPlugins,

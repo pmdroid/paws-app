@@ -18,6 +18,7 @@ import {
 } from "../issue-vm";
 import { journal, journalCaught } from "../journal";
 import {
+  type CheckExtension,
   usualAgentOf,
   createAgentProviderRegistry,
   knownVm,
@@ -57,7 +58,11 @@ export type PluginStart = Readonly<{
   pluginId: string;
   label: string;
 }>;
-type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
+type InstalledStage = Readonly<{
+  plugin: StagePlugin<StageNeed> | CheckExtension;
+  displayName: string;
+  build?: string;
+}>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
   connectedApps?: readonly {
@@ -110,6 +115,7 @@ const LIVE_KINDS: ReadonlySet<string> = new Set([
   "secrets-provider",
   "exporter",
   "stage",
+  "extension",
   "connected-app",
 ]);
 
@@ -117,7 +123,10 @@ const LIVE_KINDS: ReadonlySet<string> = new Set([
  * sign-in pages, webhook addresses, listeners and running VMs depend on them. */
 export const startsLive = ({ kind }: { kind: string }) => LIVE_KINDS.has(kind);
 
-/* Invariant: Loads the newest stored version of each package. A plugin that fails never stops Paws: the version before it runs instead, if it is still stored. */
+/* Invariant: An admin approved one build of a check. When it can't start, the check waits with the reason, and no older build judges work instead. */
+const onlyNewestRuns = ({ kind }: { kind: string }) => kind === "extension";
+
+/* Invariant: Loads the newest stored version of each package. A plugin that fails never stops Paws: the version before it runs instead, if it is still stored and isn't an extension. */
 export async function startInstalledPlugins(options: {
   store: Db;
   folder: string;
@@ -257,6 +266,14 @@ export async function startInstalledPlugins(options: {
     };
   }
 
+  /* Invariant: A Closeout file names a check by its ID alone, so one plugin has it. */
+  function addCheck(entry: InstalledStage) {
+    const { name } = entry.plugin.definition;
+    if (stages.some(({ plugin }) => plugin.definition.name === name))
+      throw new PluginPackageError("Another installed plugin has the same ID.");
+    return add(stages, entry);
+  }
+
   function place(plugin: LoadedPlugin, row: StoredPluginPackage): () => void {
     const { package: name, version, pluginId, manifest } = row;
     const { kind } = plugin.definition;
@@ -365,10 +382,14 @@ export async function startInstalledPlugins(options: {
       if (stage.phase !== "verify")
         throw new PluginPackageError("Paws only runs plugins that check finished work.");
       requireStageNeeds(stage.definition.needs, pluginId);
-      if (stages.some((other) => other.plugin.definition.name === pluginId))
-        throw new PluginPackageError("Another installed plugin has the same ID.");
-      return add(stages, { plugin: stage, displayName: (manifest as PluginManifest).label });
+      return addCheck({ plugin: stage, displayName: (manifest as PluginManifest).label });
     }
+    if (kind === "extension")
+      return addCheck({
+        plugin: plugin as CheckExtension,
+        displayName: (manifest as PluginManifest).label,
+        build: row.sha256,
+      });
     if (kind === "code-host") {
       if (!options.runsCodeHost?.(plugin))
         throw new PluginPackageError("This Paws can't use this version of GitHub.");
@@ -381,8 +402,9 @@ export async function startInstalledPlugins(options: {
   async function start({ package: name, version, pluginId, ...listed }: StoredRow) {
     const about = { kind: listed.kind, pluginId, label: labelOf(listed.manifest, name) };
     let { sha256 } = listed;
+    const alone = onlyNewestRuns(listed);
     const record = (problem: string | null) => {
-      const kept = problem === null && started ? [] : (starts.get(name) ?? []);
+      const kept = alone || (problem === null && started) ? [] : (starts.get(name) ?? []);
       starts.set(name, [...kept, { version, sha256, problem, ...about }]);
     };
     try {
@@ -398,7 +420,7 @@ export async function startInstalledPlugins(options: {
         running.set(name, { kind: listed.kind, pluginId, put, take: put() });
       } catch (error) {
         // Why: The version that ran until now goes on when the new one can't take its place.
-        if (before) running.set(name, { ...before, take: before.put() });
+        if (before && !alone) running.set(name, { ...before, take: before.put() });
         throw error;
       }
       record(null);
@@ -406,6 +428,10 @@ export async function startInstalledPlugins(options: {
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, row.installedAt));
     } catch (error) {
       journalCaught(error, "pluginPackages.start", null);
+      if (alone) {
+        running.get(name)?.take();
+        running.delete(name);
+      }
       record(error instanceof PluginPackageError ? error.message : "The plugin failed to start.");
     }
   }
@@ -493,7 +519,11 @@ export async function startInstalledPlugins(options: {
       Number(ownSecrets(b)) - Number(ownSecrets(a)) ||
       b.installedAt - a.installedAt,
   );
-  for (const row of rows) if (!running.has(row.package)) await start(row);
+  for (const row of rows) {
+    if (running.has(row.package)) continue;
+    if (starts.has(row.package) && onlyNewestRuns(row)) continue;
+    await start(row);
+  }
   started = true;
   return result;
 }
@@ -571,6 +601,8 @@ export function pluginsNeedRestart(
   );
 }
 
+const CHECK_KINDS: ReadonlySet<string> = new Set(["stage", "extension"]);
+
 /* Why: Tells the work that waits for a check why the check's plugin doesn't run. */
 export function missingStage(
   installed: InstalledPlugins,
@@ -585,7 +617,7 @@ export function missingStage(
   stageId: string,
 ): string {
   const [newest] = stored
-    .filter(({ kind, pluginId }) => kind === "stage" && pluginId === stageId)
+    .filter(({ kind, pluginId }) => CHECK_KINDS.has(kind) && pluginId === stageId)
     .toSorted((a, b) => b.installedAt - a.installedAt);
   if (!newest) return "which isn't installed. An admin can install it under Workspace › Plugins.";
   const { state, problem } = pluginState(installed, newest.package, newest.version, newest.sha256);

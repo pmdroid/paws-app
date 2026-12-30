@@ -19,7 +19,7 @@ export const TRACKER_BUTTONS: readonly string[] = [
 
 /* Why: Only a check uses `configSchema`, for what the Closeout policy passes to it. Any other plugin would start without the settings it declares there. */
 export function misplacedConfigSchema({ kind, configSchema }: PluginDefinition): boolean {
-  return configSchema !== undefined && kind !== "stage";
+  return configSchema !== undefined && kind !== "stage" && kind !== "extension";
 }
 
 export function vmKeyOf({ settings }: PluginDefinition): PluginSecretSlot | null {

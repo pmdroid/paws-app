@@ -249,6 +249,17 @@ export default () => ({ costs: { extension: "csv", export() {} }, definition: { 
       `The ID "linear" belongs to one of Paws' own plugins.`,
     );
 
+    // Why: A Closeout file names a check by its ID alone, so an extension can't take the name of a plugin of ours.
+    for (const name of ["rulecheck", "linear", "claude", "review"]) {
+      writeFileSync(
+        join(reserved, "src/index.ts"),
+        `export default () => ({ definition: { kind: "extension", name: "${name}", apiVersion: 1, implementationVersion: "1.2.0", needs: [], configSchema: true }, check: { run() {} } });`,
+      );
+      expect((await paws("build", reserved)).text).toContain(
+        `The ID "${name}" belongs to one of Paws' own plugins.`,
+      );
+    }
+
     const incomplete = sample();
     write(incomplete, "half", ', label: "Half", start() {}');
     expect((await paws("build", incomplete)).text).toContain(

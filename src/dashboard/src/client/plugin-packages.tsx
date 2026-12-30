@@ -29,6 +29,7 @@ type Manifest = {
 type Preview = Manifest & { file?: ArrayBuffer; providers?: AgentProviderChoice[] };
 type Installed = Manifest & {
   source: "npm" | "file" | "clone";
+  sha256: string;
   /* Why: Paws can build this plugin again from the source that it runs from. */
   rebuildable: boolean;
   installedAt: number;
@@ -61,6 +62,8 @@ function detail(plugin: Installed): string {
   const parts = [plugin.package, `version ${plugin.version}`];
   if (plugin.source === "file") parts.push("installed from a file");
   if (plugin.source === "clone") parts.push("built from this Paws’ source");
+  parts.push(`build ${plugin.sha256.slice(0, 12)}`);
+  if (plugin.needs.length) parts.push(`needs ${plugin.needs.join(", ")}`);
   return `${parts.join(" · ")}.`;
 }
 

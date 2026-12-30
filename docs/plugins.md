@@ -47,7 +47,7 @@ A tracker then gets its page under **Workspace › Plugins**, where you connect 
 
 During a turn, the agent reads pull requests, issues and logs with `gh` through the plugin of your code host. If you use a code host whose plugin doesn't offer this, the agent works without `gh` and its instructions say so.
 
-A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin). For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
+A check verifies finished work. It runs once a repository names it in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin). An admin can turn off a check that is an extension on its page under **Workspace › Plugins**. It then stays off after a restart, and work in a repository that names it waits with that reason until it is on again or the repository no longer names it. For now, Paws can't install a check that runs commands, reads CI results or starts a reviewer. The Plugins page says so when you select **Check package**.
 
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
@@ -153,7 +153,7 @@ When upgrading, install the packages for your existing destinations. Paws keeps 
 
 ## Update a plugin
 
-Paws never updates a plugin by itself. Open **Update or remove** under **Workspace › Plugins**, select **Update** next to the plugin, enter the new version and, if the page asks for it, [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. If the new version can't use the saved settings, the work stops and says so.
+Paws never updates a plugin by itself. Open **Update or remove** under **Workspace › Plugins**, select **Update** next to the plugin, enter the new version and, if the page asks for it, [restart Paws](#restart-paws). For a plugin that was built from the source of this Paws, **Update** builds it again without asking for a version. A build with the same version replaces the one before it, and Paws can't go back to that one. The old version stays until the new one has started. If the new one fails, the old one runs and the page shows the reason. A check that is an extension is different: no old version runs in its place, because an admin approved the new one. Work that needs the check waits and names the reason until an admin installs a version that starts. If the new version can't use the saved settings, the work stops and says so.
 
 An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
@@ -168,9 +168,9 @@ Use a file to try a plugin that you are building, without publishing it.
 
 On the computer that runs Paws, `paws plugin install <folder>` does steps 1 to 3. It also takes the file. Run it as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`. If Paws keeps its database itself, stop Paws first. With your own Postgres, Paws can keep running.
 
-The page shows that the plugin was installed from a file, because the package name in a file can be anyone's. A new build doesn't need a new version: it replaces the one with the same version, and Paws can't go back to that one. Enter the package name and version to replace a file with the version on npm.
+The page shows that the plugin was installed from a file, because the package name in a file can be anyone's. It also shows the start of the build's SHA-256, so you can tell two builds of one version apart. A new build doesn't need a new version: it replaces the one with the same version, and Paws can't go back to that one. Enter the package name and version to replace a file with the version on npm.
 
-Raise the version of a check for each new build, because Closeout keeps a check's result until the version changes. A new build of an agent can keep its version.
+Raise the version of a check for each new build, because Closeout keeps a check's result until the version changes. A new build of an agent can keep its version, and so can a check that is an [extension](#write-a-check): Closeout keeps its result for one build only.
 
 ## Remove a plugin
 
@@ -257,6 +257,61 @@ export type Settings = z.output<typeof values>;
 `paws plugin build` writes the settings into the package's manifest, so the page also shows them while the plugin doesn't run. Build the plugin again after you change them.
 
 Paws can't use the parts of Zod that run code or change a value, such as `.refine()`, `.transform()`, `.trim()`, `.catch()` and `z.coerce`, nor formats like `z.url()`. `paws plugin build` and `paws plugin check` stop at one and name the setting. Use `.regex()`, or check the value in your plugin.
+
+### Write a check
+
+A check is an extension: a plugin of the kind `extension` with one function that looks at finished work. This one sends work back when a page has no title:
+
+```ts
+import { z } from "zod";
+import { definePlugin, optionsSchema, type CheckExtension } from "@pmdroid/paws-plugin";
+
+const options = z.strictObject({
+  pages: z.array(z.string()).min(1).meta({ title: "Pages" }),
+});
+
+export default function titles(): CheckExtension<["browser"]> {
+  return {
+    definition: definePlugin({
+      kind: "extension",
+      name: "titles",
+      apiVersion: 1,
+      implementationVersion: "1.0.0",
+      needs: ["browser"],
+      configSchema: optionsSchema(options),
+    }),
+    check: {
+      async run(paws, input) {
+        const site = await paws.browser.open("head");
+        const pages = await paws.browser.visit(site, {
+          paths: options.parse(input.config).pages,
+          script: "document.title",
+          viewport: { width: 1440, height: 900 },
+        });
+        const findings = pages
+          .filter(({ result }) => !result)
+          .map(({ path }) => ({
+            severity: "P1" as const,
+            location: path,
+            explanation: "The page has no title.",
+            evidence: "document.title is empty",
+          }));
+        return findings.length
+          ? { kind: "send_back", findings, evidence: [] }
+          : { kind: "pass", evidence: [] };
+      },
+    },
+  };
+}
+```
+
+A repository names the check with `kind: titles` in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and puts the options under `config`.
+
+- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`. Anything that isn't in the list is missing from `paws`.
+- One run can open the browser twice, visit 20 pages at a time and 160 in total, and use a script of up to 1 MiB. It can only visit pages that its options in the repository's policy name: every text in them that starts with `/` counts.
+- The check answers `pass`, `send_back` with at least one finding, or `blocked` with a reason. When it fails or answers something else, the work waits.
+- `paws.signal` ends when the work is cancelled.
+- The name has to be free among the installed plugins, because the policy names a check by it alone.
 
 ### Add buttons, presets and links
 

@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import { installStage } from "../src/loop/stage-context";
-import type { ObservationHandle, StageTool } from "../src/plugins";
+import {
+  definePlugin,
+  type CheckExtension,
+  type CheckParts,
+  type Site,
+  type ObservationHandle,
+  type StageTool,
+} from "../src/plugins";
 import { attempt, stage, stageFixture } from "./stage-fixture";
 
 const download = { url: "https://example.com/check", sha256: "a".repeat(64) };
@@ -75,4 +82,94 @@ test("page visits use only handles from this invocation and stay within bounds",
     return pass;
   });
   await expect(installStage(foreign)(attempt, host)).rejects.toThrow("Invalid observation handle");
+});
+
+test("an extension gets only the parts it declared, within the limits of every check", async () => {
+  const { host, drafts, controller } = stageFixture();
+  const visits: string[][] = [];
+  const pages = {
+    async launch() {
+      return Object.freeze({}) as ObservationHandle;
+    },
+    async visit({ paths }: { paths: readonly string[] }) {
+      visits.push([...paths]);
+      return [];
+    },
+    async close() {},
+  };
+  const run = (
+    check: CheckExtension["check"]["run"],
+    needs: CheckExtension["definition"]["needs"],
+  ) =>
+    installStage({
+      definition: definePlugin({
+        ...{ kind: "extension", name: "look", apiVersion: 1, implementationVersion: "1" },
+        ...{ needs, configSchema: true },
+      }),
+      check: { run: check },
+    })(attempt, { ...host, pages, checkId: "listed-check" });
+
+  await run(async (paws, input) => {
+    expect(Object.keys(paws)).toEqual(["signal"]);
+    expect(Object.isFrozen(paws) && Object.isFrozen(input)).toBe(true);
+    expect(input).toEqual({
+      ...{ itemId: "item", checkId: "listed-check", attemptId: "run", round: 1, config: {} },
+      ...{ repository: "acme/widgets", base: attempt.base, head: attempt.head },
+    });
+    return pass;
+  }, []);
+
+  const page = { script: "1", viewport: { width: 1440, height: 900 } };
+  const refused = async (
+    message: string,
+    use: (site: CheckParts["browser"], home: Site) => unknown,
+  ) =>
+    expect(
+      run(
+        async (paws) => {
+          const { browser } = paws as CheckParts;
+          await use(browser, await browser.open("base"));
+          return pass;
+        },
+        ["browser"],
+      ),
+    ).rejects.toThrow(message);
+  const paths = Array.from({ length: 20 }, (_, index) => `/${index}`);
+  await refused("limit", async (browser) => {
+    await browser.open("head");
+    await browser.open("head");
+  });
+  const many = "Page visit exceeds its limits";
+  await refused(many, (browser, site) => browser.visit(site, { ...page, paths: [...paths, "/x"] }));
+  await refused(many, (browser, site) =>
+    browser.visit(site, { ...page, paths, script: "x".repeat(1024 * 1024 + 1) }),
+  );
+  visits.length = 0;
+  await refused(many, async (browser, site) => {
+    for (let round = 0; round < 9; round++) await browser.visit(site, { ...page, paths });
+  });
+  expect(visits.flat()).toHaveLength(160);
+
+  const stored = await run(
+    async (paws) => {
+      const { evidence, browser } = paws as CheckParts;
+      expect(browser).toBeUndefined();
+      return { kind: "pass", evidence: [await evidence.store("Shelf", new Blob(["proof"]))] };
+    },
+    ["evidence"],
+  );
+  expect(stored).toMatchObject({ evidence: [{ id: "picture" }] });
+  expect(drafts).toMatchObject([{ displayName: "Shelf" }]);
+  await expect(
+    run(async () => ({ kind: "pass", evidence: [{ id: "made-up" }] }) as never, ["evidence"]),
+  ).rejects.toThrow();
+  await expect(run(async () => ({ kind: "visual_review" }) as never, [])).rejects.toThrow(
+    "unknown verdict",
+  );
+  const waits = run(({ signal }) => {
+    controller.abort(new Error("Stopped"));
+    expect(signal.aborted).toBe(true);
+    return new Promise(() => {});
+  }, []);
+  await expect(waits).rejects.toThrow();
 });
