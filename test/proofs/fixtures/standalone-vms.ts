@@ -337,8 +337,12 @@ export async function startVmHost(input: {
     ran,
     failures,
     idle: () => vms.size === 0,
-    async whileIdle(restart: () => Promise<void>) {
+    async whileIdle(restart: () => Promise<void>, lostVm?: string) {
       await stopTicks();
+      if (lostVm) {
+        const unit = [...fake.active].find((name) => idOf(name) === lostVm);
+        if (unit) await units.stop(unit);
+      }
       assert.equal(vms.size, 0);
       await restart();
       stopTicks = every(tick, failed);
