@@ -1,6 +1,8 @@
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import { HOLD_REASONS, WAIT_REASONS, type WaitReason, type WorkItemState } from "../core";
+import { jsonField } from "./json-text";
+import { itemStateSinceSql } from "./item-state-since";
+import { QUEUE_WAITS, WAIT_REASONS, type WaitReason, type WorkItemState } from "../core";
 import type { Q, Steps } from "./db";
 import type { waitRecord } from "./schema-pg";
 
@@ -10,27 +12,44 @@ type Wait = Pick<WaitRecord, "itemId" | "reason"> &
     Pick<WaitRecord, "line" | "detail" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline">
   >;
 
-export function* recordWaitSteps(q: Q, wait: Wait, now: number): Steps<WaitRecord> {
+export function* recordWaitSteps(
+  q: Q,
+  wait: Wait,
+  now: number,
+  queueMs?: number,
+): Steps<WaitRecord> {
   const { workItem: item, waitRecord: w } = q.t;
   const owner = yield* q.one(
-    q.orm.select({ state: item.state }).from(item).where(eq(item.id, wait.itemId)).for("update"),
+    q.orm
+      .select({ state: item.state, createdAt: item.createdAt, enteredAt: itemStateSinceSql(q) })
+      .from(item)
+      .where(eq(item.id, wait.itemId))
+      .for("update"),
   );
   if (!owner) throw new Error("Missing item for wait");
   const rule = WAIT_REASONS[wait.reason];
   const line = wait.line ?? rule.line;
 
-  const clock = wait.reason === "queue_clock" || wait.reason === "item_clock";
+  const clock = wait.reason === "item_clock";
   const lookAt = wait.lookAt === undefined ? (clock ? null : now + rule.lookAfter) : wait.lookAt;
+  const queue =
+    queueMs && owner.state === "queued" && "onQueueDeadline" in rule ? rule.onQueueDeadline : null;
+  const start = Math.max(
+    owner.enteredAt ?? owner.createdAt,
+    Number(wait.detail?.until ?? -Infinity),
+  );
   const deadlineAt =
-    wait.deadlineAt === undefined
-      ? rule.deadlineAfter === null
-        ? null
-        : now + rule.deadlineAfter
-      : wait.deadlineAt;
+    queue && queueMs
+      ? Math.max(start + queueMs, Number(wait.detail?.renewedUntil ?? -Infinity))
+      : wait.deadlineAt === undefined
+        ? rule.deadlineAfter === null
+          ? null
+          : now + rule.deadlineAfter
+        : wait.deadlineAt;
   const detail =
     deadlineAt === null
       ? (wait.detail ?? {})
-      : { ...wait.detail, durationMs: Math.max(1, deadlineAt - now) };
+      : { ...wait.detail, durationMs: queueMs ?? Math.max(1, deadlineAt - now) };
   const [row] = yield* q.all(
     q.orm
       .insert(w)
@@ -42,13 +61,16 @@ export function* recordWaitSteps(q: Q, wait: Wait, now: number): Steps<WaitRecor
         since: now,
         lookAt,
         deadlineAt,
-        atDeadline: wait.atDeadline ?? rule.atDeadline,
+        atDeadline: queue ?? wait.atDeadline ?? rule.atDeadline,
       })
       .onConflictDoUpdate({
         target: [w.itemId, w.reason],
         set: {
           line,
-          detail: sql`CASE WHEN ${w.deadlineAt} IS NULL THEN excluded.detail ELSE excluded.detail || jsonb_build_object('durationMs', ${w.detail}->'durationMs') END`,
+          ...(queue ? { deadlineAt, atDeadline: queue } : {}),
+          detail: queue
+            ? detail
+            : sql`CASE WHEN ${w.deadlineAt} IS NULL THEN excluded.detail ELSE excluded.detail || jsonb_build_object('durationMs', ${w.detail}->'durationMs') END`,
           ...(clock
             ? {
                 since: sql`CASE WHEN ${w.detail} IS DISTINCT FROM excluded.detail THEN excluded.since ELSE ${w.since} END`,
@@ -114,14 +136,15 @@ export function* clearWaitSteps(q: Q, itemId: string, reason: WaitReason | null,
   return rows;
 }
 
-export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number) {
+export function schedulerWaitFilter(q: Q) {
+  const w = q.t.waitRecord;
+  return and(inArray(w.reason, QUEUE_WAITS), eq(jsonField(w.detail, "scheduler"), "true"));
+}
+
+export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number, queueMs: number) {
   const w = q.t.waitRecord;
   const before = yield* q.all(
-    q.orm
-      .select()
-      .from(w)
-      .where(inArray(w.reason, [...HOLD_REASONS]))
-      .orderBy(asc(w.itemId)),
+    q.orm.select().from(w).where(schedulerWaitFilter(q)).orderBy(asc(w.itemId)),
   );
   const kept = new Map(waits.map((wait) => [wait.itemId, wait.reason]));
   for (const row of before) {
@@ -131,13 +154,15 @@ export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number) {
   const after: WaitRecord[] = [];
   for (const wait of waits) {
     const old = existing.get(wait.itemId);
-    if (
-      old?.reason === wait.reason &&
-      old.line === wait.line &&
-      Bun.deepEquals(old.detail, wait.detail)
-    )
+    const detail = {
+      scheduler: true,
+      ...wait.detail,
+      ...(old?.detail.renewedUntil ? { renewedUntil: old.detail.renewedUntil } : {}),
+      ...(wait.reason === "blocked" ? {} : { durationMs: queueMs }),
+    };
+    if (old?.reason === wait.reason && old.line === wait.line && Bun.deepEquals(old.detail, detail))
       after.push(old);
-    else after.push(yield* recordWaitSteps(q, wait, now));
+    else after.push(yield* recordWaitSteps(q, { ...wait, detail }, now, queueMs));
   }
   return { before, after };
 }
@@ -145,7 +170,9 @@ export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number) {
 export function* updateWaitSteps(
   q: Q,
   row: WaitRecord,
-  patch: Partial<Pick<WaitRecord, "questionId" | "lookAt" | "deadlineAt" | "atDeadline">>,
+  patch: Partial<
+    Pick<WaitRecord, "questionId" | "lookAt" | "deadlineAt" | "atDeadline" | "detail">
+  >,
 ) {
   const w = q.t.waitRecord;
   yield* q.exec(

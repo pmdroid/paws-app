@@ -185,7 +185,6 @@ const startupRoute = z.object({
   acknowledgementMs: timing,
   phasesMs: z.record(z.enum(STARTUP_PHASES), timing),
   cancelled: n,
-  timedOut: n,
   failed: n,
   waiting: n,
   failedInstalls: n,

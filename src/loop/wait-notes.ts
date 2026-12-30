@@ -9,14 +9,12 @@ import {
 import {
   currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
-  failWorkItemSteps,
   fixRoundsSteps,
   getQueuePosition,
   getWorkItemSteps,
   hasOpenItemJobSteps,
   latestRestartEventSteps,
   missingModelOptions,
-  queueWaitSince,
   usageLimitLine,
   type Db,
   type ItemRunnerVerdicts,
@@ -42,7 +40,6 @@ export type WaitNoteState = {
     missing: RunnerModelUnavailable,
   ) => Steps<boolean>;
   readonly fixAttemptLimitSteps: (q: Q, item: WorkItemRecord, reason: string) => Steps<number>;
-  readonly queueStartTimeoutHours: () => number;
 };
 
 export async function noteWaits(
@@ -154,7 +151,6 @@ function* noteWaitSteps(
 
 export async function noteQueued(state: WaitNoteState, itemIds: readonly string[]): Promise<void> {
   const now = state.now();
-  const hours = state.queueStartTimeoutHours();
   for (const id of itemIds) {
     const item = await state.store.run((q) => getWorkItemSteps(q, id));
     if (!item || item.state !== "queued" || item.cancelRequested) continue;
@@ -174,21 +170,6 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
         ? usageLimitLine(reason.agentLabel ?? reason.agent ?? "The agent", reason.until ?? null)
         : reason.text.replace(/\.$/, "")
       : "Waiting for a free runner";
-    if (
-      now - (await queueWaitSince(state.store, item.id, item.version, now)) >=
-      hours * 3_600_000
-    ) {
-      await state.store.transaction((q) =>
-        failWorkItemSteps(
-          q,
-          item,
-          "start_timeout",
-          `Paws couldn't start ${name} within ${hours === 1 ? "1 hour" : `${hours} hours`}. ${line}. Delegate it again to retry.`,
-          now,
-        ),
-      );
-      continue;
-    }
     await state.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
     const sessionId = questionSession(item);
     await state.store.transaction((q) =>

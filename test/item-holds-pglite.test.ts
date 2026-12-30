@@ -8,7 +8,6 @@ import {
   listItemHoldsSteps,
   listOverlapHoldAgesSteps,
   pruneHoldIntervalsSteps,
-  queueWaitSince,
   recordItemCandidateSteps,
   saveItemHolds,
   saveItemHoldsSteps,
@@ -57,7 +56,7 @@ describePglite((open) => {
     expect(await db.run((q) => listItemHoldsSteps(q))).toEqual([overlap]);
   });
 
-  test("scheduler holds retain their line and age alongside both display clocks", async () => {
+  test("scheduler holds retain their line and age alongside the activity clock", async () => {
     const holds = [
       { itemId: "a", reason: "blocked", blockers: ["PAS-1", "PAS-2"] },
       { itemId: "b", reason: "project", blockers: [] },
@@ -76,11 +75,10 @@ describePglite((open) => {
     const ids = holds.map(({ itemId }) => itemId);
     const db = await connect(open, ...ids);
     await db.run((q) => itemWaitSinceSteps(q, "a", 1, 10));
-    await queueWaitSince(db, "a", 1, 20);
     await saveItemHolds(db, holds, 100);
     expect(await saveItemHolds(db, holds, 200)).toEqual([]);
     const rows = await db.run((q) => q.all(q.orm.select().from(q.t.waitRecord)));
-    expect(rows).toHaveLength(9);
+    expect(rows).toHaveLength(8);
     expect(
       rows
         .filter((r) => r.since === 100)
@@ -107,7 +105,6 @@ describePglite((open) => {
     await saveItemHolds(db, [], 300);
     expect(await db.run((q) => listItemHoldsSteps(q))).toEqual([]);
     expect(await db.run((q) => itemWaitSinceSteps(q, "a", 1, 400))).toBe(10);
-    expect(await queueWaitSince(db, "a", 1, 400)).toBe(20);
   });
 
   test("concurrent hold writes in opposite orders both complete", async () => {

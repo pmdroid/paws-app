@@ -5,12 +5,17 @@ import {
   claimNextJob,
   enqueueJob,
   getJob,
+  getWorkItem,
+  listWaitsSteps,
+  openQuestionRowSteps,
   insertRun,
   saveSchedulerAdmissionSteps,
   setJournalSink,
   syncSteps,
   type Db,
 } from "../src/db";
+import { currentPhasesForItemsSteps } from "../src/item-phase";
+import { sweepLiveness } from "../src/liveness";
 import { itemRunnerVerdictsOutcomeSteps } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { workspaceAdmission } from "./fake-workspace";
@@ -24,6 +29,7 @@ afterEach(async () => {
 });
 
 async function strandedItem({
+  refusal = undefined as undefined | { reason: string; runnerFault?: true },
   live = false,
   queue: kind = JOB_KIND.start as string,
   last = "revoked" as "revoked" | "draining" | "paused",
@@ -59,7 +65,7 @@ async function strandedItem({
     payload: {
       itemId: item,
       handoff: "keep this",
-      capacityWait: { since: NOW, attempt: 1, runnerIds },
+      capacityWait: { since: NOW, attempt: 1, runnerIds, ...refusal },
     },
     runAt: live ? NOW - 60_000 : NOW + 5 * 60_000,
     now: NOW - 60_000,
@@ -73,8 +79,43 @@ async function strandedItem({
     }),
   );
   if (live) expect((await claimNextJob(db, { leaseMs: 3_600_000, now: NOW }))?.id).toBe(jobId);
-  return { db, lines, item, jobId };
+  return { db, lines, item, jobId, workspace };
 }
+
+test.each(["model", "runner_fault"] as const)(
+  "a parked %s wait gets a queued deadline without losing the job",
+  async (reason) => {
+    const line =
+      reason === "model" ? "No runner offers this model" : "The runner lost its connection";
+    const { db, item, jobId, workspace } = await strandedItem({
+      refusal: { reason: line, ...(reason === "runner_fault" ? { runnerFault: true } : {}) },
+    });
+    const now = NOW + 1_000;
+    await dispatch(db, { now, admission: workspaceAdmission(db), queueStartTimeoutHours: 2 });
+    const wait = (await db.run((q) => listWaitsSteps(q, [item]))).find(
+      (row) => row.reason === reason,
+    );
+    const deadline = NOW + 2 * 3_600_000;
+    expect(wait).toMatchObject({ reason, line, deadlineAt: deadline });
+    const phases = await db.run((q) =>
+      currentPhasesForItemsSteps(q, [item], now, {
+        kind: "dashboard",
+        workspaceId: workspace.id,
+        runnerNames: "all",
+        issues: "all",
+        accessDetail: true,
+      }),
+    );
+    expect(phases.get(item)?.currentPhase.text).toBe(line);
+    const work = (await getWorkItem(db, item))!;
+    const question = () => db.run((q) => openQuestionRowSteps(q, work.sessionId));
+    await sweepLiveness(db, deadline - 1, { pickup: ["queued"] });
+    expect(await question()).toBeNull();
+    await sweepLiveness(db, deadline, { pickup: ["queued"] });
+    expect((await question())?.body).toContain(line);
+    expect((await getJob(db, jobId))?.status).toBe("pending");
+  },
+);
 
 function ticker(db: Db, intake = false) {
   const requests: string[] = [];

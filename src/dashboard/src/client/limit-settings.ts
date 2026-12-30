@@ -109,7 +109,7 @@ function queueRows({ draft }: LimitView): string {
   return (
     limitRow(
       "Start timeout",
-      "Hold an issue this long before it counts as not started and fails.",
+      "Ask whether to keep waiting or stop when work has been queued this long.",
       {
         id: "queue-start-timeout",
         name: "queue-start-timeout",

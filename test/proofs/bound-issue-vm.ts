@@ -799,7 +799,7 @@ export default {
         "Waiting for sign-in keeps the same question open without a start timeout",
         (await proof.openQuestion(boundIssue))?.id === asked.id &&
           !(await listWorkItemEventRows(store, boundId)).some(
-            (event) => event.event === "start_timed_out",
+            (event) => event.event === "work_failed",
           ),
       );
       const api = createAccountManagement({

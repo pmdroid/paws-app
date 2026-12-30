@@ -2,11 +2,17 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   getQueuePosition,
+  getWorkItem,
+  listWaitsSteps,
+  openQuestionRowSteps,
   changeProjectControlsSteps,
   insertQueuedItem,
+  recordLinearInstallation,
   putWorkspaceUser,
   syncWorkspaceMember,
 } from "../src/db";
+import { currentPhasesForItemsSteps } from "../src/item-phase";
+import { sweepLiveness } from "../src/liveness";
 import { withTrackers } from "./tracker-settings";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
@@ -154,6 +160,14 @@ test("projects share running capacity across people and queued starts, without a
             [a, b].map((projectId) => ({ workspaceId, projectId, teamId: "team", seenAt: 1 })),
           ),
     );
+    await recordLinearInstallation(db, {
+      organizationId: "org-1",
+      oauthClientId: "app",
+      appUserId: "app-user",
+      sessionId: "session",
+      teamId: "team",
+      observedAtMs: NOW,
+    });
     for (const [index, projectId] of [a, a, b, b, null].entries()) {
       const id = "task-" + index;
       const user = index % 2 ? "ben" : "ada";
@@ -192,6 +206,26 @@ test("projects share running capacity across people and queued starts, without a
     ]);
     expect(rounds.flat().sort()).toEqual(["task-0", "task-2", "task-3", "task-4"]);
     expect(await getQueuePosition(db, "task-1")).toMatchObject({ ownerCap: null });
+    const line = "Waiting for a project slot. Running limit 1.";
+    const [wait] = await db.run((q) => listWaitsSteps(q, ["task-1"]));
+    const deadline = 2 + 24 * 60 * 60_000;
+    expect(wait).toMatchObject({ reason: "project_limit", line, deadlineAt: deadline });
+    const phases = await db.run((q) =>
+      currentPhasesForItemsSteps(q, ["task-1"], NOW + 1, {
+        kind: "dashboard",
+        workspaceId,
+        runnerNames: "all",
+        issues: "all",
+        accessDetail: true,
+      }),
+    );
+    expect(phases.get("task-1")?.currentPhase?.text).toBe(line);
+    const item = (await getWorkItem(db, "task-1"))!;
+    const question = () => db.run((q) => openQuestionRowSteps(q, item.sessionId));
+    await sweepLiveness(db, deadline - 1);
+    expect(await question()).toBeNull();
+    await sweepLiveness(db, deadline);
+    expect((await question())?.body).toContain(line);
   } finally {
     await close();
   }

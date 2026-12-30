@@ -12,11 +12,13 @@ import {
   insertQueuedItem,
   insertRun,
   listQueuePositions,
+  listWaitsSteps,
   putWorkspaceUser,
   type Db,
 } from "../src/db";
 import { asc, sql, type SQL } from "drizzle-orm";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { currentPhasesForItemsSteps } from "../src/item-phase";
 import { JOB_KIND } from "../src/core";
 import { confirmFakeMergePg, workspaceDispatchPg as workspaceDispatch } from "./fake-workspace";
 import { tempStore } from "./pglite";
@@ -67,8 +69,11 @@ test("while no code host runs, only work without a GitHub repository is admitted
     const missing = { now: 1000, codeHostMissing: true };
     assert.deepEqual(await workspaceDispatch(db, missing), ["folder", "question"]);
     assert.equal((await getWorkItem(db, "github"))?.state, "queued");
+    const waits = () => db.run((q) => listWaitsSteps(q, ["github"]));
+    assert.equal((await waits())[0]?.reason, "code_host_missing");
     // Invariant: It starts by itself once a code host runs.
     assert.deepEqual(await workspaceDispatch(db, { now: 2000 }), ["github"]);
+    assert.deepEqual(await waits(), []);
   } finally {
     await close();
   }
@@ -114,6 +119,19 @@ test.each([
     };
     assert.deepEqual(await workspaceDispatch(db, options), []);
     assert.deepEqual(lines, [`item held held: ${why}`]);
+    const [wait] = await db.run((q) => listWaitsSteps(q, ["held"]));
+    assert.equal(wait?.reason, "policy_outage");
+    assert.equal(wait?.deadlineAt, 86_400_000);
+    const phases = await db.run((q) =>
+      currentPhasesForItemsSteps(q, ["held"], 1000, {
+        kind: "dashboard",
+        workspaceId: null,
+        runnerNames: "all",
+        issues: "all",
+        accessDetail: true,
+      }),
+    );
+    assert.equal(phases.get("held")?.currentPhase.text, why);
     assert.equal((await getWorkItem(db, "held"))?.state, "queued");
   } finally {
     await close();

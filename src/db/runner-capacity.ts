@@ -21,6 +21,7 @@ import {
 import { alias } from "drizzle-orm/pg-core";
 import type { Q, Steps, Db } from "./db";
 import { JOB_KIND } from "../core";
+import { issueVmRunnersSteps } from "./issue-vms";
 import { runnerCapacityWait } from "./items";
 import { emitJobReady } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
@@ -335,11 +336,23 @@ export function* activeRunnerIdsSteps(q: Q, now: number) {
   return rows.map((row) => row.id);
 }
 
+function* usableRunnerIdsSteps(q: Q, ids: readonly string[], runId: string, itemId?: string) {
+  const vms = yield* issueVmRunnersSteps(q);
+  if (!vms.length) return ids;
+  const { run } = q.t;
+  if (!itemId && runId)
+    itemId = (yield* q.one(q.orm.select({ itemId: run.itemId }).from(run).where(eq(run.id, runId))))
+      ?.itemId;
+  const foreign = new Set(vms.filter((vm) => vm.itemId !== itemId).map((vm) => vm.runnerId));
+  return ids.filter((id) => !foreign.has(id));
+}
+
 export function* slotWaitRunnersSteps(
   q: Q,
   runId: string,
   wait: RunnerCapacityWaitState,
   now: number,
+  itemId?: string,
 ): Steps<readonly string[]> {
   if (wait.runnerIds.length === 0) return wait.runnerIds;
   const { runnerWork } = q.t;
@@ -350,10 +363,15 @@ export function* slotWaitRunnersSteps(
       .where(eq(runnerWork.runId, runId))
       .limit(1),
   );
-  if (placed) return wait.runnerIds;
+  if (placed) return yield* usableRunnerIdsSteps(q, wait.runnerIds, runId, itemId);
   const known = new Set([...wait.runnerIds, ...(wait.online ?? [])]);
   const active = yield* activeRunnerIdsSteps(q, now);
-  return [...wait.runnerIds, ...active.filter((id) => !known.has(id))];
+  return yield* usableRunnerIdsSteps(
+    q,
+    [...wait.runnerIds, ...active.filter((id) => !known.has(id))],
+    runId,
+    itemId,
+  );
 }
 
 export async function slotWaitRunners(
@@ -365,8 +383,15 @@ export async function slotWaitRunners(
   return store.run((q) => slotWaitRunnersSteps(q, runId, wait, now));
 }
 
-export function* runnerSlotFreeSteps(q: Q, runnerIds: readonly string[], now: number, runId = "") {
-  const ids = runnerIds.length ? runnerIds : yield* activeRunnerIdsSteps(q, now);
+export function* runnerSlotFreeSteps(
+  q: Q,
+  runnerIds: readonly string[],
+  now: number,
+  runId = "",
+  itemId?: string,
+) {
+  const candidates = runnerIds.length ? runnerIds : yield* activeRunnerIdsSteps(q, now);
+  const ids = yield* usableRunnerIdsSteps(q, candidates, runId, itemId);
   for (const id of ids) {
     const held = yield* runnerSlotsHeldBetweenCommandsSteps(q, id, now, runId);
     if (yield* runnerHasCapacitySteps(q, id, now, runId, held)) return true;
@@ -388,9 +413,12 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
         ),
       ),
   );
-  let woke = yield* wakeReviewerWaitsSteps(q, now);
+  const owner = (yield* issueVmRunnersSteps(q)).find((vm) => vm.runnerId === runnerId)?.itemId;
+  if (owner === "") return false;
+  let woke = yield* wakeReviewerWaitsSteps(q, now, owner);
   for (const row of parked) {
     const payload = JSON.parse(row.payload) as Record<string, unknown>;
+    if (owner && payload.itemId !== owner) continue;
     const wait = runnerCapacityWait(payload);
     if (!wait) continue;
     woke = true;
@@ -423,7 +451,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
   return true;
 }
 
-export function* wakeReviewerWaitsSteps(q: Q, now: number): Steps<boolean> {
+export function* wakeReviewerWaitsSteps(q: Q, now: number, itemId?: string): Steps<boolean> {
   const { job } = q.t;
   const woke = yield* q.all(
     q.orm
@@ -434,6 +462,7 @@ export function* wakeReviewerWaitsSteps(q: Q, now: number): Steps<boolean> {
           eq(job.status, "pending"),
           eq(job.queue, JOB_KIND.reverify),
           isNotNull(jsonField(job.payload, "verificationWaitReason")),
+          itemId ? eq(jsonField(job.payload, "itemId"), itemId) : undefined,
         ),
       )
       .returning({ id: job.id }),

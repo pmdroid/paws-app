@@ -387,20 +387,22 @@ export function* capacityWaitReadySteps(
   runId: string,
   waited: RunnerCapacityWaitState,
   now: number,
+  itemId?: string,
 ): Steps<boolean> {
-  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now);
+  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now, itemId);
+  if (waited.runnerIds.length && !runners.length) return false;
   const slotWaits = runners.filter(
     (id) => !waited.accountLimits?.some((limit) => limit.runnerId === id),
   );
   if (
     (!runners.length || slotWaits.length) &&
-    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId))
+    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId, itemId))
   )
     return true;
   for (const limit of waited.accountLimits ?? [])
     if (
       runners.includes(limit.runnerId) &&
-      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId)) &&
+      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId, itemId)) &&
       (yield* accountLimitClearedSteps(q, limit, now))
     )
       return true;

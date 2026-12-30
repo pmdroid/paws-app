@@ -18,6 +18,7 @@ import {
   runTeardownOwnerSteps,
   savePrioritySlotsSteps,
   slotWaitRunnersSteps,
+  wakeRunnerSlotWaitsSteps,
   type Db,
   type Q,
 } from "../src/db";
@@ -217,6 +218,47 @@ describeSharedPglite((store) => {
     expect(await runners("run", ["known"])).toEqual(["known", "new"]);
     await seedWork(db, "run", "known");
     expect(await runners("run", ["known"])).toEqual(["known"]);
+  });
+
+  test("only the owning item can use an issue VM to wake parked work", async () => {
+    const db = store();
+    await seedRunner(db, "vm", { lastSeenAt: NOW });
+    await seedRun(db, "run-a", "a");
+    await seedRun(db, "run-b", "b");
+    await seed(db, (q) =>
+      q.orm.insert(q.t.issueVm).values({
+        id: "vm-a",
+        workspaceId: "acme",
+        memberUserId: "owner",
+        itemId: "a",
+        provider: "host",
+        runnerId: "vm",
+        state: "awake",
+        want: "awake",
+        generation: 1,
+        createdAt: 0,
+        stateAt: 0,
+      }),
+    );
+    const capacityWait = { since: 0, attempt: 1, runnerIds: ["unavailable"] };
+    await seedJob(db, 1, { itemId: "a", capacityWait });
+    await seedJob(db, 2, { itemId: "b", capacityWait });
+    expect(await db.run((q) => runnerSlotFreeSteps(q, [], NOW, "run-b"))).toBe(false);
+    expect(await db.run((q) => runnerSlotFreeSteps(q, [], NOW, "run-a"))).toBe(true);
+    expect(await db.run((q) => slotWaitRunnersSteps(q, "run-b", capacityWait, NOW))).toEqual([
+      "unavailable",
+    ]);
+    await db.transaction((q) => wakeRunnerSlotWaitsSteps(q, "vm", NOW));
+    const next = await db.run((q) =>
+      q.all(
+        q.orm.select({ id: q.t.job.id, runAt: q.t.job.runAt }).from(q.t.job).orderBy(q.t.job.id),
+      ),
+    );
+    expect(next).toEqual([
+      { id: 1, runAt: NOW },
+      { id: 2, runAt: 0 },
+    ]);
+    expect(await payloadOf(db, 2)).toEqual({ itemId: "b", capacityWait });
   });
 
   test("a slot is free on a named runner or, with none named, any active runner", async () => {
