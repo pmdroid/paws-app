@@ -21,7 +21,7 @@ export function savedWorkQuestion(error: SavedWorkNotOnBranch, identifier: strin
   return `${identifier} can't continue: ${error.message} Waiting won't change this. Choose ${CONTINUE_FROM_TIP} to drop the saved work and start from ${error.tip.slice(0, 7)}, or stop.`;
 }
 
-const NO_RUNNER = /^No paired runner can run (\S+) for this issue right now: (.+)\. Check runner/;
+const NO_RUNNER = /^No runner can run (\S+) for this issue right now: (.+)\. Check runner/;
 const SIGNED_OUT = /^(agent not signed in|agent account sign-in needs repair)$/;
 const ACCESS_DENIED =
   /authentication failed|repository not found|\baccess denied\b|permission to \S+ denied|could not read username|returned error: 40[134]\b/i;

@@ -6044,7 +6044,7 @@ export class Orchestrator {
       runner: async () => {
         await assertCurrent();
         const runner = await runRunnerAvailability(this.store, runId);
-        if (runner) runnerName = runner.name;
+        if (runner) runnerName = runner.revoked || runner.status === "revoked" ? "" : runner.name;
         const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
         const preview = this.options.runnerPlacement?.previewSteps;
         return need &&
@@ -6081,7 +6081,7 @@ export class Orchestrator {
           );
         });
       },
-      ask: (runner, reason) => this.askRunnerWait(item, runId, runner.name, reason),
+      ask: (_, reason) => this.askRunnerWait(item, runId, runnerName, reason),
       asked: async () => {
         const asked = await this.store.run((q) => findAskedQuestionSteps(q, runId, "runner-wait"));
         return asked === null ? null : this.runnerWaitQuestion(asked.id);
@@ -6091,7 +6091,7 @@ export class Orchestrator {
     });
     if (outcome === "move")
       throw new Error(
-        `The team asked to move ${item.key} off runner ${runnerName}, so Closeout stopped waiting. No check failed. Paws cannot move a task to another runner yet; reply once a runner is available to run Closeout again.`,
+        `The team asked to move ${item.key} off ${runnerName || "the removed runner"}, so Closeout stopped waiting. No check failed. Paws cannot move a task to another runner yet; reply once a runner is available to run Closeout again.`,
       );
   }
 
@@ -6103,7 +6103,7 @@ export class Orchestrator {
   ): Promise<RunnerWaitQuestion> {
     const sessionId = this.questionSession(item);
     const minutes = Math.round((this.options.runnerWait?.askAfterMs ?? 30 * 60_000) / 60_000);
-    const body = `Runner ${runnerName} has been unavailable for ${minutes} minutes, so Closeout for ${item.key} has not started. Move the task to another runner, or keep waiting?`;
+    const body = `${runnerName ? `Runner ${runnerName}` : "The removed runner"} has been unavailable for ${minutes} minutes, so Closeout for ${item.key} has not started. Move the task to another runner, or keep waiting?`;
     await this.assertJobCurrent(item.id);
     const now = this.now();
     const { question } = await this.store.transaction(function* (q) {
@@ -6138,7 +6138,7 @@ export class Orchestrator {
     error: AgentHungError,
   ): Promise<void> {
     const sessionId = this.questionSession(item);
-    const body = `The agent on runner ${error.runnerId} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
+    const body = `The agent on ${error.runnerName} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const version = (yield* getWorkItemSteps(q, item.id))?.version;

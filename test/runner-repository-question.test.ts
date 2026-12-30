@@ -258,13 +258,13 @@ test("a runner that allows the repository is only offline: no question, and the 
         "runner-1: repository not allowed in the runner's host config",
         "runner-2: offline",
       ]).message,
-    ).toStartWith("Waiting for a paired runner to come online");
+    ).toStartWith("Waiting for a runner to come online");
     expect(
       new RunnerCapacityWait([], undefined, [
         "runner-1: repository not allowed in the runner's host config",
       ]).message,
     ).toBe(
-      "Waiting for a paired runner that can take this run (runner-1: repository not allowed in the runner's host config)",
+      "Waiting for a runner that can take this run (runner-1: repository not allowed in the runner's host config)",
     );
   } finally {
     await close();

@@ -18,7 +18,7 @@ test("a paused, revoked or offline runner has a waiting reason", () => {
     "Waiting: runner goldbox is paused. Resume it on the Runners page.",
   );
   expect(runnerWaitReason({ ...goldbox, revoked: true }, 1_000)).toBe(
-    "Waiting: runner goldbox is revoked. Pair it again on the Runners page.",
+    "Waiting for a runner. The previous runner was removed.",
   );
   expect(runnerWaitReason(goldbox, 1_000 + RUNNER_OFFLINE_MS)).toBe(
     "Waiting: runner goldbox is offline. Start it again so it reconnects.",

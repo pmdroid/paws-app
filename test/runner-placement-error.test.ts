@@ -40,7 +40,7 @@ test("unavailable placement names the saved agent and why no runner can take it"
         prompt: "Continue",
       }),
     ).rejects.toThrow(
-      "No available paired runner can access this task's repository with agent opencode (no paired runners in the task workspace)",
+      "No available runner can access this task's repository with agent opencode (no runners in the task workspace)",
     );
   } finally {
     await close();

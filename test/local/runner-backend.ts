@@ -492,7 +492,7 @@ export async function probeRunnerBackend(
     const denied = await item();
     await assert.rejects(
       backend.forItem(denied.id)(input(denied)),
-      /No available paired runner .*outside the runner workspace repository access/,
+      /No available runner .*outside the runner workspace repository access/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
     await seed(db, (q) =>
@@ -3721,7 +3721,7 @@ items:
       await next(placedWhenOnline!);
       await offlineRun.catch(() => undefined);
       await drain();
-      observe("placement waits for a paired runner to come online instead of failing", true, {
+      observe("placement waits for a runner to come online instead of failing", true, {
         placedWhenOnline,
       });
       const raced = await item();
