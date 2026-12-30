@@ -81,6 +81,26 @@ test.each(["no-runner", "sign-in-expired"] as const)(
   },
 );
 
+test("the issue VM deadline names the provider wait and starting clears the question", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await insertQueuedItem(db, { id: "waiting", now: NOW });
+    const line = "Waiting for its issue VM runner to come online";
+    const admission = workspaceAdmission(db);
+    await dispatch(db, {
+      now: NOW + 100,
+      admission,
+      issueVm: () => syncSteps(() => ({ wait: line })),
+    });
+    expect(await queueQuestion(db, "waiting", NOW + DAY - 1)).toBeNull();
+    expect((await queueQuestion(db, "waiting", NOW + DAY))?.body).toContain(line);
+    expect(await dispatch(db, { admission, now: NOW + DAY + 1 })).toEqual(["waiting"]);
+    expect(await queueQuestion(db, "waiting", NOW + DAY + 2)).toBeNull();
+  } finally {
+    await close();
+  }
+});
+
 function renameItem(db: Db, id: string, linearIdentifier: string): Promise<void> {
   return seed(db, (q) =>
     q.orm.update(q.t.workItem).set({ linearIdentifier }).where(eq(q.t.workItem.id, id)),

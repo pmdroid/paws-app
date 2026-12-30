@@ -4,6 +4,8 @@ import { insertWorkItem } from "../../test/pglite-fixtures";
 import {
   applyWorkItemEventSteps,
   dueWaitsSteps,
+  itemPhaseSourcesSteps,
+  listItemHoldsSteps,
   listWaitsSteps,
   recordWaitSteps,
   saveItemHoldsSteps,
@@ -27,6 +29,10 @@ test("waits age independently until a state change clears both the records and t
       40,
     );
     expect(saved).toMatchObject({ since: 1, lookAt: 100, deadlineAt: 200, line: "Still busy" });
+    expect(yield* listItemHoldsSteps(q)).toEqual([
+      { itemId: "a", reason: "blocked", blockers: ["PAS-1"] },
+    ]);
+    expect((yield* itemPhaseSourcesSteps(q, ["a"], 40)).holds.get("a")?.reason).toBe("blocked");
     expect(yield* dueWaitsSteps(q, 99)).toEqual([]);
     expect(yield* dueWaitsSteps(q, 100)).toEqual([saved]);
     yield* applyWorkItemEventSteps(q, "a", "restart", { now: 110 });
