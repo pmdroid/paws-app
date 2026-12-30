@@ -1,6 +1,7 @@
 export default [
   "session-search",
   "network",
+  "assets",
   "core",
   "http-contract",
   "server-status",

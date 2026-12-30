@@ -1,10 +1,15 @@
+import { workspaceDispatchPg } from "../../test/fake-workspace";
+import { deadlineClock } from "../../test/deadline-clock";
 import { cancelOpenJobs } from "./jobs";
 import { describe, expect, onTestFinished, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { FakeClock, systemClock } from "../core";
 import { activeHostOperations, sampleHostOperations } from "../host-operation";
 import {
+  whileJobSlotReleased,
   enqueueJob,
+  insertQueuedItem,
+  bindWorkItemRepository,
   JobLoop,
   claimNextJob,
   getJob,
@@ -668,6 +673,115 @@ test("production run attributes a blocked claim to loop.tick", async () => {
     expect(operation).toBe("loop.tick");
   } finally {
     controller.abort();
+    await close();
+  }
+});
+
+test.each([
+  ["control.hang", undefined],
+  ["issue-vm.boat-snapshot", 90 * 60_000],
+  ["worktree.sweep", 60 * 60_000],
+] as const)(
+  "a hung %s handler loses its claim, leaves one journal line and retries",
+  async (queue, maxMs) => {
+    const limit = maxMs ?? 600_000;
+    const { db, close } = await tempStore();
+    const { clock, advance, pending } = deadlineClock(limit);
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    const blocked = Promise.withResolvers<void>();
+    try {
+      const loop = new JobLoop(db, clock, { concurrency: 1 });
+      const id = await enqueueJob(db, { queue, now: clock.now() });
+      const ready = Promise.withResolvers<import("./loop").JobContext>();
+      const late = Promise.withResolvers<boolean>();
+      let attempts = 0;
+      loop.register(
+        queue,
+        async (_, ctx) => {
+          if (++attempts > 1) return;
+          await whileJobSlotReleased(() => {
+            ready.resolve(ctx);
+            return blocked.promise;
+          });
+          late.resolve(await ctx.isCurrent());
+        },
+        maxMs,
+      );
+      const ticking = loop.tick();
+      const ctx = await ready.promise;
+      expect(pending()).toBe(1);
+      advance(limit - 1);
+      expect(await ctx.isCurrent()).toBe(true);
+      advance(1);
+      await ticking;
+      expect(ctx.signal.aborted).toBe(true);
+      expect(await ctx.extendLease()).toBe(false);
+      expect(loop.liveness().inFlight).toBe(0);
+      const retry = await getJob(db, id);
+      expect(retry?.status).toBe("pending");
+      expect(
+        lines.filter(
+          (line) =>
+            line.includes(queue) && line.includes(String(id)) && line.includes(String(limit)),
+        ),
+      ).toHaveLength(1);
+      advance(retry!.runAt - clock.now());
+      await loop.tick();
+      expect(attempts).toBe(2);
+      blocked.resolve();
+      expect(await late.promise).toBe(false);
+      expect(loop.liveness().inFlight).toBe(0);
+      expect(await getJob(db, id)).toMatchObject({ status: "done", attempts: 2 });
+    } finally {
+      blocked.resolve();
+      restore();
+      await close();
+    }
+  },
+);
+
+test.each([
+  ["item.start", undefined],
+  ["run.resume", undefined],
+  ["run.reverify", undefined],
+  ["github.merge", undefined],
+  ["issue-vm.boat-snapshot", 90 * 60_000],
+  ["worktree.sweep", 60 * 60_000],
+] as const)("slow healthy %s work may outlast the control deadline", async (queue, maxMs) => {
+  const { db, close } = await tempStore();
+  const { clock, advance, pending } = deadlineClock(600_000, 3_600_000, 5_400_000);
+  try {
+    const loop = new JobLoop(db, clock);
+    if (queue === "item.start") {
+      await insertQueuedItem(db, { id: "work", now: 1 });
+      await bindWorkItemRepository(db, "work", {
+        owner: "owner",
+        repo: "repo",
+        remoteUrl: "https://example.invalid/repo.git",
+      });
+      expect(await workspaceDispatchPg(db, { now: clock.now() })).toEqual(["work"]);
+    } else await enqueueJob(db, { queue, now: clock.now() });
+    const id = (await listJobs(db)).find((job) => job.queue === queue)!.id;
+    const ready = Promise.withResolvers<AbortSignal>();
+    const finished = Promise.withResolvers<void>();
+    loop.register(
+      queue,
+      async (_, ctx) => {
+        ready.resolve(ctx.signal);
+        await finished.promise;
+      },
+      maxMs,
+    );
+    const tick = loop.tick();
+    const signal = await ready.promise;
+    advance(queue === "worktree.sweep" ? 3_599_999 : 3_600_000);
+    finished.resolve();
+    await tick;
+    expect(signal.aborted).toBe(false);
+    expect(pending()).toBe(maxMs === undefined ? 0 : 1);
+    expect((await getJob(db, id))?.status).toBe("done");
+  } finally {
     await close();
   }
 });

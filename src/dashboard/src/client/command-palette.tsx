@@ -73,6 +73,7 @@ const PAGE_ICONS = {
   runners: Server,
   notebooks: BookOpen,
   costs: ChartColumn,
+  projects: FolderGit2,
   repositories: FolderGit2,
 };
 

@@ -633,3 +633,105 @@ test("a caller that stops waiting is let go, and the next one is served", async 
 test("a path that the database can't hold is refused", async () => {
   expect(await ask(`/${"long/".repeat(500)}`)).toMatchObject({ ok: false, reason: "invalid" });
 });
+
+test("inspecting commits neither registers the folder nor accepts a stale head", async () => {
+  const { path, head } = await ownersFolder(fresh());
+  const service = folders();
+  const before = await service.list(actor.workspaceId);
+  const result = await service.inspect({ path, branch: null });
+  expect(result).toMatchObject({ ok: true, head, config: "missing", checks: "missing" });
+  expect(await service.list(actor.workspaceId)).toEqual(before);
+  expect(JSON.stringify(result)).not.toContain(path);
+  expect(
+    await service.register({ actor, path, branch: null, name: null, expectedHead: "0".repeat(40) }),
+  ).toMatchObject({ ok: false, reason: "invalid" });
+  expect(await service.list(actor.workspaceId)).toEqual(before);
+});
+
+test("the policy patch validates both files and is pinned to the inspected commit", async () => {
+  const { path, head } = await ownersFolder(fresh());
+  const service = folders();
+  const before = await gitIn(path, "status", "--porcelain");
+  const proposal = {
+    head,
+    implementer: { agent: "writer", model: null },
+    reviewer: { agent: "reader", model: null },
+    command: ["bun", "test"],
+  };
+  const result = await service.inspect({ path, branch: null, proposal });
+  if (!result.ok) throw new Error(result.message);
+  expect(result.patch).toContain("+++ b/.agents/paws.yaml");
+  expect(result.patch).toContain("+++ b/.agents/closeout.yaml");
+  expect(result.patch).toContain('exec: ["bun","test"]');
+  expect(
+    await service.inspect({ path, branch: null, proposal: { ...proposal, head: "0".repeat(40) } }),
+  ).toMatchObject({ ok: false });
+  expect(
+    await service.inspect({
+      path,
+      branch: null,
+      proposal: { ...proposal, reviewer: proposal.implementer },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(await gitIn(path, "status", "--porcelain")).toBe(before);
+});
+
+test("a policy proposal preserves committed roles and only adds a missing checks file", async () => {
+  const { path, head } = await ownersFolder(fresh(), {
+    ".agents/paws.yaml":
+      "version: 1\nagents:\n  implementer:\n    agent: writer\n    model: example\n    provider: cloud\n",
+  });
+  const result = await folders().inspect({
+    path,
+    branch: null,
+    proposal: { head, command: ["bun", "test"] },
+  });
+  if (!result.ok || !result.patch) throw new Error("missing patch");
+  expect(result.roles).toEqual([
+    { role: "implementer", agent: "writer", model: "example", provider: "cloud" },
+  ]);
+  expect(result.patch).not.toContain("paws.yaml");
+  expect(result.patch).toContain("+++ b/.agents/closeout.yaml");
+  expect(await gitFeed(path, result.patch, "apply", "--check", "-")).toBe("");
+});
+
+test("explicit approval adds one setup branch and preserves the checkout and dirty files", async () => {
+  const { path, head } = await ownersFolder(fresh());
+  const service = folders();
+  const proposal = {
+    head,
+    implementer: { agent: "writer", model: null },
+    reviewer: { agent: "reader", model: null },
+    command: ["bun", "test"],
+  };
+  const input = { path, branch: null, proposal };
+  const preview = await service.inspect(input);
+  if (!preview.ok || !preview.approval) throw new Error("missing approval key");
+  await Bun.write(path + "/dirty", "keep");
+  const before = await gitIn(path, "status", "--porcelain");
+  expect(await service.inspect({ ...input, approval: "a".repeat(64) })).toMatchObject({
+    ok: false,
+  });
+  const request = { ...input, approval: preview.approval };
+  const expected = "paws-setup-" + preview.approval.slice(0, 16);
+  for (let retry = 0; retry < 2; retry++) {
+    expect(await service.inspect(request)).toMatchObject({ ok: true, setupBranch: expected });
+  }
+  expect(await gitIn(path, "show", expected + ":.agents/paws.yaml")).toContain("writer");
+  expect(await gitIn(path, "show", expected + ":.agents/closeout.yaml")).toContain("bun");
+  expect((await gitIn(path, "rev-parse", "HEAD")).trim()).toBe(head);
+  expect(await gitIn(path, "status", "--porcelain")).toBe(before);
+});
+
+test("an invalid committed policy is never replaced or approved", async () => {
+  const { path, head } = await ownersFolder(fresh(), { ".agents/paws.yaml": "agents: [" });
+  const preview = await folders().inspect({
+    path,
+    branch: null,
+    proposal: { head, command: ["bun", "test"] },
+  });
+  if (!preview.ok) throw new Error(preview.message);
+  expect(preview.config).toBe("invalid");
+  expect(preview.patch).not.toContain("paws.yaml");
+  expect(preview.approval).toBeUndefined();
+});

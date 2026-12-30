@@ -1,3 +1,4 @@
+import { clearGuide, renderInvitation, initializeGuide, type GuideProgress } from "./onboarding";
 import { initializeAccountSettings } from "./account-settings";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
@@ -23,6 +24,8 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
+  onboarding?: GuideProgress | null;
+  commitCredit?: string | null;
   codeHost?: CodeHostGuide;
   /* Invariant: A local Paws has one owner and no sign-in. The server stores it, so nothing here guesses it from a missing route. */
   mode?: "local" | "connected";
@@ -90,6 +93,7 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     }
     return false;
   }
+  if (!response.ok) clearGuide();
   if (response.status === 401 || response.status === 403) {
     clearAllTextDrafts();
     const state = (await response.json().catch((caughtError4) => {
@@ -105,10 +109,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     rememberSignInReturn();
     const evidence = /^(?:\/dashboard)?\/evidence\/[^/]+\/?$/.test(location.pathname);
     if (content !== null)
-      renderMarkup(
-        content,
-        `<section class="login-panel"><h1>${evidence ? "Sign in to view this evidence" : "Sign in to Paws"}</h1><p class="setup-lede">Use the GitHub account a workspace admin invited.</p>${configured ? '<a class="btn primary" href="/auth/github">Sign in with GitHub</a>' : '<p role="status">The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.</p>'}</section>`,
-      );
+      renderInvitation(content, {
+        configured,
+        evidence,
+        prompt: "Use the GitHub account a workspace admin invited.",
+        signIn: "Sign in with GitHub",
+        href: "/auth/github",
+        failure:
+          "The Paws server needs its GitHub App credentials. Ask the server operator to configure them, then reload this page.",
+      });
     if (root !== null) root.hidden = true;
     return false;
   }
@@ -147,7 +156,18 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
-  if (session.setup?.complete === false) {
+  initializeGuide(session.onboarding, {
+    role: session.role === "admin" ? "admin" : "member",
+    workspaceId: session.workspaceId,
+    name: named,
+    local,
+    user: session.user?.name || "Your account",
+    handle:
+      session.user?.email?.match(/^\d+\+([a-z0-9-]+)@users\.noreply\.github\.com$/i)?.[1] ?? null,
+    credit: session.commitCredit,
+    csrf: session.csrfToken,
+  });
+  if (session.onboarding === undefined && session.setup?.complete === false) {
     setLoginLayout(true);
     if (root !== null) root.hidden = true;
     const content = document.querySelector<HTMLElement>("#page-content");

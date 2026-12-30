@@ -1,16 +1,12 @@
 import type { HostRepositorySetup } from "../../../../src/plugins/api";
-import { createFetchGitHubClient, type GitHubClient } from "../github";
+import { setupClient } from "./github-provider";
 import { discoverGitHubInstallation } from "./github-installation";
 import { verifyGitHubInstallation } from "./github-installation-verify";
 import { githubRepositoryChoices } from "./github-repository-choices";
 
 export function createGitHubRepositorySetup(http?: typeof fetch): HostRepositorySetup {
-  const within = (signal: AbortSignal, init: RequestInit = {}): GitHubClient =>
-    createFetchGitHubClient((url, request) =>
-      (http ?? fetch)(String(url), { ...request, ...init, signal }),
-    );
   // Security: These carry a person's own sign-in, so they never follow a redirect.
-  const asPerson = (signal: AbortSignal) => within(signal, { redirect: "error" });
+  const asPerson = (signal: AbortSignal) => setupClient(http, signal, { redirect: "error" });
   return {
     text: {
       app: "GitHub App",
@@ -27,7 +23,7 @@ export function createGitHubRepositorySetup(http?: typeof fetch): HostRepository
       permissionsUrl: "https://github.com/settings/installations",
     },
     discover: (app, repositories, signal) =>
-      discoverGitHubInstallation(within(signal), app, repositories, signal),
+      discoverGitHubInstallation(setupClient(http, signal), app, repositories, signal),
     verify: (app, repositories, userToken, signal) =>
       verifyGitHubInstallation(asPerson(signal), app, repositories, userToken, signal),
     choices: (app, userToken, selected, signal) =>

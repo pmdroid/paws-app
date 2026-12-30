@@ -18,7 +18,13 @@ type Personal = FormPart &
 type Entry = { id: string; label: string; member?: Personal };
 
 /* Why: What a person sets for themselves in each plugin, with the same parts as the plugin's own page. */
-function PersonalPlugins({ engine }: { engine: string }) {
+export function PersonalPlugins({
+  engine,
+  onboarding = false,
+}: {
+  engine: string;
+  onboarding?: boolean;
+}) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState("");
   const load = async () => {
@@ -38,7 +44,11 @@ function PersonalPlugins({ engine }: { engine: string }) {
     <>
       {error && <p role="alert">{error}</p>}
       {entries.map(({ id, label, member }) => {
-        if (!member) return null;
+        if (
+          !member ||
+          (onboarding && !id.startsWith("code-host:") && !id.startsWith("issue-provider:"))
+        )
+          return null;
         const saved = ({ revision, values }: OwnValues) =>
           setEntries((current) =>
             current.map((entry) =>
@@ -51,6 +61,14 @@ function PersonalPlugins({ engine }: { engine: string }) {
           <section key={id} aria-label={label} data-personal-plugin={id}>
             <SettingsSection>{label}</SettingsSection>
             <PluginFacts status={member.status} />
+            {onboarding &&
+              id.startsWith("issue-provider:") &&
+              member.actions.some((action) => action.id === "link") && (
+                <p className="ds-hint">
+                  Optional · Link your account to delegate issues. You can do this later in My
+                  settings → Connections.
+                </p>
+              )}
             <PluginActionBar engine={engine} pluginId={id} actions={member.actions} done={load} />
             {shownFields(member).length > 0 && (
               <OwnValuesForm
