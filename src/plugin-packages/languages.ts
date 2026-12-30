@@ -149,14 +149,17 @@ export function createLanguageSupport({
   return { prepare, refresh, status };
 }
 
-function until(work: Promise<void>, signal: AbortSignal) {
+async function until(work: Promise<void>, signal: AbortSignal) {
   signal.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
-    const abort = () => {
-      journal("Language plugin installation is still pending. Full checks remain required.");
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", abort, { once: true });
-    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
+  const stopped = Promise.withResolvers<never>();
+  const abort = () => {
+    journal("Language plugin installation is still pending. Full checks remain required.");
+    stopped.reject(signal.reason);
+  };
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    await Promise.race([work, stopped.promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }

@@ -299,6 +299,16 @@ function fixtureGitHub(input: {
           object: { type: "commit", sha: await git("-C", input.origin, "rev-parse", "main") },
         },
       };
+    const treeOf = /\/git\/trees\/([a-f0-9]{40})\?recursive=1$/.exec(path);
+    if (method === "GET" && treeOf) {
+      const listed = await git("-C", input.origin, "ls-tree", "-r", treeOf[1]!);
+      const tree = listed.split("\n").map((line) => {
+        const [facts, name] = line.split("\t");
+        const [mode, type, sha] = facts!.split(" ");
+        return { mode, type, sha, path: name };
+      });
+      return { status: 200, body: { sha: treeOf[1], truncated: false, tree } };
+    }
     const branchRef = /\/git\/ref\/heads\/((?:paws|feature)\/.+)$/.exec(path);
     if (method === "GET" && branchRef) {
       const sha = await branchTip(branchRef[1]!);

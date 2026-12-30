@@ -262,12 +262,8 @@ export async function callHelper(
       )
         return { reason: "invalid-answer" };
       if (!schema) return { answer: response.value };
-      try {
-        const parsed = schema.safeParse(JSON.parse(response.value));
-        if (parsed.success) return { answer: parsed.data };
-      } catch {
-        // Security: Invalid JSON can include prompt or key material.
-      }
+      const parsed = checkedAnswer(schema, response.value);
+      if (parsed) return { answer: parsed.data };
       if (attempt) return { reason: "invalid-answer" };
     }
   } catch {
@@ -331,6 +327,16 @@ async function admit(
   }
   await finish();
   return { reason: "no-key" } as const;
+}
+
+function checkedAnswer<T>(schema: z.ZodType<T>, text: string) {
+  try {
+    const parsed = schema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed : null;
+  } catch {
+    // Security: The error can include prompt or key material.
+    return null;
+  }
 }
 
 function checkedTokens(tokens: number | undefined) {
