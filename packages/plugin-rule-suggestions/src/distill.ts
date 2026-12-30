@@ -92,7 +92,7 @@ function oneLine(text: string): string {
 }
 export function probeBrief(main: string, rules: Candidate[]) {
   return [
-    "Implement one Closeout check per rule in .agents/probes/<id>.ts and add corresponding probes entries in .agents/paws.yaml. Open a pull request for normal Closeout and review.",
+    "Implement one Closeout check per rule in .agents/probes/<id>.ts and add corresponding probes entries in .agents/paws.yaml. Follow the repository's configured Closeout, review and delivery process.",
     [
       "The probe contract:",
       "- It runs as `bun <probe> --base <sha> --head <sha> --repo <checkout>` from a scratch directory outside the checkout, with no network and no secrets. `--repo` is a clean checkout at `--head`.",

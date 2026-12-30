@@ -8,7 +8,14 @@ import {
 } from "./http-contracts";
 export { collectContract, HTTP_CONTRACTS, type Collection } from "./http-contracts";
 export { PROBE_COLLECT_JOB } from "./storage";
-import { enqueueJobSteps, getJobSteps, emitJobReady, type Q } from "../db";
+import {
+  enqueueJobSteps,
+  getJobSteps,
+  emitJobReady,
+  ITEM_DEPENDENCY,
+  recordItemFiledIssuesSteps,
+  type Q,
+} from "../db";
 import { helperStatus, type HelperHost } from "../helper-models";
 import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin } from "../workspace";
@@ -130,6 +137,21 @@ export function createProbeCollection(
               Bun.SHA256.hash(JSON.stringify(rules.map((r) => r.id).sort()), "hex"),
           });
           if (!result.ok) return { status: 409, body: { error: result.refusal.message } };
+          // Security: A helper can quote any example in any suggestion. Inherit every input's visibility.
+          yield* recordItemFiledIssuesSteps(
+            q,
+            [...new Set(itemIds)].map((itemId) => ({
+              itemId,
+              sourceKind: ITEM_DEPENDENCY,
+              sourceRef: result.item.id,
+              identifier: result.item.key,
+              title: result.item.title,
+              url: null,
+              started: true,
+              runId: null,
+              filedAt: result.start.proposedAt,
+            })),
+          );
           collection.itemId = result.item.id;
           collection.kept = rules.map((rule) => rule.id);
           collection.revision++;

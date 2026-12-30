@@ -2,9 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createExtensions } from "../src/extensions";
 import { createProbeCollection, handleProbeCollectionRequest } from "../src/probe-collector";
-import { snapshotSteps } from "../src/probe-collector/storage";
+import { saveSteps, snapshotSteps } from "../src/probe-collector/storage";
 import {
+  filedIssueOriginsSteps,
+  followUpAccessibleSteps,
+  getWorkItemSteps,
+  ITEM_DEPENDENCY,
+  itemFiledIssuesSteps,
+  nativeItemVisibilityKey,
   readSetting,
+  webhookItemScopeSteps,
+  workspaceSessionIds,
   updateSetting,
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
@@ -13,7 +21,7 @@ import {
 import type { ReviewCompletedEvent, RuleSource } from "../src/plugins";
 import plugin from "../packages/plugin-rule-suggestions/src";
 import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import { insertWorkItemSteps, insertWorkStartSteps, seed } from "./pglite-fixtures";
 import { savePluginValues } from "./plugin-values";
 
 const actor = { workspaceId: "w", userId: "ada", repository: "acme/widgets" };
@@ -234,6 +242,9 @@ test("repeated upgrades preserve original rows and a previous Keep, validate cho
   expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
   const starts = await db.run((q) => workStartsForKeyPrefixSteps(q, "w", "probes:old:"));
   expect(starts).toHaveLength(1);
+  expect(await workspaceSessionIds(db, "w", "member", "")).toContain(
+    nativeItemVisibilityKey(starts[0]!.itemId),
+  );
   expect((await open().start(read)).body).toMatchObject({
     collection: { itemId: starts[0]!.itemId, kept: ["one", "two"] },
   });
@@ -249,6 +260,90 @@ test("repeated upgrades preserve original rows and a previous Keep, validate cho
   );
   expect((await service.start(read)).status).toBe(403);
   expect((await service.start(keep)).status).toBe(403);
+});
+
+test("Keep inherits every review source's visibility even when the selection cites only one", async () => {
+  const { db, open, enable } = await setup();
+  await enable();
+  const grant = (userId: string, teamId: string) =>
+    seed(db, (q) =>
+      q.orm.insert(q.t.workspaceUserTeam).values({ workspaceId: "w", userId, teamId }),
+    );
+  await grant("ada", "t");
+  await grant("member", "t");
+  await db.transaction(function* (q) {
+    yield* q.exec(
+      q.orm
+        .update(q.t.workspace)
+        .set({ linearOrganizationId: "org" })
+        .where(eq(q.t.workspace.id, "w")),
+    );
+    for (const teamId of ["t", "private"]) {
+      yield* insertWorkItemSteps(q, teamId);
+      yield* insertWorkStartSteps(q, teamId, actor);
+      yield* q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            linearIssueId: null,
+            linearIdentifier: null,
+            issueProvider: "linear",
+            issueExternalId: teamId,
+            issueKey: teamId,
+            teamId,
+          })
+          .where(eq(q.t.workItem.id, teamId)),
+      );
+    }
+    const row = yield* snapshotSteps(q, actor);
+    row.state.itemIds = ["t", "private", "t"];
+    row.state.collection = {
+      ...prior.collection,
+      revision: 1,
+      candidates: ["t", "private"].map((id) => ({
+        ...candidate(id),
+        sources: [
+          {
+            source: id,
+            kind: "closeout_finding" as const,
+            url: "closeout:" + id + "/api@abcd",
+            quote: "Review excerpt",
+          },
+        ],
+      })),
+    };
+    yield* saveSteps(q, actor, row);
+  });
+  const keep = { ...actor, action: "keep", id: "old", revision: 1, keep: ["t"] };
+  const service = open();
+  expect((await service.start(keep)).status).toBe(403);
+  expect(await db.run((q) => workStartsForKeyPrefixSteps(q, "w", "probes:old:"))).toHaveLength(0);
+  await grant("ada", "private");
+  const kept = await service.start(keep);
+  expect(kept.status).toBe(200);
+  const { itemId } = kept.body as { itemId: string };
+  const visible = (userId: string) => workspaceSessionIds(db, "w", userId, "");
+  const child = nativeItemVisibilityKey(itemId);
+  expect(await visible("ada")).toContain(child);
+  expect(await visible("member")).toContain(nativeItemVisibilityKey("t"));
+  expect(await visible("member")).not.toContain(child);
+  const links = await db.run((q) => filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId));
+  expect(links.map((row) => row.itemId).sort()).toEqual(["private", "t"]);
+  expect(await db.run((q) => itemFiledIssuesSteps(q, "t", "source"))).toEqual([]);
+  expect(
+    await db.run(function* (q) {
+      const item = (yield* getWorkItemSteps(q, itemId))!;
+      return yield* webhookItemScopeSteps(q, { ...item, projectId: item.projectId ?? null });
+    }),
+  ).toBeNull();
+  await grant("member", "private");
+  expect(await visible("member")).toContain(child);
+  await seed(db, (q) =>
+    q.orm.delete(q.t.workspaceUserTeam).where(eq(q.t.workspaceUserTeam.userId, "ada")),
+  );
+  expect(await visible("ada")).not.toContain(child);
+  expect(await db.run((q) => followUpAccessibleSteps(q, itemId, actor))).toBeFalse();
+  expect((await open().start({ ...actor, action: "read" })).status).toBe(403);
 });
 
 test("malformed recovery data is retained and direct member requests are refused", async () => {
