@@ -136,11 +136,7 @@ export function* clearWaitSteps(q: Q, itemId: string, reason: WaitReason | null,
 
 export function schedulerWaitFilter(q: Q) {
   const w = q.t.waitRecord;
-  return and(
-    eq(w.itemState, "queued"),
-    inArray(w.reason, QUEUE_WAITS),
-    eq(jsonField(w.detail, "scheduler"), "true"),
-  );
+  return and(inArray(w.reason, QUEUE_WAITS), eq(jsonField(w.detail, "scheduler"), "true"));
 }
 
 export function* syncWaitsSteps(q: Q, waits: readonly Wait[], now: number, queueMs: number) {
