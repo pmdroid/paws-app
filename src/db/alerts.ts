@@ -180,7 +180,7 @@ export type AlertJobRow = {
 };
 
 export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
-  const { job, outbox, closeoutStep, workItem, workItemEvent } = q.t;
+  const { job, outbox, closeoutStep, workItem } = q.t;
   const itemId = jsonItemId(sql`${job.payload}`);
   const jobs = yield* q.all(
     q.orm
@@ -226,29 +226,15 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
       )
       .orderBy(outbox.id),
   );
-  const queued = yield* q.one(
-    q.orm.select({ id: workItem.id }).from(workItem).where(eq(workItem.state, "queued")).limit(1),
-  );
-  const lastQueued = yield* q.one(
-    q.orm
-      .select({ at: max(workItemEvent.at) })
-      .from(workItemEvent)
-      .where(or(eq(workItemEvent.fromState, "queued"), eq(workItemEvent.toState, "queued"))),
-  );
-  let freeSlots = 0;
   let capacity = 0;
   for (const runnerId of yield* activeRunnerIdsSteps(q, now)) {
     const occupancy = yield* runnerOccupancySteps(q, runnerId, now);
     capacity += occupancy.capacity;
-    freeSlots += Math.max(0, occupancy.capacity - occupancy.occupied);
   }
   return {
     jobs: jobs.map((row) => ({ ...row, at: Number(row.at) })) as AlertJobRow[],
     testTimeouts: testTimeouts.map((row) => Number(row.finishedAt)),
     deadOutbox: deadOutbox.map((row) => ({ ...row, at: Number(row.at) })),
-    queuedNow: queued !== undefined,
-    lastQueuedAt: (lastQueued?.at ?? null) === null ? null : Number(lastQueued!.at),
-    freeSlots,
     capacity,
   };
 }
