@@ -1,3 +1,4 @@
+import { sweepLiveness } from "../liveness";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
@@ -166,3 +167,28 @@ for (const kind of ["gone", "live", "expired start", "expired reverify"]) {
     expect(picked).toEqual(kind === "gone" || kind === "expired start" ? [id] : []);
   });
 }
+
+test.each([true, false])(
+  "a leased reverify owns only its waiting run (same run %s)",
+  async (same) => {
+    const { db, clock, id, run } = await checking();
+    const job = await enqueueJob(db, {
+      queue: JOB_KIND.reverify,
+      payload: { itemId: id, verificationWaitRunId: same ? run.id : "other" },
+      now: clock.now(),
+    });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.job)
+        .set({ status: "running", lockedUntil: clock.now() + 20 * MINUTE, lockedBy: "worker" })
+        .where(eq(q.t.job.id, job)),
+    );
+    await applyWorkItemEvent(db, id, "reverify_requested", { now: clock.now() });
+    clock.advance(6 * MINUTE);
+    const report = await sweepLiveness(db, clock.now(), { pickup: ["verifying"] });
+    expect(report.items[0]?.driver).toBe(same ? "job" : "none");
+    expect(
+      (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.status === "pending"),
+    ).toHaveLength(same ? 0 : 1);
+  },
+);
