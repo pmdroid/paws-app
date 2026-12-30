@@ -2,6 +2,7 @@ export default [
   "network",
   "core",
   "http-contract",
+  "server-status",
   "helper-models",
   "credentials",
   "issue-vm",

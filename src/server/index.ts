@@ -1,4 +1,4 @@
-export { statusContracts, HTTP_CONTRACTS as STATUS_HTTP_CONTRACTS } from "./status";
+export { statusContracts, HTTP_CONTRACTS as STATUS_HTTP_CONTRACTS } from "../server-status";
 export { connectedAppRoutes } from "./connected-app";
 export { serverStore, startServer, type TlsServer } from "./serve";
 export type { ServerOptions } from "./serve";

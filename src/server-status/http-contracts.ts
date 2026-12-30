@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { route, errorBody, type RouteContract } from "../../http-contract";
+import { route, errorBody, type RouteContract } from "../http-contract";
 
 const text = z.string();
 const flag = z.boolean();

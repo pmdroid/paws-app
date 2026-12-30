@@ -5,6 +5,7 @@ export default [
   "core",
   "dashboard-links",
   "http-contract",
+  "server-status",
   "questions",
   "webhook-body",
   "issue-vm",

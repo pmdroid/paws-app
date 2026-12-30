@@ -3,6 +3,7 @@ export { holdsExecution, isBlockerSatisfied } from "../../core";
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
 import type { z } from "zod";
+import type { statusContracts } from "../../server-status";
 import type { dashboardContracts } from "..";
 import type { needsInputContract } from "../../questions";
 
@@ -1324,26 +1325,8 @@ export function parseIssueCheckLogResponse(input: unknown): IssueCheckLogParseRe
 export const SETUP_API_PATH = "/api/setup";
 
 const PLUGIN_SETUP_STATES = ["ready", "restart", "missing"] as const;
-type PluginSetupState = (typeof PLUGIN_SETUP_STATES)[number];
 
-export interface SetupResponse {
-  accountNeeds?: {
-    agent: string;
-    type: "subscription" | "api_key" | "either";
-    state: "wrong_type" | "missing" | "expired";
-  }[];
-  /* Why: Whether GitHub, a coding agent and a place to run work are installed. "restart" is installed but not running yet. */
-  plugins?: { codeHost: PluginSetupState; agent: PluginSetupState; place: PluginSetupState };
-  workspacePays?: boolean;
-  role: "admin" | "member";
-  /* Invariant: Set only on a local Paws. */
-  local?: boolean;
-  codeHost: boolean;
-  issueVms: boolean;
-  issueVmAllowance: boolean;
-  agent: boolean;
-  delegated: boolean;
-}
+export type SetupResponse = z.infer<(typeof statusContracts.setup.responses)[200]>;
 
 function pluginSetup(value: unknown, path: string): NonNullable<SetupResponse["plugins"]> {
   const plugins = object(value, path);
