@@ -96,6 +96,10 @@ export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyI
   if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
   const item = yield* getWorkItemSteps(q, question.itemId);
   if (item?.state !== "awaiting_input") return;
+  if (input.key === "runner-wait") {
+    if (item.cancelRequested || item.currentRunId !== question.runId) return;
+    yield* applyVmRetrySteps(q, question, item, input.now);
+  }
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: input.now });
   const retry = input.key === "retry-closeout";
   if (item.checkpoint)
@@ -104,6 +108,7 @@ export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyI
       phase: "verifying",
       ...(retry ? { localTestHead: undefined } : {}),
     });
+  if (input.key === "runner-wait" && (yield* hasLiveJobSteps(q, item.id, input.now))) return;
   yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `${input.key ?? "time-limit"}:${question.id}`,
@@ -512,17 +517,7 @@ export function questionEffects(
           );
         return;
       }
-      if ((yield* findOpenQuestionSteps(q, question.sessionId))?.itemId === question.itemId) return;
-      const item = yield* getWorkItemSteps(q, question.itemId);
-      if (item?.state !== "awaiting_input") return;
-      yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now: input.now });
-      if (!(yield* hasLiveJobSteps(q, item.id, input.now)))
-        yield* enqueueJobOnceSteps(q, {
-          queue: JOB_KIND.reverify,
-          jobKey: `runner-wait:${question.id}`,
-          payload: { itemId: item.id },
-          now: input.now,
-        });
+      yield* verifyAgainSteps(q, question, { now: input.now, key: "runner-wait" });
     },
     "time-limit": timeLimit,
     "runner-repository": function* (q, question) {
