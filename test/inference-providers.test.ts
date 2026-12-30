@@ -78,7 +78,7 @@ for (const [name, create, url, header, value] of [
       expect(inferenceProviderProblem(provider)).toBeNull();
     });
 
-    test("a good key passes and a refused one doesn't", async () => {
+    test("a good key passes, a refused one doesn't, and its replacement does", async () => {
       let status = 200;
       const { asked, request } = service(() => Response.json({}, { status }));
       const provider = create(request);
@@ -86,6 +86,10 @@ for (const [name, create, url, header, value] of [
       expect(asked[0]!.url).toBe(url);
       expect(asked[0]!.headers.get(header)).toBe(value);
       for (status of [401, 403]) expect(await provider.checkKey(KEY, signal())).toBe(false);
+      status = 200;
+      expect(await provider.checkKey(`${KEY}-new`, signal())).toBe(true);
+      expect(asked.at(-1)!.url).toBe(url);
+      expect(asked.at(-1)!.headers.get(header)).toBe(`${value}-new`);
     });
 
     test("any other answer throws without the key", async () => {

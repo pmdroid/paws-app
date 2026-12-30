@@ -26,6 +26,7 @@ import {
   runnerAccountCache,
   type RunnerJob,
 } from "../src/runner-execution";
+import { ulid } from "../src/core";
 import { accountHomeEnv } from "../src/acp";
 import type { RunnerAccount } from "../src/runner-protocol";
 import { executeRunnerCommand } from "../src/runner-worker";
@@ -68,7 +69,6 @@ function seedCodex(root: string, account: RunnerAccount, token: string) {
   return home;
 }
 
-let checks = 0;
 async function check(
   root: string,
   account?: RunnerAccount,
@@ -82,7 +82,7 @@ async function check(
   writeFileSync(script, JSON.stringify({ model: "fixture-model", steps: [{ type: "hang" }] }));
   roots.push(script);
   const job: RunnerJob = {
-    executionId: `01J0000000000000000000000${++checks}`,
+    executionId: ulid(),
     ...(managed ? { managedSignIn: true as const } : {}),
     command: {
       id: "check",
@@ -310,22 +310,44 @@ test("a managed Codex login and rate check use the same turn home", async () => 
   expect(reads[1]?.CODEX_HOME).toBe(reads[0]?.CODEX_HOME);
 });
 
-test("a managed Codex key reaches only the account probes", async () => {
-  const root = runnerHomeRoot("paws-managed-key-");
-  const key = "synthetic-probe-key";
-  runnerAgentCredentials(root).write(a, "codex", [
-    {
-      path: ".paws/api-key.json",
-      data: Buffer.from(JSON.stringify({ agent: "codex", kind: "api_key", key })).toString(
-        "base64",
-      ),
-    },
-  ]);
-  const { reads, files } = await check(root, a, "codex", true);
-  expect(reads).toHaveLength(2);
-  expect(reads.every((env) => env.OPENAI_API_KEY === key)).toBe(true);
-  expect(files.some((file) => file.includes(key))).toBe(false);
-});
+test.each(["claude", "codex"] as const)(
+  "managed %s key probes isolate bindings and keep results secret-free",
+  async (agent) => {
+    const root = runnerHomeRoot("paws-managed-key-");
+    const filesFor = (key: string) => [
+      {
+        path: ".paws/api-key.json",
+        data: Buffer.from(JSON.stringify({ agent, kind: "api_key", key })).toString("base64"),
+      },
+    ];
+    const credentials = runnerAgentCredentials(root);
+    const variable = agent === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY";
+    const other = agent === "claude" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+    const first = "synthetic-first-" + agent;
+    const second = "synthetic-second-" + agent;
+    credentials.write(a, agent, filesFor(first));
+    credentials.write(b, agent, filesFor(second));
+    for (const [account, expected] of [
+      [a, first],
+      [b, second],
+    ] as const) {
+      const { reads, files, result } = await check(root, account, agent, true);
+      expect(reads).toHaveLength(2);
+      for (const env of reads) {
+        expect(env[variable]).toBe(expected);
+        expect(env[other]).toBeUndefined();
+        expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+        expect(env.OPENROUTER_API_KEY).toBeUndefined();
+        expect(JSON.stringify(env)).not.toContain(expected === first ? second : first);
+      }
+      const recorded = JSON.stringify([files, result]);
+      for (const key of [first, second]) {
+        expect(recorded).not.toContain(key);
+        expect(recorded).not.toContain(filesFor(key)[0]!.data);
+      }
+    }
+  },
+);
 
 test("one saved key serves every model of its provider and nothing else", () => {
   const root = runnerHomeRoot("paws-routed-");

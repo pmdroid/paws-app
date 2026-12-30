@@ -3,6 +3,7 @@ import {
   createCodexProvider,
   createGoogleAiPlanProvider,
   createOpencodeProvider,
+  ownAgent,
   renewed,
 } from "./plugin-sources";
 import { expect, test } from "bun:test";
@@ -45,9 +46,19 @@ async function signInPackage<Options extends unknown[]>(
 for (const agent of ["claude", "codex", "opencode"])
   test(`the built ${agent} package passes the agent contract and describes programs the runner accepts`, async () => {
     const provider = await agentPackage(agent);
-    expect(
-      await runAgentProviderContract({ ...provider, runnerIntegrationId: agent }, true),
-    ).toMatchObject({ restoresSessions: true });
+    const selected = { ...provider, runnerIntegrationId: agent };
+    const restored = await runAgentProviderContract(selected, true);
+    expect(restored.restoresSessions).toBe(true);
+    expect(restored.methods).toContain("session/load");
+    const fresh = await runAgentProviderContract(selected, false);
+    expect(fresh.methods).toContain("session/new");
+    expect(fresh.methods).not.toContain("session/load");
+    if (agent !== "opencode") {
+      const models = provider.models!();
+      expect(models).toEqual(ownAgent(agent).models!());
+      expect(models.filter((m) => m.default)).toHaveLength(1);
+      expect(new Set(models.map((m) => m.id)).size).toBe(models.length);
+    }
     const target = agentTarget(provider.program);
     expect(target.agent).toBe(agent);
     expect(target.program.args).toEqual([...agentAccessProfile(agent)!.args]);

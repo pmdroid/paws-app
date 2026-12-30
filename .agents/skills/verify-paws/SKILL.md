@@ -230,18 +230,21 @@ Paws places the dashboard item on Boat. The verification bootstrap installs the 
 
 Agent accounts are signed in on the control plane and bound to the owner's runners. A change to accounts, credentials, usage readings or placement must still pause work when an account's quota is spent and resume it after the reset. Prove that through the path production uses: `bindingReadinessSteps` in `src/runner-placement`, which placement calls for every candidate runner. A helper that production no longer calls proves nothing, even when its test passes. Check with `git grep` that the function a test exercises has a production caller.
 
-Run the usage proof and the focused tests:
+Run these offline checks from the checkout root with a disposable home. The package tests build the agents, use synthetic keys and direct the protocol handshake to the scripted ACP agent.
 
 ```sh
-PAWS_EVIDENCE_DIR=/absolute/fresh/evidence bun --no-env-file scripts/verify-proof.ts account-provider-usage
-bun --no-env-file test test/provider-usage-cooldown-pglite.test.ts test/usage-pause-pglite.test.ts test/runner-cli-cause.test.ts src/agent-auth src/acp/acp.test.ts
+bun --no-env-file test --timeout=30000 test/agent-provider.test.ts test/plugin-agent-packages.test.ts test/inference-providers.test.ts test/runner-account-isolation.test.ts test/runner-model-placement.test.ts test/provider-usage-cooldown-pglite.test.ts test/usage-pause-pglite.test.ts test/plugin-agent-usage-limits.test.ts src/runner-worker/review-env.test.ts test/runner-cli-cause.test.ts src/agent-auth src/acp/acp.test.ts
+PAWS_EVIDENCE_DIR=$(mktemp -d) bun --no-env-file scripts/verify-proof.ts account-provider-usage runner-model-probes runner-model-choice
 ```
 
-Require each of these:
+Check the following outcomes.
 
+- Anthropic, OpenAI and OpenRouter each check a key at their own address. A replacement works after refusal. Only the selected account's key reaches its probes, and saved results contain no credentials.
+- A runner with an unavailable model cannot take an implementation or review turn. After an agent update, placement waits for a fresh catalog.
+- A refused Claude probe leaves Codex available. The model question offers an available choice before the first turn.
 - A provider reading with a window at 100% makes a bound account's readiness `exhausted` until the reset plus slack. After that the account is ready again.
 - An account with extra usage stays available while a window is spent.
-- A reading with nothing spent does not clear a cooldown that a failed run recorded.
+- A stale provider reading preserves a cooldown recorded by the runner. A newer reading with quota remaining clears it.
 - A run that fails on quota is classified as a usage limit, not as `api_error: temporary provider failure`. That includes Codex's ACP `Internal error`, whose message travels in `error.data`.
 
 If a change removes or reroutes one of these signals, add a proof step for the new path. Confirm the step fails without the change, then keep it.
