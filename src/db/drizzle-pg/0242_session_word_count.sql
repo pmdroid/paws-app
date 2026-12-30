@@ -1,0 +1,1 @@
+ALTER TABLE "session_passage" ADD COLUMN "word_count" integer GENERATED ALWAYS AS (cardinality(array_remove(regexp_split_to_array(body, '[[:punct:][:space:]]+'), ''))) STORED;
