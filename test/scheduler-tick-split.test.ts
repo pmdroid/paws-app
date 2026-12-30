@@ -180,10 +180,10 @@ test.each([
   const timer = deadlineClock(600_000);
   timer.advance(now - timer.clock.now());
   const gate = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<boolean>();
   const released = Promise.withResolvers<void>();
   const leases = queue === "runner.leases";
-  const match = leases ? "runner_work w JOIN run r" : "i.state IN ('running','verifying'";
+  let pause = true;
   const wrapper: Db = {
     ...db,
     run: <T>(body: (q: Q) => Steps<T>) =>
@@ -192,8 +192,15 @@ test.each([
           ...q,
           *all<R>(query: PromiseLike<R[]>): Steps<R[]> {
             const rows = yield* q.all(query);
-            if ((query as { toSQL?: () => { sql: string } }).toSQL?.().sql.includes(match)) {
-              started.resolve();
+            if (
+              pause &&
+              rows.some(
+                (row) =>
+                  typeof row === "object" && row !== null && "id" in row && row.id === "stalled",
+              )
+            ) {
+              pause = false;
+              started.resolve(true);
               yield* q.exec(gate.promise);
               released.resolve();
             }
@@ -217,7 +224,7 @@ test.each([
       now,
     );
     const tick = jobs.tick([queue]);
-    await started.promise;
+    expect(await Promise.race([started.promise, tick.then(() => false)])).toBe(true);
     await jobs.tick([leases ? "work.recovery" : "runner.leases"]);
     expect(await healthy()).toBe(true);
     await jobs.tick(["scheduler.tick"]);
