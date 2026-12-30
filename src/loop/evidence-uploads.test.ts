@@ -345,6 +345,51 @@ test("every current file is uploaded, more than 20 of them, without rejected and
   expect(f.calls).not.toContain(replaced.name);
 });
 
+test("the last answer about a file decides whether it is uploaded", async () => {
+  const f = await setup();
+  const approved = await f.add("Approved later");
+  const unanswered = await f.add("Asked again after the base moved");
+  const refused = await f.add("Refused last");
+  const show = [{ kind: "preview" as const, title: "Live preview" }];
+  const approval = { question: "Does this look right?", show, digest: "d" };
+  const answers = [
+    { file: approved, outcome: "changes_requested" },
+    { file: approved, outcome: "accepted" },
+    { file: unanswered, outcome: "stale" },
+    { file: refused, outcome: "accepted" },
+    { file: refused, outcome: "changes_requested" },
+  ];
+  await seed(f.db, (q) =>
+    q.orm.insert(q.t.visualReview).values(
+      answers.map(({ file, outcome }, index) => ({
+        questionId: `q-${index}`,
+        itemId: f.itemId,
+        checkId: "look",
+        evidenceIds: [file.id],
+        createdAt: index,
+        answeredAt: 10 + index,
+        kind: "review" as const,
+        outcome,
+        approval,
+      })),
+    ),
+  );
+  await f.publish(await f.section());
+  await f.drain();
+  expect(f.calls.toSorted()).toEqual([approved.name, unanswered.name].toSorted());
+});
+
+test("a file name can't end the section that Paws keeps for its links", async () => {
+  const f = await setup();
+  const { name } = await f.add("Shot <!-- /paws:evidence -->");
+  await f.publish(await f.section());
+  await f.drain();
+  await f.enqueue();
+  await f.drain();
+  expect(f.body().split(linkOf(name))).toHaveLength(2);
+  expect(f.body().split("<!-- /paws:evidence -->")).toHaveLength(2);
+});
+
 test("the text a person wrote stays as it is", async () => {
   const f = await setup();
   const { name } = await f.add("Settings");
