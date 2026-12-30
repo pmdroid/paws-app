@@ -48,8 +48,6 @@ export async function saveHook(store: Db, hook: WorkspaceHook, now: number): Pro
 
 export type RunHook = { name: string; event: HookEvent };
 
-export type RunHooks = { runnerId: string; hooks: RunHook[]; recordedAt: number };
-
 export function* recordRunHooksSteps(
   q: Q,
   input: { runId: string; runnerId: string; hooks: RunHook[]; at: number },
@@ -63,33 +61,17 @@ export function* recordRunHooksSteps(
   );
 }
 
-export function* runHooksSteps(q: Q, runIds: readonly string[]): Steps<Map<string, RunHooks>> {
+export function* runHooksSteps(q: Q, runIds: readonly string[]): Steps<Map<string, RunHook[]>> {
   const work = q.t.runnerWork;
   const rows = yield* q.all(
     q.orm
-      .select({
-        runId: work.runId,
-        runnerId: work.runnerId,
-        hooks: work.hooks,
-        recordedAt: work.setupRecordedAt,
-      })
+      .select({ runId: work.runId, hooks: work.hooks })
       .from(work)
       .where(inArray(work.runId, [...runIds])),
   );
   return new Map(
     rows.flatMap((row) =>
-      row.hooks === null || row.recordedAt === null
-        ? []
-        : [
-            [
-              row.runId,
-              {
-                runnerId: row.runnerId,
-                hooks: JSON.parse(row.hooks) as RunHook[],
-                recordedAt: row.recordedAt,
-              },
-            ] as const,
-          ],
+      row.hooks === null ? [] : [[row.runId, JSON.parse(row.hooks) as RunHook[]] as const],
     ),
   );
 }

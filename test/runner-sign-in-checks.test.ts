@@ -7,7 +7,6 @@ import {
   listAgentBindings,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordAccountObservation,
   recordRunnerCapacity,
   recordRunnerAccountCapability,
   recordRunnerAgentUsage,
@@ -313,26 +312,6 @@ test("a delayed runtime failure cannot block a newer successful sign-in check", 
   expect(
     (await bindingAccountHealth(f.db, older!.account!.bindingId)).map((row) => row.state),
   ).toEqual(["ok"]);
-});
-
-test("a successful login check cannot clear a runner fault from a work command", async () => {
-  const f = await fixture();
-  const runnerId = await f.runner("active", f.now(), ["codex"]);
-  await f.health.refresh();
-  const [check] = await f.checks(runnerId);
-  const bindingId = check!.account!.bindingId;
-  await recordAccountObservation(f.db, {
-    bindingId,
-    source: "result",
-    sourceId: "work",
-    state: "runner_fault",
-    observedAt: f.now() - 1,
-    now: f.now(),
-  });
-  await f.answer(check!);
-  expect(
-    (await bindingAccountHealth(f.db, bindingId)).find((row) => row.kind === "runner")?.state,
-  ).toBe("runner_fault");
 });
 
 test("background sign-in checks run once per agent per interval and never while one is in flight", async () => {

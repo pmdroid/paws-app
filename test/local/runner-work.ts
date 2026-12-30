@@ -193,13 +193,10 @@ export async function probeRunnerWork(
       await db.run(function* (q) {
         return (yield* runHooksSteps(q, [run.id])).get(run.id);
       }),
-      {
-        hooks: [
-          { name: "Paws Closeout", event: "stop" },
-          { name: "bun run fmt", event: "after_edit" },
-        ],
-        recordedAt: now,
-      },
+      [
+        { name: "Paws Closeout", event: "stop" },
+        { name: "bun run fmt", event: "after_edit" },
+      ],
     );
     const verified = checkRunnerCommand(assigned.envelope, {
       agentRules: runnerAgentRules,

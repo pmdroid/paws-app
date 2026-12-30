@@ -2157,7 +2157,7 @@ async function runsFor(
       agentName: (agent: string) => agentName(q, agent),
       turns: yield* listLinearTurnsForItemsSteps(q, [...attempts.keys()]),
       pauses: yield* usagePausesSteps(q, ids),
-      setups: yield* runHooksSteps(q, ids),
+      hooks: yield* runHooksSteps(q, ids),
       runners: yield* runRunnerNamesSteps(q, ids),
       profiles: yield* runProfilesSteps(q, ids),
     };
@@ -2188,7 +2188,7 @@ async function runsFor(
     const recent = activity.at(-1);
     const paused = record.currentRunId === current.id ? reads.pauses.get(current.id) : undefined;
     const pause = paused === undefined ? null : usagePauseOf(reads, paused, generatedAt);
-    const setup = reads.setups.get(current.id) ?? null;
+    const hooks = reads.hooks.get(current.id);
     const reviewer = runReviewer(reads, reads.profiles.get(current.id));
     const runner = reads.runners.get(current.id) ?? null;
     const route = runRoute(
@@ -2212,9 +2212,9 @@ async function runsFor(
       activity,
       links: [],
       ...(pause ? { usagePause: pause } : {}),
-      ...(setup
+      ...(hooks
         ? {
-            setup: { hooks: setup.hooks },
+            setup: { hooks },
           }
         : {}),
       ...(route ? { route } : {}),
