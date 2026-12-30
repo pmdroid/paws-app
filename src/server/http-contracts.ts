@@ -88,7 +88,7 @@ export const gitHubContracts = {
   }),
   rotate: route({
     method: "POST",
-    path: app + "/webhook-secret",
+    path: "/api/workspaces/github-app/webhook-secret",
     summary: "Rotate the GitHub webhook secret",
     responses: { 200: z.object({ rotated: z.literal(true) }), 502: errorBody, ...failures },
   }),
