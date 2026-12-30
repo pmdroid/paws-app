@@ -69,6 +69,8 @@ export {
   type IssueLifecycleEvent,
   type IssuePollResult,
   type IssueConnectionChange,
+  type IssueCreateRequest,
+  type IssueCreateResult,
   type IssueProvider,
   type IssueProviderActor,
   type IssueDependency,

@@ -11,6 +11,7 @@ import {
   type PluginDefinition,
   type WorkParts,
 } from "../plugins";
+import { redactAgentText } from "../runner-protocol";
 import { bindingName } from "../settings";
 import { dataPart } from "./data";
 
@@ -74,7 +75,16 @@ export function createOwnExtensions(
       data: () => dataPart(store, owner, place, data),
       issues: () => ({
         create: async (issue) =>
-          (await createIssue?.(owner, place, issue, signal)) ?? {
+          (await createIssue?.(
+            owner,
+            place,
+            {
+              ...issue,
+              title: redactAgentText(issue.title, secrets),
+              body: redactAgentText(issue.body, secrets),
+            },
+            signal,
+          )) ?? {
             kind: "refused",
             why: "no_tracker",
             reason: "No issue tracker is connected.",

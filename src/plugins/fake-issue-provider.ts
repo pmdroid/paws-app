@@ -6,6 +6,8 @@ import {
   type IssueProvider,
   type IssueProviderActor,
   type IssueConnectionChange,
+  type IssueCreateRequest,
+  type IssueCreateResult,
   type IssueDependency,
   type IssueProviderBrief,
   type IssueProviderEvent,
@@ -84,6 +86,11 @@ export type FakeIssueProvider = IssueProvider & {
   statuses: { externalId: string; status: IssueProviderStatus }[];
   sessionLinks: { externalId: string; url: string; title: string }[];
   pullLinks: { externalId: string; pull: IssuePullRequestLink }[];
+  createRequests: IssueCreateRequest[];
+  /* Why: The issues that it made, by the id of the request. */
+  createdIssues: Map<string, Extract<IssueCreateResult, { kind: "created" }>>;
+  /* Why: Runs after an issue is made. An error here is an answer that gets lost. */
+  afterCreate: (() => Promise<void> | void) | null;
   log: IssueProviderEvent[];
   connected: { connected: true } | { connected: false; reason: string };
   failures: Map<keyof IssueProvider, Error[]>;
@@ -195,6 +202,9 @@ export function createFakeIssueProvider(
     statuses: [],
     sessionLinks: [],
     pullLinks: [],
+    createRequests: [],
+    createdIssues: new Map(),
+    afterCreate: null,
     log: [],
     connected: { connected: true },
     failures: new Map(),
@@ -362,6 +372,20 @@ export function createFakeIssueProvider(
       );
       if (existing >= 0) provider.pullLinks.splice(existing, 1);
       provider.pullLinks.push({ externalId, pull });
+    },
+    async create(request) {
+      provider.createRequests.push(request);
+      fail("create");
+      const made = provider.createdIssues.get(request.id);
+      if (made) return made;
+      if (request.checkSince !== undefined) return { kind: "missing" };
+      if (!provider.issues.has(request.sourceId))
+        return { kind: "refused", reason: "The original issue is gone." };
+      const key = `FAKE-NEW-${provider.createdIssues.size + 1}`;
+      const issue = { kind: "created", key, url: `https://issues.example.test/${key}` } as const;
+      provider.createdIssues.set(request.id, issue);
+      await provider.afterCreate?.();
+      return issue;
     },
     closingKeyword(issue) {
       return `Closes ${issue.key}`;

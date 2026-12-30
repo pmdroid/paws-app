@@ -482,6 +482,26 @@ export type IssueProviderHealthRow = Readonly<{
 
 export type IssueRequestOptions = Readonly<{ signal?: AbortSignal }>;
 
+/* Invariant: `id` stays the same in every try for one issue, so a provider can find that issue again. */
+export type IssueCreateRequest = Readonly<{
+  id: string;
+  /* Why: The issue that the work came from. The new one goes next to it and links back to it. */
+  sourceId: string;
+  title: string;
+  body: string;
+  /* Why: The work's page in Paws, or null when Paws has no public address. */
+  workUrl: string | null;
+  /* Invariant: Set when an earlier try may have made the issue. It can't be older than this time. Look for it first. */
+  checkSince?: number;
+}>;
+
+/* Invariant: `refused` means that this try made no issue. `missing` answers a check that found none. A provider that can't tell throws. */
+export type IssueCreateResult = Readonly<
+  | { kind: "created"; key: string; url: string }
+  | { kind: "refused"; reason: string }
+  | { kind: "missing" }
+>;
+
 export interface IssueProvider {
   /* Invariant: Verify a delivery, then normalise it. Never returns events for an unverified body. */
   webhook(request: IssueWebhookRequest): Promise<IssueWebhookResult>;
@@ -551,6 +571,8 @@ export interface IssueProvider {
     pull: IssuePullRequestLink,
     options?: IssueRequestOptions,
   ): Promise<void>;
+  /* Invariant: The new issue has no assignee and asks Paws for no work. */
+  create?(request: IssueCreateRequest, options?: IssueRequestOptions): Promise<IssueCreateResult>;
   closingKeyword(issue: Readonly<{ externalId: string; key: string }>): string;
   connection(): Promise<IssueProviderConnection>;
   health?(): Promise<readonly IssueProviderHealthRow[]>;

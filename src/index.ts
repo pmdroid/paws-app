@@ -6,7 +6,7 @@ import {
   pluginButtonsOf,
   readInstallationPlugin,
 } from "./settings";
-import { createExtensions } from "./extensions";
+import { createExtensions, createPluginIssues } from "./extensions";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -353,7 +353,7 @@ import {
   SESSION_MESSAGE_JOB,
 } from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
-import { dashboardUrl } from "./dashboard-links";
+import { dashboardIssuePath, dashboardUrl } from "./dashboard-links";
 import { liftCheckHoldsSteps, liftStartupPausesSteps, mainCommitRepository } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import { sessionPageActs } from "./session-mirror";
@@ -1849,6 +1849,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     paths.secretsDir,
     installedPlugins.extensions ?? [],
     () => installedPlugins.ownExtensions ?? [],
+    createPluginIssues({
+      store,
+      provider: issueIntake.provider,
+      workUrl: (itemId) =>
+        runtime.publicUrl &&
+        `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`,
+    }),
   );
   periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>

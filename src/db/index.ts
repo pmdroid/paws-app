@@ -95,6 +95,7 @@ export * from "./settings";
 export * from "./plugin-packages";
 export * from "./extension-events";
 export * from "./plugin-calls";
+export * from "./plugin-issues";
 export * from "./plugin-scoped-values";
 export * from "./linear-sessions";
 export * from "./session-activity";
