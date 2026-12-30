@@ -53,6 +53,7 @@ export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
   "error",
   "cancelled",
+  "runner-wait",
   "reassigned",
   "stale",
   "merge",
@@ -337,7 +338,7 @@ export async function probeRunnerOrchestration(
       );
       const question = (await findOpenQuestion(db, sessionId))!;
       assert(question.body.includes("Runner goldbox has been unavailable"), question.body);
-      assert.deepEqual(question.options, ["Move to another runner", "Keep waiting"]);
+      assert.deepEqual(question.options, ["Keep waiting"]);
       assert((await askedQuestions(db)).some(({ id }) => id === question.id));
       assert.equal(await orchestrator.answerQuestion("Keep waiting", sessionId), "answered");
       await until("the answer is recorded", async () => !(await findOpenQuestion(db, sessionId)));
