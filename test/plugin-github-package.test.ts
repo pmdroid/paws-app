@@ -147,6 +147,18 @@ test("Paws refuses a package that lacks a part or was made for another Paws", as
   const plugin = create() as { parts: CodeHostParts; definition: { apiVersion: number } };
   const engine = codeHostEngineOf(plugin);
   expect(engine).not.toBeNull();
+  expect(engine?.webhookVersion).toBe(2);
+  expect(engine).not.toHaveProperty("delivery");
+  const legacy = {
+    ...engine,
+    webhookVersion: 1,
+    delivery: () => {
+      throw new Error("raw decoder ran");
+    },
+  };
+  expect(codeHostEngineOf({ ...plugin, parts: legacy })).toBeNull();
+  expect(codeHostEngineOf({ ...plugin, parts: { ...engine, webhookVersion: 3 } })).toBeNull();
+  expect(codeHostEngineOf(plugin)).toBe(engine);
   for (const part of Object.keys(engine!))
     expect(codeHostEngineOf({ ...plugin, parts: { ...engine, [part]: undefined } })).toBeNull();
   expect(

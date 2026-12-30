@@ -251,3 +251,4 @@ export { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 export type { VerifyStages } from "./verify";
 export type { PolicyCheck } from "./checks-view";
 export { loadMemoryPolicy } from "./policy/resolve";
+export { withLanguageSelection } from "./tests/select";

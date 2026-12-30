@@ -1,3 +1,4 @@
+import { deliverGitHub } from "./github-delivery";
 import { afterEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { eq } from "drizzle-orm";
@@ -18,7 +19,7 @@ import {
   type Db,
 } from "../src/db";
 import { checkCloseout } from "./closeout-liveness";
-import { acceptGitHubDelivery, askAboutSlowCi } from "../src/loop/merge-jobs";
+import { askAboutSlowCi } from "../src/loop/merge-jobs";
 import { findOpenQuestion } from "../src/questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -103,7 +104,7 @@ test("the agent hears of someone else's push once", async () => {
   });
   const told: string[] = [];
   for (const deliveryId of ["d-1", "d-2"])
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId,

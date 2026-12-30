@@ -31,6 +31,7 @@ afterEach(async () => {
 });
 
 const base = {
+  defaultProvider: { name: "north", label: "North" },
   revision: 1,
   enabled: true,
   status: "ready",
@@ -42,14 +43,20 @@ const base = {
   used: 12,
   providers: [
     {
-      embeddings: false,
+      embeddingModels: [],
       name: "north",
       label: "North",
       models: ["large-2", "small-2"],
       state: "ready",
     },
-    { embeddings: true, name: "south", label: "South", models: [], state: "ready" },
-    { embeddings: false, name: "east", label: "East", models: [], state: "no-key" },
+    {
+      embeddingModels: ["south-vector-v2", "other"],
+      name: "south",
+      label: "South",
+      models: [],
+      state: "ready",
+    },
+    { embeddingModels: [], name: "east", label: "East", models: [], state: "no-key" },
   ],
 };
 
@@ -174,20 +181,79 @@ test("embedding consent belongs to one provider and requires an explicit choice"
   const { root, field, save, pick, puts } = await mounted(base);
   expect(field("embedding").value).toBe("");
   expect(root.textContent).toContain("past and future sessions");
-  field("embedding").value = "openai/text-embedding-3-small";
+  field("embedding").value = "south-vector-v2";
   save();
   await waitFor(() => root.textContent?.includes("Helper settings saved."));
   expect(puts[0]).toMatchObject({
-    embeddingModel: "openai/text-embedding-3-small",
+    embeddingModel: "south-vector-v2",
     provider: "south",
   });
-  field("embedding").value = "text-embedding-3-small";
+  field("embedding").value = "other";
   pick("north");
   expect(field("embedding").value).toBe("");
   expect(field("embedding").disabled).toBe(true);
   pick("south");
   expect(field("embedding").disabled).toBe(false);
   expect(field("embedding").value).toBe("");
+});
+
+test("a missing model stays visible across unrelated saves and returns when its provider is restored", async () => {
+  const old = { ...base, embeddingModel: "south-vector-v2" };
+  const missing = await mounted({
+    ...old,
+    status: "not-installed",
+    providers: [base.providers[0]],
+  });
+  expect(missing.field("embedding").value).toBe(old.embeddingModel);
+  expect(missing.root.textContent).toContain("Keyword search still works");
+  missing.save();
+  await waitFor(() => missing.puts.length > 0);
+  expect(missing.puts[0]).toMatchObject({ embeddingModel: old.embeddingModel });
+  const restored = await mounted(old);
+  expect(restored.field("embedding").value).toBe(old.embeddingModel);
+  expect(restored.root.textContent).not.toContain("(unavailable)");
+  restored.pick("north");
+  expect(restored.root.textContent).toContain("no compatible embedding model");
+  expect(restored.field("embedding").value).toBe("");
+});
+
+test("a package without helper capabilities still explains how to restore the saved choice", async () => {
+  const { root } = await mounted({
+    ...base,
+    status: "no-helpers",
+    providers: [{ ...base.providers[1], state: "no-helpers" }],
+  });
+  expect(root.textContent).toContain("Update South");
+  expect(root.querySelector("a")?.href).toEndWith("/workspace/plugins");
+});
+
+test("first setup preselects only the default provider with a workspace API key", async () => {
+  const first = {
+    ...base,
+    status: "no-provider",
+    label: null,
+    provider: null,
+    model: "",
+    defaultProvider: { name: "south", label: "South" },
+  };
+  const { root, field, puts } = await mounted(first);
+  expect(field("provider").value).toBe("south");
+  expect(field("model").value).toBe("");
+  expect(field("embedding").value).toBe("");
+  expect(field("embedding").disabled).toBe(false);
+  expect(puts).toHaveLength(0);
+  expect(root.textContent).toContain("South is the default");
+  expect(root.textContent).toContain("workspace API key");
+  const missing = await mounted({ ...first, providers: [base.providers[0]] });
+  expect(missing.field("provider").value).toBe("");
+  expect(missing.root.textContent).toContain("Install the default provider");
+  const noKey = await mounted({
+    ...first,
+    providers: [base.providers[0], { ...base.providers[1], state: "no-key" }],
+  });
+  expect(noKey.field("provider").value).toBe("");
+  expect(noKey.root.textContent).toContain("South needs an API key");
+  expect(noKey.root.querySelector<HTMLOptionElement>('option[value="south"]')!.disabled).toBe(true);
 });
 
 test("the workspace bar discards helper edits and retries a rejected save with the draft intact", async () => {

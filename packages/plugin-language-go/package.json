@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-language-go",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Go toolchain and test support for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Go",
+    "entry": "src/index.ts"
+  }
+}

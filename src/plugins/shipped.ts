@@ -3,12 +3,14 @@ import type { PluginDefinition } from "./api";
 /* Security: IDs of Paws' own plugins, whether they still ship with Paws or not. No other package may use one. */
 export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "secrets-provider": ["1password"],
+  "model-catalog": ["models-dev"],
   "inference-provider": ["anthropic", "google-ai-plan", "openai", "opencode-console", "openrouter"],
   "agent-tool": ["mcp", "rule-suggestions"],
   "event-source": ["ci-main", "sentry"],
   "agent-provider": ["claude", "codex", "grok", "opencode"],
   "code-host": ["github"],
   "connected-app": ["hoot"],
+  language: ["javascript", "python", "go", "rust", "ruby"],
   exporter: ["alert-chat", "alert-email", "opentelemetry", "parquet"],
   "issue-provider": ["github", "github-issues", "jira", "linear"],
   stage: ["checks", "implement", "review", "rulecheck"],
@@ -40,11 +42,48 @@ export type MovedPlugin = Readonly<{
     | "database";
   setupIcon?: "burst" | "code" | "frame";
   usualProvider?: string;
+  usesCatalog?: true;
   agents?: readonly string[];
 }>;
 
 /* Security: Paws' own plugins that have a package. Only that package may use the ID, also after Paws stops shipping its copy. */
 export const MOVED_PLUGINS: readonly MovedPlugin[] = [
+  {
+    kind: "language",
+    id: "javascript",
+    label: "JavaScript and TypeScript",
+    package: "@pmdroid/paws-plugin-language-javascript",
+    release: null,
+  },
+  {
+    kind: "language",
+    id: "python",
+    label: "Python",
+    package: "@pmdroid/paws-plugin-language-python",
+    release: null,
+  },
+  {
+    kind: "language",
+    id: "go",
+    label: "Go",
+    package: "@pmdroid/paws-plugin-language-go",
+    release: null,
+  },
+  {
+    kind: "language",
+    id: "rust",
+    label: "Rust",
+    package: "@pmdroid/paws-plugin-language-rust",
+    release: null,
+  },
+  {
+    kind: "language",
+    id: "ruby",
+    label: "Ruby",
+    package: "@pmdroid/paws-plugin-language-ruby",
+    release: null,
+  },
+
   {
     kind: "exporter",
     id: "alert-chat",
@@ -227,8 +266,16 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     usualProvider: "opencode-console",
   },
   {
+    kind: "model-catalog",
+    id: "models-dev",
+    label: "models.dev",
+    package: "@pmdroid/paws-plugin-models-dev",
+    release: null,
+  },
+  {
     kind: "inference-provider",
     id: "anthropic",
+    usesCatalog: true,
     label: "Anthropic",
     package: "@pmdroid/paws-plugin-anthropic",
     release: null,
@@ -237,6 +284,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   {
     kind: "inference-provider",
     id: "openai",
+    usesCatalog: true,
     label: "OpenAI",
     package: "@pmdroid/paws-plugin-openai",
     release: null,
@@ -269,6 +317,12 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
 ];
 
 /* Why: The agent that people use this provider's plan login with. */
+/* Why: This is the first suggestion in helper setup. It does not install a plugin or select a model. */
+export const DEFAULT_HELPER_PROVIDER = {
+  name: "openrouter",
+  label: shippedPluginLabel("inference-provider", "openrouter"),
+} as const;
+
 export const usualAgentOf = (provider: string) =>
   MOVED_PLUGINS.find(
     (plugin) => plugin.kind === "agent-provider" && plugin.usualProvider === provider,

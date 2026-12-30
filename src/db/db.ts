@@ -1,5 +1,10 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
-import type { InferenceProtocol, ModelFamily, VmProviderCatalogue } from "../core";
+import type {
+  InferenceHelpers,
+  InferenceProtocol,
+  ModelFamily,
+  VmProviderCatalogue,
+} from "../core";
 import type { RunnerPluginAgentTarget } from "../runner-protocol";
 import * as pgSchema from "./schema-pg";
 import type { TrackerSession } from "./tracker-session";
@@ -26,6 +31,7 @@ export type SignInFacts = {
 };
 
 export type InferenceCatalogue = {
+  readonly defaultHelperProvider?: Readonly<{ name: string; label: string }>;
   // Invariant: Undefined for an agent that isn't installed.
   agent(id: string):
     | Readonly<{
@@ -42,6 +48,7 @@ export type InferenceCatalogue = {
 };
 
 type CatalogueProvider = Readonly<{
+  helpers?: InferenceHelpers;
   name: string;
   label: string;
   endpoints: Readonly<Partial<Record<InferenceProtocol, string>>>;

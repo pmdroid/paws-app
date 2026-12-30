@@ -16,16 +16,10 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import type { CodeHost, HostCall, HostRun, Known } from "../plugins";
+import type { CodeHost, CodeHostDelivery, HostCall, HostRun, Known } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { worktreeBranch } from "./sources";
 
-const suite = z.object({
-  id: z.number(),
-  head_sha: z.string().regex(/^[0-9a-f]{40}$/i),
-  head_branch: z.string().nullish(),
-  app: z.object({ slug: z.literal("github-actions") }).nullish(),
-});
 const activeJobReads = new Set<string>();
 
 const ITEM_CI_DEADLINE_MS = 8_000;
@@ -49,30 +43,6 @@ const itemCiSuite = z.object({
   branch: z.string().nullable(),
 });
 
-function deliverySuite(event: string, payload: unknown): ItemCiSuite | null {
-  const body = payload as {
-    repository?: { full_name?: unknown };
-    check_suite?: unknown;
-    check_run?: { head_sha?: unknown; check_suite?: Record<string, unknown> };
-  };
-  const source =
-    event === "check_suite"
-      ? body?.check_suite
-      : event === "check_run" && body?.check_run?.check_suite
-        ? { head_sha: body.check_run.head_sha, ...body.check_run.check_suite }
-        : null;
-  if (!source) return null;
-  const repository = repositoryName.safeParse(body?.repository?.full_name);
-  const check = suite.safeParse(source);
-  if (!repository.success || !check.success) return null;
-  return {
-    repository: repository.data,
-    suiteId: check.data.id,
-    head: check.data.head_sha,
-    branch: check.data.head_branch ?? null,
-  };
-}
-
 type BranchItem = Parameters<typeof worktreeBranch>[0];
 
 function branchItems<T extends BranchItem>(items: readonly T[], ref: string | null): T[] {
@@ -81,12 +51,19 @@ function branchItems<T extends BranchItem>(items: readonly T[], ref: string | nu
 
 export function* enqueueItemCiSteps(
   q: Q,
-  event: string,
-  body: unknown,
+  { repository, detail }: CodeHostDelivery,
   now: number,
 ): Steps<boolean> {
-  const found = deliverySuite(event, body);
-  if (!found) return false;
+  if (detail.kind !== "checks" || detail.origin === "external" || detail.suiteId === null)
+    return false;
+  const parsed = itemCiSuite.safeParse({
+    repository,
+    suiteId: detail.suiteId,
+    head: detail.commit,
+    branch: detail.branches[0] ?? null,
+  });
+  if (!parsed.success) return false;
+  const found = parsed.data;
   const [owner, repo] = found.repository.split("/") as [string, string];
   const items = yield* ciRunItemsSteps(q, owner, repo);
   if (items.length === 0 || (found.branch && branchItems(items, found.branch).length === 0))

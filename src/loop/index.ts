@@ -1,3 +1,4 @@
+export { languageRepositoryReader } from "./language-repositories";
 export { highRiskPathsFileAt } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
@@ -38,8 +39,9 @@ export {
   waitForMergeTurn,
   waitForRunnerSlot,
   acceptCloseout,
-  acceptGitHubDelivery,
+  acceptCodeHostDelivery,
   enqueueVerifiedMerge,
+  mainCommitRepository,
 } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";

@@ -39,7 +39,7 @@ export default {
     );
     await saveGitHubWebhookSecrets(home, { webhookSecret });
     const accepted: string[] = [];
-    const bodies: unknown[] = [];
+    const events: string[] = [];
     const server = startServer({
       port: 0,
       webhooks: false,
@@ -48,7 +48,7 @@ export default {
         {
           async accept(delivery) {
             accepted.push(delivery.deliveryId);
-            bodies.push(delivery.body);
+            events.push(delivery.event);
           },
         },
       ),
@@ -96,9 +96,9 @@ export default {
         { pending, current, refreshes: refreshes - initialReads, accepted },
       );
       proof.expect(
-        "all verified deliveries reach the inbox with the parsed body",
-        Bun.deepEquals(bodies, [body, body, body]),
-        { bodies },
+        "all verified pings reach the inbox as typed deliveries",
+        Bun.deepEquals(events, ["ping", "ping", "ping"]),
+        { events },
       );
     } finally {
       await server.stop(true);

@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
@@ -33,7 +34,6 @@ import {
 } from "../merge";
 import {
   CI_WAKE_CHECK_MS,
-  acceptGitHubDelivery,
   armCiWake,
   askAboutSlowCi,
   retryMergeLater,
@@ -83,7 +83,7 @@ test("a merge waiting on a GitHub review checks every 15 minutes without expirin
   );
   const payload = JSON.stringify({ action: "submitted", pull_request: { head: { sha: "h" } } });
   const delivery = { deliveryId: "review-approved", event: "pull_request_review", payload };
-  expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+  expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
   expect((await getJob(db, id))!.runAt).toBe(clock.now());
 });
 
@@ -92,7 +92,7 @@ test("a merge waiting behind the task ahead reads again within 15 minutes, and a
   try {
     await insertQueuedItem(db, { id: "eng-1", now: clock.now() });
     const push = { deliveryId: "push", event: "push", payload: "{}" };
-    expect(await acceptGitHubDelivery(db, push, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, push, clock.now())).toBe(true);
     const id = await enqueueJob(db, {
       queue: JOB_KIND.merge,
       payload: { itemId: "eng-1", head: "h" },
@@ -109,7 +109,7 @@ test("a merge waiting behind the task ahead reads again within 15 minutes, and a
       check_run: { head_sha: "h", conclusion: "failure" },
     });
     const failed = { deliveryId: "check-failed", event: "check_run", payload };
-    expect(await acceptGitHubDelivery(db, failed, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, failed, clock.now())).toBe(true);
     expect((await getJob(db, id))!.runAt).toBe(clock.now());
   } finally {
     await close();
@@ -153,8 +153,8 @@ test("unknown merge outcomes back off without expiring or spending job attempts"
         pull_request: { merged: true, head: { sha: "h" } },
       }),
     };
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(false);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(false);
     expect(await mergeCallInFlight(db, "eng-1")).toBe(true);
     reason = "ci";
     await loop.tick();
@@ -439,7 +439,7 @@ describe("merge job retries", () => {
       check_run: { head_sha: "h", conclusion: "success" },
     });
     const delivery = { deliveryId: "check-during-limit", event: "check_run", payload };
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
     for (const job of parked) expect((await getJob(db, job.id))!.runAt).toBe(job.runAt);
     expect(await loop.tick()).toBeNull();
   });
@@ -525,7 +525,7 @@ describe("GitHub deliveries", () => {
     payload: unknown,
     deliveryId = `d-${event}`,
   ) {
-    return acceptGitHubDelivery(db, { deliveryId, event, payload: JSON.stringify(payload) }, now);
+    return deliverGitHub(db, { deliveryId, event, payload: JSON.stringify(payload) }, now);
   }
 
   test("a check_suite delivery for the head wakes its merge job at once", async () => {
@@ -696,6 +696,32 @@ describe("GitHub deliveries", () => {
     expect((await getJob(db, id))?.runAt).toBe(runAt);
   });
 
+  test("status delivery checks every branch and respects the bound repository", async () => {
+    const { db, clock, id, branch } = await parked();
+    await bindWorkItemRepository(db, "eng-1", {
+      owner: "acme",
+      repo: "one",
+      remoteUrl: "https://github.com/acme/one.git",
+    });
+    const status = (name: string) =>
+      deliver(
+        db,
+        clock.now(),
+        "status",
+        {
+          repository: { full_name: name },
+          state: "success",
+          sha: "c".repeat(40),
+          branches: [{ name: "elsewhere" }, { name: branch }],
+        },
+        "status-" + name,
+      );
+    await status("acme/other");
+    expect((await getJob(db, id))!.runAt).toBeGreaterThan(clock.now());
+    await status("Acme/One");
+    expect((await getJob(db, id))!.runAt).toBe(clock.now());
+  });
+
   test("a merge_group delivery wakes merges in GitHub's merge queue", async () => {
     const { db, clock, id } = await parked({ queued: true });
     await deliver(db, clock.now(), "merge_group", {
@@ -749,17 +775,17 @@ describe("main moving", () => {
   test("a push to the default branch, its redelivery and the merged pull request check the queue once", async () => {
     const { db, clock } = await twoQueued();
     const push = { ref: "refs/heads/main", after: main, repository };
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       { deliveryId: "p-1", event: "push", payload: JSON.stringify(push) },
       clock.now(),
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       { deliveryId: "p-2", event: "push", payload: JSON.stringify(push) },
       clock.now(),
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId: "pr-1",
@@ -782,7 +808,7 @@ describe("main moving", () => {
 
   test("a push to another branch or a closed unmerged pull request checks nothing", async () => {
     const { db, clock } = await twoQueued();
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId: "p-1",
@@ -791,7 +817,7 @@ describe("main moving", () => {
       },
       clock.now(),
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       db,
       {
         deliveryId: "pr-1",
@@ -846,7 +872,7 @@ describe("merge poll backstop", () => {
     const check_run = { head_sha: "h", conclusion: "failure" };
     const payload = JSON.stringify({ action: "completed", check_run });
     const delivery = { deliveryId: "c", event: "check_run", payload };
-    expect(await acceptGitHubDelivery(db, delivery, clock.now())).toBe(true);
+    expect(await deliverGitHub(db, delivery, clock.now())).toBe(true);
     expect((await getJob(db, id))?.runAt).toBe(clock.now());
     await tickFor(41 * 60_000);
     expect(reads).toEqual([0, 4, 19, 34].map((m) => m * 60_000));
@@ -860,7 +886,7 @@ describe("merge poll backstop", () => {
     ] as const) {
       const { db, clock, id, loop } = await ciWait(wait);
       const ping = { deliveryId: "ping", event: "ping", payload: "{}" };
-      await acceptGitHubDelivery(db, ping, clock.now());
+      await deliverGitHub(db, ping, clock.now());
       await loop.tick();
       expect((await getJob(db, id))?.runAt).toBe(clock.now() + delay);
     }
@@ -879,9 +905,9 @@ describe("merge poll backstop", () => {
         repository: { full_name, default_branch: "main" },
       }),
     });
-    await acceptGitHubDelivery(db, push("acme/two"), clock.now() + 1);
+    await deliverGitHub(db, push("acme/two"), clock.now() + 1);
     expect((await getJob(db, id))?.runAt).toBe(clock.now() + MERGE_BACKSTOP_POLL_MS);
-    await acceptGitHubDelivery(db, push("Acme/One"), clock.now() + 1);
+    await deliverGitHub(db, push("Acme/One"), clock.now() + 1);
     expect((await getJob(db, id))?.runAt).toBe(clock.now() + 1);
   });
 

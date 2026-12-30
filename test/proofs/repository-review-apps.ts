@@ -1,7 +1,7 @@
+import { deliverGitHub } from "../github-delivery";
 import { agentsYaml } from "../fixture-agents";
 import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
-import { acceptGitHubDelivery } from "../../src/loop";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { reviewer } from "../linked-reviewers";
 import { ACME, type Proof } from "./harness";
@@ -44,7 +44,7 @@ export default {
       return;
     }
     await proof.linkReviewers(["human"]);
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       proof.store,
       {
         deliveryId: "human-comment",

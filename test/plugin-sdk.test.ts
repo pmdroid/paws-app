@@ -134,6 +134,39 @@ test("an author outside this repository writes, builds and checks a VM plugin wi
   writeFileSync(join(folder, "code-host.ts"), CODE_HOST);
   writeFileSync(join(folder, "issue-source.ts"), ISSUE_SOURCE);
   writeFileSync(
+    join(folder, "inference-helpers.ts"),
+    `
+    import { floatEmbeddings, type InferenceHelpers, type GenerateHelper } from "@pmdroid/paws-plugin";
+    const generate: GenerateHelper = async ({ prompt, model }, post) => {
+      const result = await post(JSON.stringify({ prompt, model }), "bearer");
+      return result.ok ? { value: await result.text(), tokens: 1 } : { reason: "unavailable" };
+    };
+    export const helpers: InferenceHelpers = {
+      text: [{ format: "openai-chat", path: "/generate", generate }],
+      embeddings: {
+        format: "openai-chat", path: "/vectors", models: [{ id: "acme-vector", dimensions: 1536 }],
+        embed: floatEmbeddings(/no credit/i),
+      },
+    };
+  `,
+  );
+  writeFileSync(
+    join(folder, "public-catalog.ts"),
+    `
+    import type { ModelCatalog } from "@pmdroid/paws-plugin";
+    export default function plugin(): ModelCatalog {
+      return {
+        definition: { kind: "model-catalog", name: "other", apiVersion: 1, implementationVersion: "1.0.0", needs: [] },
+        async read(signal) {
+          signal.throwIfAborted();
+          return [{ provider: "own", listing: "key", id: "small", label: "Small", tools: true,
+            contextTokens: null, status: null, usdPerMillionTokens: { input: 1, output: 3 } }];
+        }
+      };
+    }
+  `,
+  );
+  writeFileSync(
     join(folder, "package.json"),
     JSON.stringify({
       name: "acme-cloud-plugin",

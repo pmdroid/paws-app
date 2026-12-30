@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-models-dev",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Public model lists and prices from models.dev",
+  "type": "module",
+  "paws": {
+    "label": "models.dev",
+    "entry": "src/index.ts"
+  }
+}

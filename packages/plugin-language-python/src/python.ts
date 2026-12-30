@@ -1,7 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { basename, join, posix } from "node:path";
-import { spawnArgv } from "../run/exec";
-import type { Snapshot, TestContext } from "./types";
+import type { Snapshot, TestContext, LanguageServices } from "../../../src/plugins/api";
 
 const SCAN = `import ast, json, sys
 DYNAMIC = {"__import__", "import_module", "entry_points", "iter_modules", "walk_packages", "spec_from_file_location"}
@@ -140,6 +139,7 @@ export function namespaceProblems(snapshot: Snapshot, roots: string[]): string[]
 }
 
 async function scan(
+  spawnArgv: LanguageServices["spawnArgv"],
   context: TestContext,
   files: string[],
   snapshot: Snapshot,
@@ -159,6 +159,7 @@ async function scan(
 }
 
 export async function pythonAffected(
+  spawnArgv: LanguageServices["spawnArgv"],
   context: TestContext,
   snapshot: Snapshot,
   roots: string[],
@@ -171,7 +172,7 @@ export async function pythonAffected(
     (path) =>
       path.endsWith(".py") && !SKIPPED.test(path) && searchRoots.some((root) => under(root, path)),
   );
-  const scanned = await scan(context, [...new Set([...files, ...tests])], snapshot, at);
+  const scanned = await scan(spawnArgv, context, [...new Set([...files, ...tests])], snapshot, at);
   if (typeof scanned === "string") return { affected: [], problems: [scanned] };
   const edges = new Map<string, string[]>();
   const problems: string[] = [];

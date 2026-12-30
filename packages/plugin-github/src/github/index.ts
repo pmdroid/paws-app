@@ -29,12 +29,7 @@ export {
   readMergeQueueEntry,
 } from "./merge-queue";
 export type { LeaveMergeQueueResult } from "./merge-queue";
-export {
-  checkGitHubSignature,
-  deliveryBody,
-  GITHUB_APP_EVENTS,
-  hasGitHubSignatureFormat,
-} from "./webhook";
+export { checkGitHubSignature, GITHUB_APP_EVENTS, hasGitHubSignatureFormat } from "./webhook";
 export type { SignatureCheck } from "./webhook";
 export { signAppJwt } from "./jwt";
 export {
@@ -113,7 +108,6 @@ export {
   TOKEN_TTL_SKEW_MS,
 } from "./types";
 export type { GitHubClient, CiCheckState } from "./types";
-export type { GitHubDelivery } from "./webhook";
 export type { GitHubBinding } from "./binding";
 
 export { deleteRemoteBranch } from "./stopped";

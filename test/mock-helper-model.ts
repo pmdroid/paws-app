@@ -4,6 +4,10 @@ import type { Db } from "../src/db";
 import { tempHome } from "./helpers";
 import { savedProviderKey } from "./saved-provider-key";
 
+import { helperText } from "../src/plugins/api";
+export const mockGeneration = (model: MockLanguageModelV4) =>
+  helperText(() => model, { auth: "bearer", noCredit: /credit/ });
+
 export function mockHelperModel(store: Db, workspaceId: string) {
   const answers: string[] = [];
   const prompts: string[] = [];
@@ -29,7 +33,7 @@ export function mockHelperModel(store: Db, workspaceId: string) {
       };
     },
   });
-  const host = { store, model, secretsDir: tempHome() };
+  const host = { store, model: mockGeneration(model), secretsDir: tempHome() };
   async function enable() {
     await savedProviderKey(store, host.secretsDir, {
       workspaceId,

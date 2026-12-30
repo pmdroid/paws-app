@@ -2,7 +2,7 @@ import type { MemberGitHubIdentity, RepositoryPermission } from "../core";
 import type { GitExec } from "../git";
 import type { CiRerunClaims, CiRerunResult, LaneGit, PullCi, PullMergeable } from "./merge-api";
 export type * from "./merge-api";
-import type { CodeHost } from "./code-host-api";
+import type { CodeHost, HostFeedback } from "./code-host-api";
 type Call = { signal?: AbortSignal };
 type OnBranch = Call & { branch: string };
 type OnPull = Call & { number: number };
@@ -144,5 +144,5 @@ export type PublicationGuard = Readonly<{
 
 export type FeedbackBatch = {
   source: "review" | "inline" | "conversation";
-  entries: readonly unknown[];
+  entries: readonly HostFeedback[];
 };

@@ -780,6 +780,7 @@ export function createRunnerWork(options: {
         providerLaunch?: boolean;
         closeoutStopLimits?: boolean;
         testRetries?: boolean;
+        languages?: boolean;
       } = {},
     ): Promise<RunnerCommandEnvelope[]> {
       const result = await store.transaction(function* (q) {
@@ -848,7 +849,10 @@ export function createRunnerWork(options: {
               payload.type === "run" && payload.closeoutStopLimits && !supports.closeoutStopLimits;
             const omitTestRetries =
               payload.type === "checks" && payload.testRetries && !supports.testRetries;
-            if (alias || omitStopLimits || omitTestRetries) {
+            // Why: Earlier runners reject unknown fields, including an empty language list.
+            const omitLanguages = "languages" in payload && !supports.languages;
+            if (alias || omitStopLimits || omitTestRetries || omitLanguages) {
+              if (omitLanguages) delete payload.languages;
               if (omitTestRetries) delete payload.testRetries;
               if (omitStopLimits) delete payload.closeoutStopLimits;
               found.push(runnerCommandEnvelope(payload));

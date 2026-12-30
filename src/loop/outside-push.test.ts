@@ -1,3 +1,4 @@
+import { deliverGitHub, verifiedFixture } from "../../test/github-delivery";
 import { expect, test } from "bun:test";
 import {
   applyWorkItemEvent,
@@ -17,7 +18,6 @@ import { findOpenQuestion } from "../questions";
 import { JOB_KIND } from "../core";
 import { askRiskApproval } from "./risk-approval";
 import { tempStore } from "../../test/pglite";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import { outsidePushDelivery } from "./outside-push";
 import type { PullCommentFilter } from "./pull-comments";
 
@@ -71,9 +71,9 @@ test.each([
   ["missing head repository ID", {}],
   ["string head repository ID", { id: "1" }],
   ["different head repository ID", { id: 2 }],
-] as const)("outside-push delivery refuses a %s", (_label, headRepo) => {
-  const { event, payload } = delivery("d-1", "their-head", undefined, undefined, headRepo);
-  expect(outsidePushDelivery(event, JSON.parse(payload))).toBeNull();
+] as const)("outside-push delivery refuses a %s", async (_label, headRepo) => {
+  const fixture = delivery("d-1", "their-head", undefined, undefined, headRepo);
+  expect(outsidePushDelivery(await verifiedFixture(fixture))).toBeNull();
 });
 
 async function thoughts(store: Awaited<ReturnType<typeof setup>>) {
@@ -90,9 +90,9 @@ test("an outside push posts one thought and one follow-up to a running item, als
     return true;
   };
   try {
-    await acceptGitHubDelivery(store.db, delivery("d-1", "their-head"), 2_000, filter, followUp);
-    await acceptGitHubDelivery(store.db, delivery("d-1", "their-head"), 2_100, filter, followUp);
-    await acceptGitHubDelivery(store.db, delivery("d-2", "their-head"), 2_200, filter, followUp);
+    await deliverGitHub(store.db, delivery("d-1", "their-head"), 2_000, filter, followUp);
+    await deliverGitHub(store.db, delivery("d-1", "their-head"), 2_100, filter, followUp);
+    await deliverGitHub(store.db, delivery("d-2", "their-head"), 2_200, filter, followUp);
     const rows = await thoughts(store);
     expect(rows.map((row) => row.idempotencyKey)).toEqual(["outside-push:eng-1:their-head"]);
     expect(rows[0]!.payload).toMatchObject({
@@ -115,7 +115,7 @@ test("an outside push to an item that is not running posts only the thought", as
   const store = await setup(false);
   const followUps: string[] = [];
   try {
-    await acceptGitHubDelivery(store.db, delivery("d-1", "their-head"), 2_000, filter, (id) => {
+    await deliverGitHub(store.db, delivery("d-1", "their-head"), 2_000, filter, (id) => {
       followUps.push(id);
       return true;
     });
@@ -134,15 +134,15 @@ test("the candidate head, the Paws app's own push and other actions are not outs
     return true;
   };
   try {
-    await acceptGitHubDelivery(store.db, delivery("d-1", "paws-head"), 2_000, filter, followUp);
-    await acceptGitHubDelivery(
+    await deliverGitHub(store.db, delivery("d-1", "paws-head"), 2_000, filter, followUp);
+    await deliverGitHub(
       store.db,
       delivery("d-2", "app-head", { login: "paws-app[bot]", type: "Bot" }),
       2_000,
       filter,
       followUp,
     );
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       store.db,
       delivery("d-3", "other-head", undefined, "opened"),
       2_000,
@@ -180,7 +180,7 @@ test("a person moving the head closes approval and checks their commit before as
     };
     const first = await acceptAndAsk(2000);
     const push = (id: string, sender?: { login: string; type: string }) =>
-      acceptGitHubDelivery(db, delivery(id, head, sender), 3000, filter);
+      deliverGitHub(db, delivery(id, head, sender), 3000, filter);
     await push("bot", { login: "paws-app[bot]", type: "Bot" });
     expect((await findOpenQuestion(db, first.sessionId))?.id).toBe(first.id);
     await push("other");

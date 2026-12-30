@@ -1,3 +1,4 @@
+import type { CodeHostDelivery } from "../plugins";
 import {
   getWorkItemRepositorySteps,
   getWorkItemSteps,
@@ -16,34 +17,19 @@ export const TOOLCHAIN_MERGED_REASON = "toolchain_merged";
 
 type ToolchainMerge = { owner: string; repo: string; mergedAt: number | null };
 
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-export function toolchainMerge(event: string, body: unknown): ToolchainMerge | null {
-  const payload = record(body);
-  const repository = record(payload.repository);
-  const pull = record(payload.pull_request);
-  const head = record(pull.head);
-  const base = record(pull.base);
-  const name = repository.full_name;
+export function toolchainMerge({ repository, detail }: CodeHostDelivery): ToolchainMerge | null {
   if (
-    event !== "pull_request" ||
-    payload.action !== "closed" ||
-    pull.merged !== true ||
-    typeof name !== "string" ||
-    head.ref !== TOOLCHAIN_BRANCH ||
-    record(head.repo).full_name !== name ||
-    base.ref !== (repository.default_branch ?? "main") ||
-    record(base.repo).full_name !== name
+    detail.kind !== "change" ||
+    detail.action !== "merged" ||
+    !repository ||
+    detail.branch !== TOOLCHAIN_BRANCH ||
+    detail.headRepository !== repository ||
+    detail.base !== (detail.defaultBranch ?? "main") ||
+    detail.baseRepository !== repository
   )
     return null;
-  const [owner, repo] = name.split("/");
-  if (!owner || !repo) return null;
-  const mergedAt = typeof pull.merged_at === "string" ? Date.parse(pull.merged_at) : NaN;
-  return { owner, repo, mergedAt: Number.isNaN(mergedAt) ? null : mergedAt };
+  const [owner, repo] = repository.split("/");
+  return owner && repo ? { owner, repo, mergedAt: detail.mergedAt } : null;
 }
 
 export function* resumeToolchainWaitsSteps(

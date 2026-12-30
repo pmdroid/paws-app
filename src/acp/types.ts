@@ -179,6 +179,7 @@ export interface RunAgentOptions {
   };
   addRepository?: (repository: unknown) => Promise<HostToolResult>;
   addRepositories?: true;
+  languages?: import("../plugins").LanguageMatch[];
   runtimes?: () => Promise<{
     runtimes: Array<{ tool: string; version: string }>;
     notices: string[];

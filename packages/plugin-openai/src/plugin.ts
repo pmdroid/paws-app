@@ -1,3 +1,4 @@
+import { helpers } from "./helpers";
 import { definePlugin, makerProvider, PLUGIN_API_VERSION } from "../../../src/plugins/api";
 import { chatgptPlan } from "./chatgpt-plan";
 
@@ -11,9 +12,10 @@ export const createProvider = (
         kind: "inference-provider",
         name: "openai",
         apiVersion: PLUGIN_API_VERSION,
-        implementationVersion: "0.2.0",
+        implementationVersion: "0.3.0",
         needs: [],
       }),
+      helpers,
       label: "OpenAI",
       signIns: [chatgptPlan(...plan)],
       key: {

@@ -1,7 +1,7 @@
+import { deliverGitHub } from "../github-delivery";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../../src/core";
 import { listJobs } from "../../src/db";
-import { acceptGitHubDelivery } from "../../src/loop";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
@@ -33,7 +33,7 @@ export default {
       seen.deliveredReads = readinessReads();
       ci.pending = false;
       const branch = proof.github.opened[0]!.head;
-      seen.woke = await acceptGitHubDelivery(
+      seen.woke = await deliverGitHub(
         proof.store,
         {
           deliveryId: "check-run-completed",

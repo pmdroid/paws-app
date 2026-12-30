@@ -1,3 +1,5 @@
+import { createModelsDev } from "../packages/plugin-models-dev/src";
+import { createSharedCatalog } from "../src/model-prices";
 import { ownAgents } from "./plugin-sources";
 import { afterEach, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
@@ -232,12 +234,17 @@ test("the catalog reports the agent's default model and effort", async () => {
   expect(catalog?.models.find((model) => model.id === "opus")?.fast).toBe(true);
 });
 
-function models(db: Awaited<ReturnType<typeof fixture>>["db"], fetch?: typeof globalThis.fetch) {
+function models(db: Awaited<ReturnType<typeof fixture>>["db"], request: () => Promise<Response>) {
   const work = createRunnerWork({
     store: db,
     eventKey: Buffer.alloc(32, 7),
   });
-  return createRunnerModels({ store: db, work, agents: ownAgents, ...(fetch ? { fetch } : {}) });
+  return createRunnerModels({
+    store: db,
+    work,
+    agents: ownAgents,
+    publicCatalog: createSharedCatalog(() => createModelsDev(request)),
+  });
 }
 
 test("without runner catalogs the bundled choices stand in for claude and codex", async () => {
@@ -297,7 +304,7 @@ test("models.dev ids join the bundled lists and a failed refresh keeps the last 
       openai: { models: { c: { id: "gpt-6.1-sol" }, d: { id: "gpt-7" }, e: { id: "o9" } } },
       xai: { models: { f: { id: "grok-5" } } },
     });
-  const catalog = models(db, (async () => answer()) as unknown as typeof fetch);
+  const catalog = models(db, async () => answer());
   const ids = async () =>
     (await catalog.read(principal)).map((entry) => entry.models.map((model) => model.id));
   await catalog.refreshDefaults();

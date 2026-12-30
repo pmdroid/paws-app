@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-language-rust",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Rust toolchain and test support for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Rust",
+    "entry": "src/index.ts"
+  }
+}

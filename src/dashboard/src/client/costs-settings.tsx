@@ -148,7 +148,7 @@ function MonthlyBudget() {
   const { data, message, retry } = useResource(loadBudget);
   return (
     <section aria-label="Monthly budget" className="mb-4">
-      <SettingsSection help="The budget counts paid agent usage and VM costs each UTC month. Subscription usage and estimates from models.dev are excluded. VM costs update after each UTC day. Leave the field blank for no budget.">
+      <SettingsSection help="The budget counts paid agent usage and VM costs each UTC month. Subscription usage and estimates from catalog prices are excluded. VM costs update after each UTC day. Leave the field blank for no budget.">
         Monthly budget
       </SettingsSection>
       <p className="ds-hint mb-3">Admins get warnings at 50%, 80% and 100%. Work continues.</p>
@@ -469,7 +469,7 @@ function Prices() {
     <section aria-label="Prices" className="mt-4">
       <SettingsRow
         label="Prices"
-        help="Paws uses the cost reported by the agent. If a turn has no cost, Paws estimates it from token prices on models.dev. Unlisted models have an unknown cost. Each VM plugin supplies its rates."
+        help="Paws uses the cost reported by the agent. If a turn has no cost, Paws estimates it from token prices in the model catalog. Unlisted models have an unknown cost. Each VM plugin supplies its rates."
       >
         Reported or estimated
       </SettingsRow>
