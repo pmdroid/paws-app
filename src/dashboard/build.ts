@@ -71,6 +71,7 @@ for (const [page, script] of [
 }
 
 const assets = join(dist, "assets");
+await copyFile(join(root, "src/client/onboarding.svg"), join(assets, "onboarding.svg"));
 for (const name of await readdir(assets)) {
   if (!/\.(?:js|css|json|svg|txt)$/.test(name)) continue;
   const path = join(assets, name);

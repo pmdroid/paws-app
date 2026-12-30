@@ -182,7 +182,17 @@ export function createGitHubIssueRoutes(
   resolve: Resolve,
   github: GitHubIssueCalls,
   tracker: RepositoryTracker,
+  verifyHostDelivery: (workspaceId: string) => Promise<boolean>,
 ) {
+  const waiting = "Confirm a signed delivery to the active GitHub webhook before taking issues.";
+  const verified = async (workspaceId: string) => {
+    try {
+      return await verifyHostDelivery(workspaceId);
+    } catch (error) {
+      journalCaught(error, "githubIssues.delivery", null);
+      return false;
+    }
+  };
   const { definition } = tracker;
   const routes = new Map<string, string | null>();
   /* Why: The page says what waits for a restart. A repository starts with the values from then. */
@@ -291,6 +301,7 @@ export function createGitHubIssueRoutes(
         : [];
       if (connection) await followRenames(workspaceId, connection.generation, connected);
       const shown = repositories.filter((name) => connected.includes(name));
+      const ready = await verified(workspaceId);
       const { checked, values } = await store.run(function* (q) {
         return {
           checked: yield* checkedSteps(q, workspaceId),
@@ -299,6 +310,7 @@ export function createGitHubIssueRoutes(
       });
       return Promise.all(
         shown.map(async (repository) => {
+          if (!ready) return { repository, note: waiting };
           const own = values.get(repository);
           if (own?.takeIssues !== true) return { repository };
           const saved = checked.find((row) => row.repository === repository);
@@ -332,6 +344,7 @@ export function createGitHubIssueRoutes(
       if (problem) refuse(problem);
       const current = REPOSITORY.test(repository) ? await resolve(workspaceId, repository) : null;
       if (!current) return refuse(NOT_CONNECTED);
+      if (!(await verified(workspaceId))) return refuse(waiting);
       const on = await selected(workspaceId);
       // Invariant: New labels alone don't move the time from which issues count.
       if (on.some(({ saved }) => saved.repository === repository && matches(current, saved)))
@@ -361,8 +374,10 @@ export function createGitHubIssueRoutes(
   async function register(workspaceId: string, saved: Checked, values: PluginValues) {
     const { repository, repositoryId } = saved;
     const original = await resolve(workspaceId, repository);
-    if (!matches(original, saved)) return;
+    if (!matches(original, saved) || !(await verified(workspaceId))) return;
     const access = async () => {
+      /* Invariant: Delivery can be disabled or its credentials changed after startup. */
+      if (!(await verified(workspaceId))) return null;
       if (
         !(await selected(workspaceId)).some(
           ({ saved: now }) => now.repository === repository && now.since === saved.since,

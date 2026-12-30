@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, like, type SQL } from "drizzle-orm";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -363,4 +363,20 @@ export function* questionAnswererNameSteps(q: Q, answeredBy: string): Steps<stri
       .limit(1),
   );
   return row?.name ?? null;
+}
+
+export function* activeQuestionsWithPrefixSteps(q: Q, prefix: string, id?: string) {
+  const t = q.t.question;
+  const query = q.orm
+    .select({ id: t.id, itemId: t.itemId, reason: t.reason })
+    .from(t)
+    .where(
+      and(
+        like(t.reason, prefix + "%"),
+        isNull(t.cancelledAt),
+        inArray(t.status, ["open", "queued"]),
+        id ? eq(t.id, id) : undefined,
+      ),
+    );
+  return yield* q.all(id ? query.for("update") : query);
 }

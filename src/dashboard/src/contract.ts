@@ -1398,6 +1398,7 @@ export interface OverviewIssue extends Pick<
   | "activeMs"
   | "currentPhase"
 > {
+  message?: { id: number; at: string; preview: string };
   repository?: string;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
@@ -1413,6 +1414,7 @@ export interface OverviewIssue extends Pick<
 export interface OverviewQuestion {
   undeliveredTo?: string;
   id: string;
+  askedAt?: string;
   itemId: string;
   title: string;
   linkAsk:
@@ -1426,6 +1428,7 @@ export function overviewQuestion({
   id,
   itemId,
   title,
+  askedAt,
   linkAsk,
   undeliveredTo,
 }: StatusQuestion): OverviewQuestion {
@@ -1434,6 +1437,7 @@ export function overviewQuestion({
     id,
     itemId,
     title,
+    askedAt,
     ...(undeliveredTo ? { undeliveredTo } : {}),
     linkAsk: linkAsk
       ? {
@@ -1560,6 +1564,14 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     pr: readPr(body.pr, `${path}.pr`),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...optional("message", (inputMessage, at) => {
+      const message = object(inputMessage, at);
+      return {
+        id: count(message, "id", at),
+        at: dateString(message, "at", at),
+        preview: text(message, "preview", at),
+      };
+    }),
     ...listContext(body, path),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
@@ -1638,6 +1650,7 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
       ? {}
       : { undeliveredTo: text(body, "undeliveredTo", path) }),
     title: string(body, "title", path),
+    ...(body.askedAt === undefined ? {} : { askedAt: dateString(body, "askedAt", path) }),
     linkAsk:
       ask === null
         ? null

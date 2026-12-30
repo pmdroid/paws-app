@@ -13,6 +13,7 @@ import {
   markRun,
   saveCandidateRiskSteps,
   recordAccountObservation,
+  recordSessionActivitySteps,
   upsertCloseoutStep,
   type Db,
   type Job,
@@ -348,6 +349,44 @@ describe("overview resource", () => {
     expect(detail.some((sql) => /"setup_recorded_at"/.test(sql))).toBe(true);
     expect(overview.length).toBeLessThan(detail.length);
     expect(body).not.toContain("check output that only the issue page reads");
+  });
+
+  test("bounds inbox previews and isolates each issue, including shared sessions", async () => {
+    const db = await fixture();
+    const post = (itemId: string, sourceKey: string, body: string, now: number) =>
+      db.run((q) =>
+        recordSessionActivitySteps(q, {
+          itemId,
+          sessionId: "s1",
+          sourceKey,
+          body,
+          kind: "thought",
+          now,
+        }),
+      );
+    await post("ENG-1", "paws-action:message:1", "first", NOW - 5);
+    await post("ENG-1", "post:update:a", "a".repeat(320), NOW - 4);
+    await post("ENG-1", "post:notice:b", "hidden notice", NOW - 3);
+    await post("ENG-2", "post:update:c", "second issue", NOW - 2);
+    const response = await createLiveStatusProvider(db, {
+      now: () => new Date(NOW),
+      env: {},
+      sessionIds: ["s1"],
+    }).overview();
+    expect(parseOverviewResponse(response).ok).toBe(true);
+    expect(response.issues.find((item) => item.id === "ENG-1")?.message?.preview).toBe(
+      "a".repeat(240),
+    );
+    expect(response.issues.find((item) => item.id === "ENG-2")?.message?.preview).toBe(
+      "second issue",
+    );
+    const hidden = await createLiveStatusProvider(db, {
+      now: () => new Date(NOW),
+      env: {},
+      sessionIds: [],
+    }).overview();
+    expect(hidden.issues).toEqual([]);
+    expect(JSON.stringify(hidden)).not.toContain("second issue");
   });
 
   test("lists only the reader's sessions", async () => {

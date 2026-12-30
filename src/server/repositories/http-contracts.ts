@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localRepositoryContracts } from "../../local-repositories";
 import { errorBody, route, type RouteContract } from "../../http-contract";
 
 const setup = "/api/workspaces/repository-setup";
@@ -30,6 +31,7 @@ const catalog = z.object({
   signedIn: z.literal(true),
   mappings,
   setupId: z.string().optional(),
+  generation: z.number().optional(),
   login: z.string().optional(),
   installations: z
     .array(z.object({ id: z.string(), account: z.string(), missingPermissions }))
@@ -53,6 +55,23 @@ const setupErrors = {
   409: errorBody.extend({ code: z.literal("signin_required").optional() }),
 };
 export const repositorySetupContracts = {
+  policy: route({
+    method: "PATCH",
+    path: setup,
+    summary: "Inspect or explicitly propose missing project policy files",
+    request: z.strictObject({
+      repository: z
+        .string()
+        .max(256)
+        .regex(/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/),
+      proposal: localRepositoryContracts.inspect.request.shape.proposal,
+      approval: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+    }),
+    responses: { 200: localRepositoryContracts.inspect.responses[200], ...setupErrors },
+  }),
   catalog: route({
     method: "GET",
     path: setup,
@@ -73,6 +92,7 @@ export const repositorySetupContracts = {
     request: z.strictObject({
       installationId: z.string().nullish(),
       setupId: z.string().optional(),
+      expectedGeneration: z.number().int().nonnegative().optional(),
       mappings: z.array(mappings.element.strict()).max(100),
     }),
     responses: {

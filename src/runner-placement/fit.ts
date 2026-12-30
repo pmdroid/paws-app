@@ -13,6 +13,7 @@ import {
   bindingAccountHealthSteps,
   agentAccountNameSteps,
   getRunnerSteps,
+  runnerNameSteps,
   runnerAgentCurrentVersionSteps,
   getWorkItemRepositorySteps,
   itemRunProfileSteps,
@@ -433,7 +434,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
   const runners: ItemRunnerVerdict[] = [];
   for (const runner of eligible) {
     if (!isInRunnerScope(runner.reason)) continue;
-    const name = (yield* getRunnerSteps(q, runner.id))?.name ?? runner.id;
+    const name = (yield* runnerNameSteps(q, runner.id)) ?? "the runner";
     const verdict = (
       rejection: string | null,
       hostConfig: ItemRunnerVerdict["hostConfig"],

@@ -951,7 +951,11 @@ test("checks take the slot their item's finished turn left, and another item wai
         "Runner placement failed",
         expect.objectContaining({
           rejected: [
-            "fixture: no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
+            {
+              runnerId: f.runnerId,
+              detail:
+                "no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
+            },
           ],
         }),
       );

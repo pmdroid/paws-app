@@ -98,7 +98,7 @@ export function runnerWaitReason(runner: WaitingRunner | null, now: number): str
     return null;
   }
   if (runner.revoked || runner.status === "revoked")
-    return `Waiting: runner ${runner.name} is revoked. Pair it again on the Runners page.`;
+    return "Waiting for a runner. The previous runner was removed.";
   if (runner.status === "paused")
     return `Waiting: runner ${runner.name} is paused. Resume it on the Runners page.`;
   if (runner.lastSeenAt === null || runner.lastSeenAt <= now - RUNNER_OFFLINE_MS)

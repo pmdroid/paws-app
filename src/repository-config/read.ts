@@ -1,3 +1,4 @@
+import { untilAborted } from "../core";
 import { setImmediate, setTimeout } from "node:timers/promises";
 import {
   mainTestChecks,
@@ -16,7 +17,11 @@ import {
 } from "./parse";
 
 // Invariant: Reads the file at the newest `main` unless a commit is given.
-export type RepositoryConfigReader = (repo: string, commit?: string) => Promise<RepositoryConfig>;
+export type RepositoryConfigReader = (
+  repo: string,
+  commit?: string,
+  signal?: AbortSignal,
+) => Promise<RepositoryConfig>;
 
 export async function readRepositoryConfig(
   repo: string,
@@ -61,13 +66,17 @@ export async function readMirrorRepositoryConfig(
   mirror: string,
   remote?: Parameters<typeof trustedMainFile>[2],
   commit?: string,
+  signal = AbortSignal.timeout(60_000),
 ): Promise<RepositoryConfig> {
+  signal.throwIfAborted();
   const key = commit === undefined ? mirror : `${mirror} ${commit}`;
   let pending = reads.get(remote);
   if (!pending) reads.set(remote, (pending = new Map()));
   const existing = pending.get(key);
-  if (existing) return existing;
-  const read = trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote, commit).then((file) => {
+  if (existing) return untilAborted(signal, () => existing);
+  const read = untilAborted(signal, () =>
+    trustedMainFile(mirror, REPOSITORY_CONFIG_PATH, remote, commit),
+  ).then((file) => {
     let values: Record<string, unknown> | undefined;
     const config = repositoryConfigFrom(file, (plugins) => {
       values = plugins;

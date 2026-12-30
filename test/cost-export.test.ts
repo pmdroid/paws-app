@@ -130,7 +130,13 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     expect(await facts()).toEqual([{ name: "Latest runs", text: "No exports yet." }]);
     let daily: JobHandler = () => {};
     let clock = time;
-    const loop = { register: (_: string, run: JobHandler) => void (daily = run) };
+    const jobContext = { signal: new AbortController().signal } as JobContext;
+    const loop = {
+      register: (_: string, run: JobHandler, maxMs?: number) => {
+        expect(maxMs).toBe(60 * 60_000);
+        daily = run;
+      },
+    };
     await registerCostExport(
       db,
       loop,
@@ -140,7 +146,7 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
     );
     const [job] = await listJobs(db);
     expect(job?.runAt).toBe(time + 3_600_000);
-    await daily(job!, {} as JobContext);
+    await daily(job!, jobContext);
     expect(files.size).toBe(0);
     await savePluginValues(db, exporter.definition, "workspace", { enabled: true });
     expect(await press("check")).toMatchObject({ state: "working" });
@@ -171,15 +177,15 @@ test.each(["bundled", "packaged"])(title, async (copy) => {
       expect(await parquetReadObjects({ file: empty })).toEqual([]);
     }
     fail = true;
-    await daily(job!, {} as JobContext);
+    await daily(job!, jobContext);
     fail = false;
     for (let i = 0; i < 12; i++) await press("run");
     expect(await facts()).toHaveLength(10);
     files.clear();
-    await daily({ ...job!, payload: { day: Date.parse(to) } }, {} as JobContext);
+    await daily({ ...job!, payload: { day: Date.parse(to) } }, jobContext);
     expect(files.size).toBe(8);
     files.clear();
-    await daily({ ...job!, payload: { day: Date.parse("2026-12-06") } }, {} as JobContext);
+    await daily({ ...job!, payload: { day: Date.parse("2026-12-06") } }, jobContext);
     expect(files.size).toBe(6);
     expect(parquet("agent_usage", "2026-12-04")).toBeDefined();
     fail = true;

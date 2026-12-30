@@ -73,7 +73,7 @@ async function fillIn(page: Page, people = "team-leads.csv"): Promise<void> {
 export default [
   {
     name: "new-work-schedules",
-    path: "/issues",
+    path: "/issues?view=list",
     api: {
       ...api,
       "/api/work/proposals": {
@@ -111,14 +111,14 @@ export default [
   },
   {
     name: "issue-start",
-    path: "/issues",
+    path: "/issues?view=list",
     widths: [1440, 1024, 390],
     api: { ...api, "/api/issue-starts": { trackers: [WIDGET_TRACKER] } },
     act: openIssueStart,
   },
   {
     name: "issue-start-trackers",
-    path: "/issues",
+    path: "/issues?view=list",
     api: {
       ...api,
       "/api/issue-starts": {
@@ -135,10 +135,10 @@ export default [
     },
     act: openIssueStart,
   },
-  { name: "new-work", path: "/issues", api, act: async (page) => await fillIn(page) },
+  { name: "new-work", path: "/issues?view=list", api, act: async (page) => await fillIn(page) },
   {
     name: "new-work-local",
-    path: "/",
+    path: "/issues",
     widths: [1440, 390],
     api: {
       ...api,
@@ -169,7 +169,7 @@ export default [
   },
   {
     name: "new-work-local-folders",
-    path: "/",
+    path: "/issues",
     widths: [1440, 390],
     api: {
       ...api,
@@ -204,7 +204,7 @@ export default [
   },
   {
     name: "new-work-local-folder-picker",
-    path: "/",
+    path: "/issues",
     widths: [1440, 390],
     api: {
       ...api,
@@ -283,14 +283,13 @@ export default [
       },
     },
     act: async (page) => {
-      await page.locator('[data-panel-open="new-work-panel"]').click();
-      await page.locator('[data-proposal-item="proposal-2"] [data-proposal-action="edit"]').click();
-      await page.locator("[data-proposals]").scrollIntoViewIfNeeded();
+      await page.getByRole("button", { name: "Edit backlog item PAWS-2" }).click();
+      await expect(page.locator("[data-backlog-edit]")).toContainText("Editing PAWS-2");
     },
   },
   {
     name: "new-work-recovered-draft",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => {
       await fillIn(page);
@@ -306,7 +305,7 @@ export default [
   },
   {
     name: "new-work-template",
-    path: "/issues",
+    path: "/issues?view=list",
     api: {
       ...api,
       "/api/work": {
@@ -334,7 +333,7 @@ export default [
   },
   {
     name: "new-work-error",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => {
       await page.route("**/api/work", async (route) =>

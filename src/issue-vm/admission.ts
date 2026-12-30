@@ -41,6 +41,15 @@ export function* issueVmAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
       reason: "provider_hold",
       message: issueVmHoldReason(hold),
     } satisfies IssueVmAdmission as IssueVmAdmission;
+  const limit = yield* issueVmLimitSteps(q, input);
+  if (limit) return limit;
+  return (yield* issueVmSpendCheckSteps(q, input)) as IssueVmAdmission;
+}
+
+export function* issueVmLimitSteps(
+  q: Q,
+  input: { workspaceId: string; memberUserId: string; at: number },
+) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const settings = issueVmSettings(configFromSections(sections).issueVm);
   const granted = yield* activeIssueVmGrantLimitSteps(q, input);
@@ -52,7 +61,7 @@ export function* issueVmAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
       reason: "member_limit",
       limit: memberLimit,
       inUse: memberInUse,
-    } satisfies IssueVmAdmission as IssueVmAdmission;
+    } as const;
   const workspaceInUse = yield* issueVmsInUseSteps(q, { workspaceId: input.workspaceId });
   if (workspaceInUse >= settings.workspaceMax)
     return {
@@ -60,8 +69,8 @@ export function* issueVmAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
       reason: "workspace_limit",
       limit: settings.workspaceMax,
       inUse: workspaceInUse,
-    } satisfies IssueVmAdmission as IssueVmAdmission;
-  return (yield* issueVmSpendCheckSteps(q, input)) as IssueVmAdmission;
+    } as const;
+  return null;
 }
 
 export function* issueVmAllowanceSteps(

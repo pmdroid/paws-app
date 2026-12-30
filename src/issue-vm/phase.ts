@@ -1,5 +1,5 @@
 import {
-  currentItemSlotWaitSteps,
+  currentItemQueueWaitSteps,
   itemStartWaitSteps,
   latestItemIssueVmSteps,
   runnerStandingSteps,
@@ -98,7 +98,7 @@ export function* itemIssueVmStatusSteps(
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   const wait =
     placementWait === undefined && (!vm || vm.deletedAt !== null)
-      ? yield* currentItemSlotWaitSteps(q, itemId)
+      ? yield* currentItemQueueWaitSteps(q, itemId)
       : placementWait
         ? { line: placementWait, since: now }
         : null;

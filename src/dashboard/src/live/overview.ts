@@ -3,6 +3,7 @@ import {
   itemRepositoryNamesSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
+  latestSessionMessagesSteps,
   listCloseoutProgressStatesSteps,
   listConfirmedMergeShasSteps,
   listItemHoldsSteps,
@@ -34,6 +35,7 @@ import type {
   StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
+import { isPawsSession } from "./session";
 import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
 import {
@@ -59,6 +61,8 @@ import {
   questionsFor,
   queueOf,
   outboxForRecords,
+  indexActivityRows,
+  recentAgentMessage,
   iso,
   readPushOutages,
   runState,
@@ -129,6 +133,7 @@ export async function readOverview(
     generatedAt,
     facts,
     rows,
+    activityIndex: indexActivityRows(rows),
     changed,
     jobs,
     progress: await store.run(listCloseoutProgressStatesSteps),
@@ -205,6 +210,10 @@ function* overviewReadsSteps(
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
+    messages: yield* latestSessionMessagesSteps(
+      q,
+      records.map((record) => ({ id: record.id, pawsOnly: isPawsSession(record) })),
+    ),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
       records.flatMap((record) => (record.state === "running" ? (record.currentRunId ?? []) : [])),
@@ -219,6 +228,7 @@ type IssueContext = {
   generatedAt: string;
   facts: ReadonlyMap<string, WorkItemFact>;
   rows: readonly OutboxRow[];
+  activityIndex: ReturnType<typeof indexActivityRows>;
   changed: ReadonlyMap<string, number>;
   jobs: readonly Job[];
   progress: readonly CloseoutProgressState[];
@@ -248,6 +258,9 @@ function overviewIssue(
   const mergeDetail =
     record.state === "merge_queue" ? mergeWait(mergeJob(record.id, context.jobs))?.message : null;
   const blockers = blockersFrom(reads, record);
+  const message =
+    reads.messages.get(record.id) ??
+    recentAgentMessage(record, context.storedRuns.get(record.id) ?? [], context.activityIndex);
   const held = heldOf(record, context.holds);
   const history = historyFrom(
     record,
@@ -273,8 +286,9 @@ function overviewIssue(
   return {
     id,
     title: textOr(record.title, id),
+    ...(message ? { message } : {}),
     repository: reads.names.get(record.id) ?? place?.repository,
-    ...(record.state === "paused" ||
+    ...(["paused", "running", "queued", "verifying"].includes(record.state) ||
     (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)
       ? { workItemId: record.id, version: record.version }
       : {}),

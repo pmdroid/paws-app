@@ -18,7 +18,6 @@ import {
   mergeStallFactsSteps,
   mergedPathsSinceSteps,
   metricMinutesSteps,
-  orphanedBlockerFactsSteps,
   listStartupPausesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
@@ -35,7 +34,6 @@ import {
   type FailureOccurrence,
   type MergedPaths,
   type MetricMinuteRow,
-  type OrphanedBlockerRow,
   type StartupPause,
   type QuotaExhaustionFacts,
   type FailedWorkspaceKey,
@@ -63,7 +61,6 @@ export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
 export const IDLE_FREE_SLOTS = 2;
 export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
-export const ORPHANED_BLOCKER_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -222,29 +219,6 @@ function idleCapacity(
       count: facts.freeSlots,
     },
   ];
-}
-
-export function orphanedBlockers(rows: readonly OrphanedBlockerRow[], now: number): Alert[] {
-  const groups = new Map<string, { row: OrphanedBlockerRow; blocked: string[]; since: number }>();
-  for (const row of rows) {
-    const since = Math.max(row.heldSince, row.endedAt);
-    if (now - since < ORPHANED_BLOCKER_MS) continue;
-    const found = groups.get(row.blocker) ?? { row, blocked: [], since };
-    if (!found.blocked.includes(row.blocked)) found.blocked.push(row.blocked);
-    groups.set(row.blocker, { ...found, since: Math.min(found.since, since) });
-  }
-  return [...groups.values()].map(({ row, blocked, since }) => {
-    const listed = [...blocked].sort().slice(0, 5).join(", ");
-    const more = blocked.length - 5;
-    return {
-      id: `orphaned_blocker:${row.blocker}`,
-      severity: "warning",
-      title: `${row.blocker} has no live Paws item (${row.state} ${new Date(row.endedAt).toISOString().slice(11, 16)}) and blocks ${listed}${more > 0 ? ` and ${more} more` : ""}`,
-      detail: `${blocked.length === 1 ? "1 queued item waits" : `${blocked.length} queued items wait`} on ${row.blocker}, whose latest Paws item is ${row.state}. Delegate ${row.blocker} again or remove the blocking relation.`,
-      since,
-      count: blocked.length,
-    };
-  });
 }
 
 function duration(ms: number): string {
@@ -881,8 +855,6 @@ export async function readAlerts(
       deadOutbox: now - DEAD_OUTBOX_WINDOW_MS,
     }),
   );
-  const orphans = orphanedBlockers(await db.run((q) => orphanedBlockerFactsSteps(q)), now);
-  const sessionAlerts = new Map(orphans.map((alert) => [alert.id, alert]));
   const quota = await db.run((q) => quotaExhaustionFactsSteps(q));
   const merges = await db.run((q) => mergeStallFactsSteps(q));
   const stuckBefore = now - 120 * MINUTE_MS;
@@ -968,7 +940,6 @@ export async function readAlerts(
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
     ...idleCapacity(facts, now),
-    ...sessionAlerts.values(),
     ...agentQuotaExhausted(quota, now),
     ...mergeStalled(merges, now),
     ...stuck

@@ -184,7 +184,78 @@ async function verifyAlerts() {
 }
 
 const REFUSAL = "Your GitHub account can't read acme/widgets.";
+async function checkOnboarding(width: number, role: "member" | "admin") {
+  const member = role === "member";
+  const page = await open(width, member ? f.cookie : f.adminCookie);
+  const writes: string[] = [];
+  current = `onboarding-${role}@${width}`;
+  let progress = {
+    status: "active",
+    revision: 1,
+    preset: "local",
+    resumeAt: member ? "workspace" : "workflow",
+  };
+  await page.route("**/api/auth/session", async (route) => {
+    const session = await route.fetch();
+    await route.fulfill({
+      response: session,
+      json: { ...(await session.json()), onboarding: progress },
+    });
+  });
+  await page.route("**/api/setup/onboarding", async (route) => {
+    const change = route.request().postDataJSON();
+    expect(change.expectedRevision).toBe(progress.revision);
+    expect(change.role).toBe(role);
+    progress = {
+      ...progress,
+      status: change.status,
+      resumeAt: change.resumeAt,
+      revision: progress.revision + 1,
+    };
+    await route.fulfill({ json: progress });
+  });
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== "GET" && path.startsWith("/api/")) writes.push(path);
+  });
+  try {
+    await page.goto(f.origin + "/dashboard");
+    const guide = page.locator("dialog.paws-guide");
+    const titles = member
+      ? [/^Welcome to /, /^Your connections$/, /^Review your access$/]
+      : [
+          /^Where will work start/,
+          /^Who will use Paws/,
+          /^Agents & runner$/,
+          /^Review your setup$/,
+        ];
+    for (const [index, title] of titles.entries()) {
+      await expect(guide.getByRole("heading", { level: 1 })).toHaveText(title);
+      await expect(guide.locator(".guide-top")).toContainText(
+        `Step ${index + 1} of ${titles.length}`,
+      );
+      await expect(guide.locator(".guide-step")).toHaveCount(titles.length);
+      await expect(guide.locator("h1")).toBeFocused();
+      expect(await guide.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await guide.locator("footer .guide-primary").click();
+    }
+    await expect(guide).toHaveCount(0);
+    expect(progress.status).toBe("complete");
+    if (!member) await expect(page).toHaveURL(f.origin + "/dashboard/projects");
+    await page.reload();
+    await expect(page.locator("#content h1").first()).toHaveText(member ? "Overview" : "Projects");
+    await expect(guide).toHaveCount(0);
+    expect(writes).toEqual(titles.map(() => "/api/setup/onboarding"));
+  } finally {
+    await page.context().close();
+  }
+}
 async function prepareDashboard() {
+  if (!screenshotsOnly && !issueCiOnly)
+    for (const width of [1440, 390]) {
+      await checkOnboarding(width, "admin");
+      await checkOnboarding(width, "member");
+    }
   if (!screenshotsOnly && !issueCiOnly)
     for (const [name, cookie, text, width] of (
       [
@@ -195,6 +266,14 @@ async function prepareDashboard() {
     ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
       current = `${name}@${width}`;
       const page = await open(width, cookie);
+      // Why: Older servers omit onboarding and still require the repository setup screen.
+      if (name !== "sign-in")
+        await page.route("**/api/auth/session", async (route) => {
+          const response = await route.fetch();
+          const session = await response.json();
+          delete session.onboarding;
+          await route.fulfill({ response, json: session });
+        });
       await page.route("**/api/workspaces/github-connect", (route) =>
         route.fulfill({
           json: { status: "needs_repositories", canManage: true, requiresSignIn: false },
@@ -314,7 +393,13 @@ async function prepareDashboard() {
 }
 
 try {
-  if (args.includes("--alerts")) {
+  if (args.includes("--onboarding")) {
+    await prepareDashboard();
+    expect(errors).toEqual([]);
+    console.log(
+      `Verified admin and member onboarding, legacy setup, and sign-in at 1440px and 390px. Screenshots in ${out}`,
+    );
+  } else if (args.includes("--alerts")) {
     await replaceWorkspaceRepositories(f.db, {
       workspaceId: "workspace",
       actorId: "admin",
@@ -427,7 +512,7 @@ async function verifyMergeCi() {
       "Waiting on CI · 1 of 7 checks",
     ]);
     await page.screenshot({ path: join(out, `merge-queue-ci-${width}x900.png`) });
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     await expect(page.locator('[data-issue-group="ci"] .issue-detail')).toContainText([
       "4 of 7 checks · 9 min",
       "1 of 7 checks · 2 min",
@@ -436,8 +521,8 @@ async function verifyMergeCi() {
     await page.getByRole("button", { name: /Waiting for CI/ }).click();
     await expect(page.locator(".issue-row:visible")).toHaveCount(2);
     await page.route(/\/api\/overview$/, (route) => route.fulfill({ json: overviewOf(full) }));
-    await page.goto(f.origin + f.fill("/dashboard"));
-    await expect(page.locator('[data-overview-count="merge"]')).toHaveText("4");
+    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await expect(page.locator('[data-lane="merge"] header span')).toHaveText("4");
     await page.screenshot({ path: join(out, `overview-ci-${width}x900.png`) });
     await page.context().close();
   }
@@ -949,7 +1034,7 @@ async function verifyIssuesList() {
     current = `grouped-issues@${width}`;
     const page = await open(width, f.adminCookie);
     await page.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     const rows = page.locator(".issue-row:visible");
     const groups = page.locator("[data-issue-group] .ds-group");
     const tabs = page.locator("[data-issue-filter]");
@@ -1029,13 +1114,13 @@ async function verifyIssuesList() {
     await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/issues\/PAS-103$/);
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     await expect(rows.first()).toBeVisible();
     await page.keyboard.press("g");
     await page.keyboard.press("m");
     await expect(page).toHaveURL(/\/merge-queue$/);
 
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     const mine = page.getByRole("button", { name: "Mine", exact: true });
     await expect(mine).toHaveAttribute("aria-pressed", "false");
     await expect(mine).toHaveCSS("height", "24px");
@@ -1047,7 +1132,7 @@ async function verifyIssuesList() {
     await expect(groups.first()).toHaveText("Needs you1");
     await expect(tabs.filter({ hasText: "Needs you" })).toHaveText("Needs you1");
     await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
-    await page.goto(f.origin + f.fill("/dashboard/issues"));
+    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
     await expect(mine).toHaveAttribute("aria-pressed", "false");

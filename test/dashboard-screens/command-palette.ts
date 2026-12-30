@@ -66,28 +66,28 @@ async function openPalette(page: Page, query = "") {
 }
 
 export default [
-  { name: "command-palette", path: "/issues", api, act: (page) => openPalette(page) },
+  { name: "command-palette", path: "/issues?view=list", api, act: (page) => openPalette(page) },
   {
     name: "command-palette-results",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: (page) => openPalette(page, "limit"),
   },
   {
     name: "command-palette-settings",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: (page) => openPalette(page, "agent accounts"),
   },
   {
     name: "command-palette-none",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: (page) => openPalette(page, "quarterly report"),
   },
   {
     name: "command-palette-new-work",
-    path: "/issues",
+    path: "/issues?view=list",
     api,
     act: async (page) => {
       await openPalette(page, "new work");

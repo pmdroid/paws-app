@@ -106,14 +106,16 @@ export default {
       await until("the first agent dies halfway", ({ item }) => item.state === "failed");
       const stopped = await read();
       // Why: What Paws writes when the VM's provider no longer has it.
-      await store.run((q) =>
-        q.exec(
-          q.orm
-            .update(q.t.issueVm)
-            .set({ state: "failed", failure: "The provider no longer lists the VM" })
-            .where(eq(q.t.issueVm.id, stopped.vm!.id)),
-        ),
-      );
+      await host.whileIdle(async () => {
+        await store.run((q) =>
+          q.exec(
+            q.orm
+              .update(q.t.issueVm)
+              .set({ state: "failed", failure: "The provider no longer lists the VM" })
+              .where(eq(q.t.issueVm.id, stopped.vm!.id)),
+          ),
+        );
+      }, stopped.vm!.id);
       // Why: Paws refuses the button while it still puts the stopped run away.
       await waitCalmly(proof, "the owner's restart is taken", async () => {
         const { version } = (await read()).item;

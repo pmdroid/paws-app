@@ -4,6 +4,7 @@ import {
   getConfirmedRemoteMergeSteps,
   listDependencyBlockerItemsSteps,
   listItemBlockerNodesSteps,
+  readItemDependencyTargetSteps,
   meetBlockerHoldSteps,
   type Db,
   type DependencyBlockerItem,
@@ -22,13 +23,19 @@ export type RunnerReleases = (
   signal?: AbortSignal,
 ) => Promise<string | null>;
 
-export type ItemOrderBlocker = { node: DependencyNode; key: string };
+export type ItemOrderBlocker = {
+  node: DependencyNode;
+  key: string;
+  blocker?: DependencyBlockerItem;
+};
 
 export function* itemOrderBlockersSteps(
   q: Q,
   item: ItemDependencyTarget,
 ): Steps<ItemOrderBlocker[]> {
-  const nodes = yield* listItemBlockerNodesSteps(q, item);
+  const nodes = (yield* listItemBlockerNodesSteps(q, item)).filter(
+    (node) => node.releasedAt === undefined,
+  );
   const found = yield* listDependencyBlockerItemsSteps(q, nodes, item.id);
   const unmet: ItemOrderBlocker[] = [];
   for (const node of nodes) {
@@ -40,7 +47,11 @@ export function* itemOrderBlockersSteps(
         (node.hold === "deploy" || (yield* itemRunnerOnReleaseSteps(q, item.id, node.holdMet)))
       )
         continue;
-      unmet.push({ node, key: blocker?.mergeSha ? HOLD_TEXT[node.hold](key) : key });
+      unmet.push({
+        node,
+        blocker: blocker ?? undefined,
+        key: blocker?.mergeSha ? HOLD_TEXT[node.hold](key) : key,
+      });
       continue;
     }
     if (
@@ -49,9 +60,26 @@ export function* itemOrderBlockersSteps(
       (isBlockerSatisfied(blocker) || (blocker.splitClosed && blocker.state === "completed"))
     )
       continue;
-    unmet.push({ node, key });
+    unmet.push({ node, key, blocker: blocker ?? undefined });
   }
   return unmet;
+}
+
+export function* stoppedBlockersSteps(q: Q, itemId: string) {
+  const item = yield* readItemDependencyTargetSteps(q, itemId);
+  if (!item) return [];
+  const blockers = yield* itemOrderBlockersSteps(q, item);
+  return blockers.flatMap(({ node, blocker }) => {
+    if (!blocker || isBlockerSatisfied(blocker)) return [];
+    const { id, key, state } = blocker;
+    if (
+      state !== "failed" &&
+      state !== "cancelled" &&
+      !(state === "completed" && blocker.delivery === "merge" && !blocker.splitClosed)
+    )
+      return [];
+    return [{ node, id, key, state }];
+  });
 }
 
 const HOLD_TEXT: Record<BlockerHold, (key: string) => string> = {
@@ -66,7 +94,9 @@ export async function checkBlockerHolds(
 ): Promise<void> {
   const waiting = await store.run(function* (q) {
     const nodes = (yield* listItemBlockerNodesSteps(q, { id: itemId })).flatMap((node) =>
-      node.hold && !node.holdMet ? [{ ...node, hold: node.hold }] : [],
+      node.releasedAt === undefined && node.hold && !node.holdMet
+        ? [{ ...node, hold: node.hold }]
+        : [],
     );
     const found = yield* listDependencyBlockerItemsSteps(q, nodes, itemId);
     const merged = [];
@@ -95,6 +125,5 @@ export async function checkBlockerHolds(
 
 /* Why: The newest work item behind a dependency end that is still meant to finish. A cancelled one counts only when nothing newer holds the same end, so a cancelled blocker keeps holding its dependents. */
 function activeBlocker(items: readonly DependencyBlockerItem[]): DependencyBlockerItem | null {
-  const active = items.filter((item) => item.state !== "cancelled" && !item.cancelRequested);
-  return (active.length > 0 ? active : items).at(-1) ?? null;
+  return items.at(-1) ?? null;
 }

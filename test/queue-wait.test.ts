@@ -17,11 +17,15 @@ import {
   listQueuePositions,
   putWorkspaceUser,
   queueWaitSince,
+  saveItemHolds,
   saveQueuePositions,
+  syncSteps,
   syncWorkspaceMember,
   type Db,
 } from "../src/db";
 import type { SessionUpdate } from "../src/core";
+import { noteQueued, noteWaits, type WaitNoteState } from "../src/loop/wait-notes";
+import { dispatch } from "../src/scheduler";
 import { Orchestrator } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
 import { eq } from "drizzle-orm";
@@ -29,6 +33,7 @@ import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
 import { tempHome } from "./helpers";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -78,6 +83,123 @@ async function oneBusyRunnerSlot(db: Db): Promise<void> {
   );
   await insertQueuedItem(db, { id: "busy", now: -1, sessionKey: "busy-session" });
 }
+
+test("a queued VM has a session wait without a slot position and the timeout uses its last hold", async () => {
+  const { db, close } = await tempStore();
+  const clock = new FakeClock(1_000);
+  const state: WaitNoteState = {
+    store: db,
+    now: () => clock.now(),
+    waitFaces: () => new Map(),
+    queueStartTimeoutHours: () => 24,
+    jobCurrentSteps: () => syncSteps(() => true),
+    askMissingModelSteps: () => syncSteps(() => false),
+    fixAttemptLimitSteps: () => syncSteps(() => 3),
+  };
+  try {
+    const item = await insertQueuedItem(db, {
+      id: "waiting",
+      now: clock.now(),
+      sessionKey: "session",
+    });
+    await renameItem(db, item.id, "PAS-1");
+    await ensureLinearSession(db, {
+      sessionId: "session",
+      issueId: item.linearIssueId,
+      now: clock.now(),
+    });
+    await bindLinearSessionTask(db, "session", item.delegationId);
+    const starting = "Waiting for its issue VM to start.";
+    await dispatch(db, {
+      now: clock.now(),
+      admission: workspaceAdmission(db),
+      issueVm: () => syncSteps(() => ({ wait: starting })),
+      onWaits: (waits) => noteWaits(state, waits),
+    });
+    const latest = async (op: string) =>
+      (await listOutbox(db, "session")).findLast((row) => row.op === op)?.payload as SessionUpdate;
+    expect(await getQueuePosition(db, item.id)).toBeNull();
+    expect((await latest("linear.session.summary"))?.summary).toBe("PAS-1: " + starting);
+
+    const reason = "Its issue VM goldbox can't take it: agent not signed in";
+    await saveQueuePositions(db, [item.id], { busy: 1, total: 1 }, clock.now());
+    const hold = (line: string) =>
+      saveItemHolds(db, [{ itemId: item.id, reason: "slot", blockers: [line] }], clock.now());
+    await hold(reason);
+    await noteQueued(state, [item.id]);
+    const bodies = async (kind: string) =>
+      (await listOutbox(db))
+        .map((row) => row.payload as { kind?: string; body?: string })
+        .filter((payload) => payload.kind === kind)
+        .map((payload) => payload.body);
+    expect(await bodies("thought")).toContain(
+      "Queued. " + reason + ". Paws starts PAS-1 once a runner can take it.",
+    );
+    await noteWaits(state, [
+      {
+        kind: "runner",
+        itemId: item.id,
+        identifier: "PAS-1",
+        sessionId: "session",
+        version: item.version,
+        position: 1,
+        noRunner: reason,
+        restart: "conflict",
+      },
+    ]);
+    const restart = (await latest("linear.session.summary")).summary;
+    expect(restart).toContain("resolve a merge conflict");
+    expect(restart).toContain(reason);
+    await hold(starting);
+    clock.advance(DAY);
+    await noteQueued(state, [item.id]);
+    expect((await bodies("error")).join(" ")).toContain(starting);
+  } finally {
+    await close();
+  }
+});
+
+test.each([true, false])(
+  "the owner cap explains the queue, summary and timeout (shared slots %s)",
+  async (shared) => {
+    const { db, close } = await tempStore();
+    const clock = new FakeClock(NOW);
+    const paws = new Orchestrator({
+      readRepositoryConfig: fixtureRepositoryConfig,
+      store: db,
+      admission: workspaceAdmission(db),
+      jobs: new JobLoop(db, clock),
+      outbox: new OutboxDispatcher(db, clock),
+      clock,
+      pawsRoot: tempHome(),
+      scheduling: async () => ({ ownerCap: 1 }),
+    });
+    try {
+      const { pair, queue } = await workspaceWithRunners(db);
+      if (shared) await pair("box", 2, null, "none");
+      await queue("busy");
+      await applyWorkItemEvent(db, "busy", "dispatched", { now: NOW });
+      await queue("waiting");
+      await paws.reconcileExecution();
+      expect(Boolean(await getQueuePosition(db, "waiting"))).toBe(shared);
+      const updates = async () =>
+        (await listOutbox(db, "session-waiting")).map(
+          ({ payload }) => payload as SessionUpdate & { kind?: string; body?: string },
+        );
+      const current = await updates();
+      const reason = "Waiting for its owner to finish another task";
+      expect(current.find((row) => row.kind === "thought")?.body).toContain(reason);
+      expect(current.find((row) => row.summary)?.summary).toContain(reason);
+      expect(JSON.stringify(current)).not.toMatch(/in line|slot|items? ahead/);
+      clock.advance(DAY);
+      await paws.reconcileExecution();
+      expect((await updates()).find((row) => row.kind === "error")?.body).toContain(reason);
+    } finally {
+      await paws.shutdown();
+      await close();
+    }
+  },
+);
 
 test("a ready item waiting for a runner slot is queued once in Linear and fails after a day", async () => {
   const { db, close: closeDb } = await tempStore();
