@@ -96,8 +96,8 @@ const NEWEST_COMMITS =
   "origin/main is already the newest commit of the owner's branch, and there is nothing to fetch. To bring in newer commits, merge origin/main.";
 const NO_CHANGE_TO_CONTINUE = "This work has no finished change of a local folder to continue.";
 const NOT_AVAILABLE = "This session is not available.";
-const MESSAGE_STOPPED = "This work has stopped and no longer takes messages.";
-const MESSAGE_FINISHED = "This work has finished and no longer takes messages.";
+export const MESSAGE_STOPPED = "This work has stopped and no longer takes messages.";
+export const MESSAGE_FINISHED = "This work has finished and no longer takes messages.";
 const MESSAGE_NOT_ELIGIBLE = "This work is not taking messages now.";
 const MESSAGE_SESSION_REPLACED = "This work's session changed before the message could arrive.";
 
@@ -598,12 +598,10 @@ export async function runQueuedSessionMessage(
   send: SendSessionMessage,
   now: () => number = Date.now,
   freshIssue?: ReadFreshIssue,
-): Promise<"sent" | "queued" | "not_running" | "rejected" | "refused"> {
+): Promise<"sent" | "queued" | "rejected" | "refused"> {
   const message = parseQueuedMessage(job.payload);
   const outcome =
-    message === null
-      ? "rejected"
-      : await applyQueuedMessage(store, message, send, now, true, freshIssue);
+    message === null ? "rejected" : await applyQueuedMessage(store, message, send, now, freshIssue);
   if (outcome !== "sent" && outcome !== "queued")
     await store.run((q) => cancelUnhandledJobSteps(q, job, `Refused: ${outcome}`, now()));
   return outcome;
@@ -622,15 +620,8 @@ export async function sendSessionMessageAs(
   },
   send: SendSessionMessage,
   now: () => number = Date.now,
-): Promise<"sent" | "not_running" | "rejected" | "refused"> {
-  const outcome = await applyQueuedMessage(
-    store,
-    { ...message, startFresh: false },
-    send,
-    now,
-    false,
-  );
-  return outcome === "queued" ? "not_running" : outcome;
+): Promise<"sent" | "queued" | "rejected" | "refused"> {
+  return applyQueuedMessage(store, { ...message, startFresh: false }, send, now);
 }
 
 async function applyQueuedMessage(
@@ -638,9 +629,8 @@ async function applyQueuedMessage(
   message: QueuedMessage,
   send: SendSessionMessage,
   now: () => number = Date.now,
-  hold = true,
   freshIssue?: ReadFreshIssue,
-): Promise<"sent" | "queued" | "not_running" | "rejected" | "refused"> {
+): Promise<"sent" | "queued" | "rejected" | "refused"> {
   const body = message.message.trim();
   if (body === "") return "rejected";
   const item = await getWorkItem(store, message.itemId);
@@ -688,27 +678,6 @@ async function applyQueuedMessage(
     if (delivered.outcome === "refused") return "refused";
     return "rejected";
   }
-  if (!hold) {
-    const outcome = await send({
-      itemId: permission.item.id,
-      body,
-      key: message.key,
-      actorId: permission.actorId,
-      requestedAt: message.requestedAt,
-    });
-    if (outcome !== "sent") return outcome;
-    await recordSessionAction(store, {
-      item: permission.item,
-      workspaceId: message.workspaceId,
-      userId: message.userId,
-      action: "session.message",
-      body: `${permission.name} sent a message: ${body}`,
-      key: `message:${message.key}`,
-      now: now(),
-    });
-    return "sent";
-  }
-
   const stored = await insertSessionMessageOnce(store, {
     itemId: permission.item.id,
     sessionId: permission.item.sessionId,

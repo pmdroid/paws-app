@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { GuideLauncher, hasGuide } from "./onboarding";
 import { renderSetupChecklist } from "./setup-checklist";
 import { itemLabel } from "./format";
 import { pastAgentName } from "./agents";
@@ -279,7 +280,7 @@ export function Inbox({
   renderConversation: (detail: IssueDetailResponse) => string;
   seen: (id: string) => void;
 }) {
-  const checklist = renderSetupChecklist(setup);
+  const checklist = hasGuide() ? "" : renderSetupChecklist(setup);
   const threads = useMemo(() => conversations(overview), [overview]);
   const [filter, setFilter] = useState<Filter>("all");
   const [small, narrow] = useState(() => matchMedia(mobile).matches);
@@ -462,6 +463,11 @@ export function Inbox({
             </button>
           </div>
           <div ref={list} className="inbox-items">
+            {hasGuide() && (
+              <div className="inbox-setup">
+                <GuideLauncher />
+              </div>
+            )}
             {checklist && <div className="inbox-setup">{themedMarkup(checklist)}</div>}
             {items.map((t) => (
               <button

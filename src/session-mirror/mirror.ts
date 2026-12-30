@@ -19,11 +19,13 @@ import {
   syncSessionMirrorProvidersSteps,
   type Db,
   type SessionMirrorEventRecord,
-  type SessionMirrorInboundOutcome,
+  type Q,
+  emitSessionMirrorEventSteps,
   type SessionMirrorInboundRecord,
 } from "../db";
 import { getQuestionSteps } from "../questions";
 import { journal, journalCaught } from "../journal";
+import { MESSAGE_FINISHED, MESSAGE_STOPPED } from "../session-controls";
 import {
   sessionMirrorInboundProblem,
   type IssueProviderInstance,
@@ -50,9 +52,33 @@ const DEFAULT_POLL_MS = 5_000;
 
 export type SessionMirrorPerson = { workspaceId: string; userId: string };
 
+const REPLIES = {
+  queued: "Paws saved your message for the agent’s next turn.",
+  queued_decision:
+    "Paws saved your message for the agent’s next turn. Answer the open question in Paws to continue.",
+  not_member: "Only workspace members can steer this work.",
+  too_long: "Your text is too long. Send up to 10,000 characters at a time.",
+  finished: MESSAGE_FINISHED,
+  stopped: MESSAGE_STOPPED,
+  message_denied: "You can’t send messages to this work.",
+  message_stale: "Paws couldn’t send your message. Check the current session in Paws.",
+  question_missing: "This question isn’t part of this session. Check the current question in Paws.",
+  answered: "This question was already answered.",
+  closed: "This question is closed. Check the current question in Paws.",
+  decision: "Answer this question in Paws to continue.",
+  answer_denied: "You can’t answer this question.",
+  stop_denied: "You don’t have permission to stop this work.",
+  stop_stale: "This work can’t be stopped now.",
+  failed: "Paws couldn’t apply your reply after five tries. Please send it again.",
+} as const;
+
+type QueuedReply = "queued" | "queued_decision";
 export type SessionMirrorActOutcome =
-  | { outcome: "applied" }
-  | { outcome: "refused"; reason: string };
+  | { outcome: "applied"; reason?: QueuedReply }
+  | {
+      outcome: "refused";
+      reason: Exclude<keyof typeof REPLIES, QueuedReply | "failed"> | "wrong_session";
+    };
 
 type Act = { itemId: string; person: SessionMirrorPerson; at: number };
 
@@ -379,28 +405,18 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   async function apply(
     entry: IssueProviderInstance,
     record: SessionMirrorInboundRecord,
+    itemId: string,
   ): Promise<SessionMirrorActOutcome> {
-    const itemId = await db.run((q) =>
-      mirroredSessionItemSteps(q, {
-        sessionId: record.sessionId,
-        provider: entry.definition.name,
-      }),
-    );
-    if (itemId === null || !(await serves(entry, itemId)))
-      return { outcome: "refused", reason: "the session isn't one of this source's" };
-    const body = record.body ?? "";
-    if (body.length > MAX_MIRROR_BODY)
-      return { outcome: "refused", reason: "the text is too long" };
     const actor = await entry.provider.resolveActor({ id: record.actorId });
-    if (actor === null) return { outcome: "refused", reason: "the source doesn't know the actor" };
-    const person = await (hooks.get(entry.instance)?.authorize ?? authorize)(actor);
-    if (person === null)
-      return { outcome: "refused", reason: "the actor isn't an invited workspace member" };
+    const person = actor && (await (hooks.get(entry.instance)?.authorize ?? authorize)(actor));
+    if (person === null) return { outcome: "refused", reason: "not_member" };
+    const body = record.body ?? "";
+    if (body.length > MAX_MIRROR_BODY) return { outcome: "refused", reason: "too_long" };
     const act = { itemId, person, at: record.occurredAtMs };
     if (record.kind === "stop") return await options.acts.stop(act);
     if (record.kind === "answer")
       return record.questionId === null
-        ? { outcome: "refused", reason: "the answer names no question" }
+        ? { outcome: "refused", reason: "question_missing" }
         : await options.acts.answer({ ...act, questionId: record.questionId, body });
     return await options.acts.message({
       ...act,
@@ -415,38 +431,61 @@ export function createSessionMirror(options: SessionMirrorOptions) {
   }
 
   async function handleOne(record: SessionMirrorInboundRecord): Promise<void> {
-    const settle = (outcome: SessionMirrorInboundOutcome, error?: string) =>
-      db.transaction((q) =>
-        settleSessionMirrorInboundSteps(q, record.dedupeKey, {
-          owner,
-          outcome,
-          now: now(),
-          ...(error === undefined ? {} : { error }),
-        }),
-      );
-    const entry = instances.get(record.instance);
-    if (entry === undefined) {
-      await settle("refused", "no session mirror is installed under this instance");
-      return;
+    let itemId: string | null = null;
+    function* reply(q: Q, reason: keyof typeof REPLIES) {
+      if (itemId === null) return;
+      yield* emitSessionMirrorEventSteps(q, {
+        itemId,
+        kind: "response",
+        eventId:
+          reason === "not_member"
+            ? `act:not-member:${itemId}:${record.actorId}`
+            : `act:${record.dedupeKey}`,
+        payload: { body: REPLIES[reason], interim: true },
+        now: now(),
+      });
     }
     try {
-      const result = await apply(entry, record);
-      if (result.outcome === "refused") {
+      const entry = instances.get(record.instance);
+      const item =
+        entry &&
+        (await db.run((q) =>
+          mirroredSessionItemSteps(q, {
+            sessionId: record.sessionId,
+            provider: entry.definition.name,
+          }),
+        ));
+      if (item && (await instanceFor(item)) === entry) itemId = item.itemId;
+      const result: SessionMirrorActOutcome =
+        entry && itemId
+          ? await apply(entry, record, itemId)
+          : { outcome: "refused", reason: "wrong_session" };
+      if (result.outcome === "refused")
         journal(`session mirror refused ${record.kind} ${record.dedupeKey}: ${result.reason}`);
-        await settle("refused", result.reason);
-      } else await settle("applied");
+      await db.transaction(function* (q) {
+        const settled = yield* settleSessionMirrorInboundSteps(q, record.dedupeKey, {
+          owner,
+          outcome: result.outcome,
+          now: now(),
+          ...(result.outcome === "refused" ? { error: result.reason } : {}),
+        });
+        if (settled && result.reason && result.reason !== "wrong_session")
+          yield* reply(q, result.reason);
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       journalCaught(error, "sessionMirror.apply", null);
-      const result = await db.transaction((q) =>
-        retrySessionMirrorInboundSteps(q, record.dedupeKey, {
+      const result = await db.transaction(function* (q) {
+        const status = yield* retrySessionMirrorInboundSteps(q, record.dedupeKey, {
           owner,
           error: message,
           nextAttemptAt: retryAt(now(), record.attempts),
           maxAttempts: MAX_MIRROR_ACT_ATTEMPTS,
           now: now(),
-        }),
-      );
+        });
+        if (status === "failed") yield* reply(q, "failed");
+        return status;
+      });
       if (result === "failed")
         journal(
           `session mirror delivery failed for ${record.kind} ${record.dedupeKey}: ${message}`,

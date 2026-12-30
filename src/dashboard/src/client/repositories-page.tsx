@@ -193,7 +193,7 @@ export function ProjectRepositories({ repositories }: { repositories: string[] }
     </>
   );
 }
-function RepositoryList({ summary, local }: Summary) {
+function RepositoryList({ summary, local, admin }: Summary) {
   const { value, error, retry } = useRead<Directory>("/api/repositories");
   const { value: overview } = useRead<OverviewResponse>(OVERVIEW_API_PATH);
   const entries = useMemo(
@@ -358,9 +358,9 @@ function RepositoryList({ summary, local }: Summary) {
             >
               Clear filters
             </button>
-          ) : local ? (
-            <a href={routeHref({ view: "issues", id: null })}>
-              Choose New work in Issues to add a folder
+          ) : admin ? (
+            <a href={routeHref({ view: "projects", id: null }) + "?view=setup"}>
+              {local ? "Add a local project" : "Add a project"}
             </a>
           ) : (
             <p>Repository access is managed by your workspace admin.</p>

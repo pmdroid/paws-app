@@ -109,9 +109,10 @@ export function createGitHubCodeHost(
       const access = createGitHubRepositoryAccess({
         now,
         account: (repository, mode) => ({
-          signIn: async (purpose) =>
+          signIn: async (purpose, signal) =>
             (await account.provider(repository, mode === "read" ? mode : undefined)).signIn(
               purpose,
+              signal,
             ),
           botIdentity: () => account.bot(repository),
           connection: async () => {

@@ -437,10 +437,14 @@ export async function registerFindingGrouping(
   },
 ) {
   const now = options.now ?? Date.now;
-  jobs.register("findings.group", async (job, context) => {
-    const { workspaceId } = job.payload as { workspaceId: string };
-    await options.run(workspaceId, context.signal);
-  });
+  jobs.register(
+    "findings.group",
+    async (job, context) => {
+      const { workspaceId } = job.payload as { workspaceId: string };
+      await options.run(workspaceId, context.signal);
+    },
+    60 * 60_000,
+  );
   jobs.register("findings.group.tick", async () => {
     const at = now();
     await jobs.store.run((q) => recoverFindingGroupRunsSteps(q, at));

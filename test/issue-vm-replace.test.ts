@@ -1,3 +1,4 @@
+import { deadlineClock } from "./deadline-clock";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
@@ -260,6 +261,36 @@ describePglite((connect) => {
     expect(note).toContain("existing child sessions");
     expect(note).not.toContain("Moved");
   });
+  test.each([true, false])(
+    "replacement stops waiting for deletion at five minutes (hung=%s)",
+    async (hung) => {
+      const w = await world(connect, "host");
+      const old = await failedVm(w);
+      const timer = deadlineClock(300_000);
+      const entered = Promise.withResolvers<AbortSignal>();
+      const done = Promise.withResolvers<void>();
+      w.driver.delete = async (_, call) => {
+        entered.resolve(call.signal);
+        await done.promise;
+      };
+      const sweep = createIssueVmReplacer(w.db, options(w)).sweep();
+      const signal = await entered.promise;
+      try {
+        timer.advance(299_999);
+        expect(signal.aborted).toBe(false);
+        if (hung) timer.advance(1);
+        else done.resolve();
+        expect(signal.aborted).toBe(hung);
+        expect(await sweep).toMatchObject([
+          { failed: old, outcome: "replaced", oldDeleted: !hung },
+        ]);
+        expect((await rows(w.db))[0]!.deletedAt === null).toBe(hung);
+      } finally {
+        done.resolve();
+        await sweep;
+      }
+    },
+  );
   test.each(["network", "tmpfs"])(
     "a failed %s check after resume replaces the VM",
     async (check) => {
