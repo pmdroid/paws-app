@@ -74,9 +74,9 @@ user_data() {
       packages=$(sed -n '2p' "$staged" | head -c 10100)
       agents=$(sed -n '3p' "$staged" | head -c 65)
     fi
-    rm -f "$staged"
   fi
   if [[ ! $token =~ ^[A-Za-z0-9_-]{16,256}$ || ! -f $config || -L $config ]]; then
+    rm -f "$staged"
     printf '#cloud-config\n{}\n'
     return
   fi
@@ -153,7 +153,7 @@ unseed() {
   for _ in $(seq 600); do
     for fd in "$proc/$pid/fd/"*; do
       if [[ $(readlink "$fd" 2>/dev/null) == "$seed.img" ]]; then
-        rm -f "$seed.img"
+        rm -f "$seed.img" "$enroll/$id"
         return 0
       fi
     done

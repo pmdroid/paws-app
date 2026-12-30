@@ -320,7 +320,7 @@ test("vm.sh seeds the VM and runs Cloud Hypervisor with its qcow2 disk, TAP and 
   expect(run("prepare", `${B}-8-2-4`).exitCode).toBe(2);
 });
 
-test("vm.sh moves a staged bootstrap token into the seed once and deletes the seed once Cloud Hypervisor holds it", () => {
+test("vm.sh seeds a staged bootstrap token and deletes the token and the seed once Cloud Hypervisor holds it", () => {
   const { run, copied, enroll, config, state, proc } = vmScript();
   mkdirSync(enroll);
   writeFileSync(join(enroll, A), "bootstrap-token-0123456789\nbinutils libc6-dev");
@@ -346,16 +346,18 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
     "/var/lib/paws-bootstrap/enrollment-token",
   ]);
   expect(userData).not.toContain("/etc/hosts");
-  expect(existsSync(join(enroll, A))).toBe(false);
   const seed = join(state, `seed-${A}.img`);
   expect(existsSync(seed)).toBe(true);
+  expect(existsSync(join(enroll, A))).toBe(true);
   mkdirSync(join(proc, "4242", "fd"), { recursive: true });
   symlinkSync(join(state, "other.img"), join(proc, "4242", "fd", "3"));
   expect(run("unseed", `${A}-7-2-4`, { MAINPID: "4243" }).exitCode).toBe(0);
   expect(existsSync(seed)).toBe(true);
+  expect(existsSync(join(enroll, A))).toBe(true);
   symlinkSync(seed, join(proc, "4242", "fd", "4"));
   expect(run("unseed", `${A}-7-2-4`, { MAINPID: "4242" }).exitCode).toBe(0);
   expect(existsSync(seed)).toBe(false);
+  expect(existsSync(join(enroll, A))).toBe(false);
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   expect(existsSync(seed)).toBe(true);
   expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
@@ -364,6 +366,21 @@ test("vm.sh moves a staged bootstrap token into the seed once and deletes the se
   expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
   expect(readFileSync(join(copied, "user-data"), "utf8")).toBe("#cloud-config\n{}\n");
   expect(existsSync(join(enroll, A))).toBe(false);
+});
+
+test("vm.sh keeps a staged bootstrap token for the next start when Cloud Hypervisor never held the seed", () => {
+  const { run, copied, enroll, config, state } = vmScript();
+  mkdirSync(enroll);
+  writeFileSync(join(enroll, A), "bootstrap-token-0123456789");
+  writeFileSync(config, '{"controlPlaneUrl":"https://paws.test:8787"}\n');
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(run("unseed", `${A}-7-2-4`, { MAINPID: "4242" }).exitCode).toBe(0);
+  expect(run("clean", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(existsSync(join(state, `seed-${A}.img`))).toBe(false);
+  expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+  expect(readFileSync(join(copied, "user-data"), "utf8")).toContain(
+    `content: ${Buffer.from("bootstrap-token-0123456789").toString("base64")}`,
+  );
 });
 
 test("vm.sh has root write the checksum of the VM's agent list, and refuses anything else there", () => {
