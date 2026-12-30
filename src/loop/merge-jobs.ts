@@ -209,7 +209,7 @@ export async function acceptGitHubDelivery(
       ) {
         const [owner, repo] = fullName.split("/");
         const item = owner && repo ? yield* itemForPullSteps(q, owner, repo, number) : null;
-        // A conversion back to draft also proves it was already ready once.
+        // Invariant: Converting a ready PR back to draft leaves the next ready mark to a person.
         if (item) yield* markedReadySteps(q, item.id, number, now, action === "converted_to_draft");
       }
     }

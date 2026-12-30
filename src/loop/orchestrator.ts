@@ -8601,7 +8601,7 @@ export class Orchestrator {
     if (!lease) return null;
     const saved = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
     const member = saved || item.linkedPull ? null : await this.options.pullRequestMember?.(item);
-    // The publication sandbox imports the named candidate ref from a runner mirror.
+    // Why: The publication sandbox needs the named ref to import the runner commit from its mirror.
     const source = await this.itemHead(item);
     if (
       !this.storedCandidates() &&
