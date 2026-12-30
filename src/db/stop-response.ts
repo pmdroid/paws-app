@@ -147,6 +147,49 @@ export function* listItemPullRequestsSteps(
   );
 }
 
+/* Why: Every item that opened or merged one of these pull requests, finished ones too, in any workspace. Paws can close out a pull request that it didn't record as the item's own. */
+export function* listPullRequestItemsSteps(
+  q: Q,
+  { owner, repo }: { owner: string; repo: string },
+  pullNumbers: readonly number[],
+) {
+  if (pullNumbers.length === 0) return [];
+  const { itemPullRequest, remoteMergeFact, workItem, workItemRepository } = q.t;
+  const item = {
+    id: workItem.id,
+    linearIssueId: workItem.linearIssueId,
+    sessionKey: workItem.sessionKey,
+  };
+  const numbers = [...pullNumbers];
+  return yield* q.all(
+    q.orm
+      .select({ ...item, pullNumber: itemPullRequest.pullNumber })
+      .from(itemPullRequest)
+      .innerJoin(workItem, eq(workItem.id, itemPullRequest.itemId))
+      .innerJoin(workItemRepository, eq(workItemRepository.itemId, itemPullRequest.itemId))
+      .where(
+        and(
+          sql`lower(${workItemRepository.owner}) = lower(${owner})`,
+          sql`lower(${workItemRepository.repo}) = lower(${repo})`,
+          inArray(itemPullRequest.pullNumber, numbers),
+        ),
+      )
+      .union(
+        q.orm
+          .select({ ...item, pullNumber: remoteMergeFact.pullNumber })
+          .from(remoteMergeFact)
+          .innerJoin(workItem, eq(workItem.id, remoteMergeFact.itemId))
+          .where(
+            and(
+              sql`lower(${remoteMergeFact.repositoryOwner}) = lower(${owner})`,
+              sql`lower(${remoteMergeFact.repositoryName}) = lower(${repo})`,
+              inArray(remoteMergeFact.pullNumber, numbers),
+            ),
+          ),
+      ),
+  );
+}
+
 export async function getItemPullRequest(
   store: Db,
   itemId: string,

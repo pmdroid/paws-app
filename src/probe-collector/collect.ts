@@ -51,6 +51,8 @@ type CollectOptions = Located & {
   pawsRoot: string;
   plugin: RuleSuggestions;
   authorize: () => Promise<void>;
+  /* Security: The outside work items behind pull requests, by number. null is a pull request whose items the admin can't see. */
+  outsideItems: (pullNumbers: number[]) => Promise<ReadonlyMap<number, string[] | null>>;
   examples: ReviewExample[];
   signal: AbortSignal;
 };
@@ -83,10 +85,13 @@ async function approvedSources(input: CollectOptions) {
   const main = (await read("rev-parse", ref + "^{commit}")).trim();
   const pulls: Omit<RuleSource, "id">[] = [];
   const changes = new Map<number, MergedChange>();
+  const merged = await mergedChanges(codeHost, repository, signal);
+  const outside = await input.outsideItems(merged.map(({ change }) => change.number));
   if (codeHost)
-    for (const pull of await mergedChanges(codeHost, repository, signal)) {
+    for (const pull of merged) {
       signal.throwIfAborted();
       const { change, title, url } = pull;
+      if (outside.get(change.number) === null) continue;
       changes.set(change.number, pull);
       const comments = readyValue(await codeHost.changes.comments(change, { signal }));
       const threads = await codeHost.threads?.list(change, { signal });
@@ -119,14 +124,14 @@ async function approvedSources(input: CollectOptions) {
     );
     if (source) docs.push(source);
   }
-  return { main, changes, sources: plugin.sources(pulls, input.examples, docs) };
+  return { main, changes, outside, sources: plugin.sources(pulls, input.examples, docs) };
 }
 
 export async function collectProbes(
   input: CollectOptions,
 ): Promise<{ collection: Collection; itemIds: string[] }> {
   const { plugin, workspaceId, signal, id, codeHost } = input;
-  const { main, changes, sources } = await approvedSources(input);
+  const { main, changes, outside, sources } = await approvedSources(input);
   const repository = repositoryIdOf(input.repository);
   let take = sources.length;
   while (take > 0) {
@@ -175,7 +180,15 @@ export async function collectProbes(
         omitted,
         collectedAt: Date.now(),
       },
-      itemIds: [...new Set(included.flatMap((s) => s.itemIds ?? []))],
+      // Security: A helper can use any source in any suggestion, so the rules keep every included pull request's items.
+      itemIds: [
+        ...new Set(
+          included.flatMap((s) => [
+            ...(s.itemIds ?? []),
+            ...((s.pull !== undefined && outside.get(s.pull)) || []),
+          ]),
+        ),
+      ],
     };
   }
   if (sources.length) throw new Error("Rule suggestion failed (context-limit).");

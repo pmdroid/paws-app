@@ -24,6 +24,7 @@ import type { AgentToolPlugin, ReviewCompletedEvent } from "../plugins";
 import { collectProbes, type Located } from "./collect";
 import {
   configuredSteps,
+  outsidePullItemsSteps,
   probeCollectionAllowedSteps,
   snapshotSteps,
   saveSteps,
@@ -239,6 +240,20 @@ export function createProbeCollection(
           signal,
           authorize: async () => {
             await store.transaction(authorize);
+          },
+          outsideItems: async (pullNumbers) => {
+            const { outside, visible } = await store.run(function* (q) {
+              const found = yield* outsidePullItemsSteps(q, located.repository, pullNumbers);
+              const items = [...found.values()].flat();
+              return { outside: found, visible: yield* visibleSteps(q, actor, clientId, items) };
+            });
+            return new Map(
+              [...outside].map(([number, items]) => {
+                if (!items.every((item) => visible.has(item))) return [number, null];
+                ids.push(...items);
+                return [number, items];
+              }),
+            );
           },
         });
         signal.throwIfAborted();

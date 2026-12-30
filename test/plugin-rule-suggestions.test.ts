@@ -10,6 +10,8 @@ import {
   getWorkItemSteps,
   insertMcpWorkOriginSteps,
   ITEM_DEPENDENCY,
+  markPersonMergeSteps,
+  recordConfirmedRemoteMerge,
   itemFiledIssuesSteps,
   nativeItemVisibilityKey,
   outsideOriginSteps,
@@ -21,12 +23,15 @@ import {
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
   workStartsForKeyPrefixSteps,
+  type Db,
+  type Q,
 } from "../src/db";
 import type { ReviewCompletedEvent, RuleSource } from "../src/plugins";
 import plugin from "../packages/plugin-rule-suggestions/src";
 import { tempStore } from "./pglite";
 import { insertWorkItemSteps, insertWorkStartSteps, seed } from "./pglite-fixtures";
 import { savePluginValues } from "./plugin-values";
+import { openedPull, ruleCollection, type Pull } from "./rule-collection-fixture";
 
 const actor = { workspaceId: "w", userId: "ada", repository: "acme/widgets" };
 const key = (workspaceId: string) =>
@@ -266,39 +271,44 @@ test("repeated upgrades preserve original rows and a previous Keep, validate cho
   expect((await service.start(keep)).status).toBe(403);
 });
 
+const grantTeam = (db: Db, userId: string, teamId: string) =>
+  seed(db, (q) => q.orm.insert(q.t.workspaceUserTeam).values({ workspaceId: "w", userId, teamId }));
+
+const linearWorkspaceSteps = (q: Q) =>
+  q.exec(
+    q.orm
+      .update(q.t.workspace)
+      .set({ linearOrganizationId: "org" })
+      .where(eq(q.t.workspace.id, "w")),
+  );
+
+function* teamItemSteps(q: Q, teamId: string) {
+  yield* insertWorkItemSteps(q, teamId);
+  yield* insertWorkStartSteps(q, teamId, actor);
+  yield* q.exec(
+    q.orm
+      .update(q.t.workItem)
+      .set({
+        linearIssueId: null,
+        linearIdentifier: null,
+        issueProvider: "linear",
+        issueExternalId: teamId,
+        issueKey: teamId,
+        teamId,
+      })
+      .where(eq(q.t.workItem.id, teamId)),
+  );
+}
+
 test("Keep inherits every review source's visibility even when the selection cites only one", async () => {
   const { db, open, enable } = await setup();
   await enable();
-  const grant = (userId: string, teamId: string) =>
-    seed(db, (q) =>
-      q.orm.insert(q.t.workspaceUserTeam).values({ workspaceId: "w", userId, teamId }),
-    );
+  const grant = (userId: string, teamId: string) => grantTeam(db, userId, teamId);
   await grant("ada", "t");
   await grant("member", "t");
   await db.transaction(function* (q) {
-    yield* q.exec(
-      q.orm
-        .update(q.t.workspace)
-        .set({ linearOrganizationId: "org" })
-        .where(eq(q.t.workspace.id, "w")),
-    );
-    for (const teamId of ["t", "private"]) {
-      yield* insertWorkItemSteps(q, teamId);
-      yield* insertWorkStartSteps(q, teamId, actor);
-      yield* q.exec(
-        q.orm
-          .update(q.t.workItem)
-          .set({
-            linearIssueId: null,
-            linearIdentifier: null,
-            issueProvider: "linear",
-            issueExternalId: teamId,
-            issueKey: teamId,
-            teamId,
-          })
-          .where(eq(q.t.workItem.id, teamId)),
-      );
-    }
+    yield* linearWorkspaceSteps(q);
+    for (const teamId of ["t", "private"]) yield* teamItemSteps(q, teamId);
     const row = yield* snapshotSteps(q, actor);
     row.state.itemIds = ["t", "private", "t"];
     row.state.collection = {
@@ -379,6 +389,76 @@ test("Keep inherits every review source's visibility even when the selection cit
   expect(await visible("ada")).not.toContain(child);
   expect(await db.run((q) => followUpAccessibleSteps(q, itemId, actor))).toBeFalse();
   expect((await open().start({ ...actor, action: "read" })).status).toBe(403);
+});
+
+/* Why: An outside item opened pull request 8 in a Linear team that only `private` members see. */
+async function outsidePull(pulls: Pull[]) {
+  const { db } = await setup();
+  await db.transaction(function* (q) {
+    yield* linearWorkspaceSteps(q);
+    yield* teamItemSteps(q, "private");
+    yield* markPersonMergeSteps(q, "private", "example", 1);
+  });
+  await openedPull(db, "private", "Acme/Widgets", 8);
+  const collection = await ruleCollection(db, actor, pulls);
+  const sources = async (itemId: string) =>
+    (await db.run((q) => filedIssueOriginsSteps(q, ITEM_DEPENDENCY, itemId))).map((r) => r.itemId);
+  return { ...collection, db, sources };
+}
+
+test("rules keep only the outside pull requests that the helper read", async () => {
+  const outside = { number: 8, comments: ["Outside words"] };
+  const ordinary = { number: 7, comments: ["Ordinary words"] };
+  const long = { number: 7, comments: Array.from({ length: 21 }, () => "a".repeat(20_000)) };
+  for (const [first, linked] of [
+    [ordinary, ["private"]],
+    [long, []],
+  ] as const) {
+    const { db, collect, keep, prompts, sources } = await outsidePull([first, outside]);
+    await grantTeam(db, "ada", "private");
+    await collect("S1");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.includes("Outside words")).toBe(linked.length > 0);
+    expect(await sources(await keep())).toEqual([...linked]);
+  }
+});
+
+test("rules keep an outside item whose merged pull request isn't the one it recorded", async () => {
+  const { db, collect, keep, sources } = await outsidePull([
+    { number: 9, comments: ["Outside words"] },
+  ]);
+  await grantTeam(db, "ada", "private");
+  await recordConfirmedRemoteMerge(db, {
+    itemId: "private",
+    repositoryOwner: "acme",
+    repositoryName: "widgets",
+    pullNumber: 9,
+    pullUrl: null,
+    mergeSha: null,
+    confirmedAt: 1,
+  });
+  await collect("S1");
+  expect(await sources(await keep())).toEqual(["private"]);
+});
+
+test("an outside pull request that the admin can't see never reaches the helper", async () => {
+  const { collect, keep, prompts, sources } = await outsidePull([
+    { number: 8, comments: ["Outside words"], thread: "Outside thread" },
+    { number: 7, comments: ["Ordinary words"] },
+  ]);
+  await collect("S1");
+  expect(prompts[0]).toContain("Ordinary words");
+  expect(prompts[0]).not.toContain("Outside");
+  expect(await sources(await keep())).toEqual([]);
+});
+
+test("losing access to an outside pull request's item stops the collection", async () => {
+  const pull: Pull = { number: 8, comments: ["Outside words"] };
+  const { db, collect, prompts } = await outsidePull([pull]);
+  await grantTeam(db, "ada", "private");
+  pull.onRead = () => seed(db, (q) => q.orm.delete(q.t.workspaceUserTeam));
+  await expect(collect("S1")).rejects.toThrow("Access changed.");
+  expect(prompts).toHaveLength(0);
 });
 
 test("malformed recovery data is retained and direct member requests are refused", async () => {

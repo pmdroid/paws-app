@@ -31,6 +31,7 @@ import {
 } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { openedPull, ruleCollection, type Pull } from "./rule-collection-fixture";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -71,6 +72,10 @@ async function openStore(): Promise<Db> {
         defaultBranch: "main",
         refreshedAt: 1,
       }),
+    (q) =>
+      q.orm
+        .insert(q.t.workspaceRepository)
+        .values({ workspaceId: "workspace", repository: REPOSITORY, teamId: "team" }),
     (q) =>
       q.orm.insert(q.t.mcpClient).values({
         workspaceId: "workspace",
@@ -248,6 +253,16 @@ async function scheduled(db: Db, itemId: string) {
   return run.itemId;
 }
 
+const keptRule =
+  (pull: Omit<Pull, "number">, cites = "S1"): Make =>
+  async (db, itemId) => {
+    await openedPull(db, itemId, REPOSITORY, 7);
+    const actor = { ...ADA, repository: REPOSITORY };
+    const rules = await ruleCollection(db, actor, [{ number: 7, ...pull }]);
+    await rules.collect(cites);
+    return rules.keep();
+  };
+
 type Make = (db: Db, first: string) => Promise<string>;
 const started =
   (make: Make): Make =>
@@ -266,6 +281,18 @@ const made: [string, Make][] = [
   ["a continuation", started(continuation)],
   ["a finding group with other work", started(findingGroup)],
   ["a scheduled run", scheduled],
+  ["a rule from a pull request comment", started(keptRule({ comments: ["Keep it apart."] }))],
+  ["a rule from a review thread", started(keptRule({ thread: "Keep it apart." }))],
+  [
+    "a rule from a document read beside a comment",
+    started(keptRule({ comments: ["Keep it apart."] }, "S2")),
+  ],
+  [
+    "a rule from a comment on a follow-up",
+    started(async (db, first) => {
+      return keptRule({ comments: ["Keep it apart."] })(db, await followUp(db, first));
+    }),
+  ],
 ];
 
 const approval = (db: Db, itemId: string) =>
