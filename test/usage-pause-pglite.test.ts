@@ -1,4 +1,5 @@
 import { expect, onTestFinished, test } from "bun:test";
+import { leaseRunnerWork } from "./workflow-world";
 import { tempStore } from "./pglite";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { sweepLiveness } from "../src/liveness";
@@ -7,6 +8,10 @@ import {
   beginImplementRun,
   claimNextJob,
   clearUsagePausesSteps,
+  closeExpiredRunnerLeases,
+  recoverOnStartup,
+  requeueUnplacedRunsSteps,
+  getWorkItem,
   endUsagePause,
   enqueueJob,
   getJob,
@@ -61,6 +66,7 @@ test.each(["running", "recovering"])(
     await pause(resumeAt);
     await db.run(clearUsagePausesSteps);
     expect(await usagePause(db, runId)).toBeNull();
+    expect(await recoverOnStartup(db, clock.now())).toEqual([]);
     expect(await waits()).toMatchObject([
       {
         reason: "usage_pause",
@@ -129,3 +135,29 @@ test("late writes from an old run cannot release or replace a newer usage wait",
   await endUsagePause(db, runId, clock.mono(), clock.now());
   expect(await waits()).toMatchObject([{ detail: { runId: next.id }, deadlineAt: first + minute }]);
 });
+
+test.each(["expired lease", "unplaced"] as const)(
+  "the %s repair leaves a usage pause alone",
+  async (kind) => {
+    const { db, clock, id, runId, pause, waits } = await setup();
+    if (kind === "expired lease") await leaseRunnerWork(db, runId, clock.now(), minute);
+    else
+      await enqueueJob(db, {
+        queue: JOB_KIND.resume,
+        payload: { itemId: id, runId },
+        now: clock.now(),
+      });
+    const retry = clock.now() + 20 * minute;
+    await pause(retry);
+    clock.advance(20 * minute - 1);
+    const repair = async () =>
+      kind === "expired lease"
+        ? closeExpiredRunnerLeases(db, clock.now())
+        : (await db.run((q) => requeueUnplacedRunsSteps(q, clock.now()))).ids;
+    expect(await repair()).toEqual([]);
+    expect((await getWorkItem(db, id))?.state).toBe("running");
+    expect(await waits()).toMatchObject([{ reason: "usage_pause", deadlineAt: retry }]);
+    clock.advance(1);
+    expect(await repair()).toHaveLength(1);
+  },
+);
