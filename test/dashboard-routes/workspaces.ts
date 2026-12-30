@@ -18,7 +18,7 @@ export const WORKSPACES_ROUTES: RouteEntry[] = [
   }),
   ...["github-connect", "github-app", "repository-setup"].map((page) =>
     api(
-      page === "repository-setup" ? "GET POST PUT" : "GET POST",
+      page === "repository-setup" ? "GET POST PUT PATCH" : "GET POST",
       `/api/workspaces/${page}`,
       "delegated",
       "src/workspace",

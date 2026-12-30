@@ -5,6 +5,7 @@ export {
   hintedPaths,
   projectLeadId,
   registerScheduler,
+  SCHEDULER_TICK_MS,
   type IssueVmPlacement,
   type SchedulerOptions,
 } from "./scheduler";

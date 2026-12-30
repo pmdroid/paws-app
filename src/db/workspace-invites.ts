@@ -1,3 +1,4 @@
+import { startOnboardingSteps } from "./onboarding";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { type Q, type Steps, type Db } from "./db";
 import {
@@ -215,6 +216,12 @@ export function* signInWithGitHubSteps(q: Q, input: GitHubSignIn): Steps<GitHubS
       checkedAt: input.now,
     }),
   );
+  if (open.role === "member")
+    yield* startOnboardingSteps(
+      q,
+      { workspaceId: input.workspaceId, userId, role: open.role },
+      input.now,
+    );
   yield* joinStandaloneTeamSteps(q, input.workspaceId, userId);
   yield* q.exec(
     q.orm

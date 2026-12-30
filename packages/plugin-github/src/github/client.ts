@@ -25,8 +25,21 @@ export function createFetchGitHubClient(
     return response;
   };
   const client: GitHubClient = {
-    async request({ method, path, token, body, signal, accept, uploads }): Promise<GitHubResponse> {
-      signal?.throwIfAborted();
+    async request({
+      method,
+      path,
+      token,
+      body,
+      signal: caller,
+      accept,
+      uploads,
+      timeoutMs,
+    }): Promise<GitHubResponse> {
+      const deadline = AbortSignal.timeout(
+        timeoutMs ?? (uploads || accept === "zip" ? 300_000 : 60_000),
+      );
+      const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
+      signal.throwIfAborted();
       if (accept) return requestText(fetchImpl, `${baseUrl}${path}`, token, signal, accept);
       const raw = body instanceof Uint8Array;
       const response = await fetchImpl(`${uploads ? uploadsUrl : baseUrl}${path}`, {

@@ -140,11 +140,12 @@ test("without an exporter the settings stay, the job waits and Paws names the pa
   await registerCostExport(db, jobs, storage, () => gone);
   expect(lines.join("\n")).toContain("The cost export has stopped");
   const [job] = await listJobs(db);
-  await daily(job!, {} as JobContext);
+  const jobContext = { signal: new AbortController().signal } as JobContext;
+  await daily(job!, jobContext);
   expect(uploads).toEqual([]);
   await installPackagedPlugin(db, "cost-export");
   expect(await checks()).toEqual([]);
   await registerCostExport(db, jobs, storage, () => parquetExporter);
-  await daily(job!, {} as JobContext);
+  await daily(job!, jobContext);
   expect(uploads).toHaveLength(2);
 });

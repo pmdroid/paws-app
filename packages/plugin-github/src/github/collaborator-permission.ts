@@ -41,7 +41,7 @@ async function readPermission(
   signal: AbortSignal,
 ): Promise<RepositoryPermission | "none"> {
   try {
-    const token = await acquireOperationToken(input, "merge");
+    const token = await acquireOperationToken({ ...input, signal }, "merge");
     const response = await input.client.request({
       method: "GET",
       path: `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/collaborators/${encodeURIComponent(input.login)}/permission`,

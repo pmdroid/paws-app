@@ -228,10 +228,22 @@ test("a local Paws connects Linear, and only its linked owner starts work throug
   const deliver = async (session: string, creator: string, secret?: string) =>
     (await fetch(`${paws.webhooks}${webhookPath}`, delegation(session, creator, secret))).status;
 
+  const trackerStatus = async () => {
+    const status = (await (await paws.request("/api/settings/network-setup")).json()) as {
+      routes: { path: string; verifiedAt: number | null }[];
+    };
+    return status.routes.find((row) => row.path === webhookPath)?.verifiedAt;
+  };
+  expect(await trackerStatus()).toBeNull();
+  expect(
+    (await fetch(paws.webhooks + webhookPath + "-other", delegation("other", person.id))).status,
+  ).toBe(404);
   expect(await deliver("forged", person.id, "ignored-env-secret")).toBe(401);
+  expect(await trackerStatus()).toBeNull();
   expect(await outcome(paws.store, "forged")).toBeUndefined();
 
   expect(await deliver("unlinked", person.id)).toBe(200);
+  expect(typeof (await trackerStatus())).toBe("number");
   await waitFor(async () => (await outcome(paws.store, "unlinked")) === "refused");
   await waitFor(async () =>
     said.some((text) => text.includes(`${paws.origin}/dashboard/settings/connections`)),

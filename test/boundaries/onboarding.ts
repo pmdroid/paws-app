@@ -1,1 +1,1 @@
-export default ["webhook-body", "config", "credentials"];
+export default ["assets", "dashboard-links", "webhook-body", "config", "credentials"];

@@ -52,6 +52,7 @@ export async function mintInstallationToken(input: {
   owner: string;
   repo: string;
   access?: TokenAccess;
+  signal?: AbortSignal;
   now?: Date;
   metrics?: MetricsRecorder;
 }): Promise<MintedToken> {
@@ -67,6 +68,7 @@ export async function mintInstallationToken(input: {
       method: "POST",
       path: `/app/installations/${input.installationId}/access_tokens`,
       token: jwt,
+      ...(input.signal ? { signal: input.signal } : {}),
       body: { repositories: [input.repo], permissions },
     });
   let response!: GitHubResponse;
@@ -219,6 +221,7 @@ export function createGitHubApp(options: GitHubAppOptions): GitHubApp {
         privateKeyPem: options.privateKeyPem,
         owner,
         repo,
+        ...(input.signal ? { signal: input.signal } : {}),
         ...(input.access ? { access: input.access } : {}),
         ...(options.now ? { now: options.now() } : {}),
       });
