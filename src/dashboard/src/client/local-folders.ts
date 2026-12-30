@@ -86,11 +86,66 @@ export async function listFolders(
     : { ok: false, error: "Paws could not list the folders. Try again." };
 }
 
-export const addLocalFolder = (path: string, branch: string): Promise<Answer> =>
+type Profile = { agent: string; model: string | null };
+export type Proposal = {
+  head: string;
+  implementer?: Profile;
+  reviewer?: Profile;
+  command?: string[];
+};
+export type ProjectPreview = {
+  roles: {
+    role: "implementer" | "reviewer";
+    agent: string;
+    model: string | null;
+    provider: string | null;
+  }[];
+  checkIds: string[];
+  patch?: string;
+  approval?: string;
+  setupBranch?: string;
+  proposalUrl?: string;
+  head: string;
+  branch: string;
+  config: string;
+  checks: string;
+  agents: string[];
+};
+export async function inspectLocalFolder(
+  path: string,
+  branch: string,
+  proposal?: Proposal,
+  approval?: string,
+): Promise<{ ok: true; preview: ProjectPreview } | Refused> {
+  const answer = await send(LOCAL_FOLDERS_API_PATH + "/inspect", {
+    method: approval ? "PUT" : "POST",
+    body: JSON.stringify({ path, branch: branch.trim() || null, proposal, approval }),
+  });
+  if (!answer.ok) return answer;
+  return { ok: true, preview: answer.body as ProjectPreview };
+}
+export const addLocalFolder = (
+  path: string,
+  branch: string,
+  expectedHead?: string,
+): Promise<Answer> =>
   change(LOCAL_FOLDERS_API_PATH, {
     method: "POST",
-    body: JSON.stringify({ path, branch: branch.trim() || null }),
+    body: JSON.stringify({ path, branch: branch.trim() || null, expectedHead }),
   });
 
 export const removeLocalFolder = (id: string): Promise<Answer> =>
   change(`${LOCAL_FOLDERS_API_PATH}/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+export async function inspectHostedProject(
+  repository: string,
+  proposal?: Proposal,
+  approval?: string,
+): Promise<{ ok: true; preview: ProjectPreview } | Refused> {
+  const answer = await send("/api/workspaces/repository-setup", {
+    method: "PATCH",
+    body: JSON.stringify({ repository: repository.toLowerCase(), proposal, approval }),
+  });
+  if (!answer.ok) return answer;
+  return { ok: true, preview: answer.body as ProjectPreview };
+}

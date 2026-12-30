@@ -1,380 +1,487 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, Check, Info } from "lucide-react";
-import { pluginHref, routeHref } from "./route";
-import { readCsrfToken } from "./csrf";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CheckCircle2, FolderGit2, GitBranch, Plug, Server, Monitor } from "lucide-react";
+import { AGENTS_API_PATH, type InstalledAgent, type InstalledAgentsResponse } from "../agents";
+import type { SetupResponse } from "../contract";
 import { journalCaught } from "../journal";
-import type { ViewStatus } from "./issue-tracker";
-import { NativeSelect } from "./ui/native-select";
-import { ProjectRepositories } from "./repositories-page";
-import { SaveBar, SettingsRow as Row } from "./ui/design";
+import { initializeCodeHostRepositories } from "./code-host-repositories";
+import { readCsrfToken } from "./csrf";
+import { type LocalFolder, LOCAL_FOLDERS_API_PATH } from "./local-folders";
+import { runningCodeHost } from "./running-code-host";
+import { routeHref, pluginHref } from "./route";
 import { Button } from "./ui/button";
+import { RunnerSetup } from "./onboarding-runner";
+import { ProjectRoutes } from "./project-routes";
+import { HostedPolicy, LocalProject } from "./project-folder";
+import { ProjectIntake } from "./project-intake";
 
-const choices = [
-  ["pull_request", "When the pull request opens"],
-  ["ci_green", "When CI is green"],
-  ["settled", "When CI is green and quiet"],
-] as const;
-type When = (typeof choices)[number][0];
-type Timing = { sessionDone: When; sessionQuietMinutes?: number };
-type Override = { timing: Timing | null; runningLimit: number | null };
-type Project = {
-  id: string;
-  name: string;
-  lead: string | null;
-  teams: string[];
+type Work = {
+  canStart: boolean;
+  reason: string | null;
+  local?: { folders: LocalFolder[]; missing: string[]; refusal?: string | null };
+};
+type Summary = {
   repositories: string[];
-  override: Override;
-};
-type Model = {
-  tracker: string;
-  trackerLabel: string;
-  revision: number;
-  ceiling: number | null;
-  defaults: Timing;
-  projects: Project[];
-};
-type Props = {
-  id: string | null;
-  select: (id: string) => void;
-  summary: (status: ViewStatus | null) => void;
+  folders: LocalFolder[];
+  setup: SetupResponse;
+  work?: Work;
+  agents?: InstalledAgentsResponse;
+  allowance?: { inUse: number; limit: number; grantEndsAt: number | null };
 };
 
-async function request(signal: AbortSignal, edit?: object) {
-  const response = await fetch("/api/settings/plugins/projects", {
-    signal,
-    cache: "no-store",
-    ...(edit
-      ? {
-          method: "PUT",
-          headers: { "content-type": "application/json", "x-paws-csrf": readCsrfToken(document) },
-          body: JSON.stringify(edit),
-        }
-      : {}),
-  });
-  const data = (await response.json()) as Model & { error?: string };
-  if (!response.ok) throw new Error(data.error ?? "Could not read projects.");
-  return data;
+async function read<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(path, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error("Paws could not load project access.");
+  return (await response.json()) as T;
 }
-const defaults = { timing: null, runningLimit: null };
-function inherit(timing: Timing) {
-  return (
-    choices.find(([key]) => key === timing.sessionDone)?.[1] +
-    (timing.sessionDone === "settled" ? " · " + timing.sessionQuietMinutes + " min" : "")
-  );
-}
-export function ProjectsPage({ id, select, summary }: Props) {
-  const [model, show] = useState<Model>();
-  const [draft, change] = useState<Override | null>(null);
-  const [ceiling, setCeiling] = useState<number | null | undefined>();
-  const [error, fail] = useState("");
-  const [attempt, reload] = useState(0);
-  const [busy, saving] = useState(false);
-  const [controller] = useState(() => new AbortController());
-  const project = id ? model?.projects.find((p) => p.id === id) : model?.projects[0];
-  const saved = project?.override ?? defaults;
-  const value = draft ?? saved;
-  const modified =
-    value.runningLimit !== saved.runningLimit ||
-    value.timing?.sessionDone !== saved.timing?.sessionDone ||
-    value.timing?.sessionQuietMinutes !== saved.timing?.sessionQuietMinutes;
-  const workspace = ceiling !== undefined && ceiling !== model?.ceiling;
-  const dirty = modified || workspace;
-  const overrides = !!value.timing || value.runningLimit !== null;
-  useEffect(() => () => controller.abort(), [controller]);
-  useEffect(() => {
-    const abort = new AbortController();
-    void request(abort.signal)
-      .then((data) => {
-        if (abort.signal.aborted) return;
-        show(data);
-        fail("");
-        change(null);
-        setCeiling(undefined);
-      })
-      .catch((e: unknown) => {
-        if (abort.signal.aborted) return;
-        journalCaught(e, "projects.load", null);
-        fail(e instanceof Error ? e.message : "Could not load projects.");
-      });
-    return () => abort.abort();
-  }, [attempt]);
-  useEffect(() => {
-    change(null);
-    setCeiling(undefined);
-  }, [id]);
-  useEffect(() => {
-    if (error) summary({ tone: "warn", label: "Needs attention" });
-    else if (model)
-      summary({
-        tone: dirty ? "warn" : overrides ? "accent" : "mute",
-        label: dirty ? "Unsaved changes" : overrides ? "Project overrides" : "Using defaults",
-        detail: overrides
-          ? (value.runningLimit ?? model.ceiling)
-            ? String(value.runningLimit ?? model.ceiling) + " at once"
-            : "No limit"
-          : "Inherits workspace settings",
-      });
-    return () => summary(null);
-  }, [model, project, dirty, error, summary, overrides, value.runningLimit]);
-  async function save() {
-    if (!model || busy || !dirty) return;
-    saving(true);
-    fail("");
+
+async function loadSummary(admin: boolean, signal: AbortSignal): Promise<Summary> {
+  const optional = async <T,>(path: string) => {
     try {
-      const next = await request(controller.signal, {
-        revision: model.revision,
-        ...(workspace ? { ceiling } : { projectId: project?.id, override: value }),
-      });
-      show(next);
-      change(null);
-      setCeiling(undefined);
-    } catch (e) {
-      if (!controller.signal.aborted) {
-        journalCaught(e, "projects.save", null);
-        fail(e instanceof Error ? e.message : "Could not save changes.");
-      }
-    } finally {
-      saving(false);
+      return await read<T>(path, signal);
+    } catch (error) {
+      if (!signal.aborted) journalCaught(error, "projects.optional", null);
+      return undefined;
     }
-  }
-  const max = model?.ceiling ?? 1000;
-  const timing = value.timing;
-  const retry = (
-    <div role="alert">
-      {error}{" "}
-      <Button type="button" onClick={() => reload(attempt + 1)}>
-        Reload settings
-      </Button>
-    </div>
-  );
-  if (!model) return error ? retry : <p>Loading projects…</p>;
-  return (
-    <div className="project-controls" data-design-primitive="">
-      <h1 className="sr-only">Projects</h1>
-      <div className="settings-head">
-        <div className="head-buttons">
-          <NativeSelect
-            aria-label="Switch project"
-            disabled={dirty || busy || !model.projects.length}
-            value={project?.id ?? ""}
-            onChange={(e) => select(e.target.value)}
-          >
-            {!project && <option value="">Choose a project</option>}
-            {model.projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-      </div>
-      <div className="ws-layout">
-        <form
-          className="settings-body"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
+  };
+  const [setup, targets, work, agents, vms] = await Promise.all([
+    read<SetupResponse>("/api/setup", signal),
+    read<{ repositories: string[] }>("/api/repositories", signal),
+    optional<Work>("/api/work"),
+    optional<InstalledAgentsResponse>(AGENTS_API_PATH),
+    optional<{ allowance: Summary["allowance"] }>("/api/runners/issue-vms"),
+  ]);
+  const folders =
+    admin && setup.role === "admin" && setup.local
+      ? (work?.local ?? (await read<{ folders: LocalFolder[] }>(LOCAL_FOLDERS_API_PATH, signal)))
+          .folders
+      : [];
+  return {
+    repositories: targets.repositories,
+    folders,
+    setup,
+    work,
+    agents,
+    allowance: vms?.allowance,
+  };
+}
+
+export function ProjectsPage({ admin }: { admin: boolean }) {
+  const [state, set] = useState<Summary>();
+  const [error, fail] = useState(false);
+  const [version, reload] = useState(0);
+  const [adding, add] = useState(false);
+  const [focus, select] = useState("");
+  const title = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = AbortSignal.timeout(15000);
+    const refresh = (event: Event) => {
+      const repo = (event as CustomEvent<{ repository?: string }>).detail?.repository;
+      if (repo) select(repo);
+      add(false);
+      reload((previous) => previous + 1);
+    };
+    document.addEventListener("paws:repositories-changed", refresh);
+    void loadSummary(admin, AbortSignal.any([controller.signal, timeout]))
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          set(result);
+          fail(false);
+        }
+      })
+      .catch((caught) => {
+        if (controller.signal.aborted) return;
+        journalCaught(caught, "projects.summary", null);
+        fail(true);
+      });
+    return () => {
+      controller.abort();
+      document.removeEventListener("paws:repositories-changed", refresh);
+    };
+  }, [admin, version]);
+  useEffect(() => {
+    title.current?.focus({ preventScroll: true });
+  }, [adding]);
+  if (error)
+    return (
+      <section role="alert">
+        Paws couldn’t load your projects.{" "}
+        <Button
+          onClick={() => {
+            fail(false);
+            set(undefined);
+            reload(version + 1);
           }}
         >
-          {project ? (
-            <fieldset disabled={workspace || busy}>
-              <h2 className="ds-settings-section">{model.trackerLabel} updates</h2>
-              <Row
-                label={"Finish the " + model.trackerLabel + " session"}
-                hint={"Workspace default · " + inherit(model.defaults)}
-              >
-                <NativeSelect
-                  aria-label="Session timing"
-                  value={timing?.sessionDone ?? ""}
-                  onChange={(e) => {
-                    const when = e.target.value as When | "";
-                    change({
-                      ...value,
-                      timing: !when
-                        ? null
-                        : when === "settled"
-                          ? {
-                              sessionDone: when,
-                              sessionQuietMinutes: model.defaults.sessionQuietMinutes ?? 10,
-                            }
-                          : { sessionDone: when },
-                    });
-                  }}
-                >
-                  <option value="">Use workspace default</option>
-                  {choices.map(([key, label]) => (
-                    <option value={key} key={key}>
-                      {label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Row>
-              {timing?.sessionDone === "settled" && (
-                <Row
-                  label="Quiet period"
-                  hint="Wait for a quiet pull request after CI turns green. Use 1 to 120 minutes."
-                >
-                  <div className="settings-number">
-                    <input
-                      aria-label="Quiet period"
-                      type="number"
-                      min={1}
-                      max={120}
-                      required
-                      value={timing.sessionQuietMinutes ?? ""}
-                      onChange={(e) =>
-                        change({
-                          ...value,
-                          timing: { ...timing, sessionQuietMinutes: e.target.valueAsNumber },
-                        })
-                      }
-                    />
-                    <span className="settings-unit">minutes</span>
-                  </div>
-                </Row>
-              )}
-              <h2 className="ds-settings-section">Capacity</h2>
-              <Row
-                label="Running issues"
-                hint={
-                  "Optional project limit across people and repositories. Leave empty to inherit " +
-                  (model.ceiling ? "the workspace maximum of " + max : "no maximum") +
-                  "."
-                }
-              >
-                <div className="settings-number">
-                  <input
-                    aria-label="Running issues"
-                    type="number"
-                    min={1}
-                    max={max}
-                    placeholder="Inherit"
-                    value={value.runningLimit ?? ""}
-                    onChange={(e) =>
-                      change({
-                        ...value,
-                        runningLimit: e.target.value ? e.target.valueAsNumber : null,
-                      })
-                    }
-                  />
-                  <span className="settings-unit">at once</span>
-                </div>
-              </Row>
-              <div className="project-note">
-                <Info size={16} />
-                <div>
-                  Project limits apply across people and repositories. The per-person limit still
-                  applies independently.
-                </div>
-              </div>
-              <Row label="Workspace defaults">
-                <Button
-                  type="button"
-                  variant="neutral"
-                  disabled={!overrides}
-                  onClick={() => change(defaults)}
-                >
-                  Clear overrides
-                </Button>
-              </Row>
-              <h2 className="ds-settings-section">Repositories used by this project</h2>
-              {project.repositories.length ? (
-                <ProjectRepositories repositories={project.repositories} />
+          Retry
+        </Button>
+      </section>
+    );
+  if (!state) return <p role="status">Loading projects…</p>;
+  const { repositories, folders, setup } = state;
+  const edit = admin && setup.role === "admin";
+  const empty = !repositories.length && !folders.length;
+  const start = (
+    <Button className="project-primary" onClick={() => add(true)}>
+      ＋ Add project
+    </Button>
+  );
+  const host = runningCodeHost()?.guide;
+  const source = setup.local
+    ? "Choose a local Git folder"
+    : "Connect a " + (host?.label ?? "code host") + " repository";
+  return (
+    <div className="project-main">
+      {adding && edit ? (
+        <section className="project-form">
+          <h1 tabIndex={-1} ref={title}>
+            Add project
+          </h1>
+          <AddProject
+            agents={state.agents?.agents ?? []}
+            local={setup.local === true}
+            cancel={() => add(false)}
+          />
+        </section>
+      ) : (
+        <>
+          <div className="project-header">
+            <h1 className="sr-only" tabIndex={-1} ref={title}>
+              Projects
+            </h1>
+            {edit &&
+              (empty ? (
+                <span className="project-success">
+                  <CheckCircle2 size={15} />
+                  Setup complete
+                </span>
               ) : (
-                <p className="ds-hint">No repositories mapped.</p>
-              )}
-            </fieldset>
-          ) : (
-            <p role="status">
-              {id ? "Choose an available project." : "No projects have been synced yet."}
-            </p>
-          )}
-          {window.location.hash === "#project-ceiling" && (
-            <details
-              className="info-fold"
-              id="project-ceiling"
-              open={window.location.hash === "#project-ceiling"}
-            >
-              <summary>Workspace project ceiling</summary>
-              <Row
-                label="Maximum per project"
-                hint="Leave empty for no workspace maximum. Each project can set a lower limit."
-              >
-                <div className="settings-number">
-                  <input
-                    aria-label="Maximum per project"
-                    type="number"
-                    min={1}
-                    max={1000}
-                    disabled={modified || busy}
-                    value={(ceiling === undefined ? model.ceiling : ceiling) ?? ""}
-                    onChange={(e) => setCeiling(e.target.value ? e.target.valueAsNumber : null)}
-                  />
-                  <span className="settings-unit">at once</span>
-                </div>
-              </Row>
-            </details>
-          )}
-          {error && retry}
-          <div id="workspace-save">
-            <SaveBar data-save-bar="">
-              <div className="settings-save-feedback" role="status">
-                {dirty ? <span className="ws-dirty" /> : <Check size={15} />}
-                <span>{dirty ? "Unsaved changes" : "All changes saved"}</span>
-              </div>
-              {dirty && (
-                <Button
-                  type="button"
-                  variant="neutral"
-                  disabled={busy}
-                  onClick={() => {
-                    fail("");
-                    change(null);
-                    setCeiling(undefined);
-                  }}
-                >
-                  Discard
-                </Button>
-              )}
-              <Button type="submit" disabled={busy || !dirty}>
-                {busy ? "Saving…" : "Save changes"}
-              </Button>
-            </SaveBar>
+                start
+              ))}
           </div>
-        </form>
-        <aside>
-          {project && (
-            <section>
-              <h2>Project details</h2>
-              <dl className="ws-facts">
-                {[
-                  ["Team", project.teams.join(", ") || "Unassigned"],
-                  ["Lead", project.lead ?? "Unassigned"],
-                  ["Session timing", timing ? "Project override" : "Inherited"],
-                  ["Running limit", value.runningLimit ?? model.ceiling ?? "No limit"],
-                ].map(([label, fact]) => (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{fact}</dd>
-                  </div>
-                ))}
-              </dl>
+          {empty ? (
+            <section className="project-empty">
+              <div className="project-copy">
+                <h2>No projects yet</h2>
+                <p>
+                  {edit
+                    ? "Your workspace is ready. " + source + " when you want to start work."
+                    : "Your workspace admin can add a project or give you access to an existing one."}
+                </p>
+                {edit && start}
+              </div>
+              <div className="project-art" aria-hidden="true" />
             </section>
+          ) : (
+            <div className="project-list">
+              {folders.map((folder) => (
+                <div key={folder.id}>
+                  <Row
+                    icon={<FolderGit2 size={18} />}
+                    title={folder.name}
+                    detail={folder.branch + " · Local folder"}
+                  >
+                    {edit && (
+                      <Button
+                        variant="ghost"
+                        aria-expanded={focus === folder.id}
+                        onClick={() => select(focus === folder.id ? "" : folder.id)}
+                      >
+                        Issue routing
+                      </Button>
+                    )}
+                  </Row>
+                  {edit && focus === folder.id && <ProjectRoutes repository={folder.id} />}
+                </div>
+              ))}
+              {repositories.map((repository) => (
+                <div key={repository}>
+                  <Row
+                    icon={<GitBranch size={18} />}
+                    title={repository}
+                    detail={host?.label ?? "Repository"}
+                  >
+                    <a href={routeHref({ view: "repositories", id: repository })}>View checks</a>
+                    {edit && (
+                      <Button
+                        variant="ghost"
+                        aria-expanded={focus === repository}
+                        onClick={() => select(focus === repository ? "" : repository)}
+                      >
+                        Configure
+                      </Button>
+                    )}
+                  </Row>
+                  {edit && focus === repository && (
+                    <>
+                      <HostedPolicy repository={repository} agents={state.agents?.agents ?? []} />
+                      <ProjectRoutes repository={repository} />
+                      <ProjectIntake repository={repository} />
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
           )}
-          <section>
-            <h2>Related</h2>
-            <a className="ws-link" href={pluginHref(model.tracker)}>
-              {model.trackerLabel} defaults <ArrowRight size={14} />
-            </a>
-            <a className="ws-link" href={routeHref({ view: "workspace", page: "limits" })}>
-              Queue &amp; approvals <ArrowRight size={14} />
-            </a>
-            <a className="ws-link" href={routeHref({ view: "repositories", id: null })}>
-              All repositories <ArrowRight size={14} />
-            </a>
-          </section>
-        </aside>
-      </div>
+          <Workspace summary={state} admin={edit} refresh={() => reload(version + 1)} />
+        </>
+      )}
     </div>
   );
 }
+
+function Row({
+  icon,
+  title,
+  detail,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  detail: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="project-row">
+      {icon}
+      <div>
+        <strong>{title}</strong>
+        <span>{detail}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Workspace({
+  summary,
+  admin,
+  refresh,
+}: {
+  summary: Summary;
+  admin: boolean;
+  refresh: () => void;
+}) {
+  const { setup, work, agents, allowance } = summary;
+  const [showRunner, configure] = useState(false);
+  const needsAccount =
+    !setup.agent || !!setup.accountNeeds?.length || !!work?.local?.missing?.includes("agent");
+  const needsPlugin = setup.plugins?.agent === "missing" || !agents?.agents.length;
+  const pendingRestart = setup.plugins?.agent === "restart";
+  const runner = setup.issueVms && !work?.local?.missing?.includes("machine");
+  const host = runningCodeHost()?.guide;
+  const agentNames = agents?.agents.map((agent) => agent.label).join(", ");
+  return (
+    <section className="project-workspace" aria-label="Workspace">
+      <h2>Workspace</h2>
+      <Row
+        icon={<Monitor size={18} />}
+        title="Workflow"
+        detail={setup.local ? "Local · Personal" : (host?.label ?? "Dashboard") + " · Team"}
+      >
+        {work?.canStart && (
+          <span className="project-success">
+            <CheckCircle2 size={15} />
+            Configured
+          </span>
+        )}
+      </Row>
+      <Row
+        icon={<Plug size={18} />}
+        title="Agent plugins"
+        detail={agents ? agentNames || "None installed" : "Unavailable"}
+      >
+        {admin && <a href={routeHref({ view: "workspace", page: "plugins" })}>Manage</a>}
+      </Row>
+      <Row
+        icon={<Server size={18} />}
+        title="Default runner"
+        detail={
+          runner ? "Configured" : admin ? "Set up later" : "An admin needs to set up a runner."
+        }
+      >
+        {admin && (
+          <Button
+            variant="ghost"
+            className="project-runner-button"
+            aria-expanded={showRunner}
+            onClick={() => configure(!showRunner)}
+          >
+            {showRunner ? "Close" : runner ? "Manage" : "Set up"}
+          </Button>
+        )}
+      </Row>
+      {admin && showRunner && (
+        <section aria-label="Runner setup" className="project-runner">
+          <RunnerSetup />
+          <a href={routeHref({ view: "workspace", page: "virtual-machines" })}>
+            Virtual machines and limits
+          </a>
+        </section>
+      )}
+      {(!work?.canStart ||
+        work.local?.refusal ||
+        needsAccount ||
+        needsPlugin ||
+        pendingRestart ||
+        !runner ||
+        !setup.issueVmAllowance ||
+        !allowance ||
+        allowance.limit === 0 ||
+        allowance.inUse >= allowance.limit) && (
+        <details className="project-needs">
+          <summary>Before starting work</summary>
+          {!work?.canStart && <p>{work?.reason || "Task eligibility is unavailable."}</p>}
+          {work?.local?.refusal && <p>{work.local.refusal}</p>}
+          {!runner && (
+            <p>
+              {admin
+                ? "Choose a runner before running a task. You can save work for later."
+                : "Ask an admin to connect a runner before running a task."}
+            </p>
+          )}
+          {pendingRestart ? (
+            <p>
+              {admin
+                ? "Restart Paws to activate the agent plugin."
+                : "An admin needs to restart Paws to activate the agent plugin."}
+            </p>
+          ) : (
+            needsPlugin && (
+              <p>
+                {admin
+                  ? "Install an agent plugin and activate it in Workspace settings."
+                  : "Ask an admin to activate an agent plugin."}
+              </p>
+            )
+          )}
+          {needsAccount && !setup.workspacePays ? (
+            <p>
+              {setup.accountNeeds?.map(({ agent, state }) => (
+                <span key={agent}>
+                  {agents?.agents.find((installed) => installed.id === agent)?.label ?? agent} ·{" "}
+                  {state === "wrong_type" ? "wrong account type" : state}.{" "}
+                </span>
+              ))}
+              Sign in to the agent your project uses in{" "}
+              <a href={routeHref({ view: "settings", page: "agent-accounts" })}>My settings</a>.
+            </p>
+          ) : (
+            setup.workspacePays && (
+              <p>
+                {needsAccount
+                  ? "The workspace pays for agent usage. An admin needs to connect the workspace account."
+                  : "Your workspace supplies agent accounts."}
+              </p>
+            )
+          )}
+          {setup.issueVmAllowance === false && !!allowance?.limit && (
+            <p>VM access is unavailable. Ask a workspace admin to check runner permissions.</p>
+          )}
+          {!allowance ? (
+            <p>VM allowance is unavailable.</p>
+          ) : !allowance.limit ? (
+            <p>
+              {admin
+                ? "Set your VM allowance before using cloud runners."
+                : "Ask an admin to assign a VM allowance."}
+            </p>
+          ) : (
+            <p>
+              {allowance.inUse} of {allowance.limit} VM slots in use.
+              {allowance.inUse >= allowance.limit ? " New work will wait for a free slot." : ""}
+              {allowance.grantEndsAt !== null
+                ? " Grant ends " + new Date(allowance.grantEndsAt).toLocaleString() + "."
+                : ""}
+            </p>
+          )}
+          <Button variant="outline" onClick={refresh}>
+            Recheck
+          </Button>
+        </details>
+      )}
+    </section>
+  );
+}
+
+function AddProject({
+  local,
+  cancel,
+  agents,
+}: {
+  local: boolean;
+  cancel: () => void;
+  agents: InstalledAgent[];
+}) {
+  const [folder, choose] = useState(local);
+  const guide = runningCodeHost()?.guide;
+  const remote = guide?.app !== undefined;
+  return (
+    <>
+      <p>
+        {folder
+          ? "Connect a local Git folder to this workspace."
+          : "Connect a repository to this workspace."}
+      </p>
+      {local && remote && (
+        <div className="flex gap-2">
+          <Button variant={folder ? "default" : "outline"} onClick={() => choose(true)}>
+            Local folder
+          </Button>
+          <Button variant={folder ? "outline" : "default"} onClick={() => choose(false)}>
+            {guide.label}
+          </Button>
+        </div>
+      )}
+      {folder ? (
+        <LocalProject cancel={cancel} agents={agents} />
+      ) : (
+        <>
+          {remote ? (
+            <RepositoryPicker />
+          ) : (
+            <p>
+              Install a code host in{" "}
+              <a href={routeHref({ view: "workspace", page: "plugins" })}>Plugin settings</a> before
+              choosing a repository.
+            </p>
+          )}
+          <div className="project-actions">
+            <Button variant="ghost" onClick={cancel}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function RepositoryPicker() {
+  const root = useRef<HTMLDivElement>(null);
+  const host = runningCodeHost();
+  useEffect(() => {
+    const node = root.current;
+    if (!node || !host || host.guide.app === undefined) return;
+    const { guide, localOwner } = host;
+    let dispose: (() => void) | undefined;
+    let left = false;
+    queueMicrotask(() => {
+      if (!left && guide.app !== undefined)
+        dispose = initializeCodeHostRepositories(node, readCsrfToken(document), guide, localOwner);
+    });
+    return () => {
+      left = true;
+      dispose?.();
+      node.replaceChildren();
+    };
+  }, [host]);
+  return (
+    <>
+      <div ref={root} />
+      {host && <a href={pluginHref(host.guide.id)}>Configure {host.guide.label}</a>}
+    </>
+  );
+}
+
+export { ProjectControls } from "./project-controls";

@@ -20,6 +20,7 @@ import {
 import {
   authorizeWorkspaceMemberByEmail,
   createIssueIntake,
+  issueWebhookInstance,
   type IssueIntake,
   type IssueIntakeHandlers,
 } from "../issue-intake";
@@ -242,6 +243,10 @@ export async function createSourceWiring(options: SourceWiringOptions) {
             plugin: async (request, workspaceId) => {
               const active = trackerInstall(workspaceId);
               if (!active || !(await active.provider.connection()).connected) return null;
+              // Security: A signed event sent to another instance cannot attest to that receiver.
+              const target = issueWebhookInstance(new URL(request.url).pathname);
+              if (target !== null && target !== active.install.instance)
+                return new Response(null, { status: 404 });
               return issueIntake.handleWebhook(active.install.instance, request);
             },
             setCursor: (name, cursorMs) => setSyncCursor(store, name, cursorMs),

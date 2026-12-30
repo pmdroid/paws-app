@@ -50,8 +50,8 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
     };
     return {
       source: "app",
-      token: (purpose) => perform((current) => current.token(purpose)),
-      signIn: (purpose) => perform((current) => current.signIn(purpose)),
+      token: (purpose, signal) => perform((current) => current.token(purpose, signal)),
+      signIn: (purpose, signal) => perform((current) => current.signIn(purpose, signal)),
       user: () => perform((current) => current.user()),
       botIdentity: () => perform((current) => current.botIdentity()),
     };
@@ -64,7 +64,10 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
       installationId: "",
       privateKeyPem: "",
       client: client(),
-      tokenProvider: { mode: signedIn.source, tokenFor: (purpose) => signedIn.token(purpose) },
+      tokenProvider: {
+        mode: signedIn.source,
+        tokenFor: (purpose, signal) => signedIn.token(purpose, signal),
+      },
     };
   }
   const reading = (repository: Repository) => ({ ...binding(repository, "read"), ...repository });
@@ -95,7 +98,7 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
       const signedIn = provider(repository, mode);
       return (mode === "read" ? checkRepositoryReadAccess : checkRepositoryWriteAccess)({
         ...repository,
-        token: await signedIn.token(),
+        token: await signedIn.token("push", signal),
         app: signedIn.source === "app",
         signal,
       });
@@ -121,7 +124,7 @@ export function createGitHubAccess(resolve: (repository: string) => Promise<Inst
         repositories,
         client: client(),
         signal,
-        token: (repository) => provider(repository, "read").token(),
+        token: (repository) => provider(repository, "read").token("push", signal),
       }),
     async installationForRepository(repository: string) {
       try {

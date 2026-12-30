@@ -1,650 +1,817 @@
-import { checksPath } from "./repository-path";
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, RefreshCw } from "lucide-react";
-import { type SetupResponse } from "../contract";
-import { type RepositoryChecksView } from "../repository-checks";
-import { ISSUE_STARTS_API_PATH, type IssueStartTracker } from "../issue-starts";
+import { Check, Server, Code2 } from "lucide-react";
+import { Delivery, NetworkDetails } from "./onboarding-delivery";
+import { routeHref } from "./route";
+import { useEffect, useRef, useState } from "react";
+import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { journalCaught } from "../journal";
-import { hasProjects, localWorkspace } from "./workspace-identity";
-import { settingsAreEditable, SIGN_IN_SERVICE } from "./settings-pages";
-import { pluginHref, routeHref } from "./route";
-import { pluginState, type PluginSummary } from "./plugin-state";
-import type { PluginSettingsListing } from "./plugin-list";
-import { runningCodeHost } from "./running-code-host";
-import { addLocalFolder, listFolders, type LocalFolder } from "./local-folders";
-import type { FolderList } from "./folder-picker";
+import { PersonalPlugins } from "./plugin-personal";
+import type { SetupAction } from "./plugin-setup";
+import { PluginPage } from "./plugin-settings";
+import { PluginChoices } from "./onboarding-plugins";
+import { Review } from "./onboarding-review";
+import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
-import { SettingsRow as Row, SettingsSection as Section, StatusGlyph } from "./ui/design";
-import { ISSUE_START_PANEL, NEW_WORK_PANEL } from "./work-panel";
-import type { ViewStatus } from "./issue-tracker";
 
-type SetupData = {
-  setup: SetupResponse;
-  directory: { repositories: string[]; folders?: LocalFolder[] };
-  plugins: PluginSettingsListing | null;
-  projects: {
-    tracker: string;
-    trackerLabel: string;
-    projects: { repositories: string[] }[];
-  } | null;
-  trackers: IssueStartTracker[];
-  policies: { id: string; name: string; ready: boolean; detail: string }[];
+function Users({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2 20v-2q0-4 7-4t7 4v2m0-16a4 4 0 0 1 0 8m2 3q4 1 4 5" />
+    </svg>
+  );
+}
+function User({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+    >
+      <circle cx="12" cy="8" r="4" />
+      <path d="M5 20v-2q0-4 7-4t7 4v2" />
+    </svg>
+  );
+}
+function Plug({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 1 1-12 0Zm6 9v4" />
+    </svg>
+  );
+}
+function X({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+    >
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+function Computer({ size }: { size: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4M6 8l2 2-2 2m5 0h4" />
+    </svg>
+  );
+}
+function Tracker({ size }: { size: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <g fill="currentColor" stroke="none">
+        <path d="M2.1 11.5 12.5 21.9A10 10 0 0 1 2.1 11.5Zm.24-2.23 12.39 12.39a10 10 0 0 0 1.8-.71L3.05 7.47a10 10 0 0 0-.71 1.8Zm1.59-3.18 13.98 13.98a10 10 0 0 0 1.38-1.16L5.09 4.71a10 10 0 0 0-1.16 1.38Zm2.5-2.5 13.98 13.98A10.06 10.06 0 0 0 6.43 3.59Z" />
+      </g>
+    </svg>
+  );
+}
+function Host({ size }: { size: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M12 .8a11.5 11.5 0 0 0-3.64 22.41c.58.11.79-.25.79-.56v-2.18c-3.21.7-3.89-1.36-3.89-1.36-.52-1.34-1.29-1.7-1.29-1.7-1.04-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.95.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.12-3.05 0 0 .96-.31 3.16 1.18a11.2 11.2 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.65 1.59.24 2.76.12 3.05.74.81 1.19 1.84 1.19 3.1 0 4.43-2.69 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.21c0 .31.21.68.8.56A11.5 11.5 0 0 0 12 .8Z"
+      />
+    </svg>
+  );
+}
+const { host, tracker } = SETUP_PROVIDERS;
+const modes = {
+  local: {
+    label: "Local",
+    icon: Computer,
+    detail: "Use Paws on this computer without a tracker.",
+    hint: "No issue tracker or code host required",
+  },
+  tracker: {
+    ...tracker,
+    icon: Tracker,
+    detail: "Delegate issues to Paws from " + tracker.label + ".",
+    hint: tracker.label + " plugin · polls for new issues by default",
+  },
+  host: {
+    ...host,
+    icon: Host,
+    detail: "Work on " + host.label + " repositories and pull requests.",
+    hint: host.label + " plugin · " + host.label + " Issues is optional",
+  },
 };
-async function read<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("Could not check setup. Try again.");
-  return (await response.json()) as T;
+const labels = {
+  workflow: "Workflow",
+  workspace: "Workspace",
+  webhooks: "Webhooks",
+  host: host.label,
+  tracker: tracker.label,
+  agents: "Agents & runner",
+  connections: "Connections",
+  review: "Review",
+};
+type Step = keyof typeof labels;
+type Preset = keyof typeof modes;
+export type GuideProgress = {
+  revision: number;
+  status: "active" | "paused" | "complete";
+  preset: Preset;
+  resumeAt: Step;
+};
+type Viewer = {
+  name: string;
+  user: string;
+  handle?: string | null;
+  credit?: string | null;
+  role: "admin" | "member";
+  workspaceId: string;
+  local: boolean;
+  csrf: string;
+};
+type Guide = { progress: GuideProgress; viewer: Viewer };
+let current: Guide | null = null;
+
+export function hasGuide() {
+  return current !== null;
 }
-async function load(signal: AbortSignal, admin: boolean): Promise<SetupData> {
-  const local = localWorkspace();
-  const [setup, directory, plugins, projects, intake] = await Promise.all([
-    read<SetupResponse>("/api/setup", signal),
-    admin
-      ? read<SetupData["directory"]>("/api/repositories", signal)
-      : { repositories: [], folders: [] },
-    admin ? read<PluginSettingsListing>("/api/settings/plugins", signal) : null,
-    admin && hasProjects()
-      ? read<SetupData["projects"]>("/api/settings/plugins/projects", signal)
-      : null,
-    local ? null : read<{ trackers?: IssueStartTracker[] }>(ISSUE_STARTS_API_PATH, signal),
-  ]);
-  const policies: SetupData["policies"] = [];
-  const folders = directory.folders ?? [];
-  for (let start = 0; start < folders.length; start += 4) {
-    signal.throwIfAborted();
-    policies.push(
-      ...(await Promise.all(
-        folders.slice(start, start + 4).map(async ({ id, name }) => {
-          try {
-            const view = await read<RepositoryChecksView>(checksPath(id) + "?policy=1", signal);
-            const ready =
-              !!view.mainCommit && !view.error && !view.checks.some((check) => check.plugin?.hold);
-            return {
-              id,
-              name,
-              ready,
-              detail: ready
-                ? "Ready · " + view.mainCommit.slice(0, 7)
-                : (view.error ?? "Review policy"),
-            };
-          } catch (error) {
-            if (!signal.aborted) journalCaught(error, "onboarding.folder", null);
-            return { id, name, ready: false, detail: "Check the committed .agents/paws.yaml" };
-          }
-        }),
-      )),
-    );
-  }
-  return { setup, directory, plugins, projects, trackers: intake?.trackers ?? [], policies };
+export function initializeGuide(progress: GuideProgress | null | undefined, viewer: Viewer) {
+  current = progress ? { progress, viewer } : null;
+  removeGuide();
+  if (current && progress?.status === "active") show(current);
+}
+export function clearGuide() {
+  current = null;
+  removeGuide();
+}
+function removeGuide() {
+  const root = document.getElementById("paws-guide");
+  if (!root) return;
+  renderMarkup(root, "", { preserveEdits: false });
+  root.remove();
+}
+function show(guide: Guide) {
+  const root = document.createElement("div");
+  root.id = "paws-guide";
+  document.body.append(root);
+  renderMarkup(
+    root,
+    <Walkthrough
+      guide={guide}
+      dismiss={() => {
+        if (root.isConnected) removeGuide();
+        window.dispatchEvent(new Event("paws:guide"));
+      }}
+    />,
+  );
 }
 
-function LocalSetup({ data, refresh }: { data: SetupData; refresh: () => void }) {
-  const [path, choose] = useState("");
-  const [branch, setBranch] = useState("");
-  const [list, show] = useState<FolderList>();
-  const [busy, wait] = useState(false);
-  const [error, fail] = useState("");
-  async function browse(target: string | null) {
-    if (busy) return;
-    wait(true);
-    fail("");
-    const result = await listFolders(target);
-    if (result.ok) show(result.list);
-    else fail(result.error);
-    wait(false);
-  }
-  async function add() {
-    if (!path.trim() || busy) return;
-    wait(true);
-    const result = await addLocalFolder(path.trim(), branch);
-    if (result.ok) refresh();
-    else fail(result.error);
-    wait(false);
-  }
+export function GuideLauncher() {
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const update = () => refresh((n) => n + 1);
+    window.addEventListener("paws:guide", update);
+    return () => window.removeEventListener("paws:guide", update);
+  }, []);
+  if (!current) return null;
+  if (current.progress.status === "complete")
+    return (
+      <Button variant="outline" onClick={() => current && show(current)}>
+        Review setup
+      </Button>
+    );
+  return (
+    <Button variant="outline" onClick={() => current && show(current)}>
+      Resume setup
+    </Button>
+  );
+}
+
+function Workflow({ preset, select }: { preset: Preset; select: (mode: Preset) => void }) {
   return (
     <>
-      <Section>Local owner</Section>
-      <Row
-        label="Dashboard"
-        hint="Only available on this computer. No workspace sign-in is needed."
-      >
-        <code>{location.origin}</code>
-      </Row>
-      {data.setup.dataFolder && (
-        <Row label="Data folder" hint="Keep a backup while Paws is stopped.">
-          <code>{data.setup.dataFolder}</code>
-        </Row>
-      )}
-      <details className="ob-detail">
-        <summary>
-          Host requirements
-          <ChevronDown size={14} />
-        </summary>
-        <p>
-          Use a Linux machine with virtualization enabled, a working Git checkout and enough disk
-          space for an issue VM.
-        </p>
-      </details>
-      <Section>Folders on this computer</Section>
-      <p className="muted-copy">
-        Paws works on a private copy of committed files. Accepting a code change adds a new branch
-        to your folder.
-      </p>
-      {data.policies.map((p) => (
-        <Row key={p.id} label={p.name} hint={p.detail}>
-          <a className="ws-link" href={routeHref({ view: "repositories", id: p.id })}>
-            View policy <ArrowRight size={14} />
-          </a>
-        </Row>
-      ))}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void add();
-        }}
-      >
-        <Row
-          label="Folder with a Git repository"
-          controlId="setup-path"
-          hint="Choose a folder with a committed .agents/paws.yaml."
-        >
-          <input
-            id="setup-path"
-            required
-            autoComplete="off"
-            value={path}
-            disabled={busy}
-            onChange={(e) => choose(e.target.value)}
-          />
-          <Button variant="neutral" type="button" disabled={busy} onClick={() => void browse(null)}>
-            Browse
-          </Button>
-        </Row>
-        {list && (
-          <section aria-label="Browse folders" className="ob-folders">
-            <code>{list.folder.name}</code>
-            {list.parent !== null && (
-              <button disabled={busy} type="button" onClick={() => void browse(list.parent)}>
-                Parent folder
-              </button>
-            )}
-            {list.folders.map((f) => (
-              <button
-                type="button"
-                key={f.path}
-                disabled={busy || !f.open}
-                onClick={() => void browse(f.path)}
-              >
-                {f.name}
-                {f.git ? " · Git" : ""}
-              </button>
-            ))}
-            {list.more && <p>Enter a full path to choose a folder outside this list.</p>}
-            {list.folder.refusal && <p>{list.folder.refusal}</p>}
-            <Button
-              type="button"
-              disabled={busy || !list.folder.git || list.folder.added || !!list.folder.refusal}
-              onClick={() => {
-                choose(list.folder.path);
-                show(undefined);
-              }}
+      <div className="guide-choices">
+        {(Object.keys(modes) as Preset[]).map((key) => {
+          const { icon: Icon, label, detail } = modes[key];
+          return (
+            <button
+              className="guide-choice"
+              key={key}
+              aria-pressed={key === preset}
+              onClick={() => select(key)}
             >
-              Choose this folder
-            </Button>
-            <Button type="button" variant="neutral" onClick={() => show(undefined)}>
-              Cancel
-            </Button>
-          </section>
-        )}
-        <Row label="Branch" controlId="setup-branch" hint="Leave empty to use the current branch.">
-          <input
-            id="setup-branch"
-            disabled={busy}
-            value={branch}
-            onChange={(e) => setBranch(e.target.value)}
-          />
-        </Row>
-        <Row label="Git folder">
-          <Button variant="neutral" disabled={busy || !path.trim()} type="submit">
-            Add folder
-          </Button>
-        </Row>
-        {error && <p role="alert">{error}</p>}
-      </form>
+              <span className={"guide-symbol " + key}>
+                <Icon size={26} />
+              </span>
+              <span>
+                <strong>{label}</strong>
+                <small>{detail}</small>
+              </span>
+              <i />
+            </button>
+          );
+        })}
+      </div>
+      <p className="guide-note">
+        <Plug size={16} />
+        {modes[preset].hint}
+      </p>
     </>
   );
 }
-type Step = { id: string; title: string; complete: boolean; detail: string; body: ReactNode };
-const workspace = (
-  page: "plugins" | "members" | "virtual-machines" | "required-accounts" | "overview",
-) => routeHref({ view: "workspace", page });
-const work = routeHref({ view: "issues", id: null });
-function jump(href: string, title: string) {
+
+function Workspace({ viewer }: { viewer: Viewer }) {
   return (
-    <a className="ws-link" href={href}>
-      {title}
-      <ArrowRight size={14} />
-    </a>
+    <>
+      <div className="guide-card">
+        <b>{viewer.name.slice(0, 1)}</b>
+        <div>
+          <strong>{viewer.name}</strong>
+          <small>{window.location.host}</small>
+        </div>
+        <span>Member</span>
+      </div>
+      <Account viewer={viewer} />
+      <PersonalRows />
+    </>
   );
 }
-function steps(data: SetupData, admin: boolean, refresh: () => void): Step[] {
-  const { setup, projects, trackers, directory, plugins } = data;
-  const local = localWorkspace();
-  const registry = plugins?.entries ?? [];
-  const active = (p: PluginSummary) => pluginState(p, plugins?.switches).works;
-  const host = runningCodeHost()?.guide;
-  const agents = registry.filter((p) => p.id.startsWith("agent-provider:"));
-  const sources = registry.filter((p) => p.id.startsWith("issue-provider:"));
-  const payer = setup.workspacePays;
-  const place = setup.plugins?.place;
-  const placeAction =
-    place === "restart"
-      ? "Restart Paws"
-      : place === "missing"
-        ? "Install a VM provider"
-        : "Configure machines";
-  const missing = setup.plugins?.agent;
-  const accountLink = routeHref({ view: "settings", page: "agent-accounts" });
-  const registered =
-    !!setup.agent && !setup.accountNeeds?.length && (!missing || missing === "ready");
-  const result: Step[] = [];
-  if (local)
-    result.push({
-      id: "start",
-      title: "This computer",
-      complete: data.policies.some((p) => p.ready),
-      detail: "Repository ready",
-      body: <LocalSetup data={data} refresh={refresh} />,
-    });
-  else {
-    result.push({
-      id: "start",
-      title: projects ? "Connect " + projects.trackerLabel : "Sign in with " + SIGN_IN_SERVICE,
-      complete: true,
-      detail: projects ? "Connected" : "Signed in",
-      body: (
-        <>
-          <Section>Workspace access</Section>
-          <Row label="Signed in with" hint={admin ? "Workspace administrator" : "Workspace member"}>
-            {SIGN_IN_SERVICE}
-          </Row>
-          {projects && (
-            <Row
-              label={projects.trackerLabel}
-              hint="Review authorization, webhooks and session updates."
-            >
-              {jump(pluginHref(projects.tracker), "Tracker settings")}
-            </Row>
-          )}
-          {admin
-            ? jump(workspace("members"), "Members and invitations")
-            : jump(routeHref({ view: "settings", page: "connections" }), "Your connections")}
-        </>
-      ),
-    });
-    if (admin) {
-      result.push({
-        id: "app",
-        title: "Connect the " + (host?.label ?? "code host") + " App",
-        complete: setup.codeHost,
-        detail: "Connected",
-        body: (
-          <>
-            <Section>Code host</Section>
-            <Row
-              label={host?.label ?? "Code host"}
-              hint={
-                setup.plugins?.codeHost === "restart"
-                  ? "Restart Paws to activate the package."
-                  : "Install the app and grant access to selected repositories."
-              }
-            >
-              {host && setup.plugins?.codeHost !== "restart"
-                ? jump(pluginHref(host.id), "Manage connection")
-                : jump(workspace("plugins"), "Open plugins")}
-            </Row>
-            {sources.map((p) => (
-              <Row key={p.id} label={p.label} hint={pluginState(p, plugins?.switches).label}>
-                {jump(pluginHref(p.id), "Review tracker")}
-              </Row>
-            ))}
-          </>
-        ),
-      });
-      result.push({
-        id: "repositories",
-        title: "Choose repositories",
-        complete: setup.codeHost && directory.repositories.length > 0,
-        detail: directory.repositories.length + " selected",
-        body: (
-          <>
-            <Section>Repository access</Section>
-            {host && (
-              <Row
-                label={host.label}
-                hint={
-                  projects
-                    ? "Map repositories to the teams that can use them."
-                    : "Choose the repositories Paws can read."
-                }
-              >
-                {jump(pluginHref(host.id), "Edit access")}
-              </Row>
-            )}
-            {sources.filter(active).map((p) => (
-              <Row
-                key={p.id}
-                label={p.label}
-                hint="Review how issues reach Paws, labels and repository settings."
-              >
-                {jump(pluginHref(p.id), "Configure intake")}
-              </Row>
-            ))}
-            {directory.repositories.map((name) => (
-              <Row key={name} label={name}>
-                {jump(routeHref({ view: "repositories", id: name }), "Inspect checks")}
-              </Row>
-            ))}
-            {projects && jump(routeHref({ view: "projects", id: null }), "Project settings")}
-          </>
-        ),
-      });
-    }
-  }
-  if (admin)
-    result.push({
-      id: "machines",
-      title: "Set up issue VMs",
-      complete: setup.issueVms,
-      detail: "Capacity available",
-      body: (
-        <>
-          <Section>Machines</Section>
-          <Row
-            label="Issue VMs"
-            hint={
-              !setup.issueVmAllowance
-                ? "Set an allowance to run work."
-                : local
-                  ? "Prepare your host and check that an issue VM can start."
-                  : "Choose providers, capacity, limits and network settings."
-            }
-          >
-            {jump(
-              place === "restart" || place === "missing"
-                ? workspace("plugins")
-                : workspace("virtual-machines"),
-              placeAction,
-            )}
-          </Row>
-          <Row label="Readiness">
-            {setup.issueVms ? "Capacity available" : "Waiting for capacity"}
-          </Row>
-        </>
-      ),
-    });
-  if (admin || !payer)
-    result.push({
-      id: "agents",
-      title: payer ? "Workspace keys" : "Agent accounts",
-      complete: registered,
-      detail: payer ? "Workspace pays" : "Connected",
-      body: (
-        <>
-          <Section>{payer ? "Workspace keys" : "Agent accounts"}</Section>
-          {admin && !local && (
-            <Row
-              label="Payment"
-              hint={
-                payer
-                  ? "The workspace pays for agent work."
-                  : "Each member connects a personal account."
-              }
-            >
-              {jump(workspace("required-accounts"), "Accounts & payment")}
-            </Row>
-          )}
-          {admin && (
-            <Row
-              label="Coding agents"
-              hint="Install each coding agent with a compatible provider. Each repository selects its agents in .agents/paws.yaml."
-            >
-              {jump(
-                workspace("plugins") + (missing === "missing" ? "#packages" : ""),
-                missing === "restart" ? "Restart Paws" : "Manage plugins",
-              )}
-            </Row>
-          )}
-          {agents.map((p) => (
-            <Row key={p.id} label={p.label} hint={pluginState(p, plugins?.switches).label}>
-              {jump(pluginHref(p.id), "Agent and provider")}
-            </Row>
-          ))}
-          {setup.accountNeeds?.map((n) => (
-            <Row key={n.agent} label={n.agent}>
-              {n.state === "expired"
-                ? "Sign in again"
-                : n.state === "wrong_type"
-                  ? "Change sign-in method"
-                  : "Sign-in required"}
-            </Row>
-          ))}
-          {!payer &&
-            (missing && missing !== "ready" && !admin ? (
-              <p>Waiting for an admin to set up a coding agent.</p>
-            ) : (
-              jump(
-                accountLink,
-                registered ? "Review your agent accounts" : "Connect your agent account",
-              )
-            ))}
-        </>
-      ),
-    });
-  const ready = result.every((s) => s.complete) && setup.issueVms;
-  result.push({
-    id: "work",
-    title: projects ? "Delegate a " + projects.trackerLabel + " issue" : "New work",
-    complete: setup.delegated,
-    detail: "Work started",
-    body: (
-      <>
-        <Section>First task</Section>
-        {setup.delegated ? (
-          jump(work, "View issues")
-        ) : !ready ? (
-          <p role="status">
-            {!admin && !setup.issueVms
-              ? "Waiting for an admin to provide capacity."
-              : "Finish the remaining setup steps before starting work."}
-          </p>
-        ) : (
-          <>
-            <Row label="Create an issue" hint="Describe the change and choose a repository.">
-              {jump(work + "#" + NEW_WORK_PANEL, "New work")}
-            </Row>
-            {trackers.map((t) => (
-              <Row key={t.source} label={t.label} hint={t.hint + " " + t.example}>
-                {jump(work + "#" + ISSUE_START_PANEL, "Start from an issue")}
-              </Row>
-            ))}
-          </>
-        )}
-      </>
-    ),
-  });
-  return result;
-}
 
-export function Onboarding({ summary }: { summary: (value: ViewStatus | null) => void }) {
-  const admin = settingsAreEditable();
-  const [data, show] = useState<SetupData>();
-  const [error, fail] = useState("");
-  const [version, retry] = useState(0);
-  const [selected, select] = useState(location.hash.slice(1));
-  const [mobile, toggle] = useState(false);
-  const refresh = () => retry((v) => v + 1);
-  useEffect(() => {
-    const abort = new AbortController();
-    fail("");
-    show(undefined);
-    if (admin || !localWorkspace())
-      void load(abort.signal, admin)
-        .then((value) => {
-          if (!abort.signal.aborted) show(value);
-        })
-        .catch((reason) => {
-          if (abort.signal.aborted) return;
-          journalCaught(reason, "onboarding.load", null);
-          fail("Could not check setup. Try again.");
-        });
-    const back = () => select(location.hash.slice(1));
-    window.addEventListener("hashchange", back);
-    return () => {
-      abort.abort();
-      window.removeEventListener("hashchange", back);
-    };
-  }, [admin, version]);
-  const sequence = data ? steps(data, admin, refresh) : [];
-  const count = sequence.filter((s) => s.complete).length;
-  const index = sequence.findIndex((s) => s.id === selected);
-  const next = sequence.findIndex((s) => !s.complete);
-  const current = index >= 0 ? index : next < 0 ? sequence.length - 1 : next;
-  const active = sequence[current];
-  const done = next < 0 && !!data;
-  const mode = localWorkspace()
-    ? "Local"
-    : (data?.projects?.trackerLabel ?? codeHostLabelForSetup());
-  useEffect(() => {
-    summary(
-      !admin && localWorkspace()
-        ? { tone: "mute", label: "Owner only" }
-        : error
-          ? { tone: "warn", label: "Setup unavailable" }
-          : !data
-            ? { tone: "mute", label: "Checking setup" }
-            : done
-              ? { tone: "ok", label: "Setup complete" }
-              : { tone: "accent", label: "Step " + (current + 1) + " of " + sequence.length },
-    );
-    return () => summary(null);
-  }, [admin, data, done, current, error, sequence.length, summary]);
-  if (!admin && localWorkspace())
-    return (
-      <p className="ob-owner-only">Local Paws is only available to the owner of this computer.</p>
-    );
-  if (error)
-    return (
-      <div role="alert">
-        {error}{" "}
-        <Button type="button" onClick={refresh}>
-          Retry
-        </Button>
-      </div>
-    );
-  if (!active) return <p role="status">Checking setup…</p>;
-  const visit = (id: string) => {
-    toggle(false);
-    location.hash = id;
-    select(id);
-  };
+function Account({ viewer }: { viewer: Viewer }) {
+  const handle = viewer.handle;
   return (
-    <div className="ob-flow">
-      <h1 className="sr-only">Onboarding</h1>
-      <div className="ob-track">
-        <a
-          className="ob-back"
-          href={admin ? workspace("overview") : routeHref({ view: "settings" })}
-        >
-          <ArrowLeft size={14} />
-          {admin ? "Workspace settings" : "My settings"}
-        </a>
-        <div className="ob-track-title">
-          <b>
-            {mode}
-            {admin ? " setup" : " · Member"}
-          </b>
-          <span>
-            {count} of {sequence.length}
-          </span>
-        </div>
-        <div
-          className="ob-meter"
-          aria-label="Completed steps"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={sequence.length}
-          aria-valuenow={count}
-        >
-          {sequence.map((s) => (
-            <span key={s.id} data-done={s.complete} />
-          ))}
-        </div>
-        <button
-          type="button"
-          className="ob-mobile-step"
-          aria-expanded={mobile}
-          onClick={() => toggle(!mobile)}
-        >
-          Step {current + 1} of {sequence.length} · {active.title}
-          <ChevronDown size={14} />
-        </button>
-        <nav className="ob-steps" data-open={mobile} aria-label="Setup steps">
-          <ol role="list">
-            {sequence.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  className="ob-nav-step"
-                  onClick={() => visit(s.id)}
-                  aria-current={s === active ? "step" : undefined}
-                >
-                  <StatusGlyph
-                    state={s.complete ? "completed" : s === active ? "awaiting_input" : "queued"}
-                    glyphOnly
-                  />
-                  <span>
-                    {s.title}
-                    {s.complete && <small>{s.detail}</small>}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </nav>
-        <button type="button" className="ob-back ob-restart" onClick={refresh}>
-          <RefreshCw size={13} />
-          Recheck setup
-        </button>
+    <div className="guide-row">
+      <Host size={19} />
+      <div>
+        <strong>{viewer.user}</strong>
+        <small>
+          {handle && `@${handle} · `}
+          {host.label}
+        </small>
       </div>
-      <div className="ob-current settings-page" key={active.id}>
-        <div className="ob-forms ws-layout no-side" data-design-primitive="">
-          <div className="settings-body">
-            {active.body}
-            <div className="ob-footer">
-              {current > 0 && (
-                <Button variant="neutral" onClick={() => visit(sequence[current - 1]!.id)}>
-                  <ArrowLeft size={14} />
-                  Back
-                </Button>
-              )}
-              {current + 1 < sequence.length ? (
-                <Button
-                  disabled={!active.complete}
-                  onClick={() => visit(sequence[current + 1]!.id)}
-                >
-                  Continue <ArrowRight size={14} />
-                </Button>
-              ) : (
-                jump(routeHref({ view: "overview" }), "Inbox")
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      <span className="guide-success">
+        <svg
+          width={17}
+          height={17}
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+          stroke="currentColor"
+          strokeWidth="1.85"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="m8 12 3 3 5-6" />
+        </svg>
+        Signed in
+      </span>
     </div>
   );
 }
-function codeHostLabelForSetup() {
-  return runningCodeHost()?.guide.label ?? "Workspace";
+
+function PersonalRows() {
+  return (
+    <>
+      <div className="guide-row">
+        <User size={19} />
+        <div>
+          <strong>Personal settings</strong>
+          <small>Choose how Paws connects to your accounts.</small>
+        </div>
+      </div>
+      <div className="guide-row">
+        <Users size={19} />
+        <div>
+          <strong>Team settings</strong>
+          <small>Your admin manages plugins, projects and runners.</small>
+        </div>
+      </div>
+    </>
+  );
+}
+
+type Invitation = {
+  configured: boolean;
+  prompt: string;
+  evidence: boolean;
+  signIn: string;
+  href: string;
+  failure: string;
+};
+export function renderInvitation(root: Element, props: Invitation) {
+  renderMarkup(root, <InvitationPage {...props} />);
+}
+function InvitationPage({ configured, prompt, evidence, signIn, href, failure }: Invitation) {
+  const [later, pause] = useState(false);
+  return (
+    <section className="guide-signin login-panel">
+      <dialog open className="paws-guide" aria-labelledby="invite-title">
+        <Rail title="Join Paws" steps={["workspace", "connections", "review"]} index={0} />
+        <div className="guide-panel">
+          <div className="guide-top">
+            <Users size={17} />
+            Member · Step 1 of 3
+            {!later && (
+              <button className="guide-quiet" aria-label="Pause setup" onClick={() => pause(true)}>
+                <X size={20} />
+              </button>
+            )}
+          </div>
+          <div className="guide-content">
+            <h1 id="invite-title">
+              {later
+                ? "Setup paused"
+                : evidence
+                  ? "Sign in to view this evidence"
+                  : "Sign in to Paws"}
+            </h1>
+            <p className="guide-intro">
+              {later
+                ? "Resume when you’re ready to sign in."
+                : "Your team uses Paws to turn issues into reviewed code changes."}
+            </p>
+            {!later && (
+              <>
+                <div className="guide-card">
+                  <b>P</b>
+                  <div>
+                    <strong>Paws</strong>
+                    <small>{window.location.host}</small>
+                  </div>
+                  <span>Member</span>
+                </div>
+                <div className="guide-row">
+                  <Host size={19} />
+                  <div>
+                    <strong>Continue with {host.label}</strong>
+                    <small>{prompt}</small>
+                  </div>
+                </div>
+                <PersonalRows />
+                {!configured && <p role="status">{failure}</p>}
+              </>
+            )}
+          </div>
+          <footer>
+            {later ? (
+              <button className="guide-primary" onClick={() => pause(false)}>
+                Resume setup
+              </button>
+            ) : (
+              <>
+                <button className="guide-quiet" onClick={() => pause(true)}>
+                  Later
+                </button>
+                {configured && (
+                  <a className="guide-primary" href={href}>
+                    <Host size={17} />
+                    {signIn}
+                  </a>
+                )}
+              </>
+            )}
+          </footer>
+        </div>
+      </dialog>
+    </section>
+  );
+}
+
+function Rail({
+  title,
+  steps,
+  index,
+  go,
+}: {
+  title: string;
+  steps: Step[];
+  index: number;
+  go?: (key: Step) => void;
+}) {
+  return (
+    <div className="guide-rail">
+      <div className="guide-brand">
+        <b>P</b>
+        {title}
+      </div>
+      <nav aria-label="Setup steps">
+        {steps.map((key, i) => (
+          <button
+            key={key}
+            className="guide-step"
+            aria-current={i === index ? "step" : undefined}
+            disabled={!go || i >= index}
+            onClick={() => go?.(key)}
+          >
+            <i>{i < index ? <Check size={15} /> : i + 1}</i>
+            {labels[key]}
+          </button>
+        ))}
+      </nav>
+      <svg viewBox="0 0 120 115" className="guide-scene" aria-hidden="true">
+        <use href="assets/onboarding.svg#landscape" />
+      </svg>
+    </div>
+  );
+}
+
+function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) {
+  const { viewer, progress } = guide;
+  const member = viewer.role === "member";
+  const [preset, select] = useState(progress.preset);
+  const [setupAction, setSetupAction] = useState<SetupAction>("blocked");
+  const submitReady = setupAction === "save" || setupAction === "authorize";
+  const [plugin, edit] = useState<{ id: string; label: string }>();
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const steps: Step[] = member ? ["workspace", "connections", "review"] : ["workflow", "workspace"];
+  if (!member) {
+    if (preset !== "local") {
+      steps.push("webhooks");
+      if (!viewer.local || preset === "host") steps.push("host");
+      if (preset === "tracker") steps.push("tracker");
+    }
+    steps.push("agents", "review");
+  }
+  const [step, set] = useState<Step>(() =>
+    steps.includes(progress.resumeAt) ? progress.resumeAt : steps[0]!,
+  );
+  const [deliveryAction, setDeliveryAction] = useState<{
+    subtitle: string;
+    check?: () => void;
+    checking: boolean;
+  } | null>(null);
+  const action = step === "webhooks" ? deliveryAction : null;
+  const index = steps.indexOf(step);
+  const next = steps[index + 1];
+  const previous = steps[index - 1];
+  const configure = (id: string, label: string) => edit({ id, label });
+  const save = async (resumeAt: Step, status: GuideProgress["status"] = "active") => {
+    if (busy) return;
+    wait(true);
+    fail("");
+    try {
+      const response = await fetch("/api/setup/onboarding", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-paws-csrf": viewer.csrf },
+        body: JSON.stringify({
+          workspaceId: viewer.workspaceId,
+          role: viewer.role,
+          expectedRevision: guide.progress.revision,
+          resumeAt,
+          preset,
+          status,
+        }),
+      });
+      if (!response.ok) {
+        fail(
+          response.status === 409
+            ? "Setup changed in another tab. Reload to continue."
+            : "Couldn’t save progress. Check your access and try again.",
+        );
+        return;
+      }
+      guide.progress = (await response.json()) as GuideProgress;
+      if (status === "active") set(resumeAt);
+      else {
+        dialog.current?.close();
+        dismiss();
+        const destination = member
+          ? routeHref({ view: "overview" })
+          : routeHref({ view: "projects", id: null }) + "?view=setup";
+        if (
+          status === "complete" &&
+          location.pathname.replace(/\/$/, "") !== destination.replace(/\/$/, "")
+        )
+          window.location.assign(destination);
+      }
+    } catch (caught) {
+      journalCaught(caught, "onboarding.save", null);
+      fail("Couldn’t save progress. Try again.");
+    } finally {
+      wait(false);
+    }
+  };
+  const close = () => (plugin ? edit(undefined) : void save(step, "paused"));
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.parentElement?.scrollTo(0, 0);
+  }, [step, plugin]);
+  const [title, intro] = {
+    workflow: ["Where will work start?", "Choose how to configure Paws. Add projects after setup."],
+    workspace: member
+      ? ["Welcome to " + viewer.name, "You’re signed in to the team workspace."]
+      : [
+          "Who will use Paws?",
+          viewer.local
+            ? "This workspace has one owner and stays private."
+            : "Your team signs in with an invited account.",
+        ],
+    webhooks: [
+      "How should events arrive?",
+      action?.subtitle ?? "Choose how to receive updates. Keep the dashboard private.",
+    ],
+    host: [
+      "Connect " + host.label,
+      "Install the code host and configure the app. Choose repositories later.",
+    ],
+    tracker: [
+      "Connect " + tracker.label,
+      "Install the tracker and configure workspace access. Add projects later.",
+    ],
+    agents: [
+      "Agents & runner",
+      "Choose plugins for this workspace. You can install more and sign in later.",
+    ],
+    connections: [
+      "Your connections",
+      host.label + " identifies your work. You can link other accounts now or later.",
+    ],
+    review: member
+      ? [
+          "Review your access",
+          "You can open the workspace now. Starting work depends on your account and VM allowance.",
+        ]
+      : ["Review your setup", "Finish to open your workspace. Add projects whenever you’re ready."],
+  }[step];
+  const mode = modes[preset];
+  const provider = step === "host" || step === "tracker" ? SETUP_PROVIDERS[step] : null;
+  return (
+    <dialog
+      ref={dialog}
+      className="paws-guide"
+      aria-labelledby="guide-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+    >
+      <Rail
+        title={plugin ? "Plugin settings" : member ? "Join Paws" : "Set up Paws"}
+        steps={steps}
+        index={index}
+        go={busy || plugin ? undefined : (key) => void save(key)}
+      />
+      <div className="guide-panel">
+        <div className="guide-top">
+          {plugin ? (
+            plugin.id.startsWith("agent-provider:") ? (
+              <>
+                <Plug size={18} />
+                Coding agents
+              </>
+            ) : plugin.id.startsWith("network:") || plugin.id.startsWith("vm-provider:") ? (
+              <>
+                <Server size={18} />
+                Virtual machines
+              </>
+            ) : (
+              <>
+                <Code2 size={18} />
+                Code &amp; issues
+              </>
+            )
+          ) : (
+            <>
+              {" "}
+              {member && (
+                <>
+                  <Users size={17} />
+                  Member ·{" "}
+                </>
+              )}
+              {index > 0 && !member && (
+                <>
+                  <mode.icon size={17} />
+                  {mode.label} ·{" "}
+                </>
+              )}
+              Step {index + 1} of {steps.length}
+            </>
+          )}
+          <button
+            className="guide-quiet"
+            disabled={busy}
+            aria-label={plugin ? "Back to setup" : "Pause setup"}
+            onClick={close}
+          >
+            <X size={20} />
+          </button>
+        </div>
+        <div className="guide-content">
+          <h1 tabIndex={-1} ref={heading} id="guide-title">
+            {plugin?.id === host.id ? host.label + " App" : (plugin?.label ?? title)}
+          </h1>
+          {plugin ? (
+            <PluginPage
+              onSetupAction={setSetupAction}
+              key={plugin.id}
+              id={plugin.id}
+              engine={window.location.origin}
+              open={() => edit(undefined)}
+            />
+          ) : (
+            <>
+              {!provider && <p className="guide-intro">{intro}</p>}
+              {step === "workflow" && <Workflow preset={preset} select={select} />}
+              {step === "workspace" && (
+                <>
+                  {member ? <Workspace viewer={viewer} /> : <NetworkDetails />}
+                  {!member && (
+                    <>
+                      <h3>Runner network plugin</h3>
+                      <PluginChoices kind="network" configure={configure} />
+                    </>
+                  )}
+                </>
+              )}
+              {step === "connections" && (
+                <>
+                  <Account viewer={viewer} />
+                  <div className="guide-row">
+                    <Code2 size={19} aria-hidden="true" />
+                    <div>
+                      <strong>Commit credit</strong>
+                      <small>{viewer.credit ?? "No verified identity"}</small>
+                    </div>
+                  </div>
+                  <PersonalPlugins engine={window.location.origin} onboarding />
+                </>
+              )}
+              {step === "webhooks" && <Delivery preset={preset} onAction={setDeliveryAction} />}
+              {provider && (
+                <PluginChoices
+                  key={step}
+                  kind={provider.id.split(":")[0]!}
+                  only={provider.id}
+                  introduction={intro}
+                  editor={
+                    <PluginPage
+                      key={provider.id}
+                      id={provider.id}
+                      engine={window.location.origin}
+                      onSetupAction={setSetupAction}
+                      open={() => void save(step)}
+                    />
+                  }
+                  configure={configure}
+                />
+              )}
+              {step === "agents" && (
+                <>
+                  <PluginChoices kind="agent-provider" configure={configure} />
+
+                  <PluginChoices kind="vm-provider" configure={configure} />
+                </>
+              )}
+              {step === "review" && (
+                <Review
+                  member={member}
+                  name={viewer.name}
+                  identity={viewer.handle ? "@" + viewer.handle : viewer.user}
+                  team={!viewer.local}
+                  workflow={mode.label + (preset === "local" ? " · dashboard intake" : "")}
+                  provider={preset !== "local"}
+                />
+              )}
+            </>
+          )}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        <footer>
+          {plugin ? (
+            <>
+              <button className="guide-quiet" onClick={close}>
+                Back to setup
+              </button>
+              {submitReady && (
+                <button type="submit" form="setup-plugin-form" className="guide-primary">
+                  {setupAction === "authorize" ? "Authorize workspace" : "Save & check"}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button
+                className="guide-quiet"
+                disabled={busy}
+                onClick={() =>
+                  previous && step !== "agents" && !action?.check ? void save(previous) : close()
+                }
+              >
+                {previous && step !== "agents" && !action?.check ? "Back" : "Set up later"}
+              </button>
+              {provider && submitReady ? (
+                <button
+                  key="submit"
+                  type="submit"
+                  form="setup-plugin-form"
+                  className="guide-primary"
+                >
+                  {setupAction === "authorize"
+                    ? "Authorize workspace"
+                    : step === "host"
+                      ? "Connect & continue"
+                      : "Save & check"}
+                </button>
+              ) : (
+                <button
+                  className="guide-primary"
+                  key="advance"
+                  disabled={busy || action?.checking || (!!provider && setupAction !== "ready")}
+                  onClick={
+                    action?.check ?? (() => void save(next ?? step, next ? "active" : "complete"))
+                  }
+                >
+                  {busy
+                    ? "Saving…"
+                    : action?.checking
+                      ? "Checking…"
+                      : action?.check
+                        ? "Check Funnel"
+                        : !next
+                          ? member
+                            ? "Open workspace"
+                            : "Finish setup"
+                          : provider
+                            ? "Continue"
+                            : next === "review" && !member
+                              ? "Review setup"
+                              : index < 1 || member
+                                ? "Continue"
+                                : "Continue to " + labels[next]}
+                </button>
+              )}
+            </>
+          )}
+        </footer>
+      </div>
+    </dialog>
+  );
 }

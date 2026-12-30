@@ -44,14 +44,14 @@ export default [
   },
   {
     name: "project-inherited",
-    path: "/projects/platform",
+    path: "/projects/settings/platform",
     api,
     ready: ".project-controls .ws-layout",
     widths: [1440, 390],
   },
   {
     name: "project-reset",
-    path: "/projects/dash",
+    path: "/projects/settings/dash",
     api,
     ready: ".project-controls .ws-layout",
     widths: [1440, 390],

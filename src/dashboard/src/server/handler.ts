@@ -641,7 +641,11 @@ function pageResponse(request: Request, staticDir: string | null, csrfToken?: st
   if (request.method !== "GET" && request.method !== "HEAD") return text("Method not allowed", 405);
   const url = new URL(request.url);
   const relative = url.pathname === DASHBOARD_PATH ? "index.html" : relativePagePath(url.pathname);
-  if (!relative) return text("Not found", 404);
+  if (
+    !relative ||
+    (/^projects\/.+/.test(relative) && !/^projects\/settings\/[^/]+\/?$/.test(relative))
+  )
+    return text("Not found", 404);
   if (/^runs\/[A-Za-z0-9_-]{1,128}\/transcript\/?$/.test(relative))
     return pageHtml(staticDir, "transcript.html", csrfToken);
   if (relative === "index.html" || !isPublicFile(relative)) return indexHtml(staticDir, csrfToken);

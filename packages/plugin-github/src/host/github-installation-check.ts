@@ -1,9 +1,9 @@
 import { GitHubTokenError } from "../host-fault";
 import { journalCaught } from "../runtime";
 import { isTransient } from "../helpers";
-import { createFetchGitHubClient, mintInstallationToken, signAppJwt } from "../github";
+import { mintInstallationToken, signAppJwt } from "../github";
 import type { InstalledApp } from "./github-installation";
-import type { GitHubFetch } from "./github-provider";
+import { setupClient, type GitHubFetch } from "./github-provider";
 
 export function createGitHubInstallationCheck(options: {
   fetch?: GitHubFetch;
@@ -22,9 +22,7 @@ export function createGitHubInstallationCheck(options: {
       const [owner, repo] = repository.split("/") as [string, string];
       const privateKeyPem = app.privateKeyPem;
       if (!privateKeyPem) return false;
-      const client = createFetchGitHubClient((url, init) =>
-        (options.fetch ?? fetch)(String(url), { ...init, signal }),
-      );
+      const client = setupClient(options.fetch, signal);
       const jwt = signAppJwt(app.appId, privateKeyPem);
       const registered = await client.request({ method: "GET", path: "/app", token: jwt });
       if (registered.status === 401)

@@ -55,7 +55,7 @@ export function gitHubRuns(
     const { owner, repo } = splitRepository(repository);
     const { client } = await account.app();
     const tokenProvider = await account.provider({ owner, repo });
-    const token = await tokenProvider.tokenFor(purpose);
+    const token = await tokenProvider.tokenFor(purpose, call?.signal);
     const send = (method: "GET" | "POST", suffix: string, accept?: "text") =>
       client.request({
         method,

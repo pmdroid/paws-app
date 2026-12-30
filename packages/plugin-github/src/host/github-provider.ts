@@ -10,8 +10,8 @@ export const MISSING_GITHUB_APP_MESSAGE =
   "GitHub App credentials are missing. An admin can connect the App on the GitHub page in Workspace › Plugins. See docs/github-app.md.";
 
 export type GitHubTokenProvider = {
-  token(purpose?: TokenPurpose): Promise<string>;
-  signIn(purpose: TokenPurpose): Promise<TokenSignIn>;
+  token(purpose?: TokenPurpose, signal?: AbortSignal): Promise<string>;
+  signIn(purpose: TokenPurpose, signal?: AbortSignal): Promise<TokenSignIn>;
   user(): Promise<{ login: string; id: number }>;
   readonly source: GitHubAuthSource;
   botIdentity(): Promise<AppBotIdentity>;
@@ -51,7 +51,7 @@ export function createGitHubTokenProvider(config: GitHubTokenProviderConfig): Gi
   return {
     source: "app",
     botIdentity: resolveBot,
-    token: (purpose = "push") => app.tokenFor(purpose),
+    token: (purpose = "push", signal) => app.tokenFor(purpose, signal),
     signIn: app.signIn,
     user: async () => {
       const bot = await resolveBot();
@@ -67,6 +67,23 @@ function namesOf(repo: string | null | undefined): { owner: string; repo: string
     throw new Error("github.repo must be owner/name");
   }
   return { owner: value.slice(0, slash), repo: value.slice(slash + 1) };
+}
+
+export function setupClient(
+  http: GitHubFetch = fetch,
+  signal: AbortSignal,
+  init?: Pick<RequestInit, "redirect">,
+): GitHubClient {
+  const client = createFetchGitHubClient((url, request) =>
+    http(String(url), { ...request, ...init }),
+  );
+  return {
+    request: (input) =>
+      client.request({
+        ...input,
+        signal: input.signal ? AbortSignal.any([signal, input.signal]) : signal,
+      }),
+  };
 }
 
 function asFetch(

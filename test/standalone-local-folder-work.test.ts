@@ -103,6 +103,10 @@ test("the owner adds and removes a folder, and no answer or log line says where 
     201,
     { id: expect.stringMatching(/^local:[0-9A-Z]{26}$/), name: "widgets", branch: "master" },
   ]);
+  const listed = await send("GET");
+  expect(listed.status).toBe(200);
+  expect(listed.body).toEqual({ folders: [added.body] });
+  expect(listed.text).not.toContain(root);
   const again = await send("POST", "", { path });
   expect([again.status, again.body.reason]).toEqual([400, "taken"]);
   const broken = await ownersFolder(join(root, "broken"));
@@ -114,6 +118,7 @@ test("the owner adds and removes a folder, and no answer or log line says where 
   const id = encodeURIComponent(added.body.id);
   expect((await send("DELETE", `/${id}`)).status).toBe(200);
   expect((await send("DELETE", `/${id}`)).status).toBe(404);
+  expect((await send("GET")).body).toEqual({ folders: [] });
   expect((await send("DELETE", "/%zz")).status).toBe(404);
   expect(folderState(path)).toEqual(before);
   const said = JSON.stringify([
@@ -154,7 +159,10 @@ test("a request that is not the owner's own changes nothing", async () => {
   const { path } = await ownersFolder(join(owner.root, "widgets"));
   for (const csrf of [null, "another-token"])
     expect((await owner.send("POST", "", { path }, csrf)).status).toBe(403);
-  expect((await owner.send("GET")).status).toBe(405);
+  expect(await owner.send("GET")).toMatchObject({ status: 200, body: { folders: [] } });
+  expect((await owner.send("GET", "/inspect")).status).toBe(405);
+  expect((await owner.send("POST", "/inspect", { path }, null)).status).toBe(403);
+  expect((await owner.send("PUT", "/inspect", { path }, null)).status).toBe(403);
   expect((await owner.send("GET", "/browse")).status).toBe(405);
   expect((await owner.send("POST", "/browse", { path: null }, null)).status).toBe(403);
   for (const body of [{ path: 7 }, {}, []])
@@ -162,9 +170,15 @@ test("a request that is not the owner's own changes nothing", async () => {
   expect((await owner.send("POST", "", { path: 7 })).status).toBe(400);
   expect((await owner.send("POST", "", { path, branch: ["master"] })).status).toBe(400);
   const member = await api({ role: "member" });
+  expect((await member.send("GET")).status).toBe(403);
+  expect((await member.send("POST", "/inspect", { path })).status).toBe(403);
+  expect((await member.send("PUT", "/inspect", { path })).status).toBe(403);
   expect((await member.send("POST", "", { path })).status).toBe(403);
   expect((await member.send("POST", "/browse", { path: null })).status).toBe(403);
   const nobody = await api(null);
+  expect((await nobody.send("GET")).status).toBe(401);
+  expect((await nobody.send("POST", "/inspect", { path })).status).toBe(401);
+  expect((await nobody.send("PUT", "/inspect", { path })).status).toBe(401);
   expect((await nobody.send("POST", "", { path })).status).toBe(401);
   expect((await nobody.send("POST", "/browse", { path: null })).status).toBe(401);
   for (const { root } of [owner, member, nobody])

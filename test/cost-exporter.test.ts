@@ -84,7 +84,9 @@ async function runDaily(
     timeoutMs,
   );
   const [job] = await listJobs(context.db);
-  await daily({ ...job!, payload: { day: time } }, {} as JobContext);
+  await daily({ ...job!, payload: { day: time } }, {
+    signal: new AbortController().signal,
+  } as JobContext);
   return context.db.orm.select().from(pgSchema.costExportRun);
 }
 

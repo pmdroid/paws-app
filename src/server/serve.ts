@@ -208,6 +208,8 @@ import {
   createWorkRelationsRoute,
   handleWorkRequest,
   isWorkSchedulesPath,
+  type ProjectDiscovery,
+  PROJECT_ROUTES_PATH,
   WORK_API_PATH,
   WORK_ARCHIVE_PATH,
   WORK_PROPOSALS_PATH,
@@ -229,7 +231,7 @@ import {
 } from "../vm-hosts";
 
 /* Why: Starting work on a tracker's issue, for each workspace. */
-type IssueStarts = {
+type IssueStarts = { discoverProjects?: ProjectDiscovery } & {
   [Name in keyof IssueStartsOption]: (
     workspaceId: string,
     ...input: Parameters<IssueStartsOption[Name]>
@@ -333,6 +335,7 @@ export type ServerOptions = {
   dashboardNow?: () => Date;
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: () => readonly IssueVmProvider[];
+  networkSetup?: (request: Request, workspaceId: string, personal: boolean) => Promise<Response>;
   pluginSetup?: () => Promise<NonNullable<SetupResponse["plugins"]>>;
   jobLoop?: () => JobLoopLiveness | null;
   healthDisk?: HealthOptions["disk"];
@@ -562,6 +565,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           issueVmDebug: options.issueVmDebug,
           issueVmProviders: options.issueVmProviders,
+          networkSetup: options.networkSetup,
           pluginSetup: options.pluginSetup,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
@@ -735,6 +739,7 @@ type Secrets = {
   dashboardNow?: ServerOptions["dashboardNow"];
   issueVmDebug?: IssueVmDebug;
   issueVmProviders?: ServerOptions["issueVmProviders"];
+  networkSetup?: ServerOptions["networkSetup"];
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
   riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
@@ -893,6 +898,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           { status: 403 },
         );
       }
+      if (path === "/api/settings/network-setup" && secrets.networkSetup)
+        return secrets.networkSetup(
+          request,
+          access.principal.workspaceId,
+          workspace.mode === "local",
+        );
       if (path === "/api/settings/helpers") {
         const { home } = loadRuntime(secrets.statusEnv ?? process.env).env;
         return manageHelpers(request, access.principal, {
@@ -1074,6 +1085,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         }
       }
       if (
+        path === PROJECT_ROUTES_PATH ||
         path === WORK_API_PATH ||
         path === WORK_PROPOSALS_PATH ||
         path === WORK_TEMPLATES_PATH ||
@@ -1081,6 +1093,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         isWorkSchedulesPath(path)
       )
         return (await handleWorkRequest(request, {
+          discoverProjects: secrets.issueStarts?.discoverProjects,
           store,
           principal: access.principal,
           session: access.session,
