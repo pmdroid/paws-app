@@ -1,5 +1,3 @@
-/* Settings can arrive as React elements or as server-rendered markup. Use one
- * handler for both, including dialogs mounted after the shell. */
 export function installSettingsHelp() {
   let pinned: HTMLElement | null = null;
   const triggerFor = (event: Event) =>
@@ -16,7 +14,7 @@ export function installSettingsHelp() {
     const anchor = trigger.getBoundingClientRect();
     const { width, height } = popup.getBoundingClientRect();
     const above = anchor.top >= height + 8;
-    popup.style.left = Math.max(8, Math.min(anchor.left, innerWidth - width - 8)) + "px";
+    popup.style.left = Math.max(8, Math.min(anchor.right - width, innerWidth - width - 8)) + "px";
     popup.style.top =
       (above ? anchor.top - height : Math.min(anchor.bottom, innerHeight - height - 8)) + "px";
   };

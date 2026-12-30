@@ -1,7 +1,15 @@
-import { Laptop, CodeXml, ChartNoAxesCombined, ChevronRight } from "lucide-react";
+import {
+  Laptop,
+  Code2,
+  ChartNoAxesCombined,
+  ChevronRight,
+  Server,
+  ArrowLeft,
+  ArrowRight,
+  Info,
+} from "lucide-react";
 import { SetupRail } from "./setup-rail";
 import { AppearanceControl } from "./appearance";
-import { Server, Code2, ArrowLeft, ArrowRight, Info } from "lucide-react";
 import { Delivery, NetworkDetails } from "./onboarding-delivery";
 import { routeHref } from "./route";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -107,7 +115,7 @@ function Host({ size }: { size: number }) {
 const { host, tracker } = SETUP_PROVIDERS;
 const modes = {
   local: { label: "Local", icon: Laptop },
-  host: { ...host, icon: CodeXml },
+  host: { ...host, icon: Code2 },
   tracker: { ...tracker, icon: ChartNoAxesCombined },
 };
 const labels = {

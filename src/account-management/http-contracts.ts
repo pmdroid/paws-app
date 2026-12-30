@@ -197,13 +197,13 @@ export const accountContracts = {
   }),
   checkKey: route({
     method: "POST",
-    path: personal + "/check",
+    path: "/api/runners/agent-accounts/provider-keys/:provider/check",
     summary: "Check the current member’s saved provider key",
     responses: save,
   }),
   checkWorkspaceKey: route({
     method: "POST",
-    path: workspace + "/check",
+    path: "/api/runners/agent-accounts/workspace/provider-keys/:provider/check",
     summary: "Check the workspace’s saved provider key as an admin",
     responses: { ...save, 403: errorBody },
   }),

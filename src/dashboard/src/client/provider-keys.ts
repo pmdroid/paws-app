@@ -31,13 +31,12 @@ function hint({ state, saved, agents }: ProviderKey): string {
     return "The saved key is kept, but isn't used. Install the provider's plugin to use it again.";
   if (state === "off") return `Off in this workspace. An admin turns it on under Plugins.${kept}`;
   if (!agents.length) return `No installed agent works with this provider.${kept}`;
-  const works = `Works with ${both.format(agents)}.`;
-  if (state === "missing") return `${works} Paws checks the key before saving it.`;
+  if (state === "missing") return "Paws checks the key before saving it.";
   if (state === "refused")
-    return `${works} The provider refused this key. Replace it to resume the waiting work.`;
+    return `The provider refused this key. Replace it to resume the waiting work.`;
   if (state === "used-up")
-    return `${works} Add credit with the provider, or replace the key. The waiting work then goes on by itself.`;
-  return `${works} Paws never shows a saved key.`;
+    return `Add credit with the provider, or replace the key. The waiting work then goes on by itself.`;
+  return "Paws never shows a saved key.";
 }
 
 export function providerKeyState({ state }: ProviderKey) {
@@ -79,10 +78,13 @@ export function providerKeyRow(key: ProviderKey, editing: boolean, busy = false)
     : `<div class="provider-actions">${settingsStatus(tone, text)}${controls}</div>`;
   const controlId = form ? id : undefined;
   const advisory = usable && (state === "ready" || state === "missing");
+  const works = usable ? `Works with ${both.format(key.agents)}.` : "";
+  const message = hint(key);
+  const detail = [works, message].filter(Boolean).join(" ");
   return key.key
     ? optionRow(key.key, row, {
         controlId,
-        ...(advisory ? { note: hint(key) } : { warning: hint(key) }),
+        ...(advisory ? { note: detail } : { note: works, warning: message }),
       })
-    : settingsRow({ label, hint: hint(key), controlId }, row);
+    : settingsRow({ label, hint: detail, controlId }, row);
 }
