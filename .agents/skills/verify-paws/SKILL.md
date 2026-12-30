@@ -118,6 +118,10 @@ The default guest uses 8 GiB. Set `PAWS_TEST_VM_MEMORY_GB=4` to check the smalle
 
 ## Behavioral proofs
 
+`bun run verify:pilot > pilot.json` compares built-in old, new and empty loopback fixtures without Paws. The JSON report includes passing and failing requests, timeouts and listener cleanup. A successful command writes the report even when a scenario fails. It accepts no arguments and never changes a Closeout decision.
+
+`bun run verify:proof [--changed <base>] [name…]` runs scenarios from `test/proofs/`. Each exports `covers`, `summary` and `run(proof)`. The driver in `test/proofs/harness.ts` scripts the person’s actions and asserts on fake providers. Reports go to `PAWS_EVIDENCE_DIR` (default `./proof-evidence`).
+
 Start with the proof scenarios covering the changed behavior:
 
 ```sh
@@ -242,6 +246,12 @@ The launcher prints its `paws-verify-*` evidence directory. Read `manifest.json`
 
 `bun --no-env-file scripts/verify-local.ts check` runs lint, formatting, type checks, the test suite, dashboard build and links before the integration audit. For the repository's complete static and test checks, run `bun --no-env-file run check`; read `package.json` for its current contents. These are separate entry points.
 
+## Load tests
+
+`bun run verify:capacity [--steps 10,50,100] [--viewers 1000] [--out <dir>] [--inject-duplicate]` is the mixed-workload capacity test. CI does not run it. It seeds 1,000 signed-in viewers across 50 teams, 1,000 historical sessions and 10,000 completed jobs, then starts two Paws worker processes with scripted agents and the fake Linear tracker. Each viewer polls the dashboard every 5 s. Each step delegates its active runs, restarts one worker and revokes one viewer, then writes `capacity.json` and `capacity.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 on dashboard p95 of 1 s or more, any timeout or error, a runnable job older than 30 s, or a duplicate claim. The default is the 10-run step. It uses a PGlite socket server unless `PAWS_TEST_DATABASE_URL` names a PostgreSQL server, which is the setting that gives meaningful numbers. `--inject-duplicate` sends a second start for a running item and must fail.
+
+`bun run verify:github-deliveries [--steps 10,50,100] [--seconds 20] [--out <dir>]` measures signed GitHub webhook deliveries against a disposable store with seeded work items and jobs. Each step sends at the specified rate in deliveries per second. It writes `github-deliveries.json` and `github-deliveries.md` to `--out` (default `PAWS_EVIDENCE_DIR`, else `./capacity-report`) and exits 1 if any response is non-200, a request times out, a step reaches a p95 of 1 second, or a database wait prevents counting rows or closing the store. It uses a PGlite socket server by default or the throwaway PostgreSQL database named by `PAWS_TEST_DATABASE_URL`. CI and `bun run check` do not run the load script.
+
 ## Browser verification
 
 Build the dashboard and run its maintained browser proof:
@@ -253,7 +263,22 @@ bun --no-env-file scripts/verify-dashboard-ui.ts /absolute/fresh/browser-evidenc
 
 Inspect the driver's retained results and desktop/mobile screenshots, not just its exit code. Use the relevant focused UI driver for behavior the main dashboard proof does not exercise. Read its fixture and network interception before driving it.
 
-For interactive inspection, start one owned disposable fixture:
+### Dashboard changes
+
+Use [Dashboard design](../../../AGENTS.md#dashboard-design) as the target for the flow being changed. Pick the relevant checks below. Keep the preview picker and example identities out of production.
+
+- **Layout.** Compare the same state with the matching mockup at 1440×900 and inspect it at 390 px in light and dark themes. Try a long title, wrapped cost rows, an empty result and an error. Check space around borders, readable status text, visible focus and keyboard access. Open and close details with the keyboard and confirm focus and scroll return.
+- **Setup and navigation.** Check fresh and configured states for the affected modes. Local has a single owner. In GitHub and Linear, compare an admin and a member, including waiting to join. Try a direct link, search, a shortcut, mobile navigation and Back. Verify the member never loads the admin view or host details.
+- **Inbox.** Switch threads while a reply is loading. Check that messages stay with their issue. Open the bottom panel over the transcript and dismiss it without losing your place.
+- **Issues.** Filter the board, open an issue and distinguish a wait for capacity from VM creation, boot and connection. Check that the original request folds once as work starts and stays open if reopened during live updates. Keep setup events and check logs out of chat. Expand the transcript in place. Return to the same filtered board or list.
+- **Settings.** Switch who pays and check which sign-in actions each person sees. Save, reload and verify the correct scope. Check a missing provider, an unavailable repository policy and a pending restart. Keep workspace secrets out of personal responses.
+- **Costs.** Use two owners on one project, a reassigned issue, subscription coverage and unused runner time. Change only the other owner’s usage. Compare the member’s API response, chart, CSV and issue details before and after, including grouping by project. They must stay unchanged. Match the member’s paid total to their admin row for the same dates, and check personal VM spend over the same UTC month.
+
+Update each changed page’s fixture in `test/dashboard-screens/` using invented names only. Screenshots are public. After the build, `bun --no-env-file scripts/dashboard-screenshots.ts <dir> [--base <build>] [screen…]` captures light and dark fixtures at 1440×900 and 1024×900. Use `--base` for a build comparison. The dashboard screenshots workflow comments on changed pages and publishes Dashboard screenshots and Visual Diff as pull request artifacts.
+
+### Interactive inspection
+
+Start one owned disposable fixture.
 
 ```sh
 bun --no-env-file scripts/verify-local.ts serve
