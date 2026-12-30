@@ -373,7 +373,123 @@ const scoped = changed.extend({
   note: text.optional(),
   checkAgain: flag.optional(),
 });
+
+const identity = z.object({ id: text, label: text });
+const slot = identity.extend({ help: text.optional() });
+const binding = slot.extend({
+  input: z.enum(["line", "text", "file"]).optional(),
+  version: number,
+});
+const pluginField = z.object({
+  id: text,
+  label: text.optional(),
+  help: text.optional(),
+  scope: z.enum(["workspace", "installation", "member", "repository"]).optional(),
+  workspaceDefault: flag.optional(),
+});
+const values = z.record(text, z.json());
+const settingSchema = z
+  .object({ type: z.literal("object"), properties: values.optional() })
+  .catchall(z.json());
+const form = z.object({ schema: settingSchema, fields: pluginField.array(), defaults: values });
+const action = identity.extend({
+  kind: z.enum(["check", "connect", "run"]),
+  confirm: text.optional(),
+});
+const status = z.object({ connected: flag.optional(), facts }).nullable().optional();
+const member = form.extend({ revision: number, values, status, actions: action.array() });
+const row = z.object({
+  repository: text,
+  revision: number,
+  values,
+  note: text.optional(),
+  checkAgain: flag.optional(),
+});
+const repository = form.extend({ rows: row.array() });
+const entry = identity.extend({
+  version: text,
+  package: text.optional(),
+  state: z.enum(["running", "waiting_for_restart", "failed", "off"]).optional(),
+  reason: text.optional(),
+  runningVersion: text.nullable().optional(),
+  schemaVersion: number.optional(),
+  schema: z.union([settingSchema, z.literal(false)]),
+  scope: z.enum(["workspace", "installation"]).optional(),
+  fields: pluginField.array().optional(),
+  restartRequired: flag,
+  repositoryKeys: names,
+  ownSettings: flag,
+  canEdit: flag,
+  problem: text.optional(),
+  secrets: slot.array().optional(),
+  revision: number,
+  workspace: values,
+  defaults: values,
+  bindings: binding.array(),
+  canCheck: flag,
+  defaultProvider: z.object({ current: text.nullable(), choices: identity.array() }).optional(),
+  status,
+  actions: action.array().optional(),
+  presets: slot.extend({ values }).array().optional(),
+  links: z.array(z.object({ label: text, url: text })).optional(),
+  copy: z
+    .array(
+      z.object({
+        id: z.enum(["webhook-url", "callback-url"]),
+        label: text,
+        value: text.nullable(),
+      }),
+    )
+    .optional(),
+  member: member.optional(),
+  repository: repository.optional(),
+});
+const switches = z.object({
+  revision: number,
+  entries: identity.extend({ enabled: flag }).array(),
+});
+const pluginHealth = z.object({
+  state: z.enum(["working", "attention", "failing"]),
+  checkedAt: number.nullable(),
+  text: text.optional(),
+  fix: text.optional(),
+});
+const audit = z.object({
+  id: number,
+  actorId: text.nullable(),
+  actorName: text.nullable(),
+  action: text,
+  subject: text,
+  createdAt: number,
+});
+const role = z.object({ tools: names, notes: names });
+const access = z
+  .object({
+    commit: text,
+    agent: names,
+    checks: names,
+    preview: names,
+    implementer: role,
+    reviewer: role,
+  })
+  .nullable();
+const listing = z
+  .union([
+    z.object({ entries: entry.array(), repositories: names.optional(), switches }),
+    z.strictObject({ entries: z.array(z.strictObject({ id: text, label: text, member })) }),
+    z.object({ health: z.record(text, pluginHealth) }),
+    z.object({ log: audit.array() }),
+    z.object({ access }),
+  ])
+  .meta({ $id: "urn:paws:plugin-settings-listing" });
+
 export const pluginContracts = {
+  list: route({
+    method: "GET",
+    path: pluginPath,
+    summary: "Read plugin settings, health, audit history or repository access",
+    responses: { 200: listing, ...pluginErrors },
+  }),
   save: route({
     method: "PUT",
     path: pluginPath,
