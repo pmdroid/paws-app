@@ -2824,19 +2824,11 @@ function progressFor<T extends CloseoutProgressState>(
   record: WorkItemRecord,
   progress: readonly T[],
 ): T | null {
-  const mine = progress.filter((row) => row.itemId === record.id);
-  if (mine.length === 0) return null;
+  const all = progress.filter((row) => row.itemId === record.id);
+  const mine = all.filter((row) => row.decision !== "superseded");
+  if (mine.length === 0) return latestProgress(all);
   const running = mine.filter((row) => row.steps.some((step) => step.state === "running"));
   if (running.length > 0) return latestProgress(running);
-  const open = mine.filter((row) => row.decision === null || row.finishedAt === null);
-  if (open.length > 0) return latestProgress(open);
-  const restarted = mine.filter(
-    (row) =>
-      row.finishedAt !== null &&
-      row.updatedAt > row.finishedAt &&
-      row.steps.some((step) => step.state === "pending" || step.state === "running"),
-  );
-  if (restarted.length > 0) return latestProgress(restarted);
   return latestProgress(mine);
 }
 
@@ -2849,6 +2841,7 @@ function latestProgress<T extends CloseoutProgressState>(rows: readonly T[]): T 
 }
 
 function unfinished(row: CloseoutProgressState): boolean {
+  if (row.decision === "superseded") return false;
   if (row.decision === null || row.finishedAt === null) return true;
   if (row.steps.some((step) => step.state === "running")) return true;
   return (
@@ -2976,6 +2969,7 @@ function toLiveCheck(
 }
 
 function mapDecision(decision: string | null): VerdictDecision | null {
+  if (decision === "superseded") return "blocked";
   if (decision === null) return null;
   return decisionOf(decision);
 }
