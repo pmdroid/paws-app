@@ -20,6 +20,10 @@ const PERSON_ACTION = "paws-action:";
 const AGENT_UPDATE = "post:update:";
 const iso = (at: number) => new Date(at).toISOString();
 
+export function isPawsSession(item: Parameters<typeof sessionTimelineSteps>[1]) {
+  return item.linearIssueId === null && item.sessionKey === null;
+}
+
 export function* sessionTimelineSteps(
   q: Q,
   item: {
@@ -31,7 +35,7 @@ export function* sessionTimelineSteps(
     brief?: WorkBrief | null;
   },
 ): Steps<StatusSessionTimeline> {
-  const pawsOnly = item.linearIssueId === null && item.sessionKey === null;
+  const pawsOnly = isPawsSession(item);
   const issue = item.issue ?? null;
   // Why: Sibling items can share one Linear session, so the page reads only this item's own posts. History lists the Linear posts of other work; what people did from Paws shows here too.
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });

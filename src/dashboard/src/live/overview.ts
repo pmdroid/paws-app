@@ -35,6 +35,7 @@ import type {
   StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
+import { isPawsSession } from "./session";
 import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
 import {
@@ -209,7 +210,10 @@ function* overviewReadsSteps(
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
-    messages: yield* latestSessionMessagesSteps(q, records),
+    messages: yield* latestSessionMessagesSteps(
+      q,
+      records.map((record) => ({ id: record.id, pawsOnly: isPawsSession(record) })),
+    ),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
       records.flatMap((record) => (record.state === "running" ? (record.currentRunId ?? []) : [])),
