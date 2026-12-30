@@ -196,8 +196,7 @@ const detailed = async (page: Page) => {
     if (await page.locator(".work-details-open").isVisible())
       await page.locator(".work-details-open").click();
     const usage = page.locator(".issue-rail-usage");
-    if (!(await usage.evaluate((element) => element.hasAttribute("open"))))
-      await usage.locator("summary").first().click();
+    if ((await usage.getAttribute("open")) === null) await usage.locator("summary").first().click();
     await page.getByRole("button", { name: "Time and cost breakdown" }).click();
   }
   await page.locator(".issue-meter[open]").waitFor();
