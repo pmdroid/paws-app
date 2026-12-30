@@ -118,11 +118,6 @@
           "minimum": 0,
           "maximum": 3
         },
-        "closeout_stall_retries": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 3
-        },
         "closeout_quiet_minutes": {
           "type": "integer",
           "minimum": 15,

@@ -1,8 +1,9 @@
 import { journalCaught } from "../journal";
-import { TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
+import { JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
   markedReadySteps,
   armCiWakeSteps,
+  parkVerificationSteps,
   enqueueJobOnceSteps,
   type NewJob,
   ciWaitingJobsSteps,
@@ -60,7 +61,14 @@ export async function waitForMergeTurn(
   job: Job,
   now: number,
   delayMs = MERGE_OWNER_POLL_MS,
+  reason?: "github_missing" | "github_unavailable",
 ): Promise<"parked" | "lost"> {
+  if (job.queue === JOB_KIND.reverify && reason)
+    return (await store.transaction((q) =>
+      parkVerificationSteps(q, job, now, now + delayMs, { reason }),
+    ))
+      ? "parked"
+      : "lost";
   const parked = await store.run((q) =>
     parkLeasedJobSteps(q, job, {
       runAt: now + delayMs,
@@ -112,9 +120,24 @@ export async function waitForRunnerSlot(
   delayMs: number,
   capacityWait: RunnerCapacityWaitState,
 ): Promise<"parked" | "lost"> {
+  const payload = { ...payloadRecord(job.payload), capacityWait };
+  if (job.queue === JOB_KIND.reverify) {
+    const reason = capacityWait.runnerFault
+      ? "verification_runner_fault"
+      : capacityWait.reason
+        ? "model_not_offered"
+        : capacityWait.runnerIds.length
+          ? "no_free_capacity"
+          : "no_runner";
+    return (await store.transaction((q) =>
+      parkVerificationSteps(q, job, now, now + delayMs, { reason }, payload),
+    ))
+      ? "parked"
+      : "lost";
+  }
   return (await parkLeasedJob(store, job, {
     runAt: now + delayMs,
-    payload: { ...payloadRecord(job.payload), capacityWait },
+    payload,
     attempts: job.attempts - 1,
     now,
   }))

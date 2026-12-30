@@ -29,6 +29,8 @@ import {
   getRun,
   getWorkItem,
   listCloseoutRecoveries,
+  listWaitsSteps,
+  closeoutWaitSteps,
   listLastWorkItemEventTimesSteps,
   listJobs,
   listWorkItems,
@@ -47,7 +49,7 @@ import {
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
 import { type AgentLaunch } from "../src/loop";
-import { recoverStalledCloseout } from "../src/loop/closeout-stall";
+import { checkCloseout } from "./closeout-liveness";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
@@ -633,6 +635,12 @@ for (const scenario of ["imported", "retry", "terminal", "mismatch", "question",
     }
   }, 90_000);
 
+function ownerWait(db: Db, itemId: string, since: number) {
+  return db.transaction((q) =>
+    closeoutWaitSteps(q, itemId, { reason: "verification_owner" }, since),
+  );
+}
+
 test("a prolonged sibling ownership hold cannot interrupt its healthy owner", async () => {
   const f = await verifyingWithHeldGate({ remote: true });
   try {
@@ -646,11 +654,12 @@ test("a prolonged sibling ownership hold cannot interrupt its healthy owner", as
       isCurrent: async () => true,
       isCurrentSteps: () => syncSteps(() => true),
     });
+    await ownerWait(f.db, item.id, Date.now() - 20 * 60_000);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       now: Date.now(),
       maxAttempts: 1,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 20 * 60_000 },
+      payload: { itemId: item.id },
     });
     await f.tickReverify();
     contexts.delete(item.id);
@@ -672,10 +681,11 @@ test("a long live Closeout finishes without a waiter opening a blocked question"
   const f = await verifyingWithHeldGate({ remote: true });
   try {
     const item = (await listWorkItems(f.db))[0]!;
+    await ownerWait(f.db, item.id, Date.now() - 30 * 60_000);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       now: Date.now(),
-      payload: { itemId: item.id, decide: true, verificationWaitSince: Date.now() - 30 * 60_000 },
+      payload: { itemId: item.id, decide: true },
     });
     await setJob(f.db, f.jobId, { queue: "held-test-turn" });
     await f.tickReverify();
@@ -711,18 +721,19 @@ test("ownership acquired during preparation preserves the original wait timer", 
       return result;
     };
     const since = Date.now() - 19 * 60_000;
+    await ownerWait(f.db, item.id, since);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       now: Date.now(),
-      payload: { itemId: item.id, verificationWaitSince: since },
+      payload: { itemId: item.id },
     });
     await f.tickReverify();
     port.live.delete(item.currentRunId!);
     expect((await listJobs(f.db)).find((j) => j.id === jobId)).toMatchObject({
       status: "pending",
-      payload: { verificationWaitSince: since },
       attempts: 0,
     });
+    expect(await f.db.run((q) => listWaitsSteps(q, [item.id]))).toMatchObject([{ since }]);
     expect(f.gate.runs).toHaveLength(1);
     expect(await f.openQuestion()).toBeNull();
   } finally {
@@ -757,9 +768,10 @@ for (const state of [
         isCurrent: async () => true,
         isCurrentSteps: () => syncSteps(() => true),
       });
+      await ownerWait(f.db, item.id, Date.now() - 30 * 60_000);
       const jobId = await enqueueJob(f.db, {
         queue: JOB_KIND.reverify,
-        payload: { itemId: item.id, verificationWaitSince: Date.now() - 30 * 60_000 },
+        payload: { itemId: item.id },
         now: Date.now(),
       });
       await f.tickReverify();
@@ -786,17 +798,16 @@ test("an ownership timer is cleared before work and a later hold starts a fresh 
     const item = (await listWorkItems(f.db))[0]!;
     const contexts = (f.orchestrator as unknown as { jobContexts: Map<string, unknown> })
       .jobContexts;
+    await ownerWait(f.db, item.id, Date.now() - 19 * 60_000);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 19 * 60_000 },
+      payload: { itemId: item.id },
       now: Date.now(),
     });
     let entered = false;
     f.gate.run = async () => {
       entered = true;
-      expect((await listJobs(f.db)).find((job) => job.id === jobId)?.payload).not.toHaveProperty(
-        "verificationWaitSince",
-      );
+      expect(await f.db.run((q) => listWaitsSteps(q, [item.id]))).toEqual([]);
       throw new Error("fixture transport pause");
     };
     await f.tickReverify();
@@ -811,9 +822,9 @@ test("an ownership timer is cleared before work and a later hold starts a fresh 
     contexts.delete(item.id);
     const waiting = (await listJobs(f.db)).find((job) => job.id === jobId)!;
     expect(waiting.status).toBe("pending");
-    expect(
-      (waiting.payload as { verificationWaitSince: number }).verificationWaitSince,
-    ).toBeGreaterThan(Date.now() - 10_000);
+    expect((await f.db.run((q) => listWaitsSteps(q, [item.id])))[0]!.since).toBeGreaterThan(
+      Date.now() - 10_000,
+    );
     expect(await f.openQuestion()).toBeNull();
   } finally {
     f.release();
@@ -842,10 +853,11 @@ test("an ownership timeout whose question can't be asked has a terminal outcome"
     internals.askCloseoutHelp = async () => {
       throw new Error("fixture notification unavailable");
     };
+    await ownerWait(f.db, item.id, Date.now() - 30 * 60_000);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       maxAttempts: 1,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 30 * 60_000 },
+      payload: { itemId: item.id },
       now: Date.now(),
     });
     await f.tickReverify();
@@ -1536,17 +1548,25 @@ test("a repository quiet limit stops the live verification and asks once", async
     const since = (await f.db.run((q) => listLastWorkItemEventTimesSteps(q, [item.id]))).get(
       item.id,
     )!;
+    const sibling = await enqueueJob(f.db, {
+      queue: JOB_KIND.reverify,
+      now: clock.now(),
+      payload: { itemId: item.id, decide: true },
+    });
+    await f.tickReverify();
+    expect((await getJob(f.db, sibling))?.status).toBe("pending");
     clock.advance(since + 30 * 60_000 - 1 - clock.now());
-    await f.orchestrator.recoverStalledCloseout();
+    await checkCloseout(f.db, { now: clock.now(), ...f.orchestrator.closeoutMonitor() });
     expect((await getJob(f.db, f.jobId))?.status).toBe("running");
     clock.advance(1);
-    const sweep = f.orchestrator.recoverStalledCloseout();
+    const sweep = checkCloseout(f.db, { now: clock.now(), ...f.orchestrator.closeoutMonitor() });
     await waitFor(async () => (await getJob(f.db, f.jobId))?.status === "cancelled");
     f.throwFromRun(new PawsShutdown());
     f.release();
     await f.turn;
     await sweep;
-    await f.orchestrator.recoverStalledCloseout();
+    expect((await getJob(f.db, sibling))?.status).toBe("cancelled");
+    await checkCloseout(f.db, { now: clock.now(), ...f.orchestrator.closeoutMonitor() });
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
     expect((await f.openQuestion())?.reason).toBe("closeout_quiet");
     expect(await listCloseoutRecoveries(f.db, item.id)).toHaveLength(1);
@@ -1571,9 +1591,10 @@ test("PAS-2017 live runner still asks after twenty minutes", async () => {
       leaseUntil: Date.now() + 60_000,
     });
     await runnerEvent(f.db, item.currentRunId!, Date.now());
+    await ownerWait(f.db, item.id, Date.now() - 20 * 60_000);
     await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
-      payload: { itemId: item.id, verificationWaitSince: Date.now() - 20 * 60_000 },
+      payload: { itemId: item.id },
       now: Date.now(),
     });
     await f.tickReverify();
@@ -1614,7 +1635,7 @@ test.each([
       await mark();
       const cancelled: string[] = [];
       const recover = () =>
-        recoverStalledCloseout(db, {
+        checkCloseout(db, {
           now: clock.now(),
           limits: async () => ({ closeout_quiet_minutes: 15 }),
           candidateCiMaxWaitMs: maxWaitMinutes === undefined ? undefined : maxWaitMinutes * 60_000,

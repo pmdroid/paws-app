@@ -354,6 +354,14 @@ function statePhase(
   now: number,
   vm: ItemVmPhase | null,
 ): Selected {
+  const wait = sources.closeoutWaits.get(item.id);
+  if (wait && (item.state === "verifying" || item.state === "merge_queue"))
+    return {
+      code: wait.reason,
+      text: fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line,
+      kind: "waiting",
+      since: wait.since,
+    };
   const turn =
     item.state === "running" || item.state === "recovering"
       ? turnPhase(audience, item, sources, now)

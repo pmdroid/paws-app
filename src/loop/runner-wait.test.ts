@@ -161,3 +161,31 @@ test("a runner returning immediately before the deadline needs no question", asy
   });
   expect(result).toBe("available");
 });
+
+test("a restart and a removal update the runner reason without restarting the wait", async () => {
+  let now = 1_799_000;
+  const saved = new Map<number, string>();
+  const asked: number[] = [];
+  const result = await waitForRunner({
+    runner: () => ({ ...paused, revoked: now > 1_799_000 }),
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+      if (now > 1_801_000) throw new Error("Missed the saved deadline");
+    },
+    deadline: async (line) => {
+      saved.set(now, line);
+      return 1_800_000;
+    },
+    waiting: () => {},
+    notify: () => {},
+    ask: () => {
+      asked.push(now);
+      return { answer: () => RETRY_NEW_VM, cancel: () => {} };
+    },
+    pollMs: 500,
+  });
+  expect(result).toBe("replaced");
+  expect(asked).toEqual([1_800_000]);
+  expect(saved.get(1_799_500)).toBe("Waiting for a runner. The previous runner was removed.");
+});

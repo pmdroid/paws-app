@@ -3081,17 +3081,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
       });
       await enqueueCloseoutPolicyRefresh(store, Date.now());
-      created.jobs.register("closeout.stall", () => attached.recoverStalledCloseout());
-      await enqueueJobOnce(store, {
-        queue: "closeout.stall",
-        jobKey: "closeout.stall",
-        recurringEveryMs: 60_000,
-        now: Date.now(),
-      });
       created.jobs.register(JOB_KIND.workLiveness, async () => {
         await sweepLiveness(store, Date.now(), {
-          pickup: ["queued"],
           codeHostMissing: codeHost === null,
+          pickup: ["queued", "verifying"],
+          closeout: attached.closeoutMonitor(),
         });
       });
       await enqueueJobOnce(store, {

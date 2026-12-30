@@ -452,7 +452,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
 }
 
 export function* wakeReviewerWaitsSteps(q: Q, now: number, itemId?: string): Steps<boolean> {
-  const { job } = q.t;
+  const { job, waitRecord } = q.t;
   const woke = yield* q.all(
     q.orm
       .update(job)
@@ -461,7 +461,18 @@ export function* wakeReviewerWaitsSteps(q: Q, now: number, itemId?: string): Ste
         and(
           eq(job.status, "pending"),
           eq(job.queue, JOB_KIND.reverify),
-          isNotNull(jsonField(job.payload, "verificationWaitReason")),
+          exists(
+            q.orm
+              .select({ id: waitRecord.itemId })
+              .from(waitRecord)
+              .where(
+                and(
+                  eq(waitRecord.itemId, jsonField(job.payload, "itemId")),
+                  eq(jsonField(waitRecord.detail, "reviewer"), "true"),
+                  ne(waitRecord.reason, "quota_cooldown"),
+                ),
+              ),
+          ),
           itemId ? eq(jsonField(job.payload, "itemId"), itemId) : undefined,
         ),
       )

@@ -23,6 +23,10 @@ import {
 import { itemOwnerScopeSteps, type RunnerPlacement } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
+  type CloseoutWait,
+  parkVerificationSteps,
+  listWaitsSteps,
+  closeoutWaitSteps,
   spendSplitGrantedSteps,
   getCandidatePathsSteps,
   hotFilesSteps,
@@ -113,7 +117,7 @@ import {
   savePullRequestDraftSteps,
   saveRunCommitPolicySteps,
 } from "../db";
-import { recoverStalledCloseout } from "./closeout-stall";
+import type { CloseoutMonitor } from "./closeout-quiet";
 import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
 import {
   forgetRecoveryAttemptSteps,
@@ -1490,18 +1494,12 @@ export class Orchestrator {
         }
         const blocked = await this.reviewerBlocked(item);
         if (blocked !== null && blocked !== "asked")
-          await this.waitForVerification(
-            job,
-            context,
-            item,
-            blocked,
-            blocked === "offline" && !(await this.issueVmOnTheWay(item)),
-          );
+          await this.waitForVerification(job, context, item, blocked);
         if (blocked !== null) return;
         const clearWait = async () => {
           const payload = job.payload as Record<string, unknown>;
-          if (!("verificationWaitSince" in payload)) return;
-          const { verificationWaitSince: _since, verificationWaitRunId: _run, ...rest } = payload;
+          if (!("verificationWaitRunId" in payload)) return;
+          const { verificationWaitRunId: _run, ...rest } = payload;
           const current = job;
           if (
             await this.store.run((q) => replaceLeasedJobPayloadSteps(q, current, rest, this.now()))
@@ -1526,10 +1524,18 @@ export class Orchestrator {
                     refreshVerificationJobVersionSteps(q, job, runId, this.now()),
                   );
                 await clearWait();
+                await this.store.transaction((q) =>
+                  closeoutWaitSteps(q, item.id, null, this.now(), "owned"),
+                );
               }),
             ),
           );
-          if (settled) await this.settleVerifying(job, context);
+          if (settled) {
+            await this.store.transaction((q) =>
+              closeoutWaitSteps(q, item.id, null, this.now(), "finished"),
+            );
+            await this.settleVerifying(job, context);
+          }
         } catch (error) {
           if (error instanceof VerificationHeld && (await context.isCurrent())) {
             const held =
@@ -2032,19 +2038,27 @@ export class Orchestrator {
   /* Invariant: While no code host runs, work on its repositories waits and keeps its tries. */
   private async heldForCodeHost(job: Job, context: JobContext): Promise<boolean> {
     if (!this.options.codeHostMissing || !CODE_HOST_WORK.has(job.queue)) return false;
+    let verifying = false;
     const itemId =
       readString(job.payload, "itemId") ?? readString(job.payload, "pullCommentsFor") ?? null;
     if (itemId !== null) {
       const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
       if (!item || (item.cancelRequested && item.state !== "cancelled")) return false;
       if (!(await this.needsMissingCodeHost(item))) return false;
+      verifying = this.reverifyEligible(item);
       await settleItemAwake(this.runnerWaitState(), itemId);
       // Why: Waiting isn't a lost run, so the restart with the plugin must not ask about one.
       if (item.recoveryAttempts > 0)
         await this.store.run((q) => forgetRecoveryAttemptSteps(q, itemId));
     }
     if (await context.isCurrent())
-      await waitForMergeTurn(this.store, job, this.now(), GITHUB_WORKSPACE_RETRY_MS);
+      await waitForMergeTurn(
+        this.store,
+        job,
+        this.now(),
+        GITHUB_WORKSPACE_RETRY_MS,
+        verifying ? "github_missing" : undefined,
+      );
     return true;
   }
 
@@ -3075,7 +3089,13 @@ export class Orchestrator {
       payload: { ...(job.payload as Record<string, unknown>), githubWorkspaceFaultLogged: true },
     };
     if (
-      (await waitForMergeTurn(this.store, held, this.now(), GITHUB_WORKSPACE_RETRY_MS)) === "lost"
+      (await waitForMergeTurn(
+        this.store,
+        held,
+        this.now(),
+        GITHUB_WORKSPACE_RETRY_MS,
+        "github_unavailable",
+      )) === "lost"
     )
       throw error;
     this.logGitHubWorkspaceHold(job, error, operation);
@@ -4672,7 +4692,7 @@ export class Orchestrator {
           );
         return;
       }
-      if (pass < 2 && awaitsVisualReview(verdict.result)) {
+      if (pass < 2 && !verdict.result?.reviewerFault && awaitsVisualReview(verdict.result)) {
         if (
           await this.awaitVisualReview(
             after,
@@ -4687,7 +4707,7 @@ export class Orchestrator {
         continue;
       }
       if (await this.retryChangedCloseoutPolicy(owner, verdict.result, head)) return;
-      if (pass < 2 && decide) {
+      if (pass < 2 && decide && !verdict.result?.reviewerFault) {
         decide = false;
         continue;
       }
@@ -6140,7 +6160,18 @@ export class Orchestrator {
       now: () => this.now(),
       sleep: (ms) =>
         waitWithoutAwake(waits, item.id, "runner", ms, signal, this.options.runnerWait?.sleep),
+      deadline: async (line, deadlineAt) => {
+        const now = this.now();
+        const row = await this.store.transaction((q) =>
+          closeoutWaitSteps(q, item.id, { reason: "task_runner", line, deadlineAt }, now),
+        );
+        return row?.deadlineAt ?? deadlineAt;
+      },
       waiting: async (reason) => {
+        if (reason === null && !signal?.aborted && !this.shuttingDown)
+          await this.store.transaction((q) =>
+            closeoutWaitSteps(q, item.id, null, this.now(), "task"),
+          );
         if (stepId)
           await this.store.transaction((q) =>
             setRunningCloseoutStepDetailSteps(q, item.id, head, stepId, reason, this.now()),
@@ -6304,9 +6335,7 @@ export class Orchestrator {
     );
   }
 
-  private async reviewerBlocked(
-    item: WorkItemRecord,
-  ): Promise<PlacementRefusalCode | "asked" | null> {
+  private async reviewerBlocked(item: WorkItemRecord): Promise<CloseoutWait | "asked" | null> {
     const runId = item.currentRunId;
     const { itemRunners } = this.options;
     if (!this.options.remoteExecution || !runId) return null;
@@ -6342,11 +6371,31 @@ export class Orchestrator {
       : ["offline"];
     const reasons = verdicts.runners.map((runner) => `${runner.name}: ${runner.rejection}`);
     const wait = REVIEWER_WAITS.find((code) => codes.includes(code));
-    if (wait) return wait;
+    if (wait === "quota_cooldown") {
+      const now = this.now();
+      const reset = Math.min(
+        ...verdicts.runners.flatMap(({ cooldown }) =>
+          cooldown?.until && cooldown.until > now ? [cooldown.until] : [],
+        ),
+      );
+      return {
+        reason: wait,
+        deadlineAt: Number.isFinite(reset) ? reset : now + REVIEWER_WAIT_POLL_MS,
+      };
+    }
+    if (wait === "offline" && !(await this.issueVmOnTheWay(item))) return { reason: "no_runner" };
+    const refusal = wait ?? (codes[0] as PlacementRefusalCode);
+    const reason =
+      refusal === "paused"
+        ? "reviewer_paused"
+        : refusal === "runner_fault"
+          ? "verification_runner_fault"
+          : refusal === "other"
+            ? "reviewer_unavailable"
+            : refusal;
+    if (wait) return { reason };
     const body = `${item.key} can't start its ${reviewer.agent} reviewer. ${runnerRejectionsLine(reasons)}. Waiting won't change this. Fix it and choose Retry, or stop.`;
-    return (await this.askUnchangingError(item, body))
-      ? "asked"
-      : (codes[0] as PlacementRefusalCode);
+    return (await this.askUnchangingError(item, body)) ? "asked" : { reason };
   }
 
   private async supersededReverify(job: Job, item: WorkItemRecord): Promise<Job | null> {
@@ -7335,12 +7384,8 @@ export class Orchestrator {
     job: Job,
     context: JobContext,
     item: WorkItemRecord,
-    reason?: PlacementRefusalCode,
-    noRunner = false,
+    reviewer?: CloseoutWait,
   ): Promise<void> {
-    const backendBusy =
-      item.currentRunId !== null &&
-      (await this.options.remoteExecution?.runInProgress?.(item.currentRunId));
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (
       !(await context.isCurrent()) ||
@@ -7350,64 +7395,60 @@ export class Orchestrator {
       !this.reverifyEligible(current)
     )
       return;
-    const { verificationWaitReason: _reason, ...payload } = job.payload as Record<string, unknown>;
-    const since =
-      typeof payload.verificationWaitSince === "number"
-        ? payload.verificationWaitSince
-        : this.now();
-    if (
-      this.now() - since >= VERIFICATION_OWNER_WAIT_MS &&
-      !backendBusy &&
-      (noRunner || (await this.verificationHolder(current)) === "runner")
-    ) {
-      const minutes = VERIFICATION_OWNER_WAIT_MS / 60_000;
-      this.options.journal?.(
-        `reverify job ${job.id} stalled for item ${item.id}: ${noRunner ? "no runner" : "ownership held"} for ${minutes} minutes`,
+    const wait: CloseoutWait = reviewer
+      ? { ...reviewer, detail: { reviewer: true } }
+      : { reason: "verification_owner" };
+    if (!reviewer && (await this.verificationHolder(current)) === "runner") {
+      const owner = (await this.store.run((q) => listWaitsSteps(q, [item.id]))).find(
+        (row) => row.reason === "verification_owner",
       );
-      try {
-        await this.askCloseoutHelp(
-          current,
-          undefined,
-          noRunner
-            ? `Closeout: blocked\nNo runner is available for this item's Closeout. Verification has waited ${minutes} minutes for one. Retry once its owner has a runner or an issue VM.`
-            : `Closeout: blocked\nVerification has waited ${minutes} minutes for the runner. Check the runner and retry once it is ready.`,
-        );
-      } catch (error) {
-        const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
-        if (
-          !(await context.isCurrent()) ||
-          !(await this.store.run((q) => jobVersionCurrentSteps(q, job))) ||
-          !after ||
-          !this.reverifyEligible(after)
+      if (
+        owner?.deadlineAt &&
+        owner.deadlineAt <= this.now() &&
+        !owner.questionId &&
+        !(
+          current.currentRunId &&
+          (await this.options.remoteExecution?.runInProgress?.(current.currentRunId))
         )
-          return;
-        if (job.attempts < job.maxAttempts) throw error;
-        await this.fail(
-          after,
-          "closeout_help_failed",
-          `Could not request verification help: ${error instanceof Error ? error.message : String(error)}`,
-          error,
-        );
+      ) {
+        try {
+          await this.askCloseoutHelp(
+            current,
+            undefined,
+            owner.line + ". Check the runner and retry once it is ready.",
+          );
+        } catch (error) {
+          const after = await this.store.run((q) => getWorkItemSteps(q, item.id));
+          if (
+            !(await context.isCurrent()) ||
+            !(await this.store.run((q) => jobVersionCurrentSteps(q, job))) ||
+            !after ||
+            !this.reverifyEligible(after)
+          )
+            return;
+          if (job.attempts < job.maxAttempts) throw error;
+          await this.fail(
+            after,
+            "closeout_help_failed",
+            `Could not request verification help: ${error instanceof Error ? error.message : String(error)}`,
+            error,
+          );
+        }
+        return;
       }
-      return;
     }
-    if (payload.verificationWaitSince === undefined)
-      this.options.journal?.(`reverify job ${job.id} waiting for ownership of item ${item.id}`);
-    await this.store.run((q) =>
-      parkLeasedJobSteps(q, job, {
-        runAt: this.now() + (reason ? REVIEWER_WAIT_POLL_MS : VERIFICATION_OWNER_POLL_MS),
-        payload: {
-          ...payload,
-          ...(reason ? { verificationWaitReason: reason } : {}),
-          verificationWaitSince: since,
-          verificationWaitRunId: current.currentRunId,
-          verificationWaitAccepted:
-            "verificationWaitAccepted" in payload
-              ? payload.verificationWaitAccepted
-              : current.acceptedHead,
-        },
-        attempts: job.attempts - 1,
-        now: this.now(),
+    const payload = job.payload as Record<string, unknown>;
+    const now = this.now();
+    const runAt =
+      reviewer?.deadlineAt ?? now + (reviewer ? REVIEWER_WAIT_POLL_MS : VERIFICATION_OWNER_POLL_MS);
+    await this.store.transaction((q) =>
+      parkVerificationSteps(q, job, now, runAt, wait, {
+        ...payload,
+        verificationWaitRunId: current.currentRunId,
+        verificationWaitAccepted:
+          "verificationWaitAccepted" in payload
+            ? payload.verificationWaitAccepted
+            : current.acceptedHead,
       }),
     );
   }
@@ -9531,9 +9572,8 @@ export class Orchestrator {
     return false;
   }
 
-  async recoverStalledCloseout(): Promise<void> {
-    await recoverStalledCloseout(this.store, {
-      now: this.now(),
+  closeoutMonitor(): CloseoutMonitor {
+    return {
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
       limits: (item) => this.repositoryLimits(item.id),
       checksActivity: (id) => {
@@ -9550,7 +9590,7 @@ export class Orchestrator {
       waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
       journal: this.options.journal ?? journal,
-    });
+    };
   }
 
   private async installNamedPlugins(file: RepositoryConfig): Promise<void> {
@@ -11526,10 +11566,12 @@ export class Orchestrator {
       );
     }
     const sessionId = this.questionSession(item);
+    const open = await this.store.run((q) => findOpenQuestionSteps(q, sessionId));
     const moving =
       this.shuttingDown ||
       item.cancelRequested ||
-      (await this.store.run((q) => findOpenQuestionSteps(q, sessionId))) !== null ||
+      (open !== null &&
+        (!reviewerFault || !(await this.store.run((q) => pendingVisualReviewSteps(q, item))))) ||
       (await this.store.run((q) => listPendingLinearTurnsSteps(q, sessionId))).length > 0 ||
       (await this.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.reverify, item.id, job.id)));
     if (moving) return;
@@ -11557,6 +11599,7 @@ export class Orchestrator {
       return;
     }
     if (failedReview && reviewerFault) {
+      await this.cancelVisualReview(item);
       await this.askCloseoutHelp(
         item,
         undefined,
@@ -14002,7 +14045,6 @@ class VerificationHeld extends Error {
   }
 }
 
-const VERIFICATION_OWNER_WAIT_MS = 20 * 60_000;
 const VERIFICATION_OWNER_POLL_MS = 5_000;
 const REVIEWER_WAIT_POLL_MS = 5 * 60_000;
 const REVIEWER_WAITS =

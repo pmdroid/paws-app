@@ -30,7 +30,7 @@ import {
   type CloseoutStepWrite,
 } from "../db";
 import { answerSteps, findOpenQuestion } from "../questions";
-import { recoverStalledCloseout } from "./closeout-stall";
+import { checkCloseout } from "../../test/closeout-liveness";
 import { questionEffects } from "./question-effects";
 
 const minute = 60_000;
@@ -105,7 +105,7 @@ test("a held review with continuous output stops once across restart and an expl
     await claimNextJob(opened.store, { now: started, leaseMs: 200 * minute });
     const cancelled: string[] = [];
     const check = () =>
-      recoverStalledCloseout(opened.store, {
+      checkCloseout(opened.store, {
         now: clock.now(),
         checksActivity: () => ({ running: true, since: clock.now() }),
         cancel: async (itemId) => {
@@ -188,7 +188,7 @@ test("completed steps extend the limit, silent retries do not, and a two-hour co
     }
     const cancelled: string[] = [];
     const check = () =>
-      recoverStalledCloseout(db, {
+      checkCloseout(db, {
         now: clock.now(),
         checksActivity: (id) =>
           id === "long"
@@ -276,10 +276,10 @@ test("the repository limit reaches model and failed runner waits but protects bu
     await seed(db, (q) =>
       q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }).where(eq(q.t.runner.id, busy)),
     );
-    await recoverStalledCloseout(db, { now: clock.now(), ...options });
+    await checkCloseout(db, { now: clock.now(), ...options });
     expect(cancelled).toEqual([]);
     clock.advance(1);
-    await recoverStalledCloseout(db, { now: clock.now(), ...options });
+    await checkCloseout(db, { now: clock.now(), ...options });
     expect(cancelled.sort()).toEqual(["model", "runner"]);
     for (const id of cancelled) expect((await findOpenQuestion(db, id))?.body).toContain(id);
     await db.transaction((q) =>
@@ -382,7 +382,7 @@ test("a completed result survives the next attempt and startup on the same head"
     await recoverOnStartup(opened.store, clock.now());
     const cancelled: string[] = [];
     const sweep = () =>
-      recoverStalledCloseout(opened.store, {
+      checkCloseout(opened.store, {
         now: clock.now(),
         cancel: async (id) => {
           cancelled.push(id);
@@ -444,7 +444,7 @@ test("only a current busy runner wait can shield a quiet verification", async ()
           .where(eq(q.t.runner.id, revoked)),
     );
     const cancelled: string[] = [];
-    await recoverStalledCloseout(db, {
+    await checkCloseout(db, {
       now: clock.now(),
       checksActivity: () => ({ since: clock.now(), running: true }),
       cancel: async (id) => {

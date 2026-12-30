@@ -51,7 +51,7 @@ import { closeoutLatencyAlerts } from "./closeout-latency";
 
 const MINUTE_MS = 60_000;
 const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
-const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];
+const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_quiet"];
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
 const CONNECTION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
