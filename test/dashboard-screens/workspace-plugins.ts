@@ -685,7 +685,7 @@ export default [
       await tab.route("**/api/settings/probes/collect", (route) =>
         route.fulfill({ json: { message: "2 suggestions.", collection } }),
       );
-      await tab.getByLabel("Rules repository").selectOption("acme/platform");
+      await tab.getByRole("combobox", { name: "Rules repository" }).selectOption("acme/platform");
       await tab.getByText("Sources (1)").first().click();
       await tab.getByRole("checkbox", { name: collection.candidates[0]!.summary }).check();
       await tab.getByRole("button", { name: "Keep selected rules" }).scrollIntoViewIfNeeded();
@@ -763,7 +763,7 @@ export default [
         },
       },
     },
-    act: (tab) => tab.getByLabel("Quiet minutes").scrollIntoViewIfNeeded(),
+    act: (tab) => tab.getByRole("spinbutton", { name: "Quiet minutes" }).scrollIntoViewIfNeeded(),
   },
   {
     name: "workspace-plugin-jira",
