@@ -39,7 +39,7 @@ const api = (spentUsd: number | null, vms: object = { allowance, vms: [own, some
     workspaces: [{ id: "workspace", name: "Acme", role: "member" }],
     setup: { repositories: 2, complete: true },
   },
-  "/api/runners/issue-vms": vms,
+  "/api/runners/issue-vms?own=1": vms,
   "/api/settings/issue-vm/own-spend": { month: "2026-12", spentUsd, monthlyLimitUsd: 50 },
 });
 

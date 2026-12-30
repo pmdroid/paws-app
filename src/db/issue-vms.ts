@@ -147,6 +147,7 @@ export function* listIssueVmsSteps(
   workspaceId: string,
   failedSince: number,
   sessionIds: readonly string[] | undefined,
+  owner?: string,
 ) {
   const { issueVm: vm, workItem: item, workspaceUser: member, runner } = q.t;
   const host = alias(runner, "host_runner");
@@ -180,6 +181,7 @@ export function* listIssueVmsSteps(
       .where(
         and(
           eq(vm.workspaceId, workspaceId),
+          owner === undefined ? undefined : eq(vm.memberUserId, owner),
           ne(vm.state, "deleted"),
           or(
             ne(vm.state, "failed"),

@@ -1,6 +1,10 @@
 /* Why: The signed-in reader identity, kept apart from workspace.ts so the draft store can scope browser drafts without importing the workspace module that clears them on logout. */
 let signedInReader = "";
 let standalone = false;
+let local = false;
+export function localWorkspace(): boolean {
+  return local;
+}
 
 export function standaloneWorkspace(): boolean {
   return standalone;
@@ -10,8 +14,9 @@ export function workspaceReader(): string {
   return signedInReader;
 }
 
-export function setWorkspaceReader(value: string, signedIn = false): void {
+export function setWorkspaceReader(value: string, signedIn = false, localOwner = false): void {
   standalone = signedIn;
+  local = localOwner;
   signedInReader = value;
 }
 

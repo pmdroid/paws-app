@@ -371,17 +371,23 @@ try {
       models: [{ id: "scripted", name: "Scripted" }],
     };
     assert.equal((await call(browserPort, "/v1/health", healthResult, runner)).status, 200);
+    assert.equal((await call(browserPort, healthPath, undefined, memberHeaders)).status, 403);
     const healthRead = await call<{ checks: { result: unknown }[] }>(
       browserPort,
       healthPath,
       undefined,
-      memberHeaders,
+      headers,
     );
     assert.equal(healthRead.status, 200);
     assert.deepEqual(healthRead.body.checks[0]!.result, healthResult);
     observe(
       "normal runner monitoring composes persisted roles with actual runner heartbeat and health",
-      { memberMutationStatus: 403, memberReadStatus: 200, healthPersisted: true },
+      {
+        memberMutationStatus: 403,
+        memberReadStatus: 403,
+        adminReadStatus: 200,
+        healthPersisted: true,
+      },
     );
     if (mode === "enabled") {
       assert.equal(

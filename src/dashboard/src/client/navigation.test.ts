@@ -8,7 +8,9 @@ import {
   WORKSPACE_PAGES,
 } from "./settings-pages";
 import { workspaceGroups } from "./workspace-groups";
-import { NAVIGATION, PAGES } from "./navigation";
+import { shortcutFor } from "./shortcuts";
+import { paletteItems } from "./command-palette";
+import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
 import { matchRoute, parseRoute, routeHref, routeResource, routerBase, type Route } from "./route";
 import { render } from "./render";
 
@@ -185,4 +187,16 @@ test("every work page reads its own resource", () => {
   expect(routeResource({ view: "findings" })).toBeNull();
   expect(routeResource({ view: "runners", id: null })).toBeNull();
   expect(routeResource({ view: "question", id: "Q-1" })).toBeNull();
+});
+
+test("changing roles updates fleet navigation, keyboard shortcuts and cost labels", () => {
+  const runners = () => paletteItems("Runners").some((item) => item.path === "/runners");
+  expect(runners()).toBe(true);
+  expect(shortcutFor("g r")).toEqual({ view: "runners", id: null });
+  expect(pageTitle("costs")).toBe("Workspace costs");
+  setSettingsAdmin(false);
+  expect(runners()).toBe(false);
+  expect(visiblePage("runners")).toBe(false);
+  expect(shortcutFor("g r")).toBeNull();
+  expect(pageTitle("costs")).toBe("My costs");
 });

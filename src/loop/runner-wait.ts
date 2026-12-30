@@ -1,7 +1,11 @@
-import { sameModel } from "../core";
+import { RETRY_NEW_VM, sameModel } from "../core";
+import { vmRetryWarning } from "./vm-retry";
 import type { AgentProfiles } from "../config";
 import {
   answeredItemQuestionSteps,
+  getWorkItemSteps,
+  latestItemIssueVmSteps,
+  runRunnerAvailabilitySteps,
   runnerTestCapacitySteps,
   type Q,
   type RunnerAvailability,
@@ -10,7 +14,6 @@ import {
 export const RUNNER_OFFLINE_MS = 60_000;
 export const RUNNER_WAIT_ASK_MS = 30 * 60_000;
 export const RUNNER_WAIT_POLL_MS = 5_000;
-export const MOVE_TO_ANOTHER_RUNNER = "Move to another runner";
 export const KEEP_WAITING = "Keep waiting";
 export const AGENT_HUNG_REASON = "agent_hung";
 export const AGENT_HUNG_RETRY = "Retry";
@@ -57,8 +60,43 @@ export function reviewerModelAlternatives(
   return [...choices].filter((choice) => !refused.has(choice));
 }
 
-export function runnerWaitReason(runner: RunnerAvailability | null, now: number): string | null {
+type WaitingRunner = RunnerAvailability & { issueVm?: boolean };
+
+export function* closeoutRunnerSteps(q: Q, itemId: string, runId: string) {
+  const runner = yield* runRunnerAvailabilitySteps(q, runId);
+  if (!runner) return null;
+  const vm = yield* latestItemIssueVmSteps(q, itemId);
+  return { ...runner, issueVm: vm?.runnerId === runner.id && vm.deletedAt === null };
+}
+
+export function* runnerWaitQuestionSteps(q: Q, itemId: string, runId: string, minutes: number) {
+  const item = yield* getWorkItemSteps(q, itemId);
+  const runner = yield* closeoutRunnerSteps(q, itemId, runId);
+  const subject = runner?.issueVm
+    ? "The issue VM's runner"
+    : runner && !runner.revoked && runner.status !== "revoked"
+      ? `Runner ${runner.name}`
+      : "The removed runner";
+  const body = `${subject} has been unavailable for ${minutes} minutes, so Closeout for ${item?.key} has not started.`;
+  return {
+    version: item?.version,
+    body: runner?.issueVm
+      ? `${body} Retry in a new VM, or keep waiting? ${vmRetryWarning(item?.checkpoint?.wipCommit)}`
+      : `${body} Keep waiting?`,
+    options: runner?.issueVm ? [RETRY_NEW_VM, KEEP_WAITING] : [KEEP_WAITING],
+  };
+}
+
+export function runnerWaitReason(runner: WaitingRunner | null, now: number): string | null {
   if (runner === null) return null;
+  if (runner.issueVm) {
+    if (runner.revoked || runner.status === "revoked")
+      return "Waiting: the issue VM's runner was removed.";
+    if (runner.status === "paused") return "Waiting: the issue VM's runner is paused.";
+    if (runner.lastSeenAt === null || runner.lastSeenAt <= now - RUNNER_OFFLINE_MS)
+      return "Waiting: the issue VM's runner is offline.";
+    return null;
+  }
   if (runner.revoked || runner.status === "revoked")
     return "Waiting for a runner. The previous runner was removed.";
   if (runner.status === "paused")
@@ -83,17 +121,13 @@ export function* checksFitElsewhereSteps(
   return false;
 }
 
-export function movesToAnotherRunner(answer: string): boolean {
-  return /\b(move|another runner)\b/i.test(answer);
-}
-
 export type RunnerWaitQuestion = {
   answer(): string | null | Promise<string | null>;
-  cancel(): void | Promise<void>;
+  cancel(available: boolean): void | Promise<void>;
 };
 
 export async function waitForRunner(input: {
-  runner(): RunnerAvailability | null | Promise<RunnerAvailability | null>;
+  runner(): WaitingRunner | null | Promise<WaitingRunner | null>;
   now(): number;
   sleep(ms: number): Promise<void>;
   waiting(reason: string | null): unknown;
@@ -102,26 +136,30 @@ export async function waitForRunner(input: {
   asked?(): Promise<RunnerWaitQuestion | null>;
   askAfterMs?: number;
   pollMs?: number;
-}): Promise<"available" | "move"> {
+}): Promise<"available" | "replaced"> {
   const askAfterMs = input.askAfterMs ?? RUNNER_WAIT_ASK_MS;
   const pollMs = input.pollMs ?? RUNNER_WAIT_POLL_MS;
   let shown: string | null = null;
   let since = 0;
+  let available = false;
   let question = (await input.asked?.()) ?? undefined;
   try {
     for (;;) {
+      const answer = (await question?.answer()) ?? null;
+      if (answer === RETRY_NEW_VM) return "replaced";
       const runner = await input.runner();
       const reason = runnerWaitReason(runner, input.now());
-      if (runner === null || reason === null) return "available";
+      if (runner === null || reason === null) {
+        available = true;
+        return "available";
+      }
       if (shown === null) since = input.now();
       if (reason !== shown) {
         shown = reason;
         await input.waiting(reason);
         input.notify(reason);
       }
-      const answer = (await question?.answer()) ?? null;
       if (answer !== null) {
-        if (movesToAnotherRunner(answer)) return "move";
         question = undefined;
         since = input.now();
       }
@@ -131,6 +169,7 @@ export async function waitForRunner(input: {
     }
   } finally {
     if (shown !== null) await input.waiting(null);
-    if (question !== undefined && (await question.answer()) === null) await question.cancel();
+    if (question !== undefined && (await question.answer()) === null)
+      await question.cancel(available);
   }
 }

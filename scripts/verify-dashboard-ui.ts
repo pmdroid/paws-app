@@ -477,6 +477,7 @@ async function verifyCosts() {
         reported: true,
         observedAt: Date.now(),
         currency: "USD",
+        billing: "pay_per_use",
         costMicros: 3_200_000n,
         totalTokens: 1_400_000,
       }),
@@ -552,7 +553,7 @@ async function verifyCosts() {
                 runner: { micros: 0 },
                 vm: { micros: 0 },
               },
-              { ...total, key: "Release", ...(!admin ? { scope: "project" } : {}) },
+              { ...total, key: "Release" },
             ];
       return route.fulfill({ json: { total, entries } });
     });
@@ -571,10 +572,12 @@ async function verifyCosts() {
     await page.goto(`${f.origin}/dashboard`);
     if (!admin) await page.getByRole("button", { name: "Open navigation" }).click();
     const first = requestFor("day", 30);
-    await page.getByRole("link", { name: "Costs", exact: true }).click();
+    await page
+      .getByRole("link", { name: admin ? "Workspace costs" : "My costs", exact: true })
+      .click();
     await first;
     await expect(page).toHaveURL(/\/dashboard\/costs$/);
-    await expect(page.getByRole("button", { name: "Cost settings" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Cost settings" })).toHaveCount(admin ? 1 : 0);
     const group = page.getByRole("combobox", { name: "Group by" });
     const groupBy = (name: string) => group.selectOption({ label: name });
     await expect(group.getByRole("option")).toHaveText([
@@ -621,7 +624,7 @@ async function verifyCosts() {
     await groupBy("Project");
     await project;
     await expect(table.getByRole("rowheader").first()).toContainText("Release");
-    await expect(table.getByText("Project total")).toHaveCount(admin ? 0 : 1);
+    await expect(table.getByText("Project total")).toHaveCount(0);
     await expect(table.getByRole("cell").filter({ hasText: /^Not reported$/ })).toHaveCount(2);
     await expect(page.getByRole("heading", { name: "Daily costs" })).toHaveCount(2);
     const short = requestFor("project", 7);
@@ -630,13 +633,18 @@ async function verifyCosts() {
 
     await page.goto(`${f.origin}/dashboard/issues/${issueId}`);
     const summary = page.locator(".issue-time-cost summary");
-    await expect(summary.locator(".total b")).toHaveText("$3.20");
-    await expect(summary.locator("span").filter({ hasText: "Agent cost" }).locator("b")).toHaveText(
-      "$3.20",
-    );
-    await expect(summary.locator("span").filter({ hasText: "VM cost" }).locator("b")).toHaveText(
-      "No issue VM",
-    );
+    if (admin) {
+      await expect(summary.locator(".total b")).toHaveText("$3.20");
+      await expect(
+        summary.locator("span").filter({ hasText: "Agent cost" }).locator("b"),
+      ).toHaveText("$3.20");
+      await expect(summary.locator("span").filter({ hasText: "VM cost" }).locator("b")).toHaveText(
+        "No issue VM",
+      );
+    } else {
+      await expect(summary).toHaveCount(0);
+      await expect(page.locator("#issue-costs")).toContainText("$3.20");
+    }
     const readCosts = (item: string) =>
       page.evaluate(
         async (id) =>
@@ -651,9 +659,11 @@ async function verifyCosts() {
     await page.screenshot({ path: join(out, `issue-costs-${width}.png`) });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
     expect((await readCosts("PAS-1")).entries).toEqual([]);
-    await expect(summary.locator("span").filter({ hasText: "Agent cost" }).locator("b")).toHaveText(
-      "None recorded",
-    );
+    if (admin)
+      await expect(
+        summary.locator("span").filter({ hasText: "Agent cost" }).locator("b"),
+      ).toHaveText("None recorded");
+    else await expect(page.locator("#issue-costs")).toBeHidden();
     await page.context().close();
   }
   expect(errors).toEqual([]);
@@ -2062,12 +2072,10 @@ async function verifyDashboard() {
     await member.screenshot({ path: join(out, `notebook-${width}.png`), fullPage: true });
     await member.unroute("**/api/notebooks**");
     await member.close();
-    for (const [name, path, heading] of [
-      ["findings", "/dashboard/findings", "Findings"],
-      ["runners", "/dashboard/runners", "Runners"],
-    ] as const)
+    for (const [name, path, heading] of [["findings", "/dashboard/findings", "Findings"]] as const)
       await visit(page, width, name, path, heading);
     for (const [name, path, heading] of [
+      ["runners", "/dashboard/runners", "Runners"],
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
     ] as const)
       await visit(admin, width, name, path, heading);
@@ -2139,10 +2147,9 @@ async function verifyDashboard() {
     const sidebar = (viewer: Page) =>
       viewer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
     if (width > 1050)
-      await expect(sidebar(admin).filter({ hasText: /^(Workspace|Settings)$/ })).toHaveText([
-        "Workspace",
-        "Settings",
-      ]);
+      await expect(
+        sidebar(admin).filter({ hasText: /^(Workspace settings|My settings)$/ }),
+      ).toHaveText(["Workspace settings", "My settings"]);
     await visit(page, width, "settings-member", "/dashboard/workspace/merging", "Settings");
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
     await expect(page.getByRole("list", { name: "Workspace pages" })).toHaveCount(0);
@@ -2161,14 +2168,14 @@ async function verifyDashboard() {
       await expect(tabs.and(viewer.locator('[aria-current="page"]'))).toHaveText("Account");
     }
     if (width > 1050)
-      await expect(sidebar(page).filter({ hasText: /^(Workspace|Settings)$/ })).toHaveText([
-        "Settings",
-      ]);
+      await expect(
+        sidebar(page).filter({ hasText: /^(Workspace settings|My settings)$/ }),
+      ).toHaveText(["My settings"]);
     await page.screenshot({
       path: join(out, `settings-merging-member-${width}.png`),
       fullPage: true,
     });
-    await page.route("**/api/runners/issue-vms", (route) =>
+    await page.route("**/api/runners/issue-vms?own=1", (route) =>
       route.fulfill({
         json: { allowance: { inUse: 1, limit: 2, grantEndsAt: null }, vms: [] },
       }),

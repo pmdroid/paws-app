@@ -164,7 +164,7 @@ const runnerPresence = createRunnerPresence((presence) => {
   refreshOverview();
 });
 livePoll(() => {
-  if (workspaceReady) void runnerPresence.refresh();
+  if (workspaceReady && settingsAreEditable()) void runnerPresence.refresh();
 }, RUNNER_PRESENCE_POLL_MS);
 const executionControls = createExecutionControls(reload);
 const mcpStartRequest = createMcpStartRequest(reload);
@@ -309,7 +309,7 @@ async function boot(): Promise<void> {
   }
   booted = true;
   phase = "loading";
-  void runnerPresence.refresh();
+  if (settingsAreEditable()) void runnerPresence.refresh();
   void loadAgents(currentEngine()).then((listed) => {
     if (listed) paint();
   });
@@ -408,9 +408,9 @@ function readerChanged(): void {
   runnerPresence.reset();
   phase = "loading";
   error = null;
-  if (!workspaceReady) return;
+  if (!workspaceReady || followSettingsRedirect()) return;
   paint();
-  void runnerPresence.refresh();
+  if (settingsAreEditable()) void runnerPresence.refresh();
   void reload();
 }
 
@@ -458,7 +458,8 @@ function followSettingsRedirect(): boolean {
   const pathname = router.state.location.pathname;
   const path = pathname.slice(routerBase(pathname).length);
   const { search } = router.state.location;
-  const target = settingsRedirect(path);
+  const target =
+    currentRoute().view === "runners" && !settingsAreEditable() ? "/" : settingsRedirect(path);
   if (target === null) return false;
   void router.navigate(`${target}${search}`, { replace: true });
   return true;

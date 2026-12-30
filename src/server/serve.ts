@@ -840,7 +840,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const sources = (await secrets.issueSources?.identities(workspaceId, userId)) ?? [];
         return send(sourceContracts.identities, 200, { sources });
       }
+      const agentAccountsPath = "/api/runners/agent-accounts";
+      const accountRequest = path === agentAccountsPath || path.startsWith(agentAccountsPath + "/");
       const privileged =
+        path === runnerContracts.list.path ||
+        (path.startsWith(runnerContracts.list.path + "/") &&
+          path !== ISSUE_VMS_PATH &&
+          path !== "/api/runners/models" &&
+          !accountRequest) ||
         (path.startsWith("/api/settings/") &&
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
@@ -1003,7 +1010,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           db: store,
           principal: access.principal,
         }))!;
-      if (path.startsWith("/api/runners/agent-accounts") && secrets.agentAccounts !== undefined) {
+      if (accountRequest && secrets.agentAccounts !== undefined) {
         const response = await secrets.agentAccounts(request, access.principal);
         if (response !== null) return response;
       }
@@ -1562,7 +1569,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(principal === undefined ? {} : { viewerId: principal.userId }),
     ...(principal === undefined
       ? {}
-      : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
+      : {
+          viewer: {
+            workspaceId: principal.workspaceId,
+            userId: principal.userId,
+            admin: isWorkspaceAdmin(principal.role),
+          },
+        }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(issueStarts && startsFor !== undefined
       ? {

@@ -36,7 +36,7 @@ import {
 } from "../contract";
 import { journalCaught } from "../journal";
 import { itemLabel, safeHref } from "./format";
-import { NAVIGATION, PAGES } from "./navigation";
+import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
 import { issueSearchText } from "./issue-filter";
 import { parseRoute, routePath, type Route } from "./route";
 import { openableSettingsPages, settingsPageRoute } from "./settings-pages";
@@ -76,17 +76,20 @@ const PAGE_ICONS = {
   repositories: FolderGit2,
 };
 
-const VIEW_ITEMS: PaletteItem[] = NAVIGATION.flatMap((group) => group.views).map((view) => {
-  const shortcut = PAGE_SHORTCUTS.find((entry) => entry.route.view === view)?.keys;
-  return {
-    group: "Pages",
-    title: PAGES[view].title,
-    path: routePath({ view, id: null } as Route),
-    issue: null,
-    icon: PAGE_ICONS[view],
-    ...(shortcut === undefined ? {} : { shortcut }),
-  };
-});
+const viewItems = (): PaletteItem[] =>
+  NAVIGATION.flatMap((group) => group.views)
+    .filter(visiblePage)
+    .map((view) => {
+      const shortcut = PAGE_SHORTCUTS.find((entry) => entry.route.view === view)?.keys;
+      return {
+        group: "Pages",
+        title: pageTitle(view),
+        path: routePath({ view, id: null } as Route),
+        issue: null,
+        icon: PAGE_ICONS[view],
+        ...(shortcut === undefined ? {} : { shortcut }),
+      };
+    });
 
 function settingsItems(needle: string): PaletteItem[] {
   const has = (text: string) => text.toLowerCase().includes(needle);
@@ -214,7 +217,7 @@ export function paletteItems(
 ): PaletteItem[] {
   const text = query.trim();
   const needle = text.toLowerCase();
-  const pages = VIEW_ITEMS.filter((item) => item.title.toLowerCase().includes(needle));
+  const pages = viewItems().filter((item) => item.title.toLowerCase().includes(needle));
   const settings = settingsItems(needle);
   const run = actions.filter((item) => item.title.toLowerCase().includes(needle));
   if (!needle) return [...pages, ...run, ...settings];
@@ -241,7 +244,7 @@ export function paletteItems(
       : [];
   const work = [...typed, ...issues, ...pulls];
   const named = [
-    ...VIEW_ITEMS.map((item) => item.title),
+    ...viewItems().map((item) => item.title),
     ...openableSettingsPages().map((page) => page.name),
   ];
   return named.some((name) => name.toLowerCase().startsWith(needle))

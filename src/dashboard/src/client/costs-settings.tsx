@@ -93,7 +93,7 @@ export function ResourceFeedback({
 }
 
 type Budget = { monthlyUsd: number | null };
-const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
+export const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
 
 function BudgetForm({ initial }: { initial: Budget }) {
   const [budget, setBudget] = useState(initial.monthlyUsd?.toString() ?? "");

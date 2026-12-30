@@ -27,7 +27,7 @@ const agent = {
   costs: [dollars],
 };
 const total = { agent, runner: infra, vm: infra };
-const entry = { ...total, key: "a", label: "A", scope: "project" };
+const entry = { ...total, key: "a", label: "A" };
 const budget = { monthlyUsd: 100 };
 const state = { enabled: true, last: { status: "sent", at: 1, error: null } };
 const sender = "a@example.com";

@@ -76,7 +76,7 @@ export function createCostsHandler(db: Db, now = Date.now) {
       from: query.from,
       to: query.to,
       group: query.group,
-      billing: query.billing,
+      billing: admin ? query.billing : "paid",
       ...result,
     });
   };
