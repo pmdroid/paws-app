@@ -4,7 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { decision } from "../src/closeout-spec";
-import { putWorkspaceUser, syncWorkspaceMember, type Db } from "../src/db";
+import {
+  claimWorkspaceModeSteps,
+  addLocalRepositorySteps,
+  putWorkspaceUser,
+  syncWorkspaceMember,
+  type Db,
+} from "../src/db";
 import { closeoutRouteFor, verifyStageInfo } from "../src/loop";
 import type { RepositoryChecksView } from "../src/dashboard";
 import { createRepositoryChecksHandler } from "../src/repository-checks";
@@ -270,4 +276,93 @@ test("refuses paths that aren't paths in the repository, and too many of them", 
     "paths=a&route=nothing",
   ])
     expect((await ask(`/acme/web/checks?${query}`)).status).toBe(400);
+});
+
+test("a CI mapping alone keeps the runner default and only run_in opts a command into PR CI", async () => {
+  const { view } = await opened({
+    ...FILES,
+    ".agents/closeout.yaml": POLICY.replace("exec: [test]", 'exec: [test], ci: "test (*)"').replace(
+      "exec: [types]",
+      "exec: [types], ci: typecheck, run_in: ci",
+    ),
+  });
+  const result = await view("?policy=1");
+  expect(result.policy?.groups.find((group) => group.title === "Execution")?.facts).toEqual([
+    { label: "Default command execution", value: "runner", source: "Default" },
+    { label: "Run in CI", value: "types", source: ".agents/closeout.yaml" },
+  ]);
+});
+
+test("effective policy exposes routing and retry facts but omits raw commands", async () => {
+  const { view } = await opened({
+    ...FILES,
+    ".agents/closeout.yaml": POLICY.replace("exec: [test]", "exec: [bun, test, secret-argument]"),
+  });
+  const result = await view("?policy=1");
+  expect(result.policy?.profiles).toEqual(["docs"]);
+  expect(result.policy?.groups.map((g) => g.title)).toEqual([
+    "Agents",
+    "Execution",
+    "Merge",
+    "Retries & gates",
+  ]);
+  expect(result.checks.find((c) => c.id === "test")).toMatchObject({
+    executable: "bun",
+    command: "bun …",
+    timeoutSeconds: 30,
+    attempts: 3,
+  });
+  expect(JSON.stringify(result)).not.toContain("secret-argument");
+});
+test("a missing repository configuration cannot report a healthy policy", async () => {
+  const { view } = await opened(FILES, null);
+  const result = await view("?policy=1");
+  expect(result.error).toContain(".agents/paws.yaml is missing");
+  expect(result.policy).toBeUndefined();
+});
+test("only registered local folders are listed and checked by their owner, without paths", async () => {
+  const { db, as } = await workspace();
+  const id = "local:01HFXB0E4Q7J3SYXAF6XDVFG56";
+  await db.run(function* (q) {
+    yield* claimWorkspaceModeSteps(q, "local");
+    yield* addLocalRepositorySteps(q, {
+      workspaceId: "ws-1",
+      actorId: "ada",
+      id,
+      name: "demo",
+      branch: "release",
+      registeredAt: 2,
+      path: "/private/path",
+    });
+  });
+  const { repo, main } = repositoryWith(FILES);
+  const reads: string[] = [];
+  const handler = createRepositoryChecksHandler({
+    store: db,
+    mirror: () => repo,
+    readConfig: async (name) => {
+      reads.push(name);
+      return { ...parseRepositoryConfig(CONFIG), mainCommit: main };
+    },
+    plugin: async () => ({ label: "Verify" }),
+  });
+  const get = (path: string, member = false) =>
+    handler(new Request("https://example.test/api/repositories" + path), {
+      ...as(member ? "bea" : "ada"),
+      role: member ? "member" : "admin",
+    });
+  const url = id.replace("local:", "_local/");
+  expect(await (await get("")).json()).toEqual({
+    repositories: [],
+    folders: [{ id: url, name: "demo", branch: "release" }],
+  });
+  expect((await get("/" + url + "/checks", true)).status).toBe(404);
+  expect((await get("/_local/another/checks")).status).toBe(404);
+  expect(reads).toEqual([]);
+  const response = await get("/" + url + "/checks?policy=1");
+  expect(response.status).toBe(200);
+  const text = await response.text();
+  expect(text).not.toContain("/private/path");
+  expect(text).not.toContain('"title":"Merge"');
+  expect(reads).toEqual([id]);
 });

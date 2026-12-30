@@ -257,6 +257,7 @@ export type ViewStatus = {
   tone: "ok" | "warn" | "bad" | "mute" | "accent";
   label: string;
   detail?: string;
+  href?: string;
 };
 export function progressHeader(
   snapshot: IssueDetailResponse,

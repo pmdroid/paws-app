@@ -118,6 +118,26 @@ test("core selection uses only focused Paws checks and deduplicates shared suite
   expect(checksFor(["F57"]).proofs).toContain("bound-issue-vm");
 });
 
+test("the core wait checks run independently of the tracker, GitHub and local VM workflows", () => {
+  const ids = ["F73", "F81", "F83", "F84"];
+  const selected = checksFor(ids, "core");
+  expect(selected.proofs).toEqual([]);
+  expect(selected.tests).toContain("test/stopped-blockers.test.ts");
+  expect(selected.tests).toContain("test/repository-read-limit.test.ts");
+  expect(selected.tests).toContain("test/queue-wait.test.ts");
+  expect(selected.tests).toContain("src/liveness/drivers.test.ts");
+  expect(selected.tests).toContain("test/stuck-work-http.test.ts");
+  expect(selected.tests).not.toContain("test/auth-app.test.ts");
+  expect(selected.tests).not.toContain("test/external-blocker-policy.test.ts");
+  expect(() => checksFor(["F80"], "core")).toThrow("No core checks for F80");
+  const workflows = checksFor(ids);
+  expect(workflows.tests).toContain("test/auth-app.test.ts");
+  expect(workflows.tests).toContain("src/liveness/drivers.test.ts");
+  expect(workflows.tests).toContain("test/stuck-work-http.test.ts");
+  expect(workflows.tests).toContain("test/external-blocker-policy.test.ts");
+  expect(workflows.proofs).toContain("standalone-dependencies");
+});
+
 test("core results require every selected suite and show the decision under test", () => {
   const directory = mkdtempSync(join(tmpdir(), "paws-core-report-"));
   try {

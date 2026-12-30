@@ -59,27 +59,18 @@ test("a failed pass doesn't block the passes queued after it", async () => {
   const { db, close } = await tempStore();
   try {
     await insertQueuedItem(db, { id: "only", now: 1 });
-    const base = createAdmission({ db });
-    let fail = true;
-    const admission: ItemAdmission = {
-      ...base,
-      steps: {
-        ...base.steps,
-        canStart: function* (q, itemId) {
-          if (fail) {
-            fail = false;
-            throw new Error("pass failed");
-          }
-          return yield* base.steps.canStart(q, itemId);
-        },
+    const { admission } = countingAdmission(db);
+    const first = dispatch(db, {
+      now: 1000,
+      admission,
+      onWaiting: () => {
+        throw new Error("pass failed");
       },
-    };
-    const first = dispatch(db, { now: 1000, admission });
+    });
     await started();
     const second = dispatch(db, { now: 1000, admission });
     await expect(first).rejects.toThrow("pass failed");
     expect(Array.isArray(await second)).toBe(true);
-    expect(fail).toBe(false);
   } finally {
     await close();
   }

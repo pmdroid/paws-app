@@ -7,6 +7,7 @@ import {
   consumeWorkspaceBootstrap,
   enqueueJob,
   getQueuePosition,
+  requeueOrphanedWork,
   getWorkItem,
   insertQueuedItem,
   insertRun,
@@ -380,6 +381,7 @@ test("work stuck in flight with no job is queued again and doesn't block other s
     await insertQueuedItem(db, { id: "next", now: 1 });
     await bindWorkItemRepository(db, "next", repository);
     const now = 10 * 60_000;
+    await requeueOrphanedWork(db, now);
     assert.deepEqual(await workspaceDispatch(db, { now }), ["next"]);
     const claimed = [await claimNextJob(db, { now }), await claimNextJob(db, { now })].map(
       (job) => `${job?.queue}:${(job?.payload as { itemId?: string } | undefined)?.itemId}`,
@@ -411,6 +413,7 @@ test("an item in merge_queue whose merge job is gone fails closed into a re-veri
     });
     await exec(db, sql`UPDATE job SET status='dead', finished_at=0 WHERE id=${finished}`);
     const now = 10 * 60_000;
+    await requeueOrphanedWork(db, now);
     await workspaceDispatch(db, { now });
     assert.equal((await getWorkItem(db, merging))?.state, "verifying");
     const job = await claimNextJob(db, { now });
@@ -443,6 +446,7 @@ test("an item in merge_queue with a parked merge job is left in the queue", asyn
       now: 0,
     });
     await exec(db, sql`UPDATE job SET status='done', finished_at=0 WHERE id=${older}`);
+    await requeueOrphanedWork(db, 10 * 60_000);
     await workspaceDispatch(db, { now: 10 * 60_000 });
     assert.equal((await getWorkItem(db, waiting))?.state, "merge_queue");
     const pending = await db.run((q) =>

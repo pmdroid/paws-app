@@ -17,6 +17,7 @@ import {
 } from "react-router";
 import {
   ChevronsLeft,
+  ChevronRight,
   Copy,
   Layers,
   Inbox,
@@ -88,7 +89,7 @@ const ICONS = {
   repositories: FolderGit2,
   projects: Layers,
 };
-function PageStatus({ tone, label, detail }: ViewStatus) {
+function PageStatus({ tone, label, detail, href }: ViewStatus) {
   const Icon =
     tone === "ok"
       ? CircleCheck
@@ -103,7 +104,15 @@ function PageStatus({ tone, label, detail }: ViewStatus) {
         <Icon size={14} aria-hidden="true" />
         {label}
       </span>
-      {detail && <span className="status-detail">{detail}</span>}
+      {detail &&
+        (href ? (
+          <a className="status-detail" href={href}>
+            <span>{detail}</span>
+            <ChevronRight size={13} />
+          </a>
+        ) : (
+          <span className="status-detail">{detail}</span>
+        ))}
     </div>
   );
 }
@@ -453,7 +462,17 @@ export function Breadcrumb({
         <span aria-hidden="true" className="ds-crumb-sep">
           /
         </span>
-        {detail && route.view === "issues" ? (
+        {route.view === "repositories" && route.id ? (
+          <>
+            <Link to={routePath({ view: "repositories", id: null })}>Repositories</Link>
+            <span aria-hidden="true" className="ds-crumb-sep">
+              /
+            </span>
+            <code className="truncate" aria-current="page">
+              {route.id.startsWith("_local/") ? "Local folder" : route.id}
+            </code>
+          </>
+        ) : detail && route.view === "issues" ? (
           <>
             <Link to={routePath({ view: "issues", id: null })} className="ds-crumb shrink-0">
               {title}
@@ -485,7 +504,17 @@ export function Breadcrumb({
       {!authenticated && <span className={current}>Paws</span>}
       {authenticated && (
         <>
-          {detail && route.view === "issues" ? (
+          {route.view === "repositories" && route.id ? (
+            <>
+              <Link to={routePath({ view: "repositories", id: null })}>Repositories</Link>
+              <span aria-hidden="true" className="ds-crumb-sep">
+                /
+              </span>
+              <code className="truncate" aria-current="page">
+                {route.id.startsWith("_local/") ? "Local folder" : route.id}
+              </code>
+            </>
+          ) : detail && route.view === "issues" ? (
             <Link to={routePath({ view: route.view, id: null })} className={ancestor}>
               {title}
             </Link>
@@ -760,7 +789,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
-            {authenticated && (board || overview) && summary && <PageStatus {...summary} />}
+            {authenticated && (board || overview || route.view === "repositories") && summary && (
+              <PageStatus {...summary} />
+            )}
             {issueList && (
               <div className="kb-switch issue-views" role="group" aria-label="Issues layout">
                 <button

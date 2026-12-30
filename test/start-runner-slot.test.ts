@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentResult } from "../src/acp";
-import { JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
+import { FakeClock, JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -25,7 +25,7 @@ import {
 } from "../src/db";
 import { createRunnerPlacement, PlacementRaceError } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
-import { createAdmission, dispatch } from "../src/scheduler";
+import { createAdmission, dispatch, registerRecoveryJobs } from "../src/scheduler";
 import { copySeededRepo } from "./e2e-harness";
 import { EMPTY_CLOSEOUT_POLICY, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -210,10 +210,17 @@ test("a running item with no runner lease for over two minutes goes back to queu
     now,
   });
 
-  await dispatch(db, { now: now + 60_000 });
+  const clock = new FakeClock(now);
+  const jobs = new JobLoop(db, clock);
+  await registerRecoveryJobs(jobs, () => {});
+  clock.advance(60_000);
+  expect(await jobs.tick(["work.recovery"])).not.toBeNull();
+  await dispatch(db, { now: clock.now() });
   expect((await getWorkItem(db, item.id))?.state).toBe("running");
 
-  await dispatch(db, { now: now + 121_000 });
+  clock.advance(61_000);
+  expect(await jobs.tick(["work.recovery"])).not.toBeNull();
+  await dispatch(db, { now: clock.now() });
   expect((await getWorkItem(db, item.id))?.state).toBe("queued");
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toEqual([
     "dispatched",

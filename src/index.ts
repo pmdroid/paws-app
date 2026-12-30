@@ -381,7 +381,7 @@ import {
   type IssueVmBootstrapSource,
   type IssueVmDrivers,
 } from "./issue-vm";
-import { createAdmission, registerScheduler } from "./scheduler";
+import { createAdmission, registerRecoveryJobs, registerScheduler } from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -2035,7 +2035,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           requireRulecheckAdapter && !installedRulecheck(verifyStages)
             ? RULECHECK_INSTALL
             : undefined,
-        mirror: (name) => mirrorPath(paths.home, ...(name.split("/", 2) as [string, string])),
+        mirror: (name) => {
+          const [owner, repo = ""] = name.split("/", 2);
+          return mirrorPath(paths.home, owner ?? "", repo);
+        },
         readConfig: readRepositoryConfig,
         plugin: async (check) => {
           const start = [...installedPlugins.starts.values()]
@@ -2980,6 +2983,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         run: (workspaceId, signal) =>
           findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
       });
+      await registerRecoveryJobs(created.jobs, () => attached.requestExecution());
       await registerScheduler(created.jobs, (signal) => attached.reconcileExecution(signal));
       await enqueueRunnerSetupChecks(store, Date.now());
       created.jobs.register("runner_setup.recheck", () => attached.recheckRunnerSetup());
