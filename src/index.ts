@@ -259,6 +259,7 @@ import {
   startInstalledPlugins,
   takeInstalledVms,
 } from "./plugin-packages";
+import { createPluginPageRoute } from "./plugin-pages";
 import {
   createGitHubIssueRoutes,
   githubIssueCredentials,
@@ -2403,6 +2404,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       findingIssues: createFindingIssueRoute({
         db: store,
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
+      }),
+      pluginPages: createPluginPageRoute({
+        ...{ store, extensions: extensions.own, starts: () => installedPlugins.starts },
       }),
       issueStarts,
       agentSettings: {

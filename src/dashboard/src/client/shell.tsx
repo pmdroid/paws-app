@@ -42,6 +42,13 @@ import {
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, pageTitle, visiblePage } from "./navigation";
 import {
+  loadPluginPages,
+  pluginPageLinks,
+  pluginPageTitle,
+  PLUGIN_PAGE_ICONS,
+  subscribePluginPages,
+} from "./plugin-page-links";
+import {
   isWorkspacePage,
   userSettingsPages,
   settingsAreEditable,
@@ -342,6 +349,7 @@ export function Navigation({
 }) {
   useSyncExternalStore(subscribeSettingsPages, settingsPagesVersion);
   const pages = workspacePages();
+  const pluginPages = useSyncExternalStore(subscribePluginPages, pluginPageLinks);
   return (
     <nav aria-label="Main navigation" className="ds-nav">
       {NAVIGATION.map((group) => (
@@ -384,6 +392,29 @@ export function Navigation({
           </SidebarMenu>
         </SidebarGroup>
       ))}
+      {pluginPages.length > 0 && (
+        <SidebarGroup aria-label="Plugins">
+          <h2 className="ds-nav-heading">Plugins</h2>
+          <SidebarMenu>
+            {pluginPages.map(({ plugin, title, icon }) => {
+              const Icon = PLUGIN_PAGE_ICONS[icon];
+              return (
+                <li key={plugin}>
+                  <SidebarMenuLink
+                    title={title}
+                    to={routePath({ view: "page", plugin })}
+                    active={route.view === "page" && route.plugin === plugin}
+                    onClick={onNavigate}
+                  >
+                    <Icon className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{title}</span>
+                  </SidebarMenuLink>
+                </li>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroup>
+      )}
       <SidebarGroup aria-label="Settings">
         <SidebarMenu>
           {settingsAreEditable() && (
@@ -473,6 +504,7 @@ export function Breadcrumb({
   route: Route;
   detail: PageDetail | null;
 }) {
+  useSyncExternalStore(subscribePluginPages, pluginPageLinks);
   const settingsPage = shownSettingsPage(route);
   const detail = settingsPage
     ? { issueId: null, entityId: SETTINGS_PAGES.find((page) => page.id === settingsPage)!.name }
@@ -489,7 +521,9 @@ export function Breadcrumb({
       ? "Onboarding"
       : route.view === "workspace"
         ? "Workspace"
-        : pageTitle(route.view);
+        : route.view === "page"
+          ? pluginPageTitle(route.plugin)
+          : pageTitle(route.view);
   if (authenticated && route.view !== "question")
     return (
       <nav
@@ -671,6 +705,12 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
         setHelp(false);
       }
     };
+    /* Why: An admin can install or switch a plugin on another page, so each page change reads the list again. */
+    useEffect(() => {
+      const abort = new AbortController();
+      void loadPluginPages(authenticated, abort.signal);
+      return () => abort.abort();
+    }, [authenticated, route.view]);
     useEffect(() => {
       if (!authenticated) return;
       const shortcuts = createShortcuts({

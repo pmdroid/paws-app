@@ -19,6 +19,7 @@ export type Route =
   | { view: "projects"; id: string | null }
   | { view: "repositories"; id: string | null }
   | { view: "findings" }
+  | { view: "page"; plugin: string }
   | { view: "evidence"; id: string | null }
   | { view: "notebooks" }
   | { view: "settings"; page?: UserSettingsPage }
@@ -62,6 +63,8 @@ export function matchRoute(path: string): Route | null {
       return parts.length === 3 ? { view: "repositories", id: `${parts[1]}/${parts[2]}` } : null;
     case "findings":
       return { view: "findings" };
+    case "pages":
+      return id !== null && parts.length === 2 ? { view: "page", plugin: id } : null;
     case "evidence":
       return { view: "evidence", id };
     case "notebooks":
@@ -94,6 +97,7 @@ export function routePath(route: Route): string {
   if (route.view === "repositories" && route.id !== null)
     return `/repositories/${route.id.split("/").map(encodeURIComponent).join("/")}`;
   if (route.view === "findings") return "/findings";
+  if (route.view === "page") return `/pages/${encodeURIComponent(route.plugin)}`;
   if (route.view === "notebooks") return "/notebooks";
   if (route.view === "question") return `/questions/${encodeURIComponent(route.id)}`;
   return route.id ? `/${route.view}/${encodeURIComponent(route.id)}` : `/${route.view}`;

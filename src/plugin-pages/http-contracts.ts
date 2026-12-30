@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { PLUGIN_FIELD_KINDS, PLUGIN_PAGE_PROBLEMS, PLUGIN_PAGES_PATH } from "../dashboard";
+import { errorBody, route, type RouteContract } from "../http-contract";
+import { PAGE_ICONS } from "../plugins";
+
+const text = z.string();
+const number = z.number();
+const link = { plugin: text, title: text, icon: z.enum(PAGE_ICONS) };
+const field = z.object({
+  name: text,
+  kind: z.enum(PLUGIN_FIELD_KINDS),
+  required: z.boolean(),
+  schema: z.record(text, z.unknown()),
+});
+const page = z.object({
+  ...link,
+  fields: field.array(),
+  columns: text.array(),
+  filters: text.array(),
+  sort: z.object({ by: text, order: z.enum(["up", "down"]) }).nullable(),
+});
+const work = z.object({ key: text, title: text });
+const row = z.object({
+  id: number,
+  revision: number,
+  repository: text.nullable(),
+  createdAt: number,
+  updatedAt: number,
+  values: z.record(text, z.unknown()),
+  links: z.record(text, text),
+  work: z.record(text, work.nullable()),
+  items: work.array(),
+});
+const problem = errorBody.extend({ problem: z.enum(PLUGIN_PAGE_PROBLEMS) });
+const refused = { 400: problem, 403: problem, 404: problem, 409: problem };
+
+export const pageContracts = {
+  list: route({
+    method: "GET",
+    path: PLUGIN_PAGES_PATH,
+    summary: "List the pages of running plugins that this person may open",
+    responses: { 200: z.object({ pages: z.object(link).array() }) },
+  }),
+  page: route({
+    method: "GET",
+    path: `${PLUGIN_PAGES_PATH}/:plugin`,
+    summary: "Read the rows of a plugin's page",
+    responses: {
+      200: z.object({ page, rows: row.array(), total: number, next: text.nullable() }),
+      ...refused,
+    },
+  }),
+  row: route({
+    method: "GET",
+    path: `${PLUGIN_PAGES_PATH}/:plugin/rows/:row`,
+    summary: "Read one row of a plugin's page",
+    responses: { 200: z.object({ page, row }), ...refused },
+  }),
+};
+export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(pageContracts);

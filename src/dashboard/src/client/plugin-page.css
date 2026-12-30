@@ -1,0 +1,112 @@
+.pp-tools {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-3);
+}
+.pp-tools > [role="status"] {
+  margin-left: auto;
+}
+.pp-filter {
+  display: grid;
+  gap: 4px;
+  min-width: 132px;
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+.pp-list {
+  display: grid;
+  gap: var(--s-3);
+  justify-items: start;
+  align-content: start;
+}
+.pp-list > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.pp-message {
+  width: 100%;
+}
+.pp-message h2 {
+  margin: 0 0 6px;
+  color: var(--g9);
+  font-weight: 500;
+}
+.pp-message p {
+  margin: 0 0 12px;
+}
+.pp-table td {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pp-table td[data-kind="number"] {
+  font-variant-numeric: tabular-nums;
+}
+.pp-sort,
+.pp-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pp-sort:hover,
+.pp-open:hover {
+  color: var(--accent-fg);
+}
+.pp-open {
+  font-weight: 500;
+}
+.pp-link {
+  color: var(--accent-fg);
+  overflow-wrap: anywhere;
+}
+.pp-link code {
+  flex: none;
+}
+.pp-none {
+  color: var(--g7);
+}
+.pp-details > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pp-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control);
+  height: var(--control);
+  border-radius: var(--radius-s);
+}
+.pp-close:hover {
+  background: var(--g2);
+}
+.pp-details h3 {
+  margin: 18px 0 6px;
+  font-weight: 500;
+}
+.pp-details ul {
+  display: grid;
+  gap: 6px;
+}
+.pp-history {
+  color: var(--g7);
+}
+.pp-details .pp-values > [data-long] {
+  display: block;
+  padding-block: 6px;
+}
+.pp-details .pp-values > [data-long] dd {
+  text-align: left;
+  white-space: pre-wrap;
+  margin-top: 4px;
+}
+/* Why: On a small screen an open row would stand far below a long list. */
+@container (max-width: 720px) {
+  .pp-page .pp-details {
+    order: -1;
+    padding-bottom: var(--s-4);
+    border-bottom: var(--hair);
+  }
+}

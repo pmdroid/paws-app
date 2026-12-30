@@ -12,6 +12,7 @@ export const PAGES = {
   repositories: { title: "Repositories" },
   projects: { title: "Projects" },
   findings: { title: "Findings" },
+  page: { title: "Plugin page" },
   evidence: { title: "Evidence" },
   notebooks: {
     title: "Notebooks",

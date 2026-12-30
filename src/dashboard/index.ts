@@ -35,3 +35,11 @@ export { FINDING_GROUPS_API_PATH } from "./src/finding-groups";
 export type { FindingGroupsResponse, FindingGroupView } from "./src/finding-groups";
 export { SETUP_API_PATH, parseSetupResponse, type SetupResponse } from "./src/contract";
 export { dashboardContracts, HTTP_CONTRACTS } from "./http-contracts";
+export { PLUGIN_FIELD_KINDS, PLUGIN_PAGE_PROBLEMS, PLUGIN_PAGES_PATH } from "./src/plugin-pages";
+export type {
+  PluginField,
+  PluginPage,
+  PluginPageProblem,
+  PluginPageRow,
+  PluginWork,
+} from "./src/plugin-pages";

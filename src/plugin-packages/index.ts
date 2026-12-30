@@ -1,6 +1,6 @@
 export { liveAgents, type LiveAgents } from "./agents";
 export { packPluginPackage } from "./build";
-export { skillFiles } from "./extension-parts";
+export { fieldKind, skillFiles } from "./extension-parts";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
 export { createPluginPackages } from "./install";

@@ -31,7 +31,7 @@ export type FormPart = {
 };
 const unsupported =
   "Paws can’t show this setting in a form. A value that is already saved stays as it is.";
-const labelFor = (key: string, schema: Schema) =>
+export const labelFor = (key: string, schema: Schema) =>
   typeof schema?.title === "string"
     ? schema.title
     : key.replace(/[-_]/g, " ").replace(/^./, (c) => c.toUpperCase());

@@ -27,7 +27,7 @@ const ownedBy = ({ pluginRow: r }: Q["t"], owner: PluginRowOwner) =>
 const placedAt = ({ pluginRow: r }: Q["t"], { collection, scope }: RowPlace) =>
   and(eq(r.collection, collection), eq(r.scope, scope));
 
-function* withItemsSteps(
+export function* withItemsSteps(
   q: Q,
   rows: readonly (typeof pluginRow.$inferSelect)[],
 ): Steps<StoredPluginRow[]> {
@@ -59,7 +59,7 @@ export function* pluginRowSteps(
   return (yield* withItemsSteps(q, rows))[0] ?? null;
 }
 
-const valueIs = ({ pluginRow: r }: Q["t"], field: string, value: unknown) =>
+export const pluginValueIs = ({ pluginRow: r }: Q["t"], field: string, value: unknown) =>
   value === undefined
     ? sql`${r.value} -> ${field}::text IS NULL`
     : sql`${r.value} -> ${field}::text = ${JSON.stringify(value)}::text::jsonb`;
@@ -84,7 +84,7 @@ export function* listPluginRowsSteps(
           ownedBy(q.t, owner),
           placedAt(q.t, input),
           gt(r.id, input.after),
-          ...Object.entries(input.where).map(([field, value]) => valueIs(q.t, field, value)),
+          ...Object.entries(input.where).map(([field, value]) => pluginValueIs(q.t, field, value)),
         ),
       )
       .orderBy(asc(r.id))
@@ -158,8 +158,10 @@ export function* pluginMayLinkSteps(
 }
 
 type InPackage = Pick<PluginRowOwner, "package" | "plugin"> & { collection: string };
-const inCollection = ({ pluginRow: r }: Q["t"], { package: name, plugin, collection }: InPackage) =>
-  and(eq(r.package, name), eq(r.plugin, plugin), eq(r.collection, collection));
+export const inPluginCollection = (
+  { pluginRow: r }: Q["t"],
+  { package: name, plugin, collection }: InPackage,
+) => and(eq(r.package, name), eq(r.plugin, plugin), eq(r.collection, collection));
 
 /* Why: The rows of all workspaces that still need a copy in the shape of `version`. */
 export function* unconvertedPluginRowsSteps(
@@ -173,7 +175,7 @@ export function* unconvertedPluginRowsSteps(
       .from(r)
       .where(
         and(
-          inCollection(q.t, of),
+          inPluginCollection(q.t, of),
           ne(r.version, version),
           sql`${r.nextVersion} IS DISTINCT FROM ${version}`,
           gt(r.id, after),
@@ -216,7 +218,7 @@ export function* switchPluginRowsSteps(q: Q, of: InPackage, version: number) {
         nextValue: null,
         nextVersion: null,
       })
-      .where(and(inCollection(q.t, of), eq(r.nextVersion, version))),
+      .where(and(inPluginCollection(q.t, of), eq(r.nextVersion, version))),
   );
 }
 
@@ -235,7 +237,7 @@ export function* dropConvertedPluginRowsSteps(q: Q, name: string) {
 /* Invariant: Imported history stays until a person decides about it. */
 export function* expirePluginRowsSteps(q: Q, of: InPackage, before: number, limit: number) {
   const { pluginRow: r } = q.t;
-  const old = and(inCollection(q.t, of), lt(r.updatedAt, before), eq(r.imported, 0));
+  const old = and(inPluginCollection(q.t, of), lt(r.updatedAt, before), eq(r.imported, 0));
   const batch = q.orm.select({ id: r.id }).from(r).where(old).limit(limit);
   const gone = yield* q.all(
     q.orm
