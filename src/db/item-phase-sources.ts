@@ -1,8 +1,9 @@
 import { itemKeySql } from "./item-key";
-import { and, eq, gt, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
-import { type WorkItemState } from "../core";
+import { and, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { CLOSEOUT_WAITS, type WaitReason, type WorkItemState } from "../core";
+import { schedulerWaitFilter } from "./wait-record";
 import { type Q, type Steps } from "./db";
-import { type ItemHoldReason } from "./item-hold";
+import type { ItemHoldReason, QueueHold } from "./item-hold";
 import { itemPhaseObservationsSteps, type ItemPhaseObservation } from "./item-phase-observations";
 import { itemStateSinceSql } from "./item-state-since";
 import { providerLabel, loginsWanted } from "./inference-route";
@@ -25,10 +26,12 @@ export type ItemPhaseItem = {
 };
 
 export type ItemPhaseHold = {
-  reason: ItemHoldReason;
   blockers: string[];
   since: number | null;
-};
+} & (
+  | { reason: ItemHoldReason; queueLine?: undefined }
+  | { reason: QueueHold["reason"]; queueLine: string }
+);
 
 export type ItemPhaseSources = {
   items: ItemPhaseItem[];
@@ -47,6 +50,7 @@ export type ItemPhaseSources = {
     }
   >;
   holds: Map<string, ItemPhaseHold>;
+  closeoutWaits: Map<string, { reason: WaitReason; line: string; since: number }>;
   positions: Map<string, number>;
   observations: ItemPhaseObservation[];
   work: Map<
@@ -63,7 +67,7 @@ export function* itemPhaseSourcesSteps(
 ): Steps<ItemPhaseSources> {
   const { workItem: i, linearSession: s, workspace: w } = q.t;
   const { agentWait, runnerCommand } = q.t;
-  const { job, runnerWork, runner, runnerSetupHold, itemHold, itemHoldInterval, queuePosition } =
+  const { job, runnerWork, runner, runnerSetupHold, waitRecord, itemHoldInterval, queuePosition } =
     q.t;
   const ids = [...itemIds];
   const items = (yield* q.all(
@@ -159,17 +163,24 @@ export function* itemPhaseSourcesSteps(
   const holds = yield* q.all(
     q.orm
       .select({
-        itemId: itemHold.itemId,
-        reason: itemHold.reason,
-        blockers: itemHold.blockers,
-        since: itemHoldInterval.startedAt,
+        itemId: waitRecord.itemId,
+        reason: waitRecord.reason,
+        detail: waitRecord.detail,
+        line: waitRecord.line,
+        since: waitRecord.since,
+        intervalSince: itemHoldInterval.startedAt,
       })
-      .from(itemHold)
+      .from(waitRecord)
       .leftJoin(
         itemHoldInterval,
-        and(eq(itemHoldInterval.itemId, itemHold.itemId), isNull(itemHoldInterval.endedAt)),
+        and(eq(itemHoldInterval.itemId, waitRecord.itemId), isNull(itemHoldInterval.endedAt)),
       )
-      .where(and(inArray(itemHold.itemId, ids), isNotNull(itemHold.reason))),
+      .where(
+        and(
+          inArray(waitRecord.itemId, ids),
+          or(schedulerWaitFilter(q), inArray(waitRecord.itemState, ["verifying", "merge_queue"])),
+        ),
+      ),
   );
   const positions = yield* q.all(
     q.orm
@@ -195,11 +206,24 @@ export function* itemPhaseSourcesSteps(
         },
       ]),
     ),
+    closeoutWaits: new Map(
+      holds
+        .filter((row) => Object.hasOwn(CLOSEOUT_WAITS, row.reason))
+        .map((row) => [row.itemId, row]),
+    ),
     holds: new Map(
-      holds.map(({ itemId, ...hold }) => [
-        itemId,
-        { ...hold, reason: hold.reason as ItemHoldReason, blockers: hold.blockers as string[] },
-      ]),
+      holds
+        .filter((row) => row.detail.scheduler === true)
+        .map(({ itemId, reason, detail, since, intervalSince, line }) => [
+          itemId,
+          {
+            since: intervalSince ?? since,
+            ...(detail.blockers
+              ? { reason: (detail.hold ?? reason) as ItemHoldReason }
+              : { reason: reason as QueueHold["reason"], queueLine: line }),
+            blockers: (detail.blockers ?? []) as string[],
+          },
+        ]),
     ),
     positions: new Map(positions.map((row) => [row.itemId, row.position])),
     observations: yield* itemPhaseObservationsSteps(q, ids),

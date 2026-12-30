@@ -140,12 +140,29 @@ async function open(width: number, cookie = f.cookie, timezoneId?: string) {
   return page;
 }
 
-async function visit(page: Page, width: number, name: string, path: string, heading: string) {
+async function visit(
+  page: Page,
+  width: number,
+  name: string,
+  path: string,
+  heading: string,
+  refresh?: string,
+) {
   current = `${name}@${width}`;
   const before = { requests: requests.length, statements: f.statements() };
   await page.goto(`${f.origin}${f.fill(path)}`);
   await expect(page.locator("#content h1").first()).toHaveText(heading);
-  await page.waitForTimeout(5_600);
+  if (refresh) {
+    await expect
+      .poll(
+        () =>
+          requests
+            .slice(before.requests)
+            .filter((request) => request.path.split("?")[0] === refresh).length,
+        { timeout: 15_000, message: name + " should refresh " + refresh },
+      )
+      .toBeGreaterThan(1);
+  } else await page.waitForTimeout(5_600);
   const seen = requests.slice(before.requests);
   visits.push({
     page: name,
@@ -231,11 +248,31 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
         ];
     for (const [index, title] of titles.entries()) {
       await expect(guide.getByRole("heading", { level: 1 })).toHaveText(title);
+      if (!member && index === 0) {
+        await expect(guide.locator(".guide-top")).toContainText("Choose a mode");
+        await expect(guide.locator("[data-workflow]")).toHaveCount(3);
+        await expect(guide.locator("h1")).toBeFocused();
+        expect(await guide.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await guide.locator('[data-workflow="local"]').click();
+        continue;
+      }
       await expect(guide.locator(".guide-top")).toContainText(
         `Step ${index + 1} of ${titles.length}`,
       );
       await expect(guide.locator(".guide-step")).toHaveCount(titles.length);
+      await expect(guide.locator(".guide-step[aria-current=step]")).toHaveCount(1);
+      await expect(
+        guide.getByRole("button", { name: /Switch to (light|dark) theme/ }),
+      ).toBeVisible();
+      expect((await guide.boundingBox())?.width).toBe(width);
       await expect(guide.locator("h1")).toBeFocused();
+      if (width === 390 && index === (member ? 0 : 1)) {
+        const toggle = guide.locator(".ob-mobile-step");
+        await toggle.click();
+        await expect(guide.locator(".guide-step").first()).toBeVisible();
+        await toggle.click();
+        await expect(guide.locator(".guide-step").first()).toBeHidden();
+      }
       expect(await guide.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       await guide.locator("footer .guide-primary").click();
     }
@@ -251,16 +288,20 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
   }
 }
 async function prepareDashboard() {
-  if (!screenshotsOnly && !issueCiOnly)
+  const checkSetup =
+    !screenshotsOnly &&
+    !issueCiOnly &&
+    !args.some((arg) => ["--issue-layout", "--issue-list", "--pages"].includes(arg));
+  if (checkSetup)
     for (const width of [1440, 390]) {
       await checkOnboarding(width, "admin");
       await checkOnboarding(width, "member");
     }
-  if (!screenshotsOnly && !issueCiOnly)
+  if (checkSetup)
     for (const [name, cookie, text, width] of (
       [
         ["setup-admin", f.adminCookie, "Choose repositories"],
-        ["setup-member", f.cookie, "An admin is still setting up Paws."],
+        ["setup-member", f.cookie, "An admin needs to finish setup and connect GitHub."],
         ["sign-in", "", "Use the GitHub account a workspace admin invited."],
       ] as const
     ).flatMap((screen) => [1440, 390].map((size) => [...screen, size] as const))) {
@@ -422,7 +463,16 @@ try {
     );
   } else if (args.includes("--costs")) await verifyCosts();
   else if (args.includes("--costs-settings")) await verifyCostsSettings();
-  else if (issueCiOnly) {
+  else if (args.includes("--pages")) {
+    await prepareDashboard();
+    await verifyDashboard();
+  } else if (args.includes("--issue-list")) {
+    await prepareDashboard();
+    await verifyIssuesList();
+  } else if (args.includes("--issue-layout")) {
+    await prepareDashboard();
+    await verifyIssueLayout();
+  } else if (issueCiOnly) {
     await prepareDashboard();
     await verifyIssueCi();
   } else if (args.includes("--issue-route")) {
@@ -772,11 +822,21 @@ async function verifyCostsSettings() {
     await page.goto(`${f.origin}/dashboard/costs`);
     await page.getByRole("button", { name: "Cost settings" }).click();
     const prices = page.getByRole("region", { name: "Prices" });
-    await expect(prices).toContainText("model catalog");
+    const about = prices.getByRole("button", { name: "About Prices" });
+    const tip = prices.locator('[role="tooltip"]');
+    await expect(tip).toContainText("the model catalog");
+    await expect(tip).toBeHidden();
+    const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");
+    await link.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(about).toBeFocused();
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tip).toBeHidden();
     await expect(prices.locator("input")).toHaveCount(0);
 
-    const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");
-    await expect(link).toHaveText("Cost export");
+    await expect(link).toHaveText("Open export plugin");
     await page.getByRole("button", { name: "Cost overview" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });
@@ -794,12 +854,16 @@ async function verifyIssueCi() {
     const page = await open(width);
     await page.route("**/api/issues/PAS-1", async (route) => {
       const response = await route.fetch();
+      if (response.status() === 304) return route.fulfill({ response });
       await route.fulfill({
         response,
         json: { ...(await response.json()), ciRuns, verdicts: [{ ...verdict, itemId: "PAS-1" }] },
       });
     });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    const closeout = page.getByRole("region", { name: "Closeout" });
+    await expect(closeout).toContainText("CI failed for this commit while tests are pending.");
+    if (width <= 1050) await page.locator(".work-details-open").click();
     const ci = page.getByRole("region", { name: "CI", exact: true });
     await expect(ci.getByText("test/export-worker.test.ts:124")).toBeVisible();
     await expect(ci.getByText("Running", { exact: true })).toBeVisible();
@@ -807,9 +871,7 @@ async function verifyIssueCi() {
       "href",
       ciRuns[0]!.url,
     );
-    const closeout = page.getByRole("region", { name: "Closeout" });
-    await expect(closeout).toContainText("CI already failed on this head, see CI below.");
-    await closeout.evaluate((section) => section.scrollIntoView({ block: "start" }));
+    await ci.scrollIntoViewIfNeeded();
     expect(await ci.evaluate((section) => section.scrollWidth <= section.clientWidth)).toBe(true);
     await page.screenshot({ path: join(out, `issue-ci-${width}x900.png`) });
     await page.context().close();
@@ -827,11 +889,14 @@ async function verifyIssueRoute() {
   for (const width of [1440, 390]) {
     const page = await open(width);
     await page.route("**/api/issues/PAS-1", async (r) => {
-      const json = await (await r.fetch()).json();
+      const response = await r.fetch();
+      if (response.status() === 304) return r.fulfill({ response });
+      const json = await response.json();
       const runs = json.runs.map((run: object) => ({ ...run, route }));
       await r.fulfill({ json: { ...json, runs } });
     });
     await page.goto(`${f.origin}/dashboard/issues/PAS-1`);
+    if (width <= 1050) await page.locator(".work-details-open").click();
     const rail = page.getByRole("complementary", { name: "Issue properties" });
     await expect(rail).toContainText("docs (preset cheap)");
     await expect(rail).toContainText("Checks: profile light");
@@ -851,36 +916,40 @@ async function verifyIssueLayout() {
     const frame = page.locator(".issue-page");
     const document = frame.locator(".issue-document");
     const rail = frame.getByRole("complementary", { name: "Issue properties" });
-    await expect(document.getByRole("heading", { name: "Fixture PAS-1" })).toBeVisible();
-    await expect(rail).toBeVisible();
+    const title = frame.getByRole("heading", { name: "Fixture PAS-1" });
+    await expect(title).toBeVisible();
+    await expect(document).toBeVisible();
     await page.evaluate(() => window.document.fonts.ready.then(() => undefined));
     const frameBox = (await frame.boundingBox())!;
+    const grid = frame.locator(".issue-grid");
+    const gridBox = (await grid.boundingBox())!;
     const documentBox = (await document.boundingBox())!;
-    const railBox = (await rail.boundingBox())!;
-    expect(documentBox.x).toBeCloseTo(frameBox.x);
-    if (width === 390) {
-      expect(documentBox.width).toBeCloseTo(frameBox.width);
-      expect(railBox.y).toBeCloseTo(documentBox.y + documentBox.height);
+    expect(documentBox.x).toBeCloseTo(gridBox.x);
+    expect(gridBox.x).toBeGreaterThan(frameBox.x);
+    expect(gridBox.x + gridBox.width).toBeLessThan(frameBox.x + frameBox.width);
+    expect((await title.boundingBox())!.x).toBeCloseTo(documentBox.x);
+    expect(await frame.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    if (width <= 1050) {
+      expect(documentBox.width).toBeCloseTo(gridBox.width);
+      await expect(rail).toBeHidden();
+      const details = frame.getByRole("button", { name: "Details", exact: true });
+      await details.focus();
+      await page.keyboard.press("Enter");
+      const dialog = frame.getByRole("dialog", { name: "Issue details" });
+      await expect(dialog).toBeVisible();
+      await expect(rail).toBeVisible();
+      expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(details).toBeFocused();
     } else {
+      await expect(rail).toBeVisible();
+      const railBox = (await rail.boundingBox())!;
       expect(documentBox.width).toBeGreaterThanOrEqual(520);
-      expect(railBox.width).toBeCloseTo(240);
-      expect(railBox.x).toBeCloseTo(documentBox.x + documentBox.width);
-      expect(railBox.x + railBox.width).toBeCloseTo(frameBox.x + frameBox.width);
-    }
-    const [leftInset, rightInset] = await document.evaluate((element) => {
-      const { paddingLeft, paddingRight } = getComputedStyle(element);
-      return [parseFloat(paddingLeft), parseFloat(paddingRight)] as const;
-    });
-    for (const selector of [
-      ".issue-heading",
-      ".issue-id-row",
-      ".journey-activity",
-      ".journey-stepper",
-      ".issue-blocking",
-    ]) {
-      const box = (await document.locator(selector).boundingBox())!;
-      expect(box.x, selector).toBeCloseTo(documentBox.x + leftInset);
-      expect(box.width, selector).toBeCloseTo(documentBox.width - leftInset - rightInset);
+      expect(railBox.width).toBeCloseTo(width * 0.22, 0);
+      expect(railBox.x - (documentBox.x + documentBox.width)).toBeGreaterThanOrEqual(24);
+      expect(railBox.x + railBox.width).toBeCloseTo(gridBox.x + gridBox.width);
+      expect(railBox.y).toBeCloseTo(documentBox.y);
     }
     await page.screenshot({ path: join(out, `issue-layout-${width}x900.png`) });
     await page.context().close();
@@ -1035,71 +1104,69 @@ async function verifyIssuesList() {
     const page = await open(width, f.adminCookie);
     await page.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
     await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
-    const rows = page.locator(".issue-row:visible");
-    const groups = page.locator("[data-issue-group] .ds-group");
-    const tabs = page.locator("[data-issue-filter]");
+    const rows = page.locator(".il-row");
+    const groups = page.locator(".il-group .ov-group-head");
+    const tabs = page.locator(".issue-browser .ov-tabs button");
     await expect(groups).toHaveText([
       "Needs you5",
-      "In flight2",
-      "Closeout1",
+      "In flight3",
       "Merge queue2",
       "Queued3",
-      "Done6",
+      "Finished6",
     ]);
-    await expect(tabs.filter({ visible: true })).toHaveText([
-      "All19",
-      "Active5",
-      "Needs you5",
-      "Done6",
+    await expect(tabs).toHaveText([
+      "All 19",
+      "Needs you 5",
+      "Active 8",
+      "Backlog 0",
+      "Finished 6",
+      "Archived 0",
     ]);
-    await expect(rows).toHaveCount(17);
-    await expect(rows.first()).toHaveCSS("height", "32px");
-    await expect(page.locator(".issue-grid .ds-column-head")).toHaveCSS("position", "sticky");
-    if (width === 1440)
-      await expect(page.locator(".issue-list .ds-toolbar")).toHaveCSS("height", "44px");
-    const title = page.locator('[data-issue-id="PAS-2478"] .issue-title');
-    await expect(title).toHaveAttribute("title", snapshot.issues[13]!.title);
-    await expect(title.locator("a")).toHaveCSS("text-overflow", "ellipsis");
-    await expect(title.locator("a")).toHaveCSS("white-space", "nowrap");
-    await page.keyboard.press("j");
-    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
-    await page.keyboard.press("x");
-    await expect(rows.first()).toHaveAttribute("data-selected", "true");
-    await page.keyboard.press("j");
-    await expect(rows.nth(1).locator("[data-issue-open]")).toBeFocused();
-    await page.keyboard.press("k");
-    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
-    await rows.first().locator("[data-issue-open]").blur();
+    await expect(rows).toHaveCount(19);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    const longTitle = page.locator("#row-PAS-2478 .il-title b");
+    await expect(longTitle).toHaveText(snapshot.issues.find((row) => row.id === "PAS-2478")!.title);
+    if (width > 980) {
+      await expect(longTitle).toHaveCSS("text-overflow", "ellipsis");
+      await page.keyboard.press("j");
+      await expect(rows.nth(1)).toHaveAttribute("data-picked", "true");
+      await page.keyboard.press("k");
+      await expect(rows.first()).toHaveAttribute("data-picked", "true");
+    }
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await page.screenshot({ path: join(out, `issues-grouped-${width}.png`) });
-
-    await page.getByRole("button", { name: "Show 2 more…" }).click();
+    await groups.last().click();
+    await expect(rows).toHaveCount(13);
+    await groups.last().click();
     await expect(rows).toHaveCount(19);
-    const field = page.getByRole("searchbox", { name: "Filter issues" });
+
+    const field = page.getByRole("searchbox", { name: "Search issues" });
     await field.fill("signed");
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toHaveAttribute("data-selected", "true");
     await field.fill("");
     await expect(rows).toHaveCount(19);
-    await page.getByRole("button", { name: "Show fewer" }).click();
-    await expect(rows).toHaveCount(17);
-    await page.getByRole("button", { name: "+ Project", exact: true }).click();
-    await page.getByLabel("Filter by project").selectOption(audit.id);
-    await page.getByRole("button", { name: "+ Agent", exact: true }).click();
-    await page.getByLabel("Filter by agent").selectOption("Claude");
+    const filters = page.getByRole("button", { name: "Filter issues", exact: true });
+    await filters.click();
+    await page.getByRole("combobox", { name: "Project", exact: true }).selectOption(audit.name);
+    await page.getByRole("combobox", { name: "Agent", exact: true }).selectOption("Claude");
+    await page.getByRole("button", { name: "Done", exact: true }).click();
     await tabs.filter({ hasText: "Needs you" }).click();
     await page.keyboard.press("/");
     await expect(field).toBeFocused();
     await field.fill("signed");
     await expect(rows).toHaveCount(1);
     await expect(page).toHaveURL(
-      /state=needs.*project=linear-audit.*agent=Claude.*q=signed|project=linear-audit.*agent=Claude.*state=needs.*q=signed/,
+      (url) =>
+        ["state", "project", "agent", "q", "view"].map((k) => url.searchParams.get(k)).join(",") ===
+        "needs,linear-audit,Claude,signed,list",
     );
     const first = snapshot.issues[0]!;
     const original = first.title;
     first.title += " and expiration";
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await expect(rows.locator(".issue-title")).toHaveText(first.title);
+    await expect(rows.locator(".il-title b")).toHaveText(first.title);
     first.title = original;
     await expect(field).toBeFocused();
     await field.blur();
@@ -1107,49 +1174,31 @@ async function verifyIssuesList() {
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeHidden();
-    await page.locator("#content").focus();
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/issues\?/);
-    await page.keyboard.press("j");
-    await expect(rows.first().locator("[data-issue-open]")).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/issues\/PAS-103$/);
+    if (width > 980) {
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(/\/issues\/PAS-103$/);
+      await page.goBack();
+      await expect(rows).toHaveCount(1);
+    }
     await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
-    await expect(rows.first()).toBeVisible();
-    await page.keyboard.press("g");
-    await page.keyboard.press("m");
-    await expect(page).toHaveURL(/\/merge-queue$/);
-
-    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
-    const mine = page.getByRole("button", { name: "Mine", exact: true });
-    await expect(mine).toHaveAttribute("aria-pressed", "false");
-    await expect(mine).toHaveCSS("height", "24px");
-    await mine.click();
-    await expect(mine).toHaveAttribute("aria-pressed", "true");
-    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
+    await expect(rows).toHaveCount(19);
+    await filters.click();
+    await page.getByLabel("Only my issues").check();
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(page).toHaveURL((url) => url.searchParams.get("owner") === "mine");
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
-    await expect(groups.first()).toHaveText("Needs you1");
-    await expect(tabs.filter({ hasText: "Needs you" })).toHaveText("Needs you1");
-    await page.screenshot({ path: join(out, `issues-mine-${width}.png`) });
-    await page.goto(f.origin + f.fill("/dashboard/issues?view=list"));
-    await expect(mine).toHaveAttribute("aria-pressed", "true");
-    await page.goto(f.origin + f.fill("/dashboard/issues?owner=all"));
-    await expect(mine).toHaveAttribute("aria-pressed", "false");
-    await expect(rows).toHaveCount(17);
-    await field.fill("retention");
-    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-100");
-    await field.fill("");
-    await mine.click();
-    await expect(page).toHaveURL(/\/issues\?owner=mine$/);
-    await mine.click();
-    await expect(page).toHaveURL(/\/issues$/);
-
+    await page.reload();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toHaveAttribute("data-issue-id", "PAS-103");
     const member = await open(width);
     await member.route(/\/api\/issues(?:\?.*)?$/, (route) => route.fulfill({ json: snapshot }));
-    await member.goto(f.origin + f.fill("/dashboard/issues?owner=mine"));
-    await expect(member.locator(".issue-row:visible")).toHaveCount(1);
-    await expect(member.locator(".issue-row:visible")).toHaveAttribute("data-issue-id", "PAS-100");
+    await member.goto(f.origin + f.fill("/dashboard/issues?view=list&owner=mine"));
+    await expect(member.locator(".il-row")).toHaveCount(1);
+    await expect(member.locator(".il-row")).toHaveAttribute("data-issue-id", "PAS-100");
     await member.context().close();
     await page.context().close();
   }
@@ -1212,8 +1261,16 @@ async function captureDesignScreens() {
         await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
         await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
         await expect(page.locator('[data-sign-in-options="claude"]')).toHaveCount(0);
-        await expect(page.getByRole("progressbar")).toHaveCount(3);
+        await expect(page.getByRole("progressbar", { includeHidden: true })).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Claude" })).toBeVisible();
+        const help = page.locator('[data-account-id="A1"] [data-settings-help="usage"]');
+        const tip = help.getByRole("tooltip", { includeHidden: true });
+        await expect(tip).toBeHidden();
+        await help.getByRole("button").hover();
+        await expect(tip).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(tip).toBeHidden();
+        await page.mouse.move(0, 0);
       }
       if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
       const fontsReady = await page.evaluate(async () => {
@@ -1246,7 +1303,7 @@ async function captureDesignScreens() {
         ).toHaveText(/^Refreshed .+ by agentbox$/);
         await page.keyboard.press("n");
         await expect(
-          page.locator('[data-sign-in-options="opencode"] button').first(),
+          page.locator('[data-sign-in-options="opencode"] button[data-account-action]').first(),
         ).toBeFocused();
         await page.keyboard.press("?");
         const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
@@ -1391,7 +1448,8 @@ async function verifyDashboard() {
     ];
     const pages: Array<[string, string, string, string[]]> = [
       ["overview", "/", "Overview", ["/api/overview"]],
-      ["issues", "/dashboard/issues", "Issues", ["/api/issues", "/api/merge-queue"]],
+      ["board", "/dashboard/issues", "Issues", ["/api/overview"]],
+      ["issues", "/dashboard/issues?view=list", "Issues", ["/api/issues", "/api/merge-queue"]],
       ["issue", "/dashboard/issues/PAS-1", "Issues", ["/api/issues/PAS-1"]],
       ["merge-queue", "/dashboard/merge-queue", "Merge queue", ["/api/merge-queue"]],
       ["evidence", "/dashboard/evidence", "Evidence", ["/api/evidence"]],
@@ -1403,24 +1461,45 @@ async function verifyDashboard() {
       ],
     ];
     for (const [name, path, heading, expected] of pages) {
-      const seen = await visit(page, width, name, path, heading);
+      const seen = await visit(
+        page,
+        width,
+        name,
+        path,
+        heading,
+        name.startsWith("evidence") ? undefined : expected[0],
+      );
       if (name === "issue")
         await expect(page.locator("[data-follow-up]")).toHaveText([
           /PAS-3\s*Fixture PAS-3\s*In merge queue/,
           "PAS-4",
           /PAS-9.*Not handed to Paws/,
         ]);
+      if (name === "overview" || name === "issues") {
+        const picked = page.locator(
+          name === "overview" ? '.inbox-item[aria-current="true"]' : '.il-row[data-picked="true"]',
+        );
+        if (width === 1440) {
+          const selected = await picked.getAttribute(
+            name === "overview" ? "data-thread" : "data-issue-id",
+          );
+          expect(selected).toBeTruthy();
+          expected.push("/api/issues/" + selected);
+        } else await expect(picked).toHaveCount(0);
+      }
       const read = resources(seen).filter((resource) => PAGE_RESOURCE.test(resource));
       expect([name, read]).toEqual([name, expected]);
-      const loads = seen.filter((request) => request.path === expected[0]).length;
+      const loads = seen.filter((request) => request.path.split("?")[0] === expected[0]).length;
       if (name.startsWith("evidence")) expect([name, loads]).toEqual([name, 1]);
       else expect([name, loads > 1]).toEqual([name, true]);
     }
     const palette = await visit(page, width, "palette", "/", "Overview");
     const opened = requests.length;
-    expect(resources(palette).filter((resource) => PAGE_RESOURCE.test(resource))).toEqual([
-      "/api/overview",
-    ]);
+    const selectedThread = page.locator('.inbox-item[aria-current="true"]');
+    const expected = ["/api/overview"];
+    if (width === 1440)
+      expected.push("/api/issues/" + (await selectedThread.getAttribute("data-thread")));
+    expect(resources(palette).filter((resource) => PAGE_RESOURCE.test(resource))).toEqual(expected);
     await page.keyboard.press("Control+k");
     await page.getByRole("combobox", { name: "Jump to" }).fill("fixture");
     await expect(page.getByRole("option", { name: /PAS-1\s*Fixture PAS-1/ })).toBeVisible();
@@ -1439,10 +1518,17 @@ async function verifyDashboard() {
     await expect(page.locator("[data-result-pull]")).toContainText(/#12\s*Fixture PAS-1.*Open/i);
     await expect(page.locator("[data-follow-up-pull]")).toHaveText(["#13"]);
     await visit(page, width, "results-merged", "/dashboard/issues/PAS-6", "Issues");
-    await expect(page.locator("[data-result-pull]")).toContainText(/#14\s*Fixture PAS-6.*Merged/i);
+    await expect(page.locator("#issue-outcome-title")).toContainText(
+      "Paws merged PR #14 into main",
+    );
+    await expect(
+      page.locator(".issue-headline").filter({ hasText: "Fixture PAS-6" }),
+    ).toBeVisible();
     await expect(page.locator("[data-result-follow-ups]")).toHaveCount(0);
     await visit(page, width, "history", "/dashboard/issues/PAS-7", "Issues");
-    const history = page.locator('section[aria-label="History"]');
+    if (width <= 1050) await page.locator(".work-details-open").click();
+    await page.getByRole("button", { name: "Run history" }).click();
+    const history = page.locator('#issue-history section[aria-label="History"]');
     await expect(history.locator(".history-list [role=listitem] > span:nth-child(3)")).toHaveText([
       /Started$/,
       /Closeout round 1: sent back for Closeout findings$/,
@@ -1479,11 +1565,11 @@ async function verifyDashboard() {
     const vmRunner = "01JRRNNER0000000000000000A";
     let issueVmLimits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
     let vmGrant: Record<string, unknown> | null = null;
-    let vmHost = {
+    const vmHost = {
       runnerId: vmRunner,
       vmHost: true,
-      settings: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 },
-      slots: { slots: 6, reason: "cpu" },
+      cpuCount: 16,
+      memoryTotalBytes: 64 * 1024 ** 3,
     };
     const vmRunners = (route: Route) =>
       route.fulfill({ json: { runners: [{ id: vmRunner, name: "goldbox" }] } });
@@ -1510,14 +1596,9 @@ async function verifyDashboard() {
       vmGrant = body && { id: "01GRANT", ...body, endsAt: Date.parse(body.endsAt) };
       await route.fulfill({ status: body ? 201 : 200, json: { grant: vmGrant } });
     });
-    await admin.route(`**/api/runners/${vmRunner}/vm-host`, async (route) => {
-      if (route.request().method() === "PUT") {
-        const settings = route.request().postDataJSON();
-        const slots = { slots: Math.floor(12 / settings.vmVcpus), reason: "cpu" };
-        vmHost = { ...vmHost, settings, slots };
-      }
-      await route.fulfill({ json: vmHost });
-    });
+    await admin.route(`**/api/runners/${vmRunner}/vm-host`, (route) =>
+      route.fulfill({ json: vmHost }),
+    );
     await visit(
       admin,
       width,
@@ -1548,15 +1629,12 @@ async function verifyDashboard() {
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
     await admin.getByRole("button", { name: "Give grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
-    await admin.locator(`#vm-host-edit-${vmRunner} > summary`).click();
-    await admin.locator(`#vm-host-${vmRunner}-vmVcpus`).fill("4");
-    await saveVms();
-    await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toContainText(
-      "3 slots, limited by vCPU",
+    await expect(admin.locator(`[data-vm-host="${vmRunner}"]`)).toContainText(
+      "16 vCPU / 64 GB memory",
     );
     await expect(admin.locator("#vm-sizes :is(select, input)")).toHaveCount(0);
     await admin.getByRole("button", { name: "Move boat up" }).click();
-    await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. boat");
+    await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. Boat");
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await admin.locator("#vm-sizes").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
@@ -1644,8 +1722,11 @@ async function verifyDashboard() {
     await vmProvider("boat").getByRole("link", { name: "Boat" }).click();
     const pluginPage = admin.locator("#plugin-page");
     await pluginPage.getByRole("button", { name: "Remove", exact: true }).click();
-    await pluginPage.getByLabel("Boat key").fill("boat-synthetic");
-    await pluginPage.getByRole("button", { name: "Connect" }).click();
+    await pluginPage.getByLabel("Boat key", { exact: true }).fill("boat-synthetic");
+    await pluginPage
+      .getByRole("form", { name: "Secret: Boat key" })
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
     await expect(pluginPage.getByRole("button", { name: "Replace" })).toBeVisible();
     await admin.getByRole("button", { name: "Check now" }).click();
     await expect(admin.locator("#plugin-status")).toContainText("The key works");
@@ -1736,6 +1817,8 @@ async function verifyDashboard() {
     );
     await admin.getByRole("button", { name: "Check connection" }).click();
     await expect(admin.getByText("Connection OK.", { exact: true })).toBeVisible();
+    await expect(admin.locator("#storage-save")).toBeDisabled();
+    await admin.locator("#storage-region").fill("us-west-2");
     await admin.locator("#storage-save").click();
     await expect(admin.getByText("Storage settings saved.", { exact: true })).toBeVisible();
     await admin.screenshot({ path: join(out, `storage-s3-${width}.png`), fullPage: true });
@@ -2012,14 +2095,32 @@ async function verifyDashboard() {
       "Background helpers",
     );
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
+    const tools = admin.getByRole("navigation", { name: "Instructions & tools" });
+    const helpers = tools.getByRole("link", { name: "Background helpers" });
+    const instructions = tools.getByRole("link", { name: "Agent instructions" });
+    await admin.mouse.move(1, 1);
+    await expect(helpers).toHaveAttribute("aria-current", "page");
+    await expect(helpers).toHaveCSS("border-bottom-width", "2px");
+    await expect(helpers).not.toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
+    await expect(instructions).toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
+    await instructions.click();
+    await expect(instructions).toHaveAttribute("aria-current", "page");
+    await expect(helpers).not.toHaveAttribute("aria-current", "page");
+    await helpers.click();
+    await expect(helpers).toHaveAttribute("aria-current", "page");
     if (width <= 390) await admin.getByRole("button", { name: "Open navigation" }).click();
-    const submenu = (width <= 390 ? admin.getByRole("dialog") : admin)
-      .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("list", { name: "Workspace pages" })
-      .getByRole("link");
-    await expect(submenu).toHaveCount(18);
+    const submenu =
+      width <= 390
+        ? admin
+            .getByRole("dialog")
+            .getByRole("navigation", { name: "Main navigation" })
+            .getByRole("list", { name: "Workspace pages" })
+            .getByRole("link")
+        : admin.getByRole("navigation", { name: "Workspace settings" }).getByRole("link");
+    // Why: Desktop groups related pages under one link. The mobile menu lists each destination.
+    await expect(submenu).toHaveCount(width <= 390 ? 17 : 12);
     await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText(
-      "Background helpers",
+      width <= 390 ? "Background helpers" : "Instructions & tools",
     );
     await admin.screenshot({
       path: join(out, `workspace-submenu-${width}.png`),
@@ -2149,7 +2250,9 @@ async function verifyDashboard() {
     );
     await expect(notes).toHaveValue(/Tailscale serves the live preview\.$/);
     if (width <= 390)
-      for (const control of await member.locator("#notebooks-page button, textarea").all())
+      for (const control of await member
+        .locator("#notebooks-page :is(button, textarea):visible")
+        .all())
         expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await member.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
@@ -2157,85 +2260,19 @@ async function verifyDashboard() {
     await member.screenshot({ path: join(out, `notebook-${width}.png`), fullPage: true });
     await member.unroute("**/api/notebooks**");
     await member.close();
-    for (const [name, path, heading] of [["findings", "/dashboard/findings", "Findings"]] as const)
-      await visit(page, width, name, path, heading);
+    await visit(page, width, "findings", "/dashboard/findings", "Findings");
     for (const [name, path, heading] of [
       ["runners", "/dashboard/runners", "Runners"],
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
     ] as const)
       await visit(admin, width, name, path, heading);
-    await admin.route("**/api/settings/skills", (route) =>
-      route.fulfill({
-        json: {
-          skills: [],
-          limitBytes: 20000000,
-          projectRoots: { projects: { "acme/app": { root: "/srv/app/skills" } } },
-        },
-      }),
-    );
-    await admin.reload();
-    await visit(
-      admin,
-      width,
-      "repository-skill-roots",
-      "/dashboard/workspace/brief",
-      "Agent instructions",
-    );
-    await admin.locator("#skill-roots").evaluate((details: HTMLDetailsElement) => {
-      details.open = true;
-    });
-    await expect(admin.locator('[name="root-repo"]')).toHaveValue("acme/app");
-    await expect(admin.locator('[name="root-path"]')).toHaveValue("/srv/app/skills");
-    const skillRoots = admin.locator("#skill-roots");
-    if (await skillRoots.locator(":scope:not([open]) > summary").count())
-      await skillRoots.locator(":scope > summary").click();
-    await admin.getByRole("button", { name: "Add repository", exact: true }).click();
-    await admin.locator('[name="root-repo"]').nth(1).fill("acme/other");
-    await admin.locator('[name="root-path"]').nth(1).fill("/srv/other/skills");
-    const projectRoots = {
-      projects: {
-        "acme/app": { root: "/srv/app/skills" },
-        "acme/other": { root: "/srv/other/skills" },
-      },
-    };
-    await admin.route("**/api/settings/skills", async (route) => {
-      expect(route.request().method()).toBe("PUT");
-      expect(route.request().postDataJSON()).toEqual({ projectRoots });
-      await route.fulfill({
-        status: 400,
-        json: { error: "acme/other root is not a directory on the Paws host" },
-      });
-    });
-    await admin.getByRole("button", { name: "Save skill roots", exact: true }).click();
-    await expect(
-      admin.getByRole("alert").filter({ hasText: "not a directory on the Paws host" }),
-    ).toBeVisible();
-    await expect(admin.locator('[name="root-path"]').nth(1)).toHaveValue("/srv/other/skills");
-    await admin.route("**/api/settings/skills", (route) =>
-      route.fulfill({
-        json: {
-          skills: [],
-          limitBytes: 20000000,
-          projectRoots,
-          notice: "Saved project skill roots.",
-        },
-      }),
-    );
-    await admin.getByRole("button", { name: "Save skill roots", exact: true }).click();
-    await expect(admin.getByText("Saved project skill roots.")).toBeVisible();
-    await expect(admin.locator('[name="root-repo"]')).toHaveCount(2);
-    await admin.screenshot({
-      path: join(out, `repository-skill-roots-${width}.png`),
-      fullPage: true,
-    });
-    await admin.unroute("**/api/settings/skills");
     const sidebar = (viewer: Page) =>
       viewer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
     if (width > 1050)
       await expect(
         sidebar(admin).filter({ hasText: /^(Workspace settings|My settings)$/ }),
       ).toHaveText(["Workspace settings", "My settings"]);
-    await visit(page, width, "settings-member", "/dashboard/workspace/merging", "Settings");
+    await visit(page, width, "settings-member", "/dashboard/workspace/merging", "Account");
     await expect(page).toHaveURL(`${f.origin}/dashboard/settings/account`);
     await expect(page.getByRole("list", { name: "Workspace pages" })).toHaveCount(0);
     for (const viewer of [admin, page]) {
@@ -2280,6 +2317,8 @@ async function verifyDashboard() {
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
       await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
+      for (const fold of await reader.locator('details[id^="personal-agent-"]').all())
+        if ((await fold.getAttribute("open")) === null) await fold.locator("summary").click();
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       if (canManage) {
@@ -2306,12 +2345,13 @@ async function verifyDashboard() {
           actionColumn.x + actionColumn.width,
         );
         const key = reader.locator("[data-providers]");
-        await key.getByLabel("Anthropic API key").fill("sk-ant-api03-rejected");
+        await key.getByRole("button", { name: "Add the Anthropic key" }).click();
+        await key.getByLabel("Anthropic API key", { exact: true }).fill("sk-ant-api03-rejected");
         await key.getByRole("button", { name: "Save key" }).click();
         await expect(key.locator("[data-key-error]")).toHaveText(
           "This key was not accepted by Anthropic.",
         );
-        await expect(key.getByLabel("Anthropic API key")).toHaveValue("");
+        await expect(key.getByLabel("Anthropic API key", { exact: true })).toHaveValue("");
         await expect(reader.locator("#agent-account-settings .acct-list .acct-panel")).toHaveCount(
           1,
         );
@@ -2352,8 +2392,11 @@ async function verifyDashboard() {
         width,
         `settings-agent-accounts-${agent}`,
         "/dashboard/settings/agent-accounts",
-        "Settings",
+        "Agent accounts",
       );
+      const agentFold = admin.locator("#personal-agent-" + agent);
+      if ((await agentFold.getAttribute("open")) === null)
+        await agentFold.locator("summary").click();
       await admin
         .getByRole("button", { name: `Sign in to ${provider} with OpenCode Console` })
         .click();
@@ -2389,21 +2432,26 @@ async function verifyDashboard() {
     );
     await follow(page, "/evidence/{evidence}", "/dashboard/evidence/{evidence}", "PAS-1");
     await follow(page, "/dashboard/issues/PAS-2", "/dashboard/issues/PAS-2", "Issue not found");
+    const backToIssues = page
+      .getByRole("navigation", { name: "Breadcrumb" })
+      .getByRole("link", { name: "Issues", exact: true });
+    await expect(backToIssues).toBeVisible();
+    await expect(backToIssues).toHaveAttribute("href", "/dashboard/issues");
 
     current = `issue-search@${width}`;
-    await page.goto(`${f.origin}/dashboard/issues?q=PAS-7`);
-    const search = page.locator("#issue-search");
+    await page.goto(`${f.origin}/dashboard/issues?view=list&q=PAS-7`);
+    const search = page.locator(".il-search input");
     await expect(search).toHaveValue("PAS-7");
-    await expect(page.locator(".issue-row:visible")).toHaveCount(1);
-    await expect(page.locator('.issue-row[data-issue-id="PAS-7"]')).toBeVisible();
+    await expect(page.locator(".il-row:visible")).toHaveCount(1);
+    await expect(page.locator('.il-row[data-issue-id="PAS-7"]')).toBeVisible();
     await search.fill("no such issue");
-    await expect(page).toHaveURL(`${f.origin}/dashboard/issues?q=no+such+issue`);
-    await expect(page.locator(".issue-filter-empty")).toBeVisible();
+    await expect(page).toHaveURL(`${f.origin}/dashboard/issues?view=list&q=no+such+issue`);
+    await expect(page.locator(".il-table .ov-empty")).toBeVisible();
     await search.fill("");
-    await expect(page).toHaveURL(`${f.origin}/dashboard/issues`);
-    await expect(page.locator(".issue-filter-empty")).toBeHidden();
-    await expect(page.locator(".issue-row:visible")).toHaveCount(
-      await page.locator(".issue-row").count(),
+    await expect(page).toHaveURL(`${f.origin}/dashboard/issues?view=list`);
+    await expect(page.locator(".il-table .ov-empty")).toBeHidden();
+    await expect(page.locator(".il-row:visible")).toHaveCount(
+      await page.locator(".il-row").count(),
     );
     await page.locator("body").click({ position: { x: 1, y: 1 } });
     await page.keyboard.press("/");
@@ -2467,6 +2515,10 @@ async function verifyDashboard() {
 
   const page = await open(1440);
   current = "retry-closeout@1440";
+  // Security: A member can retry Closeout on unlinked work only if they own it.
+  await seed(f.db, (q) =>
+    q.orm.update(q.t.workItem).set({ ownerUserId: "member" }).where(eq(q.t.workItem.id, "PAS-1")),
+  );
   await f.db.run((q) =>
     q.exec(
       q.orm

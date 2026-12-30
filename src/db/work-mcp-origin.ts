@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-or
 import { alias } from "drizzle-orm/pg-core";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
+import { traceWorkSteps } from "./person-merge";
 
 export type McpWorkOriginInsert = {
   itemId: string;
@@ -52,6 +53,13 @@ export function* mcpWorkOriginSteps(q: Q, itemId: string): Steps<McpWorkOrigin |
       .where(eq(o.itemId, itemId)),
   );
   return row ?? null;
+}
+
+/* Security: The MCP origin whose approval rule this item keeps: its own, or that of the work Paws made it from. "unknown" means Paws can't tell, and it holds the merge like an origin does. */
+export type OutsideOrigin = McpWorkOrigin | "unknown";
+
+export function* outsideOriginSteps(q: Q, itemId: string): Steps<OutsideOrigin | null> {
+  return yield* traceWorkSteps(q, itemId, { mark: (id) => mcpWorkOriginSteps(q, id) });
 }
 
 export type McpWorkOriginView = {

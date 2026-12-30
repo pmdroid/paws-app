@@ -7,12 +7,12 @@ const ready = '#alert-settings :is([role="alert"], .settings-empty:not([role]))'
 
 const alerts = [
   {
-    id: "idle_capacity",
-    severity: "info",
-    title: "2 runner slots are free and nothing is queued",
-    detail: "No item has been queued for 30 minutes.",
+    id: "work_without_driver:item-2",
+    severity: "warning",
+    title: "ACME-205 has nothing scheduled to move it forward",
+    detail:
+      "Paws has no active job, runner, open question or recorded wait for this item. Check its activity.",
     since: ago(30),
-    count: 2,
   },
   {
     id: "repeated_failure:item-1",

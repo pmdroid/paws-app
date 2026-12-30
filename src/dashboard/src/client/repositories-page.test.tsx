@@ -90,6 +90,36 @@ test("groups checks into stages and identifies the file that defines each one", 
   expect(check("site/e2e")).toContain("RequirestestAdded by profiledocs");
 });
 
+const policy = { probes: 0, preparation: [], profiles: [], groups: [] };
+
+test("the pipeline locates each command and summarizes mixed execution", async () => {
+  open("acme/web", {
+    policy,
+    checks: [{ ...VIEW.checks[0]!, runInCi: true }, VIEW.checks[1]!],
+  });
+  await shows("Runner and CI");
+  const ci = root.querySelector('[data-check="test"]')!;
+  expect(ci.querySelector("summary")?.textContent).toContain("CI");
+  expect(ci.textContent).toContain("ExecutionPull request CI");
+  expect(root.querySelector('[data-check="site/e2e"]')?.textContent).toContain("ExecutionRunner");
+});
+
+test("local folders always execute commands on the runner", async () => {
+  open("_local/app", {
+    policy,
+    folder: { name: "app", branch: "main" },
+    checks: [{ ...VIEW.checks[0]!, runInCi: true }],
+  });
+  await shows("Test locationRunner");
+  expect(text()).not.toContain("Pull request CI");
+  expect(root.querySelector('[data-check="test"] summary')?.textContent).not.toContain("CI");
+});
+
+test("a pipeline with only CI commands reports pull request CI", async () => {
+  open("acme/web", { policy, checks: [{ ...VIEW.checks[0]!, runInCi: true }] });
+  await shows("Test locationPull request CI");
+});
+
 test("shows an invalid policy's message, and says when there is no policy", async () => {
   open("acme/web", { checks: [], policyDigest: null, error: "items must be a list" });
   await shows("items must be a list");
@@ -126,7 +156,12 @@ test("previews a change and says why a check doesn't run", async () => {
     );
   open("acme/web");
   await shows("Which checks would run?");
-  expect(text()).toContain("max_lines and minChangedLines aren't checked");
+  expect(root.querySelector(".repo-preview [role=tooltip]")?.textContent).toContain(
+    "max_lines and minChangedLines aren't checked",
+  );
+  expect(root.querySelector(".repo-preview .ds-hint")?.textContent).toContain(
+    "skips checks that need line counts",
+  );
   root.querySelector("textarea")!.value = "docs/a.md\ndocs/b.md";
   root.querySelector<HTMLSelectElement>("select[name=route]")!.value = "small-docs";
   root

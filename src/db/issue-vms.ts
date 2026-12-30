@@ -46,6 +46,8 @@ const ENDED_STATES: IssueVmState[] = ["deleted", "failed"];
 export const ISSUE_VM_KEEP_ITEM_STATES = ["running", "verifying", "recovering", "queued"];
 // Why: A quick answer then costs no sleep and wake.
 export const ISSUE_VM_ANSWER_GRACE_MS = 5 * 60_000;
+/* Invariant: After this many failed provider deletes, a VM stops blocking its item and its budget place. */
+export const ISSUE_VM_DELETE_MAX_FAILURES = 3;
 
 export type { IssueVmProviderProgress, IssueVmSpec, ProbeProfile } from "./schema-pg/issue-vms";
 
@@ -69,6 +71,7 @@ export type IssueVm = {
   deadlineAt: number | null;
   generation: number;
   failure: string | null;
+  deleteFailures: number;
   providerProgress?: IssueVmProviderProgress | null;
   releasedAt?: number | null;
   spec?: IssueVmSpec | null;
@@ -269,11 +272,9 @@ export function* latestItemIssueVmSteps(q: Q, itemId: string): Steps<IssueVmPhas
   return (row ?? null) as IssueVmPhaseRow | null;
 }
 
-export const DEDICATED_CHECK_RUNNER_REQUIRED =
-  "Check plugins require this work's awake dedicated VM; shared runners are not supported.";
+export const DEDICATED_CHECK_RUNNER_REQUIRED = "Check plugins require this work's awake VM.";
 
-/* Invariant: Check plugins inspect a mutable checkout owned exclusively by this
- * item. The existing issue-VM slot capacity is one, unlike shared runners. */
+/* Invariant: Check plugins inspect a mutable checkout that belongs to this item alone, so its own awake VM must hold it. */
 export function* dedicatedCheckRunnerSteps(q: Q, itemId: string, runnerId: string) {
   const vm = yield* latestItemIssueVmSteps(q, itemId);
   if (!vm || vm.state !== "awake" || vm.runnerId !== runnerId || vm.releasedAt !== null)
@@ -298,7 +299,16 @@ export function issueVmBuild({ vcpus, memoryGb, diskGb, packages }: IssueVmSpec)
 }
 
 export type IssueVmMove = Partial<
-  Pick<IssueVm, "state" | "operation" | "deadlineAt" | "failure" | "providerState">
+  Pick<
+    IssueVm,
+    | "state"
+    | "operation"
+    | "deadlineAt"
+    | "failure"
+    | "providerState"
+    | "deleteFailures"
+    | "releasedAt"
+  >
 >;
 
 export function* moveIssueVmSteps(
@@ -601,6 +611,7 @@ export function* hostIssueVmUnitSteps(q: Q, id: string) {
   return (row ?? null) as HostIssueVmUnit | null;
 }
 
+/* Why: A released VM is no longer the item's, so it holds no budget place and its item may get a new one. */
 export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUserId?: string }) {
   const { issueVm: v, workItem: i } = q.t;
   const row = yield* q.one(
@@ -612,6 +623,7 @@ export function* issueVmsInUseSteps(q: Q, input: { workspaceId: string; memberUs
         and(
           eq(v.workspaceId, input.workspaceId),
           notInArray(v.state, ENDED_STATES),
+          isNull(v.releasedAt),
           or(ne(v.state, "asleep"), isNull(i.state), notInArray(i.state, FINISHED_ITEM_STATES)),
           input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
         ),
@@ -686,7 +698,13 @@ export function* issueVmStateCountsSteps(q: Q, workspaceId: string) {
     q.orm
       .select({ memberUserId: v.memberUserId, state: v.state, vms: count() })
       .from(v)
-      .where(and(eq(v.workspaceId, workspaceId), notInArray(v.state, ENDED_STATES)))
+      .where(
+        and(
+          eq(v.workspaceId, workspaceId),
+          notInArray(v.state, ENDED_STATES),
+          isNull(v.releasedAt),
+        ),
+      )
       .groupBy(v.memberUserId, v.state),
   );
   return rows.map((row) => ({ ...row, state: row.state as IssueVmState, vms: Number(row.vms) }));
@@ -1023,6 +1041,34 @@ export function* failingIssueVmDeletesSteps(q: Q, workspaceId: string) {
       })
       .from(v)
       .where(and(eq(v.workspaceId, workspaceId), eq(v.state, "deleting"), isNotNull(v.failure)))
+      .orderBy(v.id),
+  );
+}
+
+/* Invariant: A VM past the failed-delete limit is left at its provider: its item and budget place are free, and Paws keeps retrying its delete. */
+export function* stuckIssueVmDeletesSteps(q: Q, workspaceId: string) {
+  const { issueVm: v } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({
+        id: v.id,
+        itemId: v.itemId,
+        memberUserId: v.memberUserId,
+        provider: v.provider,
+        failure: v.failure,
+        deleteFailures: v.deleteFailures,
+        releasedAt: v.releasedAt,
+        stateAt: v.stateAt,
+        retryAt: v.deadlineAt,
+      })
+      .from(v)
+      .where(
+        and(
+          eq(v.workspaceId, workspaceId),
+          eq(v.state, "deleting"),
+          gte(v.deleteFailures, ISSUE_VM_DELETE_MAX_FAILURES),
+        ),
+      )
       .orderBy(v.id),
   );
 }

@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 import { registerRecoveryJobs, registerScheduler } from "../src/scheduler";
 import { deadlineClock } from "./deadline-clock";
@@ -5,6 +6,7 @@ import { waitFor } from "./wait-for";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
+import { sweepLiveness } from "../src/liveness";
 import {
   applyWorkItemEvent,
   beginImplementRun,
@@ -15,9 +17,9 @@ import {
   insertQueuedItem,
   insertRun,
   listJobs,
+  listWaitsSteps,
   pgSchema,
   releaseStrandedQueuedRunsSteps,
-  requeueOrphanedWork,
   requeueUnplacedRunsSteps,
   setCurrentRun,
   setJournalSink,
@@ -62,12 +64,7 @@ async function candidate(db: Db, kind: string, id: string) {
 
 test.each([
   ["lease", "AFTER UPDATE ON run", "NEW.item_id", (db: Db) => closeExpiredRunnerLeases(db, now)],
-  [
-    "orphan",
-    "AFTER INSERT ON job",
-    "NEW.payload->>'itemId'",
-    (db: Db) => requeueOrphanedWork(db, now),
-  ],
+  ["orphan", "AFTER INSERT ON job", "NEW.payload->>'itemId'", (db: Db) => pickUpWork(db, now)],
   [
     "unplaced",
     "AFTER INSERT ON work_item_event",
@@ -117,7 +114,7 @@ test("a start that fails after its reservation leaves the slot for the next item
   const restore = setJournalSink((line) => lines.push(line));
   try {
     const { pair, queue, pass } = await workspaceWithRunners(db);
-    await pair("only", 1, null);
+    await pair("only");
     for (const id of ["bad", "good"]) await queue(id);
     await failWrites(db, "AFTER INSERT ON scheduler_admission", "WHEN (NEW.item_id = 'bad')");
     try {
@@ -129,7 +126,7 @@ test("a start that fails after its reservation leaves the slot for the next item
       lines.filter((line) => line.includes("bad") && line.includes("injected write failure")),
     ).toHaveLength(1);
     expect((await listJobs(db)).map((job) => job.payload)).toMatchObject([{ itemId: "good" }]);
-    await pair("spare", 1, null);
+    await pair("spare");
     expect(await pass()).toEqual(["bad"]);
   } finally {
     restore();
@@ -211,8 +208,8 @@ test.each([
   };
   const jobs = new JobLoop(wrapper, timer.clock, { concurrency: 2 });
   try {
-    const recovered = await candidate(db, leases ? "lease" : "orphan", "stalled");
-    const healthy = await candidate(db, leases ? "orphan" : "lease", "healthy");
+    const recovered = await candidate(db, leases ? "lease" : "unplaced", "stalled");
+    const healthy = await candidate(db, leases ? "stranded" : "lease", "healthy");
     await insertQueuedItem(db, { id: "queued", now: 2 });
     const admitted: string[] = [];
     await registerRecoveryJobs(jobs, () => {});
@@ -269,6 +266,20 @@ test("a failed preflight takes no slot and does not prevent waiting notification
     });
     expect(result).toEqual(["good"]);
     expect(notified).toEqual(["waiting"]);
+    const deadline = 1 + 24 * 3_600_000;
+    const read = () => db.run((q) => listWaitsSteps(q, ["bad"])).then(([wait]) => wait);
+    const wait = await read();
+    expect(wait).toMatchObject({
+      reason: "admission_failed",
+      deadlineAt: deadline,
+      atDeadline: "ask",
+    });
+    expect(wait?.line).not.toContain("broken preflight");
+    await sweepLiveness(db, deadline - 1, { pickup: ["queued"] });
+    expect((await read())?.questionId).toBeNull();
+    await sweepLiveness(db, deadline, { pickup: ["queued"] });
+    expect((await read())?.questionId).toBeString();
+    expect((await getWorkItem(db, "bad"))?.state).toBe("queued");
     expect(
       lines.filter((line) => line.includes("bad") && line.includes("broken preflight")),
     ).toHaveLength(1);

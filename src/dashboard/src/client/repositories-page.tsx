@@ -1,3 +1,4 @@
+import { SettingsHelp } from "./ui/settings-help";
 import { checksPath } from "./repository-path";
 import { RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import {
@@ -13,6 +14,7 @@ import {
   ChevronRight,
   FolderGit2,
   GitBranch,
+  GitPullRequest,
   Info,
   Search,
   TriangleAlert,
@@ -371,6 +373,17 @@ function RepositoryList({ summary, local, admin }: Summary) {
   );
 }
 
+function commandLocation(view: RepositoryChecksView, check: CheckView) {
+  if (check.kind !== "command") return;
+  return check.runInCi && !view.folder ? "Pull request CI" : "Runner";
+}
+
+function commandLocations(view: RepositoryChecksView) {
+  const locations = new Set(view.checks.map((check) => commandLocation(view, check)));
+  locations.delete(undefined);
+  return locations.size > 1 ? "Runner and CI" : locations.values().next().value;
+}
+
 function Checks({ name, summary, admin, local }: Summary & { name: string }) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState("Pipeline");
@@ -623,7 +636,7 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
               <h2>{local ? "Before acceptance" : "Before merge"}</h2>
               <dl className="ws-facts">
                 {[
-                  ["Test location", fact("Tests") === "ci" ? "Candidate CI" : "Runner"],
+                  ["Test location", commandLocations(value)],
                   [
                     RULECHECK_RESULT_LABEL,
                     value.rulecheck === "enforce"
@@ -660,9 +673,20 @@ function Checks({ name, summary, admin, local }: Summary & { name: string }) {
               <p>This is a policy preview. No checks have run.</p>
             </section>
           )}
-          <a className="ws-link" href={issueLink(title)}>
-            View issues <ArrowRight size={14} />
-          </a>
+          <section>
+            <h2>Related</h2>
+            <a className="ws-link" href={routeHref({ view: "repositories", id: null })}>
+              {local ? "All folders" : "All repositories"} <ArrowRight size={14} />
+            </a>
+            {admin && !local && guide && (
+              <button className="ws-link" onClick={() => setTab("Access")}>
+                Repository access <ArrowRight size={14} />
+              </button>
+            )}
+            <a className="ws-link" href={issueLink(title)}>
+              Repository issues <ArrowRight size={14} />
+            </a>
+          </section>
         </aside>
       </div>
     </>
@@ -780,19 +804,36 @@ function Pipeline({ view, file }: { view: RepositoryChecksView; file?: string })
               </span>
             </div>
             {(filtered ? active : checks).map((c) => (
-              <Check key={c.id} check={c} verdict={runs(c)} />
+              <Check key={c.id} check={c} location={commandLocation(view, c)} verdict={runs(c)} />
             ))}
           </section>
         ),
+      )}
+      {!file && (
+        <section className="pipe-group">
+          <span className="stage-icon">
+            <GitPullRequest size={16} />
+          </span>
+          <div className="pipe-name">
+            <h2>{view.folder ? "Accept a local branch" : "Pull request"}</h2>
+          </div>
+          <p className="muted-copy">
+            {view.folder
+              ? "When Closeout accepts the change, review the result and add it to the original folder as a new branch."
+              : "Closeout must accept this commit. Required checks and approval rules still apply before merging."}
+          </p>
+        </section>
       )}
     </div>
   );
 }
 function Check({
   check: c,
+  location,
   verdict,
 }: {
   check: CheckView;
+  location: ReturnType<typeof commandLocation>;
   verdict?: { runs: boolean; reason?: string } | undefined;
 }) {
   const active = verdict?.runs !== false;
@@ -804,6 +845,7 @@ function Check({
     ["Skipped by profile", c.skippedBy.join(", ")],
     ["Added by profile", c.addedBy.join(", ")],
     ["Command", c.command],
+    ["Execution", location],
     ["Scope", c.scope],
     [
       "Independence",
@@ -839,6 +881,7 @@ function Check({
       <summary>
         <div className="check-heading">
           <b>{Object.hasOwn(checkLabels, c.id) ? checkLabels[c.id] : c.id}</b>
+          {location === "Pull request CI" && <span className="chip">CI</span>}
           {c.fast && <span className="chip">Fast</span>}
           {c.optional && <Badge variant="neutral">Optional</Badge>}
           {c.plugin?.hold && <Badge>Holds work</Badge>}
@@ -898,7 +941,13 @@ function Preview({
   const judged = new URLSearchParams(asked);
   return (
     <section className="repo-preview" aria-label="Preview">
-      <h2>Which checks would run?</h2>
+      <h2>
+        Which checks would run?
+        <SettingsHelp
+          label="check preview"
+          text="File paths have no line counts, so max_lines and minChangedLines aren't checked. Paws uses the first matching routing rule. Select that rule to preview its profile."
+        />
+      </h2>
       <form onSubmit={submit}>
         <label>
           Changed files, one per line
@@ -921,11 +970,7 @@ function Preview({
           Show checks
         </Button>
       </form>
-      <p className="ds-hint">
-        Line counts aren't known here, so <code>max_lines</code> and <code>minChangedLines</code>{" "}
-        aren't checked. Paws gives work the first routing rule that fits it, so choose that rule to
-        see its profile.
-      </p>
+      <p className="ds-hint">This preview skips checks that need line counts.</p>
       <div aria-live="polite">
         {asked && !loading && error && <p role="alert">{error}</p>}
         {asked && !loading && !error && preview && (

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
-import { FakeClock, JOB_KIND, type Checkpoint, type Clock } from "../src/core";
+import { FakeClock, JOB_KIND, WAIT_INTERVAL, type Checkpoint, type Clock } from "../src/core";
 import {
   JobLoop,
   applyWorkItemEvent,
@@ -23,7 +23,8 @@ import {
   type Job,
 } from "../src/db";
 import { HostSupervisor, WakeDetector } from "../src/host";
-import { dispatch, registerRecoveryJobs, SCHEDULER_TICK_MS } from "../src/scheduler";
+import { registerLiveness } from "../src/liveness";
+import { dispatch, registerRecoveryJobs, registerScheduler } from "../src/scheduler";
 import { json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -46,6 +47,8 @@ async function boot(clock: Clock & { now(): number } = new FakeClock(1_000_000))
   const host = new HostSupervisor(db, clock, new WakeDetector(clock), 250);
   const jobs = new JobLoop(db, clock);
   await registerRecoveryJobs(jobs, () => {});
+  await registerScheduler(jobs, () => {}, clock.now());
+  await registerLiveness(jobs, () => {});
   return { db, close, host, jobs };
 }
 
@@ -140,6 +143,7 @@ async function observe(db: Db, host: HostSupervisor, jobs: JobLoop): Promise<voi
   await host.tick();
   await jobs.tick(["runner.leases"]);
   await jobs.tick(["work.recovery"]);
+  await jobs.tick([JOB_KIND.workLiveness]);
   const now = jobs.clock.now();
   expect(await dispatch(db, { now })).toEqual([]);
   await dispatch(db, { now });
@@ -303,7 +307,7 @@ describe("ownership a clock gap does not invent", () => {
       }
     });
 
-    test(`a ${how} transient retry does not keep the orphan sweep from picking the work up`, async () => {
+    test(`a ${how} transient retry does not keep the liveness sweep from picking the work up`, async () => {
       const { clock, db, close, host, owner, jobs } = await abandoned(how);
       try {
         await enqueueJob(db, {
@@ -317,10 +321,10 @@ describe("ownership a clock gap does not invent", () => {
             .set({ status: "done", finishedAt: 0 })
             .where(eq(q.t.job.queue, JOB_KIND.command)),
         );
-        expect(await jobs.tick(["work.recovery"])).not.toBeNull();
+        expect(await jobs.tick([JOB_KIND.workLiveness])).not.toBeNull();
         expect(await dispatch(db, { now: clock.now() })).toEqual([]);
-        clock.advance(SCHEDULER_TICK_MS);
-        expect(await jobs.tick(["work.recovery"])).not.toBeNull();
+        clock.advance(WAIT_INTERVAL);
+        expect(await jobs.tick([JOB_KIND.workLiveness])).not.toBeNull();
         await dispatch(db, { now: clock.now() });
         const resumes = (await executions(db)).filter((job) => job.id !== owner);
         expect(resumes).toMatchObject([
@@ -391,7 +395,7 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
       for (const id of ids) before.push(await snapshot(db, id));
       const hold = await getRunnerSetupHold(db, "eng-11");
       const outbox = (await listOutbox(db)).length;
-      const jobCount = (await listJobs(db)).length;
+      const jobIds = (await listJobs(db)).map((job) => job.id);
 
       for (const gapMs of [5 * 60_000, TWO_HOURS, TWO_HOURS + 1]) {
         clock.sleep(gapMs);
@@ -407,7 +411,7 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
       expect((await getWorkItem(db, "eng-12"))?.state).toBe("awaiting_input");
       expect(await listOutbox(db)).toHaveLength(outbox);
       expect(await sleeps(db)).toHaveLength(3);
-      expect(await listJobs(db)).toHaveLength(jobCount);
+      expect((await listJobs(db)).map((job) => job.id)).toEqual(jobIds);
       expect(await executions(db, "eng-11")).toEqual([]);
       expect(await executions(db, "eng-12")).toEqual([]);
       const claimed: string[] = [];

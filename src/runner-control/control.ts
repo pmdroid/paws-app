@@ -10,13 +10,10 @@ import {
   runSessionKeysSteps,
   type Db,
   type Q,
-  setRunnerAdminRepositoriesSteps,
   updateRunnerStatusSteps,
   workspaceMemberSteps,
   type RunnerRecord,
-  type VmHostSettings,
 } from "../db";
-import { parseVmHostSettings } from "../vm-hosts";
 import {
   isWorkspaceAdmin,
   workspaceId,
@@ -54,9 +51,6 @@ export function createRunnerControl(options: {
       principal: WorkspacePrincipal,
       input: {
         name: string;
-        adminRepositories?: readonly string[];
-        kind?: "vm_host";
-        vmHost?: unknown;
       },
     ) {
       const name = runnerName(input.name);
@@ -64,29 +58,19 @@ export function createRunnerControl(options: {
       const id = workspaceId(at);
       const token = workspaceSecret();
       const expiresAt = at + 10 * 60_000;
-      const { kind } = input;
       const denied = await store.transaction(function* (q) {
         const member = yield* enrollingMemberSteps(q, principal.workspaceId, principal.userId);
-        if (kind === "vm_host" && !isWorkspaceAdmin(member.role)) {
+        if (!isWorkspaceAdmin(member.role)) {
           yield* auditWorkspaceAccessSteps(q, {
             workspaceId: principal.workspaceId,
             userId: principal.userId,
             action: "runner.enrollment_denied",
-            subject: kind,
+            subject: "vm_host",
             now: at,
           });
           return true;
         }
         const ownerUserId = principal.userId;
-        let vmHostSettings: VmHostSettings | undefined;
-        if (kind === "vm_host")
-          try {
-            vmHostSettings = parseVmHostSettings(input.vmHost ?? {});
-          } catch (error) {
-            throw new RunnerEnrollmentInvalid(
-              error instanceof Error ? error.message : "Invalid VM host settings",
-            );
-          }
         yield* createRunnerEnrollmentSteps(q, {
           id,
           tokenHash: workspaceTokenHash(token),
@@ -95,8 +79,7 @@ export function createRunnerControl(options: {
           name,
           expiresAt,
           now: at,
-          ...(input.adminRepositories ? { adminRepositories: input.adminRepositories } : {}),
-          ...(vmHostSettings ? { kind, vmHostSettings } : {}),
+          kind: "vm_host",
         });
         yield* auditWorkspaceAccessSteps(q, {
           workspaceId: principal.workspaceId,
@@ -190,23 +173,6 @@ export function createRunnerControl(options: {
       });
       if (status === "active") emitJobReady(store);
       if (status === "revoked") options.disconnect(runnerId);
-    },
-    async setRepositories(
-      principal: WorkspacePrincipal,
-      runnerId: string,
-      repositories: readonly string[] | null,
-    ) {
-      const enqueued = await store.transaction(function* (q) {
-        yield* adminSteps(q, principal);
-        return yield* setRunnerAdminRepositoriesSteps(q, {
-          runnerId,
-          workspaceId: principal.workspaceId,
-          userId: principal.userId,
-          repositories,
-          now: now(),
-        });
-      });
-      if (enqueued) emitJobReady(store);
     },
   };
 }

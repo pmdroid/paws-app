@@ -310,6 +310,7 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
           id: pluginIdOf(definition),
           label,
         })),
+        ...packages.plugins.filter(({ definition }) => definition.kind === "extension"),
         ...(plugins.availableSources?.() ?? []),
         ...(q.workspaceAgents?.(workspaceId) ?? []).map((agent) => ({
           id: "agent-provider:" + agent.id,

@@ -293,8 +293,20 @@
   .ws-layout > aside h2 {
     margin-bottom: 8px;
   }
-  .ws-layout > aside p {
+  .ws-layout > aside .file-link + p {
     margin-top: var(--s-3);
+  }
+  .pipe-group .muted-copy {
+    color: var(--g7);
+    line-height: 1.6;
+  }
+  .ws-layout > aside :is(.file-link, .flex-line) > svg {
+    width: 15px;
+    height: 15px;
+  }
+  .ws-layout > aside .repo-flag svg {
+    width: 14px;
+    height: 14px;
   }
   .ws-layout > aside .file-link {
     width: 100%;
@@ -322,12 +334,6 @@
   }
   .check-heading {
     flex-wrap: wrap;
-  }
-  .ws-link {
-    font-size: var(--t-meta);
-    color: var(--accent-fg);
-    font-weight: 500;
-    margin-top: 10px;
   }
   .mono {
     font-family: var(--font-mono);
@@ -362,32 +368,8 @@
   .ws-layout summary {
     cursor: pointer;
   }
-  .inner-tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px 23px;
-    flex-wrap: wrap;
-    border-bottom: 1px solid var(--g4);
-  }
   .settings-head:has(+ .inner-tabs) {
     border: 0;
-  }
-  .inner-tabs button {
-    padding: 12px 0;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    line-height: 20px;
-    color: var(--g7);
-    font-size: var(--t-body);
-    font-weight: 500;
-  }
-  .inner-tabs button:hover {
-    color: var(--g9);
-  }
-  .inner-tabs button[aria-current] {
-    color: var(--g9);
-    border-color: var(--accent);
-    font-weight: 600;
   }
   .ws-layout .info-fold {
     margin-top: 10px;
@@ -578,13 +560,6 @@
     }
   }
   @container (max-width:660px) {
-    .inner-tabs {
-      gap: 0 17px;
-    }
-    .inner-tabs button {
-      font-size: var(--t-body);
-      padding: 9px 0;
-    }
     .settings-head [data-slot="native-select-wrapper"],
     .pipe-control > div:last-child {
       width: 100%;
@@ -702,7 +677,6 @@
   }
   .ws-layout .ds-settings-section {
     margin: 22px 0 7px;
-    letter-spacing: -0.018em;
   }
   .ws-layout b {
     font-weight: 550;

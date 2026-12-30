@@ -88,7 +88,6 @@ export async function probeRunnerDaemonHealth(
     root: join(root, "daemon"),
     controlPlaneUrl: `https://127.0.0.1:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
-    allowedRepositories: [],
     accountBindings: () => held,
   };
   let held: { bindingId: string; agent: "codex" }[] = [];

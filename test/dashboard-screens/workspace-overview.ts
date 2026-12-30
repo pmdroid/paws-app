@@ -5,7 +5,6 @@ const api = {
   "/api/settings/experimental": {
     prLabelTool: true,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   },
   "/api/settings/doctor": {
     checks: [

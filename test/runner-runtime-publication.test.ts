@@ -204,7 +204,7 @@ async function fixture(
           return answer;
         },
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live) {
+        async heartbeat(_runtimes, _agents, live) {
           await gate();
           if (authority === "down") throw new Error("ECONNREFUSED");
           reports.push((live ?? []).map((value) => value.runId));
@@ -215,7 +215,7 @@ async function fixture(
         },
         async pollCommands() {
           await gate();
-          return { commands: pending, rejected: [], deniedRepositories: [] };
+          return { commands: pending, rejected: [] };
         },
         pendingCommands: () => pending,
         async acknowledgeCommand(id) {

@@ -51,7 +51,6 @@ import { waitFor } from "./wait-for";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
 const OWNER = "owner";
-const RUNNERS_URL = "https://paws.example/dashboard/runners";
 const DAY_MS = 24 * 60 * 60_000;
 const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
 const previousGitConfig = gitConfig.map((key) => process.env[key]);
@@ -189,7 +188,7 @@ async function holdFixture(starterRunner: StarterRunner) {
   });
   boundHeartbeat(db, work);
   const freeRunner = await pair("owner-runner", OWNER, 1);
-  await work.heartbeat(freeRunner, 8);
+  await work.heartbeat(freeRunner);
   let memberRunner: string | null = null;
   if (starterRunner !== "none") {
     const ready = ["busy", "reviewer-signed-out", "expired"].includes(starterRunner);
@@ -200,7 +199,7 @@ async function holdFixture(starterRunner: StarterRunner) {
       );
     if (starterRunner === "offline")
       await exec(sql`UPDATE runner SET last_seen_at=${now - 10 * 60_000} WHERE id=${memberRunner}`);
-    else await work.heartbeat(memberRunner, 1);
+    else await work.heartbeat(memberRunner);
     await shareIssueVmRunners(db);
   }
   if (starterRunner === "busy") {
@@ -247,7 +246,6 @@ async function holdFixture(starterRunner: StarterRunner) {
     issues,
     repositories: [REPOSITORY],
     scheduling: async () => ({}),
-    runnersUrl: RUNNERS_URL,
     ...(starterRunner === "reviewer-signed-out"
       ? {
           reviewRequirements: async () => ({
@@ -283,8 +281,8 @@ async function holdFixture(starterRunner: StarterRunner) {
   const answered = new Set<string>();
   const heartbeats = (async () => {
     while (!sim.stopped) {
-      await work.heartbeat(freeRunner, 8);
-      if (memberRunner && starterRunner !== "offline") await work.heartbeat(memberRunner, 1);
+      await work.heartbeat(freeRunner);
+      if (memberRunner && starterRunner !== "offline") await work.heartbeat(memberRunner);
       if (memberRunner && starterRunner === "reviewer-signed-out")
         for (const envelope of await work.commands(memberRunner)) {
           const command = envelope.payload as RunnerCommand;

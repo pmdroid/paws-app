@@ -161,7 +161,7 @@ Paws merges after verification, required CI, reviews and branch protection permi
 
 Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
-- **Start timeout**: how many hours an item may wait to start before Paws fails it, 1 to 720, default 24. Delegating the item again retries.
+- **Start timeout** sets how many hours Paws waits before asking whether to keep waiting or stop. Choose 1 to 720 hours. The default is 24. The clock starts when work enters the queue. A known usage reset starts the clock at the reset time. Work waiting for an unfinished dependency has no separate deadline. **Keep waiting** adds another full interval. If the item can start before you answer, Paws closes the question and starts it.
 - **Running at once per person or project**: 1 to 1000; empty (default) means no limit. Free runners take turns between the people and projects with queued work.
 
 #### Time limits
@@ -182,7 +182,7 @@ Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from
 
 ### Background helpers
 
-Background helpers choose the kind of work and the repository, describe repositories, group findings and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. Under **Workspace › Background helpers**, an admin chooses a provider, one of its models and a monthly token limit. **OpenRouter is the default for first setup.** Install it under **Workspace › Plugins** or choose any other [inference provider](plugins.md) that supports helpers. Each provider, including a local or custom service, requires its own workspace API key saved under **Workspace › Agent accounts**. Member keys, subscriptions, browser logins and keyless connections cannot pay for helpers. These requirements apply only to helpers. Coding agents keep their usual sign-in options.
+Background helpers choose the kind of work and the repository, group findings and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. Under **Workspace › Background helpers**, an admin chooses a provider, one of its models and a monthly token limit. **OpenRouter is the default for first setup.** Install it under **Workspace › Plugins** or choose any other [inference provider](plugins.md) that supports helpers. The page lists every installed provider. One that can't run helpers yet says why, such as a missing key. Each provider, including a local or custom service, requires its own workspace API key saved under **Workspace › Agent accounts**. That key pays for the helpers, also when each member pays for their own work. Member keys, subscriptions, browser logins and keyless connections cannot pay for helpers. These requirements apply only to helpers. Coding agents keep their usual sign-in options.
 
 With a workspace key in place, the setup form preselects OpenRouter. Save a text model with **Enable helpers** checked to start calls. A saved key alone never starts them. If a provider becomes unavailable, Paws keeps your selection and never switches to another provider on its own. Helpers pause when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Without helpers, new work starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
 
@@ -211,13 +211,13 @@ retry:
 
 Rebase returns are not configurable: three in a row on a known main commit or a conflicting push, and six in any rolling hour, then Paws asks. Only a person's reply in the session refills a budget. [Verification questions](closeout.md#resolve-a-verification-question) describe both.
 
-### Skills
+### Agent instructions
 
 Workspace › Agent instructions.
 
 - **Agent brief** › **Template** replaces the built-in agent brief for every repository; clearing it uses the built-in default.
-- **Skills** › **Add a skill** takes an npm package, a git URL (with **Git ref** and **Subfolder**) or **Or upload a folder**, for the **Agents** you check. Paws pins the exact version or commit.
-- **Repository skill roots**: a **Repository** and its **Skill root**, an absolute path to an existing folder on the Paws host with [local skills](local-skills.md). Saves apply to the next implementation turn.
+- **Hooks** › **Add a hook** runs a command in the agent's checkout, for the **Agents** you check, after a file edit, before a shell command or tool call, when a session starts or when the agent stops.
+- Skills come from the repository the agent works in: commit them where that agent looks for them, such as `.claude/skills` for Claude and `.agents/skills` for Codex.
 
 ### GitHub access
 

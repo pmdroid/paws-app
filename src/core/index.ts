@@ -201,8 +201,6 @@ export {
   RunnerSetupRequired,
   RunnerUnavailableError,
   RunnerBlockedError,
-  RunnerRepositoryRefused,
-  type RunnerRepositoryRefusal,
   type AgentSignInNeed,
   type RunnerSetupNeed,
   AgentServiceError,
@@ -322,3 +320,5 @@ export {
 } from "./host-address";
 export { CodeHostError, isCodeHostError } from "./code-host-error";
 export { IssueSourceRateLimit, isIssueSourceRateLimit } from "./issue-source-rate-limit";
+export * from "./waits";
+export * from "./hold-line";

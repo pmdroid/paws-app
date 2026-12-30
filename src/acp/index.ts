@@ -37,7 +37,6 @@ export {
   recoverAcpConversation,
   createAcpPromptLifecycle,
   reconstructAcpPrompt,
-  replayHistory,
   currentRequest,
   type AcpConversationEntry,
 } from "./lifecycle";
@@ -108,7 +107,7 @@ export {
   CHECKPOINT_COMMIT_MESSAGE,
 } from "../core";
 
-export { snapshotImplementationSkills, materializeImplementationSkills } from "./skill-bundle";
+export { materializeImplementationSkills } from "./skill-bundle";
 
 export { providerFor } from "./model";
 export { GITHUB_READ_PROMPT, NO_HOST_READ_PROMPT, withoutGitHubReadPrompt } from "./github-read";

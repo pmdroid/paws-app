@@ -85,7 +85,7 @@ test("shutdown during a cancellation acknowledgment cannot admit another pending
         };
       },
       async pollCommands() {
-        return { commands, rejected: [], deniedRepositories: [] };
+        return { commands, rejected: [] };
       },
       pendingCommands: () => commands,
       async acknowledgeCommand(id) {
@@ -191,7 +191,6 @@ for (const failure of ["hung", "rejected"] as const)
       repositoryRoot: join(root, "repositories"),
       home: root,
       networkGit: source.networkGit,
-      concurrency: 1,
       stopWaitMs: 50,
       cleanupRetryMs: 1,
       onError: (error) => errors.push(error.message),
@@ -211,7 +210,7 @@ for (const failure of ["hung", "rejected"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+        async heartbeat(_runtimes, _agents, live, terminated) {
           reports.push([...(live ?? [])]);
           terminations.push([...(terminated ?? [])]);
           return {
@@ -220,7 +219,7 @@ for (const failure of ["hung", "rejected"] as const)
           };
         },
         async pollCommands() {
-          return { commands, rejected: [], deniedRepositories: [] };
+          return { commands, rejected: [] };
         },
         pendingCommands: () => commands,
         async acknowledgeCommand(id) {
@@ -351,8 +350,7 @@ test("command rejections are reported once", async () => {
       async pollCommands() {
         return {
           commands: [],
-          rejected: ["repository_denied" as const, "unsupported_closeout_checks" as const],
-          deniedRepositories: ["fixture/denied"],
+          rejected: ["unsupported_closeout_checks" as const],
         };
       },
       pendingCommands: () => [],
@@ -383,113 +381,7 @@ test("command rejections are reported once", async () => {
   try {
     await runtime.tick();
     await runtime.tick();
-    expect(errors).toEqual([
-      'Runner refused a run command. closeoutChecks only accepts "full".',
-      "Runner refused a run for fixture/denied. Add it to allowedRepositories in the runner config.",
-    ]);
-  } finally {
-    await runtime.stop();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("lowering concurrency holds back new work and lets running work continue", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-runtime-concurrency-"));
-  const now = Date.now();
-  const paired = {
-    phase: "paired" as const,
-    runnerId: "runner",
-    workspaceId: "workspace",
-    fingerprint: "fixture",
-    expiresAt: now + 3_600_000,
-  };
-  const run = (id: string, runId: string): RunnerCommand => ({
-    id,
-    type: "run",
-    runId,
-    itemId: `item-${runId}`,
-    generation: 1,
-    runnerId: "runner",
-    workspaceId: "workspace",
-    issuedAt: now,
-    expiresAt: now + 60_000,
-    repository: { id: "fixture/repository", baseSha: "a".repeat(40) },
-    profile: { agent: "claude", model: null },
-    prompt: "Implement the assigned issue",
-  });
-  let limit = 2;
-  let commands: RunnerCommand[] = [run("first", "run-a"), run("second", "run-b")];
-  const calls: string[] = [];
-  const runtime = await openRunnerRuntime({
-    root,
-    repositoryRoot: join(root, "repositories"),
-    home: root,
-    concurrency: () => limit,
-    stopWaitMs: 50,
-    spool: { root: join(root, "spool"), runnerUid: 1001 },
-    results: { root: join(root, "results"), runnerUid: 1002 },
-    broker: {
-      async start() {
-        return { alreadyAdmitted: false };
-      },
-      async stop(id) {
-        calls.push(`stop:${id}`);
-      },
-    },
-    daemon: {
-      ...acceptedBundles(),
-      status: () => paired,
-      async heartbeat() {
-        return {
-          leases: commands.map((command) => ({
-            runId: (command as { runId: string }).runId,
-            generation: 1,
-            expiresAt: now + 60_000,
-          })),
-          fenced: [],
-        };
-      },
-      async pollCommands() {
-        return { commands, rejected: [], deniedRepositories: [] };
-      },
-      pendingCommands: () => commands,
-      async acknowledgeCommand(id) {
-        calls.push(`ack:${id}`);
-      },
-      async issueRunGrant() {
-        return { token: Buffer.alloc(32, 1).toString("base64url"), expiresAt: now + 60_000 };
-      },
-      async sendEvent() {
-        return { duplicate: false };
-      },
-      async answers() {
-        return { answers: [] };
-      },
-      async postResult() {
-        return { duplicate: false };
-      },
-      async uploadTranscript() {
-        throw new Error("unused");
-      },
-      async finishTranscript() {
-        throw new Error("unused");
-      },
-      async uploadArtifact() {
-        return { ok: true };
-      },
-    },
-  });
-  try {
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second"]);
-    limit = 1;
-    commands = [...commands, run("third", "run-c")];
-    await runtime.tick();
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second"]);
-    limit = 3;
-    await runtime.tick();
-    expect(calls).toEqual(["ack:first", "ack:second", "ack:third"]);
+    expect(errors).toEqual(['Runner refused a run command. closeoutChecks only accepts "full".']);
   } finally {
     await runtime.stop();
     rmSync(root, { recursive: true, force: true });
@@ -560,13 +452,13 @@ test("an execution an older release ended is confirmed only after the broker sto
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+      async heartbeat(_runtimes, _agents, live, terminated) {
         reports.push([...(live ?? [])]);
         terminations.push([...(terminated ?? [])]);
         return { leases: [], fenced: [], terminated: [...(terminated ?? [])] };
       },
       async pollCommands() {
-        return { commands: pending, rejected: [], deniedRepositories: [] };
+        return { commands: pending, rejected: [] };
       },
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {
@@ -680,7 +572,6 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       root,
       repositoryRoot: join(root, "repositories"),
       home: root,
-      concurrency: 1,
       networkGit: async (input) => {
         if (input.operation === "clone") await git("clone", "--mirror", source, input.dest!);
         else await git("--git-dir", input.dest!, "fetch", source);
@@ -704,7 +595,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+        async heartbeat(_runtimes, _agents, live, terminated) {
           if (link === "timeout") throw new Error("control plane timed out");
           reports.push([...(live ?? [])]);
           terminations.push([...(terminated ?? [])]);
@@ -718,7 +609,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
           };
         },
         async pollCommands() {
-          return { commands, rejected: [], deniedRepositories: [] };
+          return { commands, rejected: [] };
         },
         pendingCommands: () => commands,
         async acknowledgeCommand(id) {

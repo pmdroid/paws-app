@@ -36,13 +36,14 @@ import {
   type KeptDecision,
   type ProgressStep,
 } from "./issue-progress";
-import { ciRunsRail } from "./issue-ci";
+import { ciRunsRail, ciFailedWhilePending } from "./issue-ci";
 
 export interface IssueChecksContext {
   head: string | null;
   evidence: readonly StatusEvidence[];
   decisionHref: string;
   decisions?: readonly KeptDecision[];
+  ciRuns?: IssueDetailResponse["ciRuns"];
 }
 
 const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
@@ -177,11 +178,14 @@ export function issueViewChecks(
       ? `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`
       : "",
   );
+  const warning = ciFailedWhilePending(context.ciRuns, attempt)
+    ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
+    : "";
   const list = rows ? `<div role="list" class="issue-folds">${rows}</div>` : "";
   const body = liveOutput
     ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
     : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2><div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2>${warning}<div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
 function checkHeading(key: string, expanded: boolean, status: string, revision = ""): string {
@@ -284,14 +288,10 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
     ? agentChecksGroup(snapshot.agentChecks ?? [], snapshot.generatedAt, input.open)
     : "";
   const closeout = verdict
-    ? issueViewChecks(
-        verdict,
-        input.view,
-        input.engineUrl,
-        snapshot.generatedAt,
-        detailed,
-        input.context,
-      )
+    ? issueViewChecks(verdict, input.view, input.engineUrl, snapshot.generatedAt, detailed, {
+        ...input.context,
+        ciRuns: snapshot.ciRuns,
+      })
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
   const settled = item.state === "merged" || item.state === "completed";

@@ -11,7 +11,7 @@ export const ALERT_KINDS = [
   { id: "dead_outbox", label: "Outbox delivery failed permanently" },
   { id: "deploy_lag", label: "Paws deployment is behind" },
   { id: "fix_rounds_spent", label: "Repeated Closeout fix rounds" },
-  { id: "idle_capacity", label: "Runner slots are idle" },
+  { id: "issue_vm_delete_failing", label: "An issue VM could not be deleted at its provider" },
   { id: "issue_vm_oversize", label: "A repository requests an issue VM larger than available" },
   { id: "issue_vm_provider_refused", label: "A VM provider is paused" },
   { id: "issue_vm_setup_failing", label: "Issue VM setup is failing or stalled" },
@@ -34,6 +34,7 @@ export const ALERT_KINDS = [
   { id: "shared_failure_cause", label: "The same error affected multiple items" },
   { id: "startup_pause", label: "New starts are paused for a repository" },
   { id: "test_timeouts", label: "Closeout tests repeatedly timed out" },
+  { id: "work_without_driver", label: "An item has nothing scheduled to move it forward" },
   { id: "workspace_key_failed", label: "A workspace API key was refused or is used up" },
 ] as const;
 

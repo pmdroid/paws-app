@@ -1,7 +1,5 @@
 import { journalCaught } from "../journal";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
-import type { RunFileObjects } from "../run-files";
-import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
@@ -17,8 +15,6 @@ import {
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
   RunnerPackageStatusSchema,
-  RunnerInstalledSkillsSchema,
-  RunnerSkillSchema,
   RunnerSignInsSchema,
   withRejectedFields,
   withoutJournalTime,
@@ -34,10 +30,7 @@ const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
   filesystems: RunnerFilesystemsSchema.optional(),
   terminated: z.array(RunnerTerminationSchema).max(64).optional(),
-  capacity: z.number().int().min(1).max(16).optional(),
-  ceiling: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).optional(),
-  skills: RunnerInstalledSkillsSchema.optional(),
   runtimes: RunnerInstalledRuntimesSchema.optional(),
   agents: RunnerInstalledAgentsSchema.optional(),
   packages: RunnerPackageStatusSchema.optional(),
@@ -48,11 +41,6 @@ const heartbeat = RunnerHostStatusSchema.extend({
   liveAfter: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   accounts: RunnerAccountCapabilitySchema.optional(),
   signIns: RunnerSignInsSchema.optional(),
-  repositories: z
-    .array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/))
-    .max(256)
-    .nullable()
-    .optional(),
 });
 const grant = z.object({ commandId: id, generation });
 const event = z.object({
@@ -75,8 +63,6 @@ function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<
 export function createRunnerWorkHttp(
   work: RunnerWork,
   options: {
-    skillsRoot?: string;
-    skillObjects?: RunFileObjects;
     log?: (line: string) => void;
   } = {},
 ) {
@@ -98,13 +84,9 @@ export function createRunnerWorkHttp(
         const raw = await readBoundedJson(request, WORK_BODY_LIMIT);
         const parsed = heartbeat.parse(raw);
         const {
-          capacity,
-          ceiling,
-          skills,
           runtimes,
           agents,
           live,
-          repositories,
           terminated,
           liveAfter,
           accounts,
@@ -123,14 +105,10 @@ export function createRunnerWorkHttp(
         return jsonResponse(
           await work.heartbeat(
             runnerId,
-            capacity ?? 1,
             host,
-            ceiling,
-            skills,
             runtimes,
             agents,
             live,
-            repositories,
             terminated,
             liveAfter,
             accounts,
@@ -144,20 +122,6 @@ export function createRunnerWorkHttp(
           await readBoundedJson(request, WORK_BODY_LIMIT),
         );
         return jsonResponse(await work.refreshCredential(runnerId, input));
-      }
-      const download = /^\/v1\/skills\/([^/]+)\/([^/]+)$/.exec(path);
-      if (download && request.method === "GET" && options.skillsRoot) {
-        const skill = await work.skillBundle(
-          runnerId,
-          RunnerSkillSchema.shape.name.parse(decodeURIComponent(download[1]!)),
-          RunnerSkillSchema.shape.version.parse(decodeURIComponent(download[2]!)),
-          options.skillObjects !== undefined,
-        );
-        const file = await readSkillBundle(options.skillsRoot, skill, options.skillObjects);
-        if (file === null) return jsonResponse({ error: "Skill bundle is missing." }, 404);
-        return new Response(file, {
-          headers: { "content-type": "application/gzip", "cache-control": "no-store" },
-        });
       }
       const acknowledgment = /^\/v1\/commands\/([^/]+)\/ack$/.exec(path);
       if (acknowledgment && request.method === "POST") {

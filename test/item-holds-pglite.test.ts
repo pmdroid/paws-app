@@ -2,14 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   getItemCandidateSteps,
+  itemPhaseSourcesSteps,
   itemWaitSinceSteps,
   keepItemWaitsSteps,
   listItemHoldsSteps,
   listOverlapHoldAgesSteps,
+  pruneHoldIntervalsSteps,
   recordItemCandidateSteps,
   saveItemHolds,
   saveItemHoldsSteps,
   type Db,
+  type ItemHold,
 } from "../src/db";
 import { describePglite, insertWorkItem, type PgliteTestDb } from "./pglite-fixtures";
 
@@ -53,6 +56,57 @@ describePglite((open) => {
     expect(await db.run((q) => listItemHoldsSteps(q))).toEqual([overlap]);
   });
 
+  test("scheduler holds retain their line and age alongside the activity clock", async () => {
+    const holds = [
+      { itemId: "a", reason: "blocked", blockers: ["PAS-1", "PAS-2"] },
+      { itemId: "b", reason: "project", blockers: [] },
+      { itemId: "c", reason: "cap", blockers: [] },
+      { itemId: "d", reason: "slot", blockers: ["Waiting for its issue VM to start."] },
+      { itemId: "e", reason: "workspace", blockers: [] },
+      {
+        itemId: "f",
+        reason: "overlap",
+        blockers: ["PAS-1"],
+        files: ["src/main.ts"],
+        overlapBlockerId: "a",
+      },
+      { itemId: "g", reason: "paused", blockers: ["Fix the build first"] },
+    ] satisfies ItemHold[];
+    const ids = holds.map(({ itemId }) => itemId);
+    const db = await connect(open, ...ids);
+    await db.run((q) => itemWaitSinceSteps(q, "a", 1, 10));
+    await saveItemHolds(db, holds, 100);
+    expect(await saveItemHolds(db, holds, 200)).toEqual([]);
+    const rows = await db.run((q) => q.all(q.orm.select().from(q.t.waitRecord)));
+    expect(rows).toHaveLength(8);
+    expect(
+      rows
+        .filter((r) => r.since === 100)
+        .map((r) => r.line)
+        .sort(),
+    ).toEqual(
+      [
+        "blocked by PAS-1, PAS-2",
+        "its project has not released it yet",
+        "its owner already runs the most tasks at once",
+        "Waiting for its issue VM to start.",
+        "its workspace is not ready",
+        "waiting for PAS-1 to merge (both change main.ts)",
+        "Fix the build first",
+      ].sort(),
+    );
+    const phases = await db.run((q) => itemPhaseSourcesSteps(q, ids, 250));
+    for (const hold of holds)
+      expect(phases.holds.get(hold.itemId)).toEqual({
+        reason: hold.reason,
+        blockers: hold.blockers,
+        since: 100,
+      });
+    await saveItemHolds(db, [], 300);
+    expect(await db.run((q) => listItemHoldsSteps(q))).toEqual([]);
+    expect(await db.run((q) => itemWaitSinceSteps(q, "a", 1, 400))).toBe(10);
+  });
+
   test("concurrent hold writes in opposite orders both complete", async () => {
     const db = await connect(open, "a", "b", "c");
     const hold = (itemId: string) => ({ itemId, reason: "blocked" as const, blockers: ["PAS-1"] });
@@ -74,6 +128,7 @@ describePglite((open) => {
     ]);
     expect(await db.run((q) => listItemHoldsSteps(q))).toEqual([]);
     expect(await db.run((q) => saveItemHoldsSteps(q, [], 400))).toEqual([]);
+    await db.run((q) => pruneHoldIntervalsSteps(q, 450));
     await db.run((q) => saveItemHoldsSteps(q, [{ ...overlap, reason: "slot", blockers: [] }], 500));
     await db.run((q) => saveItemHoldsSteps(q, [overlap], 600));
     expect(await db.run((q) => listOverlapHoldAgesSteps(q))).toEqual(new Map([["a", 100]]));

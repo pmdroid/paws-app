@@ -1,3 +1,4 @@
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
 import { createHmac } from "node:crypto";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
@@ -62,10 +63,16 @@ test("repository access lists names without resolving them and requests secrets 
   const dir = scratchDirectory("paws-provider-");
   try {
     const calls: string[] = [];
-    const provider = createProvider(async (_, args) => {
-      calls.push(args.at(-1)!);
-      return "synthetic-value";
-    });
+    const provider = createProvider(async () => ({
+      secrets: {
+        async resolveAll(refs) {
+          calls.push(...refs);
+          const content = { secret: "synthetic-value", itemId: "demo", vaultId: "ci" };
+          return { individualResponses: Object.fromEntries(refs.map((ref) => [ref, { content }])) };
+        },
+      },
+      vaults: { list: async () => [] },
+    }));
     const settings = pluginSettings(db, async () => "workspace", { installations: [provider] });
     const id = "secrets-provider:1password" as const;
     await settings.update("admin", id, 0, {
@@ -782,6 +789,24 @@ async function scheduleFor(
   if (!result.ok) throw new Error(result.refusal.message);
   return result.schedule;
 }
+
+test("saved work and a scheduled proposal still wait silently after a week", async () => {
+  const db = await openStore();
+  const clock = new FakeClock(Date.UTC(2026, 9, 31, 12));
+  const saved = await saveWork(db, request({ actor: ADA, now: clock.now() }));
+  if (!saved.ok) throw new Error(saved.refusal.message);
+  const schedule = await scheduleFor(db, saved, { now: clock.now() });
+  clock.advance(schedule.nextOccurrence! - clock.now());
+  await runWorkScheduleOccurrence(db, { scheduleId: schedule.id, now: clock.now() });
+  await subscribeToReminders(db, ADA.workspaceId);
+  clock.advance(7 * DAY);
+  const report = await sweepLiveness(db, clock.now());
+  expect(report.items.map((row) => [row.state, row.driver])).toEqual([
+    ["proposed", "person"],
+    ["proposed", "person"],
+  ]);
+  expect(await reminders(db)).toEqual({ notes: [], events: [] });
+});
 
 test("one proposal per local occurrence", async () => {
   const db = await openStore();

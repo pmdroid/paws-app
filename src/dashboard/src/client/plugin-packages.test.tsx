@@ -28,6 +28,7 @@ const tracker = {
   label: "Acme Tracker",
   needs: ["network"],
   source: "npm" as "npm" | "clone" | "file",
+  sha256: "0123456789abcdef".repeat(4),
   rebuildable: false,
   installedAt: 1,
   state: "running" as const,
@@ -167,7 +168,9 @@ test("an admin checks a package, reads the warning and installs it once", async 
 test("an admin installs a file, and the page says that it came from one", async () => {
   listing.plugins = [{ ...tracker, source: "file" }];
   await open();
-  expect(text()).toContain("version 1.0.0 · installed from a file");
+  expect(text()).toContain(
+    "version 1.0.0 · installed from a file · build 0123456789ab · needs network.",
+  );
   const { package: name, version, id, kind, label, needs } = tracker;
   answers.push(() =>
     Response.json({ preview: { package: name, version, id, kind, label, needs } }),
@@ -431,6 +434,33 @@ test("someone who can't install sees the list without the form", async () => {
   expect(root.querySelectorAll("button")).toHaveLength(0);
 });
 
+test("the catalog connects agents with the providers offered by the workspace", async () => {
+  pages = [
+    {
+      id: "agent-provider:editor",
+      label: "Editor",
+      defaultProvider: {
+        current: "models",
+        choices: [
+          { id: "models", label: "Model service" },
+          { id: "alternative", label: "Alternative" },
+        ],
+      },
+    },
+    { id: "inference-provider:models", label: "Model service" },
+    { id: "inference-provider:alternative", label: "Alternative" },
+  ];
+  await open();
+  const hints = [...root.querySelectorAll("[data-plugin-group] .ds-hint")].map(
+    (el) => el.textContent,
+  );
+  expect(hints).toEqual([
+    "Inference provider · Editor",
+    "Coding agent · Model service",
+    "Inference provider · Editor",
+  ]);
+});
+
 test("every plugin shows once, under the job of its kind, and its name opens its page", async () => {
   const jobs: Record<(typeof PLUGIN_KINDS)[number], string> = {
     "issue-provider": "Trackers and code",
@@ -440,6 +470,7 @@ test("every plugin shows once, under the job of its kind, and its name opens its
     "model-catalog": "Agents and models",
     stage: "Checks",
     language: "Checks",
+    extension: "Checks",
     "vm-provider": "Machines",
     network: "Machines",
     "agent-tool": "Tools and secrets",

@@ -17,6 +17,7 @@ const setup = z.object({
   agent: flag,
   delegated: flag,
   local: flag.optional(),
+  dataFolder: text.optional(),
   workspacePays: flag.optional(),
   accountNeeds: z.array(account).optional(),
   plugins: z.object({ codeHost: plugin, agent: plugin, place: plugin }).optional(),

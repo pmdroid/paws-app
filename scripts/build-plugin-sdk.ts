@@ -26,6 +26,7 @@ const TYPES = [
   "option-text",
   "maker-provider",
   "extensions",
+  "extension-api",
   "connected-app",
   "language-api",
   "vm-api",

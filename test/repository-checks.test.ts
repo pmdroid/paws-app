@@ -128,7 +128,13 @@ async function opened(
     readConfig: async () => read,
     plugin: ({ id, stage }) => {
       configs.set(id, stage.config);
-      return verifyStageInfo([], { id, stage }, async () => "which isn't installed.");
+      return verifyStageInfo(
+        [],
+        { id, stage },
+        {
+          missing: async () => "which isn't installed.",
+        },
+      );
     },
   });
   const ask = (path: string, userId = "bea", init?: RequestInit) =>

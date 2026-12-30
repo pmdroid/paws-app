@@ -28,7 +28,6 @@ export type WorkspaceHook = {
   command: string;
   timeoutSeconds: number;
   agents: string[];
-  skill: string | null;
 };
 
 export function workspaceHookProblem(hook: Omit<WorkspaceHook, "id">): string | null {
@@ -56,7 +55,5 @@ export function workspaceHookProblem(hook: Omit<WorkspaceHook, "id">): string | 
     return `Set a timeout between 1 and ${HOOK_TIMEOUT_MAX_SECONDS} seconds.`;
   if (hook.agents.length === 0 || new Set(hook.agents).size !== hook.agents.length)
     return "Choose the agents the hook applies to.";
-  if (hook.skill !== null && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(hook.skill))
-    return "Choose a registered skill.";
   return null;
 }

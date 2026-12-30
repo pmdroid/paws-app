@@ -11,6 +11,7 @@ import parse, {
 import { buttonVariants } from "./ui/button";
 import { focusFilterOnSlash } from "./shortcuts";
 import { FilterField, GridRow, StatusGlyph } from "./ui/design";
+import { SettingsHelp } from "./ui/settings-help";
 import { Input } from "./ui/input";
 import { NativeSelect } from "./ui/native-select";
 import { Textarea } from "./ui/textarea";
@@ -265,6 +266,12 @@ function replace(node: DOMNode): ReactElement | undefined {
   const has = (...names: string[]) => names.some((value) => classes.has(value));
   const props = attributesToProps(attribs);
   delete props.style;
+  if (name === "button" && "popovertarget" in attribs) {
+    props.popoverTarget = attribs.popovertarget;
+    if ("popovertargetaction" in attribs) props.popoverTargetAction = attribs.popovertargetaction;
+    delete props.popovertarget;
+    delete props.popovertargetaction;
+  }
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());
@@ -774,6 +781,20 @@ const options: HTMLReactParserOptions = { replace };
 const designOptions: HTMLReactParserOptions = {
   replace(node) {
     if (!(node instanceof Element)) return;
+    if ("data-settings-help" in node.attribs) {
+      const tip = node.children.find(
+        (child) => child instanceof Element && child.attribs.role === "tooltip",
+      );
+      const text = tip instanceof Element && tip.children[0];
+      if (text && text.type === "text")
+        return (
+          <SettingsHelp
+            label={node.attribs["data-settings-help"]!}
+            text={text.data}
+            descriptionId={node.attribs["data-help-id"]}
+          />
+        );
+    }
     if (node.attribs.class === "ds-markup-slot")
       return <>{domToReact(node.children as DOMNode[], options)}</>;
     if (node.attribs.class === "ds-filter-field") {

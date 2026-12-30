@@ -6,13 +6,13 @@ import { runRunnerSteps } from "../src/runner-placement";
 import { recordPlacementRace } from "../src/scheduler";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 test("pinned items dispatch once their runner resumes and a race loop yields one pass", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair, queue, pass, workspace } = await workspaceWithRunners(db);
-    const runnerId = await pair("goldbox", 3, [REPOSITORY]);
+    const runnerId = await pair("goldbox");
     const items = ["a", "b", "c"];
     for (const itemId of items) {
       await queue(itemId);

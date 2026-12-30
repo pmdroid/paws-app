@@ -140,7 +140,7 @@ async function fixture(
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live) {
+      async heartbeat(_runtimes, _agents, live) {
         await reachable();
         renewed = live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false;
         reports.push((live ?? []).map((value) => value.runId));
@@ -163,7 +163,7 @@ async function fixture(
       },
       async pollCommands() {
         await reachable();
-        return { commands: pending, rejected: [], deniedRepositories: [] };
+        return { commands: pending, rejected: [] };
       },
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {
@@ -177,7 +177,7 @@ async function fixture(
       },
       async sendEvent(event) {
         await reachable();
-        events.push(event);
+        if (!(event.event.type === "progress" && event.event.preparation)) events.push(event);
         return { duplicate: false };
       },
       async answers() {

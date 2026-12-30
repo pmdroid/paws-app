@@ -26,7 +26,6 @@ function installedAgentView(provider: AgentWithSignIns): InstalledAgent {
     supports: {
       accountRules: own,
       extraUsage: own,
-      skills: provider.skills,
       hooks: provider.hooks,
       review: provider.review !== null,
     },

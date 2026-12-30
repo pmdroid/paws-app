@@ -5,7 +5,7 @@ import {
   agentsWith,
   installedName,
   loadAgents,
-  noAgentFor,
+  noHookAgent,
   refreshAgents,
 } from "./agents";
 import { renderMarkup } from "./theme";
@@ -24,17 +24,13 @@ export type WorkspaceHook = {
   command: string;
   timeoutSeconds: number;
   agents: string[];
-  skill: string | null;
 };
 
 export type HookListing = {
   hooks: WorkspaceHook[];
   events: { id: HookEvent; label: string }[];
-  skills: { name: string; agents: string[] }[];
   limit: number;
-  limitBytes?: number;
   notice?: string;
-  uploaded?: { skill: string; path: string; command: string };
 };
 
 type HookDraft = {
@@ -42,7 +38,6 @@ type HookDraft = {
   matcher: string;
   command: string;
   timeout: string;
-  skill: string;
   agents: string[];
 };
 
@@ -61,7 +56,6 @@ const PATH = "/api/settings/hooks";
 function hookCells(hook: WorkspaceHook, label: string, view: HookView): string[] {
   const details = [
     hook.matcher ? `Tools ${esc(hook.matcher)}` : "",
-    hook.skill ? `Skill ${esc(hook.skill)}` : "",
     `${hook.timeoutSeconds}s timeout`,
   ].filter(Boolean);
   return [
@@ -78,21 +72,9 @@ function addHookFold(view: HookView, data: HookListing): string {
     matcher: "",
     command: "",
     timeout: "60",
-    skill: "",
     agents: agentsWith(view.agents, "hooks"),
   };
   const disabled = view.busy === null ? "" : " disabled";
-  const megabytes = Math.round((data.limitBytes ?? 50 * 1024 * 1024) / (1024 * 1024));
-  const skills = data.skills.length
-    ? settingsRow(
-        {
-          label: "Script from a skill",
-          controlId: "hook-skill",
-          hint: "The command runs with $PAWS_SKILL_DIR set to the skill's installed folder.",
-        },
-        `<select id="hook-skill" name="hook-skill" aria-describedby="hook-skill-hint"><option value="">No skill</option>${data.skills.map((skill) => `<option value="${esc(skill.name)}"${draft.skill === skill.name ? " selected" : ""}>${esc(skill.name)}</option>`).join("")}</select>`,
-      )
-    : "";
   return settingsFold(
     { id: "hook-add", label: "Add a hook", value: "Run a command at a point in every new run" },
     `<form id="hook-add-form"><fieldset${disabled}>
@@ -112,12 +94,12 @@ function addHookFold(view: HookView, data: HookListing): string {
         {
           label: "Tool matcher",
           controlId: "hook-matcher",
-          hint: "Only for a hook before a tool call. Empty matches every tool.",
+          help: "Only for a hook before a tool call. Empty matches every tool.",
         },
         `<input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-hint">`,
       )}
       ${settingsRow(
-        { label: "Timeout", controlId: "hook-timeout", hint: "Stop the command after this long." },
+        { label: "Timeout", controlId: "hook-timeout", help: "Stop the command after this long." },
         settingsNumber({
           id: "hook-timeout",
           name: "hook-timeout",
@@ -128,21 +110,12 @@ function addHookFold(view: HookView, data: HookListing): string {
           hint: "Default 60",
         }),
       )}
-      ${skills}
       ${settingsRow(
         { label: "Agents", hint: "Only installed agents that can run hooks." },
-        agentChoices(view.agents, "hooks", draft.agents),
+        agentChoices(view.agents, draft.agents),
       )}
       <div class="settings-fold-actions"><button class="btn primary" type="submit">Add hook</button><button class="btn" data-variant="ghost" type="button" data-hook="cancel">Cancel</button></div>
-    </fieldset></form>
-    <form id="hook-upload-form"><fieldset${disabled}>${settingsRow(
-      {
-        label: "Upload a hook script",
-        controlId: "hook-upload",
-        hint: `One executable script, up to ${megabytes} MB. Paws stores it as a skill and fills in the command above; review it, then add the hook.`,
-      },
-      '<input id="hook-upload" name="hook-upload" type="file" aria-describedby="hook-upload-hint">',
-    )}</fieldset></form>`,
+    </fieldset></form>`,
   );
 }
 
@@ -169,25 +142,23 @@ export function renderHookSettings(view: HookView): string {
   const lead = data.hooks.length
     ? `<p class="ds-hint">These run alongside Paws's own Closeout hook.</p>`
     : "";
-  return `<section>${heading}<div class="settings-list">${table}${lead}${instructionsFeedback(view)}</div>${noAgentFor(view.agents, "hooks") || addHookFold(view, data)}</section>`;
+  return `<section>${heading}<div class="settings-list">${table}${lead}${instructionsFeedback(view)}</div>${noHookAgent(view.agents) || addHookFold(view, data)}</section>`;
 }
 
 async function hookRequest(
   engine: string,
   init: { method: "GET" } | { method: "POST"; body: unknown },
 ): Promise<HookListing> {
-  const upload = init.method === "POST" && init.body instanceof FormData;
   const response = await fetch(new URL(PATH, engine), {
     method: init.method,
     cache: "no-store",
     headers: {
       Accept: "application/json",
-      ...(init.method === "POST" ? { "x-paws-csrf": readCsrfToken(document) } : {}),
-      ...(init.method === "POST" && !upload ? { "Content-Type": "application/json" } : {}),
+      ...(init.method === "POST"
+        ? { "x-paws-csrf": readCsrfToken(document), "Content-Type": "application/json" }
+        : {}),
     },
-    ...(init.method === "POST"
-      ? { body: upload ? (init.body as FormData) : JSON.stringify(init.body) }
-      : {}),
+    ...(init.method === "POST" ? { body: JSON.stringify(init.body) } : {}),
   });
   const data = await response.json().catch((caughtError1) => {
     journalCaught(caughtError1, "hooks.hookRequest.json", null);
@@ -226,7 +197,6 @@ export function createHookSettings(): {
       matcher: field("hook-matcher"),
       command: field("hook-command"),
       timeout: field("hook-timeout"),
-      skill: field("hook-skill"),
       agents: [...form.querySelectorAll<HTMLInputElement>('[name="hook-agent"]:checked')].map(
         (input) => input.value,
       ),
@@ -250,23 +220,6 @@ export function createHookSettings(): {
       view.data = data;
       view.denied = false;
       view.notice = data.notice ?? null;
-      if (data.uploaded) {
-        const draft = view.draft ??
-          readDraft() ?? {
-            event: "after_edit",
-            matcher: "",
-            command: "",
-            timeout: "60",
-            skill: "",
-            agents: agentsWith(view.agents, "hooks"),
-          };
-        view.draft = {
-          ...draft,
-          command: data.uploaded.command,
-          skill: data.uploaded.skill,
-          agents: draft.agents.length ? draft.agents : agentsWith(view.agents, "hooks"),
-        };
-      }
       if (reset) {
         view.draft = undefined;
         view.busy = null;
@@ -298,8 +251,6 @@ export function createHookSettings(): {
   const submit = (event: Event) => {
     event.preventDefault();
     if (view.busy) return;
-    const form = event.target as HTMLFormElement;
-    if (form.id === "hook-upload-form") return;
     const draft = readDraft();
     if (!draft || !draft.command.trim() || draft.agents.length === 0) {
       view.draft = draft;
@@ -317,32 +268,16 @@ export function createHookSettings(): {
         command: draft.command,
         matcher: draft.matcher,
         timeoutSeconds: draft.timeout,
-        skill: draft.skill,
         agents: draft.agents,
       },
       true,
     );
-  };
-  const change = (event: Event) => {
-    const input = event.target as HTMLInputElement;
-    if (input.name !== "hook-upload" || !input.files?.length || view.busy || !engine) return;
-    const file = input.files[0]!;
-    const draft = readDraft();
-    const form = new FormData();
-    form.append("folder", file.name);
-    form.append("path", file.name);
-    form.append("file", file);
-    for (const agent of draft?.agents?.length ? draft.agents : agentsWith(view.agents, "hooks"))
-      form.append("agents", agent);
-    input.value = "";
-    void run("Uploading hook script…", form, false);
   };
   return {
     mount(next, nextEngine) {
       if (root === next && engine === nextEngine) return;
       root?.removeEventListener("click", click);
       root?.removeEventListener("submit", submit);
-      root?.removeEventListener("change", change);
       if (engine !== nextEngine) {
         generation += 1;
         view = { data: null, busy: null, error: null, notice: null };
@@ -351,7 +286,6 @@ export function createHookSettings(): {
       engine = nextEngine;
       root.addEventListener("click", click);
       root.addEventListener("submit", submit);
-      root.addEventListener("change", change);
       if (!engine) {
         view.error = "Connect to your Paws dashboard to manage hooks.";
         paint();

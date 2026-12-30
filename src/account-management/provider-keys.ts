@@ -213,16 +213,18 @@ export async function providerKeyRequest(
   request: Request,
   { workspaceId, userId, role }: WorkspacePrincipal,
   host: KeyHost,
-  { name, workspace }: { name: string; workspace: boolean },
+  { name, workspace, check }: { name: string; workspace: boolean; check: boolean },
 ) {
   const { store, secretsDir } = host;
   const owner = { workspaceId, ownerUserId: workspace ? null : userId };
   const now = () => host.now?.() ?? Date.now();
   const allowed = (q: Q) => stillWorkspaceAdminSteps(q, { workspaceId, userId });
+  if (check && request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const save = workspace ? contracts.saveWorkspace : contracts.save;
+  const action = check ? (workspace ? contracts.checkWorkspaceKey : contracts.checkKey) : save;
   const remove = workspace ? contracts.removeWorkspace : contracts.removeKey;
   const refused = () =>
-    send(request.method === "DELETE" ? contracts.removeWorkspace : contracts.saveWorkspace, 403, {
+    send(request.method === "DELETE" ? contracts.removeWorkspace : action, 403, {
       error: "Only workspace admins can manage workspace keys.",
     });
   if (workspace && !isWorkspaceAdmin(role)) return refused();
@@ -235,25 +237,42 @@ export async function providerKeyRequest(
     });
     return removed ? send(remove, 200, { ok: true }) : refused();
   }
-  if (request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
-  if (!secretsDir) return send(save, 503, { error: "Paws can't store keys here." });
+  if (!check && request.method !== "PUT") return json({ error: "Method not allowed" }, 405);
+  if (!secretsDir) return send(action, 503, { error: "Paws can't access keys here." });
   const provider = keyProviders(host).find(({ definition }) => definition.name === name);
   if (!provider)
-    return send(save, 404, { error: "This provider isn't installed or takes no API key." });
+    return send(action, 404, { error: "This provider isn't installed or takes no API key." });
   const { label } = provider;
   if (await store.run((q) => workspacePluginOffSteps(q, workspaceId, "inference-provider:" + name)))
-    return send(save, 409, {
+    return send(action, 409, {
       error: `${label} is off in this workspace. Turn it on under Plugins.`,
     });
   const agents = host.agents();
   if (!agentsWith(provider, agents).length)
-    return send(save, 409, { error: `No installed agent works with ${label}.` });
-  const { key } = await readBody(save, request, 24 * 1024);
+    return send(action, 409, { error: `No installed agent works with ${label}.` });
+  // Security: Only the session selects the owner. Check the saved key without returning or replacing it.
+  const key = check
+    ? await store.transaction(function* (q) {
+        yield* lockWorkspaceKeysSteps(q, workspaceId);
+        if (workspace && !(yield* allowed(q))) return false;
+        const accounts = yield* providerKeyAccountsSteps(q, owner, name);
+        return yield* savedProviderKeySteps(
+          q,
+          secretsDir,
+          accounts.map(({ id }) => id),
+        );
+      })
+    : (await readBody(save, request, 24 * 1024)).key;
+  if (key === false) return refused();
+  if (!key) return send(action, 404, { error: "No saved key for this provider." });
   const checked = await checkProviderKey(provider, key);
   if (checked === "refused")
-    return send(save, 400, { error: `This key was not accepted by ${label}.` });
+    return send(action, 400, { error: `This key was not accepted by ${label}.` });
   if (checked === "unreachable")
-    return send(save, 503, { error: `${label} could not be reached to check the key. Try again.` });
+    return send(action, 503, {
+      error: `${label} could not be reached to check the key. Try again.`,
+    });
+  if (check) return send(action, 200, { ok: true });
   const saved = await store.transaction(function* (q) {
     yield* lockWorkspaceKeysSteps(q, workspaceId);
     if (workspace && !(yield* allowed(q))) return false;

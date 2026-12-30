@@ -15,7 +15,7 @@ import { issueVmTable } from "./issue-vm-table";
 import type { IssueVmRow } from "./issue-vms";
 import { pluginLink } from "./plugin-requests";
 import { RestartPaws } from "./restart-paws";
-import { settingsFacts, settingsNumber, settingsStatus, settingsTable } from "./settings-markup";
+import { settingsFacts, settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
@@ -33,12 +33,11 @@ type Member = {
   grant: Grant | null;
 };
 type FailingDelete = { id: string; itemId: string; memberUserId: string; failure: string | null };
-type HostSize = Record<string, number | null>;
 type Host = {
   runnerId: string;
   vmHost: boolean;
-  settings: HostSize;
-  slots: { slots: number; reason: string };
+  cpuCount: number | null;
+  memoryTotalBytes: number | null;
 };
 const PROVIDERS_PATH = "/api/settings/vm-providers";
 const ORDER_PATH = "/api/settings/issue-vm/provider-order";
@@ -95,33 +94,6 @@ const LIMITS: LimitField[] = [
     fallback: `Default ${asleep(ISSUE_VM_DEFAULTS.deleteAfterHours)}`,
   },
 ];
-const SIZE = [
-  { key: "vmVcpus", label: "CPUs per VM", unit: "vCPU", min: 1, max: 32 },
-  { key: "vmMemoryGb", label: "Memory per VM", unit: "GB", min: 1, max: 128 },
-  { key: "vmDiskGb", label: "Disk per VM", unit: "GB", min: 10, max: 500 },
-  { key: "reserveVcpus", label: "CPUs kept for the host", unit: "vCPU", min: 0, max: 64 },
-  { key: "reserveMemoryGb", label: "Memory kept for the host", unit: "GB", min: 0, max: 256 },
-  { key: "slotCap", label: "Most VMs at once", unit: "optional", min: 1, max: 64 },
-] as const;
-const HOST_SIZES = [
-  "2/4/30",
-  "2/8/30",
-  "4/8/30",
-  "4/8/60",
-  "4/16/60",
-  "8/16/60",
-  "8/16/100",
-  "8/32/100",
-  "16/32/100",
-  "16/64/200",
-];
-const REASON: Record<string, string> = {
-  cpu: "limited by vCPU",
-  memory: "limited by memory",
-  disk: "limited by disk",
-  cap: "limited by the most VMs at once",
-  unknown: "the runner has not reported its CPUs and memory yet",
-};
 const GRANT_FORM = "issue-vm-grant-form";
 const HOST_FORM = "vm-host-add-form";
 const SPEND_LIMITS = [
@@ -161,13 +133,8 @@ const hourlyUsd = new Intl.NumberFormat("en-US", {
 });
 const perHour = (value: number) => `<strong>${hourlyUsd.format(value)}/hr</strong>`;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const machine = (size: string) => {
-  const [vcpus, memory, disk] = size.split("/");
-  return `${vcpus} vCPU / ${memory} GB / ${disk} GB disk`;
-};
 const catalogSize = ({ vcpus, memoryGb, diskGb }: CatalogSize) =>
-  machine(`${vcpus}/${memoryGb}/${diskGb}`);
-const hostField = (id: string, key: string) => `vm-host-${id}-${key}`;
+  `${vcpus} vCPU / ${memoryGb} GB / ${diskGb} GB disk`;
 const list = (items: string) => `<div class="settings-lines">${items}</div>`;
 const networkName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -257,7 +224,7 @@ export function createIssueVmSettings() {
         )
         .join("");
       const select = `<select id="${id}" name="${key}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default">${options}</select>`;
-      return [settingsRow({ label, controlId: id, hint }, defaulted(id, select, fallback))];
+      return [settingsRow({ label, controlId: id, help: hint }, defaulted(id, select, fallback))];
     });
     if (notes.limits) rows.push(settingsRow({ label: "Limits" }, note("limits")));
     return rows.length ? `${settingsSection("Who may use them")}${rows.join("")}` : "";
@@ -304,7 +271,7 @@ export function createIssueVmSettings() {
     });
     const hint = "What the ledger charges for cloud issue VMs of the usual size.";
     const hourly = usual.length
-      ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join(""))
+      ? settingsRow({ label: "Hourly prices", help: hint }, usual.map(list).join(""))
       : "";
     if (rows.length === 0) return `${hourly}${unlisted}`;
     return `${hourly}${settingsFold(
@@ -341,7 +308,7 @@ export function createIssueVmSettings() {
     const fields = SPEND_LIMITS.map(({ key, id, label, hint }) => {
       const value = spend![key].toFixed(2);
       return settingsRow(
-        { label, controlId: id, hint },
+        { label, controlId: id, help: hint },
         defaulted(
           id,
           `<div class="settings-number"><input id="${id}" name="${key}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(id, value))}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default"><span class="settings-unit">USD / month</span></div>`,
@@ -352,7 +319,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Cost")}${settingsRow(
       {
         label: "Everyone this month",
-        hint: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
+        help: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
       },
       `${vmSpendUsage({ month, spentUsd, monthlyLimitUsd: limit }, "The workspace's monthly limit is reached: no new cloud issue VMs start this month.")}${unavailable}`,
     )}${fields}${pricesRow(spend)}`;
@@ -363,7 +330,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Issue VMs in use")}${settingsRow(
       {
         label: "Live and recent",
-        hint: "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members see their own in Settings › VM costs.",
+        help: "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members see their own in Settings › VM costs.",
       },
       vms === null ? note("vms") : issueVmTable(vms, "Live and recent issue VMs"),
     )}`;
@@ -432,7 +399,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Extra usage")}${settingsRow(
       {
         label: "Grants",
-        hint: "Give one member a higher limit until a date. A grant replaces the default until it ends.",
+        help: "Give one member a higher limit until a date. A grant replaces the default until it ends.",
       },
       `${active}${grantForm()}${note("grants")}`,
     )}${usage}`;
@@ -453,53 +420,26 @@ export function createIssueVmSettings() {
     )}`;
   };
 
-  const hostValue = (host: Host, key: string) => {
-    const value = host.settings[key];
-    return value === null || value === undefined ? "" : String(value);
-  };
-  const vmSize = (value: (key: string) => string) =>
-    [value("vmVcpus"), value("vmMemoryGb"), value("vmDiskGb")].join("/");
-  const hostRow = (host: Host) => {
-    const id = host.runnerId;
-    const size = host.settings;
-    const current = vmSize((key) => hostValue(host, key));
-    const chosen = vmSize((key) => shown(hostField(id, key), hostValue(host, key)));
-    const sizes = [...new Set([current, ...HOST_SIZES])].sort((a, b) => {
-      const [x, y] = [a.split("/").map(Number), b.split("/").map(Number)];
-      return x[0]! - y[0]! || x[1]! - y[1]! || x[2]! - y[2]!;
-    });
-    const known = sizes.includes(chosen);
-    const options = sizes
-      .map(
-        (value) =>
-          `<option value="${value}"${value === chosen ? " selected" : ""}>${machine(value)}</option>`,
-      )
-      .join("");
-    const fields = SIZE.map(({ key, label, unit, min, max }) => {
-      const field = hostField(id, key);
-      return `<div data-saved-field="${esc(hostValue(host, key))}"><label for="${field}">${label}</label>${settingsNumber(
-        {
-          id: field,
-          name: field,
-          value: shown(field, hostValue(host, key)),
-          unit,
-          min,
-          max,
-          step: 1,
-          required: key !== "slotCap",
-        },
-      )}</div>`;
-    }).join("");
+  const hostRow = ({ runnerId: id, cpuCount, memoryTotalBytes }: Host) => {
+    const facts: [string, string][] = [
+      [
+        "Machine",
+        cpuCount === null || memoryTotalBytes === null
+          ? "The runner has not reported its CPUs and memory yet"
+          : `${cpuCount} vCPU / ${Math.round(memoryTotalBytes / 1024 ** 3)} GB memory`,
+      ],
+    ];
+    if (vms)
+      facts.push([
+        "Issue VMs",
+        `${vms.filter((vm) => vm.hostRunnerName === hostName(id) && vm.state !== "failed").length} in use`,
+      ]);
     return settingsRow(
       {
         label: hostName(id),
-        controlId: `vm-host-size-${id}`,
-        hint: "A Linux runner shared as a workspace host. This size sets its slots, and the disk of VMs whose repository asks for none. Reserves stay free for the host itself.",
+        help: "A Linux runner shared as a workspace host. Each repository asks for the size of its VMs in .agents/paws.yaml. Paws keeps 4 vCPU and 8 GB of the machine free for the host itself.",
       },
-      `<div class="settings-lines"><p data-slots="${id}">${plural(host.slots.slots, "slot")}, ${REASON[host.slots.reason] ?? esc(host.slots.reason)} · each VM ${machine(current)}</p></div>
-      <p class="settings-unit">Keeps ${plural(size.reserveVcpus ?? 0, "vCPU")} and ${size.reserveMemoryGb} GB for the host${size.slotCap ? `, at most ${plural(size.slotCap, "VM")}` : ""}.</p>
-      <select id="vm-host-size-${id}" data-host-size="${id}">${options}<option value="custom"${known ? "" : " selected"}>Custom size</option></select>
-      <details id="vm-host-edit-${id}"><summary>Custom size, reserves and most VMs</summary><div class="settings-vm-fields settings-vm-pairs">${fields}</div></details>`,
+      `<div data-vm-host="${esc(id)}">${settingsFacts(facts)}</div>`,
     );
   };
   const hostsSection = () => {
@@ -519,7 +459,7 @@ export function createIssueVmSettings() {
         ? settingsRow(
             {
               label: shownHosts.length ? "Another host" : "Hosts",
-              hint: "Run issue VMs on one of your own idle Linux runners.",
+              help: "Run issue VMs on one of your own idle Linux runners.",
             },
             more,
           )
@@ -543,7 +483,7 @@ export function createIssueVmSettings() {
     return settingsRow(
       {
         label: "Placement order",
-        hint: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
+        help: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
       },
       `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
     );
@@ -622,7 +562,7 @@ export function createIssueVmSettings() {
       {
         label: "Network",
         controlId: NETWORK,
-        hint: "How cloud issue VMs reach Paws. Automatic uses the network plugin that is installed and has its key. MicroVMs on your own VM hosts keep the address that Paws already has.",
+        help: "How cloud issue VMs reach Paws. Automatic uses the network plugin that is installed and has its key. MicroVMs on your own VM hosts keep the address that Paws already has.",
       },
       `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${settingsFacts(facts)}`,
     )}${restart ? `<div id="${NETWORK_RESTART}"></div>` : ""}${settingsRow(
@@ -636,7 +576,7 @@ export function createIssueVmSettings() {
       {
         label: "Preview host",
         controlId: PREVIEW_HOST,
-        hint: "The host name in links to a live preview. Empty uses the runner's address.",
+        help: "The host name in links to a live preview. Empty uses the runner's address.",
       },
       `<input id="${PREVIEW_HOST}" name="preview_host" value="${esc(shown(PREVIEW_HOST, preview))}" data-saved="${esc(preview)}" placeholder="Runner address" aria-describedby="${PREVIEW_HOST}-hint">`,
     )}`;
@@ -660,17 +600,11 @@ export function createIssueVmSettings() {
     return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
 
-  const editable = () =>
-    limits !== null || spend !== null || hosts.size > 0 || providers?.network !== undefined;
+  const editable = () => limits !== null || spend !== null || providers?.network !== undefined;
   const fields = () =>
-    [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])]
-      .map((field) => [field, field.dataset.saved!] as const)
-      .concat(
-        [...(root?.querySelectorAll<HTMLElement>("[data-saved-field]") ?? [])].map((wrap) => [
-          wrap.querySelector("input")!,
-          wrap.dataset.savedField!,
-        ]),
-      );
+    [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])].map(
+      (field) => [field, field.dataset.saved!] as const,
+    );
   const collect = () => {
     for (const [field, value] of fields())
       if (field.value === value) draft.delete(field.id);
@@ -855,28 +789,6 @@ export function createIssueVmSettings() {
         },
       });
     }
-    for (const { runnerId: id, vmHost } of hosts.values()) {
-      const ids = SIZE.map(({ key }) => hostField(id, key));
-      if (!vmHost || !changed(ids)) continue;
-      const body: Record<string, number> = {};
-      for (const { key, label, min, max } of SIZE) {
-        const text = value(hostField(id, key)).trim();
-        if (key === "slotCap" && text === "") continue;
-        const number = Number(text);
-        if (text === "" || !Number.isInteger(number) || number < min || number > max)
-          throw new Error(
-            `${label} on ${hostName(id)} must be a whole number from ${min} to ${max}.`,
-          );
-        body[key] = number;
-      }
-      found.push({
-        fields: ids,
-        done: `${hostName(id)} saved.`,
-        save: async () => {
-          hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", body));
-        },
-      });
-    }
     return found;
   };
   const save = async () => {
@@ -935,7 +847,7 @@ export function createIssueVmSettings() {
     } else if (form.matches("[data-add-host]")) {
       const id = input("vm-host-add").value;
       void run("hosts", "Runner now hosts microVMs.", async () => {
-        hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", {}));
+        hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT"));
       });
     }
   };
@@ -978,26 +890,6 @@ export function createIssueVmSettings() {
     if (target.id === "issue-vm-grant-member") recipient = target.value;
     const provider = target.dataset.providerOn;
     if (provider) return switchProvider(target as unknown as HTMLInputElement, provider);
-    const id = target.dataset.hostSize;
-    if (!id) return;
-    if (target.value === "custom") {
-      root!.querySelector(`#vm-host-edit-${id}`)?.setAttribute("open", "");
-      root!.querySelector<HTMLElement>(`#${hostField(id, "vmVcpus")}`)?.focus();
-      return;
-    }
-    const size = target.value.split("/");
-    for (const [index, key] of ["vmVcpus", "vmMemoryGb", "vmDiskGb"].entries())
-      root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value = size[index]!;
-  };
-  /* Invariant: Keeps a host's size list in step with its number fields without a repaint while typing. */
-  const input = (event: Event) => {
-    const id = /^vm-host-(.+)-vm(?:Vcpus|MemoryGb|DiskGb)$/.exec((event.target as Element).id)?.[1];
-    if (!id) return;
-    const select = root!.querySelector<HTMLSelectElement>(`#vm-host-size-${id}`)!;
-    const size = vmSize(
-      (key) => root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value,
-    );
-    select.value = [...select.options].some(({ value }) => value === size) ? size : "custom";
   };
   const clearGrant = () => {
     recipient = "";
@@ -1041,7 +933,7 @@ export function createIssueVmSettings() {
       await refreshMembers("Grant revoked.");
     });
   };
-  const listeners = { submit, reset, click, change, input };
+  const listeners = { submit, reset, click, change };
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;

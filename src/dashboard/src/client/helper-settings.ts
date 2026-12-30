@@ -114,8 +114,8 @@ const states = {
     `The workspace's ${esc(label!)} key has no credit left. Add credit with the provider, or replace the key under ${accounts()}. Paws checks the key again every 10 minutes.`,
   limit: () => "Monthly limit reached. Raise the limit or wait until next month.",
 };
-const row = (id: string, label: string, hint: string, control: string) =>
-  settingsRow({ label, controlId: "helper-" + id, hint }, control);
+const row = (id: string, label: string, help: string, control: string, hint?: string) =>
+  settingsRow({ label, controlId: "helper-" + id, help, hint }, control);
 
 const modelOptions = (data: Helpers, provider: string | null) =>
   (data.providers.find(({ name }) => name === provider)?.models ?? [])
@@ -172,9 +172,10 @@ function fields(data: Helpers) {
   ${settingsRow(
     {
       label: "Workspace key",
-      hint: "Helpers choose the kind of work and repository, describe repositories, group findings and suggest rules. The workspace's provider key pays for them, also when each member pays for their own work.",
+      hint: "The workspace pays for helper calls.",
+      help: "Helpers choose the kind of work and repository, group findings and suggest rules. The workspace's provider key pays for them even when members pay for coding. Without helpers, new work starts as a code task and Paws asks which repository to use.",
     },
-    `<p role="status">${states[data.status](data)}</p><p class="ds-hint">Without helpers, new work starts as a code task and Paws asks which repository to use.</p>`,
+    `<p role="status">${states[data.status](data)}</p>`,
   )}
   ${
     empty
@@ -184,10 +185,11 @@ function fields(data: Helpers) {
   ${row(
     "embedding",
     "Session search",
-    "Choosing an embedding model sends cleaned passages from past and future sessions and search queries to the selected provider. Calls count toward the monthly limit. Choose keyword search to erase stored embeddings.",
+    "The provider receives cleaned passages from past and future sessions and search queries. Calls count toward the monthly limit.",
     `<select id="helper-embedding" ${search.disabled ? "disabled" : ""}>${search.options}</select><p class="ds-hint" role="status" id="helper-search-note">${search.notice}</p>`,
+    "Embeddings send session text to the provider. Switching to keyword search erases stored embeddings.",
   )}
-  ${row("limit", "Monthly token limit", `${data.used.toLocaleString("en-US")} tokens used by helpers this month. Coding and review don't count. Resets on the first day of the month (UTC).`, `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`)}
+  ${row("limit", "Monthly token limit", "Coding and review don't count. Resets on the first day of the month (UTC).", `<input id="helper-limit" type="number" required min="0" step="1" value="${data.limit}">`, `${data.used.toLocaleString("en-US")} tokens used this month`)}
   ${row("enabled", "Enable helpers", "Turn off helper calls. Coding and review keep using the key.", `<input type="checkbox" id="helper-enabled" ${data.enabled ? "checked" : ""}> <button type="submit" class="btn primary">Save helpers</button>`)}`
   }
   </fieldset></form>`;

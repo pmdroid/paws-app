@@ -6,7 +6,6 @@ import {
   RunnerEventSchema,
   RunnerResultSchema,
   RunnerPackageRequestsSchema,
-  RunnerSkillManifestSchema,
 } from "../runner-protocol";
 import { identifier } from "./state";
 
@@ -20,8 +19,6 @@ export const RunnerHeartbeatSchema = z.strictObject({
   observedAt: timestamp.optional(),
   leases: z.array(z.strictObject({ ...assignment.shape, expiresAt: timestamp })),
   fenced: z.array(assignment),
-  concurrency: z.number().int().min(1).max(16).optional(),
-  skills: RunnerSkillManifestSchema.optional(),
   // Invariant: The exact text that Paws saved for this VM. The runner writes it unchanged.
   // Why: A list that can't be read must not cost the runner its leases.
   agents: z.string().max(AGENT_LIST_LIMIT).optional().catch(undefined),

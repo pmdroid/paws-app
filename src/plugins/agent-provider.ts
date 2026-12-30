@@ -56,12 +56,11 @@ export function validateAgentProvider(
   )
     throw new Error(`Incomplete agent provider "${name}".`);
   if (
-    typeof provider.skills !== "boolean" ||
     typeof provider.hooks !== "boolean" ||
     ![null, "command", "session"].includes(provider.review)
   )
     throw new Error(
-      `"${name}" doesn't say whether it takes skills and hooks and how it reviews. Install a version made for this Paws.`,
+      `"${name}" doesn't say whether it takes hooks and how it reviews. Install a version made for this Paws.`,
     );
   if (provider.reviewCommand !== undefined && provider.review !== "session")
     throw new Error(`"${name}" names a review command, but it doesn't review in a session.`);

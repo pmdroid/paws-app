@@ -54,6 +54,7 @@ const list = z.object({
   canManage: z.literal(true),
   admin: flag,
   offAgents: z.array(text),
+  requirements: z.record(RunnerAgentIdSchema, z.enum(["subscription", "api_key", "either"])),
   accounts: z.array(account),
   providers: z.array(provider),
   plugins: z.array(plugin).optional(),
@@ -193,6 +194,18 @@ export const accountContracts = {
     summary: "Save a personal provider key",
     request: pastedKey,
     responses: save,
+  }),
+  checkKey: route({
+    method: "POST",
+    path: "/api/runners/agent-accounts/provider-keys/:provider/check",
+    summary: "Check the current member’s saved provider key",
+    responses: save,
+  }),
+  checkWorkspaceKey: route({
+    method: "POST",
+    path: "/api/runners/agent-accounts/workspace/provider-keys/:provider/check",
+    summary: "Check the workspace’s saved provider key as an admin",
+    responses: { ...save, 403: errorBody },
   }),
   removeKey: route({
     method: "DELETE",

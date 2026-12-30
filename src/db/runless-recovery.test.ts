@@ -1,3 +1,4 @@
+import { pickUpWork } from "../../test/pickup";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../core";
@@ -12,7 +13,6 @@ import {
   insertQueuedItem,
   listJobs,
   markRun,
-  requeueOrphanedWork,
   type Db,
 } from "./index";
 import { seed } from "../../test/pglite-fixtures";
@@ -51,24 +51,24 @@ const runless = async (db: Db) =>
 
 test("a running item without an active run gets one fresh run from the sweep after 10 minutes", async () => {
   const { db, runId } = await runningWithoutRun();
-  expect(await requeueOrphanedWork(db, 1_000 + 9 * MINUTE)).toEqual([]);
+  expect(await pickUpWork(db, 1_000 + 9 * MINUTE)).toEqual([]);
   expect(await runless(db)).toEqual([]);
-  expect(await requeueOrphanedWork(db, 1_001 + 10 * MINUTE)).toEqual(["item"]);
+  expect(await pickUpWork(db, 1_001 + 10 * MINUTE)).toEqual(["item"]);
   const [job] = await runless(db);
   expect(job).toMatchObject({
     queue: JOB_KIND.resume,
     status: "pending",
     payload: { itemId: "item", runId, freshRun: true, reason: "orphaned" },
   });
-  expect(await requeueOrphanedWork(db, 1_001 + 20 * MINUTE)).toEqual([]);
+  expect(await pickUpWork(db, 1_001 + 20 * MINUTE)).toEqual([]);
   expect(await runless(db)).toHaveLength(1);
 });
 
 test("a second runless breach within the hour asks instead of restarting", async () => {
   const { db } = await runningWithoutRun();
-  expect(await requeueOrphanedWork(db, 1_001 + 10 * MINUTE)).toEqual(["item"]);
+  expect(await pickUpWork(db, 1_001 + 10 * MINUTE)).toEqual(["item"]);
   await finishJob(db, (await runless(db))[0]!.id, 1_001 + 10 * MINUTE);
-  expect(await requeueOrphanedWork(db, 1_002 + 20 * MINUTE)).toEqual([]);
+  expect(await pickUpWork(db, 1_002 + 20 * MINUTE)).toEqual([]);
   expect(await runless(db)).toHaveLength(1);
   expect((await getWorkItem(db, "item"))?.state).toBe("recovering");
   expect(
@@ -80,7 +80,7 @@ test("a second runless breach within the hour asks instead of restarting", async
 test("the sweep leaves a runless item alone while a start for it is pending", async () => {
   const { db } = await runningWithoutRun();
   await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: "item" }, now: 2_000 });
-  expect(await requeueOrphanedWork(db, 1_001 + 30 * MINUTE)).toEqual([]);
+  expect(await pickUpWork(db, 1_001 + 30 * MINUTE)).toEqual([]);
   expect(await runless(db)).toEqual([]);
 });
 
@@ -97,10 +97,10 @@ async function checking() {
 test("the first check with no finished job gets a five-minute grace period", async () => {
   const { db, clock, id } = await checking();
   clock.advance(5 * MINUTE - 1);
-  expect(await requeueOrphanedWork(db, clock.now())).toEqual([]);
-  clock.advance(2);
-  expect(await requeueOrphanedWork(db, clock.now())).toEqual([id]);
-  expect(await requeueOrphanedWork(db, clock.now())).toEqual([]);
+  expect(await pickUpWork(db, clock.now())).toEqual([]);
+  clock.advance(1);
+  expect(await pickUpWork(db, clock.now())).toEqual([id]);
+  expect(await pickUpWork(db, clock.now())).toEqual([]);
 });
 
 for (const current of [true, false]) {
@@ -119,7 +119,7 @@ for (const current of [true, false]) {
     });
     await applyWorkItemEvent(db, id, "reverify_requested", { now: clock.now() });
     clock.advance(6 * MINUTE);
-    expect(await requeueOrphanedWork(db, clock.now())).toEqual(current ? [] : [id]);
+    expect(await pickUpWork(db, clock.now())).toEqual(current ? [] : [id]);
   });
 }
 
@@ -162,7 +162,31 @@ for (const kind of ["gone", "live", "expired start", "expired reverify"]) {
       }
     }
     clock.advance(6 * MINUTE);
-    const picked = await requeueOrphanedWork(db, clock.now());
+    const picked = await pickUpWork(db, clock.now());
     expect(picked).toEqual(kind === "gone" || kind === "expired start" ? [id] : []);
   });
 }
+
+test.each([true, false])(
+  "a leased reverify owns only its waiting run (same run %s)",
+  async (same) => {
+    const { db, clock, id, run } = await checking();
+    const job = await enqueueJob(db, {
+      queue: JOB_KIND.reverify,
+      payload: { itemId: id, verificationWaitRunId: same ? run.id : "other" },
+      now: clock.now(),
+    });
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.job)
+        .set({ status: "running", lockedUntil: clock.now() + 20 * MINUTE, lockedBy: "worker" })
+        .where(eq(q.t.job.id, job)),
+    );
+    await applyWorkItemEvent(db, id, "reverify_requested", { now: clock.now() });
+    clock.advance(6 * MINUTE);
+    expect(await pickUpWork(db, clock.now())).toEqual(same ? [] : [id]);
+    expect(
+      (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.status === "pending"),
+    ).toHaveLength(same ? 0 : 1);
+  },
+);

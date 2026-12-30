@@ -36,7 +36,6 @@ export default defineRule({
     "docs/github-app.md",
     "docs/improvement-review.md",
     "docs/linear-agent-sessions.md",
-    "docs/local-skills.md",
     "docs/new-installation.md",
     "docs/plugins.md",
     "docs/postgres.md",

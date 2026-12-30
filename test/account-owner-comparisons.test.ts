@@ -46,6 +46,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/runners.ts": { count: 7, why: "permission: the runner owner's membership, teams and name" },
   "db/setup-facts.ts": { count: 1, why: "credit: a member's own work" },
   "db/storage-snapshots.ts": { count: 1, why: "permission: the runner owner is still a member" },
+  "db/wait-record.ts": {
+    count: 1,
+    why: "permission: a shared answer can affect only the same member’s work in the same repository",
+  },
   "db/workspace-pay-sign-outs.ts": {
     count: 1,
     why: "permission: a member's sign-in stays while work they pay for runs",

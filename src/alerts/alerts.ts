@@ -19,6 +19,7 @@ import {
   mergedPathsSinceSteps,
   metricMinutesSteps,
   listStartupPausesSteps,
+  stuckIssueVmDeletesSteps,
   stuckOverlapHoldersSteps,
   quotaExhaustionFactsSteps,
   questionAlertFactsSteps,
@@ -42,6 +43,7 @@ import {
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
+import { itemDriversSteps } from "../liveness";
 import type { CodeHostPlugin, PluginId } from "../plugins";
 import { formatBytes, JOB_KIND, normalizeFailure, policyOutageCause } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
@@ -50,7 +52,7 @@ import { closeoutLatencyAlerts } from "./closeout-latency";
 
 const MINUTE_MS = 60_000;
 const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
-const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];
+const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_quiet"];
 export const RUNNER_4XX_THRESHOLD = 30;
 export const RUNNER_4XX_WINDOW_MS = 10 * MINUTE_MS;
 const CONNECTION_MISSING_WINDOW_MS = 10 * MINUTE_MS;
@@ -59,8 +61,6 @@ export const REPEATED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const TEST_TIMEOUT_THRESHOLD = 3;
 export const TEST_TIMEOUT_WINDOW_MS = 2 * 60 * MINUTE_MS;
 export const DEAD_OUTBOX_WINDOW_MS = 60 * MINUTE_MS;
-export const IDLE_FREE_SLOTS = 2;
-export const IDLE_WINDOW_MS = 30 * MINUTE_MS;
 export const SHARED_FAILURE_ITEMS = 2;
 export const SHARED_FAILURE_WINDOW_MS = 24 * 60 * MINUTE_MS;
 export const MERGE_STALL_WARNING_MS = 45 * MINUTE_MS;
@@ -201,24 +201,6 @@ function deadOutbox(
     since: Math.min(...group.at),
     count: group.at.length,
   }));
-}
-
-function idleCapacity(
-  facts: { queuedNow: boolean; lastQueuedAt: number | null; freeSlots: number },
-  now: number,
-): Alert[] {
-  if (facts.freeSlots < IDLE_FREE_SLOTS || facts.queuedNow) return [];
-  if (facts.lastQueuedAt !== null && facts.lastQueuedAt > now - IDLE_WINDOW_MS) return [];
-  return [
-    {
-      id: "idle_capacity",
-      severity: "info",
-      title: `${facts.freeSlots} runner slots are free and nothing is queued`,
-      detail: `No item has been queued for ${IDLE_WINDOW_MS / MINUTE_MS} minutes.`,
-      since: facts.lastQueuedAt ?? now - IDLE_WINDOW_MS,
-      count: facts.freeSlots,
-    },
-  ];
 }
 
 function duration(ms: number): string {
@@ -862,14 +844,18 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys, budget } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget, stuckDeletes, drivers } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [], budget: [] };
+    if (id === null)
+      return { oversize: [], holds: [], keys: [], budget: [], stuckDeletes: [], drivers: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
       budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
+      stuckDeletes: yield* stuckIssueVmDeletesSteps(q, id),
+      drivers: (yield* itemDriversSteps(q, now, { workspaceId: id, codeHostMissing: !codeHost }))
+        .items,
     };
   });
   const failures = await db.run((q) =>
@@ -929,6 +915,21 @@ export async function readAlerts(
       : []),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
+    ...drivers.flatMap((item): Alert[] => {
+      if (item.driver !== "none") return [];
+      const since = Math.max(item.since, item.lastProgressAt ?? item.since);
+      if (now - since < MINUTE_MS) return [];
+      return [
+        {
+          id: `work_without_driver:${item.itemId}`,
+          severity: "warning",
+          title: `${item.key} has nothing scheduled to move it forward`,
+          detail:
+            "Paws has no active job, runner, open question or recorded wait for this item. Check its activity.",
+          since,
+        },
+      ];
+    }),
     ...runnerHttp4xx(metrics),
     ...(codeHost
       ? [
@@ -939,7 +940,6 @@ export async function readAlerts(
     ...repeatedFailures(facts.jobs),
     ...testTimeouts(facts.testTimeouts),
     ...deadOutbox(facts.deadOutbox),
-    ...idleCapacity(facts, now),
     ...agentQuotaExhausted(quota, now),
     ...mergeStalled(merges, now),
     ...stuck
@@ -971,6 +971,15 @@ export async function readAlerts(
       detail: `${status === ISSUE_VM_NETWORK_HOLD_STATUS ? "" : `${provider} said: `}${message.replace(/\.?$/, ".")} Paws creates no ${provider} VMs until ${utcWhen(until)}, and items wait or use another provider.`,
       since,
     })),
+    ...stuckDeletes.map(
+      ({ id, itemId, provider, failure, deleteFailures, releasedAt, stateAt }): Alert => ({
+        id: `issue_vm_delete_failing:${id}`,
+        severity: "warning",
+        title: `${provider} issue VM ${id} could not be deleted and may still cost money`,
+        detail: `The VM for ${itemId}: Paws released its item and budget place after the delete failed ${deleteFailures} times, and keeps retrying. The VM may still exist at ${provider} and cost money.${failure ? ` Last error: ${failure}` : ""}`,
+        since: releasedAt ?? stateAt,
+      }),
+    ),
     ...sharedCheckFailures(failures, passes, now, fixes),
     ...sharedFailureCauses(causes, now),
     ...reviews.map(({ agent, model, message, since, count }): Alert => ({

@@ -3,7 +3,9 @@ import type { RunnerAccountLimit } from "../core";
 import { journal, journalCaught } from "../journal";
 import {
   JOB_KIND,
+  WAIT_REASONS,
   untilAborted,
+  holdLine,
   holdsExecution,
   isLocalRepository,
   isTerminalWorkItemState,
@@ -50,7 +52,6 @@ import {
   schedulingProjectLead,
   type SchedulerItem,
   latestCandidatePathsSteps,
-  requeueOrphanedWorkSteps,
   releaseStrandedQueuedRunsSteps,
   requeueUnplacedRunsSteps,
   runnerCapacityWait,
@@ -67,6 +68,10 @@ import {
   RUNNER_FULL,
   type ConflictProneRule,
   type ItemHold,
+  type QueueHold,
+  clearWaitSteps,
+  closeHoldIntervalSteps,
+  listRunnerSetupHoldsSteps,
   listPolicyOutagesSteps,
   runnerVerdictsMissing,
   runnerVerdictsMissingLine,
@@ -88,7 +93,6 @@ import { createAdmission, type Admission as StartAdmission, type ItemAdmission }
 import {
   itemWaitsSteps,
   keepQueuedWaitsSteps,
-  overlapLine,
   postConflictHoldsSteps,
   type ItemWait,
 } from "./waits";
@@ -111,6 +115,7 @@ type Admission = {
 };
 export type IssueVmPlacement = { runnerId: string } | { wait: string } | { prepare: true };
 export type SchedulerOptions = {
+  queueStartTimeoutHours?: number;
   now?: number;
   issueVm?: (
     q: Q,
@@ -143,26 +148,6 @@ export type SchedulerOptions = {
 };
 
 const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
-
-const HOLD_LINES: Record<ItemHold["reason"], string> = {
-  blocked: "blocked by another issue",
-  project: "its project has not released it yet",
-  cap: "its owner already runs the most tasks at once",
-  slot: "no free slot on any runner",
-  workspace: "its workspace is not ready",
-  overlap: "waiting for other work that changes the same files to merge",
-  paused: "new starts in its repository are paused",
-};
-
-function holdLine(hold: ItemHold): string {
-  if (hold.reason === "overlap" && hold.blockers.length)
-    return overlapLine(hold.blockers[0]!, hold.files ?? [], hold.start);
-  if ((hold.reason === "slot" || hold.reason === "paused") && hold.blockers[0])
-    return hold.blockers[0];
-  return hold.reason === "blocked" && hold.blockers.length
-    ? `blocked by ${hold.blockers.join(", ")}`
-    : HOLD_LINES[hold.reason];
-}
 
 type Overlap = { blocker: Item; files: string[]; start?: true };
 
@@ -377,11 +362,10 @@ function hostRefusals(verdicts: readonly ItemRunnerVerdicts[]): RunnerHostRefusa
         entry.all = false;
         continue;
       }
-      entry.refusals.set(`${repository}:${answer.hostConfig}`, {
+      entry.refusals.set(repository, {
         runnerId: answer.id,
         runnerName: answer.name,
         repository,
-        kind: answer.hostConfig,
         agent,
       });
     }
@@ -607,6 +591,19 @@ async function admit(
     }
     const starts: { item: Item; start: StartAdmission; pause?: string }[] = [];
     const policyHolds = new Map<string, string>();
+    const additional: QueueHold[] = [];
+    const queued = new Set(
+      items
+        .filter((item) => item.state === "queued" && !item.cancelRequested && !item.absent)
+        .map((item) => item.id),
+    );
+    const setupWait = (itemId: string, signIn: boolean) => {
+      const reason = signIn ? "sign_in" : "runner_setup";
+      additional.push({ itemId, reason, line: WAIT_REASONS[reason].line });
+    };
+    if (items.some((item) => item.setupHeld))
+      for (const hold of yield* listRunnerSetupHoldsSteps(q))
+        if (queued.has(hold.itemId)) setupWait(hold.itemId, hold.reason !== "no-runner");
     const outages = new Map(
       (yield* listPolicyOutagesSteps(q)).map((row) => [row.repository.toLowerCase(), row]),
     );
@@ -615,17 +612,21 @@ async function admit(
      * `runner_setup.check` job ends it, after a runner write, never this tick.
      */
     for (const item of items)
-      if (item.state === "queued" && !item.cancelRequested && !item.absent && !item.setupHeld) {
+      if (queued.has(item.id) && !item.setupHeld) {
         const provisional =
           item.owner === null ? options.admissionRepository?.(item.id, item.version) : undefined;
         const repository = repositoryName(item, provisional);
         const outage = outages.get(repository);
-        if (options.codeHostMissing && repository && !isLocalRepository(repository))
-          policyHolds.set(
-            item.id,
-            `item ${item.identifier ?? item.id} held: ${repository} needs the GitHub plugin, which isn't running`,
-          );
-        else if (outage) {
+        if (options.codeHostMissing && repository && !isLocalRepository(repository)) {
+          const line = `${repository} needs the GitHub plugin, which isn't running`;
+          policyHolds.set(item.id, `item ${item.identifier ?? item.id} held: ${line}`);
+          additional.push({
+            itemId: item.id,
+            reason: "code_host_missing",
+            line,
+            detail: { repository },
+          });
+        } else if (outage) {
           const label =
             outage.path === ".agents/closeout.yaml" ? "Closeout policy" : `\`${outage.path}\``;
           const cause = policyOutageCause(outage, options.codeHostLabel);
@@ -635,6 +636,12 @@ async function admit(
             unreadable: `${outage.repository} has no usable ${label} on main (${cause}); Paws starts it once main has one`,
           }[outage.reason];
           policyHolds.set(item.id, `item ${item.identifier ?? item.id} held: ${why}`);
+          additional.push({
+            itemId: item.id,
+            reason: "policy_outage",
+            line: why,
+            detail: { repository },
+          });
         } else {
           const start = yield* isolate(item.id, (tx) => admission.steps.canStart(tx, item.id));
           if (start) starts.push({ item, start });
@@ -1039,7 +1046,10 @@ async function admit(
           !verdict?.runnerHold &&
           !(yield* canUseVm(item.id)))
       ) {
-        if (!failed.has(item.id)) setup.add(item.id);
+        if (!failed.has(item.id)) {
+          setup.add(item.id);
+          setupWait(item.id, readiness === "no-agent-account");
+        }
       }
     }
     const vmWaits = new Map<string, string>();
@@ -1155,6 +1165,8 @@ async function admit(
           outcomes.set(item.id, "slot");
           return null;
         }
+        if ((yield* clearWaitSteps(tx, item.id, null, now)).length)
+          yield* closeHoldIntervalSteps(tx, item.id, now);
         yield* cancelPendingItemJobsSteps(tx, JOB_KIND.start, item.id, now);
         const handoff = options.handoffForItem
           ? yield* options.handoffForItem(tx, item.id)
@@ -1314,36 +1326,65 @@ async function admit(
                 : [],
         });
     for (const { item, capped } of waiting) {
+      if (projectWait.has(item.id)) {
+        additional.push({
+          itemId: item.id,
+          reason: "project_limit",
+          line: waitingFor.get(item.id)!.text,
+        });
+        continue;
+      }
       const noRunner = capped ? null : yield* noRunnerLine(item.id);
       holds.push({
         itemId: item.id,
         reason: capped ? "cap" : "slot",
+        ...(waitingFor.get(item.id)?.kind === "quota"
+          ? { queueReason: "usage_limit", until: waitingFor.get(item.id)?.until }
+          : {}),
         blockers: noRunner === null ? [] : [noRunner],
       });
     }
-    for (const [itemId, wait] of vmWaits) holds.push({ itemId, reason: "slot", blockers: [wait] });
+    for (const [itemId, wait] of vmWaits)
+      holds.push({ itemId, reason: "slot", queueReason: "issue_vm", blockers: [wait] });
     for (const row of saved) {
       if (row.capacityWait === null || byId.get(row.itemId)?.state !== "queued") continue;
-      if (!held.some((entry) => entry.itemId === row.itemId)) continue;
+      if (
+        !held.some((entry) => entry.itemId === row.itemId) ||
+        additional.some((entry) => entry.itemId === row.itemId)
+      )
+        continue;
       const wait = runnerCapacityWait({ capacityWait: JSON.parse(row.capacityWait) });
       if (!wait) continue;
       holds.push({
         itemId: row.itemId,
         reason: "slot",
+        queueReason: wait.runnerFault
+          ? "runner_fault"
+          : wait.reason || wait.modelProbe
+            ? "model"
+            : "capacity",
         blockers: [
-          wait.runnerIds.length
-            ? "Waiting for a free runner"
-            : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item"),
+          wait.reason ??
+            (wait.runnerIds.length
+              ? "Waiting for a free runner"
+              : ((yield* noRunnerLine(row.itemId)) ?? "No runner can take this item")),
         ],
       });
     }
     for (const wait of yield* usageLimitWaitsSteps(q)) {
       const at = holds.findIndex((hold) => hold.itemId === wait.itemId);
-      if (overlaps.has(wait.itemId) || (at >= 0 && holds[at]!.reason !== "slot")) continue;
+      if (
+        additional.some((entry) => entry.itemId === wait.itemId) ||
+        overlaps.has(wait.itemId) ||
+        (at >= 0 && holds[at]!.reason !== "slot")
+      )
+        continue;
       if (at >= 0) holds.splice(at, 1);
       holds.push({
         itemId: wait.itemId,
         reason: "slot",
+        queueReason: "usage_limit",
+        until: wait.until ?? undefined,
         blockers: [usageLimitLine(agentLabel(q, wait.agent), wait.until)],
       });
     }
@@ -1363,6 +1404,16 @@ async function admit(
         const found = yield* verdictsFor(item.id);
         if (found) verdicts.push(found);
       }
+    if (failed.size) {
+      const accounted = new Set([...held, ...holds, ...additional].map((entry) => entry.itemId));
+      for (const itemId of failed)
+        if (queued.has(itemId) && !accounted.has(itemId))
+          additional.push({
+            itemId,
+            reason: "admission_failed",
+            line: WAIT_REASONS.admission_failed.line,
+          });
+    }
     yield* saveQueuePositionsSteps(
       q,
       line,
@@ -1376,7 +1427,13 @@ async function admit(
       waitingFor,
     );
     const changes: string[] = [];
-    for (const change of yield* saveItemHoldsSteps(q, holds, now)) {
+    for (const change of yield* saveItemHoldsSteps(
+      q,
+      holds,
+      now,
+      additional,
+      options.queueStartTimeoutHours,
+    )) {
       const name =
         byId.get(change.itemId)?.identifier ??
         (yield* itemKeySteps(q, change.itemId)) ??
@@ -1494,7 +1551,6 @@ export async function registerRecoveryJobs(jobs: JobLoop, requestExecution: () =
     [
       "work.recovery",
       [
-        requeueOrphanedWorkSteps,
         requeueUnplacedRunsSteps,
         (q, now, signal) => releaseStrandedQueuedRunsSteps(q, now, undefined, signal),
       ],

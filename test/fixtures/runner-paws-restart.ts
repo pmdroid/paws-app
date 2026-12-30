@@ -374,15 +374,12 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       },
     },
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       reachable();
       heartbeats++;
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
-        skills,
         runtimes,
         agents,
         live,
@@ -398,7 +395,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {
@@ -424,7 +421,10 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       reachable();
       const receipt = await services.work.event({ runnerId, token, ...event });
       if (receipt.duplicate) duplicateEvents++;
-      if (!lostEventReceipts.has(`${event.runId}:${event.generation}`)) {
+      if (
+        !(event.event.type === "progress" && event.event.preparation) &&
+        !lostEventReceipts.has(`${event.runId}:${event.generation}`)
+      ) {
         lostEventReceipts.add(`${event.runId}:${event.generation}`);
         throw new RunnerRequestError(503, "POST", "/events");
       }

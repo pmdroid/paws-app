@@ -823,7 +823,7 @@ test("a token that doesn't decrypt fails the token command and leaves no token f
 });
 
 test("a second startInstall or enroll puts the config it computes now over an earlier attempt's", async () => {
-  const OLD = `${JSON.stringify({ controlPlaneUrl: "https://paws.example.com", allowedRepositories: [] })}\n`;
+  const OLD = `${JSON.stringify({ controlPlaneUrl: "https://paws.example.com", conversationConcurrency: 4 })}\n`;
   for (const second of ["startInstall", "enroll"] as const) {
     const vm = localVm();
     const { installed } = vm;

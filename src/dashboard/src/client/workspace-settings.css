@@ -363,20 +363,50 @@
   pointer-events: none;
 }
 
+.workspace-trail:has(+ .workspace-tabs) {
+  margin-bottom: 0;
+}
 .workspace-tabs {
   margin-bottom: var(--s-3);
-  border-bottom: var(--hair);
-  display: flex;
-  gap: var(--s-5);
-  overflow: auto;
 }
-.workspace-tabs a {
-  white-space: nowrap;
+:is(.workspace-detail, .repository-policy) .inner-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 23px;
+  border-bottom: 1px solid var(--g4);
+}
+.inner-tabs :is(a, button) {
+  padding: 12px 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  line-height: 20px;
+  color: var(--g7);
+  font-size: var(--t-body);
+  font-weight: 500;
+}
+.inner-tabs :is(a, button):is(:hover, :focus-visible) {
+  color: var(--g9);
+  border-color: var(--g5);
+}
+.inner-tabs :is(a, button)[aria-current="page"] {
+  color: var(--g9);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+@container (max-width: 660px) {
+  :is(.workspace-detail, .repository-policy) .inner-tabs {
+    gap: 0 17px;
+  }
+  .inner-tabs button {
+    padding: 9px 0;
+  }
 }
 .workspace-detail .settings-head:has(> #settings-head-actions:empty) {
   display: none;
 }
-.workspace-home-settings {
+.workspace-home-settings,
+.ws-layout:has(.plugin-catalog, #plugin-page) {
   .ws-layout > aside .ws-facts {
     margin: 10px 0;
   }
@@ -410,9 +440,6 @@
   .item-link + .ds-settings-section {
     margin-top: 23px;
   }
-  .ws-layout > aside h2 {
-    letter-spacing: -0.018em;
-  }
   .ws-layout > aside .ws-facts {
     margin: 10px 0;
   }
@@ -426,16 +453,38 @@
     font-size: var(--t-meta);
   }
 }
+.workspace-detail #plugin-head .settings-head,
+.workspace-detail .settings-head:has([data-packages-action]),
+.plugin-catalog .settings-head {
+  padding-bottom: var(--s-4);
+  border-bottom: var(--hair);
+}
+.workspace-detail #plugin-head .settings-head .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border: var(--hair);
+  border-radius: var(--radius-m);
+  font-size: var(--t-body);
+  font-weight: 500;
+  color: var(--g8);
+}
+.workspace-detail #plugin-head .settings-head .btn:hover {
+  background: var(--g2);
+}
+.workspace-detail .settings-head button[data-packages-action] {
+  min-height: 32px;
+}
 .plugin-catalog {
-  .settings-head {
-    padding-bottom: var(--s-4);
-  }
   .plugin-search {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--s-3);
-    margin: 20px 0;
+    padding: 21px 0 12px;
+    flex-wrap: wrap;
     strong {
       font-size: var(--t-head);
       font-weight: 600;
@@ -448,10 +497,18 @@
       padding: 0 10px;
     }
   }
+  .plugin-search + [data-plugin-group] .ds-settings-section {
+    margin-top: 6px;
+  }
+  [data-plugin-group] .ds-settings-section {
+    margin: 22px 0 7px;
+    letter-spacing: -0.016em;
+  }
   [data-plugin-group] .ds-setting {
     position: relative;
     padding: 13px 0 13px 30px;
     grid-template-columns: minmax(0, 1fr) auto;
+    gap: 13px;
     border-top: 0;
     border-bottom: var(--hair);
     a {
@@ -484,7 +541,10 @@
       align-items: center;
       flex-wrap: wrap;
       justify-content: end;
-      gap: 10px;
+      gap: 13px;
+    }
+    .settings-panel-actions .flag svg {
+      stroke-width: 1.8;
     }
     .settings-panel-actions :is(button, input, label) {
       position: relative;
@@ -497,9 +557,19 @@
     display: none;
   }
 }
-.plugin-name {
-  font-weight: 550;
-  margin-inline-start: 12px;
+.ws-layout:has(.plugin-catalog) > aside {
+  .ws-link {
+    margin-top: 9px;
+  }
+  .ws-facts {
+    margin: 10px 0;
+  }
+  .ws-facts > div {
+    gap: var(--s-3);
+  }
+  h2 {
+    margin-bottom: 8px;
+  }
 }
 
 @container (max-width:660px) {
@@ -528,4 +598,41 @@
   :is(.workspace-home-settings, .project-controls) .ws-layout .item-extra .flag svg {
     display: none;
   }
+}
+
+@container (max-width: 620px) {
+  .plugin-catalog .plugin-search input {
+    width: 100%;
+  }
+  .workspace-detail #page-content .ws-layout .plugin-catalog [data-plugin-group] .ds-setting {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    gap: 9px;
+    padding-inline-start: 26px;
+  }
+  .plugin-catalog .settings-panel-actions {
+    max-width: 112px;
+  }
+  .plugin-catalog .settings-panel-actions .flag {
+    font-size: 11px;
+  }
+}
+@media (max-width: 395px) {
+  .plugin-catalog .settings-panel-actions .flag svg {
+    display: none;
+  }
+}
+
+.ws-audit-details {
+  margin-top: var(--s-4);
+  font-size: var(--t-meta);
+}
+.ws-audit-details summary {
+  cursor: pointer;
+  color: var(--g7);
+}
+.ws-audit-details[open] summary {
+  margin-bottom: var(--s-2);
+}
+.ws-layout .plugin-address {
+  overflow-wrap: anywhere;
 }

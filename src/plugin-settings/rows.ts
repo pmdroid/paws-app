@@ -38,6 +38,13 @@ export function pluginSettingsKey(pluginId: string, workspaceId: string | null) 
   return PREFIX + (workspaceId === null ? "installation:" : `workspace:${workspaceId}:`) + pluginId;
 }
 
+/* Why: The plugin and workspace that a setting's key names, or null for a key of another kind. */
+export function pluginSettingsOwner(key: string) {
+  const [, workspaceId = null, pluginId] =
+    /^plugin-settings\.v1:(?:installation|workspace:([^:]+)):([^:]+:[^:]+)$/.exec(key) ?? [];
+  return pluginId === undefined ? null : { workspaceId, pluginId };
+}
+
 export function rowText({ revision, schemaVersion, values }: StoredPluginSettings) {
   return JSON.stringify({ revision, schemaVersion, values });
 }

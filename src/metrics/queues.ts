@@ -2,6 +2,7 @@ import {
   accountQuotaMetricsSteps,
   jobQueueDepthsSteps,
   outboxQueueDepthsSteps,
+  RUNNER_SLOTS,
   runnerSlotMetricsSteps,
   RUNNER_ONLINE_MS,
   type Db,
@@ -38,24 +39,16 @@ export async function recordQueueDepths(
       return yield* runnerSlotMetricsSteps(q, now);
     })
     .catch(() => []);
-  for (const { name, lastSeenAt, capacity, occupied } of runners) {
+  for (const { name, lastSeenAt, occupied } of runners) {
     if (!name.trim() || (lastSeenAt !== null && !Number.isSafeInteger(lastSeenAt))) continue;
-    if (
-      capacity !== null &&
-      (!Number.isSafeInteger(capacity) ||
-        capacity < 1 ||
-        !Number.isSafeInteger(occupied) ||
-        occupied < 0)
-    )
-      continue;
+    if (!Number.isSafeInteger(occupied) || occupied < 0) continue;
     const labels = { runner: name };
     recorder.setGauge(
       "runner.online",
       labels,
       Number(lastSeenAt !== null && now - lastSeenAt < RUNNER_ONLINE_MS),
     );
-    if (capacity === null) continue;
-    recorder.setGauge("runner.slots.capacity", labels, capacity);
+    recorder.setGauge("runner.slots.capacity", labels, RUNNER_SLOTS);
     recorder.setGauge("runner.slots.occupied", labels, occupied);
   }
   const accounts = await db.run(accountQuotaMetricsSteps).catch(() => []);

@@ -121,11 +121,6 @@ async function turn(
   const repositoryBundle = join(root, "source.bundle");
   await git(["-C", source, "bundle", "create", repositoryBundle, "--all"]);
   chmodSync(repositoryBundle, 0o600);
-  const skills = join(root, "skills");
-  for (const folder of [".claude/skills/deploy", ".codex/skills/deploy"]) {
-    mkdirSync(join(skills, folder), { recursive: true });
-    writeFileSync(join(skills, folder, "SKILL.md"), "Deploy");
-  }
   const { review } = options;
   const plain = packaged(agent, options.args);
   const target = review?.tool ? withReview(plain) : plain;
@@ -139,10 +134,7 @@ async function turn(
           type: "spawn",
           wait: true,
           command: "/bin/sh",
-          args: [
-            "-c",
-            `{ cat "$CODEX_HOME/hooks.json"; ls "$CODEX_HOME/skills"; } > ${root}/codex.txt 2>/dev/null; true`,
-          ],
+          args: ["-c", `cat "$CODEX_HOME/hooks.json" > ${root}/codex.txt 2>/dev/null; true`],
         },
         { type: "end" },
       ],
@@ -196,7 +188,7 @@ async function turn(
     command,
     ...(options.signedIn === false ? {} : { managedSignIn: true as const }),
   };
-  const shared = { home, workRoot: join(root, "work"), skills };
+  const shared = { home, workRoot: join(root, "work") };
   let run;
   if (options.package) {
     publishRunnerJob(spool, job, { repositoryBundle });
@@ -254,7 +246,7 @@ async function turn(
 }
 
 test.skipIf(!linux).each(agents)(
-  "a %s package gets the built-in agent's sign-in, hooks and skills",
+  "a %s package gets the built-in agent's sign-in and hooks",
   async (agent, _variable, args) => {
     const [builtin, fromPackage] = await Promise.all([
       turn(agent, { args, package: false }),
@@ -275,7 +267,6 @@ test.skipIf(!linux).each(agents)(
     if (hooks !== null) {
       expect(hooks).toContain("closeout-stop.ts");
       expect(hooks).toContain("workspace-hook-0");
-      expect(hooks).toContain(agent === "claude" ? "ROOT/skills" : "deploy");
     }
   },
 );

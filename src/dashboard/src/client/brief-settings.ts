@@ -62,7 +62,7 @@ export function createBriefSettings() {
             {
               label: "Template",
               controlId: "brief-template",
-              hint: "Every coding agent starts from this text.",
+              help: "Every coding agent starts from this text.",
             },
             `<textarea id="brief-template" name="brief-template" rows="14" spellcheck="false" aria-describedby="brief-template-hint">${esc(template)}</textarea><p class="ds-hint">${custom ? "Customized for this workspace" : "Built-in default"}</p>${custom ? '<button class="btn" type="button" data-brief="reset">Reset to built-in</button>' : ""}`,
           )}${
@@ -70,7 +70,7 @@ export function createBriefSettings() {
               ? settingsRow(
                   {
                     label: "Placeholders",
-                    hint: "Paws replaces each one when it writes the brief.",
+                    help: "Paws replaces each one when it writes the brief.",
                   },
                   `<div class="settings-placeholders">${data.placeholders.map((name) => `<button type="button" class="mono" data-brief-placeholder="${esc(name)}">${esc(`{{${name}}}`)}</button>`).join(" ")}</div>`,
                 )
@@ -78,7 +78,7 @@ export function createBriefSettings() {
           }</fieldset></form><form id="brief-preview-form"><fieldset${disabled}>${settingsRow(
             {
               label: "Preview",
-              hint: "Uses the text above, saved or not, with the values of one work item.",
+              help: "Uses the text above, saved or not, with the values of one work item.",
             },
             `<input name="brief-identifier" aria-label="Work item" value="${esc(identifier)}" placeholder="Work item, such as PAS-864"><button class="btn" type="submit">Preview</button>${previewError ? `<div role="alert">${settingsStatus("bad", previewError)}</div>` : ""}${preview ? previewMarkup(preview) : ""}`,
           )}</fieldset></form></section>`

@@ -31,7 +31,6 @@ type RepositoryCloseout = {
 type RepositoryLimits = {
   ci_fix_attempts?: number;
   ci_reruns?: number;
-  closeout_stall_retries?: number;
   closeout_quiet_minutes?: number;
   turn_recoveries?: number;
   stop_hook_refusals?: number;

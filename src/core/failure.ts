@@ -13,7 +13,6 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "RunnerUnavailableError",
   "RunnerCapacityWait",
   "RunnerSetupRequired",
-  "RunnerRepositoryRefused",
   "AccountPolicyUnavailable",
   "PawsShutdown",
   "TimeoutError",
@@ -242,30 +241,6 @@ export class RemoteRunTimedOut extends Error {
   override readonly name = "RemoteRunTimedOut";
   constructor() {
     super("Remote run timed out");
-  }
-}
-
-export type RunnerRepositoryRefusal = {
-  runnerId: string;
-  runnerName: string;
-  code: "repository_admin" | "repository_host";
-  allowed: readonly string[];
-};
-
-export class RunnerRepositoryRefused extends Error {
-  override readonly name = "RunnerRepositoryRefused";
-  constructor(
-    readonly repository: string,
-    readonly refusals: readonly RunnerRepositoryRefusal[],
-  ) {
-    super(
-      `No runner can run ${repository} (${refusals
-        .map(
-          (refusal) =>
-            `${refusal.runnerName}: not allowed ${refusal.code === "repository_admin" ? "on the runner's page" : "in its host config"}`,
-        )
-        .join("; ")})`,
-    );
   }
 }
 

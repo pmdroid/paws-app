@@ -1,3 +1,4 @@
+import { mergeWaitsSteps } from "./merge-waits";
 import { itemKeySql } from "./item-key";
 import { agentAccountNameSql } from "./agent-account-name";
 import {
@@ -180,7 +181,7 @@ export type AlertJobRow = {
 };
 
 export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
-  const { job, outbox, closeoutStep, workItem, workItemEvent } = q.t;
+  const { job, outbox, closeoutStep, workItem } = q.t;
   const itemId = jsonItemId(sql`${job.payload}`);
   const jobs = yield* q.all(
     q.orm
@@ -226,29 +227,15 @@ export function* alertFactsSteps(q: Q, now: number, since: AlertWindows) {
       )
       .orderBy(outbox.id),
   );
-  const queued = yield* q.one(
-    q.orm.select({ id: workItem.id }).from(workItem).where(eq(workItem.state, "queued")).limit(1),
-  );
-  const lastQueued = yield* q.one(
-    q.orm
-      .select({ at: max(workItemEvent.at) })
-      .from(workItemEvent)
-      .where(or(eq(workItemEvent.fromState, "queued"), eq(workItemEvent.toState, "queued"))),
-  );
-  let freeSlots = 0;
   let capacity = 0;
   for (const runnerId of yield* activeRunnerIdsSteps(q, now)) {
     const occupancy = yield* runnerOccupancySteps(q, runnerId, now);
     capacity += occupancy.capacity;
-    freeSlots += Math.max(0, occupancy.capacity - occupancy.occupied);
   }
   return {
     jobs: jobs.map((row) => ({ ...row, at: Number(row.at) })) as AlertJobRow[],
     testTimeouts: testTimeouts.map((row) => Number(row.finishedAt)),
     deadOutbox: deadOutbox.map((row) => ({ ...row, at: Number(row.at) })),
-    queuedNow: queued !== undefined,
-    lastQueuedAt: (lastQueued?.at ?? null) === null ? null : Number(lastQueued!.at),
-    freeSlots,
     capacity,
   };
 }
@@ -537,12 +524,10 @@ export type MergeStallFacts = {
 function mergeHold(lastError: string | null, payload: string): string | null {
   const parsed = JSON.parse(payload) as {
     mergeFailure?: { message?: unknown };
-    mergeWait?: { message?: unknown };
   };
   const failure = parsed.mergeFailure?.message;
-  const wait = parsed.mergeWait?.message;
   if (typeof failure === "string") return failure;
-  return lastError ?? (typeof wait === "string" ? wait : null);
+  return lastError;
 }
 
 export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
@@ -569,6 +554,10 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
   if (items.length === 0) return { waiting: [], lastMergeAt, mainFailedChecks: null };
   const itemId = jsonItemId(sql`${job.payload}`);
   const holds = new Map<string, string | null>();
+  const waits = yield* mergeWaitsSteps(
+    q,
+    items.map((i) => i.id),
+  );
   for (const row of yield* q.all(
     q.orm
       .select({
@@ -588,7 +577,11 @@ export function* mergeStallFactsSteps(q: Q): Steps<MergeStallFacts> {
       )
       .orderBy(desc(job.id)),
   ))
-    if (!holds.has(row.itemId)) holds.set(row.itemId, mergeHold(row.lastError, row.payload));
+    if (!holds.has(row.itemId))
+      holds.set(
+        row.itemId,
+        mergeHold(row.lastError, row.payload) ?? waits.get(row.itemId)?.line ?? null,
+      );
   const waiting: MergeStallFacts["waiting"] = [];
   for (const item of items) {
     const entered = yield* q.one(
@@ -635,7 +628,7 @@ type OccurrenceText = Record<"itemId" | "identifier" | "text", string>;
 export type FailureOccurrence = OccurrenceText & RunTraits & { at: number };
 const NO_RUN: RunTraits = { runner: null, account: null, profile: null };
 
-const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait", "runner-repository"];
+const ERROR_QUESTION_KINDS = ["closeout-help", "runner-wait"];
 
 export function* failureOccurrencesSteps(q: Q, since: number): Steps<FailureOccurrence[]> {
   const { agentAccount, closeoutRecovery, outbox, question, runProfile, runner } = q.t;

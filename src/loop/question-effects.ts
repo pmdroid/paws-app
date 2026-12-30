@@ -1,3 +1,4 @@
+import { answerWaitSteps } from "./wait-answers";
 import { answerStoppedBlockersSteps } from "./stopped-blockers";
 import { applyVmRetrySteps } from "./vm-retry";
 import { mergeAcceptedWorkSteps } from "./accepted-work";
@@ -38,6 +39,7 @@ import {
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
   unreportedReviewRepliesSteps,
+  applyWorkCommandSteps,
   commandInstance,
   type HeldHandoff,
   type Q,
@@ -58,9 +60,8 @@ import {
   retriesCloseout,
   rewrittenRestart,
 } from "./closeout-recovery";
-import { retriesMerge } from "../merge";
+import { MERGE_REVIEW_REASON, retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
-import { answerRunnerRepositorySteps } from "./runner-repository";
 import {
   CONTINUE_FROM_TIP,
   GONE_AGENT_REASON,
@@ -150,7 +151,6 @@ export function questionEffects(
     const pending = yield* pendingAnswerHandoffsSteps(q, item.id, question.sessionId, [
       "visual-review",
       "runner-wait",
-      "runner-repository",
       "github-auth",
       "link",
       "push-outage",
@@ -282,6 +282,11 @@ export function questionEffects(
     );
   }
   function* mergeHelp(q: Q, question: StoredQuestion): Steps<void> {
+    if (
+      question.reason !== MERGE_REVIEW_REASON &&
+      (yield* answerWaitSteps(q, question, input.now, commandInstance(store)))
+    )
+      return;
     const replies = (yield* unreportedReviewRepliesSteps(q, question.itemId)).filter(
       (reply) => reply.restartKey === `ci-help:${question.id}`,
     );
@@ -423,9 +428,21 @@ export function questionEffects(
         question.reason.startsWith(`${SAVED_WORK_REASON}:`)) &&
       (yield* askedFrom(q, question)) === "queued"
     ) {
-      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
-        ready: false,
-      });
+      if (item && !item.cancelRequested)
+        yield* applyWorkCommandSteps(
+          q,
+          {
+            type: "cancel",
+            itemId: item.id,
+            requestedAt: input.now,
+            source: item.issue?.provider ?? "dashboard",
+          },
+          input.now,
+          undefined,
+          {},
+          commandInstance(store),
+          { ready: false },
+        );
       return;
     }
     if (item?.state !== "awaiting_input") return;
@@ -530,13 +547,9 @@ export function questionEffects(
       yield* verifyAgainSteps(q, question, { now: input.now, key: "runner-wait" });
     },
     "time-limit": timeLimit,
-    "runner-repository": function* (q, question) {
-      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
-        ready: false,
-      });
-    },
     agent: resume,
     clarification: function* (q, question) {
+      if (yield* answerWaitSteps(q, question, input.now, commandInstance(store))) return;
       if (!(yield* answerStoppedBlockersSteps(q, question, input.now, commandInstance(store))))
         yield* resume(q, question);
     },

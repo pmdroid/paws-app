@@ -29,8 +29,6 @@ type AgentTurn = {
   agent: string;
   runDirectory: string;
   sourceEnv: NodeJS.ProcessEnv;
-  // Why: The folder that holds each agent's versioned skill folder.
-  skills?: string;
   turnHome?: string;
   networkAccess?: boolean;
   route?: InferenceRoute;
@@ -160,20 +158,11 @@ try {
 `;
 }
 
-function turnInput({
-  agent,
-  runDirectory,
-  sourceEnv,
-  skills,
-  turnHome,
-  networkAccess,
-  route,
-}: AgentTurn) {
+function turnInput({ agent, runDirectory, sourceEnv, turnHome, networkAccess, route }: AgentTurn) {
   if (route && !routeFits(agent, route)) throw new Error("This agent can't use this route.");
   return {
     runDirectory,
     sourceEnv,
-    skills,
     turnHome,
     networkAccess: networkAccess ?? false,
     route,
@@ -216,7 +205,6 @@ export async function installCloseoutStopHook(
     side: side.hooks,
     hooks: input.workspaceHooks ?? [],
     runDirectory: input.runDirectory,
-    ...(input.skills && side.skillFolder ? { skills: join(input.skills, side.skillFolder) } : {}),
   });
   const limits = input.closeoutStopLimits;
   const stop = {

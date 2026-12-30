@@ -2,11 +2,19 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { agentQuotaExhausted, readAlerts, sharedCheckFailures } from "../src/alerts";
 import { codeHostCallsLow } from "../src/alerts/alerts";
-import { insertMetricMinutesSteps, setWorkspacePayerSteps, type Db, type Q } from "../src/db";
+import { FakeClock, JOB_KIND } from "../src/core";
+import {
+  enqueueJob,
+  insertMetricMinutesSteps,
+  setWorkspacePayerSteps,
+  type Db,
+  type Q,
+} from "../src/db";
 import { createGitHubCodeHost } from "../packages/plugin-github/src/host/github";
 import { createFakeCodeHost, type CodeHostPlugin } from "../src/plugins";
 import { insertWorkItemSteps, seed, withoutForeignKeys } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
+import { NOW as RUNNER_NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const MINUTE = 60_000;
 const NOW = Date.UTC(2026, 10, 26, 6, 0, 0);
@@ -27,6 +35,60 @@ async function store(): Promise<Db> {
 async function ids(db: Db) {
   return (await readAlerts(db, NOW)).map((alert) => alert.id);
 }
+
+test("work_without_driver warns in the owning workspace after one quiet minute and clears when work resumes", async () => {
+  const { db, close } = await tempStore();
+  closers.push(close);
+  const { workspace, queue } = await workspaceWithRunners(db);
+  const clock = new FakeClock(RUNNER_NOW);
+  const host = createFakeCodeHost().plugin;
+  const warnings = async (workspaceId = workspace.id) =>
+    (await readAlerts(db, clock.now(), undefined, workspaceId, host)).filter(({ id }) =>
+      id.startsWith("work_without_driver:"),
+    );
+  await queue("stuck");
+  await queue("healthy");
+  await enqueueJob(db, {
+    queue: JOB_KIND.start,
+    payload: { itemId: "healthy" },
+    now: clock.now(),
+    runAt: clock.now() + 10 * MINUTE,
+  });
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    {
+      id: "work_without_driver:stuck",
+      severity: "warning",
+      since: RUNNER_NOW,
+      title: expect.stringContaining("stuck"),
+    },
+  ]);
+  expect(await warnings("other")).toEqual([]);
+  expect(
+    (await readAlerts(db, clock.now(), undefined, workspace.id)).map(({ id }) => id),
+  ).not.toContain("work_without_driver:stuck");
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      itemId: "stuck",
+      version: 1,
+      at: clock.now(),
+      fromState: "queued",
+      toState: "queued",
+      event: "progress",
+    }),
+  );
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    { id: "work_without_driver:stuck", since: RUNNER_NOW + MINUTE },
+  ]);
+  await enqueueJob(db, { queue: JOB_KIND.start, payload: { itemId: "stuck" }, now: clock.now() });
+  clock.advance(MINUTE);
+  expect(await warnings()).toEqual([]);
+});
 
 function requests(db: Db, route: string, status_class: string, counts: number[]) {
   return db.run((q) =>
@@ -166,20 +228,21 @@ function deadOutbox(db: Db, key: string, createdAt: number) {
   );
 }
 
-async function idleRunner(db: Db, capacity: number, queuedAt: number) {
+async function idleRunners(db: Db, count: number, queuedAt: number) {
   await seed(
     db,
     (q) =>
-      q.orm.insert(q.t.runner).values({
-        id: "runner-1",
-        workspaceId: "ws-1",
-        ownerUserId: "user-1",
-        name: "Runner",
-        status: "active",
-        createdAt: NOW - 24 * 60 * MINUTE,
-        lastSeenAt: NOW - 1_000,
-      }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "runner-1", capacity }),
+      q.orm.insert(q.t.runner).values(
+        Array.from({ length: count }, (_, index) => ({
+          id: `runner-${index + 1}`,
+          workspaceId: "ws-1",
+          ownerUserId: "user-1",
+          name: `Runner ${index + 1}`,
+          status: "active",
+          createdAt: NOW - 24 * 60 * MINUTE,
+          lastSeenAt: NOW - 1_000,
+        })),
+      ),
     (q) =>
       q.orm.insert(q.t.workItemEvent).values({
         itemId: "item-a",
@@ -255,21 +318,10 @@ test("dead_outbox names the op and the error of a row that died in the last hour
   expect(alerts[0]!.title).toContain("plan");
 });
 
-test("idle_capacity fires on 2 free slots and no queued item for 30 minutes", async () => {
+test("free slots in a quiet workspace need no alert", async () => {
   const db = await store();
-  await idleRunner(db, 2, NOW - 31 * MINUTE);
-  expect(await readAlerts(db, NOW)).toEqual([
-    expect.objectContaining({ id: "idle_capacity", severity: "info", count: 2 }),
-  ]);
-});
-
-test("idle_capacity stays quiet with one free slot or a recent queue", async () => {
-  const one = await store();
-  await idleRunner(one, 1, NOW - 31 * MINUTE);
-  expect(await ids(one)).toEqual([]);
-  const recent = await store();
-  await idleRunner(recent, 2, NOW - 29 * MINUTE);
-  expect(await ids(recent)).toEqual([]);
+  await idleRunners(db, 2, NOW - 31 * MINUTE);
+  expect(await readAlerts(db, NOW)).toEqual([]);
 });
 
 test("alerts are listed newest first", async () => {

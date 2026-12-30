@@ -92,7 +92,6 @@ async function remoteFixture(
     root: join(root, "daemon"),
     controlPlaneUrl: `https://localhost:${coordinator.enrollmentPort!}`,
     serverCa: tls.cert,
-    allowedRepositories: ["fixture/allowed"],
   });
   const abort = new AbortController();
   let execution: Promise<RunAgentResult> | undefined;

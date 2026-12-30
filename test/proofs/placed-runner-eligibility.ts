@@ -8,32 +8,30 @@ import {
   enqueueJob,
   getJob,
   insertRun,
-  recordRunnerRepositories,
   slotWaitRunners,
+  updateRunnerStatus,
   runnerSlotFree,
   type RunnerCapacityWaitState,
 } from "../../src/db";
 import { capacityWaitReadySteps, createRunnerPlacement } from "../../src/runner-placement";
 import { JOB_KIND, type RunnerAccountLimit } from "../../src/core";
-import { workspaceWithRunners, REPOSITORY, NOW } from "../runner-slot-fixture";
+import { workspaceWithRunners, NOW } from "../runner-slot-fixture";
 import type { Proof } from "./harness";
 
 export default {
   covers: [
     "src/db/runner-capacity.ts",
-    "src/db/runner-repositories.ts",
     "src/runner-placement/fit.ts",
     "src/scheduler/scheduler.ts",
   ],
-  summary:
-    "Placed work can retry when a runner newly allows its repository or when its account wait clears.",
+  summary: "Placed work can retry when a paused runner resumes or when its account wait clears.",
   agent: () => [],
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, pass, userId } = await workspaceWithRunners(db);
-    const previous = await pair("previous", 1, [REPOSITORY]);
-    const full = await pair("full", 1, [REPOSITORY]);
-    const newly = await pair("newly", 1, ["other/repo"]);
+    const previous = await pair("previous");
+    const full = await pair("full");
+    const newly = await pair("newly");
     await queue("busy");
     await applyWorkItemEvent(db, "busy", "dispatched");
     const busy = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
@@ -70,12 +68,13 @@ export default {
           teardownConfirmedAt: NOW - 1,
         }),
       (q) => q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, previous)),
+      (q) => q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, newly)),
     );
     const jobId = await enqueueJob(db, {
       queue: JOB_KIND.resume,
       payload: {
         itemId: "parked",
-        capacityWait: { since: NOW, attempt: 1, runnerIds: [full], online: [full, newly] },
+        capacityWait: { since: NOW, attempt: 1, runnerIds: [full], online: [full] },
       },
       now: NOW + 60000,
     });
@@ -91,8 +90,17 @@ export default {
         run.id,
       )),
     );
-    await recordRunnerRepositories(db, newly, [REPOSITORY], NOW + 1);
-    proof.expect("eligibility wakes the parked job", (await getJob(db, jobId))!.runAt === NOW + 1);
+    await updateRunnerStatus(db, {
+      runnerId: newly,
+      workspaceId: workspace.id,
+      userId,
+      status: "active",
+      now: NOW + 1,
+    });
+    proof.expect(
+      "a resumed runner wakes the parked job",
+      (await getJob(db, jobId))!.runAt === NOW + 1,
+    );
     proof.expect(
       "the placed-run retry filter now includes free capacity",
       await runnerSlotFree(
@@ -167,9 +175,9 @@ export default {
           runnerId: full,
           runnerFence: 0,
           sessionGeneration: 0,
-          purpose: "repository_summary",
+          purpose: "probe_write",
           envelope: {},
-          expiresAt: backoff,
+          expiresAt: NOW + 900_000,
         }),
     );
     const ready = (runnerIds = capacityWait.runnerIds) =>

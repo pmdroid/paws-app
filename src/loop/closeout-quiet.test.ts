@@ -30,7 +30,7 @@ import {
   type CloseoutStepWrite,
 } from "../db";
 import { answerSteps, findOpenQuestion } from "../questions";
-import { recoverStalledCloseout } from "./closeout-stall";
+import { checkCloseout } from "../../test/closeout-liveness";
 import { questionEffects } from "./question-effects";
 
 const minute = 60_000;
@@ -84,7 +84,7 @@ test("a held review with continuous output stops once across restart and an expl
     const id = "chatty";
     const runId = await verify(opened.store, id, started);
     const { workspace, pair } = await workspaceWithRunners(opened.store);
-    const runnerId = await pair("Fox", 1, null);
+    const runnerId = await pair("Fox");
     await seed(opened.store, (q) =>
       q.orm.insert(q.t.runnerWork).values({
         runId,
@@ -105,7 +105,7 @@ test("a held review with continuous output stops once across restart and an expl
     await claimNextJob(opened.store, { now: started, leaseMs: 200 * minute });
     const cancelled: string[] = [];
     const check = () =>
-      recoverStalledCloseout(opened.store, {
+      checkCloseout(opened.store, {
         now: clock.now(),
         checksActivity: () => ({ running: true, since: clock.now() }),
         cancel: async (itemId) => {
@@ -188,7 +188,7 @@ test("completed steps extend the limit, silent retries do not, and a two-hour co
     }
     const cancelled: string[] = [];
     const check = () =>
-      recoverStalledCloseout(db, {
+      checkCloseout(db, {
         now: clock.now(),
         checksActivity: (id) =>
           id === "long"
@@ -232,8 +232,8 @@ test("the repository limit reaches model and failed runner waits but protects bu
   try {
     const clock = new FakeClock(Date.now() + 1000);
     const { pair } = await workspaceWithRunners(db);
-    const busy = await pair("Busy", 1, null);
-    for (const id of ["model", "runner", "busy", "usage", "offline", "lane"]) {
+    const busy = await pair("Busy");
+    for (const id of ["model", "runner", "busy", "usage", "offline"]) {
       const runId = await verify(db, id, clock.now());
       if (id === "usage")
         await startUsagePause(db, {
@@ -265,7 +265,7 @@ test("the repository limit reaches model and failed runner waits but protects bu
     const cancelled: string[] = [];
     const options = {
       limits: async () => ({ closeout_quiet_minutes: 30 }),
-      checksActivity: (id: string) => ({ running: true, since: clock.now(), busy: id === "lane" }),
+      checksActivity: () => ({ running: true, since: clock.now() }),
       waiting: async (id: { id: string }) => id.id === "offline",
       cancel: async (id: string) => {
         cancelled.push(id);
@@ -276,10 +276,10 @@ test("the repository limit reaches model and failed runner waits but protects bu
     await seed(db, (q) =>
       q.orm.update(q.t.runner).set({ lastSeenAt: clock.now() }).where(eq(q.t.runner.id, busy)),
     );
-    await recoverStalledCloseout(db, { now: clock.now(), ...options });
+    await checkCloseout(db, { now: clock.now(), ...options });
     expect(cancelled).toEqual([]);
     clock.advance(1);
-    await recoverStalledCloseout(db, { now: clock.now(), ...options });
+    await checkCloseout(db, { now: clock.now(), ...options });
     expect(cancelled.sort()).toEqual(["model", "runner"]);
     for (const id of cancelled) expect((await findOpenQuestion(db, id))?.body).toContain(id);
     await db.transaction((q) =>
@@ -315,7 +315,7 @@ test("a completed result survives the next attempt and startup on the same head"
     const clock = new FakeClock(start);
     const db = opened.store;
     const { workspace, pair } = await workspaceWithRunners(db);
-    const runnerId = await pair("Fox", 4, null);
+    const runnerId = await pair("Fox");
     const ids = ["command", "policy", "review"];
     for (const id of ids) {
       const runId = await verify(db, id, start);
@@ -382,7 +382,7 @@ test("a completed result survives the next attempt and startup on the same head"
     await recoverOnStartup(opened.store, clock.now());
     const cancelled: string[] = [];
     const sweep = () =>
-      recoverStalledCloseout(opened.store, {
+      checkCloseout(opened.store, {
         now: clock.now(),
         cancel: async (id) => {
           cancelled.push(id);
@@ -408,9 +408,9 @@ test("only a current busy runner wait can shield a quiet verification", async ()
   try {
     const clock = new FakeClock(NOW);
     const { pair } = await workspaceWithRunners(db);
-    const busy = await pair("Busy", 1, null);
-    const revoked = await pair("Removed", 1, null);
-    const offline = await pair("Offline", 1, null);
+    const busy = await pair("Busy");
+    const revoked = await pair("Removed");
+    const offline = await pair("Offline");
     for (const [id, runner] of Object.entries({
       stale: busy,
       parked: busy,
@@ -444,7 +444,7 @@ test("only a current busy runner wait can shield a quiet verification", async ()
           .where(eq(q.t.runner.id, revoked)),
     );
     const cancelled: string[] = [];
-    await recoverStalledCloseout(db, {
+    await checkCloseout(db, {
       now: clock.now(),
       checksActivity: () => ({ since: clock.now(), running: true }),
       cancel: async (id) => {

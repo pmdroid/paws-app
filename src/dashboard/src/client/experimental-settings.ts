@@ -9,7 +9,6 @@ import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup
 type Flags = {
   prLabelTool: boolean;
   pullRequestArtifacts: boolean;
-  notebookFlush: boolean;
 };
 type Switch = {
   id: string;
@@ -34,13 +33,6 @@ const SWITCHES: readonly Switch[] = [
     label: "Pull request artifacts",
     hint: "Puts the Closeout report, checks and evidence on the pull request's Artifacts tab. The description keeps a one-line result with a link. Artifacts are still in public preview at the code host.",
     choice: "Publish the Closeout report as an artifact",
-  },
-  {
-    id: "experimental-notebook-flush",
-    key: "notebookFlush",
-    label: "Notebook turn after work",
-    hint: "When a work turn ends without editing or marking a notebook, the agent gets one short read-only turn to do that. It takes up to four minutes before the checks start and uses the implementer's account.",
-    choice: "Let agents tidy the notebooks after their work",
   },
 ];
 
@@ -83,7 +75,7 @@ export function createExperimentalSettings() {
       : `<p class="settings-empty" role="status">${esc(text)}</p>`;
   const row = ({ id, key, label, hint, choice }: Switch, values: Flags) =>
     settingsRow(
-      { label, hint, controlId: id },
+      { label, help: hint, controlId: id },
       `${settingsChoice({
         kind: "toggle",
         id,

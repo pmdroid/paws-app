@@ -18,17 +18,7 @@ import {
 import { RUNNER_ONLINE_MS } from "./eligible";
 import { quotaSignal, type QuotaSignal } from "../core";
 
-export type AgentFailureKind =
-  | "ok"
-  | "quota"
-  | "auth"
-  | "provider"
-  | "model"
-  | "runner_fault"
-  | "runner"
-  | "task";
-
-export const SKILLS_UNREADABLE = /\bEACCES\b[^\n]*\/\.paws-skills\//;
+export type AgentFailureKind = "ok" | "quota" | "auth" | "provider" | "model" | "runner" | "task";
 
 export type AgentFailure = { kind: AgentFailureKind; quota: QuotaSignal | null };
 
@@ -43,13 +33,13 @@ export function classifyAgentFailure(input: {
   now: number;
 }): AgentFailure {
   const { result } = input;
+  if (result?.failureReason === "preparation_failed") return { kind: "runner", quota: null };
   if (result?.authRequired) return { kind: "auth", quota: null };
   const message = result?.errorMessage ?? "";
   const quota = message ? quotaSignal(message, input.now) : null;
   if (quota?.state === "exhausted") return { kind: "quota", quota };
   if (PROVIDER_RESTRICTED.test(message.slice(0, 16_384))) return { kind: "provider", quota };
   if (MODEL_UNSUPPORTED.test(message.slice(0, 16_384))) return { kind: "model", quota };
-  if (SKILLS_UNREADABLE.test(message.slice(0, 16_384))) return { kind: "runner_fault", quota };
   if (input.failure && input.failure !== "error") return { kind: "runner", quota };
   if (
     !input.failure &&
@@ -75,8 +65,7 @@ export type BindingUnavailableReason =
   | "exhausted"
   | "provider-restricted"
   | "unsupported-model"
-  | "runtime-unavailable"
-  | "runner-fault";
+  | "runtime-unavailable";
 
 export type BindingReadiness =
   | { ready: true; low: boolean; revalidating: boolean }
@@ -89,7 +78,7 @@ const BLOCKS: Partial<Record<AccountHealth["state"], BindingUnavailableReason>> 
   auth_required: "auth-required",
   restricted: "provider-restricted",
   unsupported_model: "unsupported-model",
-  runner_fault: "runner-fault",
+  runner_fault: "runtime-unavailable",
 };
 
 function* healthBlockSteps(
@@ -99,10 +88,7 @@ function* healthBlockSteps(
   now: number,
 ): Steps<HealthBlock> {
   for (const row of rows) {
-    const reason =
-      row.state === "runner_fault" && row.source === "login_check"
-        ? "runtime-unavailable"
-        : BLOCKS[row.state];
+    const reason = BLOCKS[row.state];
     if (!reason) continue;
     if (row.nextCheckAt === null || row.nextCheckAt > now)
       return { reason, until: row.nextCheckAt };
@@ -199,7 +185,6 @@ export const BINDING_REASON_TEXT: Record<BindingUnavailableReason, string> = {
   "provider-restricted": "agent provider restricted",
   "unsupported-model": "model unavailable to the agent account",
   "runtime-unavailable": "the agent runtime is unavailable on this runner",
-  "runner-fault": "runner can't read the agent account's skills folder",
 };
 
 export function quotaOnlyRefusal(codes: readonly string[]): boolean {

@@ -72,9 +72,6 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
       jobs: [{ itemId: "a", status: "failed", attempts: 5, lastError: "failed", at }],
       testTimeouts: [at, at, at],
       deadOutbox: [{ id: 1, op: "plan", error: "failed", at }],
-      queuedNow: false,
-      lastQueuedAt: null,
-      freeSlots: 2,
       capacity: 0,
     },
     {
@@ -107,8 +104,22 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     {
       oversize,
       holds,
+      drivers: [{ itemId: "stranded", key: "PAS-12", driver: "none", since }],
       keys: [{ agent: "claude", reason: "refused", since }],
       budget: [{ month: "2026-12", level: 80, raisedAt: since, detail: "Paid costs are $80.00." }],
+      stuckDeletes: [
+        {
+          id: "vm-0",
+          itemId: "PAS-1",
+          memberUserId: "ada",
+          provider: "boat",
+          failure: "The provider refused the delete",
+          deleteFailures: 3,
+          releasedAt: recent,
+          stateAt: old,
+          retryAt: now + 60 * minute,
+        },
+      ],
     },
     failures,
     causes,

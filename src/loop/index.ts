@@ -22,6 +22,7 @@ export {
   type RepositoryBinding,
 } from "./orchestrator";
 export { itemPathId, worktreeBranch } from "./sources";
+export { checkQuietCloseout, type CloseoutMonitor } from "./closeout-quiet";
 export { askCloseoutHelp } from "./closeout-help";
 export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { keepLeftForLaterSteps } from "./left-for-later";
@@ -35,6 +36,8 @@ export { createLinearSessionProgress } from "./session-progress";
 export { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts } from "./artifacts";
 
 export {
+  waitForMergeTurn,
+  waitForRunnerSlot,
   acceptCloseout,
   acceptCodeHostDelivery,
   enqueueVerifiedMerge,
@@ -44,7 +47,13 @@ export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, halt, askSteps } from "./operations";
 export { decideLinkAsk } from "./link-ask";
-export { VISUAL_REVIEW_NEEDS_LINK } from "./visual-review";
+export { runnerWaitQuestionSteps } from "./runner-wait";
+export {
+  pendingVisualReviewSteps,
+  cancelVisualReviewQuestionSteps,
+  VISUAL_REVIEW_NEEDS_LINK,
+  postNoteSteps,
+} from "./visual-review";
 export {
   failedReviewFindings,
   inertMarkdown,
@@ -73,6 +82,7 @@ export { RiskDisplayReader } from "./risk-display";
 export { HOST_DISK_FULL_THOUGHT } from "./disk-full";
 export { publishingCloseoutProgress } from "./closeout-progress";
 
+export { askMergeDeadlineSteps, mergeWaitActions } from "./merge-deadlines";
 export { repositoryAtPath } from "./repository-location";
 export { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";

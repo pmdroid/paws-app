@@ -1,3 +1,4 @@
+import { pickUpWork } from "../../test/pickup";
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -16,7 +17,6 @@ import {
   listJobs,
   prepareShutdown,
   recoverOnStartup,
-  requeueOrphanedWork,
   restartHold,
   saveCheckpoint,
 } from "./index";
@@ -180,7 +180,7 @@ describe("interrupted verification", () => {
     expect(await pending(db)).toMatchObject([
       { queue: JOB_KIND.reverify, payload: { itemId: item.id, recheckHead: true } },
     ]);
-    expect(await requeueOrphanedWork(db, later)).toEqual([]);
+    expect(await pickUpWork(db, later)).toEqual([]);
   });
 
   test("Stop wins over a kept candidate", async () => {
@@ -189,6 +189,6 @@ describe("interrupted verification", () => {
       q.orm.update(q.t.workItem).set({ cancelRequested: 1 }).where(eq(q.t.workItem.id, item.id)),
     );
     await prepareShutdown(db, NOW + 1);
-    expect(await requeueOrphanedWork(db, NOW + 60 * 60_000)).toEqual([]);
+    expect(await pickUpWork(db, NOW + 60 * 60_000)).toEqual([]);
   });
 });

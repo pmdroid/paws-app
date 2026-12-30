@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { sealSecret } from "../credentials";
 import { writeSecretSteps } from "../db";
 import { setJournalSink } from "../journal";
@@ -186,6 +187,25 @@ test("environment and encrypted JSON values are available for in-memory cleaning
     expect(values).toContain("fixture-env-value");
     expect(values).not.toContain("short");
     expect(values).not.toContain("my-unrelated-path");
+  } finally {
+    await close();
+  }
+});
+
+test("a secret saved in a subfolder opens with that folder's own key", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const dir = tempHome();
+    const ciphertext = sealSecret(
+      join(dir, "runner-identity"),
+      "runner-authority.json",
+      "fixture-nested-value",
+    );
+    await db.run((q) =>
+      writeSecretSteps(q, "runner-identity/runner-authority.json", ciphertext, null),
+    );
+    const values = await sessionSecrets(db, dir, {});
+    expect(values).toContain("fixture-nested-value");
   } finally {
     await close();
   }

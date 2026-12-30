@@ -71,6 +71,13 @@ async function browserResult(
   });
 }
 
+/* Security: A check may only open pages that its options on trusted main name, whatever it calls that option. */
+export function pathsIn(config: JsonValue): string[] {
+  if (typeof config === "string") return config.startsWith("/") ? [config] : [];
+  if (config === null || typeof config !== "object") return [];
+  return Object.values(config).flatMap(pathsIn);
+}
+
 /* Security: The URL paths and app start command are trusted-main policy values, not candidate
  * data or arbitrary plugin input. Handles are object identities scoped to one check. */
 export function stageBrowserPages(

@@ -28,7 +28,6 @@ import {
   storedRunnerAnswerSteps,
   storedRunnerEventSteps,
   unansweredRunnerQuestionsSteps,
-  releaseTestPermitSteps,
   runCommitPublishedSteps,
   type Steps,
   type Q,
@@ -88,7 +87,6 @@ export function* recordRunnerResultSteps(
     payload: input.payload,
     receivedAt: at,
   });
-  if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
   const drained =
     result.failureReason === "out_of_memory" &&
     (yield* drainRunnerOutOfMemorySteps(q, {
@@ -246,7 +244,11 @@ export function createRunnerResults(options: {
         yield* currentSteps(q, runId, generation);
         const page = [];
         for (const row of yield* runnerEventPageSteps(q, { runId, generation }, after))
-          page.push({ sequence: row.sequence, event: yield* work.openEventSteps(q, row) });
+          page.push({
+            sequence: row.sequence,
+            receivedAt: row.receivedAt,
+            event: yield* work.openEventSteps(q, row),
+          });
         return page;
       });
     },

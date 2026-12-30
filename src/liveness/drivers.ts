@@ -1,10 +1,11 @@
 import { NO_CODE_HOST } from "../code-host";
-import { JOB_KIND, isLocalRepository, repositoryIdOf } from "../core";
+import { isLocalRepository, repositoryIdOf } from "../core";
 import {
   type CheckHold,
   type Job,
   itemDriverFactsSteps,
   itemPhaseSourcesSteps,
+  listWaitsSteps,
   listLastWorkItemEventTimesSteps,
   listPolicyOutagesSteps,
   listStartupPausesSteps,
@@ -20,9 +21,7 @@ import { currentPhasesForItemsSteps } from "../item-phase";
 import type { ItemDriver, StuckWork } from "./http-contracts";
 
 type Payload = {
-  verificationWaitRunId?: string;
   checkHold?: string;
-  mergeWait?: { message?: string; at?: number };
   usageLimitUntil?: number;
 };
 
@@ -38,14 +37,6 @@ function parkedJobWait(
       since: capacity.since,
       text: capacity.reason ?? "Waiting for a runner",
     };
-  if (payload.mergeWait) {
-    const { message, at } = payload.mergeWait;
-    return {
-      reason: "merge_wait",
-      since: typeof at === "number" ? at : job.createdAt,
-      text: typeof message === "string" ? message : "Waiting for merge",
-    };
-  }
   const check = payload.checkHold && checks.get(payload.checkHold);
   if (check && check.probeJobId !== job.id)
     return { reason: "check_hold", since: job.createdAt, text: check.line };
@@ -78,6 +69,7 @@ export function* itemDriversSteps(
   const items: ItemDriver[] = [];
   const ids = yield* unfinishedItemIdsSteps(q, options.workspaceId);
   if (!ids.length) return { counts, items };
+  const records = Map.groupBy(yield* listWaitsSteps(q, ids), (row) => row.itemId);
   const sources = yield* itemPhaseSourcesSteps(q, ids, now);
   const { jobs, questions, checks } = yield* itemDriverFactsSteps(q, ids, now);
   const failed = yield* questionDeliverySteps(
@@ -110,22 +102,11 @@ export function* itemDriversSteps(
       },
     );
     for (const item of group) {
-      const { id, state, currentRunId } = item;
+      const { id, state } = item;
       const stateSince = item.stateSince ?? item.createdAt;
       const phase = phases.get(id)?.currentPhase;
       const work = sources.work.get(id);
-      const job = jobs
-        .get(id)
-        ?.find(
-          (row) =>
-            row.status === "running" ||
-            row.version === item.version ||
-            row.queue === JOB_KIND.command ||
-            (row.queue === JOB_KIND.reverify
-              ? currentRunId !== null &&
-                (row.payload as Payload)?.verificationWaitRunId === currentRunId
-              : row.version === null),
-        );
+      const job = jobs.get(id)?.[0];
       const open = questions.get(id);
       const question = open?.[0];
       const wait = (reason: string, since: number | null, text: string | null) => ({
@@ -134,6 +115,18 @@ export function* itemDriversSteps(
         text,
       });
       const waiting = () => {
+        const record = records
+          .get(id)
+          ?.find(
+            (row) =>
+              row.itemState === state &&
+              row.detail.pausedAt === undefined &&
+              row.reason !== "item_clock" &&
+              row.reason !== sources.holds.get(id)?.reason,
+          );
+        if (record?.reason === "issue_vm" && phase?.code.startsWith("issue_vm_"))
+          return wait(record.reason, record.since, phase.text);
+        if (record) return wait(record.reason, record.since, record.line);
         const setup = sources.setupHolds.get(id);
         if (state === "queued" && setup)
           return wait("runner_setup", setup.since, phase?.text ?? null);
@@ -149,13 +142,6 @@ export function* itemDriversSteps(
           if (pause && pause.probeItemId !== id)
             return wait("startup_pause", pause.since, pause.line);
         }
-        const usage = currentRunId ? sources.pauses.get(currentRunId) : null;
-        if (usage && usage.resumeAt > now)
-          return wait(
-            "usage_limit",
-            usage.pausedAt,
-            phase?.code === "usage_pause" ? phase.text : "Waiting for agent quota",
-          );
         if (job?.status === "pending") {
           const until = (job.payload as Payload).usageLimitUntil;
           if (until && until > now)

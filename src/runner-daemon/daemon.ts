@@ -59,14 +59,9 @@ import {
   type RunnerRepositoryCommandResult,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
-  type RunnerInstalledSkill,
   type RunnerResult,
-  type RunnerSkill,
-  RUNNER_SKILL_BUNDLE_LIMIT,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
-  RunnerInstalledSkillsSchema,
-  RunnerSkillSchema,
   RunnerSignInsSchema,
 } from "../runner-protocol";
 import {
@@ -90,7 +85,6 @@ import { downloadRunnerInputs } from "./inputs";
 import {
   runnerOrigin,
   isIdentityRejected,
-  requestBytes,
   requestJson,
   requestStream,
   RunnerRequestError,
@@ -141,8 +135,6 @@ export type RunnerDaemonOptions = {
   root: string;
   controlPlaneUrl: string;
   serverCa?: string;
-  allowedRepositories?: readonly string[];
-  concurrency?: number;
   conversationConcurrency?: number;
   manageSystemPackages?: boolean;
   now?: () => number;
@@ -157,13 +149,6 @@ export type RunnerDaemonOptions = {
 };
 
 export function openRunnerDaemon(options: RunnerDaemonOptions) {
-  const ceiling = z
-    .number()
-    .int()
-    .min(1)
-    .max(16)
-    .parse(options.concurrency ?? 1);
-  let applied = ceiling;
   const conversations =
     options.conversationConcurrency === undefined
       ? undefined
@@ -505,7 +490,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           (row) => row.status !== "current" || options.programReady?.(row.agent) !== false,
         );
     const rejected: RunnerCommandRejection[] = [];
-    const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
       const result = await store.transaction(function* (tx) {
         const verified = checkRunnerCommand(envelope, {
@@ -513,7 +497,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           runnerId: identity.runnerId,
           workspaceId: identity.workspaceId,
           now: now(),
-          allowedRepositories: options.allowedRepositories,
           accountBindings,
           providerBindings,
           installedPrograms: ready,
@@ -535,9 +518,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (result.ok && envelope.credential)
         credentials.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
-      if (!result.ok && result.repository) deniedRepositories.add(result.repository);
     }
-    return { commands: pendingCommands(), rejected, deniedRepositories: [...deniedRepositories] };
+    return { commands: pendingCommands(), rejected };
   }
   async function forgetCommands() {
     await store.transaction(function* (tx) {
@@ -570,9 +552,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const stored = readState(options.root);
       return stored !== null && stored.token !== state.token;
     },
-    capacity: () => applied,
     filesystems: () => options.sampleFilesystems?.() ?? [],
-    ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
     pendingCommands,
     pruneRetired,
@@ -608,7 +588,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return status();
     },
     async heartbeat(
-      skills?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
       live?: readonly { runId: string; generation: number; renew?: false }[],
@@ -618,10 +597,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const signIns = options.signInsLeft && RunnerSignInsSchema.parse({ left: signInsLeft() });
       const body = {
         ...options.sampleHost?.(),
-        ...(options.concurrency === undefined ? {} : { capacity: applied, ceiling }),
         ...(signIns === undefined ? {} : { signIns }),
       };
-      const reported = skills && RunnerInstalledSkillsSchema.parse(skills);
       const installed = runtimes?.length
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
@@ -632,11 +609,9 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const packages = options.manageSystemPackages ? readPackageStatus(options.root) : undefined;
       const reply = await authenticated("/v1/heartbeat", "POST", {
         ...body,
-        ...(reported === undefined ? {} : { skills: reported }),
         ...(installed === undefined ? {} : { runtimes: installed }),
         ...(coding === undefined ? {} : { agents: coding }),
         ...(live === undefined ? {} : { live, liveAfter: observedAt }),
-        repositories: options.allowedRepositories ?? null,
         ...(terminated === undefined ? {} : { terminated }),
         accounts: RunnerAccountCapabilitySchema.parse({
           protocol: options.memorySignIns?.()
@@ -652,26 +627,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
       if (response.observedAt !== undefined) observedAt = Math.max(observedAt, response.observedAt);
-      if (options.concurrency !== undefined && response.concurrency !== undefined)
-        applied = Math.min(response.concurrency, ceiling);
       if (live) tidyCredentials(live);
       return response;
-    },
-    async downloadSkill(skill: RunnerSkill): Promise<Uint8Array> {
-      const { name, version, sizeBytes } = RunnerSkillSchema.parse(skill);
-      const identity = paired();
-      const bytes = await requestBytes(
-        {
-          ...connection(identity),
-          path: `/v1/skills/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
-          method: "GET",
-        },
-        "application/gzip",
-        Math.min(sizeBytes, RUNNER_SKILL_BUNDLE_LIMIT),
-        5 * 60_000,
-      );
-      unchangedIdentity(identity);
-      return bytes;
     },
     async postHealth(result: RunnerHealthResult) {
       const body = RunnerHealthResultSchema.parse(result);

@@ -10,9 +10,7 @@ import {
   bindAgentAccount,
   createAgentAccount,
   recordRunnerHostStatus,
-  bindWorkItemRepository,
   insertRun,
-  recordRunnerRepositories,
   syncSteps,
   setIssueVmRunnerSteps,
   standaloneTeamId,
@@ -35,7 +33,6 @@ import { workspaceId } from "../src/workspace";
 import { handleWorkRequest, saveWork, startWork, WORK_API_PATH } from "../src/work-start";
 import { probeRunnerPlacement } from "./local/runner-placement";
 import { tempStore } from "./pglite";
-import { saveSchedulingContext } from "./scheduling-context";
 import { seed } from "./pglite-fixtures";
 
 type Runner = {
@@ -364,22 +361,6 @@ test("Runner placement uses actual ownership, isolation, provider evidence and i
   }
 });
 
-test("an item never runs on its owner's idle personal runner", async () => {
-  const placed = await placeItem();
-  try {
-    await setIsolation(placed.db, "own", "none");
-    const rejected: string[] = [];
-    expect(
-      await placed.ids({
-        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
-      }),
-    ).toEqual(["second"]);
-    expect(rejected).toContain("own: personal");
-  } finally {
-    await placed.close();
-  }
-});
-
 test("a solo item runs on issue VM runners and not another member's runner", async () => {
   const placed = await placeItem();
   try {
@@ -400,47 +381,11 @@ test("a preflight never goes to a paused runner", async () => {
   }
 });
 
-test("work goes only to runners whose reported repositories include the item's repository", async () => {
+test("an item never runs on a runner that hosts issue VMs", async () => {
   const placed = await placeItem();
   try {
-    await bindWorkItemRepository(placed.db, "item", {
-      owner: "Acme",
-      repo: "Looky",
-      remoteUrl: "https://github.com/Acme/Looky.git",
-    });
-    await seed(placed.db, (q) =>
-      q.orm.insert(q.t.workspaceRepository).values({
-        workspaceId: placed.workspaceId,
-        repository: "acme/looky",
-        teamId: standaloneTeamId(placed.workspaceId),
-      }),
-    );
-    const now = placed.now();
-    await recordRunnerRepositories(placed.db, "own", ["acme/paws-app"], now);
-    const rejected: [string, string][] = [];
-    expect(
-      await placed.ids({ onRejected: ({ runnerId, detail }) => rejected.push([runnerId, detail]) }),
-    ).toEqual(["second"]);
-    expect(rejected).toContainEqual(["own", "repository not allowed in the runner's host config"]);
-    await recordRunnerRepositories(placed.db, "own", ["ACME/looky"], now);
-    await recordRunnerRepositories(placed.db, "second", null, now);
-    expect(await placed.ids()).toEqual(["own", "second"]);
-  } finally {
-    await placed.close();
-  }
-});
-
-test("an item never runs on its owner's runner that hosts issue VMs, and does once it stops", async () => {
-  const placed = await placeItem();
-  try {
-    const host = {
-      vmVcpus: 4,
-      vmMemoryGb: 8,
-      vmDiskGb: 40,
-      reserveVcpus: 2,
-      reserveMemoryGb: 4,
-      slotCap: null,
-    };
+    await setIsolation(placed.db, "own", "none");
+    const host = {};
     await seed(placed.db, (q) =>
       q.orm
         .insert(q.t.vmHost)
@@ -458,8 +403,6 @@ test("an item never runs on its owner's runner that hosts issue VMs, and does on
     );
     // Why: Work that a listed runner refuses waits for it. Work that only a VM host sees gets a VM on it.
     expect(verdicts?.runners.map(({ id }) => id)).toEqual(["second"]);
-    await seed(placed.db, (q) => q.orm.delete(q.t.vmHost).where(eq(q.t.vmHost.runnerId, "own")));
-    expect(await placed.ids()).toEqual(["own", "second"]);
   } finally {
     await placed.close();
   }
@@ -526,26 +469,6 @@ test("work skips a runner whose /tmp is almost full and names the mount", async 
     expect(await placed.ids()).toEqual(["own", "second"]);
     await report();
     expect(await placed.ids()).toEqual(["own", "second"]);
-  } finally {
-    await placed.close();
-  }
-});
-
-test("an item never runs on its project lead's runner without isolation", async () => {
-  const placed = await placeItem();
-  try {
-    await saveSchedulingContext(placed.db, {
-      itemId: "item",
-      projectId: "project",
-      projectLeadId: placed.colleague,
-    });
-    const rejected: string[] = [];
-    expect(
-      await placed.ids({
-        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
-      }),
-    ).toEqual(["own", "second"]);
-    expect(rejected).toContain("lead: not-yours");
   } finally {
     await placed.close();
   }
@@ -1049,10 +972,10 @@ test("placement reports every rejected runner and a wait includes only runners i
     ).toEqual([]);
     const line = ({ runnerId, detail }: PlacementRefusal) => `${runnerId}: ${detail}`;
     expect(rejected.map(line).toSorted()).toEqual([
-      "lead: not-yours",
+      "lead: hosts issue VMs only",
       "own: agent account quota cooldown",
-      "pool-two: not-yours",
-      "pool: not-yours",
+      "pool-two: hosts issue VMs only",
+      "pool: hosts issue VMs only",
       "second: revoked",
     ]);
     const error = new RunnerCapacityWait(
@@ -1371,7 +1294,7 @@ test("a missing agent runtime refuses only the affected runner and reports the s
   }
 });
 
-test("a pinned implementer leaves a runner whose skills fault and disabled account leave no usable binding", async () => {
+test("a pinned implementer leaves a runner whose runtime fault and disabled account leave no usable binding", async () => {
   const placed = await placeItem();
   try {
     const at = placed.now();
@@ -1410,7 +1333,7 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
       expect.objectContaining({
         runnerId: "second",
         code: "runner_fault",
-        detail: "runner can't read the agent account's skills folder",
+        detail: "the agent runtime is unavailable on this runner",
       }),
     );
     expect(rejected.every((refusal) => refusal.until === undefined)).toBe(true);
@@ -1594,7 +1517,7 @@ test("work started in Paws with no issue is placed on the starter's issue VM run
 
 for (const via of ["form", "api"] as const)
   for (const starter of ["member", "admin"] as const)
-    test(`work an ${starter} starts with no issue from the ${via === "form" ? "New work form" : "start API"} never lands on another member's runner, an admin's included`, async () => {
+    test(`work an ${starter} starts with no issue from the ${via === "form" ? "New work form" : "start API"} never lands on a runner that hosts issue VMs`, async () => {
       const started = await placeStartedWork({ via, starter });
       try {
         const { offered, rejected } = await started.place();
@@ -1604,8 +1527,8 @@ for (const via of ["form", "api"] as const)
             .map(({ runnerId, code }) => [runnerId, code])
             .sort(([left], [right]) => left!.localeCompare(right!)),
         ).toEqual([
-          ["admin-box", "not_yours"],
-          ["colleague-box", "not_yours"],
+          ["admin-box", "other"],
+          ["colleague-box", "other"],
         ]);
         await setRunner(started.db, "starter-box", { status: "revoked", revokedAt: Date.now() });
         expect((await started.place()).offered).toEqual([]);

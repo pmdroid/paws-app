@@ -25,7 +25,7 @@ import { workspaceWithRunners, REPOSITORY, NOW } from "./runner-slot-fixture";
 
 export async function vmRetry(db: Db, legacy = false, closeout = false) {
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("Old", 1, [REPOSITORY]);
+  const runnerId = await pair("Old");
   const itemId = "oom";
   const sessionId = "session-oom";
   await queue(itemId);

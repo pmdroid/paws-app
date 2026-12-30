@@ -1,3 +1,4 @@
+import { recordWaitSteps, startUsagePause } from "../db";
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { tempStore } from "../../test/pglite";
@@ -41,7 +42,7 @@ async function fixture() {
   };
   const startRunner = async (itemId: string) => {
     const { run } = await beginImplementRun(db, itemId, NOW);
-    const runnerId = await pair("box", 1, [REPOSITORY]);
+    const runnerId = await pair("box");
     await seed(
       db,
       (q) =>
@@ -249,15 +250,14 @@ test("pending jobs keep their kind, id and the wait that parked them", async () 
       { capacityWait: { since: NOW, attempt: 1, runnerIds: ["box"] } },
     ],
     ["verifying", JOB_KIND.reverify, "check_hold", { checkHold: checkHoldKey(REPOSITORY, "lint") }],
-    [
-      "merge_queue",
-      JOB_KIND.merge,
-      "merge_wait",
-      { mergeWait: { reason: "review", message: "Waiting for review", at: NOW } },
-    ],
+    ["merge_queue", JOB_KIND.merge, "review", {}],
   ] as const;
   for (const [state, queue, reason, wait] of parked) {
     await add(state, state);
+    if (reason === "review")
+      await db.transaction((q) =>
+        recordWaitSteps(q, { itemId: state, reason, line: "Waiting for review" }, NOW),
+      );
     const jobId = await enqueueJob(db, {
       queue,
       now: NOW,
@@ -274,27 +274,26 @@ test("a queued item waits for startup while a running item waits for quota", asy
   await add("start");
   await add("quota");
   const { run } = await beginImplementRun(db, "quota", NOW);
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.startupPause).values({
-        repository: REPOSITORY,
-        line: "Startup failed",
-        since: NOW + 1,
-        probeAt: NOW + 100,
-      }),
-    (q) =>
-      q.orm.insert(q.t.usagePause).values({
-        itemId: "quota",
-        runId: run.id,
-        agent: "claude",
-        pausedAt: NOW + 2,
-        resumeAt: NOW + 100,
-      }),
+  await seed(db, (q) =>
+    q.orm.insert(q.t.startupPause).values({
+      repository: REPOSITORY,
+      line: "Startup failed",
+      since: NOW + 1,
+      probeAt: NOW + 100,
+    }),
   );
+  await startUsagePause(db, {
+    runnerId: null,
+    resetsAt: null,
+    itemId: "quota",
+    runId: run.id,
+    agent: "claude",
+    pausedAt: NOW + 2,
+    resumeAt: NOW + 100,
+  });
   expect((await read(NOW + 99)).items).toMatchObject([
     { itemId: "start", driver: "wait", waitReason: "startup_pause", since: NOW + 1 },
-    { itemId: "quota", driver: "wait", waitReason: "usage_limit", since: NOW + 2 },
+    { itemId: "quota", driver: "wait", waitReason: "usage_pause", since: NOW + 2 },
   ]);
 });
 
@@ -328,22 +327,48 @@ test("queued work shows its scheduler hold or the setup phase of an incoming VM"
     waitReason: "issue_vm",
     waitText: "Requesting its issue VM",
   });
+  await saveItemHolds(
+    db,
+    [
+      {
+        itemId: "vm",
+        reason: "slot",
+        queueReason: "issue_vm",
+        blockers: ["Waiting for its issue VM runner to activate"],
+      },
+    ],
+    NOW + 10,
+  );
+  expect((await read(NOW + 20)).items.find((row) => row.itemId === "vm")).toMatchObject({
+    waitReason: "issue_vm",
+    waitText: "Requesting its issue VM",
+  });
 });
 
-test("a stale pending reverify drives only the run it is still waiting for", async () => {
-  const { db, add, read } = await fixture();
-  for (const itemId of ["stale", "current"]) {
-    await add(itemId);
-    const { run } = await beginImplementRun(db, itemId, NOW);
-    await enqueueJob(db, {
-      queue: JOB_KIND.reverify,
-      now: NOW,
-      payload: { itemId, verificationWaitRunId: itemId === "current" ? run.id : "previous" },
-    });
-    await applyWorkItemEvent(db, itemId, "turn_ended");
-  }
-  expect((await read()).items).toMatchObject([
-    { itemId: "stale", driver: "none" },
-    { itemId: "current", driver: "job", jobKind: JOB_KIND.reverify },
-  ]);
-});
+test.each(["pending", "running"] as const)(
+  "a stale %s reverify drives only the run it is still waiting for",
+  async (status) => {
+    const { db, add, read } = await fixture();
+    for (const itemId of ["stale", "current"]) {
+      await add(itemId);
+      const { run } = await beginImplementRun(db, itemId, NOW);
+      const job = await enqueueJob(db, {
+        queue: JOB_KIND.reverify,
+        now: NOW,
+        payload: { itemId, verificationWaitRunId: itemId === "current" ? run.id : "previous" },
+      });
+      if (status === "running")
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.job)
+            .set({ status, lockedBy: "worker", lockedUntil: NOW + 60000 })
+            .where(eq(q.t.job.id, job)),
+        );
+      await applyWorkItemEvent(db, itemId, "turn_ended");
+    }
+    expect((await read()).items).toMatchObject([
+      { itemId: "stale", driver: "none" },
+      { itemId: "current", driver: "job", jobKind: JOB_KIND.reverify },
+    ]);
+  },
+);

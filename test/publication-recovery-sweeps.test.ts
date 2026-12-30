@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { afterEach, expect, test } from "bun:test";
 import { and, eq, sql } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
@@ -8,7 +9,6 @@ import {
   listJobs,
   pgSchema,
   PUBLISH_BUNDLE_JOB,
-  requeueOrphanedWorkSteps,
   type Db,
 } from "../src/db";
 import { JOB_LEASE_MS, leaseRunnerWork, MINUTE, SETTLE_MS, World } from "./workflow-world";
@@ -120,18 +120,18 @@ test("lease expiry ends the work once a dead recovery no longer stands", async (
 });
 
 test.each(["done", "dead"])(
-  "the orphan sweep waits for a standing recovery and requeues once it is %s",
+  "the liveness sweep waits for a standing recovery and requeues once it is %s",
   async (finished) => {
     const { w, runId } = await lostRun(true);
     const start = (await listJobs(w.db)).find((row) => row.queue === JOB_KIND.start)!;
     await setJob(w.db, start.id, "done", w.now - SETTLE_MS);
     const recovery = await recoveryJob(w.db, runId, "pending", w.now);
-    const sweep = () => w.db.run((q) => requeueOrphanedWorkSteps(q, w.now));
-    expect((await sweep()).ids).toEqual([]);
+    const sweep = () => pickUpWork(w.db, w.now);
+    expect(await sweep()).toEqual([]);
     await setJob(w.db, recovery, "running", w.now);
-    expect((await sweep()).ids).toEqual([]);
+    expect(await sweep()).toEqual([]);
     await setJob(w.db, recovery, finished, w.now);
-    expect((await sweep()).ids).toEqual([ID]);
-    expect((await sweep()).ids).toEqual([]);
+    expect(await sweep()).toEqual([ID]);
+    expect(await sweep()).toEqual([]);
   },
 );

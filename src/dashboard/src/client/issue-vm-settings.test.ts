@@ -88,15 +88,8 @@ beforeEach(() => {
   host = {
     runnerId: RUNNER,
     vmHost: true,
-    settings: {
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: null,
-    },
-    slots: { slots: 6, reason: "cpu" },
+    cpuCount: 16,
+    memoryTotalBytes: 64 * 1024 ** 3,
   };
   globalThis.fetch = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
@@ -170,12 +163,6 @@ beforeEach(() => {
     if (path === "/api/runners/issue-vms") return Response.json({ vms });
     if (path === "/api/runners")
       return Response.json({ runners: [{ id: RUNNER, name: "goldbox" }] });
-    if (path === `/api/runners/${RUNNER}/vm-host` && method === "PUT")
-      host = {
-        ...host,
-        settings: body,
-        slots: { slots: Math.floor(12 / body.vmVcpus), reason: "cpu" },
-      };
     return Response.json(host);
   }) as typeof fetch;
 });
@@ -314,14 +301,12 @@ test("Discard puts every saved field back", async () => {
   const root = await mount();
   type(root, "#issue-vm-perMember", "7");
   type(root, "#issue-vm-spend-limit", "9");
-  type(root, `#vm-host-${RUNNER}-vmVcpus`, "8");
   root
     .querySelector("#issue-vm-settings-form")!
     .dispatchEvent(new window.Event("reset", { bubbles: true, cancelable: true }) as never);
   await settle();
   expect(root.querySelector<HTMLSelectElement>("#issue-vm-perMember")!.value).toBe("2");
   expect(root.querySelector<HTMLInputElement>("#issue-vm-spend-limit")!.value).toBe("50.00");
-  expect(root.querySelector<HTMLInputElement>(`#vm-host-${RUNNER}-vmVcpus`)!.value).toBe("2");
   await save(root);
   expect(puts()).toEqual([]);
 });
@@ -465,31 +450,31 @@ test("without a grant, Extra usage names the member using the most", async () =>
   expect(root.querySelector("#issue-vm-members .ds-fold-value")?.textContent).toBe("1 member");
 });
 
-test("an admin changes a host's VM size and sees the new slots", async () => {
+test("a VM host shows its machine and its VMs in use, with no size to fill in", async () => {
+  const vm = {
+    provider: "host",
+    memberName: "Robin",
+    failure: null,
+    spec: { vcpus: 2, memoryGb: 4 },
+    stateSince: Date.now(),
+  };
+  vms = [
+    { ...vm, identifier: "PAS-1", title: "PAS-1", hostRunnerName: "goldbox", state: "awake" },
+    { ...vm, identifier: "PAS-2", title: "PAS-2", hostRunnerName: "goldbox", state: "failed" },
+    { ...vm, identifier: "PAS-3", title: "PAS-3", hostRunnerName: null, state: "awake" },
+  ];
   const root = await mount();
-  const slots = () => root.querySelector(`[data-slots="${RUNNER}"]`)?.textContent;
-  expect(slots()).toBe("6 slots, limited by vCPU · each VM 2 vCPU / 4 GB / 30 GB disk");
-  const size = () => root.querySelector<HTMLSelectElement>(`#vm-host-size-${RUNNER}`)!;
-  expect(size().selectedOptions[0]?.textContent).toBe("2 vCPU / 4 GB / 30 GB disk");
-  size().value = "4/8/60";
-  change(size());
-  await save(root);
-  expect(puts().map((call) => call.body)).toEqual([
-    { vmVcpus: 4, vmMemoryGb: 8, vmDiskGb: 60, reserveVcpus: 4, reserveMemoryGb: 8 },
-  ]);
-  expect(slots()).toBe("3 slots, limited by vCPU · each VM 4 vCPU / 8 GB / 60 GB disk");
+  const shown = root.querySelector(`[data-vm-host="${RUNNER}"]`)!;
+  expect(shown.textContent).toBe("Machine16 vCPU / 64 GB memoryIssue VMs1 in use");
+  expect(shown.querySelector("input, select")).toBeNull();
 });
 
-test("a host size typed by hand shows as a custom size and is checked before it is sent", async () => {
+test("a VM host that has not reported its machine says so", async () => {
+  host = { ...host, cpuCount: null, memoryTotalBytes: null };
   const root = await mount();
-  const vcpus = `#vm-host-${RUNNER}-vmVcpus`;
-  type(root, vcpus, "3");
-  root.querySelector(vcpus)!.dispatchEvent(new window.Event("input", { bubbles: true }) as never);
-  expect(root.querySelector<HTMLSelectElement>(`#vm-host-size-${RUNNER}`)!.value).toBe("custom");
-  type(root, vcpus, "99");
-  await save(root);
-  expect(feedback()).toBe("CPUs per VM on goldbox must be a whole number from 1 to 32.");
-  expect(puts()).toEqual([]);
+  expect(root.querySelector(`[data-vm-host="${RUNNER}"]`)!.textContent).toContain(
+    "not reported its CPUs and memory yet",
+  );
 });
 
 test("a revoked runner is neither listed as a VM host nor offered as a new one", async () => {
@@ -499,7 +484,7 @@ test("a revoked runner is neither listed as a VM host nor offered as a new one",
       ? Response.json({ runners: [{ id: RUNNER, name: "goldbox", status: "revoked" }] })
       : listing(input, init)) as typeof fetch;
   const root = await mount();
-  expect(root.querySelector("[data-host-size]")).toBeNull();
+  expect(root.querySelector("[data-vm-host]")).toBeNull();
   expect(root.querySelector("#vm-host-add")).toBeNull();
   expect(root.textContent).not.toContain("goldbox");
 });
@@ -518,7 +503,7 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
         ],
       });
     if (path.endsWith("/vm-host") && init?.method === "PUT") {
-      calls.push({ method: "PUT", path, body: JSON.parse(String(init.body)) });
+      calls.push({ method: "PUT", path, body: init.body });
       return Response.json(host);
     }
     if (path.endsWith("/vm-host"))
@@ -533,8 +518,10 @@ test("Host issue VMs on this runner lists only the viewer's own runners", async 
     ]),
   ).toEqual([[RUNNER, "goldbox"]]);
   await submit(root, "[data-add-host]");
-  expect(puts()).toEqual([{ method: "PUT", path: `/api/runners/${RUNNER}/vm-host`, body: {} }]);
-  expect(root.querySelector(`[data-slots="${RUNNER}"]`)).not.toBeNull();
+  expect(puts()).toEqual([
+    { method: "PUT", path: `/api/runners/${RUNNER}/vm-host`, body: undefined },
+  ]);
+  expect(root.querySelector(`[data-vm-host="${RUNNER}"]`)).not.toBeNull();
 });
 
 test("Cost shows the month against the limit, the usual prices and every size", async () => {

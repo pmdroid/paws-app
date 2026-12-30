@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, notInArray } from "drizzle-orm";
+import { and, asc, eq, isNull, notInArray, notExists } from "drizzle-orm";
 import { type Q } from "./db";
 import { jsonText } from "./json-text";
 
@@ -51,13 +51,32 @@ export function openQuestionFilter(q: Q) {
   return and(eq(question.status, "open"), isNull(question.cancelledAt));
 }
 
-export function* itemHasOpenQuestionSteps(q: Q, itemId: string) {
-  const { question } = q.t;
+export function* itemHasOpenQuestionSteps(q: Q, itemId: string, allowVisualReview = false) {
+  const { question, visualReview } = q.t;
   const row = yield* q.one(
     q.orm
       .select({ id: question.id })
       .from(question)
-      .where(and(openQuestionFilter(q), eq(question.itemId, itemId)))
+      .where(
+        and(
+          openQuestionFilter(q),
+          eq(question.itemId, itemId),
+          allowVisualReview
+            ? notExists(
+                q.orm
+                  .select({ id: visualReview.questionId })
+                  .from(visualReview)
+                  .where(
+                    and(
+                      eq(visualReview.questionId, question.id),
+                      eq(visualReview.itemId, itemId),
+                      eq(visualReview.kind, "review"),
+                    ),
+                  ),
+              )
+            : undefined,
+        ),
+      )
       .limit(1),
   );
   return row !== undefined;

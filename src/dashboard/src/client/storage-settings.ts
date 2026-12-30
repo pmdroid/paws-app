@@ -95,7 +95,7 @@ export function createStorageSettings() {
     return settingsRow(
       {
         label: "Credentials",
-        hint: "Stored encrypted. The secret is never shown again.",
+        help: "Stored encrypted. The secret is never shown again.",
       },
       `${summary}${fields}<div class="row">${toggle}<button class="btn compact" type="button" id="storage-check" data-storage="check">Check connection</button></div>${result}`,
     );
@@ -107,7 +107,7 @@ export function createStorageSettings() {
       {
         label: "Endpoint and region",
         controlId: "storage-endpoint",
-        hint: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or a private network you listed.",
+        help: "Paws addresses objects as endpoint/bucket/object. Use https, or http on localhost or a private network you listed.",
       },
       `${input("endpoint", ' aria-describedby="storage-endpoint-hint" placeholder="https://s3.example.com"')}${input("region", ' aria-label="Region" placeholder="us-east-1"')}`,
     ) +
@@ -127,7 +127,7 @@ export function createStorageSettings() {
         {
           label: "Storage",
           controlId: "storage-kind",
-          hint: "Local disk or an S3-compatible bucket.",
+          help: "Local disk or an S3-compatible bucket.",
         },
         `<select id="storage-kind" name="kind" aria-describedby="storage-kind-hint"${locked ? " disabled" : ""}>${kinds.map(([value, label]) => `<option value="${value}"${draft.kind === value ? " selected" : ""}>${label}</option>`).join("")}</select>${restart ? `<div role="status">${settingsStatus("attention", "Restart Paws to apply the storage settings.")}</div>` : ""}`,
       )}

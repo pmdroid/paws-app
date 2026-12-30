@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import type { RunAgentOptions, RunAgentResult } from "../acp";
 import { parseRepositoryConfig } from "../repository-config";
-import { stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
+import { pathsIn, stageBrowserEnabled, stageBrowserPages } from "./stage-browser";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQt0AAAAASUVORK5CYII=";
@@ -97,4 +97,13 @@ test("a missing browser worker release stays disabled; the trusted start config 
     parseRepositoryConfig("version: 1\nbrowser_check: {command: bun start, port: 3000, token: x}")
       .error,
   ).toBeDefined();
+});
+
+test("a check may open every address its options hold, whatever the option is called", () => {
+  expect(pathsIn({ pages: ["/", "/shop"], schemes: "both", start: { page: "/start" } })).toEqual([
+    "/",
+    "/shop",
+    "/start",
+  ]);
+  expect(pathsIn({ rounds: 3 })).toEqual([]);
 });

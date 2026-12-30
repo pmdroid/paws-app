@@ -1,3 +1,4 @@
+import { closeoutWaitSteps } from "./closeout-waits";
 import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q, type Steps } from "./db";
@@ -86,7 +87,9 @@ export function* releaseCheckHoldJobsSteps(q: Q, key: string, now: number): Step
           eq(jsonField(job.payload, "checkHold"), key),
         ),
       )
-      .returning({ id: job.id }),
+      .returning({ itemId: jsonField(job.payload, "itemId") }),
   );
+  for (const row of rows)
+    if (row.itemId) yield* closeoutWaitSteps(q, row.itemId, null, now, "check");
   return rows.length;
 }

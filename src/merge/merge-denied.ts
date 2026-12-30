@@ -1,3 +1,4 @@
+import { WAIT_QUESTION } from "../core";
 import type { StoredQuestion } from "../questions";
 import type { SerialMergeResult } from "./result";
 
@@ -5,7 +6,7 @@ export const RETRY_MERGE = "Retry merge";
 
 export const MERGE_DENIAL_LIMIT = 3;
 
-export const MERGE_REVIEW_REASON = "merge_review";
+export const MERGE_REVIEW_REASON = WAIT_QUESTION + "github_review";
 
 export function retriesMerge(question: Pick<StoredQuestion, "options" | "answer">): boolean {
   const answer = (question.answer ?? "").trim().toLowerCase();

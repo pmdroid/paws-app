@@ -46,7 +46,7 @@ function issueViewMarkup(): string {
     {
       label: "Issue detail view",
       controlId: "issue-view-mode",
-      hint: "Detailed view adds setup, agent checks and run details.",
+      help: "Detailed view adds setup, agent checks and run details.",
     },
     `<select id="issue-view-mode" aria-describedby="issue-view-mode-hint">${options}</select><p id="issue-view-mode-feedback" class="ds-hint empty:hidden" role="status"></p>`,
   )}</div>`;

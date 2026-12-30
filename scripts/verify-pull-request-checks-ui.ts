@@ -33,8 +33,6 @@ const server = Bun.serve({
         runners: [],
         accounts: [],
       });
-    if (path === "/api/settings/skills")
-      return Response.json({ skills: [], rollouts: [], limitBytes: 1 });
     const options = {
       configPath,
       csrfToken: "ui-fixture",

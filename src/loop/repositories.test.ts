@@ -1,12 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
-import {
-  getWorkItemSteps,
-  insertRunSteps,
-  syncWorkspaceMemberSteps,
-  writeRepositoryDescriptionSteps,
-  type Db,
-} from "../db";
+import { getWorkItemSteps, insertRunSteps, syncWorkspaceMemberSteps, type Db } from "../db";
 import { createFakeRepositoryConfigReader } from "../repository-config";
 import { listedRepository, repositoryGrant, repositoryNote, repositoryTools } from "./repositories";
 import {
@@ -62,10 +56,6 @@ async function setup(options: { repositories?: string[] } = {}) {
         .insert(q.t.workspaceRepository)
         .values({ workspaceId: "ws", repository: "other/secret", teamId: "ops" }),
     );
-    yield* writeRepositoryDescriptionSteps(q, {
-      ...{ workspaceId: "ws", repository: "acme/web", text: "The website." },
-      ...{ source: "admin", contentHash: null, now: 1 },
-    });
   });
   const run = await db.run((q) => insertRunSteps(q, { itemId: "item", now: 0 }));
   const item = (await db.run((q) => getWorkItemSteps(q, "item")))!;
@@ -85,22 +75,20 @@ async function setup(options: { repositories?: string[] } = {}) {
 
 test("a code-mode item's brief lists the delegator's other repositories with descriptions", async () => {
   const { db, item } = await setup();
-  const note = (await repositoryNote(db, item))!;
-  expect(note.split("\n").slice(1, 4)).toEqual([
-    "acme/docs",
-    "acme/web: The website.",
-    "ops/infra",
-  ]);
   const { read } = createFakeRepositoryConfigReader({
     "acme/web": "version: 1\ndescription: Site.",
   });
-  expect(await repositoryNote(db, item, read)).toContain("acme/web: Site.");
+  const note = (await repositoryNote(db, item, read))!;
+  expect(note.split("\n").slice(1, 4)).toEqual(["acme/docs", "acme/web: Site.", "ops/infra"]);
   expect(note).not.toContain("acme/app");
   expect(note).not.toContain("other/secret");
   expect(note).toContain("add_repository, at most 5 per run");
   expect(note).toContain("needs its own issue");
-  const tools = (await repositoryTools(db, item))!;
+  const tools = (await repositoryTools(db, item, read))!;
   expect(tools.definitions.map((tool) => tool.name)).toEqual(["list_repositories"]);
+  expect((await tools.call("list_repositories", {})).text).toBe(
+    "acme/docs\nacme/web: Site.\nops/infra",
+  );
   expect((await tools.call("list_repositories", { after: "acme/web" })).text).toBe("ops/infra");
 });
 

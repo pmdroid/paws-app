@@ -107,7 +107,6 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-checks`          | The checks a repository runs on main, for its dashboard page          |
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
-| `src/repository-summaries`       | Repository descriptions from GitHub and the workspace helper model    |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
 | `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
@@ -116,7 +115,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
 | `src/runner-coordinator`         | Runner service composition and the private enrollment address         |
 | `src/runner-daemon`              | Runner connection, durable state and work dispatch                    |
-| `src/runner-execution`           | Execution broker, jobs, processes, skills, spool and supervisor       |
+| `src/runner-execution`           | Execution broker, jobs, processes, spool and supervisor               |
 | `src/runner-health`              | Runner health commands and observations                               |
 | `src/runner-health-runtime`      | Runtime health probes on the runner                                   |
 | `src/runner-helpers`             | Runner helper commands and their lifecycle                            |
@@ -141,15 +140,14 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/server`                     | HTTP server, route composition and GitHub connection flows            |
 | `src/server-status`              | Setup, preview and doctor HTTP contracts                              |
 | `src/session-mirror`             | Source plugin session mirror: event delivery and acts sent back       |
-| `src/settings`                   | Settings API for agents, merge policy, hooks and skills               |
+| `src/settings`                   | Settings API for agents, merge policy and hooks                       |
 | `src/shared-storage`             | Shared storage mode: database, envelope key and bucket checks         |
-| `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: what Paws sends and how the export goes                  |
-| `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
+| `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |

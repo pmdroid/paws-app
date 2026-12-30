@@ -266,7 +266,7 @@ export function WorkspaceTrail({
         </select>
       </div>
       {tabs.length > 1 && (
-        <nav aria-label={nameOf(section)} className="ov-tabs workspace-tabs">
+        <nav aria-label={nameOf(section)} className="inner-tabs workspace-tabs">
           {tabs.map((tab) => (
             <Link
               key={tab.id}

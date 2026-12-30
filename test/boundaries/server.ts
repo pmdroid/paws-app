@@ -24,7 +24,6 @@ export default [
   "dashboard",
   "auth",
   "settings",
-  "skills",
   "db",
   "workspace",
   "workspace-webhooks",

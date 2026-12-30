@@ -1,3 +1,6 @@
+import { pauseCiSteps } from "./merge-waits";
+import { clearWaitSteps } from "./wait-record";
+import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
@@ -330,7 +333,16 @@ export function* applyWorkItemEventSteps(
   ) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
+  if (current.state !== result.to) {
+    const now = record.now ?? Date.now();
+    const rechecking =
+      (current.state === "merge_queue" && result.to === "verifying") ||
+      (current.state === "verifying" && result.to === "merge_queue");
+    if (rechecking) yield* pauseCiSteps(q, id, now);
+    const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
+    if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
+    yield* wakeMergesBehindSteps(q, now);
+  }
   if (result.to === "cancelled")
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),
@@ -621,9 +633,20 @@ export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | 
     ...checkpoint,
     adoptedPatchIds,
     localTestHead,
+    closeoutWaitMs: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutWaitMs : undefined,
     closeoutResultAt: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutResultAt : undefined,
   };
   yield* setItemSteps(q, id, { checkpoint: saved });
+}
+
+export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: number, now: number) {
+  const saved = item.checkpoint;
+  if (item.state !== "verifying" || !saved) return;
+  const spent = Math.max(0, now - Math.max(since, saved.closeoutResultAt ?? 0));
+  if (spent)
+    yield* setItemSteps(q, item.id, {
+      checkpoint: { ...saved, closeoutWaitMs: (saved.closeoutWaitMs ?? 0) + spent },
+    });
 }
 
 export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
@@ -634,7 +657,9 @@ export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: str
     (saved.closeoutResultAt ?? 0) >= at
   )
     return;
-  yield* setItemSteps(q, item.id, { checkpoint: { ...saved, closeoutResultAt: at } });
+  yield* setItemSteps(q, item.id, {
+    checkpoint: { ...saved, closeoutResultAt: at, closeoutWaitMs: undefined },
+  });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {
@@ -1876,7 +1901,6 @@ function failureEvent(state: WorkItemState): WorkItemEvent | null {
     case "recovering":
       return "crash_budget_used";
     case "queued":
-      return "start_timed_out";
     case "merge_queue":
       return "work_failed";
     default:

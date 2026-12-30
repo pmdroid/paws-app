@@ -377,7 +377,6 @@ export type StatusRunRoute =
     };
 
 export interface StatusRunSetup {
-  skills: { name: string; version: string; installing: boolean }[];
   hooks: { name: string; event: string }[];
 }
 
@@ -1340,6 +1339,9 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
+        ...(body["dataFolder"] === undefined
+          ? {}
+          : { dataFolder: string(body, "dataFolder", path) }),
         codeHost: boolean(body, "codeHost", path),
         ...(body.accountNeeds === undefined
           ? {}
@@ -2786,14 +2788,6 @@ function readRunRoute(input: unknown, path: string): StatusRunRoute {
 function readRunSetup(input: unknown, path: string): StatusRunSetup {
   const body = object(input, path);
   return {
-    skills: array(body, "skills", path).map((entry, index) => {
-      const skill = object(entry, `${path}.skills[${index}]`);
-      return {
-        name: text(skill, "name", `${path}.skills[${index}]`),
-        version: text(skill, "version", `${path}.skills[${index}]`),
-        installing: optionalBoolean(skill, "installing"),
-      };
-    }),
     hooks: array(body, "hooks", path).map((entry, index) => {
       const hook = object(entry, `${path}.hooks[${index}]`);
       return {

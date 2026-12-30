@@ -39,12 +39,15 @@ const list = {
   accounts: [account],
   providers: [provider],
   offAgents: ["off"],
+  requirements: { example: "either" },
   plugins: [{ id: "example", label: "Example", installed: true, signIn: "device" }],
 };
 const ok = { ok: true };
 
 for (const [contract, status, body] of [
   [routes.list, 200, list],
+  [routes.checkKey, 200, ok],
+  [routes.checkWorkspaceKey, 200, ok],
   [routes.create, 201, { id: "a", agent: "example" }],
   [routes.payer, 200, { payer: "workspace", machines: true, keys: [provider] }],
   [routes.payer, 200, { payer: "member" }],

@@ -4,11 +4,7 @@ import { journal } from "../journal";
 const JOURNAL_EVERY_MS = 10 * 60_000;
 
 function refusalLine(refusal: RunnerHostRefusal): string {
-  const why =
-    refusal.kind === "repository"
-      ? "not in its allowed repositories"
-      : `${refusal.agent} is not signed in`;
-  return `${refusal.runnerName} can't take ${refusal.repository} (${why})`;
+  return `${refusal.runnerName} can't take ${refusal.repository} (${refusal.agent} is not signed in)`;
 }
 
 export function createRunnerHostRefusals() {

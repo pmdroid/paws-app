@@ -325,3 +325,247 @@
     padding: 0 16px 28px;
   }
 }
+
+/* The dashboard uses the same step rail and control spacing as the setup checklist. */
+.setup-guide[open] {
+  --hair: 1px solid var(--g3);
+  position: fixed;
+  inset: 0;
+  display: block;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  container-type: inline-size;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--background, var(--g0));
+  border-radius: 0;
+  box-shadow: none;
+  font-size: var(--t-body);
+  letter-spacing: -0.006em;
+}
+.setup-guide .guide-top {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  min-height: 54px;
+  padding: 0 clamp(28px, 2.6vw, 64px);
+  color: var(--g8);
+  gap: var(--s-3);
+  border-bottom: var(--hair);
+  background: var(--background, var(--g0));
+}
+.setup-guide .guide-tools {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: var(--s-3);
+}
+.setup-guide .guide-tools > button {
+  margin: 0;
+  flex: none;
+}
+.setup-guide .ob-flow {
+  width: calc(100% - 2 * var(--s-6));
+}
+.setup-guide .ob-track {
+  top: 74px;
+}
+.setup-guide .ob-track nav {
+  grid-column: 1/-1;
+}
+.setup-guide .ob-nav-step {
+  min-height: 39px;
+  padding: 10px 8px;
+  gap: 10px;
+  align-items: baseline;
+  line-height: 18px;
+  font-size: var(--t-body);
+  font-weight: 400;
+}
+.setup-guide .ob-nav-step:before {
+  content: none;
+}
+.setup-guide .ob-nav-step[aria-current] {
+  font-weight: 500;
+}
+.setup-guide .ob-nav-step svg {
+  color: var(--g6);
+}
+.setup-guide .ob-nav-step[aria-current] svg {
+  color: var(--wait-text);
+}
+.setup-guide .ob-nav-step:enabled svg {
+  color: var(--ok-text);
+}
+.setup-guide footer :is(.guide-primary, .guide-quiet) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+}
+.setup-guide .guide-content {
+  padding: 22px 0 var(--s-5);
+  overflow: visible;
+}
+.setup-guide .guide-content :is(h1, h3) {
+  font-size: var(--t-head);
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: -0.016em;
+}
+.setup-guide .guide-content h1 {
+  padding-bottom: var(--s-2);
+  border-bottom: var(--hair);
+}
+.setup-guide .guide-content .guide-intro {
+  margin: var(--s-3) 0 var(--s-4);
+  font-size: var(--t-body);
+  color: var(--g7);
+}
+.setup-guide .ob-index {
+  width: calc(100% - 32px);
+  max-width: 696px;
+  margin: clamp(44px, 8vh, 94px) auto 0;
+  line-height: 1.55;
+}
+.ob-index > .ob-back {
+  margin-top: var(--s-5);
+}
+.ob-option .ob-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+.ob-option .ob-meta {
+  white-space: nowrap;
+}
+.ob-options {
+  border-top: 1px solid var(--g3);
+}
+.ob-option {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  min-height: 104px;
+  padding: 18px 4px;
+  color: var(--g9);
+  text-decoration: none;
+  border-bottom: 1px solid var(--g3);
+}
+.ob-option:hover {
+  background: var(--g1);
+}
+.ob-option:hover strong,
+.ob-option:hover > svg {
+  color: var(--accent);
+}
+.ob-option strong {
+  font-size: var(--t-head);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.ob-mark {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--g3);
+  border-radius: 9px;
+  background: var(--g1);
+  color: var(--g8);
+}
+.ob-option:hover .ob-mark {
+  background: var(--accent-bg);
+  color: var(--accent-fg);
+  border-color: transparent;
+}
+.ob-option .ob-sub {
+  display: block;
+  font-weight: 500;
+  margin: 3px 0;
+}
+.ob-option small,
+.ob-meta,
+.ob-option > svg {
+  font-size: var(--t-meta);
+  color: var(--g7);
+}
+.setup-guide footer {
+  border-top: var(--hair);
+  padding: var(--s-4) 0;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+.setup-guide footer :is(.guide-primary, .guide-quiet) {
+  border-radius: var(--radius-m);
+  padding: 6px 12px;
+  min-height: 34px;
+  font-size: var(--t-body);
+  line-height: 20px;
+  min-width: 0;
+  font-weight: 500;
+}
+.setup-guide footer .guide-quiet {
+  border: var(--hair);
+  color: var(--g9);
+  margin-left: 0;
+}
+@container (max-width:810px) {
+  .setup-guide .guide-top {
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    gap: var(--s-1) var(--s-2);
+  }
+  .setup-guide .workspace-home b {
+    display: none;
+  }
+  .setup-guide .guide-tools {
+    gap: var(--s-1);
+  }
+  .setup-guide .guide-top .view-status {
+    order: 3;
+    width: 100%;
+  }
+  .setup-guide .ob-flow {
+    width: calc(100% - 2 * var(--s-4));
+  }
+  .setup-guide .ob-mobile-step {
+    grid-column: 1/-1;
+  }
+  .setup-guide .guide-content {
+    padding-top: var(--s-2);
+  }
+}
+
+@media (max-width: 767px) {
+  .setup-guide .ob-index {
+    margin-top: 30px;
+  }
+  .setup-guide .guide-tools > button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  .ob-option {
+    padding: 15px 0;
+    gap: 10px;
+    align-items: start;
+  }
+  .ob-option > svg {
+    margin-top: var(--s-1);
+  }
+  .ob-option .ob-mark {
+    width: 30px;
+    height: 30px;
+  }
+}
+body:has(.guide-signin) .ds-topbar {
+  display: none;
+}

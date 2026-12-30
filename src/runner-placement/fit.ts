@@ -24,7 +24,6 @@ import {
   modelsNotProbedReason,
   recentFinishedAgentModelProbesSteps,
   runnerAccountUnsupportedSteps,
-  runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
   slotWaitRunnersSteps,
   type RunnerCapacityWaitState,
@@ -74,7 +73,7 @@ const ACCOUNT_REFUSAL_CODES: Partial<
   busy: "account_concurrency_limit",
   exhausted: "quota_cooldown",
   model: "model_not_offered",
-  "runner-fault": "runner_fault",
+  "runtime-unavailable": "runner_fault",
 };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
@@ -99,18 +98,6 @@ type SignInInput = {
   role?: "implementer" | "reviewer";
   catalog?: boolean;
 };
-
-export function* repositoryRejectionSteps(
-  q: Q,
-  runnerId: string,
-  repository: string,
-): Steps<string | null> {
-  const refusal = yield* runnerRepositoryRefusalSteps(q, runnerId, repository);
-  if (!refusal) return null;
-  return refusal.list === "admin"
-    ? "repository not allowed on the runner's page"
-    : "repository not allowed in the runner's host config";
-}
 
 export function* runnerModelCatalogSteps(
   q: Q,
@@ -346,7 +333,7 @@ export function* resolveRunnerAccountSteps(
         readiness.reason === "busy"
           ? "account at its concurrency limit"
           : BINDING_REASON_TEXT[readiness.reason],
-      code: readiness.reason === "runtime-unavailable" ? "runner-fault" : readiness.reason,
+      code: readiness.reason,
       ...(readiness.until !== null ? { until: readiness.until } : {}),
       ...(readiness.reason === "exhausted"
         ? {
@@ -387,20 +374,22 @@ export function* capacityWaitReadySteps(
   runId: string,
   waited: RunnerCapacityWaitState,
   now: number,
+  itemId?: string,
 ): Steps<boolean> {
-  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now);
+  const runners = yield* slotWaitRunnersSteps(q, runId, waited, now, itemId);
+  if (waited.runnerIds.length && !runners.length) return false;
   const slotWaits = runners.filter(
     (id) => !waited.accountLimits?.some((limit) => limit.runnerId === id),
   );
   if (
     (!runners.length || slotWaits.length) &&
-    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId))
+    (yield* runnerSlotFreeSteps(q, slotWaits, now, runId, itemId))
   )
     return true;
   for (const limit of waited.accountLimits ?? [])
     if (
       runners.includes(limit.runnerId) &&
-      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId)) &&
+      (yield* runnerSlotFreeSteps(q, [limit.runnerId], now, runId, itemId)) &&
       (yield* accountLimitClearedSteps(q, limit, now))
     )
       return true;
@@ -429,7 +418,6 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
     now: input.now,
     includeRevoked: true,
   });
-  const repositoryRefusals = new Map<string, string | null>();
   const accountFits = new Map<string, AccountFit | AccountRefusal>();
   const runners: ItemRunnerVerdict[] = [];
   for (const runner of eligible) {
@@ -454,19 +442,6 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
             ? "sign-in"
             : null,
           eligibleRefusalCode(runner.reason),
-        ),
-      );
-      continue;
-    }
-    const refused = repository ? yield* repositoryRejectionSteps(q, runner.id, repository) : null;
-    if (repository) repositoryRefusals.set(runner.id, refused);
-    if (refused) {
-      runners.push(
-        verdict(
-          refused,
-          (yield* runnerRepositoryRefusalSteps(q, runner.id, repository!))?.list === "host"
-            ? "repository"
-            : null,
         ),
       );
       continue;
@@ -503,7 +478,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
         : {}),
     });
   }
-  const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits };
+  const precomputed: PlacementPrecomputed = { eligible, accountFits };
   return { repository, runners, precomputed };
 }
 

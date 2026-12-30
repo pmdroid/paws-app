@@ -66,8 +66,6 @@ export type InstalledAgentHook = Readonly<{
 
 export type AgentHookSupport = Readonly<{
   editMatcher: string;
-  /* Why: Where a hook finds its skill when Paws brought no versioned skills. */
-  skillHome: Readonly<{ base: string | null; fallback: string }>;
 }>;
 
 export type AgentTurnInput = Readonly<{
@@ -75,7 +73,6 @@ export type AgentTurnInput = Readonly<{
   /* Why: A private folder that the runner made for this turn. */
   turnHome: string | undefined;
   sourceEnv: Readonly<Record<string, string | undefined>>;
-  skills: string | undefined;
   networkAccess: boolean;
   route: AgentRoute | undefined;
   /* Why: Closeout's check at the end of a turn. `blocks` is how often it may hold the turn. */
@@ -163,8 +160,6 @@ export interface AgentRunnerSide {
   route: AgentRouteSupport;
   cliLogin: AgentCliLogin | null;
   limits: AgentCliLimits | null;
-  /* Why: Where the agent reads its skills, inside its home and inside the versioned skills. */
-  skillFolder: string | null;
   review: ReviewProgram | null;
   hooks: AgentHookSupport | null;
   /* Why: How long the rest of a reply can come after the agent ended its turn. */

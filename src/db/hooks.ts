@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { HookEvent, WorkspaceHook } from "../core";
-import { type Q, type Db } from "./db";
+import { type Q, type Steps, type Db } from "./db";
 
 export function* listHooksSteps(q: Q) {
   const order = q.t.agentHook.id;
@@ -14,7 +14,6 @@ export function* listHooksSteps(q: Q) {
     command: row.command,
     timeoutSeconds: row.timeoutSeconds,
     agents: row.agents as string[],
-    skill: row.skill,
   }));
 }
 
@@ -27,7 +26,6 @@ export function* saveHookSteps(q: Q, hook: WorkspaceHook, now: number) {
       command: hook.command,
       timeoutSeconds: hook.timeoutSeconds,
       agents: hook.agents,
-      skill: hook.skill,
       createdAt: now,
     }),
   );
@@ -46,4 +44,34 @@ export async function listHooks(store: Db): Promise<WorkspaceHook[]> {
 
 export async function saveHook(store: Db, hook: WorkspaceHook, now: number): Promise<void> {
   await store.run((q) => saveHookSteps(q, hook, now));
+}
+
+export type RunHook = { name: string; event: HookEvent };
+
+export function* recordRunHooksSteps(
+  q: Q,
+  input: { runId: string; runnerId: string; hooks: RunHook[]; at: number },
+) {
+  const work = q.t.runnerWork;
+  yield* q.exec(
+    q.orm
+      .update(work)
+      .set({ hooks: JSON.stringify(input.hooks), setupRecordedAt: input.at })
+      .where(and(eq(work.runId, input.runId), eq(work.runnerId, input.runnerId))),
+  );
+}
+
+export function* runHooksSteps(q: Q, runIds: readonly string[]): Steps<Map<string, RunHook[]>> {
+  const work = q.t.runnerWork;
+  const rows = yield* q.all(
+    q.orm
+      .select({ runId: work.runId, hooks: work.hooks })
+      .from(work)
+      .where(inArray(work.runId, [...runIds])),
+  );
+  return new Map(
+    rows.flatMap((row) =>
+      row.hooks === null ? [] : [[row.runId, JSON.parse(row.hooks) as RunHook[]] as const],
+    ),
+  );
 }

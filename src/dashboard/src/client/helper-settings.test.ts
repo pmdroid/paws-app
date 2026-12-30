@@ -91,7 +91,13 @@ test("the page lists every provider, offers those with a key, and has no field f
   const east = root.querySelector<HTMLOptionElement>('option[value="east"]')!;
   expect(east.disabled).toBe(true);
   expect(root.textContent).toContain("East needs an API key of the workspace first.");
-  expect(root.textContent).toContain("The workspace's provider key pays for them");
+  expect(
+    root.querySelector('[data-settings-help="Workspace key"] [role="tooltip"]')?.textContent,
+  ).toContain("The workspace's provider key pays for them");
+  expect(root.querySelector("#helper-limit-hint")?.textContent).toContain("tokens used this month");
+  expect(root.querySelector("#helper-embedding-hint")?.textContent).toContain(
+    "erases stored embeddings",
+  );
   expect(field("model").value).toBe("small-1");
   expect(models(root)).toEqual([]);
   pick("north");

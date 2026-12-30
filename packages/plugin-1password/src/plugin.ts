@@ -1,3 +1,4 @@
+import type { Client, ResolveAllResponse, ResolveReferenceError } from "@1password/sdk";
 import { z } from "zod";
 import {
   definePlugin,
@@ -37,78 +38,101 @@ const definition = definePlugin({
   settings: pluginSettings({ schemaVersion: 1, scope: "workspace", values: settings, secrets }),
 });
 type Settings = z.output<typeof settings>;
-async function command(token: string, args: string[], signal: AbortSignal) {
-  signal.throwIfAborted();
-  const proc = Bun.spawn(["op", ...args], {
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      OP_SERVICE_ACCOUNT_TOKEN: token,
-      OP_CACHE: "false",
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-    stdin: "ignore",
-    signal,
+
+type Reader = {
+  secrets: Pick<Client["secrets"], "resolveAll">;
+  vaults: Pick<Client["vaults"], "list">;
+};
+
+async function connectSdk(token: string): Promise<Reader> {
+  // Why: The SDK compiles 15 MB of WebAssembly when it loads, so a workspace that never reads a secret never loads it.
+  const { createClient } = await import("@1password/sdk");
+  return createClient({
+    auth: token,
+    integrationName: "Paws",
+    integrationVersion: definition.implementationVersion,
   });
-  const [code, out, err] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ]);
-  if (code === 0) return out;
-  if (/not found|isn't an item|doesn't have a field|isn't a field/i.test(err)) return null;
-  throw new Error("1Password unavailable");
 }
-export function createProvider(read = command): SecretsProvider {
+
+const REFERENCE =
+  /^op:\/\/([a-zA-Z0-9_][a-zA-Z0-9_. -]*)\/[a-zA-Z0-9_][a-zA-Z0-9_. -]*\/[a-zA-Z0-9_][a-zA-Z0-9_. -]*$/;
+
+const NOT_FOUND: readonly ResolveReferenceError["type"][] = [
+  "vaultNotFound",
+  "itemNotFound",
+  "fieldNotFound",
+  "noMatchingSections",
+];
+
+/* Why: The SDK takes no signal, so a cancelled call returns at once and starts no further SDK call. One already under way can finish unseen.
+ * Security: An SDK error can quote what it was given, so it stays here and only "no answer" leaves. */
+async function ask<T>(
+  connect: (token: string) => Promise<Reader>,
+  token: string | null,
+  signal: AbortSignal,
+  send: (client: Reader) => Promise<T>,
+): Promise<T | null> {
+  if (!token || signal.aborted) return null;
+  const aborted = Promise.withResolvers<null>();
+  const abort = () => aborted.resolve(null);
+  signal.addEventListener("abort", abort, { once: true });
+  const answer = async () => {
+    const client = await connect(token);
+    return signal.aborted ? null : send(client);
+  };
+  try {
+    return await Promise.race([answer().catch(() => null), aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+export function createProvider(connect = connectSdk): SecretsProvider {
   return {
     definition,
     references: ["op://"],
     async resolve(context, request) {
       const token = await context.secret("service-account-token");
       const { vaults } = (await context.settings()) as Settings;
+      const allowed = ({ ref }: { ref: string }) => {
+        const vault = REFERENCE.exec(ref)?.[1];
+        return (
+          vault !== undefined &&
+          vault === vault.trim() &&
+          vaults.some((v) => v.name === vault && v.repositories.includes(request.repository))
+        );
+      };
+      const refs = [...new Set(request.refs.filter(allowed).map(({ ref }) => ref))];
+      const answer = refs.length
+        ? await ask(connect, token, context.signal, (client) => client.secrets.resolveAll(refs))
+        : null;
+      const responses: Partial<ResolveAllResponse["individualResponses"]> =
+        answer?.individualResponses ?? {};
       const values: Record<string, string> = {};
       const missing: SecretResolution["missing"][number][] = [];
-      for (const { name, ref } of request.refs) {
-        const vault =
-          /^op:\/\/([a-zA-Z0-9_][a-zA-Z0-9_. -]*)\/[a-zA-Z0-9_][a-zA-Z0-9_. -]*\/[a-zA-Z0-9_][a-zA-Z0-9_. -]*$/.exec(
-            ref,
-          )?.[1];
-        if (
-          !vault ||
-          vault !== vault.trim() ||
-          !vaults.some((v) => v.name === vault && v.repositories.includes(request.repository))
-        ) {
-          missing.push({ name, reason: "not_allowed" });
-          continue;
-        }
-        if (!token) {
-          missing.push({ name, reason: "unavailable" });
-          continue;
-        }
-        try {
-          const value = await read(token, ["read", "--no-newline", ref], context.signal);
-          if (value === null) missing.push({ name, reason: "not_found" });
-          else values[name] = value;
-        } catch {
-          missing.push({ name, reason: "unavailable" });
-        }
+      for (const item of request.refs) {
+        const { name, ref } = item;
+        const response = responses[ref];
+        if (!allowed(item)) missing.push({ name, reason: "not_allowed" });
+        else if (response?.content) values[name] = response.content.secret;
+        else if (response?.error && NOT_FOUND.includes(response.error.type))
+          missing.push({ name, reason: "not_found" });
+        else missing.push({ name, reason: "unavailable" });
       }
       return { values, missing };
     },
     async check(context) {
       const token = await context.secret("service-account-token");
       const { vaults } = (await context.settings()) as Settings;
-      const probe = async (args: string[]) =>
-        !!token && (await read(token, args, context.signal).catch(() => null)) !== null;
+      const found = await ask(connect, token, context.signal, (client) =>
+        client.vaults.list({ decryptDetails: true }),
+      );
       return [
-        { label: "Service account", ok: await probe(["whoami"]) },
-        ...(await Promise.all(
-          vaults.map(async ({ name }) => ({
-            label: name,
-            ok: await probe(["vault", "get", name, "--format=json"]),
-          })),
-        )),
+        { label: "Service account", ok: found !== null },
+        ...vaults.map(({ name }) => ({
+          label: name,
+          ok: found?.filter(({ id, title }) => title === name || id === name).length === 1,
+        })),
       ];
     },
   };

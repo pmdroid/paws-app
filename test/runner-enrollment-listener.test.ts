@@ -104,7 +104,6 @@ function daemon(name: string, config: Offer["config"]) {
   return openRunnerDaemon({
     root: join(root, name),
     ...config,
-    allowedRepositories: ["local/fixture"],
   });
 }
 

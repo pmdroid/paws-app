@@ -25,7 +25,7 @@ import type { WorkspacePrincipal } from "../src/workspace";
 import { folderState, gitIn, ownersFolder } from "./local-folder";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const actor = { workspaceId: "01JZFOLDERS00000000000000W", userId: "01JZFOLDERS00000000000000U" };
 const FOLDER = "local:01MAS1AN6PFM13C1SRYKEESW02";
@@ -223,7 +223,10 @@ test("work that no runner takes says the folder's name", async () => {
       "slots",
     ).text;
   expect(await waiting()).toBe("No runner can take widgets: it has no issue VM yet");
-  await pair("agentbox", 1, [REPOSITORY]);
+  const runnerId = await pair("agentbox");
+  await seed(db, (q) =>
+    q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, runnerId)),
+  );
   expect(await waiting()).toContain("widgets");
   expect(await waiting()).not.toContain("local:");
 });

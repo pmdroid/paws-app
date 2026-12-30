@@ -44,7 +44,7 @@ Use Stop in Paws or stop the agent session in Linear. Removing Paws as the issue
 
 ## When work is waiting
 
-Check the issue page for the reason. It may need a dependency to finish, a runner with repository access, an answer, or passing verification. For verification questions, see [Review checks and evidence](closeout.md). For access, see [Workspace access](workspace-access.md) and [GitHub App setup](github-app.md).
+Check the issue page for the reason. It may need a dependency to finish, a VM, an answer, or passing verification. For verification questions, see [Review checks and evidence](closeout.md). For access, see [Workspace access](workspace-access.md) and [GitHub App setup](github-app.md).
 
 ## The Linear plugin
 

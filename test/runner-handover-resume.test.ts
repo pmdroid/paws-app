@@ -38,6 +38,7 @@ import {
   insertQueuedItem,
   listAgentBindings,
   putWorkspaceUser,
+  recordAccountObservation,
   recordLinearInstallation,
   type Db,
   type Q,
@@ -293,7 +294,6 @@ async function setup() {
           runnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           claimCommand: (id) => !seen.has(id) && Boolean(seen.add(id)),
         });
         if (!verified.ok) throw new Error(JSON.stringify(verified));
@@ -790,10 +790,7 @@ test("a run that stops while it waits for a runner ends with the stop, not a fai
   expect((error as Error).name).toBe("AbortError");
 });
 
-const SKILLS_FAULT =
-  "Run failed during agent: Error: EACCES: permission denied, scandir '/var/lib/paws-agent/.paws-accounts/binding/.paws-skills/versions/e70479e6/.codex/skills'";
-
-function skillsFaults(db: Db) {
+function runnerFaults(db: Db) {
   return db.run((q) =>
     q.all(
       q.orm
@@ -804,7 +801,7 @@ function skillsFaults(db: Db) {
   );
 }
 
-function expireSkillsFaults(db: Db) {
+function expireRunnerFaults(db: Db) {
   return db.run((q) =>
     q.exec(
       q.orm
@@ -817,60 +814,58 @@ function expireSkillsFaults(db: Db) {
 
 async function faultOnA() {
   const { db, runners } = context;
-  const record = await context.item();
-  const notices: string[] = [];
-  await setRunner(db, runners.b, { status: "paused" });
-  const first = context.turn(record, notices);
-  const onA = (await context.next(runners.a)) as RunCommand;
-  return { record, notices, first, onA };
+  const { bindingId } = await db.run((q) => boundAccountSteps(q, runners.a));
+  await recordAccountObservation(db, {
+    bindingId,
+    source: "result",
+    sourceId: workspaceId(),
+    state: "runner_fault",
+    observedAt: context.now,
+    now: context.now,
+  });
 }
 
-test("a runner that can't read its skills folder is refused until its health row clears", async () => {
+test("a runner whose agent runtime failed is refused until its health row clears", async () => {
   const { db, runners } = context;
-  const { record, first, onA } = await faultOnA();
-  await setRunner(db, runners.b, { status: "active" });
-  await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
-  const moved = (await context.next(runners.b)) as RunCommand;
-  expect(moved.runId).toBe(record.runId);
-  await context.submit(moved, runners.b, { candidateSha: context.base });
-  expect(await first.running).toMatchObject({ stopReason: "end_turn" });
-  expect(await skillsFaults(db)).toEqual([{ runnerId: runners.a }]);
-  const second = await context.item();
-  const secondTurn = context.turn(second, []);
+  await faultOnA();
+  expect(await runnerFaults(db)).toEqual([{ runnerId: runners.a }]);
+  const first = await context.item();
+  const firstTurn = context.turn(first, []);
   const onB = (await context.next(runners.b)) as RunCommand;
-  expect(onB.runId).toBe(second.runId);
+  expect(onB.runId).toBe(first.runId);
   expect(await context.next(runners.a, 20)).toBeNull();
   await context.submit(onB, runners.b, { candidateSha: context.base });
-  expect(await secondTurn.running).toMatchObject({ stopReason: "end_turn" });
-  await expireSkillsFaults(db);
-  const third = await context.item();
+  expect(await firstTurn.running).toMatchObject({ stopReason: "end_turn" });
+  await expireRunnerFaults(db);
+  const second = await context.item();
   await setRunner(db, runners.b, { status: "paused" });
-  const thirdTurn = context.turn(third, []);
+  const secondTurn = context.turn(second, []);
   const backOnA = (await context.next(runners.a)) as RunCommand;
-  expect(backOnA.runId).toBe(third.runId);
+  expect(backOnA.runId).toBe(second.runId);
   await context.submit(backOnA, runners.a, { candidateSha: context.base });
-  expect(await thirdTurn.running).toMatchObject({ stopReason: "end_turn" });
-  expect(await skillsFaults(db)).toEqual([]);
+  expect(await secondTurn.running).toMatchObject({ stopReason: "end_turn" });
+  expect(await runnerFaults(db)).toEqual([]);
 });
 
-test("with a skills fault on the only runner the turn waits for it without a usage-limit pause", async () => {
+test("with a fault on the only runner the turn waits for it without a usage-limit pause", async () => {
   const { db, runners } = context;
-  const { record, notices, first, onA } = await faultOnA();
+  const record = await context.item();
+  const notices: string[] = [];
   try {
     await setRunner(db, runners.b, { revokedAt: context.now, status: "revoked" });
-    await context.submit(onA, runners.a, { stopReason: "error", errorMessage: SKILLS_FAULT });
-    const waited = await first.running;
+    await faultOnA();
+    const waited = await context.turn(record, notices).running;
     expect(waited).toBeInstanceOf(RunnerCapacityWait);
     expect((waited as RunnerCapacityWait).runnerFault).toBe(true);
-    expect((waited as Error).message).toContain("can't read the agent account's skills folder");
+    expect((waited as Error).message).toContain("the agent runtime is unavailable on this runner");
     expect(notices.some((notice) => /usage limit|quota/i.test(notice))).toBe(false);
-    await expireSkillsFaults(db);
+    await expireRunnerFaults(db);
     const again = context.turn(record, []);
     const repaired = (await context.next(runners.a)) as RunCommand;
     expect(repaired.runId).toBe(record.runId);
     await context.submit(repaired, runners.a, { candidateSha: context.base });
     expect(await again.running).toMatchObject({ stopReason: "end_turn" });
-    expect(await skillsFaults(db)).toEqual([]);
+    expect(await runnerFaults(db)).toEqual([]);
   } finally {
     await setRunner(db, runners.b, { revokedAt: null, status: "active" });
   }

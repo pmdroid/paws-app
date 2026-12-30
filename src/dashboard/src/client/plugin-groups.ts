@@ -19,6 +19,7 @@ const kinds: Record<Kind, readonly [label: string, group: (typeof PLUGIN_GROUPS)
   "inference-provider": ["Inference provider", "Agents and models"],
   "model-catalog": ["Model catalog", "Agents and models"],
   stage: ["Check", "Checks"],
+  extension: ["Check", "Checks"],
   "vm-provider": ["Cloud VMs", "Machines"],
   network: ["Network", "Machines"],
   "agent-tool": ["Agent tool", "Tools and secrets"],

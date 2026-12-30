@@ -1,6 +1,11 @@
+import { WAIT_QUESTION } from "../core";
 import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps, isActionableWait } from "../db";
 import {
   activeItemQuestionsSteps,
+  RISK_WAIT_REASON,
+  recordWaitSteps,
+  questionWaitsSteps,
+  updateWaitSteps,
   amendQuestionRowSteps,
   cancelQueuedQuestionsSteps,
   closeLinkAskSteps,
@@ -61,7 +66,6 @@ const SUPERSEDES: Record<QuestionKind, "session" | "item" | null> = {
   clarification: null,
   repository: null,
   "runner-wait": "session",
-  "runner-repository": "item",
   "closeout-help": "item",
   "ci-help": "item",
   "time-limit": null,
@@ -94,7 +98,15 @@ export function* askSteps(
   input: AskInput = {},
 ): Steps<Asked> {
   const now = input.now ?? Date.now();
-  const waits = (yield* findOpenQuestionSteps(q, asker.sessionId)) !== null;
+  const current = yield* findOpenQuestionSteps(q, asker.sessionId);
+  const supersede =
+    current?.reason.startsWith(WAIT_QUESTION) && !input.reason?.startsWith(WAIT_QUESTION);
+  if (current && supersede) {
+    for (const wait of yield* questionWaitsSteps(q, current.id))
+      yield* updateWaitSteps(q, wait, { questionId: null });
+    yield* setQuestionCancelledSteps(q, current.id, now);
+  }
+  const waits = current !== null && !supersede;
   const scope = SUPERSEDES[kind];
   if (waits && scope !== null)
     yield* cancelQueuedQuestionsSteps(
@@ -210,7 +222,6 @@ const CRITERIA_QUESTIONS: Record<QuestionKind, boolean> = {
   clarification: false,
   repository: false,
   "runner-wait": false,
-  "runner-repository": false,
   "closeout-help": true,
   "ci-help": true,
   "time-limit": false,
@@ -268,6 +279,12 @@ function* promoteNextSteps(q: Q, sessionId: string, now: number): Steps<void> {
     const stale = yield* staleReasonSteps(q, next);
     if (stale === null) {
       yield* promoteQuestionRowSteps(q, next.id, now);
+      if (next.reason === RISK_WAIT_REASON)
+        yield* recordWaitSteps(
+          q,
+          { itemId: next.itemId, reason: "head_approval", questionId: next.id, lookAt: null },
+          now,
+        );
       yield* deliverSteps(q, next, now);
       return;
     }

@@ -172,6 +172,65 @@ describe.each(["bundled", "package"] as const)("Boat, %s", (kind) => {
     });
   });
 
+  test("a lost delete reply leaves the recorded sandbox missing and never targets another ID", async () => {
+    let deleted = false;
+    const { ids, requests, vm } = boat(({ method }) => {
+      if (deleted) return Response.json({}, { status: 404 });
+      if (method === "DELETE") {
+        deleted = true;
+        throw new Error("reply lost");
+      }
+      return Response.json({ sandbox: { state: "ready" } });
+    });
+    ids.set(name, id);
+    await expect(vm.delete(name)).rejects.toMatchObject({ operation: "deleteVm", code: "unknown" });
+    expect(await vm.status(name)).toBe("missing");
+    expect(await vm.delete(name)).toBe("missing");
+    expect(requests.map(({ method, path }) => [method, path])).toEqual([
+      ["DELETE", `/sandboxes/${id}`],
+      ["GET", `/sandboxes/${id}`],
+      ["DELETE", `/sandboxes/${id}`],
+    ]);
+    for (const request of requests.filter((r) => r.method === "DELETE"))
+      expect(request.headers.get("X-Ascii-Confirm-Delete")).toBe(id);
+  });
+
+  test("a quota refusal retains the retry delay and redacts the provider's key echo", async () => {
+    const { requests, vm } = boat(() =>
+      Response.json(
+        { code: "quota_exceeded", message: "limit for boat_fixture_key" },
+        { status: 429, headers: { "retry-after": "35" } },
+      ),
+    );
+    await expect(vm.create(name, { snapshot: "bsh_fixture" }, "once")).rejects.toMatchObject({
+      operation: "createVm",
+      code: "rate_limited",
+      status: 429,
+      retryAfterMs: 35_000,
+      detail: "quota_exceeded: limit for [redacted]",
+    });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.body).toMatchObject({
+      network: { inbound: "boat-only", inboundAllow: [] },
+    });
+  });
+
+  test.each([
+    [401, "invalid_api_key", "missing, invalid or expired"],
+    [403, "forbidden", "permission to read the network policy"],
+    [403, "plan_required", "plan has no network controls"],
+  ] as const)("a %s %s refusal stops wake before resume", async (status, code, detail) => {
+    const { ids, requests, vm } = boat(() => Response.json({ code }, { status }));
+    ids.set(name, id);
+    await expect(vm.wake(name)).rejects.toMatchObject({
+      operation: "closeInbound",
+      status,
+      code: "unauthorized",
+      message: expect.stringContaining(detail),
+    });
+    expect(requests.map((r) => r.method)).toEqual(["GET"]);
+  });
+
   test("boat refuses a provider response that leaves an inbound exception", async () => {
     const { ids, vm } = boat(() =>
       Response.json({

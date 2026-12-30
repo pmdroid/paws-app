@@ -220,11 +220,6 @@ function IssueContext({ thread }: { thread: Context }) {
             {thread.project}
           </Fact>
         )}
-        {thread.repo && (
-          <Fact label="Repository" icon={GitBranch}>
-            {thread.repo}
-          </Fact>
-        )}
         {thread.agent && (
           <Fact label="Agent" icon={Bot}>
             {thread.agent}
@@ -578,14 +573,19 @@ export function Inbox({
                   aria-expanded={detailsOpen}
                   aria-controls="inbox-details-body"
                   aria-label={toggleLabel}
-                  aria-description={active.id + " · " + active.title}
+                  aria-description={[active.id, active.title, detailsOpen && context?.repo]
+                    .filter(Boolean)
+                    .join(" · ")}
                   title={toggleLabel}
                   onClick={() => setDetailsOpen(!detailsOpen)}
                 >
                   {detailsOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
                   <code>{active.id}</code>
                   {detailsOpen ? (
-                    context?.repo && context.repo !== "Unassigned" && <span>{context.repo}</span>
+                    context?.repo &&
+                    context.repo !== "Unassigned" && (
+                      <span title={context.repo}>{context.repo}</span>
+                    )
                   ) : (
                     <span>{active.title}</span>
                   )}

@@ -85,6 +85,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
     );
     expect((await put("nowhere", "sk-first")).status).toBe(404);
     expect((await send("POST", "north")).status).toBe(405);
+    expect((await send("POST", "north/check")).status).toBe(404);
     expect(checked.checks).toEqual([]);
     expect(await put("north", "sk-invalid")).toEqual({
       status: 400,
@@ -125,6 +126,8 @@ test("workspace keys are checked by their provider and stored encrypted without 
       "opencode Anthropic",
       "opencode North",
     ]);
+    expect((await send("POST", "north/check", undefined, member)).status).toBe(403);
+    expect(await send("POST", "north/check")).toEqual({ status: 200, ok: true });
     const off = (await accounts("north"))[0]!.id;
     await setAgentAccountEnabled(db, { workspaceId, accountId: off, enabled: false, now: 2 });
     expect((await put("north", "sk-first")).status).toBe(200);
@@ -227,7 +230,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
     }
     expect(keys.size).toBe(1);
     expect(["sk-next", "sk-latest"]).toContain([...keys][0]!);
-    await pair("runner", 1, null);
+    await pair("runner");
     for (const row of original)
       expect(await db.run((q) => listAgentBindingsSteps(q, workspaceId, row.id))).toEqual([]);
     await changeWorkspaceRevocation(db, {
@@ -239,6 +242,7 @@ test("workspace keys are checked by their provider and stored encrypted without 
     });
     expect(await accounts()).toEqual(original);
     expect((await send("DELETE", "north", undefined, member)).status).toBe(403);
+    expect((await send("POST", "north/check", undefined, admin)).status).toBe(403);
     expect((await send("DELETE", "north", undefined, admin)).status).toBe(403);
     expect((await put("north", "sk-first", admin)).status).toBe(403);
     expect((await send("DELETE", "north", undefined, second)).status).toBe(200);

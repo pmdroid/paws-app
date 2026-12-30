@@ -126,7 +126,8 @@ export function PluginSecrets({
         <SettingsRow
           key={slot.id}
           label={slot.label}
-          hint={[slot.help, "Leave blank to keep the current one."].filter(Boolean).join(" ")}
+          help={slot.help}
+          hint="Leave blank to keep the current one."
         >
           <input
             type="password"
@@ -144,12 +145,8 @@ export function PluginSecrets({
         <SettingsRow
           key={slot.id}
           label={slot.label}
-          hint={[
-            slot.help,
-            slot.version ? "Saved. Paws never shows a saved secret again." : "Not saved yet.",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          help={slot.help}
+          hint={slot.version ? "Saved. Paws never shows a saved secret again." : "Not saved yet."}
         >
           <form
             className="settings-panel"

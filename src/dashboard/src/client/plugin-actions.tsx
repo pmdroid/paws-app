@@ -39,11 +39,17 @@ function Facts({ facts }: { facts: Fact[] }) {
 }
 
 /* Invariant: Null is a plugin that didn't answer, and undefined one that has nothing to say. */
-export function PluginFacts({ status }: { status: PluginStatus | undefined }) {
-  if (status === undefined) return null;
-  if (status && status.connected === undefined && !status.facts.length) return null;
+export function PluginFacts({
+  status,
+  children,
+}: {
+  status: PluginStatus | undefined;
+  children?: ReactNode;
+}) {
+  if (status === undefined || (status && status.connected === undefined && !status.facts.length))
+    return children ?? null;
   return (
-    <SettingsRow label="Connection">
+    <SettingsRow label={children ? "Your connection" : "Connection"}>
       {status === null ? (
         <p className="ds-hint">The plugin didn’t answer. Reload the page to try again.</p>
       ) : (
@@ -57,6 +63,7 @@ export function PluginFacts({ status }: { status: PluginStatus | undefined }) {
           <Facts facts={status.facts} />
         </>
       )}
+      {children}
     </SettingsRow>
   );
 }

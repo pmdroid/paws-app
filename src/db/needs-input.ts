@@ -19,7 +19,7 @@ import type { Q, Steps } from "./db";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql } from "./item-key";
-import { ACTIONABLE_LINK_REASONS, ACTIONABLE_WAIT_KINDS } from "./waits";
+import { ACTIONABLE_MERGE_REASONS, ACTIONABLE_LINK_REASONS, ACTIONABLE_WAIT_KINDS } from "./waits";
 import { workspaceMemberSteps, workspaceMemberUsable } from "./workspace";
 
 export type NeedsInputEntry = {
@@ -101,6 +101,7 @@ export function* needsInputSteps(q: Q, input: Reader): Steps<NeedsInputEntry[]> 
           isNull(question.cancelledAt),
           or(
             inArray(question.kind, [...ACTIONABLE_WAIT_KINDS]),
+            and(eq(question.kind, "ci-help"), inArray(question.reason, ACTIONABLE_MERGE_REASONS)),
             and(eq(question.kind, "link"), inArray(question.reason, [...ACTIONABLE_LINK_REASONS])),
           ),
           or(isNull(question.runId), eq(question.runId, workItem.currentRunId)),

@@ -136,12 +136,12 @@ export function webhookSetupMarkup(options: {
         },
         "<span>All projects</span>",
       )}${settingsRow(
-        { label: "Events", hint: "The receiver gets only the events you select." },
+        { label: "Events", help: "The receiver gets only the events you select." },
         `<div class="settings-checks" role="group" aria-label="Events">${events}</div>`,
       )}${settingsInput({
         id: "webhook-setup-origin",
         label: "Callback origin (optional)",
-        hint: "Restrict setup to the receiver’s HTTPS origin, without a path or query.",
+        help: "Restrict setup to the receiver’s HTTPS origin, without a path or query.",
         attributes: `name="callbackOrigin" type="url" autocomplete="off" placeholder="https://receiver.example.com" value="${esc(draft.callbackOrigin)}"${locked}`,
       })}${settingsSubmitRow(`${note}${settingsButtons(`<button class="btn primary" type="submit"${locked}>Create setup token</button>`)}`)}</form>`,
     );

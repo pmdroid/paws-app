@@ -117,7 +117,7 @@ try {
       await expect(page.locator(".issue-ask")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
       if (width < 981) await page.keyboard.press("Escape");
-      await tab("Saved");
+      await tab("Backlog");
       await expect(rows).toHaveCount(2);
       await tab("All");
       await click("Filter issues");

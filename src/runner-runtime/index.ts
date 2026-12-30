@@ -13,7 +13,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { totalmem } from "node:os";
 import { prepareRepositorySnapshot } from "../acp";
-import { isPermanentGitFailure, runGitHubGit } from "../git";
+import { gitFailureReason, isPermanentGitFailure, runGitHubGit } from "../git";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { RUNNER_ARTIFACT_CHUNK_BYTES } from "../runner-artifacts";
@@ -42,7 +42,6 @@ import {
   readRunnerResultRange,
   removeRunnerJob,
   type RunnerBrokerClient,
-  type RunnerSkillInstaller,
   type RunnerSpool,
   type RunnerResults,
 } from "../runner-execution";
@@ -58,6 +57,7 @@ import {
 } from "../runner-answers";
 import {
   CandidateRebaseConflict,
+  RepositoryTimeoutError,
   createRunnerRepositories,
   type RunnerHandOver,
 } from "../runner-repositories";
@@ -108,8 +108,16 @@ import type { RunnerAgents } from "./agents";
 export { openRunnerRuntimeInventory, RUNNER_RUNTIME_INVENTORY_LIMIT } from "./runtimes";
 
 class RemoteFailure extends Error {}
-class GitHubFailure extends RemoteFailure {}
-const GITHUB_UNAVAILABLE = "Reading the repository through Paws failed";
+class GitHubFailure extends RemoteFailure {
+  constructor(
+    readonly operation: "clone" | "fetch",
+    readonly detail: string,
+  ) {
+    super(`git ${operation}: ${detail}`);
+  }
+}
+const PREPARATION_RETRY_MS = [10_000, 30_000, 60_000, 120_000];
+const PREPARATION_LIMIT_MS = 40 * 60_000;
 const snapshotEnv = (home: string) => ({
   PATH: "/usr/bin:/bin",
   HOME: home,
@@ -124,7 +132,7 @@ const CHECKPOINT_WAIT_MS = 60_000;
 
 async function remote<T>(
   operation: () => Promise<T>,
-  unavailable = "Runner control plane is unavailable",
+  operationName?: "clone" | "fetch",
 ): Promise<T> {
   try {
     return await operation();
@@ -136,8 +144,13 @@ async function remote<T>(
       ![408, 429].includes(error.status)
     )
       throw error;
-    throw new (unavailable === GITHUB_UNAVAILABLE ? GitHubFailure : RemoteFailure)(
-      `${unavailable}: ${error instanceof Error ? error.message : String(error)}`,
+    if (operationName)
+      throw new GitHubFailure(
+        operationName,
+        gitFailureReason("", error).replace(/https?:\/\/[^\s]+/gi, "[redacted]"),
+      );
+    throw new RemoteFailure(
+      `Runner control plane is unavailable: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
   }
@@ -163,6 +176,13 @@ const TRANSCRIPT_TAIL_INTERVAL_MS = 10_000;
 const WORKER_STALL_MS = 10 * 60_000;
 type Active = {
   execution: Execution;
+  preparation?: {
+    since: number;
+    failures: number;
+    outages: number;
+    retryAt: number;
+    error?: string;
+  };
   interruption?: {
     reason: string;
     notify: boolean;
@@ -276,7 +296,6 @@ export async function openRunnerRuntime(options: {
   repositoryRoot: string;
   home: string;
   broker?: RunnerBrokerClient;
-  skills?: RunnerSkillInstaller;
   agents?: RunnerAgents;
   onFinishedRuns?: (runIds: readonly string[]) => void;
   networkGit?: Parameters<typeof createRunnerRepositories>[0]["networkGit"];
@@ -284,8 +303,6 @@ export async function openRunnerRuntime(options: {
   now?: () => number;
   monotonic?: () => number;
   onError?: (error: Error) => void;
-  // Why: Read before admitting work, so a lowered value holds back new work without stopping any.
-  concurrency?: number | (() => number);
   stopWaitMs?: number;
   cleanupAttemptMs?: number;
   cleanupRetryMs?: number;
@@ -305,7 +322,6 @@ export async function openRunnerRuntime(options: {
       stateRoot: join(options.root, "workers"),
       spool: options.spool,
       results: options.results,
-      skills: options.skills,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
@@ -361,7 +377,6 @@ export async function openRunnerRuntime(options: {
       report(new Error("Runner worker reported an invalid runtime list."));
     }
   }
-  const deniedReported = new Set<string>();
   let unsupportedCloseoutChecksReported = false;
   const stopWaitMs = options.stopWaitMs ?? 5_000;
   const settle = (work: readonly (Promise<unknown> | undefined)[], waitMs = stopWaitMs) =>
@@ -390,18 +405,6 @@ export async function openRunnerRuntime(options: {
       resumed.push(previous);
     } else recovering.push({ execution: previous, refused: Boolean(publication) });
   }
-  const concurrency = () =>
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(16)
-      .parse(
-        typeof options.concurrency === "function"
-          ? options.concurrency()
-          : (options.concurrency ?? 1),
-      );
-  concurrency();
   const active = new Map<string, Active>();
   let ticking: Promise<void> | undefined;
   let pulsing: Promise<void> | undefined;
@@ -928,7 +931,9 @@ export async function openRunnerRuntime(options: {
     if (command.type !== "run" && command.type !== "review" && command.type !== "checks") return;
     const authRequired = command.type !== "checks" && reason === SIGN_IN_REFUSED;
     const tail = (
-      authRequired || reason === SIGN_IN_RETRY ? "" : (broker.log?.(execution.id) ?? "")
+      failureReason === "preparation_failed" || authRequired || reason === SIGN_IN_RETRY
+        ? ""
+        : (broker.log?.(execution.id) ?? "")
     )
       .replace(/gh[opsu]_[A-Za-z0-9]{10,}/g, "[redacted]")
       .replace(/:\/\/[^\s/@]+@/g, "://[redacted]@");
@@ -1101,6 +1106,18 @@ export async function openRunnerRuntime(options: {
     };
     try {
       const result = pending.result;
+      if (result.failureReason === "preparation_failed") {
+        for (const delivery of journal.pending(execution.id)) {
+          if (delivery.event.type !== "progress" || !delivery.event.preparation) break;
+          await request((sent) =>
+            options.daemon.sendEvent(
+              { runId: command.runId, generation: command.generation, ...delivery },
+              sent,
+            ),
+          );
+          journal.sent(execution.id, delivery.sequence);
+        }
+      }
       if (pending.failure) await prepareFailure(execution, token, request);
       let publishedResult = result;
       if (pending.failure && command.type === "run" && result.candidateSha) {
@@ -1439,7 +1456,7 @@ export async function openRunnerRuntime(options: {
     root: options.repositoryRoot,
     home: options.home,
     networkGit: (input) =>
-      remote(() => (options.networkGit ?? runGitHubGit)(input), GITHUB_UNAVAILABLE),
+      remote(() => (options.networkGit ?? runGitHubGit)(input), input.operation),
     readUrl: (command) => codeAddress(activeEntry(command)),
   });
   async function publishRebase(
@@ -1542,7 +1559,6 @@ export async function openRunnerRuntime(options: {
         }
         // Why: Paws renews only the work named here, so a restart that lost a command fences it.
         const response = await options.daemon.heartbeat(
-          options.skills?.installed(),
           runtimes.installed(),
           agents,
           [
@@ -1582,11 +1598,6 @@ export async function openRunnerRuntime(options: {
             journalCaught(error, "runner-runtime.pulse.apply", null);
             report(error);
           }
-        // Why: Downloads can take longer than a heartbeat, so they run beside the lease renewal.
-        if (response.skills && options.skills)
-          void options.skills
-            .sync(response.skills)
-            .catch(journalRejection("runner-runtime.pulse.sync", report, null));
         const observed = monotonic();
         if (unreachable) {
           for (const retry of resultRetries.values()) retry.at = 0;
@@ -1745,7 +1756,29 @@ export async function openRunnerRuntime(options: {
       );
     });
   }
+  function preparationFailed(entry: Active, reason: string) {
+    journal.preparation(entry.execution.id, "finished", "Preparing the repository failed.");
+    void interrupt(entry, reason, true, false, "preparation_failed").catch(
+      journalRejection("runner-runtime.preparationFailed", report, entry.execution.command.itemId),
+    );
+  }
+  function preparationExpired(entry: Active) {
+    const prep = entry.preparation;
+    if (!prep || entry.abort.signal.aborted || monotonic() - prep.since < PREPARATION_LIMIT_MS)
+      return false;
+    const repository = entry.execution.command.repository.id;
+    preparationFailed(
+      entry,
+      `Preparing ${repository} timed out after 40 minutes${prep.error ? ": " + prep.error : ""}`.slice(
+        0,
+        2048,
+      ),
+    );
+    return true;
+  }
   async function launch(entry: Active) {
+    const prep = entry.preparation!;
+    let preparingRepository = false;
     let bundle: string | undefined;
     let blobs: string | undefined;
     let sessionBundle: string | undefined;
@@ -1757,7 +1790,11 @@ export async function openRunnerRuntime(options: {
       const command = entry.execution.command;
       await prepareCredentials(command);
       check(entry);
+      await deliverEvents(entry);
+      check(entry);
+      preparingRepository = true;
       const prepared = await repositories.prepare(command, entry.abort.signal);
+      preparingRepository = false;
       bundle = prepared.bundle;
       blobs = prepared.blobs;
       check(entry);
@@ -1810,6 +1847,7 @@ export async function openRunnerRuntime(options: {
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
+      if (preparationExpired(entry)) return;
       const starting = broker.start(entry.execution.id);
       entry.dispatching = starting.then(
         () => undefined,
@@ -1821,29 +1859,48 @@ export async function openRunnerRuntime(options: {
       check(entry);
       if (entry.execution.command.expiresAt <= now())
         throw new Error("Runner command expired before dispatch");
+      journal.preparation(entry.execution.id, "finished", "The repository is ready.");
       journal.phase(entry.execution.id, "running");
       entry.execution.phase = "running";
       entry.transcript = { lastUploadAt: monotonic() };
     } catch (error) {
+      if (entry.abort.signal.aborted || preparationExpired(entry)) return;
       journalCaught(error, "runner-runtime.launch.grant", entry.execution.command.itemId);
-      const permanent =
-        !(error instanceof RemoteFailure) ||
-        (error instanceof GitHubFailure &&
-          !entry.abort.signal.aborted &&
-          !closing.signal.aborted &&
-          isPermanentGitFailure(error.message.replace(`${GITHUB_UNAVAILABLE}: `, "")));
-      if (permanent)
-        void interrupt(
-          entry,
-          error instanceof Error ? error.message : "preparation failed",
-          true,
-        ).catch(
+      const offline = error instanceof RemoteFailure && !(error instanceof GitHubFailure);
+      const transient =
+        error instanceof RepositoryTimeoutError ||
+        (error instanceof GitHubFailure && !isPermanentGitFailure(error.detail));
+      const repository = entry.execution.command.repository.id;
+      const reason = (
+        error instanceof GitHubFailure
+          ? `git ${error.operation} for ${repository}: ${error.detail}`
+          : error instanceof Error
+            ? error.message
+            : "preparation failed"
+      ).slice(0, 2048);
+      if (offline || (transient && prep.failures < PREPARATION_RETRY_MS.length)) {
+        const delayIndex = offline
+          ? Math.min(prep.outages++, PREPARATION_RETRY_MS.length - 1)
+          : prep.failures++;
+        prep.retryAt = monotonic() + PREPARATION_RETRY_MS[delayIndex]!;
+        prep.error = offline ? "Paws is unreachable" : reason;
+        journal.preparation(
+          entry.execution.id,
+          "retrying",
+          `Preparing the repository, attempt ${prep.failures + 1}. ${prep.error}`,
+        );
+        if (!offline) await deliverEvents(entry);
+      } else if (preparingRepository) {
+        preparationFailed(entry, reason);
+      } else {
+        void interrupt(entry, reason, true).catch(
           journalRejection(
             "runner-runtime.launch.interrupt",
             report,
             entry.execution.command.itemId,
           ),
         );
+      }
       report(error);
     } finally {
       if (bundle) rmSync(bundle, { force: true });
@@ -1852,6 +1909,10 @@ export async function openRunnerRuntime(options: {
     }
   }
   function prepare(entry: Active) {
+    if (!entry.preparation) {
+      entry.preparation = { since: monotonic(), failures: 0, outages: 0, retryAt: 0 };
+      journal.preparation(entry.execution.id, "started", "Preparing the repository.");
+    }
     entry.task = launch(entry)
       .catch(
         journalRejection("runner-runtime.prepare.launch", report, entry.execution.command.itemId),
@@ -1947,8 +2008,7 @@ export async function openRunnerRuntime(options: {
       check(entry);
     }
   }
-  async function deliver(entry: Active) {
-    await drainTranscript(entry, entry.execution.phase === "publishing");
+  async function deliverEvents(entry: Active) {
     for (let delivery of journal.pending(entry.execution.id)) {
       if (delivery.event.type === "artifact" && delivery.event.dropped === undefined) {
         const artifact = delivery.event.artifact;
@@ -2045,6 +2105,10 @@ export async function openRunnerRuntime(options: {
       journal.sent(entry.execution.id, delivery.sequence);
       entry.lastEventAt = monotonic();
     }
+  }
+  async function deliver(entry: Active) {
+    await drainTranscript(entry, entry.execution.phase === "publishing");
+    await deliverEvents(entry);
     if (entry.execution.command.type === "checks") return;
     const answers = await withGrant(entry, (token) =>
       options.daemon.answers(
@@ -2281,7 +2345,7 @@ export async function openRunnerRuntime(options: {
     }
     const polled = await options.daemon.pollCommands().catch((error) => {
       report(error);
-      return { commands: [], rejected: [], deniedRepositories: [] };
+      return { commands: [], rejected: [] };
     });
     if (
       !unsupportedCloseoutChecksReported &&
@@ -2289,15 +2353,6 @@ export async function openRunnerRuntime(options: {
     ) {
       unsupportedCloseoutChecksReported = true;
       report(new Error('Runner refused a run command. closeoutChecks only accepts "full".'));
-    }
-    for (const repository of polled.deniedRepositories) {
-      if (deniedReported.has(repository)) continue;
-      deniedReported.add(repository);
-      report(
-        new Error(
-          `Runner refused a run for ${repository}. Add it to allowedRepositories in the runner config.`,
-        ),
-      );
     }
     if (closed) return;
     const commands = options.daemon.pendingCommands();
@@ -2374,13 +2429,13 @@ export async function openRunnerRuntime(options: {
             ),
           );
       } else if (entry.execution.phase === "preparing") {
-        if (!entry.task) prepare(entry);
+        if (!preparationExpired(entry) && !entry.task && monotonic() >= entry.preparation!.retryAt)
+          prepare(entry);
       }
     }
-    if (!unreachable && active.size < concurrency()) {
+    if (!unreachable && active.size === 0) {
       for (const command of commands) {
         if (!isLeasedRunnerCommand(command)) continue;
-        if (active.has(key(command))) continue;
         if (command.expiresAt <= now()) {
           await options.daemon.acknowledgeCommand(command.id);
           continue;
@@ -2430,7 +2485,7 @@ export async function openRunnerRuntime(options: {
           .catch(
             journalRejection("runner-runtime.step.acknowledgeCommand", report, command.itemId),
           );
-        if (active.size >= concurrency()) break;
+        break;
       }
     }
     for (const entry of active.values()) {
@@ -2633,7 +2688,11 @@ export async function openRunnerRuntime(options: {
             entry.execution.command.itemId,
           ),
         );
-      else if (entry.execution.phase === "preparing" && entry.execution.command.expiresAt <= now())
+      else if (
+        entry.execution.phase === "preparing" &&
+        !preparationExpired(entry) &&
+        entry.execution.command.expiresAt <= now()
+      )
         void interrupt(entry, "command expired before the worker started", true).catch(
           journalRejection(
             "runner-runtime.openRunnerRuntime.interrupt",

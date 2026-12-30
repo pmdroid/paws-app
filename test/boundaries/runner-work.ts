@@ -4,7 +4,6 @@ export default [
   "config",
   "plugins",
   "run-files",
-  "skills",
   "evidence",
   "intake",
   "journal",

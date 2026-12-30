@@ -33,6 +33,12 @@ Every connection can use these read-only tools:
 
 When the client also asks for `paws:work:write` and you tick the box for it on the consent page, the connection can add work, ask to start it, set its dependencies and attach files. [Workspace access](workspace-access.md) describes these tools.
 
+### Approve the merge
+
+A person approves the exact commit of work that came in through `add_work` before Paws merges it, also when high-risk approval is off. A new commit needs a new approval. A workspace admin or the member who started the item approves it on the item page. A request to start, a reply in a tracker and a passed check don't count.
+
+The same holds for work that Paws makes from it: the pieces of a split, follow-ups, continuations, scheduled runs, finding groups and combined rule work. When Paws can't tell where work comes from, it asks for the approval as well. Putting items under one parent by hand adds no approval.
+
 ## Pause, resume and stop
 
 `pause_work`, `resume_work` and `stop_work` ask Paws to change work you started. A connection gets them only when the client asks for the `paws:work:control` scope and you tick **Also let it ask to pause, resume and stop work I started** on the consent page. A connection you made read-only never gains them; connect again to allow them. A read-only connection that calls one gets HTTP 403 with `insufficient_scope`.

@@ -29,11 +29,17 @@ export function settingsInput(field: {
   id: string;
   label: string;
   hint?: string;
+  help?: string;
   attributes: string;
   note?: string;
 }): string {
   return settingsRow(
-    { label: field.label, controlId: field.id, ...(field.hint ? { hint: field.hint } : {}) },
-    `<input id="${esc(field.id)}"${field.hint ? ` aria-describedby="${esc(field.id)}-hint"` : ""} ${field.attributes}>${field.note ?? ""}`,
+    {
+      label: field.label,
+      controlId: field.id,
+      ...(field.hint ? { hint: field.hint } : {}),
+      ...(field.help ? { help: field.help } : {}),
+    },
+    `<input id="${esc(field.id)}"${field.hint || field.help ? ` aria-describedby="${esc(field.id)}-hint"` : ""} ${field.attributes}>${field.note ?? ""}`,
   );
 }

@@ -138,19 +138,9 @@ export const WORKSPACE_PAGES = [
   {
     id: "brief",
     name: "Agent instructions",
-    description: "What coding agents are told: the brief, skills and hooks.",
+    description: "What coding agents are told: the brief and hooks.",
 
-    sections: [
-      "Agent brief",
-      "Template",
-      "Placeholders",
-      "Preview",
-      "Skills",
-      "Add a skill",
-      "Repository skill roots",
-      "Hooks",
-      "Add a hook",
-    ],
+    sections: ["Agent brief", "Template", "Placeholders", "Preview", "Hooks", "Add a hook"],
   },
   {
     id: "webhooks",
@@ -227,6 +217,7 @@ export type SettingsPage = UserSettingsPage | WorkspacePage;
 let settingsAdmin = false;
 let personalPayment = true;
 let installedAgents: boolean | undefined;
+export const workspacePays = () => !personalPayment;
 export function personalSignIn() {
   return personalPayment && installedAgents !== false;
 }
@@ -384,7 +375,6 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   merging: () => mountPoint("merge-settings"),
   brief: () =>
     mountPoint("brief-settings", "settings-instructions") +
-    mountPoint("skill-settings", "settings-instructions") +
     mountPoint("hook-settings", "settings-instructions"),
   storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
   limits: () => mountPoint("limit-settings"),

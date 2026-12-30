@@ -124,6 +124,7 @@ describePglite((connect) => {
       runId: "run",
       generation: 1,
       sequence: 2,
+      receivedAt: 0,
       payload: expect.any(String),
       keyId: "k",
       payloadSha256: null,

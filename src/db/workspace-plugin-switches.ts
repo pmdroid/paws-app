@@ -5,7 +5,8 @@ import { issueSourceInstallSteps } from "./issue-sources";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
 
-const key = (workspaceId: string) => "workspace-plugins-off:" + workspaceId;
+const PREFIX = "workspace-plugins-off:";
+const key = (workspaceId: string) => PREFIX + workspaceId;
 const saved = z.strictObject({
   revision: z.number().int().nonnegative(),
   off: z.array(z.string()),
@@ -14,7 +15,7 @@ export const PluginSwitch = z.strictObject({
   id: z
     .string()
     .regex(
-      /^(?:language|model-catalog|issue-provider|agent-provider|agent-tool|event-source|secrets-provider|inference-provider):[a-z0-9][a-z0-9-]*$/,
+      /^(?:language|model-catalog|issue-provider|agent-provider|agent-tool|event-source|secrets-provider|inference-provider|extension):[a-z0-9][a-z0-9-]*$/,
     ),
   enabled: z.boolean(),
   expectedRevision: z.number().int().nonnegative(),
@@ -77,6 +78,24 @@ export function* setWorkspacePluginSwitchSteps(
     now,
   });
   return { status: 200, ...next };
+}
+
+/* Why: The workspace whose switches a setting holds, or null for any other setting. */
+export const workspaceOfPluginSwitches = (settingKey: string) =>
+  settingKey.startsWith(PREFIX) ? settingKey.slice(PREFIX.length) : null;
+
+/* Invariant: A plugin that was off stays off under its new ID. The revision rises, so a page that still shows the old ID can't save over it. */
+export function* renameWorkspacePluginSwitchSteps(
+  q: Q,
+  workspaceId: string,
+  { from, to }: { from: string; to: string },
+  now: number,
+) {
+  yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
+  const { revision, off } = yield* workspacePluginSwitchesSteps(q, workspaceId);
+  if (!off.includes(from)) return;
+  const next = { revision: revision + 1, off: off.map((id) => (id === from ? to : id)).sort() };
+  yield* updateSettingSteps(q, key(workspaceId), () => JSON.stringify(next), now);
 }
 
 /* Invariant: A waiting item's existing pin keeps its prior agent availability. A disabled

@@ -1,20 +1,16 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import {
   createWorkerSupervisor,
-  createRunnerSkillInstaller,
   markRunnerAccountSignedIn,
   openRunnerAccountHome,
   publishRunnerJob,
-  RUNNER_SKILLS_ENV,
   type RunnerJob,
 } from "../src/runner-execution";
 import { agentSystemctl } from "./agent-systemctl";
-import { RUNNER_ACCOUNT, signInRunnerAccount } from "./runner-account-home";
 
 const roots: string[] = [];
 const pids: number[] = [];
@@ -129,148 +125,6 @@ test("a failed launch removes the admission receipt and leaves the result direct
   await supervisor.stop(id);
 });
 
-test("a new agent home has the current skills when its first worker starts, pinned until stop", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-worker-supervisor-"));
-  roots.push(root);
-  const { spool, results } = prepared(root);
-  publishRunnerJob(spool, {
-    executionId: "01K00000000000000000000001",
-    managedSignIn: true,
-    command: { ...probe.command, id: "cmd-home", account: RUNNER_ACCOUNT },
-  });
-  const bytes = await new Bun.Archive({ "SKILL.md": "impeccable" }, { compress: "gzip" }).bytes();
-  const agentHome = join(root, "agent");
-  const skills = createRunnerSkillInstaller({
-    root: join(root, "skills"),
-    homes: [agentHome],
-    download: async () => bytes,
-  });
-  await skills.sync([
-    {
-      name: "impeccable",
-      version: "2.4.1",
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      sizeBytes: bytes.byteLength,
-      agents: ["claude"],
-    },
-  ]);
-  mkdirSync(agentHome);
-  signInRunnerAccount(agentHome, "codex");
-  const holds: string[] = [];
-  let seen = "";
-  const supervisor = createWorkerSupervisor({
-    stateRoot: join(root, "workers"),
-    spool,
-    results,
-    agentHome,
-    skills: {
-      prepareHome: (home) => skills.prepareHome(home),
-      hold: (home, executionId) => {
-        holds.push(`hold ${executionId}`);
-        return skills.hold(home, executionId);
-      },
-      release: (executionId) => {
-        holds.push(`release ${executionId}`);
-        skills.release(executionId);
-      },
-    },
-    agentEnvRoot: root,
-    systemctl: agentSystemctl(root, (_executionId, env) => {
-      seen = readFileSync(
-        join(env[RUNNER_SKILLS_ENV]!, ".claude/skills/impeccable/SKILL.md"),
-        "utf8",
-      );
-      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
-        detached: true,
-        stdio: "ignore",
-      });
-      remember(child.pid);
-      return child;
-    }),
-  });
-  await supervisor.start("01K00000000000000000000001");
-  expect(seen).toBe("impeccable");
-  await supervisor.stop("01K00000000000000000000001");
-  expect(holds).toEqual(["hold 01K00000000000000000000001", "release 01K00000000000000000000001"]);
-});
-
-test("a crashed worker resumes on the skills folder it started with, after an update", async () => {
-  const root = mkdtempSync(join(tmpdir(), "paws-worker-supervisor-"));
-  roots.push(root);
-  const { spool, results } = prepared(root);
-  const [first, second] = ["01K00000000000000000000001", "01K00000000000000000000002"];
-  for (const executionId of [first, second])
-    publishRunnerJob(spool, {
-      executionId,
-      managedSignIn: true,
-      command: { ...probe.command, id: `cmd-${executionId}`, account: RUNNER_ACCOUNT },
-    });
-  const bundles = new Map<string, Uint8Array>();
-  const skill = async (version: string) => {
-    const bytes = await new Bun.Archive({ "SKILL.md": version }, { compress: "gzip" }).bytes();
-    bundles.set(version, bytes);
-    return {
-      name: "impeccable",
-      version,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      sizeBytes: bytes.byteLength,
-      agents: ["claude" as const],
-    };
-  };
-  const agentHome = join(root, "agent");
-  mkdirSync(agentHome);
-  const accountHome = signInRunnerAccount(agentHome, "codex");
-  const skills = createRunnerSkillInstaller({
-    root: join(root, "skills"),
-    homes: [agentHome],
-    download: async (wanted) => bundles.get(wanted.version)!,
-  });
-  await skills.sync([await skill("2.4.1")]);
-  const launched: { executionId: string; folder: string; seen: string; pid: number }[] = [];
-  const supervisor = createWorkerSupervisor({
-    stateRoot: join(root, "workers"),
-    spool,
-    results,
-    agentHome,
-    skills,
-    agentEnvRoot: root,
-    systemctl: agentSystemctl(root, (executionId, env) => {
-      const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], {
-        detached: true,
-        stdio: "ignore",
-      });
-      launched.push({
-        executionId,
-        folder: env[RUNNER_SKILLS_ENV]!,
-        seen: readFileSync(
-          join(env[RUNNER_SKILLS_ENV]!, ".claude/skills/impeccable/SKILL.md"),
-          "utf8",
-        ),
-        pid: remember(child.pid),
-      });
-      return child;
-    }),
-  });
-  await supervisor.start(first);
-  await skills.sync([await skill("2.5.0")]);
-  const crashed = launched[0]!.pid;
-  process.kill(crashed, "SIGKILL");
-  while (alive(crashed)) await new Promise((resolve) => setTimeout(resolve, 10));
-  await supervisor.resume!(first);
-  await supervisor.start(second);
-  expect(launched.map(({ executionId, seen }) => [executionId, seen])).toEqual([
-    [first, "2.4.1"],
-    [first, "2.4.1"],
-    [second, "2.5.0"],
-  ]);
-  expect(launched[1]!.folder).toBe(launched[0]!.folder);
-  expect(launched[2]!.folder).not.toBe(launched[0]!.folder);
-  await supervisor.stop(first);
-  await supervisor.stop(second);
-  skills.prepareHome(accountHome);
-  expect(existsSync(launched[0]!.folder)).toBe(false);
-});
-
 test("a named job holds its binding home while it runs and never falls back to the default home", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-worker-supervisor-"));
   roots.push(root);
@@ -299,18 +153,12 @@ test("a named job holds its binding home while it runs and never falls back to t
   mkdirSync(agentHome, { mode: 0o700 });
   const bindingHome = openRunnerAccountHome(agentHome, account, "codex", { signIn: true });
   markRunnerAccountSignedIn(bindingHome, account, "codex");
-  const preparedHomes: string[] = [];
   const launched: string[] = [];
   const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
     results,
     agentHome,
-    skills: {
-      prepareHome: (home) => preparedHomes.push(home),
-      hold: () => undefined,
-      release: () => {},
-    },
     agentEnvRoot: root,
     systemctl: agentSystemctl(root, (executionId) => {
       launched.push(executionId);
@@ -324,7 +172,6 @@ test("a named job holds its binding home while it runs and never falls back to t
   });
   await supervisor.start(named);
   expect(launched).toEqual([named]);
-  expect(preparedHomes).toEqual([bindingHome]);
   expect(existsSync(join(bindingHome, ".paws-active", named))).toBe(true);
   await supervisor.stop(named);
   expect(existsSync(join(bindingHome, ".paws-active", named))).toBe(false);

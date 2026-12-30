@@ -12,7 +12,6 @@ export function createOpencodeProvider(): AgentProvider {
     label: "OpenCode",
     runnerIntegrationId: "opencode",
     restoresSessions: true,
-    skills: false,
     hooks: false,
     review: "session",
     reviewCommand: "/review",

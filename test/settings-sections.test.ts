@@ -38,9 +38,6 @@ implementation_minutes = 45
 [item_limits]
 turns = 20
 
-[skills.projects."acme/app"]
-root = ".agents/skills"
-
 [checkout.projects."acme/app"]
 exclude = ["node_modules"]
 

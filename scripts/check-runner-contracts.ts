@@ -15,6 +15,6 @@ type List = {
 export type RunnerResponses = [
   Matches<List, ResponseOf<Routes["list"]>>,
   Matches<HostEnrollment, ResponseOf<Routes["enroll"]>>,
-  Matches<{ ok: true }, ResponseOf<Routes["status" | "repositories"]>>,
+  Matches<{ ok: true }, ResponseOf<Routes["status"]>>,
   Matches<VmHostView, ResponseOf<(typeof vmHostContracts)[keyof typeof vmHostContracts]>>,
 ];

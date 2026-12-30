@@ -92,11 +92,7 @@ const routes: Route[] = [
     handle: (request) => control.hostEnrollment(request),
     ...denied("Runner enrollment request is invalid.", 400),
   },
-  ...[
-    "/api/runners/enrollments",
-    `/api/runners/${RUNNER}/status`,
-    `/api/runners/${RUNNER}/repositories`,
-  ].map((path) => ({
+  ...["/api/runners/enrollments", `/api/runners/${RUNNER}/status`].map((path) => ({
     name: `runner-control ${path}`,
     path,
     limit: 24_576,

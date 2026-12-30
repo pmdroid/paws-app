@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { journalCaught } from "../journal";
@@ -53,7 +53,7 @@ export function* pluginPackageSteps(q: Q, name: string, version: string) {
   );
 }
 
-/* Invariant: One package provides a plugin. Another package with the same ID can't take over its connections and accounts. */
+/* Invariant: One package provides a plugin. Another package with the same ID can't take over its connections and accounts. An extension's ID is unique among all kinds, because a kind doesn't say what it does. */
 export function* pluginProvidedByOtherSteps(
   q: Q,
   input: { package: string; kind: string; pluginId: string },
@@ -64,7 +64,11 @@ export function* pluginProvidedByOtherSteps(
       .select({ package: p.package })
       .from(p)
       .where(
-        and(eq(p.kind, input.kind), eq(p.pluginId, input.pluginId), ne(p.package, input.package)),
+        and(
+          input.kind === "extension" ? undefined : inArray(p.kind, [input.kind, "extension"]),
+          eq(p.pluginId, input.pluginId),
+          ne(p.package, input.package),
+        ),
       )
       .limit(1),
   );
@@ -176,7 +180,7 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<b
           .limit(1),
       )) !== undefined
     );
-  if (kind === "stage") {
+  if (kind === "stage" || kind === "extension") {
     const { workItem: w, workItemRepository: b, closeoutPolicySummary: c } = q.t;
     return (
       (yield* q.one(

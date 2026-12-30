@@ -1,5 +1,5 @@
 import { FakeClock, JOB_KIND } from "../../src/core";
-import { listJobs } from "../../src/db";
+import { listJobs, mergeWaitsSteps } from "../../src/db";
 import mainMoved from "./main-moved";
 import type { Proof } from "./harness";
 
@@ -20,15 +20,22 @@ export default {
     await proof.start();
     const opened = await proof.waitFor(
       "the pull request response is posted and the merge job parks for CI",
-      async () =>
-        (await proof.itemState()) === "merge_queue" &&
-        (await proof.posts()).some((update) => update.kind === "response") &&
-        (await listJobs(proof.store)).some(
-          (job) =>
-            job.queue === JOB_KIND.merge &&
-            job.status === "pending" &&
-            (job.payload as { mergeWait?: { reason: string } }).mergeWait?.reason === "ci",
-        ),
+      async () => {
+        const item = await proof.item();
+        if (!item) return false;
+        const wait = (await proof.store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id);
+        return (
+          (await proof.itemState()) === "merge_queue" &&
+          (await proof.posts()).some((update) => update.kind === "response") &&
+          (await listJobs(proof.store)).some(
+            (job) =>
+              job.queue === JOB_KIND.merge &&
+              job.status === "pending" &&
+              (job.payload as { itemId: string }).itemId === item.id &&
+              wait?.reason === "ci",
+          )
+        );
+      },
     );
     proof.expect("the pull request opens", opened, await proof.itemState());
     clock.advance(120_000);

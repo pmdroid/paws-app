@@ -30,6 +30,7 @@ const moved = identity
   .array();
 const manifest = identity.extend({ kind: text, version: text, needs: text.array() });
 const plugin = manifest.extend({
+  sha256: text,
   rebuildable: flag,
   installedAt: z.number(),
   detection: text.optional(),

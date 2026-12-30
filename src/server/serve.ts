@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { networkFor } from "../network";
 import { manageHelpers } from "../helper-models";
 import { repositoryIdOf } from "../core";
@@ -110,7 +112,6 @@ import {
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
   HOOK_SETTINGS_PATH,
-  SKILL_SETTINGS_PATH,
   handleQueueSettingsRequest,
   REQUIRED_ACCOUNTS_PATH,
   handleRequiredAccountsRequest,
@@ -118,7 +119,6 @@ import {
   type MergeSettingsOptions,
   handleFindingSettingsRequest,
   handleHookSettingsRequest,
-  handleSkillSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
@@ -148,11 +148,9 @@ import {
   type QueueSettingsOptions,
   type BriefSettingsOptions,
   type StorageUsageSettingsOptions,
-  type SkillSettingsOptions,
   type VmPluginCatalogue,
   type OverlapHoldView,
 } from "../settings";
-import type { SkillResolver, SkillUpdates } from "../skills";
 import {
   auditWorkspaceAccess,
   auditWorkspaceAccessSteps,
@@ -372,14 +370,6 @@ export type ServerOptions = {
       context: { principal: WorkspacePrincipal; csrfToken: string; trustedOrigin?: string },
     ) => Promise<Response>;
     readRepositoryConfig?: MergeSettingsOptions["readRepositoryConfig"];
-  };
-  skillSettings?: {
-    home?: string;
-    root: string;
-    resolver: SkillResolver;
-    updates?: SkillUpdates;
-    objects?: SkillSettingsOptions["objects"];
-    limit?: number;
   };
 };
 
@@ -605,7 +595,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
             : {}),
-          ...(options.skillSettings ? { skillSettings: options.skillSettings } : {}),
           ...(db ? { db } : {}),
           ...(store ? { store } : {}),
           ...(statusEnv ? { statusEnv } : {}),
@@ -747,7 +736,6 @@ type Secrets = {
   csrfToken: string;
   issueStarts?: IssueStarts;
   agentSettings?: ServerOptions["agentSettings"] & { csrfToken: string };
-  skillSettings?: ServerOptions["skillSettings"];
   db?: Db;
   store?: Db;
   statusEnv?: Record<string, string | undefined>;
@@ -967,6 +955,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
             issueVmAllowance: (yield* issueVmAllowanceSteps(q, viewer)) > 0,
           };
         });
+        if (setup.local && admin) {
+          const folder =
+            secrets.agentSettings?.home ?? loadRuntime(secrets.statusEnv ?? process.env).env.home;
+          setup.dataFolder = folder === join(homedir(), ".paws") ? "~/.paws" : folder;
+        }
         return send(contracts.setup, 200, setup);
       }
       if (path === MCP_CONNECTIONS_API_PATH || path.startsWith(`${MCP_CONNECTIONS_API_PATH}/`)) {
@@ -1209,25 +1202,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       setupRequired: true,
       workspaceReady: workspace !== undefined,
     });
-  if (path === SKILL_SETTINGS_PATH && secrets.skillSettings && secrets.store) {
-    const store = secrets.store;
-    return (await handleSkillSettingsRequest(request, {
-      ...secrets.skillSettings,
-      workspaceId: principal?.workspaceId,
-      store,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
   if (path === FINDING_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     const workspaceId = principal?.workspaceId ?? (await store.run(firstWorkspaceIdSteps));
@@ -1523,7 +1497,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === HOOK_SETTINGS_PATH && secrets.store) {
     const store = secrets.store;
     return (await handleHookSettingsRequest(request, {
-      ...secrets.skillSettings,
       store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),

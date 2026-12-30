@@ -32,7 +32,6 @@ import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
 import { browserSetup, deploymentSettings, pendingLink, seedPreset } from "./first-run";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
-import { createRepositorySummaries } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -143,8 +142,6 @@ import {
   workspaceMemberUsable,
   journal,
   UnknownDatabaseError,
-  readSettingSteps,
-  updateSettingSteps,
   settingSectionsStore,
   openPawsStore,
   PgliteInUseError,
@@ -178,7 +175,6 @@ import {
   issueVmByIdSteps,
   releaseNetworkIssueVmHoldsSteps,
   getWorkItemRepositorySteps,
-  listSkillsSteps,
   type AgentUse,
   type Db,
   clearUsagePausesSteps,
@@ -341,6 +337,7 @@ import {
   RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
+import { registerLiveness } from "./liveness";
 import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
@@ -396,8 +393,6 @@ import {
   createRunnerHostRefusals,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
-  itemRepositoryAllowedOnSteps,
-  itemRepositoryRefusalsSteps,
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
@@ -434,13 +429,6 @@ import {
   createCostsHandler,
 } from "./costs";
 import { itemReviews } from "./dashboard";
-import {
-  createSkillResolver,
-  createSkillUpdates,
-  repairSkillBundles,
-  SKILL_BUNDLE_LIMIT,
-  SKILL_UPDATE_INTERVAL,
-} from "./skills";
 import {
   loadEnrollmentTls,
   loadLocalDashboardTls,
@@ -582,7 +570,6 @@ export type StartOptions = {
 const RUNNER_ADDRESS_MISSING =
   "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, PAWS_RUNNER_ENROLLMENT_URL, or a network plugin that gives this computer an address.";
 const LOOPBACK = "127.0.0.1";
-const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
@@ -1130,12 +1117,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
-  const repositorySummaries = createRepositorySummaries({
-    store,
-    codeHost: repositoryHost,
-    readConfig: readRepositoryConfig,
-    secretsDir: paths.secretsDir,
-  });
   const probeCollection = createProbeCollection({
     store,
     plugin: () => extensions.suggestions,
@@ -1173,7 +1154,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         // Why: Without a code host there is nothing to read, and the saved repositories must stay.
         if (codeHost) await refreshRepositoryCatalog(store, listCatalog);
         await languageSupport.refresh(AbortSignal.any([signal, abort.signal]));
-        await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
   const pluginPackages = createPluginPackages({
@@ -1202,34 +1182,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     read: languageRepositoryReader(repositoryAccess, repositoryHost),
   });
   for (const { detail } of movedPluginChecks(await pluginPackages.moved())) journal(detail);
-  const skillRegistry = {
-    store,
-    root: paths.skillsDir,
-    resolver: createSkillResolver(),
-    objects: s3
-      ? createS3RunFileObjects("skill bundle", { ...s3, maxBytes: SKILL_BUNDLE_LIMIT })
-      : undefined,
-  };
-  const skillUpdates = createSkillUpdates({
-    repair: (skills) => repairSkillBundles(skillRegistry, skills),
-    store: {
-      read: async () =>
-        JSON.parse(
-          (await store.run((q) => readSettingSteps(q, SKILL_UPDATES_KEY))) ?? "{}",
-        ) as Record<string, string>,
-      write: (commits) =>
-        store.transaction((q) =>
-          updateSettingSteps(q, SKILL_UPDATES_KEY, () => JSON.stringify(commits)),
-        ),
-    },
-  });
-  periodic.push({
-    queue: "skills.updates.check",
-    everyMs: SKILL_UPDATE_INTERVAL,
-    run: async () => {
-      await skillUpdates.check(await store.run(listSkillsSteps));
-    },
-  });
   const webhooks = runtime.webhooks;
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   const pullRequestsAsMember = (workspaceId: string, userId: string) =>
@@ -1461,8 +1413,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...runnerServiceOptions(runnerConfig.root),
       hostWarnings: runnerHostRefusals.lines,
       latestRunnerVersion,
-      skillsRoot: paths.skillsDir,
-      skillObjects: skillRegistry.objects,
       publicUrl: runnerAddress === null ? null : runtime.publicUrl,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
@@ -2038,6 +1988,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const whyStageMissing = async (id: string) =>
     missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
+  const whyStageOff = async (id: string, workspaceId: string) =>
+    (await store.run((q) => workspacePluginSwitchesSteps(q, workspaceId))).off.includes(
+      `extension:${id}`,
+    )
+      ? "which is turned off for this workspace. An admin can turn it on under Workspace › Plugins."
+      : undefined;
   let server: TlsServer;
   let webhookServer: WebhookServer | null = null;
   try {
@@ -2071,12 +2027,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return mirrorPath(paths.home, owner ?? "", repo);
         },
         readConfig: readRepositoryConfig,
-        plugin: async (check) => {
+        plugin: async (check, workspaceId) => {
           const start = [...installedPlugins.starts.values()]
             .flat()
-            .find((entry) => entry.kind === "stage" && entry.pluginId === check.stage.id);
+            .find(
+              (entry) =>
+                (entry.kind === "stage" || entry.kind === "extension") &&
+                entry.pluginId === check.stage.id,
+            );
           return {
-            ...(await verifyStageInfo(verifyStages, check, whyStageMissing)),
+            ...(await verifyStageInfo(verifyStages, check, {
+              missing: whyStageMissing,
+              off: (id) => whyStageOff(id, workspaceId),
+            })),
             ...(start && start.problem === null ? { version: start.version } : {}),
           };
         },
@@ -2458,13 +2421,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
       }),
       issueStarts,
-      skillSettings: {
-        home: paths.home,
-        root: skillRegistry.root,
-        resolver: skillRegistry.resolver,
-        objects: skillRegistry.objects,
-        updates: skillUpdates,
-      },
       agentSettings: {
         pluginPackages: (request, context) =>
           handlePluginPackages(request, {
@@ -2759,6 +2715,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         verifyStages,
         requireRulecheckAdapter,
         missingStage: whyStageMissing,
+        stageOff: whyStageOff,
         extensions,
         pluginHost: {
           installations: runPlugins,
@@ -2876,10 +2833,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
               eligibleRunner: (itemId: string, use: AgentUse, now: number) =>
                 store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
-              repositoryRefusals: (itemId: string, now: number) =>
-                store.run((q) => itemRepositoryRefusalsSteps(q, { itemId, now })),
-              repositoryAllowedOn: (itemId: string, runnerId: string, now: number) =>
-                store.run((q) => itemRepositoryAllowedOnSteps(q, { itemId, runnerId, now })),
               runnerSignIn: async (runId: string, agent: string, signal: AbortSignal) => {
                 const [placed, coordinator] = await Promise.all([
                   runRunnerAvailability(store, runId),
@@ -2930,7 +2883,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : {}),
         admission,
         journal,
-        runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
         scheduling: async () => ({ ownerCap: ownerCap(paths.home) }),
         commitPolicyForItem,
@@ -3120,12 +3072,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
       });
       await enqueueCloseoutPolicyRefresh(store, Date.now());
-      created.jobs.register("closeout.stall", () => attached.recoverStalledCloseout());
-      await enqueueJobOnce(store, {
-        queue: "closeout.stall",
-        jobKey: "closeout.stall",
-        recurringEveryMs: 60_000,
-        now: Date.now(),
+      await registerLiveness(created.jobs, () => attached.requestExecution(), {
+        codeHostMissing: codeHost === null,
+        closeout: attached.closeoutMonitor(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
       created.jobs.register(

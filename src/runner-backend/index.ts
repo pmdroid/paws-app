@@ -25,8 +25,6 @@ import {
   endLostRunnerWorkSteps,
   awaitLostPublicationSteps,
   getRunSteps,
-  releaseTestPermit,
-  takeTestPermitSteps,
   runnerTestCapacitySteps,
   markRunSteps,
   applyWorkItemEventSteps,
@@ -115,7 +113,6 @@ import {
   mirrorPath,
   NO_HOST_READ_PROMPT,
   snapshotAgentInputs,
-  snapshotImplementationSkills,
   runDir,
   turnNeeds,
   type AcpEvent,
@@ -207,7 +204,6 @@ import {
   assertQuestionOwner,
   RunnerSetupRequired,
   RunnerUnavailableError,
-  RunnerRepositoryRefused,
   RunnerSlotsBusyError,
   repositoryIdOf,
   SavedWorkNotOnBranch,
@@ -218,7 +214,6 @@ import {
   ulid,
 } from "../core";
 import {
-  BINDING_REASON_TEXT,
   isInRunnerScope,
   itemSignInNeedSteps,
   sessionHolderSteps,
@@ -229,7 +224,6 @@ import {
   quotaOnlyRefusal,
   RUNNER_ONLINE_MS,
   SESSION_GRACE_MS,
-  SKILLS_UNREADABLE,
   type PlacementAccount,
   type PlacementDisposition,
   type PlacementRefusal,
@@ -261,6 +255,7 @@ const DEFAULT_POLL_INTERVAL_MS = 250;
  */
 const DEFAULT_SILENT_RUN_MS = 20 * 60_000;
 const RUN_CONFIRMATION_MS = 60_000;
+const REPOSITORY_PREPARATION_MS = 45 * 60_000;
 const DEFAULT_HUNG_RUN_MS = 45 * 60_000;
 const RUN_LOST_THOUGHT = "The runner lost this run after it restarted; continuing from the branch.";
 const RUN_HUNG_THOUGHT = (minutes: number) =>
@@ -403,11 +398,14 @@ export function createRemoteAgentRunner(options: {
   async function runnerName(runnerId: string) {
     return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? "the runner";
   }
-  async function runHooks(agent: string): Promise<{ hooks?: WorkspaceHook[] }> {
+  async function runHooks(agent: string): Promise<{ hooks?: (WorkspaceHook & { skill: null })[] }> {
     const hooks = (await listHooks(store)).filter((hook) =>
       (hook.agents as readonly string[]).includes(agent),
     );
-    return hooks.length ? { hooks: hooks.slice(0, WORKSPACE_HOOK_LIMIT) } : {};
+    if (!hooks.length) return {};
+    return {
+      hooks: hooks.slice(0, WORKSPACE_HOOK_LIMIT).map((hook) => ({ ...hook, skill: null })),
+    };
   }
   async function select(
     itemId: string,
@@ -471,11 +469,6 @@ export function createRemoteAgentRunner(options: {
       throw new RunnerCapacityWait([], undefined, placementReasons);
     if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
       throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
-    const refused =
-      offered.length === 0 && placement.role === "implementer"
-        ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
-        : null;
-    if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
     if (need && !(await startedWork(itemId))) {
       // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
       if (need.reason === "no-runner" && (await options.placement?.canCreateIssueVm?.(placement)))
@@ -1657,19 +1650,9 @@ export function createRemoteAgentRunner(options: {
               });
             return lostCommits;
           };
-          const lane = async (rejoined: boolean) =>
-            input.testLane?.({
-              runId: selected.runId,
-              runnerId: selected.id,
-              runner: await runnerName(selected.id),
-              ...(rejoined ? { attached: true } : {}),
-              hold: check,
-            });
-          if (attached) await lane(true);
           const placed =
             attached ??
             (await (async () => {
-              await lane(false);
               const scoped = await work.scope(selected.runId, selected.workspaceId, true);
               /* Invariant: A runner's saved WIP comes first; then the head it gives must be on
                * GitHub.
@@ -1913,23 +1896,6 @@ export function createRemoteAgentRunner(options: {
                       ...suppliedInputs,
                       ...prepared.inputFiles,
                     ]);
-                    const skillBundle = turnNeeds(input).tools
-                      ? await snapshotImplementationSkills({
-                          pawsRoot: input.pawsRoot,
-                          worktree: storedCandidates
-                            ? input.worktreePath
-                            : itemCandidate(scoped.repository).mirror,
-                          repository: repositoryIdOf(scoped.repository),
-                          signal,
-                        })
-                      : undefined;
-                    const skillsInputId = skillBundle ? files.length : undefined;
-                    if (skillBundle)
-                      files.push({
-                        path: `${input.worktreePath}/.paws-skills-${randomUUID()}.json`,
-                        mimeType: "application/vnd.paws.skills+json",
-                        bytes: skillBundle,
-                      });
                     if (secretFile)
                       files.push({
                         ...secretFile,
@@ -1957,10 +1923,9 @@ export function createRemoteAgentRunner(options: {
                             selected.runId,
                           )
                         : undefined;
-                    return { prepared, skillsInputId, inputFiles, promptContext };
+                    return { prepared, inputFiles, promptContext };
                   })();
               const prepared = promptInputs?.prepared ?? { prompt: "", inputFiles: [] };
-              const skillsInputId = promptInputs?.skillsInputId;
               const inputFiles =
                 isChecks && secretFile
                   ? await options.inputs?.stage(commandId, [secretFile], selected.runId)
@@ -2124,7 +2089,6 @@ export function createRemoteAgentRunner(options: {
                         },
                       }
                     : {}),
-                  ...(skillsInputId !== undefined ? { skillsInputId } : {}),
                   ...(hooks ?? {}),
                   repository: {
                     id: repositoryIdOf(scoped.repository),
@@ -2374,7 +2338,13 @@ export function createRemoteAgentRunner(options: {
           let restore = "restore" in placed ? placed.restore : undefined;
           const scoped = await work.scope(selected.runId, selected.workspaceId);
           let cursor = attached?.cursor ?? 0;
-          const replayTo = input.closeoutProgress ? cursor : 0;
+          const replayTo = cursor;
+          let preparingSince: number | null = null;
+          function observePreparation(event: RunnerEvent, receivedAt: number) {
+            if (event.type !== "progress") return;
+            if (event.preparation === "started") preparingSince ??= receivedAt;
+            if (event.preparation === "finished") preparingSince = null;
+          }
           let replayed = 0;
           let complete: RunnerResult | null = null;
           let disposition: PlacementDisposition | undefined;
@@ -2539,6 +2509,14 @@ export function createRemoteAgentRunner(options: {
               const consumed = consumedPage.filter((event) => event.sequence <= replayTo);
               if (consumed.length === 0) replayed = replayTo;
               for (const row of consumed) {
+                observePreparation(row.event, row.receivedAt);
+                if (
+                  !input.closeoutProgress &&
+                  !(row.event.type === "progress" && row.event.preparation)
+                ) {
+                  replayed = replayTo;
+                  break;
+                }
                 if (row.event.type === "closeout") {
                   await check();
                   await input.closeoutProgress!.record(row.event.progress);
@@ -2552,7 +2530,11 @@ export function createRemoteAgentRunner(options: {
             );
             if (read === FENCED) continue;
             complete =
-              read && turnNeeds(input).workspace === "read-only" ? withSignedOutAuth(read) : read;
+              read &&
+              read.failureReason !== "preparation_failed" &&
+              turnNeeds(input).workspace === "read-only"
+                ? withSignedOutAuth(read)
+                : read;
             if (complete && !disposition)
               disposition = await owned(function* (q) {
                 return (
@@ -2696,7 +2678,11 @@ export function createRemoteAgentRunner(options: {
                   origin,
                 );
               }
-              if (
+              if (event.type === "progress" && event.preparation) {
+                observePreparation(event, row.receivedAt);
+                if (event.preparation !== "finished")
+                  await emit({ type: "progress", text: event.text + "\n", visible: true }, origin);
+              } else if (
                 event.type === "progress" &&
                 !(event.notice && /^Installed runtimes /.test(event.text))
               ) {
@@ -2795,28 +2781,6 @@ export function createRemoteAgentRunner(options: {
                   generation: assigned.generation,
                   sequence: row.sequence,
                   answer: answerPolicyRequest(policy, event),
-                });
-              }
-              if (event.type === "test_permit" && assigned.type === "run") {
-                await answerOwned({
-                  ...origin,
-                  answer: function* (q) {
-                    const permit = yield* takeTestPermitSteps(q, {
-                      runId: assigned.runId,
-                      runnerId: selected.id,
-                      now: now(),
-                      cpus: event.cpus,
-                      memoryGb: event.memory_gb,
-                    });
-                    if (permit.granted) return JSON.stringify({ granted: true });
-                    const holdRun = permit.holder ? yield* getRunSteps(q, permit.holder) : null;
-                    const item = holdRun ? yield* getWorkItemSteps(q, holdRun.itemId) : null;
-                    return JSON.stringify({
-                      granted: false,
-                      holder: item?.linearIdentifier ?? null,
-                      retryAfterMs: 5000,
-                    });
-                  },
                 });
               }
               if (event.type === "ci_rerun" && !answered) {
@@ -2986,12 +2950,6 @@ export function createRemoteAgentRunner(options: {
                   ...(event.labels?.length ? { labels: event.labels } : {}),
                 });
               if (event.type === "closeout") {
-                if (
-                  assigned.type === "run" &&
-                  event.progress.type === "finished" &&
-                  event.progress.testPermit
-                )
-                  await releaseTestPermit(ownedStore, assigned.runId, now(), true);
                 await input.closeoutProgress?.record(event.progress);
               }
               if (event.type === "plan")
@@ -3150,13 +3108,15 @@ export function createRemoteAgentRunner(options: {
             if (
               options.placement &&
               !recovering &&
-              now() - heardAt >= silentRunMs &&
+              (preparingSince === null
+                ? now() - heardAt >= silentRunMs
+                : now() - preparingSince >= REPOSITORY_PREPARATION_MS) &&
               !(await unreachableWithAuthority())
             ) {
               const confirmedAt = (await liveness())?.confirmedAt ?? null;
               const unconfirmed =
                 confirmedAt === null || confirmedAt <= now() - RUN_CONFIRMATION_MS;
-              if (unconfirmed || now() - heardAt >= hungRunMs) {
+              if (preparingSince !== null || unconfirmed || now() - heardAt >= hungRunMs) {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
                 const { recovered, hangs, waits } = await owned(function* (q) {
@@ -3165,7 +3125,7 @@ export function createRemoteAgentRunner(options: {
                   return {
                     waits: false,
                     hangs:
-                      !unconfirmed && assigned.type === "run"
+                      preparingSince === null && !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
                         : null,
                     recovered:
@@ -3198,6 +3158,11 @@ export function createRemoteAgentRunner(options: {
                     hangs.count,
                     minutes,
                   );
+                }
+                if (preparingSince !== null) {
+                  const reason = "Preparing the repository did not finish within 45 minutes.";
+                  if (!recovered?.retryable) throw new Error(reason);
+                  throw await lostRun(reason, reason);
                 }
                 if (!recovered?.retryable) throw new Error(RUN_LOST_MESSAGE);
                 throw await lostRun(
@@ -3243,6 +3208,8 @@ export function createRemoteAgentRunner(options: {
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
             throw new RemoteRunTimedOut();
           }
+          if (complete.failureReason === "preparation_failed" && complete.errorMessage)
+            await emit({ type: "progress", text: complete.errorMessage + "\n", visible: true });
           if (complete.failureReason !== "worker_stalled") {
             await check();
             if (question && (complete.handedOver || complete.handoverFailure)) await question;
@@ -3319,22 +3286,6 @@ export function createRemoteAgentRunner(options: {
               false,
               failedBinding(selected.account, complete),
             );
-          if (selected.account && SKILLS_UNREADABLE.test(complete.errorMessage ?? "")) {
-            journal(`item ${itemId} runner ${selected.id} can't read its skills folder`);
-            await work.finish(assigned.runId, assigned.generation, ownedStore);
-            command = undefined;
-            throw new RetryableRunnerError(
-              selected.id,
-              BINDING_REASON_TEXT["runner-fault"],
-              transcript,
-              publishedEffects,
-              undefined,
-              false,
-              false,
-              selected.account.bindingId,
-              true,
-            );
-          }
           if (complete.reviewText)
             await emit({
               type: "session_update",
@@ -3626,8 +3577,6 @@ export function createRemoteAgentRunner(options: {
               });
             if (!detached)
               try {
-                if (command?.type === "run")
-                  await releaseTestPermit(ownedStore, command.runId, now());
                 if (command && !(questionError instanceof StaleQuestionOwner))
                   await endAgentWait(
                     ownedStore,

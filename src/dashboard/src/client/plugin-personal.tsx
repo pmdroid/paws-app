@@ -21,9 +21,11 @@ type Entry = { id: string; label: string; member?: Personal };
 export function PersonalPlugins({
   engine,
   onboarding = false,
+  report,
 }: {
   engine: string;
   onboarding?: boolean;
+  report?: (entries: Entry[] | null) => void;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState("");
@@ -33,9 +35,11 @@ export function PersonalPlugins({
       "GET",
     );
     setEntries(next);
+    report?.(next);
   };
   useEffect(() => {
     load().catch((caught) => {
+      report?.(null);
       journalCaught(caught, "plugin-personal.load", null);
       setError("Paws can’t read your plugin settings. Reload the page to try again.");
     });
@@ -60,7 +64,6 @@ export function PersonalPlugins({
         return (
           <section key={id} aria-label={label} data-personal-plugin={id}>
             <SettingsSection>{label}</SettingsSection>
-            <PluginFacts status={member.status} />
             {onboarding &&
               id.startsWith("issue-provider:") &&
               member.actions.some((action) => action.id === "link") && (
@@ -69,7 +72,6 @@ export function PersonalPlugins({
                   settings → Connections.
                 </p>
               )}
-            <PluginActionBar engine={engine} pluginId={id} actions={member.actions} done={load} />
             {shownFields(member).length > 0 && (
               <OwnValuesForm
                 engine={engine}
@@ -80,6 +82,9 @@ export function PersonalPlugins({
                 reload={load}
               />
             )}
+            <PluginFacts status={member.status}>
+              <PluginActionBar engine={engine} pluginId={id} actions={member.actions} done={load} />
+            </PluginFacts>
           </section>
         );
       })}
@@ -87,8 +92,11 @@ export function PersonalPlugins({
   );
 }
 
-export function mountPersonalPlugins(root: HTMLElement): void {
-  renderMarkup(root, <PersonalPlugins engine="" key={workspaceReader()} />, {
+export function mountPersonalPlugins(
+  root: HTMLElement,
+  report?: (entries: Entry[] | null) => void,
+): void {
+  renderMarkup(root, <PersonalPlugins engine="" key={workspaceReader()} report={report} />, {
     preserveEdits: false,
   });
 }

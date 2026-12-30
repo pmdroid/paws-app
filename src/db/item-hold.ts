@@ -1,17 +1,19 @@
 import { itemKeySql } from "./item-key";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
-import { jsonField, jsonText } from "./json-text";
-import { JOB_KIND, OWNER_CAP_WAIT, ulid } from "../core";
+import { jsonField } from "./json-text";
+import { schedulerWaitFilter, syncWaitsSteps } from "./wait-record";
+import {
+  DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+  SLOT_WAITS,
+  HOLD_REASONS,
+  holdLine,
+  JOB_KIND,
+  OWNER_CAP_WAIT,
+  ulid,
+} from "../core";
 
-export type ItemHoldReason =
-  | "blocked"
-  | "project"
-  | "cap"
-  | "slot"
-  | "workspace"
-  | "overlap"
-  | "paused";
+export type ItemHoldReason = (typeof HOLD_REASONS)[number];
 export type ItemHold = {
   itemId: string;
   reason: ItemHoldReason;
@@ -19,35 +21,29 @@ export type ItemHold = {
   files?: string[];
   start?: true;
   overlapBlockerId?: string;
+  queueReason?: (typeof SLOT_WAITS)[number];
+  until?: number;
 };
 
 const FINISHED = new Set(["completed", "merged", "cancelled"]);
 export type ItemHoldChange = { itemId: string; held: ItemHold | null };
 
-export function* listItemHoldsSteps(q: Q, includeBlockerId = false) {
-  const { itemHold } = q.t;
+export function* listItemHoldsSteps(q: Q) {
+  const { waitRecord: r } = q.t;
   const rows = yield* q.all(
     q.orm
-      .select({
-        itemId: itemHold.itemId,
-        reason: itemHold.reason,
-        blockers: jsonText(itemHold.blockers),
-        files: jsonText(itemHold.files),
-      })
-      .from(itemHold)
-      .where(isNotNull(itemHold.reason))
-      .orderBy(asc(itemHold.itemId)),
+      .select({ itemId: r.itemId, reason: r.reason, detail: r.detail })
+      .from(r)
+      .where(and(schedulerWaitFilter(q), inArray(r.reason, [...HOLD_REASONS, ...SLOT_WAITS])))
+      .orderBy(asc(r.itemId)),
   );
-  return rows.map(({ files, ...row }): ItemHold => {
-    const paths = JSON.parse(files) as string[];
-    const blockers = JSON.parse(row.blockers) as string[];
-    const blockerId = row.reason === "overlap" ? blockers.splice(1)[0] : undefined;
+  return rows.map(({ itemId, reason, detail }): ItemHold => {
+    const { blockers = [], files } = detail as Pick<ItemHold, "blockers" | "files">;
     return {
-      itemId: row.itemId,
-      reason: row.reason as ItemHoldReason,
+      itemId,
+      reason: (detail.hold ?? reason) as ItemHoldReason,
       blockers,
-      ...(includeBlockerId && blockerId ? { overlapBlockerId: blockerId } : {}),
-      ...(paths.length ? { files: paths } : {}),
+      ...(files?.length ? { files } : {}),
     };
   });
 }
@@ -56,15 +52,19 @@ export async function listItemHolds(store: Db): Promise<ItemHold[]> {
   return store.run((q) => listItemHoldsSteps(q));
 }
 
+function oldestOverlaps(q: Q) {
+  const { itemHoldInterval: i, workItem: w } = q.t;
+  return q.orm
+    .selectDistinctOn([i.itemId], { id: i.id, itemId: i.itemId, since: i.startedAt })
+    .from(i)
+    .innerJoin(w, eq(w.id, i.itemId))
+    .where(and(eq(i.reason, "overlap"), notInArray(w.state, [...FINISHED])))
+    .orderBy(i.itemId, i.startedAt, i.id);
+}
+
 export function* listOverlapHoldAgesSteps(q: Q) {
-  const { itemHold } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ itemId: itemHold.itemId, since: itemHold.overlapSince })
-      .from(itemHold)
-      .where(isNotNull(itemHold.overlapSince)),
-  );
-  return new Map(rows.map((row) => [row.itemId, row.since!]));
+  const rows = yield* q.all(oldestOverlaps(q));
+  return new Map(rows.map(({ itemId, since }) => [itemId, since]));
 }
 
 export function* stuckOverlapHoldersSteps(q: Q, before: number) {
@@ -130,70 +130,60 @@ export function* usageLimitWaitsSteps(q: Q) {
   }));
 }
 
-export function* saveItemHoldsSteps(q: Q, holds: readonly ItemHold[], now = Date.now()) {
-  const { itemHold, workItem } = q.t;
+export type QueueHold = {
+  itemId: string;
+  reason:
+    | "project_limit"
+    | "runner_setup"
+    | "sign_in"
+    | "policy_outage"
+    | "code_host_missing"
+    | "admission_failed";
+  line: string;
+  detail?: { repository: string };
+};
+
+export function* saveItemHoldsSteps(
+  q: Q,
+  holds: readonly ItemHold[],
+  now = Date.now(),
+  extra: QueueHold[] = [],
+  hours = DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+) {
   yield* lockItemHoldsSteps(q);
-  const before = new Map((yield* listItemHoldsSteps(q, true)).map((hold) => [hold.itemId, hold]));
-  const ages = yield* listOverlapHoldAgesSteps(q);
-  const kept = new Set(holds.map((hold) => hold.itemId));
+  const requested = new Map(holds.map((hold) => [hold.itemId, hold]));
+  const waits = [...requested.values()].map((hold) => {
+    const { itemId, reason, queueReason, ...detail } = hold;
+    return {
+      itemId,
+      reason: queueReason ?? reason,
+      line: holdLine(hold),
+      detail: queueReason ? { ...detail, hold: reason } : detail,
+    };
+  });
+  const { before, after } = yield* syncWaitsSteps(q, [...waits, ...extra], now, hours * 3_600_000);
+  const previous = new Map(before.map((wait) => [wait.itemId, wait]));
   const changes: ItemHoldChange[] = [];
-  const finished = new Set(
-    ages.size
-      ? (yield* q.all(
-          q.orm
-            .select({ id: workItem.id, state: workItem.state })
-            .from(itemHold)
-            .innerJoin(workItem, eq(workItem.id, itemHold.itemId)),
-        ))
-          .filter((row) => FINISHED.has(row.state))
-          .map((row) => row.id)
-      : [],
-  );
-  for (const itemId of new Set([...before.keys(), ...ages.keys()])) {
-    if (kept.has(itemId)) continue;
-    if (ages.has(itemId) && !finished.has(itemId)) {
-      if (!before.has(itemId)) continue;
-      yield* q.exec(
-        q.orm
-          .update(itemHold)
-          .set({
-            reason: null,
-            blockers: [],
-            files: [],
-            pinnedRunnerId: null,
-            pinnedSince: null,
-          })
-          .where(eq(itemHold.itemId, itemId)),
-      );
-    } else yield* q.exec(q.orm.delete(itemHold).where(eq(itemHold.itemId, itemId)));
-    if (!before.has(itemId)) continue;
+  for (const { itemId, detail } of before) {
+    if (requested.has(itemId) || !detail.blockers) continue;
     yield* closeHoldIntervalSteps(q, itemId, now);
     changes.push({ itemId, held: null });
   }
-  for (const hold of holds) {
-    const files = hold.files ?? [];
-    const old = before.get(hold.itemId);
-    const since = hold.reason === "overlap" ? (ages.get(hold.itemId) ?? now) : null;
+  for (const { itemId, line, reason } of after) {
+    const hold = requested.get(itemId);
+    if (!hold) continue;
+    const old = previous.get(itemId);
     const moved =
-      old?.reason !== hold.reason ||
-      old.overlapBlockerId !== hold.overlapBlockerId ||
-      JSON.stringify(old.blockers) !== JSON.stringify(hold.blockers);
-    const same = !moved && JSON.stringify(old!.files ?? []) === JSON.stringify(files);
+      old?.reason !== reason ||
+      old.detail.overlapBlockerId !== hold.overlapBlockerId ||
+      JSON.stringify(old.detail.blockers) !== JSON.stringify(hold.blockers);
     if (moved) yield* openHoldIntervalSteps(q, hold, now);
-    if (same && (since === null || ages.has(hold.itemId))) continue;
-    const values = {
-      reason: hold.reason,
-      blockers: storedBlockers(hold),
-      files: files,
-      ...(since === null ? {} : { overlapSince: since }),
-    };
-    yield* q.exec(
-      q.orm
-        .insert(itemHold)
-        .values({ itemId: hold.itemId, ...values })
-        .onConflictDoUpdate({ target: itemHold.itemId, set: values }),
-    );
-    if (!same) changes.push({ itemId: hold.itemId, held: hold });
+    if (
+      moved ||
+      old?.line !== line ||
+      JSON.stringify(old.detail.files ?? []) !== JSON.stringify(hold.files ?? [])
+    )
+      changes.push({ itemId: hold.itemId, held: hold });
   }
   return changes;
 }
@@ -209,7 +199,7 @@ export async function saveItemHolds(
 const MAX_BLOCKERS = 10;
 const MAX_FILES = 20;
 
-function* closeHoldIntervalSteps(q: Q, itemId: string, now: number): Steps<void> {
+export function* closeHoldIntervalSteps(q: Q, itemId: string, now: number): Steps<void> {
   const { itemHoldInterval: i } = q.t;
   yield* q.exec(
     q.orm
@@ -290,8 +280,14 @@ export function* itemStartWaitSteps(
 
 export function* pruneHoldIntervalsSteps(q: Q, before: number): Steps<number> {
   const { itemHoldInterval: i } = q.t;
+  const oldest = oldestOverlaps(q).as("oldest");
   const deleted = yield* q.all(
-    q.orm.delete(i).where(lt(i.endedAt, before)).returning({ id: i.id }),
+    q.orm
+      .delete(i)
+      .where(
+        and(lt(i.endedAt, before), notInArray(i.id, q.orm.select({ id: oldest.id }).from(oldest))),
+      )
+      .returning({ id: i.id }),
   );
   return deleted.length;
 }

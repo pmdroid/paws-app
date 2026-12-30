@@ -96,16 +96,9 @@ export default {
               await assert.rejects(work.currentAsync(runId, 1), /fenced/);
               for (let beat = 0; beat < 3; beat++) {
                 now += RUNNER_LEASE_MS;
-                const reply = await work.heartbeat(
-                  paired.runnerId,
-                  1,
-                  {},
-                  undefined,
-                  undefined,
-                  undefined,
-                  undefined,
-                  [{ runId, generation: 2 }],
-                );
+                const reply = await work.heartbeat(paired.runnerId, {}, undefined, undefined, [
+                  { runId, generation: 2 },
+                ]);
                 assert.equal(reply.leases[0]?.expiresAt, now + RUNNER_LEASE_MS);
               }
               const result = await run(options);
@@ -145,7 +138,7 @@ export default {
   },
   async run(proof) {
     const { workspace, userId, pair } = await workspaceWithRunners(proof.store, ACME.repository);
-    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof", 1, null) };
+    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof") };
     await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const opened = await proof.waitFor(
       "Closeout accepts the candidate and opens the pull request while CI is pending",

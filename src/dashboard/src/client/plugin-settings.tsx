@@ -1,3 +1,8 @@
+import { personalSignIn, workspacePays } from "./settings-pages";
+import { loadAgents } from "./agents";
+import type { InstalledAgent } from "../agents";
+import type { ViewStatus } from "./issue-tracker";
+import { ArrowLeft, ArrowRight, CircleCheck } from "lucide-react";
 import { SetupEditor, guidedPlugin, type SetupAction } from "./plugin-setup";
 import { TrackerLinks } from "./registration-links";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
@@ -31,9 +36,9 @@ import {
   type WorkspaceSwitches,
 } from "./plugin-state";
 import { RestartPaws } from "./restart-paws";
-import { routeHref } from "./route";
+import { routeHref, pluginHref } from "./route";
 import { renderMarkup } from "./theme";
-import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
+import { SettingsRow, SettingsSection, SettingsFold, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 import { Button } from "./ui/button";
 
@@ -157,18 +162,96 @@ type Run = (action: () => Promise<void>) => Promise<void>;
 function PluginHead({ plugin, name }: { plugin: Entry | undefined; name: string }) {
   return (
     <header className="settings-head">
-      <div>
-        <a href={routeHref({ view: "workspace", page: "plugins" })}>Plugins</a>
-        <h1 className="sr-only">{plugin?.label ?? name}</h1>
-        <span className="plugin-name">{plugin?.label ?? name}</span>
-        {plugin && (
-          <p className="ds-hint">
-            {pluginKindLabel(plugin.id.split(":")[0]!)} · Version {plugin.version}
-            {plugin.package && ` · ${plugin.package}`}
-          </p>
-        )}
-      </div>
+      <a className="btn compact" href={routeHref({ view: "workspace", page: "plugins" })}>
+        <ArrowLeft size={15} aria-hidden="true" /> All plugins
+      </a>
+      <h1 className="sr-only">{plugin?.label ?? name}</h1>
     </header>
+  );
+}
+
+function PluginConnections({
+  engine,
+  plugin,
+  entries,
+}: {
+  engine: string;
+  plugin: Entry;
+  entries: Entry[];
+}) {
+  const [kind, agent] = plugin.id.split(":");
+  const provider = plugin.defaultProvider;
+  const [installed, setInstalled] = useState<InstalledAgent>();
+  useEffect(() => {
+    if (!provider) return;
+    let active = true;
+    void loadAgents(engine).then((result) => {
+      if (active) setInstalled(result?.agents.find((a) => a.id === agent));
+    });
+    return () => {
+      active = false;
+    };
+  }, [engine, agent, provider]);
+  const models = installed?.models;
+  const current = provider?.choices.find((p) => p.id === provider.current);
+  const users = entries.filter((p) =>
+    p.defaultProvider?.choices.some((choice) => "inference-provider:" + choice.id === plugin.id),
+  );
+  if (!provider && kind !== "inference-provider") return null;
+  return (
+    <>
+      {current && entries.some((p) => p.id === "inference-provider:" + current.id) && (
+        <SettingsRow
+          label="Inference provider"
+          help="The repository selects the agent and model. Its provider in .agents/paws.yaml overrides this default."
+        >
+          <a className="ws-link" href={pluginHref("inference-provider:" + current.id)}>
+            Provider settings <ArrowRight size={14} />
+          </a>
+        </SettingsRow>
+      )}
+      {!!models?.length && (
+        <SettingsFold label="Supported models" value={String(models.length)}>
+          {models.map((model) => (
+            <SettingsRow key={model.id} label={model.label} hint={model.efforts.join(" · ")}>
+              <code>{model.id}</code>
+            </SettingsRow>
+          ))}
+        </SettingsFold>
+      )}
+      {users.length > 0 && (
+        <>
+          <SettingsSection>Compatible coding agents</SettingsSection>
+          {users.map((user) => (
+            <SettingsRow
+              key={user.id}
+              label={user.label}
+              hint={
+                user.defaultProvider?.current === agent
+                  ? "Default provider"
+                  : "Available in paws.yaml"
+              }
+            >
+              <a className="ws-link" href={pluginHref(user.id)}>
+                Agent settings <ArrowRight size={14} />
+              </a>
+            </SettingsRow>
+          ))}
+        </>
+      )}
+      <SettingsSection>Payment</SettingsSection>
+      <SettingsRow label="New work">
+        <span>{workspacePays() ? "Workspace pays" : "Personal sign-in"}</span>
+        <a className="ws-link" href={routeHref({ view: "workspace", page: "required-accounts" })}>
+          Accounts &amp; payment <ArrowRight size={14} />
+        </a>
+        {personalSignIn() && (
+          <a className="ws-link" href={routeHref({ view: "settings", page: "agent-accounts" })}>
+            Your agent accounts <ArrowRight size={14} />
+          </a>
+        )}
+      </SettingsRow>
+    </>
   );
 }
 
@@ -179,7 +262,9 @@ function PluginStatus({
   health,
   checked,
   reload,
+  details,
 }: {
+  details: boolean;
   engine: string;
   plugin: Entry;
   data: Listing;
@@ -191,26 +276,29 @@ function PluginStatus({
   const { glyph, label, reason, works } = pluginState(plugin, data.switches);
   return (
     <>
-      <SettingsRow label="State" hint={reason}>
+      <SettingsRow label={details ? "Workspace access" : "State"} hint={reason}>
         <div className="settings-panel-actions">
           <StatusGlyph state={glyph} label={label} />
           <WorkspaceSwitch id={id} engine={engine} switches={data.switches} onChange={reload} />
         </div>
       </SettingsRow>
-      <SettingsRow
-        label="Health"
-        hint={checked ? stateLabels[checked.state] : works && healthDetail(id, health)}
-      >
-        {checked ? (
-          checked.facts.map((fact, i) => (
-            <p key={i}>
-              {fact.name} · {fact.text}
-            </p>
-          ))
-        ) : (
-          <PluginHealthState id={id} works={works} health={health} />
-        )}
-      </SettingsRow>
+      {(!details || plugin.canCheck || checked || health?.[id] || health === null) && (
+        <SettingsRow
+          label="Health"
+          hint={checked ? stateLabels[checked.state] : works && healthDetail(id, health)}
+        >
+          {checked ? (
+            checked.facts.map((fact, i) => (
+              <p key={i}>
+                {fact.name} · {fact.text}
+              </p>
+            ))
+          ) : (
+            <PluginHealthState id={id} works={works} health={health} />
+          )}
+        </SettingsRow>
+      )}
+      {details && plugin.defaultProvider && <SettingsSection>Models</SettingsSection>}
       {plugin.defaultProvider && (
         <AgentDefaultProvider
           engine={engine}
@@ -219,6 +307,9 @@ function PluginStatus({
           provider={plugin.defaultProvider}
           saved={reload}
         />
+      )}
+      {details && (plugin.defaultProvider || id.startsWith("inference-provider:")) && (
+        <PluginConnections engine={engine} plugin={plugin} entries={data.entries} />
       )}
       <PluginFacts status={plugin.status} />
     </>
@@ -328,7 +419,7 @@ function PluginPresets({
     <SettingsRow
       label="Fill in for …"
       controlId={id}
-      hint={[preset?.help, "Fills the settings below. Nothing is saved until you save."]
+      help={[preset?.help, "A preset fills in the form. Review the values and save to apply them."]
         .filter(Boolean)
         .join(" ")}
     >
@@ -376,6 +467,16 @@ function PluginSettings({
   const presets = plugin.presets ?? [];
   const values = changes ?? plugin.workspace;
   const canChange = plugin.canEdit;
+  if (
+    (plugin.defaultProvider || plugin.id.startsWith("inference-provider:")) &&
+    !fields.length &&
+    !plugin.restartRequired &&
+    !plugin.problem &&
+    !plugin.ownSettings &&
+    !plugin.secrets?.length &&
+    !plugin.bindings.length
+  )
+    return null;
   return (
     <section aria-label="Settings">
       <SettingsSection>Settings</SettingsSection>
@@ -438,7 +539,8 @@ function PluginSettings({
           <SettingsRow
             key={key}
             label={label}
-            hint={[help, others, source, own].filter(Boolean).join(" ")}
+            help={[help, others, own].filter(Boolean).join(" ")}
+            hint={source}
           >
             {canChange ? (
               <fieldset disabled={busy} className="min-w-0">
@@ -475,6 +577,8 @@ export function PluginPage({
   id,
   head,
   status,
+  aside,
+  summary,
   open,
   onSetupAction,
 }: {
@@ -482,6 +586,8 @@ export function PluginPage({
   id: string;
   head?: HTMLElement;
   status?: HTMLElement;
+  aside?: HTMLElement | null;
+  summary?: (value: ViewStatus | null) => void;
   onSetupAction?: (action: SetupAction) => void;
   open: (path: string) => void;
 }) {
@@ -497,6 +603,24 @@ export function PluginPage({
   const health = usePluginHealth(engine, head ? data : undefined);
   const [kind, name = id] = id.split(":");
   const plugin = data?.entries.find((entry) => entry.id === id);
+  const state = plugin && pluginState(plugin, data?.switches);
+  const attention = checked
+    ? checked.state !== "working"
+    : health?.[id] && health[id]?.state !== "working";
+  useEffect(() => {
+    if (!summary || !plugin || !state) return;
+    if (error || attention)
+      summary({ tone: "warn", label: "Needs attention", detail: plugin.label });
+    else if (changes || Object.values(secrets).some(Boolean))
+      summary({ tone: "warn", label: "Unsaved changes", detail: plugin.label });
+    else
+      summary({
+        tone: state.label === "Running" ? "ok" : state.label === "Off" ? "mute" : "warn",
+        label: state.label,
+        detail: plugin.label,
+      });
+    return () => summary(null);
+  }, [summary, plugin, state?.label, error, attention, changes, secrets]);
   const request = (method: string, body?: unknown) => pluginSettingsRequest(engine, method, body);
   const run: Run = async (action) => {
     setBusy(true);
@@ -604,6 +728,54 @@ export function PluginPage({
   }
   return (
     <div data-design-primitive="">
+      {aside &&
+        plugin &&
+        data &&
+        createPortal(
+          <>
+            <section>
+              <h2>{plugin.label}</h2>
+              <dl className="ws-facts">
+                <div>
+                  <dt>Type</dt>
+                  <dd>{pluginKindLabel(plugin.id.split(":")[0]!)}</dd>
+                </div>
+                <div>
+                  <dt>Version</dt>
+                  <dd>{plugin.version}</dd>
+                </div>
+                <div>
+                  <dt>Status</dt>
+                  <dd>
+                    {state?.label === "Running" ? (
+                      <span className="flag ok">
+                        <CircleCheck size={14} />
+                        {state.label}
+                      </span>
+                    ) : (
+                      state?.label
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Package changes</dt>
+                  <dd>{plugin.restartRequired ? "Restart required" : "Apply immediately"}</dd>
+                </div>
+              </dl>
+              {plugin.package && <p className="plugin-address">{plugin.package}</p>}
+            </section>
+            <section>
+              <h2>Package</h2>
+              <a
+                className="ws-link"
+                href={routeHref({ view: "workspace", page: "plugins" }) + "#packages"}
+              >
+                Manage packages <ArrowRight size={14} />
+              </a>
+            </section>
+          </>,
+          aside,
+        )}
       {head && createPortal(<PluginHead plugin={plugin} name={name} />, head)}
       {data &&
         plugin &&
@@ -612,6 +784,7 @@ export function PluginPage({
           : (body: React.ReactNode) => body)(
           <div data-design-primitive="">
             <PluginStatus
+              details={!!head}
               engine={engine}
               plugin={plugin}
               data={data}
@@ -738,7 +911,12 @@ export function PluginPage({
   );
 }
 
-export function mountPluginPage(root: HTMLElement, engine: string, open: (path: string) => void) {
+export function mountPluginPage(
+  root: HTMLElement,
+  engine: string,
+  open: (path: string) => void,
+  summary?: (value: ViewStatus | null) => void,
+) {
   const id = root.dataset.plugin!;
   const head = document.querySelector<HTMLElement>("#plugin-head");
   const status = document.querySelector<HTMLElement>("#plugin-status");
@@ -749,6 +927,8 @@ export function mountPluginPage(root: HTMLElement, engine: string, open: (path: 
       engine={engine}
       id={id}
       head={head}
+      summary={summary}
+      aside={root.closest(".ws-layout")?.querySelector<HTMLElement>("[data-ws-summary]")}
       status={status}
       open={open}
       key={`${workspaceReader()} ${id}`}

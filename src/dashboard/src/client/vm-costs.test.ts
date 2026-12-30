@@ -58,7 +58,12 @@ test("a member sees what they spent this month and can change nothing", async ()
   await open();
   await shows("In use");
   expect(root.textContent).toContain("December 2026$12.40 of $50.00");
-  expect(root.querySelector("form, input, select, textarea, button")).toBeNull();
+  expect(
+    root.querySelector("form, input, select, textarea, button:not(.ds-help-trigger)"),
+  ).toBeNull();
+  expect(
+    [...root.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+  ).toEqual(["About In use", "About This month"]);
   expect(calls.toSorted()).toEqual([
     "GET /api/runners/issue-vms?own=1",
     "GET /api/settings/issue-vm/own-spend",
@@ -100,9 +105,10 @@ test("a member sees their own VMs and how many they can have, and nobody else's"
   own.vms = [vm("ACME-1"), vm("ACME-2", { own: false })];
   own.allowance = { inUse: 1, limit: 2, grantEndsAt: null };
   await open();
-  await waitFor(() => vmSection().querySelector("table"), { what: "the VM list" });
+  await waitFor(() => vmSection().querySelector('[data-own-vm="ACME-1"]'), { what: "the VM list" });
   expect(vmSection().querySelector("[data-vm-allowance]")?.textContent).toBe("1 of 2 in use");
   expect(vmSection().textContent).toContain("ACME-1");
+  expect(vmSection().querySelector("[data-own-vm]")?.getAttribute("href")).toBe("/issues/ACME-1");
   expect(vmSection().textContent).not.toContain("ACME-2");
   expect(vmSection().textContent).not.toContain("A workspace admin");
 });

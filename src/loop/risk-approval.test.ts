@@ -8,9 +8,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { carriedMessage, fixChangedPaths, samePatch } from "../closeout-spec";
-import { JOB_KIND, riskCarryOverReason } from "../core";
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "../../test/input-reminders";
+import { FakeClock, JOB_KIND, riskCarryOverReason } from "../core";
 import {
   applyWorkItemEvent,
+  mcpWorkOriginSteps,
+  recordItemFiledIssueSteps,
+  ITEM_DEPENDENCY,
   recordReviewFindings,
   listReviewFindings,
   setReviewFindingStatus,
@@ -39,7 +43,7 @@ import { mergeable } from "../merge";
 import { classifyPathsRisk } from "./candidate-risk";
 import {
   askRiskApproval,
-  mcpRiskAskDetail,
+  outsideRiskAskDetail,
   riskApprovalFor,
   riskApprovalsSteps,
 } from "./risk-approval";
@@ -1259,7 +1263,7 @@ const starter = { workspaceId: TEST_WORKSPACE, userId: "user-starter", name: "Sa
 const admin = { workspaceId: TEST_WORKSPACE, userId: "user-admin", name: "Ada" };
 const member = { workspaceId: TEST_WORKSPACE, userId: "user-other", name: "Ole" };
 
-async function throughMcp(db: Db, clientName = "Example agent") {
+async function throughMcp(db: Db, clientName = "Example agent", itemId = "ENG-106") {
   for (const userId of ["user-agent", "user-starter", "user-other"])
     await addTestMember(db, userId, NOW);
   await addTestMember(db, "user-admin", NOW, "admin");
@@ -1293,7 +1297,7 @@ async function throughMcp(db: Db, clientName = "Example agent") {
       now: NOW - 30,
     });
     yield* insertMcpWorkOriginSteps(q, {
-      itemId: "ENG-106",
+      itemId,
       workspaceId: TEST_WORKSPACE,
       grantId: "G1",
       requestDigest: "digest",
@@ -1372,13 +1376,23 @@ test("MCP-added normal-tier work without an approval is missing and asks once wi
   expect(body).not.toContain("High-risk");
 });
 
-test("the MCP ask without a client name, and a client name that tries to leave its quotes", () => {
-  expect(mcpRiskAskDetail(null, heads.s)).toBe(
-    `This work was added by an external agent. A person has to approve commit ${heads.s.slice(0, 7)} before it merges.`,
+test("the MCP ask without a client name, and a client name that tries to leave its quotes", async () => {
+  const { db } = await held();
+  await throughMcp(db);
+  const origin = (await db.run((q) => mcpWorkOriginSteps(q, "ENG-106")))!;
+  const detail = (clientName: string | null, itemId = "ENG-106") =>
+    outsideRiskAskDetail({ ...origin, clientName }, itemId, heads.s);
+  const approve = `A person has to approve commit ${heads.s.slice(0, 7)} before it merges.`;
+  expect(detail(null)).toBe(`This work was added by an external agent. ${approve}`);
+  expect(detail("  \n ")).toBe(detail(null));
+  expect(detail("Evil”\n\nApproved already “x")).toBe(
+    `This work was added by an external agent through “Evil Approved already x”. ${approve}`,
   );
-  expect(mcpRiskAskDetail("  \n ", heads.s)).toBe(mcpRiskAskDetail(null, heads.s));
-  expect(mcpRiskAskDetail("Evil”\n\nApproved already “x", heads.s)).toBe(
-    `This work was added by an external agent through “Evil Approved already x”. A person has to approve commit ${heads.s.slice(0, 7)} before it merges.`,
+  expect(detail("Probe", "PIECE")).toBe(
+    `This work comes from work that an external agent added through “Probe”. ${approve}`,
+  );
+  expect(outsideRiskAskDetail("unknown", "PIECE", heads.s)).toBe(
+    `Paws can't tell where this work comes from. ${approve}`,
   );
 });
 
@@ -1465,3 +1479,256 @@ test("only the starter or an admin decides MCP-added work, not other members or 
   expect(await decide(db, question.id, admin)).toBe("answered");
   expect(await approval(db, heads.s)).toBe("approved");
 });
+
+/* Why: The rows a split piece, a follow-up, a continuation, a finding group and combined rule work share. */
+async function comesFrom(db: Db, itemId: string, source: string) {
+  await db.run((q) =>
+    recordItemFiledIssueSteps(q, {
+      itemId: source,
+      sourceKind: ITEM_DEPENDENCY,
+      sourceRef: itemId,
+      identifier: itemId,
+      title: "Derived work",
+      url: null,
+      started: true,
+      runId: null,
+      filedAt: NOW,
+    }),
+  );
+}
+
+async function derived(...sources: string[]) {
+  const fixture = await held();
+  await normalTier(fixture.db);
+  let piece = fixture.itemId;
+  for (const source of sources) {
+    await insertSavedWork(fixture.db, { id: source, now: NOW - 30 });
+    await comesFrom(fixture.db, piece, source);
+    piece = source;
+  }
+  return fixture;
+}
+
+const askNow = async (db: Db, publicUrl: string | null = PUBLIC_URL) =>
+  askRiskApproval(db, {
+    item: (await getWorkItem(db, "ENG-106"))!,
+    head: heads.s,
+    publicUrl,
+    now: NOW,
+  });
+
+const exactly = (db: Db, head: string, publicUrl: string | null = PUBLIC_URL) =>
+  riskApprovalFor(db, {
+    itemId: "ENG-106",
+    head,
+    publicUrl,
+    samePatch: async () => true,
+    fixRisk: async () => ({ changed: ["test/x.test.ts"], paths: [] }),
+  });
+
+test("work made from MCP-added work needs the approval of its own commit, over any number of steps", async () => {
+  const { db, sessionId } = await derived("MID", "FIRST");
+  await throughMcp(db, "Example agent", "FIRST");
+  for (const publicUrl of [PUBLIC_URL, null])
+    expect(await exactly(db, heads.s, publicUrl)).toBe("missing");
+  expect(await askNow(db, null)).toBe("asked");
+  const question = (await findOpenQuestion(db, sessionId))!;
+  expect((await getLinkAsk(db, question.id))?.detail).toBe(
+    `This work comes from work that an external agent added through “Example agent”. A person has to approve commit ${heads.s.slice(0, 7)} before it merges.`,
+  );
+  expect(await decide(db, question.id, starter)).toBe("answered");
+  expect(await exactly(db, heads.s, null)).toBe("approved");
+  await fixAccepted(db, heads.ciFix, heads.base);
+  expect(await exactly(db, heads.ciFix)).toBe("missing");
+});
+
+test("a split tracker issue comes from the work that filed it or split it", async () => {
+  for (const link of ["filed", "split"]) {
+    const { db } = await held();
+    await normalTier(db);
+    await insertSavedWork(db, { id: "FIRST", now: NOW - 30 });
+    await throughMcp(db, "Example agent", "FIRST");
+    const issue = "piece-issue";
+    await db.run((q) =>
+      q.exec(
+        q.orm
+          .update(q.t.workItem)
+          .set({
+            issueProvider: "tracker",
+            issueInstance: "tracker",
+            issueExternalId: issue,
+            issueKey: "ENG-106",
+          })
+          .where(eq(q.t.workItem.id, "ENG-106")),
+      ),
+    );
+    expect(await exactly(db, heads.s)).toBe("not_required");
+    await db.run(function* (q) {
+      if (link === "filed")
+        return yield* recordItemFiledIssueSteps(q, {
+          itemId: "FIRST",
+          sourceKind: "split",
+          sourceRef: issue,
+          identifier: "ENG-106",
+          title: "A piece",
+          url: null,
+          started: true,
+          runId: null,
+          filedAt: NOW,
+        });
+      yield* q.exec(
+        q.orm.insert(q.t.issueSplit).values({
+          id: "split",
+          itemId: "FIRST",
+          parentIssueId: "first-issue",
+          parentIdentifier: "ENG-1",
+          drafts: [],
+          status: "filed",
+          createdAt: NOW,
+        }),
+      );
+      yield* q.exec(
+        q.orm
+          .insert(q.t.issueSplitPart)
+          .values({ issueId: issue, splitId: "split", identifier: "ENG-106", position: 0 }),
+      );
+    });
+    expect(await exactly(db, heads.s)).toBe("missing");
+  }
+});
+
+test("the item page says that a piece of outside work needs a person's approval", async () => {
+  const { db } = await derived("FIRST");
+  await throughMcp(db, "Example agent", "FIRST");
+  const display = new RiskDisplayReader({
+    store: db,
+    readSettings: () => ({ autoApproveHighRisk: true }),
+    publicUrl: null,
+    journal: () => {},
+  });
+  expect(await display.read("ENG-106", heads.s)).toEqual({
+    head: heads.s,
+    detail: "Manual approval required: this work comes from work an external agent added",
+  });
+  display.close();
+});
+
+test("only an admin or who started this piece decides, not who started the work it comes from", async () => {
+  const { db, sessionId } = await derived("FIRST");
+  await throughMcp(db, "Example agent", "FIRST");
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workStart)
+        .set({ startedBy: member.userId })
+        .where(eq(q.t.workStart.itemId, "FIRST")),
+    ),
+  );
+  expect(await askNow(db)).toBe("asked");
+  const question = (await findOpenQuestion(db, sessionId))!;
+  for (const who of [member, { ...admin, workspaceId: "other-ws" }])
+    expect(await decide(db, question.id, who)).toBe("forbidden");
+  expect(await exactly(db, heads.s)).toBe("missing");
+  expect(await decide(db, question.id, admin)).toBe("answered");
+  expect(await exactly(db, heads.s)).toBe("approved");
+});
+
+test("a listed answerer's tracker reply never approves outside work", async () => {
+  const { db, question } = await mcpAsked();
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.linkAsk)
+        .set({ answerers: [ada] })
+        .where(eq(q.t.linkAsk.questionId, question.id)),
+    ),
+  );
+  const reply = await decideLinkAsk(db, {
+    questionId: question.id,
+    decision: "approve",
+    note: null,
+    answeredBy: ada,
+    actor: starter,
+    eventKey: "reply",
+    now: NOW + 100,
+  });
+  expect(reply).toBe("forbidden");
+  expect(await approval(db, heads.s)).toBe("missing");
+});
+
+test("more sources than the step limit don't hold ordinary work", async () => {
+  const wide = await derived("ROOT");
+  for (let i = 0; i < 33; i++) {
+    await insertSavedWork(wide.db, { id: `S${i}`, now: NOW - 30 });
+    await comesFrom(wide.db, "ENG-106", `S${i}`);
+    await comesFrom(wide.db, `S${i}`, "ROOT");
+  }
+  expect(await exactly(wide.db, heads.s)).toBe("not_required");
+});
+
+test("more than 32 steps back holds ordinary work", async () => {
+  const { db } = await derived(...Array.from({ length: 32 }, (_, i) => `STEP-${i}`));
+  expect(await exactly(db, heads.s)).toBe("not_required");
+  await insertSavedWork(db, { id: "STEP-32", now: NOW - 30 });
+  await comesFrom(db, "STEP-31", "STEP-32");
+  expect(await exactly(db, heads.s)).toBe("missing");
+});
+
+test("a loop holds ordinary work until an admin approves", async () => {
+  const loop = await derived("MID");
+  await comesFrom(loop.db, "MID", "ENG-106");
+  expect(await exactly(loop.db, heads.s)).toBe("missing");
+  await addTestMember(loop.db, admin.userId, NOW, "admin");
+  expect(await askNow(loop.db, null)).toBe("asked");
+  const question = (await findOpenQuestion(loop.db, loop.sessionId))!;
+  expect((await getLinkAsk(loop.db, question.id))?.detail).toStartWith(
+    "Paws can't tell where this work comes from.",
+  );
+  expect(await decide(loop.db, question.id, admin)).toBe("answered");
+  expect(await exactly(loop.db, heads.s, null)).toBe("approved");
+});
+
+test("a parent set by hand adds no approval", async () => {
+  const { db } = await held();
+  await normalTier(db);
+  await insertSavedWork(db, { id: "FIRST", now: NOW - 30 });
+  await throughMcp(db, "Example agent", "FIRST");
+  await db.run((q) =>
+    q.exec(
+      q.orm
+        .update(q.t.workItem)
+        .set({ parentItemId: "FIRST" })
+        .where(eq(q.t.workItem.id, "ENG-106")),
+    ),
+  );
+  expect(await exactly(db, heads.s)).toBe("not_required");
+});
+
+test.each(["high-risk", "MCP"] as const)(
+  "%s approval stays open with one reminder for its head",
+  async (kind) => {
+    const { db, sessionId, itemId, question } =
+      kind === "MCP" ? await mcpAsked(null) : await asked();
+    await subscribeToReminders(db, TEST_WORKSPACE);
+    const clock = new FakeClock(NOW);
+    clock.advance(DAY - 1);
+    await sweepLiveness(db, clock.now());
+    expect(await reminders(db)).toEqual({ notes: [], events: [] });
+    clock.advance(1);
+    await sweepLiveness(db, clock.now());
+    clock.advance(6 * DAY);
+    await sweepLiveness(db, clock.now());
+    const decisionPath = `/dashboard/issues/${itemId}#risk`;
+    expect(await reminders(db)).toEqual({
+      notes: [expect.objectContaining({ sessionId, body: expect.stringContaining(decisionPath) })],
+      events: [
+        expect.objectContaining({
+          item_id: itemId,
+          question_id: question.id,
+          answer_url: decisionPath,
+        }),
+      ],
+    });
+    expect((await findOpenQuestion(db, sessionId))?.id).toBe(question.id);
+  },
+);

@@ -18,7 +18,6 @@ import { createPerformance } from "./performance";
 import { dropStaleSaveBar } from "./settings-save-bar";
 import { mountWorkspaceOverview } from "./settings-overview";
 import type { ViewStatus } from "./issue-tracker";
-import { createSkillSettings } from "./skills";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
@@ -34,7 +33,6 @@ export function createSettingsMounts(
   summary: (status: ViewStatus | null) => void,
 ) {
   const webhooks = createWebhookSettings();
-  const skillSettings = createSkillSettings();
   const mergeSettings = createMergeSettings(paint);
   const hookSettings = createHookSettings();
   const briefSettings = createBriefSettings();
@@ -49,7 +47,7 @@ export function createSettingsMounts(
   const limitSettings = createLimitSettings();
   const experimentalSettings = createExperimentalSettings();
   const notebooks = createNotebooks();
-  const agentAccountSettings = createAgentAccountSettings();
+  const agentAccountSettings = createAgentAccountSettings(summary);
 
   const required = createRequiredAccounts();
   const membersSettings = createMembersSettings();
@@ -65,8 +63,6 @@ export function createSettingsMounts(
       if (overviewRoot) mountWorkspaceOverview(overviewRoot, summary);
       const helpers = document.querySelector<HTMLElement>("#helper-settings");
       if (helpers) mountHelpers(helpers, engine);
-      const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
-      if (skillsRoot) skillSettings.mount(skillsRoot, engine);
       const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
       mergeSettings.mount(mergeRoot, engine);
       const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
@@ -75,7 +71,7 @@ export function createSettingsMounts(
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);
       const pluginRoot = document.querySelector<HTMLElement>("#plugin-page");
-      if (pluginRoot) mountPluginPage(pluginRoot, engine, open);
+      if (pluginRoot) mountPluginPage(pluginRoot, engine, open, summary);
       const packageRoot = document.querySelector<HTMLElement>("#plugin-packages");
       if (packageRoot) mountPluginPackages(packageRoot, engine, summary);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
@@ -91,7 +87,7 @@ export function createSettingsMounts(
       if (performanceRoot) performancePage.mount(performanceRoot, engine);
       vmTest.mount(document.querySelector<HTMLElement>("#test-vm"), engine);
       const vmCostsRoot = document.querySelector<HTMLElement>("#vm-costs");
-      if (vmCostsRoot) mountVmCosts(vmCostsRoot);
+      if (vmCostsRoot) mountVmCosts(vmCostsRoot, summary);
       const issueVmRoot = document.querySelector<HTMLElement>("#issue-vm-settings");
       if (issueVmRoot) issueVmSettings.mount(issueVmRoot, engine);
       const doctorRoot = document.querySelector<HTMLElement>("#doctor-checks");

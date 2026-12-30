@@ -131,7 +131,7 @@ async function replicas() {
   };
   const first = await instance(db);
   const second = await instance(replica?.store ?? db);
-  await first.work.heartbeat(runnerId, 1);
+  await first.work.heartbeat(runnerId);
 
   let sequence = 0;
   const item = async () => {

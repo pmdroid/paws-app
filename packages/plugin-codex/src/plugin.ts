@@ -32,7 +32,6 @@ export function createCodexProvider(): AgentProvider {
     label: "Codex",
     runnerIntegrationId: "codex",
     restoresSessions: true,
-    skills: true,
     hooks: true,
     review: "command",
     modelFamily: codexModelFamily,

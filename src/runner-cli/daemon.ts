@@ -22,7 +22,6 @@ import {
   RUNNER_WORK_SWEEP_EVERY_MS,
   RUNNER_WORK_ROOT,
   resetUnknownAgentUnits,
-  createRunnerSkillInstaller,
   createRunnerSpoolCleaner,
   createRunnerWorkCleaner,
   pruneAgentDocker,
@@ -109,7 +108,7 @@ export async function runPairedDaemon(
   signal.throwIfAborted();
   if (daemon.status().phase !== "paired") throw new Error("Runner must be paired");
   const root = "/var/lib/paws-runner";
-  for (const name of ["runtime", "health", "repositories", "skills"]) {
+  for (const name of ["runtime", "health", "repositories"]) {
     const path = join(root, name);
     mkdirSync(path, { recursive: true, mode: 0o700 });
     const info = lstatSync(path);
@@ -122,11 +121,6 @@ export async function runPairedDaemon(
     results: { root: "/var/lib/paws-agent-results", runnerUid },
     onError: report,
   };
-  const skills = createRunnerSkillInstaller({
-    root: join(root, "skills"),
-    download: (skill) => daemon.downloadSkill(skill),
-    onError: report,
-  });
   let cleaner: RunnerWorkCleaner | undefined;
   const release = (runIds: readonly string[]) => {
     void cleaner
@@ -140,9 +134,7 @@ export async function runPairedDaemon(
     root: join(root, "runtime"),
     repositoryRoot: join(root, "repositories"),
     home: root,
-    skills,
     agents: openRunnerAgents({ onError: report }),
-    concurrency: () => daemon.capacity(),
   });
   const storage = createRunnerStorageReporter({ root, daemon });
   let health: Awaited<ReturnType<typeof openRunnerHealthRuntime>> | undefined;

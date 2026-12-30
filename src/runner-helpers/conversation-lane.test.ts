@@ -9,7 +9,7 @@ import {
   listRunnerOverview,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerCapacity,
+  recordRunnerConversationsSteps,
   recordRunnerHostStatus,
   runnerHelperAvailability,
   runnerOccupancy,
@@ -58,7 +58,7 @@ async function fixture(conversations?: number, agent: "claude" | "codex" = "clau
       teamId: "team",
       observedAtMs: now,
     });
-  await recordRunnerCapacity(db, "runner", 1, 1, conversations);
+  await db.run((q) => recordRunnerConversationsSteps(q, "runner", conversations));
   await recordRunnerHostStatus(db, "runner", { runnerVersion: CURRENT_RUNNER_RELEASE }, now);
   const helpers = createRunnerHelpers({
     store: db,

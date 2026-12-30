@@ -99,24 +99,11 @@ export function createRunnerHttp(
           await control.setStatus(principal, match[1]!, status);
           return send(contract, 200, { ok: true });
         }
-        const repositories = /^\/api\/runners\/([0-9A-HJKMNP-TV-Z]{26})\/repositories$/.exec(path);
-        if (repositories && request.method === "POST") {
-          contract = routes.repositories;
-          const input = await readBody(routes.repositories, request, CONTROL_BODY_LIMIT);
-          await control.setRepositories(principal, repositories[1]!, input.repositories);
-          return send(contract, 200, { ok: true });
-        }
         return null;
       } catch (error) {
         if (error instanceof ContractResponseError) throw error;
-        if (error instanceof ContractBodyError && error.issues.length) {
-          if (contract === routes.enroll)
-            return send(contract, 400, { error: 'A runner enrollment needs "kind": "vm_host".' });
-          if (contract === routes.repositories)
-            return send(contract, 400, {
-              error: "Repositories must be owner/repo names, at most 256.",
-            });
-        }
+        if (error instanceof ContractBodyError && error.issues.length && contract === routes.enroll)
+          return send(contract, 400, { error: 'A runner enrollment needs "kind": "vm_host".' });
         journalCaught(error, "http.browser.json", null);
         if (error instanceof RunnerEnrollmentInvalid)
           return send(contract, 400, { error: error.message });

@@ -1,3 +1,4 @@
+import { SettingsHelp } from "./ui/settings-help";
 import { createPortal } from "react-dom";
 import { personalSignIn } from "./settings-pages";
 import { workspaceReader, localWorkspace } from "./workspace-identity";
@@ -30,6 +31,7 @@ type Preview = Manifest & { file?: ArrayBuffer; providers?: AgentProviderChoice[
 type Installed = Manifest & {
   automatic?: boolean;
   source: "npm" | "file" | "clone";
+  sha256: string;
   /* Why: Paws can build this plugin again from the source that it runs from. */
   rebuildable: boolean;
   installedAt: number;
@@ -63,7 +65,9 @@ function detail(plugin: Installed): string {
   if (plugin.source === "file") parts.push("installed from a file");
   if (plugin.source === "clone") parts.push("built from this Paws’ source");
   if (plugin.automatic) parts.push("installed automatically");
-  return [parts.join(" · ") + ".", plugin.detection].filter(Boolean).join(" ");
+  parts.push(`build ${plugin.sha256.slice(0, 12)}`);
+  if (plugin.needs.length) parts.push(`needs ${plugin.needs.join(", ")}`);
+  return [`${parts.join(" · ")}.`, plugin.detection].filter(Boolean).join(" ");
 }
 
 const SEVERAL_WORKSPACES =
@@ -99,10 +103,12 @@ function PluginPackages({
   engine,
   summary,
   aside,
+  actions,
 }: {
   engine: string;
   summary?: Summary | undefined;
   aside: Element | null;
+  actions: Element | null;
 }) {
   const [manage, setManage] = useState(() => window.location.hash === "#packages");
   useEffect(() => {
@@ -331,6 +337,20 @@ function PluginPackages({
     settings?.entries.filter((p) => pluginState(p, settings.switches).works).length ?? 0;
   const off =
     settings?.entries.filter((p) => pluginState(p, settings.switches).label === "Off").length ?? 0;
+  const togglePackages = (
+    <Button
+      data-packages-action=""
+      type="button"
+      variant="neutral"
+      onClick={() => {
+        window.location.hash = manage ? "catalog" : "packages";
+        setManage(!manage);
+      }}
+    >
+      {manage ? <ArrowLeft size={15} /> : <PackagePlus size={15} />}
+      {manage ? "Back to plugins" : "Manage packages"}
+    </Button>
+  );
   const added = preview?.needs.filter((need) => !current?.needs.includes(need)) ?? [];
   return (
     <div data-design-primitive="" className="plugin-catalog">
@@ -340,7 +360,15 @@ function PluginPackages({
         createPortal(
           <>
             <section>
-              <h2>Packages</h2>
+              <h2>
+                Packages
+                {data.canInstall && (
+                  <SettingsHelp
+                    label="packages"
+                    text="Review package permissions before installing a plugin. Some changes require a restart."
+                  />
+                )}
+              </h2>
               <dl className="ws-facts">
                 <div>
                   <dt>Active</dt>
@@ -385,31 +413,30 @@ function PluginPackages({
                   Your agent accounts <ArrowRight size={14} />
                 </a>
               )}
+            </section>
+            <section>
+              <h2>Related</h2>
               <a
                 className="ws-link"
                 href={routeHref({ view: "workspace", page: "virtual-machines" })}
               >
                 VM placement <ArrowRight size={14} />
               </a>
+              {data.canInstall && !manage && (
+                <a className="ws-link" href="#packages">
+                  Install or remove plugins <ArrowRight size={14} />
+                </a>
+              )}
             </section>
           </>,
           aside,
         )}
-      {data?.canInstall && (
-        <div className="settings-head">
-          <Button
-            type="button"
-            variant="neutral"
-            onClick={() => {
-              window.location.hash = manage ? "catalog" : "packages";
-              setManage(!manage);
-            }}
-          >
-            {manage ? <ArrowLeft size={15} /> : <PackagePlus size={15} />}
-            {manage ? "Back to plugins" : "Manage packages"}
-          </Button>
-        </div>
-      )}
+      {data?.canInstall &&
+        (actions ? (
+          createPortal(togglePackages, actions)
+        ) : (
+          <div className="settings-head">{togglePackages}</div>
+        ))}
       {error && <p role="alert">{error}</p>}
       {(busy || note) && <p role="status">{busy || note}</p>}
       {data?.needsRestart && restart}
@@ -732,6 +759,7 @@ export function mountPluginPackages(root: HTMLElement, engine: string, summary?:
   renderMarkup(
     root,
     <PluginPackages
+      actions={root.closest(".workspace-detail")?.querySelector("#settings-head-actions") ?? null}
       aside={root.closest(".ws-layout")?.querySelector("[data-ws-summary]") ?? null}
       engine={engine}
       summary={summary}

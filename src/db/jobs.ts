@@ -649,10 +649,11 @@ export function* releaseJobKeySteps(q: Q, job: Job) {
   return (yield* updateLeasedSteps(q, job, { jobKey: null })) > 0;
 }
 
-export function* isJobCurrentSteps(q: Q, job: Job) {
+export function* isJobCurrentSteps(q: Q, job: Job, now?: number) {
   const current = yield* getJobSteps(q, job.id);
   return (
     current?.status === "running" &&
+    (now === undefined || (current.lockedUntil ?? 0) > now) &&
     current.lockedBy === job.lockedBy &&
     current.activationId === job.activationId
   );

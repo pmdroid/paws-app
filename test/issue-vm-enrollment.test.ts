@@ -9,7 +9,6 @@ import {
   noteRunnerSeenSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerHostStatusSteps,
-  recordRunnerRepositoriesSteps,
   setAgentAccountEnabledSteps,
   signOutAgentAccountSteps,
   type Db,
@@ -29,7 +28,7 @@ import {
   seed,
 } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
-import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -162,7 +161,6 @@ test("issue VM enrollment activates the runner, sets issue_vm isolation, binds s
       { runnerVersion: CURRENT_RUNNER_RELEASE },
       NOW + 4,
     );
-    yield* recordRunnerRepositoriesSteps(q, runnerId, [REPOSITORY], NOW + 4);
     yield* recordRunnerAccountCapabilitySteps(
       q,
       runnerId,
