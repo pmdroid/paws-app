@@ -576,7 +576,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
         },
       },
     });
-    const routes = createGitHubIssueRoutes(db, intake, account, github, tracker);
+    const routes = createGitHubIssueRoutes(db, intake, account, github, tracker, async () => true);
     const turn = (ws: string, name: string, on: boolean) =>
       takeIssues(db, routes.rows, ws, name, on);
     const unconnected = expect.stringContaining("can't use this repository's connection");
@@ -666,6 +666,7 @@ test("routing pins the signing App, rejects changed installations and rechecks q
         }),
         silent,
         tracker,
+        async () => true,
       );
       await ambiguous.start();
       expect(another.intake.instances()).toHaveLength(0);
@@ -757,7 +758,14 @@ test("repositories connected before go on with the installed package, each on it
     });
     const app = { appId: "9", installationId: "8", privateKeyPem };
     const account = async () => ({ app, generation: 0, webhookSecret: secret });
-    const routes = createGitHubIssueRoutes(db, intake, account, github, { ...running, create });
+    const routes = createGitHubIssueRoutes(
+      db,
+      intake,
+      account,
+      github,
+      { ...running, create },
+      async () => true,
+    );
     async function send(name: string) {
       const data = { ...event, repository: { id: ids[name], full_name: name } };
       const { body, headers } = delivery({ ...data, issue: issueNow(name) });

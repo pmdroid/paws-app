@@ -1,3 +1,4 @@
+import { hasGuide } from "./onboarding";
 import { workspaceReader } from "./workspace-identity";
 import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
 import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
@@ -451,7 +452,9 @@ function proposalFieldBody(fields: NewWorkFields) {
 
 export type NewWorkSubmit = ((
   fields: NewWorkFields,
-) => Promise<{ ok: true; key: string } | { ok: false; error: string }>) & {
+) => Promise<
+  { ok: true; key: string; admission?: "queued" | "accepted" } | { ok: false; error: string }
+>) & {
   reset(): void;
 };
 
@@ -491,7 +494,12 @@ export function createNewWorkSubmit(
         if (typeof answerRecord["key"] !== "string")
           return { ok: false as const, error: "Paws returned no work item." };
         clientToken = null;
-        return { ok: true as const, key: answerRecord["key"] };
+        const admission = answerRecord["admission"];
+        return {
+          ok: true as const,
+          key: answerRecord["key"],
+          ...(admission === "queued" || admission === "accepted" ? ({ admission } as const) : {}),
+        };
       } catch (error) {
         journalCaught(error, "new-work.submit.fetch", null);
         return { ok: false as const, error: "Could not reach Paws. Try again." };
@@ -735,7 +743,8 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   /* Why: A local Paws with no work yet opens here, because nothing else on it can be used first. */
   function openFirst(): void {
-    if (openedFirst || !local || !visible || !options?.local?.empty || changes > 0) return;
+    if (hasGuide() || openedFirst || !local || !visible || !options?.local?.empty || changes > 0)
+      return;
     openedFirst = true;
     root?.querySelector<HTMLElement>(".work-panel")?.showPopover();
   }
@@ -1423,6 +1432,19 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
       editingTemplate = null;
       closeWorkPanel(NEW_WORK_PANEL);
       await open(result.key);
+      if (result.admission) {
+        const notice = document.createElement("div");
+        notice.className =
+          "fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-lg border bg-background px-4 py-3 text-sm shadow-md";
+        notice.setAttribute("role", "status");
+        notice.textContent =
+          result.key +
+          (result.admission === "queued"
+            ? " accepted and queued."
+            : " accepted. Open the issue for its current status.");
+        document.body.append(notice);
+        setTimeout(() => notice.remove(), 5000);
+      }
     } finally {
       if (submitButton) submitButton.textContent = submitLabel;
       setBusy(false);

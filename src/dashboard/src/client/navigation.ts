@@ -8,6 +8,7 @@ export const PAGES = {
   question: { title: "Issues" },
   mergeQueue: { title: "Merge queue" },
   costs: { title: "Costs" },
+  projects: { title: "Projects" },
   repositories: { title: "Repositories" },
   findings: { title: "Findings" },
   evidence: { title: "Evidence" },
@@ -26,7 +27,7 @@ export const NAVIGATION = [
     label: "Work",
     views: ["overview", "issues", "notebooks", "mergeQueue", "findings", "repositories"],
   },
-  { label: "Manage", views: ["costs", "runners"] },
+  { label: "Manage", views: ["projects", "costs", "runners"] },
 ] as const;
 
 export function visiblePage(view: Route["view"]) {

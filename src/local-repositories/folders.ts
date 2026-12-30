@@ -3,12 +3,16 @@ import { isLocalRepository, ulid, type LocalRepositoryId, type RepositoryId } fr
 import {
   addLocalRepositorySteps,
   localRepositorySteps,
+  listLocalRepositoriesSteps,
   removeLocalRepositorySteps,
   storedWorkspaceModeSteps,
   type Db,
 } from "../db";
 import { createCopyCommits, createLocalAccess } from "./access";
 import { createLocalAcceptance } from "./acceptance";
+import { createBranchWriter } from "./accept";
+import { inspectProjectPolicy, createPolicyCommit } from "./setup-policy";
+import { type PolicyProposal } from "./policy-patch";
 import { createFolderBrowser } from "./browse";
 import { createFolderCopies } from "./copies";
 import { createReturnedChanges } from "./returned";
@@ -21,6 +25,7 @@ type Actor = Readonly<{ workspaceId: string; userId: string }>;
 
 export type RegisterFolder = Readonly<{
   actor: Actor;
+  expectedHead?: string;
   path: string;
   // Invariant: Null means the branch that is checked out in the folder.
   branch: string | null;
@@ -71,6 +76,8 @@ export function createLocalRepositories(options: {
     try {
       const check = await copies.read({ id, path, branch }, signal);
       if (!check.usable) return { ok: false, reason: check.reason, message: check.message };
+      if (input.expectedHead && input.expectedHead !== check.head)
+        return invalid("The branch changed. Inspect it again before adding the project.");
       const repository = {
         id,
         workspaceId: input.actor.workspaceId,
@@ -100,6 +107,76 @@ export function createLocalRepositories(options: {
 
   return {
     register,
+    /* Security: Inspection reads only committed files in a temporary copy subject to registration checks. */
+    async inspect(
+      input: { path: string; branch: string | null; proposal?: PolicyProposal; approval?: string },
+      signal?: AbortSignal,
+    ) {
+      if (
+        (await store.run(storedWorkspaceModeSteps)) !== "local" ||
+        !input.path.startsWith("/") ||
+        Buffer.byteLength(input.path) > MAX_PATH_BYTES
+      )
+        return invalid("Choose a local Git folder.");
+      const id: LocalRepositoryId = `local:${ulid(now())}`;
+      try {
+        const check = await copies.read(
+          { id, path: resolve(input.path), branch: input.branch },
+          signal,
+        );
+        if (!check.usable) return invalid(check.message);
+        const folder = copies.path(id);
+        const inspected = await inspectProjectPolicy(
+          folder,
+          check.head,
+          check.branch,
+          resolve(input.path),
+          input.proposal,
+        );
+        if (!inspected.preview) return invalid(inspected.error);
+        const result = inspected.preview;
+        if (!input.approval) return result;
+        if (!result.patch || input.approval !== result.approval)
+          return invalid("Review the current patch before creating a setup branch.");
+        const change = await createPolicyCommit(
+          folder,
+          check.head,
+          result.patch,
+          input.approval,
+          signal,
+        );
+        const written = await createBranchWriter(copies).write(
+          { id, path: resolve(input.path), branch: check.branch },
+          change,
+          {
+            tried: () => {},
+            mayWrite: async () => {
+              signal?.throwIfAborted();
+              return (await store.run(storedWorkspaceModeSteps)) === "local"
+                ? null
+                : { outcome: "refused", reason: "not_writable" };
+            },
+          },
+        );
+        if (written.outcome !== "accepted")
+          return invalid(
+            "Could not create the setup branch. Recheck the folder or download the patch.",
+          );
+        return { ...result, setupBranch: written.branch };
+      } finally {
+        await copies.discard(id);
+      }
+    },
+    async list(workspaceId: string) {
+      return store.run(function* (q) {
+        if ((yield* storedWorkspaceModeSteps(q)) !== "local") return null;
+        return (yield* listLocalRepositoriesSteps(q, workspaceId)).map(({ id, name, branch }) => ({
+          id,
+          name,
+          branch,
+        }));
+      });
+    },
     browse: createFolderBrowser({ store, home: options.home, uid: options.uid }),
     access: createLocalAccess(copies),
     commits: createCopyCommits(copies),
