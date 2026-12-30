@@ -76,6 +76,9 @@ type Fault =
   | "restarted"
   | "restarted-again"
   | "silent-live"
+  | "silent-preparing"
+  | "preparation-failure"
+  | "silent-preparation-expired"
   | "silent-unconfirmed"
   | "silent-hung"
   | "silent-hung-checkpoint"
@@ -185,6 +188,32 @@ test("a runner lost after a checkpoint whose hidden ref is gone restarts from it
     restoredCheckpointNote(result.checkpointSha!),
   );
 }, 60_000);
+
+const PREPARATION_ERROR = "git fetch for acme/fixture: fatal: repository not found";
+
+test("a failed preparation shows the actual git error without calling the agent hung", async () => {
+  const result = await runRemoteFault("preparation-failure");
+  expect(result.actions.join(" "), result.detail).toContain(PREPARATION_ERROR);
+  expect(result.thoughts.join(" "), result.detail).not.toContain(RUN_HUNG);
+  expect(result.hangs, result.detail).toBe(0);
+}, 60_000);
+
+test.each(["silent-preparing", "silent-preparation-expired"] as const)(
+  "%s keeps preparation separate from the agent's silence budget",
+  async (fault) => {
+    const result = await runRemoteFault(fault);
+    expect(result.state, result.detail).toBe("merge_queue");
+    expect(result.hangs, result.detail).toBe(0);
+    expect(result.actions.join(" "), result.detail).toContain("Preparing the repository");
+    expect(result.actions.join(" "), result.detail).toContain("Temporary network issue");
+    expect(result.thoughts.join(" "), result.detail).not.toContain(RUN_HUNG);
+    expect(
+      result.thoughts.some((text) => text.includes("did not finish")),
+      result.detail,
+    ).toBe(fault === "silent-preparation-expired");
+  },
+  60_000,
+);
 
 test("a silent run that the runner still confirms is stopped as hung after the hung bound", async () => {
   const result = await runRemoteFault("silent-hung");
@@ -325,7 +354,8 @@ async function runRemoteFault(fault: Fault) {
     for (const agent of ["claude", "codex"])
       yield* q.exec(q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId, agent }));
   });
-  const hung = fault.startsWith("silent-hung");
+  const preparing = fault.startsWith("silent-prepar");
+  const hung = fault.startsWith("silent-hung") || fault === "silent-preparation-expired";
   const clock = { held: fault.startsWith("silent") ? Date.now() : null };
   const clockNow = () => clock.held ?? Date.now();
   await boundPlacementAccounts(db);
@@ -365,6 +395,7 @@ async function runRemoteFault(fault: Fault) {
     fault === "restarted" ||
     fault === "restarted-again" ||
     fault === "silent-live" ||
+    preparing ||
     fault === "deadline" ||
     fault === "checkpoint-bundle" ||
     sealed ||
@@ -455,12 +486,20 @@ async function runRemoteFault(fault: Fault) {
       work,
       results: {
         ...results,
+        async events(runId, generation, after) {
+          const page = await results.events(runId, generation, after);
+          for (const row of page) {
+            if (preparing && row.event.type === "preparation" && row.event.state === "started")
+              row.receivedAt = clockNow() - 45 * 60_000 + HUNG_RUN_MS + (hung ? 0 : 1);
+          }
+          return page;
+        },
         async read(runId, generation, commandId) {
           const entry = live.get(commandId);
           if (entry?.advanced) entry.checked = true;
           if (entry?.confirmed && !entry.advanced && !entry.stuck) {
             entry.advanced = true;
-            const at = clockNow() + (entry.hung ? HUNG_RUN_MS : SILENT_RUN_MS);
+            const at = clockNow() + (entry.hung || preparing ? HUNG_RUN_MS : SILENT_RUN_MS);
             await advanceRunnerFixtureInstance(db, instanceId, at);
             clock.held = at;
           }
@@ -471,7 +510,7 @@ async function runRemoteFault(fault: Fault) {
       placement: createRunnerPlacement({ store: db, now: clockNow }),
       pollIntervalMs: 5,
       ...(fault.startsWith("silent") ? { silentRunMs: SILENT_RUN_MS } : {}),
-      ...(hung ? { hungRunMs: HUNG_RUN_MS } : {}),
+      ...(hung || preparing ? { hungRunMs: HUNG_RUN_MS } : {}),
       ...(sealed
         ? {}
         : {
@@ -1062,6 +1101,55 @@ async function runRemoteFault(fault: Fault) {
           );
           continue;
         }
+        if ((preparing || fault === "preparation-failure") && runner.faulty) {
+          runner.faultedAttempts++;
+          runner.faulty = false;
+          const assignment = { runnerId, runId: command.runId, generation: command.generation };
+          const { token } = await work.issueGrant({ ...assignment, commandId: command.id });
+          await work.event({
+            ...assignment,
+            token,
+            sequence: 1,
+            event: { type: "preparation", state: "started", attempt: 1 },
+          });
+          if (fault === "preparation-failure") {
+            await work.event({
+              ...assignment,
+              token,
+              sequence: 2,
+              event: {
+                type: "preparation",
+                state: "finished",
+                attempt: 1,
+                error: PREPARATION_ERROR,
+              },
+            });
+            await results.submit({
+              ...assignment,
+              token,
+              result: {
+                ...receipt(command),
+                stopReason: "error",
+                failureReason: "preparation_failed",
+                errorMessage: PREPARATION_ERROR,
+              },
+            });
+          } else {
+            await work.event({
+              ...assignment,
+              token,
+              sequence: 2,
+              event: {
+                type: "preparation",
+                state: "retrying",
+                attempt: 2,
+                error: "Temporary network issue",
+              },
+            });
+            live.set(command.id, { command, at: command.issuedAt, hung, events: 2 });
+          }
+          continue;
+        }
         if (fault === "silent-live" && runner.faulty) {
           runner.faultedAttempts++;
           runner.faulty = false;
@@ -1143,6 +1231,7 @@ async function runRemoteFault(fault: Fault) {
         .map((job) => (job.payload as { retry?: number }).retry ?? 0),
       runs: (await listRuns(db)).map((run) => `${run.kind}:${run.status}`),
       runIds: (await listRuns(db)).map((run) => run.id),
+      hangs: (await listRuns(db)).flatMap((run) => run.checkpoint?.hangs ?? []).length,
       faultedAttempts: runner.faultedAttempts,
       deferredState: runner.deferredState,
       heldSlots: runner.heldSlots,
