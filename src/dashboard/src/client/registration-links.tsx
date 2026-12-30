@@ -1,6 +1,7 @@
+import { appRegistration } from "./github-url";
 import { useState } from "react";
 import { Button } from "./ui/button";
-import { appRegistration, trackerRegistration } from "../../../onboarding/registration";
+import { trackerRegistration } from "../../../onboarding/registration";
 
 function Links({
   registration,
@@ -66,15 +67,17 @@ export function AppLinks({
 }
 
 export function TrackerLinks({
+  base,
   callback,
   webhook,
   label,
 }: {
+  base: string;
   callback: string;
   webhook: string | null;
   label: string;
 }) {
-  const registration = trackerRegistration(callback, webhook);
+  const registration = trackerRegistration(base, callback, webhook);
   return registration ? (
     <>
       <Links label={label} registration={registration} />

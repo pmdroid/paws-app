@@ -1,4 +1,5 @@
 import {
+  memberCreditSteps,
   onboardingSteps,
   saveOnboardingSteps,
   workspaceMemberUsable,
@@ -331,7 +332,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     client: GitHubAppClient | undefined,
   ): Promise<Response> {
     const refuse = (message: string) => {
-      const refusal = page(message, 403);
+      const refusal = page(message, 403, true);
       refusal.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
       return refusal;
     };
@@ -540,6 +541,13 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       return json({
         ...access.principal,
         onboarding: await store.run((q) => onboardingSteps(q, access.principal)),
+        ...(access.principal.role === "member"
+          ? {
+              commitCredit: await store.run((q) =>
+                memberCreditSteps(q, access.principal.workspaceId, access.principal.userId),
+              ),
+            }
+          : {}),
         ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
         ...(options.codeHost ? { codeHost: options.codeHost } : {}),
         user: member ? { name: member.name, email: member.email } : null,
@@ -640,14 +648,14 @@ function json(body: unknown, status = 200, contract?: RouteContract): Response {
   });
 }
 
-function page(message: string, status: number): Response {
+function page(message: string, status: number, retry = false): Response {
   const text = message
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
   return new Response(
-    `<!doctype html><meta charset="utf-8"><title>Paws</title><main><p>${text}</p></main>\n`,
+    `<!doctype html><meta charset="utf-8"><title>Paws</title><main><p>${text}</p>${retry ? '<a href="/auth/github">Use the invited account</a>' : ""}</main>\n`,
     {
       status,
       headers: {

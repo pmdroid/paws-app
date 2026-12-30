@@ -4,6 +4,10 @@ import { AcceptLocalChangeSchema, FOLDER_REFUSALS } from "./types";
 
 const text = z.string();
 const nullable = text.nullable();
+const profile = z.strictObject({
+  agent: text.min(1).max(100),
+  model: text.min(1).max(200).nullable(),
+});
 const folder = z.object({
   name: text,
   path: text,
@@ -65,11 +69,68 @@ const denied = errorBody.extend({
 const path = "/api/local-repositories";
 const localChange = "/api/work/local-change";
 export const localRepositoryContracts = {
+  list: route({
+    method: "GET",
+    path,
+    summary: "List the local owner’s registered folders",
+    responses: {
+      200: z.object({ folders: z.array(z.object({ id: text, name: text, branch: text })) }),
+      ...access,
+    },
+  }),
+  inspect: route({
+    method: "POST",
+    path: "/api/local-repositories/inspect",
+    summary: "Inspect the committed policy of a candidate local folder",
+    request: z.strictObject({
+      path: text,
+      branch: nullable.default(null),
+      proposal: z
+        .strictObject({
+          head: text.regex(/^[a-f0-9]{40}$/),
+          implementer: profile.optional(),
+          reviewer: profile.optional(),
+          command: z.array(text.min(1).max(250)).min(1).max(32).optional(),
+        })
+        .optional(),
+    }),
+    responses: {
+      200: z.object({
+        ok: z.literal(true),
+        branch: text,
+        head: text,
+        config: z.enum(["missing", "invalid", "valid"]),
+        checks: z.enum(["missing", "invalid", "valid"]),
+        agents: text.array(),
+        roles: z.array(
+          z.object({
+            role: z.enum(["implementer", "reviewer"]),
+            agent: text,
+            model: nullable,
+            provider: nullable,
+          }),
+        ),
+        checkIds: text.array(),
+        patch: text.optional(),
+      }),
+      400: denied,
+      ...access,
+      500: errorBody,
+    },
+  }),
   register: route({
     method: "POST",
     path,
     summary: "Register a local folder",
-    request: z.object({ path: text, name: nullable.default(null), branch: nullable.default(null) }),
+    request: z.object({
+      path: text,
+      name: nullable.default(null),
+      branch: nullable.default(null),
+      expectedHead: z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
+    }),
     responses: {
       201: z.object({ id: text, name: text, branch: text }),
       400: denied,

@@ -1,4 +1,5 @@
 .paws-guide {
+  letter-spacing: normal;
   --tint: #f6f6fe;
   --guide-choice: #f5f5ff;
   --accent-fg: #4848bd;
@@ -391,7 +392,7 @@
   .guide-rail nav {
     display: flex;
     margin: 0;
-    gap: 5px;
+    gap: 4px;
   }
   .guide-step {
     min-height: 18px;
@@ -402,7 +403,7 @@
     border: none;
     background: var(--g4);
     font-size: 0;
-    width: 15px;
+    width: 12px;
     height: 4px;
     border-radius: 2px;
   }
@@ -476,8 +477,8 @@
   color: var(--accent-fg);
 }
 .guide-choice .tracker {
-  color: var(--accent);
-  background: var(--tint);
+  color: #6366df;
+  background: var(--guide-choice);
 }
 @media (max-width: 520px) {
   .guide-package .guide-row {
@@ -536,7 +537,7 @@
 }
 .guide-note {
   gap: 9px;
-  line-height: 1.55;
+  line-height: 1.5;
 }
 @media (max-width: 760px) {
   .guide-choices {
@@ -565,5 +566,85 @@
     width: 32px;
     height: 32px;
     font-size: 17px;
+  }
+}
+
+.guide-signin.login-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  margin: 0;
+  max-width: none;
+  background: rgba(34, 34, 53, 0.26);
+}
+.guide-signin .guide-primary {
+  gap: 8px;
+  text-decoration: none;
+  color: white;
+}
+.guide-success {
+  display: inline-flex;
+  color: var(--ok-text);
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+}
+.guide-row strong,
+.guide-card strong {
+  font-weight: 600;
+}
+.guide-card {
+  margin-bottom: 13px;
+}
+.guide-card small {
+  margin-top: 1px;
+}
+.guide-row {
+  gap: 12px;
+}
+.guide-row:last-child {
+  border-bottom: 0;
+}
+.guide-row small {
+  line-height: 1.5;
+}
+@media (max-width: 760px) {
+  .guide-row {
+    gap: 9px;
+  }
+  .guide-success {
+    font-size: 0;
+    gap: 0;
+  }
+}
+.guide-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+}
+.guide-subhead h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+}
+.guide-runner {
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.guide-runner select {
+  background: var(--g0);
+  padding: 8px 12px;
+  border: 1px solid var(--g4);
+  border-radius: 7px;
+  font-weight: 400;
+}
+@media (min-width: 761px) {
+  .guide-rail:has(.guide-step:nth-child(7)) .guide-step {
+    min-height: 40px;
   }
 }

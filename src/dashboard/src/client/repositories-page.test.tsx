@@ -4,6 +4,7 @@ import { waitFor } from "../../../../test/wait-for";
 import type { RepositoryChecksView } from "../repository-checks";
 import { unmountReactRoots } from "./react-roots";
 import { RepositoriesPage } from "./repositories-page";
+import { ProjectsPage } from "./projects-page";
 import { settleReactWork } from "./settle-react";
 import { renderMarkup } from "./theme";
 
@@ -167,4 +168,62 @@ test("a failed read can be tried again, on the first load and in the preview", a
   submit();
   await shows("testRuns");
   expect(text()).toContain("For docs/a.md:");
+});
+
+function projects(admin: boolean, folders?: { id: string; name: string; branch: string }[]) {
+  const data: Record<string, unknown> = {
+    "/api/setup": { role: admin ? "admin" : "member", local: true },
+    "/api/repositories": { repositories: [] },
+    "/api/work": { canStart: false, reason: "No runner available" },
+    "/api/agents": { agents: [] },
+    "/api/runners/issue-vms": { allowance: null },
+    "/api/settings/vm-providers": { plugins: [] },
+    "/api/local-repositories": { folders: folders ?? [] },
+  };
+  answer = (path) => Response.json(data[path] ?? null);
+  renderMarkup(root, <ProjectsPage admin={admin} />, { preserveEdits: false });
+}
+
+test("Projects offers no workspace controls or folder discovery to members", async () => {
+  projects(false);
+  await shows("No projects yet");
+  expect(text()).toContain("Your workspace admin");
+  expect(text()).not.toContain("Add project");
+  expect(root.querySelector('a[href*="workspace"]')).toBeNull();
+  expect(calls).not.toContain("/api/local-repositories");
+  expect(calls).not.toContain("/api/settings/vm-providers");
+  expect(root.querySelector(".project-runner-button")).toBeNull();
+});
+
+test("Projects lists personal folders when a missing runner hides start options", async () => {
+  projects(true, [{ id: "local:123", name: "atlas", branch: "main" }]);
+  await shows("atlas");
+  expect(text()).toContain("main · Local folder");
+  expect(text()).toContain("No runner available");
+  expect(calls).toContain("/api/local-repositories");
+  expect(text()).not.toContain("local:123");
+});
+
+test("cancelling Add project does not change setup or register a folder", async () => {
+  projects(true);
+  await shows("No projects yet");
+  const initial = [...calls];
+  root.querySelector<HTMLButtonElement>(".project-primary")!.click();
+  await shows("Inspect project");
+  const cancel = [...root.querySelectorAll("button")].find(
+    (button) => button.textContent === "Cancel",
+  );
+  cancel!.click();
+  await shows("No projects yet");
+  expect(calls).toEqual(initial);
+});
+
+test("runner preparation loads on an admin’s explicit request without enrolling a host", async () => {
+  projects(true);
+  await shows("No projects yet");
+  expect(calls).not.toContain("/api/settings/vm-providers");
+  root.querySelector<HTMLButtonElement>(".project-runner-button")!.click();
+  await shows("This Linux machine");
+  await waitFor(() => calls.includes("/api/settings/vm-providers"), { what: "provider list" });
+  expect(calls).not.toContain("/api/runners/enrollments");
 });

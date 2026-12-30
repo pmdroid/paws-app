@@ -1,4 +1,7 @@
-import { Check, Plug, Users, User, X } from "lucide-react";
+import { RunnerSetup } from "./onboarding-runner";
+import { Check } from "lucide-react";
+import { Delivery, NetworkDetails } from "./onboarding-delivery";
+import { routeHref } from "./route";
 import { useEffect, useRef, useState } from "react";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { journalCaught } from "../journal";
@@ -9,6 +12,74 @@ import { Review } from "./onboarding-review";
 import { renderMarkup } from "./theme";
 import { Button } from "./ui/button";
 
+function Users({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <circle cx="9" cy="8" r="4" />
+      <path d="M2 20v-2q0-4 7-4t7 4v2m0-16a4 4 0 0 1 0 8m2 3q4 1 4 5" />
+    </svg>
+  );
+}
+function User({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+    >
+      <circle cx="12" cy="8" r="4" />
+      <path d="M5 20v-2q0-4 7-4t7 4v2" />
+    </svg>
+  );
+}
+function Plug({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 1 1-12 0Zm6 9v4" />
+    </svg>
+  );
+}
+function X({ size }: { size: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+    >
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
 function Computer({ size }: { size: number }) {
   return (
     <svg
@@ -109,6 +180,7 @@ export type GuideProgress = {
 type Viewer = {
   name: string;
   user: string;
+  credit?: string | null;
   role: "admin" | "member";
   workspaceId: string;
   local: boolean;
@@ -151,7 +223,7 @@ export function GuideLauncher() {
   if (!current) return null;
   if (current.progress.status === "complete")
     return current.viewer.role === "admin" ? (
-      <a className="btn" href="/dashboard/repositories">
+      <a className="btn" href={routeHref({ view: "projects" })}>
         Projects
       </a>
     ) : null;
@@ -196,7 +268,6 @@ function Workflow({ preset, select }: { preset: Preset; select: (mode: Preset) =
 }
 
 function Workspace({ viewer }: { viewer: Viewer }) {
-  const member = viewer.role === "member";
   return (
     <>
       <div className="guide-card">
@@ -205,40 +276,174 @@ function Workspace({ viewer }: { viewer: Viewer }) {
           <strong>{viewer.name}</strong>
           <small>{window.location.host}</small>
         </div>
-        <span>{member ? "Member" : viewer.local ? "Owner" : "Admin"}</span>
+        <span>Member</span>
+      </div>
+      <Account viewer={viewer} />
+      <PersonalRows />
+    </>
+  );
+}
+
+function Account({ viewer }: { viewer: Viewer }) {
+  const handle = viewer.credit?.match(/^\d+\+([a-z0-9-]+)@users\.noreply\.github\.com$/i)?.[1];
+  return (
+    <div className="guide-row">
+      <Host size={18} />
+      <div>
+        <strong>{viewer.user}</strong>
+        <small>
+          {handle && `@${handle} · `}
+          {host.label}
+        </small>
+      </div>
+      <span className="guide-success">
+        <Check size={15} />
+        Signed in
+      </span>
+    </div>
+  );
+}
+
+function PersonalRows() {
+  return (
+    <>
+      <div className="guide-row">
+        <User size={18} />
+        <div>
+          <strong>Personal settings</strong>
+          <small>Choose how Paws connects to your accounts.</small>
+        </div>
       </div>
       <div className="guide-row">
-        {viewer.local ? <Computer size={18} /> : <Host size={18} />}
+        <Users size={18} />
         <div>
-          <strong>{viewer.user}</strong>
-          <small>{viewer.local ? "Local owner" : host.label}</small>
+          <strong>Team settings</strong>
+          <small>Your admin manages plugins, projects and runners.</small>
         </div>
-        <span>{viewer.local ? "Private" : "Signed in"}</span>
       </div>
-      {member ? (
-        <>
-          <div className="guide-row">
-            <User size={18} />
-            <div>
-              <strong>Personal settings</strong>
-              <small>Choose how Paws connects to your accounts.</small>
-            </div>
-          </div>
-          <div className="guide-row">
-            <Users size={18} />
-            <div>
-              <strong>Team settings</strong>
-              <small>Your admin manages plugins, projects and runners.</small>
-            </div>
-          </div>
-        </>
-      ) : (
-        <div className="guide-row">
-          <strong>Dashboard address</strong>
-          <span>{window.location.origin}</span>
-        </div>
-      )}
     </>
+  );
+}
+
+type Invitation = {
+  configured: boolean;
+  prompt: string;
+  evidence: boolean;
+  signIn: string;
+  href: string;
+  failure: string;
+};
+export function renderInvitation(root: Element, props: Invitation) {
+  renderMarkup(root, <InvitationPage {...props} />);
+}
+function InvitationPage({ configured, prompt, evidence, signIn, href, failure }: Invitation) {
+  const [later, pause] = useState(false);
+  return (
+    <section className="guide-signin login-panel">
+      <dialog open className="paws-guide" aria-labelledby="invite-title">
+        <Rail title="Join Paws" steps={["workspace", "connections", "review"]} index={0} />
+        <div className="guide-panel">
+          <div className="guide-top">
+            <Users size={17} />
+            Member · Step 1 of 3
+            {!later && (
+              <button className="guide-quiet" aria-label="Pause setup" onClick={() => pause(true)}>
+                <X size={20} />
+              </button>
+            )}
+          </div>
+          <div className="guide-content">
+            <h1 id="invite-title">
+              {later
+                ? "Setup paused"
+                : evidence
+                  ? "Sign in to view this evidence"
+                  : "Sign in to Paws"}
+            </h1>
+            <p className="guide-intro">
+              {later
+                ? "Resume when you’re ready to sign in."
+                : "Your team uses Paws to turn issues into reviewed code changes."}
+            </p>
+            {!later && (
+              <>
+                <div className="guide-card">
+                  <b>P</b>
+                  <div>
+                    <strong>Paws</strong>
+                    <small>{window.location.host}</small>
+                  </div>
+                  <span>Member</span>
+                </div>
+                <div className="guide-row">
+                  <Host size={18} />
+                  <div>
+                    <strong>Continue with {host.label}</strong>
+                    <small>{prompt}</small>
+                  </div>
+                </div>
+                <PersonalRows />
+                {!configured && <p role="status">{failure}</p>}
+              </>
+            )}
+          </div>
+          <footer>
+            {later ? (
+              <button className="guide-primary" onClick={() => pause(false)}>
+                Resume setup
+              </button>
+            ) : (
+              <>
+                <button className="guide-quiet" onClick={() => pause(true)}>
+                  Later
+                </button>
+                {configured && (
+                  <a className="guide-primary" href={href}>
+                    <Host size={17} />
+                    {signIn}
+                  </a>
+                )}
+              </>
+            )}
+          </footer>
+        </div>
+      </dialog>
+    </section>
+  );
+}
+
+function Rail({
+  title,
+  steps,
+  index,
+  go,
+}: {
+  title: string;
+  steps: Step[];
+  index: number;
+  go?: (key: Step) => void;
+}) {
+  return (
+    <div className="guide-rail">
+      <div className="guide-brand">
+        <b>P</b>
+        {title}
+      </div>
+      <nav aria-label="Setup steps">
+        {steps.map((key, i) => (
+          <button
+            key={key}
+            className="guide-step"
+            aria-current={i === index ? "step" : undefined}
+            disabled={!go || i >= index}
+            onClick={() => go?.(key)}
+          >
+            <i>{i < index ? <Check size={15} /> : i + 1}</i>
+            {labels[key]}
+          </button>
+        ))}
+      </nav>
+    </div>
   );
 }
 
@@ -263,6 +468,12 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
   const [step, set] = useState<Step>(() =>
     steps.includes(progress.resumeAt) ? progress.resumeAt : steps[0]!,
   );
+  const [deliveryAction, setDeliveryAction] = useState<{
+    subtitle: string;
+    check?: () => void;
+    checking: boolean;
+  } | null>(null);
+  const action = step === "webhooks" ? deliveryAction : null;
   const index = steps.indexOf(step);
   const next = steps[index + 1];
   const previous = steps[index - 1];
@@ -297,8 +508,12 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
       else {
         dialog.current?.close();
         dismiss();
-        if (status === "complete" && location.pathname.replace(/\/$/, "") !== "/dashboard")
-          window.location.assign("/dashboard");
+        const destination = routeHref(member ? { view: "overview" } : { view: "projects" });
+        if (
+          status === "complete" &&
+          location.pathname.replace(/\/$/, "") !== destination.replace(/\/$/, "")
+        )
+          window.location.assign(destination);
       }
     } catch (caught) {
       journalCaught(caught, "onboarding.save", null);
@@ -328,8 +543,8 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
             : "Your team signs in with an invited account.",
         ],
     webhooks: [
-      "How should events reach Paws?",
-      "Keep the dashboard private. Only publish the webhook listener if you need live events.",
+      "How should events arrive?",
+      action?.subtitle ?? "Choose how to receive updates. Keep the dashboard private.",
     ],
     host: [
       "Connect " + host.label,
@@ -365,26 +580,12 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
         close();
       }}
     >
-      <div className="guide-rail">
-        <div className="guide-brand">
-          <b>P</b>
-          {plugin ? "Plugin settings" : member ? "Join Paws" : "Set up Paws"}
-        </div>
-        <nav aria-label="Setup steps">
-          {steps.map((key, i) => (
-            <button
-              className="guide-step"
-              aria-current={key === step ? "step" : undefined}
-              disabled={!!plugin || busy || i >= index}
-              key={key}
-              onClick={() => void save(key)}
-            >
-              <i>{i < index ? <Check size={15} /> : i + 1}</i>
-              {labels[key]}
-            </button>
-          ))}
-        </nav>
-      </div>
+      <Rail
+        title={plugin ? "Plugin settings" : member ? "Join Paws" : "Set up Paws"}
+        steps={steps}
+        index={index}
+        go={busy || plugin ? undefined : (key) => void save(key)}
+      />
       <div className="guide-panel">
         <div className="guide-top">
           {plugin ? (
@@ -394,7 +595,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               {" "}
               {member && (
                 <>
-                  <Users size={16} />
+                  <Users size={17} />
                   Member ·{" "}
                 </>
               )}
@@ -433,17 +634,26 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               {step === "workflow" && <Workflow preset={preset} select={select} />}
               {step === "workspace" && (
                 <>
-                  <Workspace viewer={viewer} />
+                  {member ? <Workspace viewer={viewer} /> : <NetworkDetails />}
                   {!member && (
                     <>
-                      <h3>Network</h3>
+                      <h3>Runner network plugin</h3>
                       <PluginChoices kind="network" configure={configure} />
                     </>
                   )}
                 </>
               )}
-              {step === "connections" && <PersonalPlugins engine={window.location.origin} />}
-              {step === "webhooks" && <Delivery />}
+              {step === "connections" && (
+                <>
+                  <Account viewer={viewer} />
+                  <div className="guide-row">
+                    <strong>Commit credit</strong>
+                    <span>{viewer.credit ?? "No verified identity"}</span>
+                  </div>
+                  <PersonalPlugins engine={window.location.origin} onboarding />
+                </>
+              )}
+              {step === "webhooks" && <Delivery preset={preset} onAction={setDeliveryAction} />}
               {(step === "host" || step === "tracker") && (
                 <PluginChoices
                   key={step}
@@ -454,10 +664,10 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               )}
               {step === "agents" && (
                 <>
-                  <h3>Coding agents</h3>
                   <PluginChoices kind="agent-provider" configure={configure} />
-                  <h3>Runner providers</h3>
+
                   <PluginChoices kind="vm-provider" configure={configure} />
+                  <RunnerSetup />
                 </>
               )}
               {step === "review" && (
@@ -483,57 +693,37 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               <button
                 className="guide-quiet"
                 disabled={busy}
-                onClick={() => (previous ? void save(previous) : close())}
+                onClick={() => (previous && !action?.check ? void save(previous) : close())}
               >
-                {previous ? "Back" : member ? "Later" : "Set up later"}
+                {previous && !action?.check ? "Back" : member ? "Later" : "Set up later"}
               </button>
               <button
                 className="guide-primary"
-                disabled={busy}
-                onClick={() => void save(next ?? step, next ? "active" : "complete")}
+                disabled={busy || action?.checking}
+                onClick={
+                  action?.check ?? (() => void save(next ?? step, next ? "active" : "complete"))
+                }
               >
                 {busy
                   ? "Saving…"
-                  : !next
-                    ? member
-                      ? "Open workspace"
-                      : "Finish setup"
-                    : next === "review" && !member
-                      ? "Review setup"
-                      : index < 1 || member
-                        ? "Continue"
-                        : "Continue to " + labels[next]}
+                  : action?.checking
+                    ? "Checking…"
+                    : action?.check
+                      ? "Check Funnel"
+                      : !next
+                        ? member
+                          ? "Open workspace"
+                          : "Finish setup"
+                        : next === "review" && !member
+                          ? "Review setup"
+                          : index < 1 || member
+                            ? "Continue"
+                            : "Continue to " + labels[next]}
               </button>
             </>
           )}
         </footer>
       </div>
     </dialog>
-  );
-}
-
-function Delivery() {
-  return (
-    <>
-      <div className="guide-row">
-        <strong>Dashboard</strong>
-        {window.location.origin}
-      </div>
-      <div className="guide-row">
-        <div>
-          <strong>Private access</strong>
-          <small>Keep browser callbacks on the dashboard. Poll for issues where supported.</small>
-        </div>
-      </div>
-      <div className="guide-row">
-        <div>
-          <strong>Optional public webhook URL</strong>
-          <small>
-            Configure PAWS_WEBHOOK_URL on the server and restart Paws. Copy the resulting URL from
-            each plugin. Use a separate webhook listener for public delivery.
-          </small>
-        </div>
-      </div>
-    </>
   );
 }

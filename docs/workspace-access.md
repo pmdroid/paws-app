@@ -4,6 +4,22 @@ People sign in to Paws with GitHub. The first person to use the setup link becom
 
 To use Paws on your own without a GitHub account, [open Paws on your own computer](#open-paws-on-your-own-computer).
 
+## Start with a private setup link
+
+On a **new Linux installation** you can opt into guided setup. For your own account, use this from a login session with a systemd user manager.
+
+```sh
+curl -fsSL https://get.paws.boo | sudo sh -s -- --setup
+```
+
+This starts `paws-personal.service` under your account. It uses `~/.paws` and can see the same checkouts as you. It runs while your systemd user manager runs. Back up that home before upgrades. For a team, use `--team-setup` instead. The team service uses the restricted `paws` account and `/var/lib/paws`. Set up your HTTPS reverse proxy first. Preserve the original Host and Origin headers and forward requests to `127.0.0.1:8787`. Paws checks that your browser can reach this listener through the proxy before it enables GitHub sign-in. Keep the personal dashboard off the proxy.
+
+If you already have the standalone executable and a fresh home, run `paws setup` as the user who will run Paws. Keep the terminal open. After setup, start it with `paws` using the same home. The chosen access mode stays with this workspace.
+
+Open the private link on the installing computer within 15 minutes. On a remote personal host, forward both ports with `ssh -L 8788:127.0.0.1:8788 -L 8787:127.0.0.1:8787 <server>`. For a team only forward 8788. Keep the link private. You can recover an unused link with `paws setup-link` as the owner or `sudo -u paws env PAWS_HOME=/var/lib/paws paws setup-link` for a team.
+
+If you close the tab before choosing access, restart setup for a fresh link. Use `systemctl --user restart paws-personal.service` for a packaged personal installation or `sudo systemctl restart paws.service` for a team. After choosing access, return to the dashboard or use the team setup link to finish GitHub sign-in. Existing installations use their usual upgrade and sign-in process.
+
 ## Settings of a person and of the workspace
 
 **Settings** has what counts only for you: **Account**, **Agent accounts**, **Connections** and **VM costs**. **VM costs** only shows: your own VMs, how many you have in use and can have at once, and what they cost this month. **Workspace** has what counts for everyone. Only admins can open it:

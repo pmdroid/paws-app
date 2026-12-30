@@ -1,14 +1,18 @@
+import { checkoutPolicyFiles, createGitReader, loadMemoryPolicy } from "../closeout-spec";
+import { readMirrorRepositoryConfig } from "../repository-config";
 import { basename, resolve } from "node:path";
 import { isLocalRepository, ulid, type LocalRepositoryId, type RepositoryId } from "../core";
 import {
   addLocalRepositorySteps,
   localRepositorySteps,
+  listLocalRepositoriesSteps,
   removeLocalRepositorySteps,
   storedWorkspaceModeSteps,
   type Db,
 } from "../db";
 import { createCopyCommits, createLocalAccess } from "./access";
 import { createLocalAcceptance } from "./acceptance";
+import { previewPolicyPatch, type PolicyProposal } from "./policy-patch";
 import { createFolderBrowser } from "./browse";
 import { createFolderCopies } from "./copies";
 import { createReturnedChanges } from "./returned";
@@ -21,6 +25,7 @@ type Actor = Readonly<{ workspaceId: string; userId: string }>;
 
 export type RegisterFolder = Readonly<{
   actor: Actor;
+  expectedHead?: string;
   path: string;
   // Invariant: Null means the branch that is checked out in the folder.
   branch: string | null;
@@ -71,6 +76,8 @@ export function createLocalRepositories(options: {
     try {
       const check = await copies.read({ id, path, branch }, signal);
       if (!check.usable) return { ok: false, reason: check.reason, message: check.message };
+      if (input.expectedHead && input.expectedHead !== check.head)
+        return invalid("The branch changed. Inspect it again before adding the project.");
       const repository = {
         id,
         workspaceId: input.actor.workspaceId,
@@ -100,6 +107,71 @@ export function createLocalRepositories(options: {
 
   return {
     register,
+    /* Security: Inspection reads only committed files in a temporary copy subject to registration checks. */
+    async inspect(
+      input: { path: string; branch: string | null; proposal?: PolicyProposal },
+      signal?: AbortSignal,
+    ) {
+      if (
+        (await store.run(storedWorkspaceModeSteps)) !== "local" ||
+        !input.path.startsWith("/") ||
+        Buffer.byteLength(input.path) > MAX_PATH_BYTES
+      )
+        return invalid("Choose a local Git folder.");
+      const id: LocalRepositoryId = `local:${ulid(now())}`;
+      try {
+        const check = await copies.read(
+          { id, path: resolve(input.path), branch: input.branch },
+          signal,
+        );
+        if (!check.usable) return invalid(check.message);
+        if (input.proposal && input.proposal.head !== check.head)
+          return invalid("The branch changed. Inspect it again before generating a patch.");
+        const folder = copies.path(id);
+        const [config, checks] = await Promise.all([
+          readMirrorRepositoryConfig(folder, createGitReader(), check.head),
+          checkoutPolicyFiles(folder, check.head),
+        ]);
+        const diff = input.proposal
+          ? previewPolicyPatch(input.proposal, {
+              config: config.missing === true,
+              checks: checks.ok && checks.absent,
+            })
+          : undefined;
+        if (diff?.error) return invalid(diff.error);
+        const policy = checks.ok && !checks.absent ? loadMemoryPolicy(checks.files) : null;
+        const roles = (["implementer", "reviewer"] as const).flatMap((role) => {
+          const value = config.agents?.[role];
+          return value
+            ? [{ role, agent: value.agent, model: value.model, provider: value.provider ?? null }]
+            : [];
+        });
+        const agents = [...new Set(roles.map(({ agent }) => agent))];
+        return {
+          ok: true as const,
+          branch: check.branch,
+          head: check.head,
+          config: config.missing ? "missing" : config.error ? "invalid" : "valid",
+          checks: !checks.ok ? "invalid" : checks.absent ? "missing" : "valid",
+          agents,
+          roles,
+          checkIds: policy?.ok && !policy.absent ? policy.policy.items.map((item) => item.id) : [],
+          ...(diff?.patch ? { patch: diff.patch } : {}),
+        };
+      } finally {
+        await copies.discard(id);
+      }
+    },
+    async list(workspaceId: string) {
+      return store.run(function* (q) {
+        if ((yield* storedWorkspaceModeSteps(q)) !== "local") return null;
+        return (yield* listLocalRepositoriesSteps(q, workspaceId)).map(({ id, name, branch }) => ({
+          id,
+          name,
+          branch,
+        }));
+      });
+    },
     browse: createFolderBrowser({ store, home: options.home, uid: options.uid }),
     access: createLocalAccess(copies),
     commits: createCopyCommits(copies),

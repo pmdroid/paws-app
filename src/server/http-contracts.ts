@@ -1,3 +1,4 @@
+import { networkContracts } from "./network-setup-contract";
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { gitHubAppSchema } from "../config";
@@ -129,5 +130,6 @@ export const agentsContract = route({
 });
 export const HTTP_CONTRACTS: readonly RouteContract[] = [
   ...Object.values(gitHubContracts),
+  ...Object.values(networkContracts),
   agentsContract,
 ];

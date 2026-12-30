@@ -74,6 +74,7 @@ const ICONS = {
   notebooks: Book,
   costs: ChartColumn,
   repositories: FolderGit2,
+  projects: Layers,
 };
 const ControllerRegions = memo(function ControllerRegions() {
   return (

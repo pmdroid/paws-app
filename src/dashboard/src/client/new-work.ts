@@ -1,3 +1,4 @@
+import { hasGuide } from "./onboarding";
 import { workspaceReader } from "./workspace-identity";
 import { PROPOSED_PRIORITIES, type ProposedPriority } from "../../../core";
 import { clearAllTextDrafts, readTextDraft, writeTextDraft, type DraftTarget } from "./draft-store";
@@ -735,7 +736,8 @@ function readerPanel(open: (key: string) => Promise<void>, onProposalsChanged?: 
 
   /* Why: A local Paws with no work yet opens here, because nothing else on it can be used first. */
   function openFirst(): void {
-    if (openedFirst || !local || !visible || !options?.local?.empty || changes > 0) return;
+    if (hasGuide() || openedFirst || !local || !visible || !options?.local?.empty || changes > 0)
+      return;
     openedFirst = true;
     root?.querySelector<HTMLElement>(".work-panel")?.showPopover();
   }

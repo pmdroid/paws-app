@@ -30,6 +30,7 @@ const catalog = z.object({
   signedIn: z.literal(true),
   mappings,
   setupId: z.string().optional(),
+  generation: z.number().optional(),
   login: z.string().optional(),
   installations: z
     .array(z.object({ id: z.string(), account: z.string(), missingPermissions }))
@@ -73,6 +74,7 @@ export const repositorySetupContracts = {
     request: z.strictObject({
       installationId: z.string().nullish(),
       setupId: z.string().optional(),
+      expectedGeneration: z.number().int().nonnegative().optional(),
       mappings: z.array(mappings.element.strict()).max(100),
     }),
     responses: {

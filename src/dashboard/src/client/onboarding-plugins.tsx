@@ -5,6 +5,7 @@ import type { PluginListing } from "./plugin-packages";
 import type { PluginSettingsListing } from "./plugin-list";
 import { pluginPackagesRequest, pluginSettingsRequest } from "./plugin-requests";
 import { RestartPaws } from "./restart-paws";
+import { AGENTS_API_PATH, type InstalledAgentsResponse } from "../agents";
 import { Button } from "./ui/button";
 
 type Offer = PluginListing["available"][number];
@@ -64,6 +65,9 @@ export function PluginChoices({
   configure: (id: string, label: string) => void;
 }) {
   const [catalog, set] = useState<Catalog>();
+  const [runner, selectRunner] = useState("");
+  const agents = kind === "agent-provider";
+  const machines = kind === "vm-provider";
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
   const [picked, pick] = useState<Record<string, string>>({});
@@ -72,24 +76,66 @@ export function PluginChoices({
       pluginPackagesRequest("", "GET"),
       pluginSettingsRequest("", "GET"),
     ]);
-    set({ packages: packages as PluginListing, settings: settings as PluginSettingsListing });
+    const listing = settings as PluginSettingsListing;
+    if (agents) {
+      const response = await fetch(AGENTS_API_PATH, { cache: "no-store" });
+      if (response.ok) {
+        const active = (await response.json()) as InstalledAgentsResponse;
+        for (const agent of active.agents) {
+          const id = kind + ":" + agent.id;
+          if (!listing.entries.some((entry) => entry.id === id))
+            listing.entries.push({ id, label: agent.label, state: "running" });
+        }
+      }
+    }
+    set({ packages: packages as PluginListing, settings: listing });
   };
-  const run = async (offer?: Offer, provider?: string) => {
+  const providerFor = (offer: Offer) =>
+    picked[offer.kind + ":" + offer.id] ?? usualChoice(offer.providers);
+  const run = async (offers: Offer[] = []) => {
     wait(true);
     fail("");
+    const problems: string[] = [];
     try {
-      if (offer)
-        await pluginPackagesRequest("", "POST", {
-          package: offer.package,
-          ...(offer.source === "clone" ? { source: "clone" } : { version: offer.version }),
-          ...(provider ? { provider } : {}),
-        });
+      for (const offer of offers) {
+        if (!offer.source) continue;
+        const provider = providerFor(offer);
+        try {
+          if (offer.source === "npm") {
+            const { preview } = (await pluginPackagesRequest("", "POST", {
+              package: offer.package,
+              version: offer.version,
+              preview: true,
+            })) as { preview: Offer };
+            if (
+              preview.id !== offer.id ||
+              preview.kind !== offer.kind ||
+              preview.version !== offer.version ||
+              preview.package !== offer.package
+            )
+              throw new Error("Package changed. Refresh and try again.");
+          }
+          await pluginPackagesRequest("", "POST", {
+            package: offer.package,
+            ...(offer.source === "clone" ? { source: "clone" } : { version: offer.version }),
+            ...(provider ? { provider } : {}),
+          });
+        } catch (caught) {
+          journalCaught(caught, "onboarding.install", null);
+          problems.push(
+            offer.label +
+              " · " +
+              (caught instanceof Error ? caught.message : "Installation failed."),
+          );
+        }
+      }
       await load();
     } catch (caught) {
       journalCaught(caught, "onboarding.plugins", null);
-      fail(caught instanceof Error ? caught.message : "Cannot load plugins.");
+      problems.push(caught instanceof Error ? caught.message : "Cannot load plugins.");
     } finally {
       wait(false);
+      fail(problems.join(" "));
     }
   };
   useEffect(() => {
@@ -98,8 +144,48 @@ export function PluginChoices({
   const rows = catalog
     ? plugins(catalog).filter(({ id }) => (only ? id === only : id.startsWith(kind + ":")))
     : [];
+  const offers = rows.flatMap(({ offer }) =>
+    offer?.source && (!offer.providers?.length || providerFor(offer)) ? [offer] : [],
+  );
+  const enabled = catalog?.packages.canInstall && !catalog.packages.pluginsOff;
   return (
     <>
+      {agents && (
+        <div className="guide-subhead">
+          <h3>Coding agents</h3>
+          {enabled && offers.length > 0 && (
+            <Button
+              variant="outline"
+              size="compact"
+              disabled={busy}
+              onClick={() => void run(offers)}
+            >
+              Install all
+            </Button>
+          )}
+        </div>
+      )}
+      {machines && (
+        <>
+          <label className="guide-runner">
+            Runner provider
+            <select value={runner} onChange={(e) => selectRunner(e.currentTarget.value)}>
+              <option value="">Set up later</option>
+              {rows.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!runner && (
+            <p className="guide-note">
+              You can add a runner from Projects when you’re ready to run a task.
+            </p>
+          )}
+        </>
+      )}
+      {catalog?.packages.pluginsOff && <p>Plugins are disabled by the server.</p>}
       {error && (
         <p role="alert">
           {error}{" "}
@@ -112,54 +198,60 @@ export function PluginChoices({
       {catalog && !rows.length && (
         <p>No matching plugins available. You can add a package later in Workspace settings.</p>
       )}
-      {rows.map(({ id, label, state, editable, offer }) => {
-        const provider = picked[id] ?? usualChoice(offer?.providers);
-        return (
-          <div className="guide-package" key={id}>
-            <div className="guide-row">
-              <div>
-                <strong>{label}</strong>
-                <small>{state}</small>
+      {rows
+        .filter((row) => !machines || row.id === runner)
+        .map(({ id, label, state, editable, offer }) => {
+          const provider = picked[id] ?? usualChoice(offer?.providers);
+          return (
+            <div className="guide-package" key={id}>
+              <div className="guide-row">
+                <div>
+                  <strong>{label}</strong>
+                  <small>{state}</small>
+                </div>
+                {offer?.providers?.length && enabled ? (
+                  <select
+                    className="guide-provider"
+                    aria-label={"Provider for " + label}
+                    disabled={busy}
+                    value={provider ?? ""}
+                    onChange={(e) => pick({ ...picked, [id]: e.currentTarget.value })}
+                  >
+                    {!provider && <option value="">None available</option>}
+                    {offer.providers.map((choice) => (
+                      <option
+                        key={choice.id}
+                        value={choice.id}
+                        disabled={!choice.installed && !choice.source}
+                      >
+                        {choice.label}
+                        {choice.installed ? "" : " · install together"}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                {editable &&
+                  (!agents ||
+                    catalog?.settings.entries.some(
+                      (entry) => entry.id === id && entry.version,
+                    )) && (
+                    <Button variant="outline" disabled={busy} onClick={() => configure(id, label)}>
+                      {agents ? "Manage" : "Configure"}
+                    </Button>
+                  )}
+                {offer?.source && enabled && (
+                  <Button
+                    variant="outline"
+                    disabled={busy || (!!offer.providers?.length && !provider)}
+                    onClick={() => void run([offer])}
+                  >
+                    Install
+                  </Button>
+                )}
               </div>
-              {offer?.providers?.length && catalog?.packages.canInstall ? (
-                <select
-                  className="guide-provider"
-                  aria-label={"Provider for " + label}
-                  disabled={busy}
-                  value={provider ?? ""}
-                  onChange={(e) => pick({ ...picked, [id]: e.currentTarget.value })}
-                >
-                  {!provider && <option value="">None available</option>}
-                  {offer.providers.map((choice) => (
-                    <option
-                      key={choice.id}
-                      value={choice.id}
-                      disabled={!choice.installed && !choice.source}
-                    >
-                      {choice.label}
-                      {choice.installed ? "" : " · install together"}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-              {editable && kind !== "agent-provider" && (
-                <Button variant="outline" disabled={busy} onClick={() => configure(id, label)}>
-                  Configure
-                </Button>
-              )}
-              {offer?.source && catalog?.packages.canInstall && (
-                <Button
-                  variant="outline"
-                  disabled={busy || (!!offer.providers?.length && !provider)}
-                  onClick={() => void run(offer, provider)}
-                >
-                  Install
-                </Button>
-              )}
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
       {catalog && !catalog.packages.canInstall && rows.some((row) => row.offer) && (
         <p>Package installation is disabled here.</p>
       )}

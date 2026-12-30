@@ -30,6 +30,7 @@ import { refreshModelPricesSoon, registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
+import { browserSetup, deploymentSettings, pendingLink, seedPreset } from "./first-run";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
 import { createRepositorySummaries } from "./repository-summaries";
 import {
@@ -408,6 +409,7 @@ import {
   type WebhookServer,
   type TlsServer,
   startHostAddresses,
+  createNetworkSetup,
 } from "./server";
 import { createStorageUsage } from "./storage-usage";
 import {
@@ -652,6 +654,7 @@ async function modeAtStart(
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
+  await seedPreset(store, paths.home);
   const start = await decideWorkspaceMode({
     store,
     local: input.signIn === "local",
@@ -689,14 +692,13 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 }
 
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
-  const envSource = source ?? process.env;
+  const deploymentSource = deploymentSettings(source ?? process.env);
+  let envSource = deploymentSource;
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
   const execution = envSource.PAWS_EXECUTION;
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
-  const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, enrollmentTls } = startup;
-  const { runnerAddress, runnerCa } = startup;
+  let startup = checkStartup(envSource, execution);
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
@@ -716,6 +718,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     paths.secretsDir,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
+  const networkSetup = await createNetworkSetup({
+    store: database.store,
+    deployment: deploymentSource,
+    shared: storageMode === "shared" || startup.settings.role !== "all",
+    run: options?.networkAddress?.run,
+    validate: (candidate) => {
+      checkStartup(candidate, execution);
+    },
+  }).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  if (networkSetup.source !== deploymentSource) {
+    envSource = networkSetup.source;
+    startup = checkStartup(envSource, execution);
+  }
+  const { publicDashboard, proxy, tls, enrollmentTls } = startup;
+  const { runnerAddress, runnerCa } = startup;
   let runtime = await loadSecretRuntime(envSource, paths).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -735,6 +755,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
   // Why: Where services send webhooks. A local dashboard's own address is never one.
   const webhookOrigin = webhookAddress?.url ?? (local ? null : runtime.publicUrl);
+  const hostWebhookOrigin =
+    networkSetup.policy && !networkSetup.policy.permits("/webhooks/github") ? null : webhookOrigin;
   const githubSignIn = publicDashboard;
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
   const recordDbCall = observeDbCalls({ log: journal });
@@ -979,7 +1001,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
-      ...(webhookAddress !== null || local ? { webhookOrigin } : {}),
+      ...(webhookAddress !== null || local || networkSetup.policy
+        ? { webhookOrigin: hostWebhookOrigin }
+        : {}),
     });
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
@@ -1829,7 +1853,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     paths,
     // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
-    env: webhookAddress === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
+    env:
+      networkSetup.policy && !networkSetup.policy.tracker
+        ? { ...envSource, PAWS_WEBHOOKS: "0" }
+        : webhookAddress === null
+          ? envSource
+          : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
     webhookUrl: webhookAddress?.url ?? null,
     ...(local
@@ -1873,6 +1902,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           githubIssueCredentials(store, paths.home, resolveApp),
           codeHostEngine.issues(),
           issueTracker,
+          networkSetup.verifyHostDelivery,
         )
       : undefined;
   await githubIssues?.start();
@@ -2024,6 +2054,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       }),
       issueVmProviders,
+      networkSetup: (request, workspaceId, personal) =>
+        networkSetup.handler(request, workspaceId, personal, networkAddress?.state().url ?? null),
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
         return {
@@ -2488,13 +2520,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ),
           addresses: async (workspaceId, id, dashboard) => {
             const [kind, name] = id.split(":");
-            if (kind === "issue-provider")
-              return issueSources.addresses(workspaceId, name!, dashboard);
+            if (kind === "issue-provider") {
+              const endpoints = await issueSources.addresses(workspaceId, name!, dashboard);
+              const hook = endpoints["webhook-url"];
+              return networkSetup.policy &&
+                hook &&
+                !networkSetup.policy.permits(new URL(hook).pathname)
+                ? { ...endpoints, "webhook-url": null }
+                : endpoints;
+            }
             if (kind === "code-host")
               return {
-                "webhook-url": webhookOrigin && new URL("/webhooks/github", webhookOrigin).href,
+                "webhook-url":
+                  hostWebhookOrigin &&
+                  (!networkSetup.policy || networkSetup.policy.permits("/webhooks/github"))
+                    ? new URL("/webhooks/github", hostWebhookOrigin).href
+                    : null,
               };
-            return kind === "event-source" && webhookOrigin && webhookReceivers.webhooks()
+            return !networkSetup.policy &&
+              kind === "event-source" &&
+              webhookOrigin &&
+              webhookReceivers.webhooks()
               ? {
                   "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, webhookOrigin)
                     .href,
@@ -2534,9 +2580,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   // Why: Only a started source knows its webhook secret, so an earlier delivery would be refused.
   if (webhookAddress?.port != null && components.web)
     try {
-      webhookServer = startWebhookServer(webhookAddress.port, webhookReceivers);
+      webhookServer = startWebhookServer(
+        webhookAddress.port,
+        webhookReceivers,
+        networkSetup.policy,
+      );
     } catch (error) {
-      return startFailed(error, startedServer);
+      if (!networkSetup.policy) return startFailed(error, startedServer);
+      networkSetup.policy.failed();
+      journalCaught(error, "networkSetup.listener", null);
     }
   issueIntake.start();
   if (roleRunsJobs(runtime.role)) blockerHolds.start();
@@ -3348,6 +3400,7 @@ const CLI_HELP = `usage: paws
 
 Commands:
   paws                          start Paws on 127.0.0.1:8787
+  paws setup                    guide a fresh installation on loopback
   paws install secrets          print the public URL and the browser setup link
   paws setup-link               print the browser setup link
   paws admin-link [email]       print a link that signs in an admin once
@@ -3370,8 +3423,12 @@ export async function setupLinkMain(
   }
   try {
     const paths = pawsPaths(loadEnv(source).home);
-    const publicUrl = loadEnv(source).publicUrl;
-    print(await withSecretStore(source, async () => setupLink(paths.secretsDir, publicUrl), null));
+    const privateLink = pendingLink(paths.home);
+    const publicUrl = loadEnv(deploymentSettings(source)).publicUrl;
+    print(
+      privateLink ??
+        (await withSecretStore(source, async () => setupLink(paths.secretsDir, publicUrl), null)),
+    );
     return 0;
   } catch (error) {
     journalCaught(error, "paws setup-link failed.", null);
@@ -3534,7 +3591,8 @@ if (import.meta.main || compiled()) {
     );
   if (command === "admin-link") process.exit(await adminLinkMain(argv.slice(1), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
-  const unknown = argv.find((arg) => arg !== "--no-tunnel");
+  const setupRequested = command === "setup" && argv.length === 1;
+  const unknown = setupRequested ? undefined : argv.find((arg) => arg !== "--no-tunnel");
   if (unknown) {
     console.error(`Unknown option ${unknown}.\n\n${CLI_HELP}`);
     process.exit(1);
@@ -3545,6 +3603,7 @@ if (import.meta.main || compiled()) {
       exit: (code) => process.exit(code),
     }),
   );
+  const firstRun = await browserSetup(process.env, setupRequested);
   const starting = startPaws(process.env, {
     refreshRepositories: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
@@ -3599,6 +3658,15 @@ if (import.meta.main || compiled()) {
     await new Promise<never>(() => {});
   }
   const origin = `${paws.server.protocol}://${paws.server.hostname}:${paws.server.port}`;
+  if (firstRun) {
+    const { settings } = firstRun.selected;
+    const target =
+      settings.access === "team"
+        ? setupLink(pawsPaths(loadEnv().home).secretsDir, settings.origin)
+        : dashboardUrl(origin);
+    if (target.startsWith("http")) firstRun.listener.ready(target);
+    else firstRun.listener.failed();
+  }
   /* Why: One write so a piped reader cannot observe the ready line before the dashboard line
    * exists.
    */

@@ -6,6 +6,7 @@ export const PAGES = {
   question: { title: "Issues" },
   mergeQueue: { title: "Merge queue" },
   costs: { title: "Costs" },
+  projects: { title: "Projects" },
   repositories: { title: "Repositories" },
   findings: { title: "Findings" },
   evidence: { title: "Evidence" },
@@ -24,5 +25,5 @@ export const NAVIGATION = [
     label: "Work",
     views: ["overview", "issues", "notebooks", "mergeQueue", "findings"],
   },
-  { label: "Manage", views: ["costs", "repositories", "runners"] },
+  { label: "Manage", views: ["projects", "costs", "repositories", "runners"] },
 ] as const;

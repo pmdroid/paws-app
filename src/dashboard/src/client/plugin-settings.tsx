@@ -283,7 +283,13 @@ function PluginAddresses({
           <div className="settings-links">
             {links.map(({ label, url }, index) =>
               callback && index === 0 ? (
-                <TrackerLinks key={url} label={label} callback={callback} webhook={webhook} />
+                <TrackerLinks
+                  base={url}
+                  key={url}
+                  label={label}
+                  callback={callback}
+                  webhook={webhook}
+                />
               ) : (
                 <a key={url} href={url} target="_blank" rel="noopener noreferrer">
                   {label}

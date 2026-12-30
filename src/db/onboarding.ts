@@ -25,7 +25,7 @@ function key(viewer: Audience) {
   );
 }
 
-// Only a new workspace or an accepted invitation starts a guide. Missing rows mean existing users.
+/* Invariant: A missing row belongs to an existing user. Only workspace creation and invitation acceptance start onboarding. */
 export function* startOnboardingSteps(q: Q, viewer: Audience, now: number) {
   const selected =
     viewer.role === "admin" ? yield* readSettingSteps(q, "initial-setup-preset") : null;

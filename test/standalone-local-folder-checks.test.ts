@@ -633,3 +633,64 @@ test("a caller that stops waiting is let go, and the next one is served", async 
 test("a path that the database can't hold is refused", async () => {
   expect(await ask(`/${"long/".repeat(500)}`)).toMatchObject({ ok: false, reason: "invalid" });
 });
+
+test("inspecting commits neither registers the folder nor accepts a stale head", async () => {
+  const { path, head } = await ownersFolder(fresh());
+  const service = folders();
+  const before = await service.list(actor.workspaceId);
+  const result = await service.inspect({ path, branch: null });
+  expect(result).toMatchObject({ ok: true, head, config: "missing", checks: "missing" });
+  expect(await service.list(actor.workspaceId)).toEqual(before);
+  expect(JSON.stringify(result)).not.toContain(path);
+  expect(
+    await service.register({ actor, path, branch: null, name: null, expectedHead: "0".repeat(40) }),
+  ).toMatchObject({ ok: false, reason: "invalid" });
+  expect(await service.list(actor.workspaceId)).toEqual(before);
+});
+
+test("the policy patch validates both files and is pinned to the inspected commit", async () => {
+  const { path, head } = await ownersFolder(fresh());
+  const service = folders();
+  const before = await gitIn(path, "status", "--porcelain");
+  const proposal = {
+    head,
+    implementer: { agent: "writer", model: null },
+    reviewer: { agent: "reader", model: null },
+    command: ["bun", "test"],
+  };
+  const result = await service.inspect({ path, branch: null, proposal });
+  if (!result.ok) throw new Error(result.message);
+  expect(result.patch).toContain("+++ b/.agents/paws.yaml");
+  expect(result.patch).toContain("+++ b/.agents/closeout.yaml");
+  expect(result.patch).toContain('exec: ["bun","test"]');
+  expect(
+    await service.inspect({ path, branch: null, proposal: { ...proposal, head: "0".repeat(40) } }),
+  ).toMatchObject({ ok: false });
+  expect(
+    await service.inspect({
+      path,
+      branch: null,
+      proposal: { ...proposal, reviewer: proposal.implementer },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(await gitIn(path, "status", "--porcelain")).toBe(before);
+});
+
+test("a policy proposal preserves committed roles and only adds a missing checks file", async () => {
+  const { path, head } = await ownersFolder(fresh(), {
+    ".agents/paws.yaml":
+      "version: 1\nagents:\n  implementer:\n    agent: writer\n    model: example\n    provider: cloud\n",
+  });
+  const result = await folders().inspect({
+    path,
+    branch: null,
+    proposal: { head, command: ["bun", "test"] },
+  });
+  if (!result.ok || !result.patch) throw new Error("missing patch");
+  expect(result.roles).toEqual([
+    { role: "implementer", agent: "writer", model: "example", provider: "cloud" },
+  ]);
+  expect(result.patch).not.toContain("paws.yaml");
+  expect(result.patch).toContain("+++ b/.agents/closeout.yaml");
+  expect(await gitFeed(path, result.patch, "apply", "--check", "-")).toBe("");
+});

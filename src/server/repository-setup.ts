@@ -416,6 +416,7 @@ export function createRepositorySetup(options: {
           return reply({
             signedIn: true,
             cached: true,
+            generation: connected.generation,
             installationId,
             repositories: listing.repositories,
             teams,
@@ -425,6 +426,11 @@ export function createRepositorySetup(options: {
         const body = await readWorkspaceJson(request);
         if (!record(body) || (body.installationId ?? installationId) !== installationId)
           return reply({ error: "Choose repositories for this workspace." }, 400);
+        if (
+          body.expectedGeneration !== undefined &&
+          body.expectedGeneration !== connected.generation
+        )
+          return reply({ error: "Repository access changed. Refresh before saving." }, 409);
         const mappings = chosen(body, listing.repositories, teams);
         if (mappings instanceof Response) return mappings;
         return await activate({
@@ -473,6 +479,7 @@ export function createRepositorySetup(options: {
         return reply({
           signedIn: true,
           setupId: pending.state_hash,
+          generation: pending.expected_generation,
           login: user.login,
           ...choices,
           teams,
@@ -488,6 +495,11 @@ export function createRepositorySetup(options: {
         );
       if (!record(body) || body.setupId !== pending.state_hash || !choices.installationId)
         return reply({ error: "Choose repositories for this workspace." }, 400);
+      if (
+        body.expectedGeneration !== undefined &&
+        body.expectedGeneration !== pending.expected_generation
+      )
+        return reply({ error: "Repository access changed. Refresh before saving." }, 409);
       const mappings = chosen(body, choices.repositories, teams);
       if (mappings instanceof Response) return mappings;
       return await activate({
