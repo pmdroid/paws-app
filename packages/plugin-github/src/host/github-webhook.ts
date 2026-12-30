@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { checkGitHubSignature, hasGitHubSignatureFormat, type GitHubDelivery } from "../github";
+import { checkGitHubSignature, hasGitHubSignatureFormat, GITHUB_APP_EVENTS } from "../github";
+import { gitHubDelivery } from "./github-delivery";
 import { journalCaught } from "../runtime";
 import type {
   CodeHostContext,
@@ -8,49 +9,17 @@ import type {
   IssueWebhookRequest,
 } from "../../../../src/plugins/api";
 
-const repositorySchema = z.object({ full_name: z.string() });
+const supported = new Set<string>([
+  ...GITHUB_APP_EVENTS,
+  "ping",
+  "issues",
+  "installation",
+  "installation_repositories",
+  "workflow_run",
+]);
 const payloadSchema = z.object({
   installation: z.object({ id: z.number() }).nullish().catch(null),
 });
-const pullSchema = z.object({
-  repository: repositorySchema,
-  pull_request: z.object({ number: z.number() }),
-});
-const pushSchema = z.object({
-  repository: repositorySchema,
-  ref: z.string().startsWith("refs/heads/"),
-  after: z.string(),
-  deleted: z.boolean().optional(),
-});
-const commitSchema = z.object({ head_sha: z.string() });
-const checksSchema = z.object({
-  repository: repositorySchema,
-  sha: z.string().optional(),
-  check_run: commitSchema.optional(),
-  check_suite: commitSchema.optional(),
-  workflow_run: commitSchema.optional(),
-});
-
-const parsedBodies = new WeakMap<Uint8Array, { payload: string; body: unknown }>();
-
-/* Why: A payload can have megabytes, so the check and the inbox share one parse. */
-function payloadOf({ body }: IssueWebhookRequest) {
-  const known = parsedBodies.get(body);
-  if (known) return known;
-  const payload = Buffer.from(body).toString("utf8");
-  const read = { payload, body: JSON.parse(payload) as unknown };
-  parsedBodies.set(body, read);
-  return read;
-}
-
-/* Invariant: Call it only for a request that the plugin's `webhook` verified. */
-export function gitHubDelivery(request: IssueWebhookRequest): GitHubDelivery {
-  return {
-    deliveryId: request.headers["x-github-delivery"] ?? "",
-    event: request.headers["x-github-event"] ?? "",
-    ...payloadOf(request),
-  };
-}
 
 export async function gitHubWebhook(
   context: CodeHostContext,
@@ -73,17 +42,24 @@ export async function gitHubWebhook(
   const deliveryId = (event && request.headers["x-github-delivery"]) || null;
   let payload: unknown;
   try {
-    payload = payloadOf(request).body;
+    payload = JSON.parse(Buffer.from(body).toString("utf8")) as unknown;
   } catch (error) {
     journalCaught(error, "code-host.github-webhook.parse", null);
     return { verified: false, reason: "bad_payload" };
   }
   const installation = payloadSchema.safeParse(payload).data?.installation;
+  const connection = installation ? await connectionOf(context, String(installation.id)) : null;
+  // Why: A signed ping attests to the receiver even though it has no events to dispatch.
+  if (!event || !supported.has(event))
+    return { verified: true, ignored: true, deliveryId, connection, events: [] };
+  const delivery = gitHubDelivery(event, payload);
   return {
     verified: true,
     deliveryId,
-    connection: installation ? await connectionOf(context, String(installation.id)) : null,
-    events: event ? eventsOf(event, payload) : [],
+    connection,
+    delivery,
+    events: eventsOf(delivery),
+    ...(event === "issues" ? { issueBody: payload } : {}),
   };
 }
 
@@ -94,29 +70,25 @@ async function connectionOf(context: CodeHostContext, installationId: string) {
 }
 
 /* Invariant: Names what to read again. Nothing in it says what the change or its checks are now. */
-function eventsOf(event: string, payload: unknown): CodeHostEvent[] {
+function eventsOf({
+  event,
+  repository,
+  pullNumber,
+  detail,
+}: ReturnType<typeof gitHubDelivery>): CodeHostEvent[] {
   if (event === "installation" || event === "installation_repositories")
     return [{ kind: "repositories" }];
   if (event === "issues") return [{ kind: "issues" }];
-  const pull = pullSchema.safeParse(payload).data;
-  if (pull) {
-    const change = { repository: pull.repository.full_name, number: pull.pull_request.number };
-    return [{ kind: "change", change }];
-  }
-  const push = event === "push" ? pushSchema.safeParse(payload).data : undefined;
-  if (push)
-    return [
-      {
-        kind: "branch",
-        repository: push.repository.full_name,
-        branch: push.ref.slice("refs/heads/".length),
-        commit: push.deleted ? null : push.after,
-      },
-    ];
-  const checks = checksSchema.safeParse(payload).data;
-  const commit =
-    checks?.sha ?? (checks?.check_run ?? checks?.check_suite ?? checks?.workflow_run)?.head_sha;
-  return checks && commit
-    ? [{ kind: "checks", repository: checks.repository.full_name, commit }]
+  if (!repository) return [];
+  if (
+    (detail.kind === "change" ||
+      (detail.kind === "feedback" && detail.source !== "conversation")) &&
+    pullNumber
+  )
+    return [{ kind: "change", change: { repository, number: pullNumber } }];
+  if (detail.kind === "branch" && (detail.deleted || detail.commit))
+    return [{ kind: "branch", repository, branch: detail.branch, commit: detail.commit }];
+  return detail.kind === "checks" && detail.commit
+    ? [{ kind: "checks", repository, commit: detail.commit }]
     : [];
 }

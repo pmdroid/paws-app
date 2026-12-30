@@ -1,4 +1,4 @@
-import { acceptGitHubDelivery } from "../../src/loop";
+import { deliverGitHub } from "../github-delivery";
 import mainMoved from "./main-moved";
 import { REMOTE_GIT, type Proof } from "./harness";
 
@@ -12,7 +12,7 @@ export default {
   agent: mainMoved.agent,
   async run(proof) {
     const deliver = async (deliveryId: string, action: string, state: string) =>
-      acceptGitHubDelivery(
+      deliverGitHub(
         proof.store,
         {
           deliveryId,

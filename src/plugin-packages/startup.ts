@@ -24,9 +24,11 @@ import {
   type AgentProvider,
   type CodeHostPlugin,
   type ConnectedApp,
+  type LanguagePlugin,
   type AlertAdapter,
   type Exporter,
   type IssueSource,
+  type ModelCatalog,
   type RepositoryTracker,
   type SetupVmPlugin,
   type StageNeed,
@@ -60,6 +62,7 @@ export type PluginStart = Readonly<{
 type InstalledStage = Readonly<{ plugin: StagePlugin<StageNeed>; displayName: string }>;
 export type InstalledPlugins = Readonly<{
   off: boolean;
+  languages?: readonly LanguagePlugin[];
   connectedApps?: readonly {
     app: ConnectedApp;
     id: string;
@@ -71,6 +74,7 @@ export type InstalledPlugins = Readonly<{
   codeHost?: CodeHostPlugin;
   agentProviders: readonly AgentProvider[];
   inferenceProviders?: readonly InferenceProvider[];
+  modelCatalogs?: readonly ModelCatalog[];
   vmProviders: readonly VmProviderPlugin[];
   networks?: readonly NetworkPlugin[];
   extensions?: readonly Extension[];
@@ -105,12 +109,14 @@ type Running = { kind: string; pluginId: string; put: () => () => void; take: ()
 const LIVE_KINDS: ReadonlySet<string> = new Set([
   "agent-provider",
   "inference-provider",
+  "model-catalog",
   "agent-tool",
   "event-source",
   "secrets-provider",
   "exporter",
   "stage",
   "connected-app",
+  "language",
 ]);
 
 /* Why: Paws sets up its code host, issue trackers, network and VM providers once, when it starts: their
@@ -136,8 +142,10 @@ export async function startInstalledPlugins(options: {
 }): Promise<InstalledPlugins> {
   const { store, folder, off, timeoutMs = LOAD_TIMEOUT_MS, busy = async () => false } = options;
   const issueSources: IssueSource[] = [];
+  const languages: LanguagePlugin[] = [];
   const agentProviders: AgentProvider[] = [];
   const inferenceProviders: InferenceProvider[] = [];
+  const modelCatalogs: ModelCatalog[] = [];
   const vmProviders: VmProviderPlugin[] = [];
   const networks: NetworkPlugin[] = [];
   const extensions: Extension[] = [];
@@ -156,9 +164,11 @@ export async function startInstalledPlugins(options: {
     off,
     extensions,
     connectedApps,
+    languages,
     issueSources,
     agentProviders,
     inferenceProviders,
+    modelCatalogs,
     vmProviders,
     networks,
     exporters,
@@ -299,6 +309,7 @@ export async function startInstalledPlugins(options: {
         throw new PluginPackageError("This Paws can't use this version of Linear.");
       return add(issueSources, source);
     }
+    if (kind === "language") return add(languages, plugin as LanguagePlugin);
     if (kind === "connected-app") {
       if (connectedApps.some((entry) => entry.id === pluginId))
         throw new PluginPackageError("Another connected app already uses this route.");
@@ -360,6 +371,7 @@ export async function startInstalledPlugins(options: {
       return add(extensions, extension);
     }
     if (kind === "inference-provider") return add(inferenceProviders, plugin as InferenceProvider);
+    if (kind === "model-catalog") return add(modelCatalogs, plugin as ModelCatalog);
     if (kind === "stage") {
       const stage = plugin as StagePlugin<StageNeed>;
       if (stage.phase !== "verify")
@@ -631,7 +643,7 @@ export function movedPluginChecks({
   const missing = inUse.map(({ kind, label, package: name, version, source, vms }) => ({
     name: `Plugin ${label}`,
     ok: false,
-    detail: `${label} isn't installed, but this Paws uses it. ${kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${source === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs${LIVE_KINDS.has(kind) ? "" : ", and restart Paws"}.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
+    detail: `${label} isn't installed, but this Paws uses it. ${kind === "model-catalog" ? "Saved model lists and prices remain available but cannot refresh." : kind === "exporter" ? "The export has stopped." : "Its work waits."} An admin has to install ${name}${source === null ? " from a file" : ` ${version}`} under Workspace › Plugins, or with "paws plugin install" where Paws runs${LIVE_KINDS.has(kind) ? "" : ", and restart Paws"}.${vms ? ` These VMs still exist: ${vms.join(", ")}.` : ""}`,
   }));
   return [
     ...missing,

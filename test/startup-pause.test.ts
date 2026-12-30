@@ -1,3 +1,4 @@
+import { deliverGitHub, verifiedFixture } from "./github-delivery";
 import { openStoreWithAgents } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
@@ -16,12 +17,12 @@ import {
   STARTUP_PAUSE_WINDOW_MS,
   STARTUP_PROBE_EVERY_MS,
   liftStartupPausesSteps,
-  mainCommitRepository,
   startupFailedSteps,
   startupPauseLine,
   startupPausedSteps,
   startupProbeStartedSteps,
 } from "../src/intake";
+import { mainCommitRepository } from "../src/loop";
 import { seed } from "./pglite-fixtures";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { pgliteServer, sqlRows, tempStore } from "./pglite";
@@ -231,19 +232,50 @@ test("a pause with nothing queued still alerts, and a main commit or a restart l
   expect(await pauses(db)).toEqual([]);
 });
 
-test("a push to main or a pull request merged into it is a main commit; other branches aren't", () => {
+test("a push to main or a pull request merged into it is a main commit; other branches aren't", async () => {
   const repository = { full_name: "acme/widgets", default_branch: "main" };
   const body = (value: object) => ({ repository, ...value });
-  expect(mainCommitRepository("push", body({ ref: "refs/heads/main" }))).toBe("acme/widgets");
-  expect(mainCommitRepository("push", body({ ref: "refs/heads/feature" }))).toBeNull();
+  const main = async (event: string, data: object) =>
+    mainCommitRepository(
+      await verifiedFixture({ deliveryId: "delivery", event, payload: JSON.stringify(data) }),
+    );
+  expect(await main("push", body({ ref: "refs/heads/main" }))).toBe("acme/widgets");
+  expect(await main("push", body({ ref: "refs/heads/feature" }))).toBeNull();
   const pull = { merged: true, base: { ref: "main" } };
-  expect(mainCommitRepository("pull_request", body({ action: "closed", pull_request: pull }))).toBe(
+  expect(await main("pull_request", body({ action: "closed", pull_request: pull }))).toBe(
     "acme/widgets",
   );
   expect(
-    mainCommitRepository(
+    await main(
       "pull_request",
       body({ action: "closed", pull_request: { ...pull, merged: false } }),
     ),
   ).toBeNull();
+});
+
+test("only a new main delivery can lift the matching repository's pause", async () => {
+  const db = await database();
+  await fail(db, ["a1", "a2", "a3"]);
+  const push = (deliveryId: string, full_name: string, branch: string) =>
+    deliverGitHub(
+      db,
+      {
+        deliveryId,
+        event: "push",
+        payload: JSON.stringify({
+          repository: { full_name, default_branch: "main" },
+          ref: "refs/heads/" + branch,
+          after: "new",
+        }),
+      },
+      DUE,
+    );
+  await push("other", "acme/other", "main");
+  await push("branch", REPO, "feature");
+  expect(await pauses(db)).toHaveLength(1);
+  expect(await push("first", REPO, "main")).toBe(true);
+  expect(await pauses(db)).toHaveLength(0);
+  await fail(db, ["a1", "a2", "a3"], { at: DUE + MIN });
+  expect(await push("first", REPO, "main")).toBe(false);
+  expect(await pauses(db)).toHaveLength(1);
 });

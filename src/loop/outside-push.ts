@@ -1,3 +1,4 @@
+import type { CodeHostDelivery } from "../plugins";
 import {
   enqueueOutboxOnceSteps,
   getItemCandidateSteps,
@@ -19,32 +20,30 @@ export type OutsidePushDelivery = {
   bot: boolean;
 };
 
-export function outsidePushDelivery(event: string, body: unknown): OutsidePushDelivery | null {
-  const payload = record(body);
-  if (event !== "pull_request" || payload.action !== "synchronize") return null;
-  const repository = record(payload.repository);
-  const owner = record(repository.owner).login;
-  const repo = repository.name;
-  const head = record(record(payload.pull_request).head);
-  const headRepository = record(head.repo);
-  const sender = record(payload.sender);
+export function outsidePushDelivery({
+  repository,
+  detail,
+}: CodeHostDelivery): OutsidePushDelivery | null {
   if (
-    typeof owner !== "string" ||
-    typeof repo !== "string" ||
-    typeof head.ref !== "string" ||
-    typeof head.sha !== "string" ||
-    typeof sender.login !== "string" ||
-    typeof headRepository.id !== "number" ||
-    headRepository.id !== repository.id
+    detail.kind !== "change" ||
+    detail.action !== "updated" ||
+    !repository ||
+    !detail.branch ||
+    !detail.head ||
+    !detail.actor.login ||
+    detail.headRepositoryId === null ||
+    detail.headRepositoryId !== detail.repositoryId
   )
     return null;
+  const [owner, repo] = repository.split("/");
+  if (!owner || !repo) return null;
   return {
     owner,
     repo,
-    branch: head.ref,
-    head: head.sha,
-    sender: sender.login,
-    bot: sender.type === "Bot",
+    branch: detail.branch,
+    head: detail.head,
+    sender: detail.actor.login,
+    bot: detail.actor.bot,
   };
 }
 
@@ -87,10 +86,4 @@ export function* outsidePushSteps(
     sender: delivery.sender,
     running: item.state === "running",
   };
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }

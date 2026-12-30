@@ -91,6 +91,7 @@ export function createRunnerWorkHttp(
             providerLaunch: searchParams.get("providerLaunch") === "1",
             closeoutStopLimits: searchParams.get("closeoutStopLimits") === "1",
             testRetries: searchParams.get("testRetries") === "1",
+            languages: searchParams.get("languages") === "1",
           }),
         });
       if (path === "/v1/heartbeat" && request.method === "POST") {

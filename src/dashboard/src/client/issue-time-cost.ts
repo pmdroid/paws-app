@@ -262,8 +262,8 @@ function billNote(model: StatusTimeCost, totals: StatusTimeCostTotals): string {
   if (estimated(agent.amounts))
     parts.push(
       agent.amounts.every((amount) => amount.estimatedMicros >= amount.micros)
-        ? "Agent cost is estimated from models.dev prices."
-        : "Agent cost is partly estimated from models.dev prices.",
+        ? "Agent cost is estimated from catalog prices."
+        : "Agent cost is partly estimated from catalog prices.",
     );
   if (agent.unreported > 0)
     parts.push(

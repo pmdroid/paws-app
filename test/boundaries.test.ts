@@ -344,6 +344,11 @@ describe("plugin import boundary", () => {
       "codex/src/runner",
       "opencode/src/runner",
       "rulecheck/src/runner",
+      "language-javascript/src/runner",
+      "language-python/src/runner",
+      "language-go/src/runner",
+      "language-rust/src/runner",
+      "language-ruby/src/runner",
     ]) {
       expect(source).toContain(`"../../packages/plugin-${part}"`);
       source = source.replace(`"../../packages/plugin-${part}"`, `"runner"`);

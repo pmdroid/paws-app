@@ -1,6 +1,7 @@
+import { deliverGitHub } from "../github-delivery";
 import { JOB_KIND } from "../../src/core";
 import { listJobs, openItemIdForPullSteps } from "../../src/db";
-import { acceptGitHubDelivery, repositoryCommentFilter } from "../../src/loop";
+import { repositoryCommentFilter } from "../../src/loop";
 import { setJournalSink } from "../../src/journal";
 import { parseRepositoryConfig } from "../../src/repository-config";
 import { reviewer } from "../linked-reviewers";
@@ -47,7 +48,7 @@ export default {
       commentWait: async () => ({ quietMs: 0, maxMs: 0 }),
     };
     const send = (id: number, login: string, body: string, association: string, app?: number) =>
-      acceptGitHubDelivery(
+      deliverGitHub(
         proof.store,
         {
           deliveryId: `comment-${id}`,
@@ -74,7 +75,7 @@ export default {
     await send(22, "status-service", `${MARKER}\nApp status`, "MEMBER", 55);
     proof.expect("Marked bot and App comments queue no feedback", !(await hasCommentJob()));
     await send(25, "visitor", "Untrusted conversation feedback.", "NONE");
-    await acceptGitHubDelivery(
+    await deliverGitHub(
       proof.store,
       {
         deliveryId: "visitor-review",

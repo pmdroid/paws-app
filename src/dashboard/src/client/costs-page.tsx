@@ -69,7 +69,7 @@ function AgentAmount({
       {estimatedMicros > 0 && (
         <span
           className="costs-note costs-estimated"
-          title={`Includes ${money(estimatedMicros, currency)} estimated from token counts and models.dev prices`}
+          title={`Includes ${money(estimatedMicros, currency)} estimated from token counts and catalog prices`}
         >
           estimated
         </span>

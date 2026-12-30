@@ -1,5 +1,5 @@
 import { git } from "../run/exec";
-import { SKIPPED } from "./graph";
+const SKIPPED = /(^|\/)(node_modules|dist|\.git)\//;
 import type { Snapshot, TestChange } from "./types";
 
 export async function testChanges(

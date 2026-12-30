@@ -1,5 +1,5 @@
+import { deliverGitHub } from "../github-delivery";
 import { join } from "node:path";
-import { acceptGitHubDelivery } from "../../src/loop";
 import { formatToolchainQuestion } from "../../src/runner-protocol";
 import { ACME, type LaunchInput, type Proof } from "./harness";
 
@@ -49,7 +49,7 @@ export default {
       },
     });
     const deliver = (deliveryId: string, body: unknown) =>
-      acceptGitHubDelivery(
+      deliverGitHub(
         proof.store,
         { deliveryId, event: "pull_request", payload: JSON.stringify(body) },
         Date.now(),

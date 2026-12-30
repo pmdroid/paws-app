@@ -15,8 +15,14 @@ export {
   INFERENCE_PROTOCOLS,
   isInferenceAddress,
   type InferenceProtocol,
+  type InferenceHelpers,
+  type HelperPost,
+  type HelperReply,
+  type HelperOperation,
+  type HelperFailure,
+  type GenerateHelper,
+  validInferenceHelpers,
 } from "./inference-protocol";
-export { MODELS_DEV_URL } from "./models-dev";
 export { sameModel, type ModelFamily } from "./same-model";
 export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-text";
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";

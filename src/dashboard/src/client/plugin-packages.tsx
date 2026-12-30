@@ -18,6 +18,7 @@ import { RestartPaws } from "./restart-paws";
 import { SettingsFold, SettingsRow, SettingsSection } from "./ui/design";
 
 type Manifest = {
+  detection?: string;
   package: string;
   version: string;
   id: string;
@@ -27,6 +28,7 @@ type Manifest = {
 };
 type Preview = Manifest & { file?: ArrayBuffer; providers?: AgentProviderChoice[] };
 type Installed = Manifest & {
+  automatic?: boolean;
   source: "npm" | "file" | "clone";
   /* Why: Paws can build this plugin again from the source that it runs from. */
   rebuildable: boolean;
@@ -60,7 +62,8 @@ function detail(plugin: Installed): string {
   const parts = [plugin.package, `version ${plugin.version}`];
   if (plugin.source === "file") parts.push("installed from a file");
   if (plugin.source === "clone") parts.push("built from this Paws’ source");
-  return `${parts.join(" · ")}.`;
+  if (plugin.automatic) parts.push("installed automatically");
+  return [parts.join(" · ") + ".", plugin.detection].filter(Boolean).join(" ");
 }
 
 const SEVERAL_WORKSPACES =
@@ -560,7 +563,12 @@ function PluginPackages({
               <Fragment key={plugin.package}>
                 <SettingsRow
                   label={plugin.label}
-                  hint={`${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`}
+                  hint={[
+                    `${pluginKindLabel(plugin.kind)} · ${plugin.package} · ${offer(plugin)}`,
+                    plugin.detection,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                 >
                   {data.canInstall && plugin.version !== null && !isPicking(plugin) && (
                     <Button

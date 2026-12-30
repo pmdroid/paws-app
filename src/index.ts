@@ -26,7 +26,7 @@ import {
 } from "./cost-export";
 import { createRepositoryChecksHandler } from "./repository-checks";
 import { registerInfraCosts } from "./infra-costs";
-import { refreshModelPricesSoon, registerModelPrices } from "./model-prices";
+import { createSharedCatalog, refreshModelPricesSoon, registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
@@ -234,6 +234,7 @@ import {
 } from "./doctor";
 import {
   agentFacts,
+  DEFAULT_HELPER_PROVIDER,
   codeHostGuide,
   runSettingsOf,
   vmKeyOf,
@@ -250,7 +251,9 @@ import {
   costExporter,
   monitoringExporter,
   createNpmRegistry,
+  activeCatalog,
   createNamedPluginInstall,
+  createLanguageSupport,
   createPluginPackages,
   handlePluginPackages,
   liveAgents,
@@ -309,7 +312,8 @@ import { startHost, createLagWatchdog, createProcessMetrics } from "./host";
 import { agentRequestFile, providerProgramPin, recoverRunnerWorkStall } from "./runner-work";
 import {
   activityDetail,
-  acceptGitHubDelivery,
+  languageRepositoryReader,
+  acceptCodeHostDelivery,
   itemCiJob,
   type PullCommentFilter,
   attachOrchestrator,
@@ -357,7 +361,7 @@ import {
 } from "./session-controls";
 import { createFindingIssueRoute } from "./finding-issues";
 import { dashboardUrl } from "./dashboard-links";
-import { liftCheckHoldsSteps, liftStartupPausesSteps, mainCommitRepository } from "./intake";
+import { liftCheckHoldsSteps, liftStartupPausesSteps } from "./intake";
 import { createExecutionControls, EXECUTION_CONTROL_JOB } from "./execution-controls";
 import { sessionPageActs } from "./session-mirror";
 import {
@@ -830,7 +834,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     ...installedPlugins.issueSources,
     ...(installedPlugins.repositoryTracker ? [installedPlugins.repositoryTracker] : []),
   ];
-  const catalogued = ({ definition, label, endpoints = {} }: InferenceProvider) => ({
+  const catalogued = ({ definition, label, endpoints = {}, helpers, key }: InferenceProvider) => ({
+    helpers: key ? helpers : undefined,
     name: definition.name,
     label,
     endpoints,
@@ -850,6 +855,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
     {
+      defaultHelperProvider: DEFAULT_HELPER_PROVIDER,
       agent: (id) => agentProvider(id)?.inference,
       get providers() {
         return agents.providersForNewWork().map(catalogued);
@@ -928,9 +934,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ),
       ...ownAgents.flatMap(({ definition }) => (runSettingsOf(definition) ? [{ definition }] : [])),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
+      ...(installedPlugins.languages ?? []).map(({ definition }) => ({ definition })),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...inferenceProviders.map(({ definition }) => ({ definition })),
+      ...(installedPlugins.modelCatalogs ?? []).map(({ definition }) => ({ definition })),
       ...((githubSignIn || local) && issueTracker ? [{ definition: issueTracker.definition }] : []),
     ];
     // Invariant: Whoever holds this list sees the plugins that run now.
@@ -1164,11 +1172,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       run: async (signal) => {
         // Why: Without a code host there is nothing to read, and the saved repositories must stay.
         if (codeHost) await refreshRepositoryCatalog(store, listCatalog);
+        await languageSupport.refresh(AbortSignal.any([signal, abort.signal]));
         await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
   const pluginPackages = createPluginPackages({
     store,
+    shutdown: abort.signal,
     registry: createNpmRegistry(),
     savedVmKeys: () => savedVmProviderKeys(paths.home),
     running: (name) =>
@@ -1184,6 +1194,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       for (const kind of await store.run(usedAlertDestinationsSteps)) used.push(`alert-${kind}`);
       return used;
     },
+  });
+  const languageSupport = createLanguageSupport({
+    store,
+    packages: pluginPackages,
+    installed: installedPlugins,
+    read: languageRepositoryReader(repositoryAccess, repositoryHost),
   });
   for (const { detail } of movedPluginChecks(await pluginPackages.moved())) journal(detail);
   const skillRegistry = {
@@ -1395,8 +1411,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       latestRunner = { at: Date.now(), version: latestRunnerRelease() };
     return latestRunner.version;
   };
+  const publicCatalog = createSharedCatalog(
+    () => activeCatalog(store, installedPlugins, pluginPackages),
+    { shutdown: abort.signal },
+  );
   const runnerModels = createRunnerModelCatalog({
     store,
+    publicCatalog,
     agents: agents.list,
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
@@ -1920,8 +1941,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             inbox: {
               ...(githubIssues
                 ? {
-                    issues: (raw, request) =>
-                      githubIssues.receive(codeHostEngine.delivery(raw).body, request),
+                    issues: (body, request) => githubIssues.receive(body, request),
                   }
                 : {}),
               checks: async (id, event) => {
@@ -1943,20 +1963,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 for (const connection of await hostContext.connections.list())
                   if (connection.id === id) await setupPages.repositoriesChanged(connection);
               },
-              accept: async (raw) => {
-                const delivery = codeHostEngine.delivery(raw);
-                const moved = mainCommitRepository(delivery.event, delivery.body);
-                if (moved)
-                  await store.transaction((q) => liftStartupPausesSteps(q, moved, "main moved"));
-                return acceptGitHubDelivery(
+              accept: (delivery) =>
+                acceptCodeHostDelivery(
                   store,
                   delivery,
                   Date.now(),
                   commentFilter,
                   (itemId, body) =>
                     orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
-                );
-              },
+                ),
             },
           },
         }
@@ -2004,7 +2019,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   installedPlugins.onChange(() => shareProviderKeys(providerKeys));
   installedPlugins.onChange(() => refreshTelemetry?.());
-  installedPlugins.onChange(() => refreshModelPricesSoon(store));
+  let currentCatalog = installedPlugins.modelCatalogs?.[0];
+  installedPlugins.onChange(async () => {
+    await refreshModelPricesSoon(store);
+    const next = installedPlugins.modelCatalogs?.[0];
+    if (currentCatalog === next) return;
+    currentCatalog = next;
+    if (next && runnerDispatch !== null && roleRunsJobs(runtime.role)) {
+      const queue = "runner.models.defaults";
+      const id = await enqueueJobOnce(store, {
+        queue,
+        jobKey: queue,
+        recurringEveryMs: 24 * 60 * 60_000,
+        now: Date.now(),
+      });
+      await store.run((q) => runPendingJobNowSteps(q, id, Date.now()));
+    }
+  });
   const whyStageMissing = async (id: string) =>
     missingStage(installedPlugins, await store.run(pluginPackagesSteps), id);
   let server: TlsServer;
@@ -2440,6 +2471,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...context,
             store,
             packages: pluginPackages,
+            languageStatus: languageSupport.status,
             installed: installedPlugins,
           }),
         restart: (request, context) =>
@@ -2746,6 +2778,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         remoteExecution,
         readRepositoryConfig: (mirror, commit, signal) =>
           readMirrorRepositoryConfig(mirror, repositoryReader, commit, signal),
+        languagePlugins: languageSupport.prepare,
         installNamedPlugins: createNamedPluginInstall({
           packages: pluginPackages,
           installed: installedPlugins,
@@ -3199,6 +3232,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       await maintainPglite(store, created.jobs, journal);
       await registerInfraCosts(store, created.jobs);
       await registerModelPrices(store, created.jobs, {
+        catalog: publicCatalog,
         agents: agents.list,
         providers: inferenceProviders,
       });

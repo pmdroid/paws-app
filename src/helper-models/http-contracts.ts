@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { route, errorBody, type RouteContract } from "../http-contract";
 export const embeddingModel = z
-  .enum(["openai/text-embedding-3-small", "text-embedding-3-small"])
+  .string()
+  .regex(/^\S{1,200}$/)
   .nullable();
 const change = z.strictObject({
   revision: z.int().nonnegative(),
@@ -18,8 +19,9 @@ const states = ["ready", "refused", "used-up", "no-key", "provider-off", "not-in
 const provider = z.object({
   name: z.string(),
   label: z.string(),
-  state: z.enum([...states, "takes-no-key"]),
+  state: z.enum([...states, "takes-no-key", "no-helpers"]),
   embeddings: z.boolean(),
+  embeddingModels: z.array(z.string()),
   models: z.array(z.string()),
 });
 const helpers = z.object({
@@ -30,9 +32,10 @@ const helpers = z.object({
   embeddingModel,
   limit: z.int(),
   label: z.string().nullable(),
-  status: z.enum([...states, "no-provider", "off", "limit"]),
+  status: z.enum([...states, "no-provider", "off", "limit", "no-helpers", "model-unavailable"]),
   used: z.number(),
   providers: z.array(provider),
+  defaultProvider: z.object({ name: z.string(), label: z.string() }).nullable(),
 });
 const path = "/api/settings/helpers";
 const responses = { 200: helpers, 403: errorBody, 503: errorBody };

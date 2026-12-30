@@ -84,7 +84,14 @@ test("GitHub webhook rejects unsigned, changed or invalid payloads before accept
   expect(accepted).toEqual([]);
   expect((await postGitHubWebhook(request(body), secret, inbox)).status).toBe(200);
   expect(accepted).toEqual([
-    { deliveryId: "delivery-1", event: "ping", payload: body, body: parsed },
+    {
+      deliveryId: "delivery-1",
+      connection: null,
+      event: "ping",
+      repository: null,
+      pullNumber: null,
+      detail: { kind: "notice" },
+    },
   ]);
 });
 
@@ -151,4 +158,37 @@ test("the running GitHub endpoint persists verified deliveries and deduplicates 
     await paws.stop();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("a verified ping confirms the receiver, unknown events are ignored and only Issues sees the body", async () => {
+  const calls: string[] = [];
+  const inbox: NonNullable<Parameters<typeof postGitHubWebhook>[2]> = {
+    async accept(delivery) {
+      expect(delivery).not.toHaveProperty("body");
+      expect(delivery).not.toHaveProperty("payload");
+      calls.push(delivery.event);
+    },
+    async confirmed(_, id) {
+      calls.push("confirmed " + id);
+    },
+    async issues(value, original) {
+      expect(value).toEqual({ issue: { number: 7 } });
+      expect(await original.json()).toEqual(value);
+      calls.push("issue source");
+      return null;
+    },
+  };
+  const send = (event: string, id = event) =>
+    postGitHubWebhook(
+      request('{"issue":{"number":7}}', { "x-github-event": event, "x-github-delivery": id }),
+      ["previous", secret],
+      inbox,
+    );
+  expect((await send("unsupported", "")).status).toBe(400);
+  expect((await send("unsupported")).status).toBe(200);
+  expect(calls).toEqual([]);
+  expect((await send("ping")).status).toBe(200);
+  expect(calls).toEqual(["ping", "confirmed ping"]);
+  expect((await send("issues")).status).toBe(200);
+  expect(calls).toEqual(["ping", "confirmed ping", "issue source", "issues", "confirmed issues"]);
 });

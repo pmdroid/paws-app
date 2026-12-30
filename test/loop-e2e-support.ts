@@ -1,3 +1,4 @@
+import { deliverGitHub } from "./github-delivery";
 import {
   askedQuestions,
   attachTestWork,
@@ -60,7 +61,7 @@ import { findOpenQuestion } from "../src/questions";
 
 import { handleStatusRequest, parseIssueDetailResponse } from "../src/dashboard";
 
-import { acceptGitHubDelivery, itemPathId, type OrchestratorOptions } from "../src/loop";
+import { itemPathId, type OrchestratorOptions } from "../src/loop";
 
 import {
   emptyReview,
@@ -106,7 +107,7 @@ export const checksOnPush =
     const branch = args.find((arg) => arg.startsWith("HEAD:refs/heads/"))?.slice(16);
     const payload = JSON.stringify({ action: "completed", check_suite: { head_branch: branch } });
     if (branch)
-      await acceptGitHubDelivery(
+      await deliverGitHub(
         db,
         { deliveryId: `checks-${(pushes += 1)}`, event: "check_suite", payload },
         Date.now(),

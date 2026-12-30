@@ -7,7 +7,6 @@ import type {
   RepositoryPermission,
   AppBotIdentity,
 } from "./code-host-api";
-import type { IssueWebhookRequest } from "./api";
 import type { RepositoryHost } from "./repository-host";
 import type { GitExec } from "../git";
 export type { GitExec } from "../git";
@@ -80,12 +79,7 @@ export interface CodeHostParts {
   connect(options: { resolve: ResolveApp; host: CodeHostRuntime }): CodeHostAccess;
   setup(): GitHubSetupCalls;
   issues(): GitHubIssueCalls;
-  delivery(request: IssueWebhookRequest): {
-    deliveryId: string;
-    event: string;
-    payload: string;
-    body?: unknown;
-  };
+  readonly webhookVersion: 2;
 }
 
 /* Invariant: What the form for the GitHub App asks. The code host's own code answers it. */

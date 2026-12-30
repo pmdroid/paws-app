@@ -1090,6 +1090,11 @@ export type OrchestratorOptions = {
     now: number,
   ) => Steps<boolean | "no-agent-account" | null>;
   readRepositoryConfig: RepositoryConfigReader;
+  languagePlugins?: (
+    repository: string,
+    base?: string,
+    signal?: AbortSignal,
+  ) => Promise<NonNullable<RunAgentOptions["languages"]>>;
   /* Why: Installs the plugins of these agents and their providers, and says what stopped it. */
   installNamedPlugins?: (
     named: readonly { agent: string; provider?: string }[],
@@ -3590,6 +3595,11 @@ export class Orchestrator {
   ): Promise<boolean> {
     if (file.kind === "unavailable") return true;
     await this.installNamedPlugins(file);
+    await this.options.languagePlugins?.(
+      repositoryIdOf(repository),
+      await this.rulesCommit(item.id),
+      await this.signalForItem(item.id),
+    );
     // Why: The file of the commit that a folder's work started from never changes, so no wait helps.
     if ((await this.rulesCommit(item.id)) !== undefined) return true;
     const name = repositoryIdOf(repository);
@@ -12660,6 +12670,7 @@ export class Orchestrator {
       | "closeoutStopLimits"
       | "closeoutCheckResults"
       | "runtimes"
+      | "languages"
       | "githubRead"
       | "ciRerun"
       | "hostTools"
@@ -12676,7 +12687,13 @@ export class Orchestrator {
     if (input.prepareOnly || !repository) return {};
     const mirror = !!this.options.remoteExecution;
     const repo = mirror ? (await this.itemHead(item)).repo : input.worktreePath;
+    const languages = await this.options.languagePlugins?.(
+      repositoryIdOf(repository),
+      await this.rulesCommit(item.id),
+      await this.signalForItem(item.id),
+    );
     const runtimes = {
+      ...(languages ? { languages } : {}),
       runtimes: () => this.runtimeList(item, repo, mirror ? "mirror" : "checkout"),
     };
     const extensionInputs = async (

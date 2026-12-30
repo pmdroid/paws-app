@@ -1,9 +1,17 @@
-import type { InferenceProtocol } from "../core";
+import type { InferenceHelpers, InferenceProtocol } from "../core";
 import type { AgentSignIn } from "./agent-api";
 import type { PluginActions, PluginDefinition } from "./api";
+import type { CatalogModel } from "./model-catalog-api";
 import type { OptionText } from "./option-text";
 
-export type { InferenceProtocol };
+export type { InferenceProtocol, InferenceHelpers };
+export type {
+  HelperPost,
+  HelperReply,
+  HelperFailure,
+  HelperOperation,
+  GenerateHelper,
+} from "../core";
 
 /* Invariant: USD per million tokens. Without a cache price, reused input costs what input costs. */
 export type InferencePrice = Readonly<{
@@ -29,6 +37,7 @@ export type ProviderSignIn = AgentSignIn & Readonly<{ agent: string }>;
 export interface InferenceProvider extends Partial<PluginActions> {
   readonly definition: PluginDefinition & Readonly<{ kind: "inference-provider" }>;
   readonly label: string;
+  readonly helpers?: InferenceHelpers;
   readonly signIns?: readonly ProviderSignIn[];
   /* Invariant: The text that the settings page shows where a key of this provider is saved. */
   readonly key?: OptionText;
@@ -37,7 +46,11 @@ export interface InferenceProvider extends Partial<PluginActions> {
   /* Security: False only when the provider refuses the key. Any other failure throws, and no message holds the key. */
   checkKey?(key: string, signal: AbortSignal): Promise<boolean>;
   // Invariant: Needs no key, and leaves out entries that pick another model per request.
-  models?(signal: AbortSignal): Promise<readonly InferenceModel[]>;
+  readonly catalogProvider?: string;
+  models?(
+    signal: AbortSignal,
+    catalog?: readonly CatalogModel[],
+  ): Promise<readonly InferenceModel[]>;
 }
 
 export type KeyProvider = InferenceProvider &

@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { FakeClock } from "../src/core";
 import { inferenceModelSteps, JobLoop, modelsDevPricesSteps } from "../src/db";
-import { createModelPrices, modelsDevPrices, registerModelPrices } from "../src/model-prices";
+import { createModelsDev, decodeCatalog } from "../packages/plugin-models-dev/src";
+import {
+  createModelPrices,
+  createSharedCatalog,
+  modelsDevPrices,
+  registerModelPrices,
+} from "../src/model-prices";
 import type { InferenceModel, KeyProvider } from "../src/plugins";
 import { startDashboardFixture } from "./dashboard-fixture";
 import { createCodexProvider, createOpencodeProvider } from "./plugin-sources";
@@ -27,7 +33,7 @@ const document = {
 
 const agents = () => [createCodexProvider(), createOpencodeProvider()];
 
-test("models.dev prices only the exact model each agent plugin names", () => {
+test("models.dev prices only the exact model each agent plugin names", async () => {
   const seen = [
     { agent: "codex", model: "shared-model" },
     { agent: "codex", model: "no-cost" },
@@ -37,7 +43,10 @@ test("models.dev prices only the exact model each agent plugin names", () => {
     { agent: "opencode", model: "constructor/toString" },
     { agent: "gone-agent", model: "shared-model" },
   ];
-  expect(modelsDevPrices(document, agents(), seen)).toEqual([
+  const snapshot = await createSharedCatalog(() =>
+    createModelsDev(async () => Response.json(document)),
+  )();
+  expect(modelsDevPrices(snapshot, agents(), seen)).toEqual([
     {
       agent: "codex",
       model: "shared-model",
@@ -55,7 +64,7 @@ test("models.dev prices only the exact model each agent plugin names", () => {
       outputMicros: 15_000_000,
     },
   ]);
-  expect(() => modelsDevPrices({ openai: "changed" }, agents(), seen)).toThrow();
+  expect(() => decodeCatalog({ openai: "changed" })).toThrow();
 });
 
 test("cost reads estimate unreported turns from models.dev and stay unknown when it is unreachable", async () => {
@@ -127,10 +136,12 @@ test("cost reads estimate unreported turns from models.dev and stay unknown when
     };
     const prices = createModelPrices(db, {
       agents,
-      fetch: async (url) => {
-        urls.push(url);
-        return answer();
-      },
+      catalog: createSharedCatalog(() =>
+        createModelsDev(async (url) => {
+          urls.push(url);
+          return answer();
+        }),
+      ),
       now: () => 1_000,
     });
     expect(await prices.refresh()).toBe(0);
@@ -215,7 +226,7 @@ describePglite((connect) => {
       agents,
       providers,
       providerLimitMs: 50,
-      fetch: unreachable,
+      catalog: unreachable,
       now: () => at,
     };
     const start = async () => {
@@ -310,7 +321,7 @@ describePglite((connect) => {
           return [offer("maker/large", null)];
         }),
       ],
-      fetch: unreachable,
+      catalog: unreachable,
       now: () => clock.now(),
     });
     const after = async (minutes: number) => {

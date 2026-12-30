@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-language-ruby",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ruby toolchain and test support for Paws",
+  "type": "module",
+  "paws": {
+    "label": "Ruby",
+    "entry": "src/index.ts"
+  }
+}

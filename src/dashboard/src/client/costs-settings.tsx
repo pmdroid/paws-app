@@ -152,8 +152,8 @@ function MonthlyBudget() {
       <p className="ds-hint mb-3">
         Paws warns admins at 50%, 80% and 100% of the budget each UTC month. It counts paid agent
         usage and VM costs. Usage that a subscription includes, or that Paws only estimates from
-        models.dev prices, doesn't count. VM costs are added after each UTC day ends. Paws never
-        stops work over it. Leave the field blank for no budget.
+        catalog prices, doesn't count. VM costs are added after each UTC day ends. Paws never stops
+        work over it. Leave the field blank for no budget.
       </p>
       {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
     </section>
@@ -475,8 +475,8 @@ function Prices() {
       <SettingsSection>Prices</SettingsSection>
       <p className="ds-hint">
         Agent costs are what the agent reports with each turn. When a turn reports no cost, Paws
-        estimates it from the token prices on models.dev. A model that models.dev doesn't list shows
-        an unknown cost. VM costs come from each VM plugin. There is nothing to set here.
+        uses token prices from the model catalog. If the price is missing, the cost is unknown. VM
+        costs come from each VM plugin. There is nothing to set here.
       </p>
     </section>
   );

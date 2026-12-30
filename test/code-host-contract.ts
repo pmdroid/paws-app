@@ -66,9 +66,10 @@ export function codeHostContract(
     });
 
     test("the shared contract", async () => {
-      const checks = await runCodeHostContract(fixture());
+      const example = fixture();
+      const checks = await runCodeHostContract(example);
       expect(checks.filter(({ ok }) => !ok)).toEqual([]);
-      expect(checks).toHaveLength(12);
+      expect(checks).toHaveLength(example.completedSuite ? 13 : 12);
     });
 
     test("a part that the host lacks is not available, by name", async () => {

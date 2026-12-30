@@ -22,6 +22,22 @@ export type ModelsDevPriceRow = {
   outputMicros: number;
 };
 
+/* Why: Upgrading a Paws that already used the public catalog offers its package to an admin.
+ * A provider with its own list does not depend on a public catalog. */
+export function* hasPublicCatalogSteps(q: Q, providers: readonly string[]) {
+  const { modelsDevPrice: price, inferenceModel: model } = q.t;
+  return (
+    !!(yield* q.one(q.orm.select({ id: price.model }).from(price).limit(1))) ||
+    !!(yield* q.one(
+      q.orm
+        .select({ id: model.model })
+        .from(model)
+        .where(inArray(model.provider, [...providers]))
+        .limit(1),
+    ))
+  );
+}
+
 export function* seenAgentModelsSteps(q: Q) {
   const u = q.t.agentUsage;
   const rows = yield* q.all(
@@ -78,6 +94,7 @@ export function* saveInferenceModelsSteps(
       .set({ listed: false })
       .where(and(eq(table.provider, provider), notInArray(table.model, names))),
   );
+  if (!models.length) return;
   const fresh = (column: { name: string }) => sql`excluded.${sql.identifier(column.name)}`;
   yield* q.exec(
     q.orm

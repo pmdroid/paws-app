@@ -4,8 +4,10 @@ import {
   auditWorkspaceAccessSteps,
   defaultProviderKey,
   deletePluginPackageSteps,
+  deleteSettingSteps,
   deletePluginVersionSteps,
   insertPluginPackageSteps,
+  hasPublicCatalogSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
@@ -19,6 +21,7 @@ import {
   updateSettingSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
+  workspacePluginOffSteps,
   type Db,
   type Q,
 } from "../db";
@@ -87,6 +90,20 @@ function* requireInstallerSteps(q: Q, { workspaceId, userId }: PluginActor) {
     );
 }
 
+type AutomaticKind = "language" | "model-catalog";
+const removalKey = (kind: string, id: string) => `plugin-removed:${kind}:${id}`;
+
+/* Security: A repository can request only an approved package on a single workspace. A deliberate
+ * removal stays in force until an admin installs that package again. */
+export function* automaticInstallBlockedSteps(q: Q, kind: AutomaticKind, id: string) {
+  const workspace = yield* onlyWorkspaceSteps(q);
+  return (
+    !workspace ||
+    (yield* workspacePluginOffSteps(q, workspace, kind + ":" + id)) ||
+    (yield* readSettingSteps(q, removalKey(kind, id))) !== null
+  );
+}
+
 const integrityOf = (archive: Uint8Array) =>
   `sha512-${createHash("sha512").update(archive).digest("base64")}`;
 
@@ -127,6 +144,7 @@ function* storePluginSteps(
   plugin: PluginPackage & { integrity: string; source: PluginSource },
   actor: PluginActor | null,
   now: number,
+  automatic = false,
 ) {
   const { manifest, code, integrity, source } = plugin;
   const { package: name, version, kind, id } = manifest;
@@ -146,6 +164,8 @@ function* storePluginSteps(
   if (other) throw new PluginPackageError(`The package ${other} already provides "${id}".`);
   // Why: A developer builds one version many times, so a new build takes the place of the one before it.
   if (same) yield* deletePluginVersionSteps(q, name, version);
+  if (!automatic && (kind === "language" || kind === "model-catalog"))
+    yield* deleteSettingSteps(q, removalKey(kind, id));
   yield* insertPluginPackageSteps(q, {
     package: name,
     version,
@@ -156,7 +176,7 @@ function* storePluginSteps(
     integrity,
     sha256: manifest.sha256,
     code,
-    installedBy: actor?.userId ?? "command line",
+    installedBy: actor?.userId ?? (automatic ? "Paws" : "command line"),
     // Why: Startup and pruning use installation order, even when two writes share a millisecond.
     installedAt: Math.max(now, (prior.at(-1)?.installedAt ?? -1) + 1),
   });
@@ -167,7 +187,7 @@ function* storePluginSteps(
     subject:
       source === "npm"
         ? `${name}@${version}`
-        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}`,
+        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : automatic ? " automatically" : " on the command line"}, SHA-256 ${manifest.sha256}`,
     now,
   });
   return { manifest, replaced: same?.source ?? null, unchanged: false };
@@ -271,12 +291,14 @@ export function createPluginPackages(options: {
   /* Why: A tracker that can't start can't be disconnected either, so then its package can go. */
   running?: (name: string) => boolean;
   clone?: PluginClone;
+  shutdown?: AbortSignal;
 }) {
   const { store, registry, now = Date.now, timeoutMs = 60_000 } = options;
   const request = options.fetch ?? ((url, init) => fetch(url, init));
   const { moved = MOVED_PLUGINS, savedVmKeys = () => [] } = options;
   const { usedExporters = async () => [], running = () => true } = options;
-  const { clone = createPluginClone() } = options;
+  const { shutdown, clone = createPluginClone({ shutdown }) } = options;
+  const makers = moved.filter((plugin) => plugin.usesCatalog).map(({ id }) => id);
   const base = (options.baseUrl ?? NPM_REGISTRY_URL).replace(/\/+$/, "");
 
   async function fetchPackage(
@@ -328,7 +350,8 @@ export function createPluginPackages(options: {
   }
 
   async function fetchFromNpm(name: string, version: string): Promise<NewPlugin> {
-    const signal = AbortSignal.timeout(timeoutMs);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = shutdown ? AbortSignal.any([shutdown, timeout]) : timeout;
     const integrity = await listedIntegrity(name, version, signal);
     const stored = await store.run((q) => pluginPackageSteps(q, name, version));
     refuseChanged(stored, integrity);
@@ -418,6 +441,31 @@ export function createPluginPackages(options: {
   }
 
   return {
+    async installOwn(kind: AutomaticKind, id: string): Promise<boolean> {
+      shutdown?.throwIfAborted();
+      const own = moved.find((plugin) => plugin.kind === kind && plugin.id === id);
+      function* missing(q: Q) {
+        if (yield* automaticInstallBlockedSteps(q, kind, id)) return false;
+        const rows = yield* pluginPackagesSteps(q);
+        if (kind === "model-catalog")
+          return (
+            !rows.some((row) => row.kind === kind) && !(yield* hasPublicCatalogSteps(q, makers))
+          );
+        return !holds(rows, kind, id);
+      }
+      if (!own || !(await store.run(missing))) return false;
+      const plugin = await fetchOwn(own);
+      if (plugin.manifest.kind !== kind || plugin.manifest.id !== id)
+        throw new PluginPackageError("The offered package has another plugin ID or kind.");
+      return store.transaction(function* (q) {
+        yield* lockPluginPackagesSteps(q);
+        if (!(yield* missing(q))) return false;
+        shutdown?.throwIfAborted();
+        yield* storePluginSteps(q, plugin, null, now(), true);
+        return true;
+      });
+    },
+
     /* Security: Installs only plugins from the fixed list, because a file in a repository asks for them and no admin. */
     async installNamed({ agent, provider }: NamedPlugins): Promise<void> {
       if ((await store.run(onlyWorkspaceSteps)) === null) return;
@@ -510,7 +558,8 @@ export function createPluginPackages(options: {
         ),
       );
       return store.run(function* (q) {
-        const installed = new Set((yield* pluginPackagesSteps(q)).map((row) => row.package));
+        const rows = yield* pluginPackagesSteps(q);
+        const installed = new Set(rows.map((row) => row.package));
         const inUse: MovedPluginInUse[] = [];
         const available: MovedPluginInUse[] = [];
         const stopped: { label: string; vms: readonly string[] }[] = [];
@@ -523,7 +572,12 @@ export function createPluginPackages(options: {
           if (installed.has(name)) continue;
           const keyed = kind === "vm-provider" && keys.includes(id);
           const exporting = kind === "exporter" && exporters.includes(id);
-          const used = keyed || exporting || (yield* pluginInUseSteps(q, kind, id));
+          const needsCatalog =
+            kind === "model-catalog" &&
+            !rows.some((row) => row.kind === kind) &&
+            !(yield* readSettingSteps(q, removalKey(kind, id))) &&
+            (yield* hasPublicCatalogSteps(q, makers));
+          const used = keyed || exporting || needsCatalog || (yield* pluginInUseSteps(q, kind, id));
           (used ? inUse : available).push({
             kind,
             id,
@@ -613,6 +667,9 @@ export function createPluginPackages(options: {
                     : "This plugin still has accounts. Remove them first.",
             );
         }
+        for (const { kind, pluginId } of rows)
+          if (kind === "language" || kind === "model-catalog")
+            yield* updateSettingSteps(q, removalKey(kind, pluginId), () => "removed", now());
         yield* deletePluginPackageSteps(q, name);
         yield* auditWorkspaceAccessSteps(q, {
           ...actor,

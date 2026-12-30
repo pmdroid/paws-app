@@ -16,8 +16,11 @@ import {
   type EventSource,
   type SecretsProvider,
   type InferenceProvider,
+  type ModelCatalog,
   type CodeHostPlugin,
   type ConnectedApp,
+  supportedLanguages,
+  type LanguagePlugin,
   type Exporter,
   type IssueSource,
   type PluginDefinition,
@@ -41,6 +44,7 @@ const NO_VMS: VmPluginHost = Object.freeze({
 export type LoadedPlugin =
   | SecretsProvider
   | InferenceProvider
+  | ModelCatalog
   | EventSource
   | AgentToolPlugin
   | IssueSource
@@ -49,6 +53,7 @@ export type LoadedPlugin =
   | VmProviderPlugin
   | NetworkPlugin
   | ConnectedApp
+  | LanguagePlugin
   | CodeHostPlugin
   | StagePlugin<StageNeed>
   | Exporter;
@@ -66,11 +71,13 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   exporter: [],
   "vm-provider": [],
   "connected-app": ["handle"],
+  language: [],
   "code-host": ["connect", "disconnect", "host"],
   stage: ["run"],
   "agent-tool": ["tools", "call"],
   "secrets-provider": ["resolve"],
   "inference-provider": [],
+  "model-catalog": ["read"],
   "event-source": [],
   network: [],
 };
@@ -80,11 +87,13 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   exporter: [],
   "vm-provider": ["capabilities", "adapter", "catalogue"],
   "connected-app": [],
+  language: ["language"],
   "code-host": ["label", "addresses", "texts"],
   stage: ["phase"],
   "agent-tool": [],
   "secrets-provider": [],
   "inference-provider": ["label"],
+  "model-catalog": [],
   "event-source": [],
   network: [],
 };
@@ -158,6 +167,17 @@ export async function startPlugin(
     missing.push("runAction");
   if (members.settingsStatus !== undefined && typeof members.settingsStatus !== "function")
     missing.push("settingsStatus");
+  if (definition.kind === "language") {
+    const descriptor = supportedLanguages.byId.get(definition.name);
+    if (
+      !descriptor ||
+      descriptor.version !== definition.implementationVersion ||
+      !Bun.deepEquals(descriptor, members.language)
+    )
+      throw new PluginPackageError(
+        "This language plugin needs the matching Paws and runner release.",
+      );
+  }
   if (definition.kind === "connected-app") {
     const id = definition.name;
     if (!/^[a-z][a-z0-9-]{0,63}$/.test(id))

@@ -5,7 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPolicyParser } from "../policy/document";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
-import { cargoAdapter, runTestCheck, selectExecError, type CargoMetadata } from "./index";
+import { runTestCheck, selectExecError } from "./index";
+import { rust, type CargoMetadata } from "../../plugins";
+import { services } from "./select";
+const { cargoAdapter } = rust(services);
 
 const roots: string[] = [];
 const budgets: number[] = [];

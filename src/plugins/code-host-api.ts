@@ -525,12 +525,100 @@ export type CodeHostEvent =
   /* Why: For the GitHub Issues tracker. Paws hands it the original request. */
   | Readonly<{ kind: "issues" }>;
 
+export type HostFeedbackActor = Readonly<{
+  id: number | null;
+  login: string | null;
+  bot: boolean;
+}>;
+
+export type HostFeedback = Readonly<{
+  id: number;
+  actor: HostFeedbackActor;
+  viaApp: string | null;
+  body: string;
+  url: string | null;
+  state: "changes_requested" | "commented" | "approved" | "other";
+  commit: string | null;
+  reviewId: number | null;
+  replyTo: number | null;
+  path: string | null;
+  line: number | null;
+}>;
+
+export type HostDeliveryTarget = Readonly<{
+  repositoryId: number | null;
+  headRepositoryId: number | null;
+  branch: string | null;
+  head: string | null;
+}>;
+
+export type HostDeliveryDetail =
+  | Readonly<{ kind: "notice" | "queue" }>
+  | Readonly<{
+      kind: "checks";
+      source: "suite" | "run" | "status" | "workflow";
+      completed: boolean;
+      failed: boolean;
+      commit: string | null;
+      branches: readonly string[];
+      suiteId: number | null;
+      origin: "native" | "external" | "unknown";
+    }>
+  | Readonly<{
+      kind: "branch";
+      branch: string;
+      defaultBranch: string | null;
+      deleted: boolean;
+      commit: string | null;
+    }>
+  | Readonly<
+      HostDeliveryTarget & {
+        kind: "change";
+        action: "ready" | "draft" | "updated" | "merged" | "other";
+        actor: HostFeedbackActor;
+        defaultBranch: string | null;
+        base: string | null;
+        headRepository: string | null;
+        baseRepository: string | null;
+        mergedAt: number | null;
+        mergeCommit: string | null;
+      }
+    >
+  | Readonly<
+      HostDeliveryTarget & {
+        kind: "feedback";
+        source: "conversation" | "inline" | "review";
+        action: "published" | "edited" | "deleted" | "other";
+        feedback: HostFeedback | null;
+      }
+    >;
+
+/* Invariant: event is the receipt label only. A missing identity is never authority to act. */
+export type CodeHostDelivery = Readonly<{
+  deliveryId: string;
+  connection: string | null;
+  event: string;
+  repository: RepositoryId | null;
+  pullNumber: number | null;
+  detail: HostDeliveryDetail;
+}>;
+
 export type CodeHostWebhookResult =
   | Extract<IssueWebhookResult, { verified: false }>
-  | Readonly<{
-      verified: true;
-      deliveryId: string | null;
-      /* Invariant: The ID of a `HostConnection`. Paws finds the workspace with it. Null when nobody connected that account. */
-      connection: string | null;
-      events: readonly CodeHostEvent[];
-    }>;
+  | Readonly<
+      {
+        verified: true;
+        deliveryId: string | null;
+        /* Invariant: The ID of a HostConnection. Null when nobody connected that account. */
+        connection: string | null;
+        events: readonly CodeHostEvent[];
+      } & (
+        | { ignored: true }
+        | {
+            ignored?: false;
+            delivery: Omit<CodeHostDelivery, "deliveryId" | "connection">;
+            /* Security: Only for the dedicated issue tracker. Never sent to the work inbox. */
+            issueBody?: unknown;
+          }
+      )
+    >;

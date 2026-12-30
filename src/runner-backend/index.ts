@@ -2057,6 +2057,7 @@ export function createRemoteAgentRunner(options: {
                     ...(mainSha ? { mainSha } : {}),
                   },
                   ...(runtimes ? { runtimes } : {}),
+                  ...(input.languages ? { languages: input.languages } : {}),
                   closeoutRulesFirst: true,
                   ...input.checksCommand!,
                   ...(input.fromCi?.length ? { fromCi: [...input.fromCi] } : {}),
@@ -2104,6 +2105,7 @@ export function createRemoteAgentRunner(options: {
                   inputFiles,
                   promptContext,
                   ...(runtimes ? { runtimes } : {}),
+                  ...(input.languages ? { languages: input.languages } : {}),
                   type:
                     turnNeeds(input).workspace === "read-only"
                       ? ("review" as const)

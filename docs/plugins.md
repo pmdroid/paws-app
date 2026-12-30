@@ -41,6 +41,8 @@ Each person [signs in](runner-enrollment.md#sign-in-to-agent-accounts) under **S
 
 When a `paws.yaml` names one of our own agents or providers that isn't installed, Paws installs it, and an agent's usual provider with it. The work then waits until someone signs in. Paws does this only for [our own plugins](#install-our-plugins). A plugin from anyone else needs an admin. If you remove an agent that a `paws.yaml` still names, Paws installs it again when work needs it, so take it out of the file first.
 
+A repository also gets [language plugins](#language-plugins) for its detected projects. On a new installation, Paws can add the [public model catalog](#model-lists-and-prices) when an agent or provider needs it.
+
 ### Set up the plugin
 
 A tracker then gets its page under **Workspace › Plugins**, where you connect it. After an admin connects Linear, each member [links their own account](workspace-access.md#link-your-linear-account) before delegating work. GitHub Issues needs [GitHub](github-app.md), and on its page you [turn it on for each repository](setup-without-an-issue-source.md#start-work-from-github-issues). Work uses a coding agent once a [`paws.yaml` names it](configuration.md#choose-the-agents-in-pawsyaml). If an agent has settings of its own, set them on its page under **Workspace › Plugins**. That page shows the plugin's defaults and the workspace's values. A setting that a repository can set for itself in `.agents/paws.yaml` says so, but the page doesn't show the repository's value. Work in a repository waits if that file names a plugin that isn't installed, or sets something that the plugin doesn't let a repository set. Remove the entry then. exe.dev, Boat and Hetzner get their pages under **Workspace › Plugins**. There you save the [exe.dev token](create-vm.md#give-paws-an-exedev-token) or the [Boat key](create-vm.md#boat), or [set up Hetzner](create-vm.md#hetzner-cloud-issue-vms). Work can use them from then on. A cloud VM provider from someone else works the same way: once an admin saves its key, Paws can create VMs there for work. A cost or monitoring export runs on its own. If you install more than one of a kind, the last one installed runs. Set up the cost export on the **Costs** page, and [OpenTelemetry](configuration.md#opentelemetry) on its page under **Workspace › Plugins**.
@@ -73,40 +75,74 @@ What you set only for yourself, such as your own account at a service, is under 
 
 These plugins have their own packages:
 
-| Plugin                 | Folder                             | Package                                 |
-| ---------------------- | ---------------------------------- | --------------------------------------- |
-| GitHub                 | `packages/plugin-github`           | `@pmdroid/paws-plugin-github`           |
-| Claude                 | `packages/plugin-claude`           | `@pmdroid/paws-plugin-claude`           |
-| Codex                  | `packages/plugin-codex`            | `@pmdroid/paws-plugin-codex`            |
-| OpenCode               | `packages/plugin-opencode`         | `@pmdroid/paws-plugin-opencode`         |
-| exe.dev                | `packages/plugin-exe-dev`          | `@pmdroid/paws-plugin-exe-dev`          |
-| Boat                   | `packages/plugin-boat`             | `@pmdroid/paws-plugin-boat`             |
-| Hetzner                | `packages/plugin-hetzner`          | `@pmdroid/paws-plugin-hetzner`          |
-| Linear                 | `packages/plugin-linear`           | `@pmdroid/paws-plugin-linear`           |
-| Jira                   | `packages/plugin-jira`             | `@pmdroid/paws-plugin-jira`             |
-| GitHub Issues          | `packages/plugin-github-issues`    | `@pmdroid/paws-plugin-github-issues`    |
-| Anthropic              | `packages/plugin-anthropic`        | `@pmdroid/paws-plugin-anthropic`        |
-| OpenAI                 | `packages/plugin-openai`           | `@pmdroid/paws-plugin-openai`           |
-| OpenRouter             | `packages/plugin-openrouter`       | `@pmdroid/paws-plugin-openrouter`       |
-| OpenCode Console       | `packages/plugin-opencode-console` | `@pmdroid/paws-plugin-opencode-console` |
-| Google AI plan         | `packages/plugin-google-ai-plan`   | `@pmdroid/paws-plugin-google-ai-plan`   |
-| 1Password              | `packages/plugin-1password`        | `@pmdroid/paws-plugin-1password`        |
-| MCP servers            | `packages/plugin-mcp`              | `@pmdroid/paws-plugin-mcp`              |
-| Rule suggestions       | `packages/plugin-rule-suggestions` | `@pmdroid/paws-plugin-rule-suggestions` |
-| Default branch CI      | `packages/plugin-ci-main`          | `@pmdroid/paws-plugin-ci-main`          |
-| Rulecheck              | `packages/plugin-rulecheck`        | `@pmdroid/paws-plugin-rulecheck`        |
-| Sentry                 | `packages/plugin-sentry`           | `@pmdroid/paws-plugin-sentry`           |
-| Hoot                   | `packages/plugin-hoot`             | `@pmdroid/paws-plugin-hoot`             |
-| Budget alerts for chat | `packages/plugin-alert-chat`       | `@pmdroid/paws-plugin-alert-chat`       |
-| Budget alerts by email | `packages/plugin-alert-email`      | `@pmdroid/paws-plugin-alert-email`      |
-| Cost export            | `packages/plugin-cost-export`      | `@pmdroid/paws-plugin-cost-export`      |
-| OpenTelemetry          | `packages/plugin-opentelemetry`    | `@pmdroid/paws-plugin-opentelemetry`    |
+| Plugin                    | Folder                                | Package                                    |
+| ------------------------- | ------------------------------------- | ------------------------------------------ |
+| GitHub                    | `packages/plugin-github`              | `@pmdroid/paws-plugin-github`              |
+| Claude                    | `packages/plugin-claude`              | `@pmdroid/paws-plugin-claude`              |
+| Codex                     | `packages/plugin-codex`               | `@pmdroid/paws-plugin-codex`               |
+| OpenCode                  | `packages/plugin-opencode`            | `@pmdroid/paws-plugin-opencode`            |
+| exe.dev                   | `packages/plugin-exe-dev`             | `@pmdroid/paws-plugin-exe-dev`             |
+| Boat                      | `packages/plugin-boat`                | `@pmdroid/paws-plugin-boat`                |
+| Hetzner                   | `packages/plugin-hetzner`             | `@pmdroid/paws-plugin-hetzner`             |
+| Linear                    | `packages/plugin-linear`              | `@pmdroid/paws-plugin-linear`              |
+| Jira                      | `packages/plugin-jira`                | `@pmdroid/paws-plugin-jira`                |
+| GitHub Issues             | `packages/plugin-github-issues`       | `@pmdroid/paws-plugin-github-issues`       |
+| models.dev                | `packages/plugin-models-dev`          | `@pmdroid/paws-plugin-models-dev`          |
+| Anthropic                 | `packages/plugin-anthropic`           | `@pmdroid/paws-plugin-anthropic`           |
+| OpenAI                    | `packages/plugin-openai`              | `@pmdroid/paws-plugin-openai`              |
+| OpenRouter                | `packages/plugin-openrouter`          | `@pmdroid/paws-plugin-openrouter`          |
+| OpenCode Console          | `packages/plugin-opencode-console`    | `@pmdroid/paws-plugin-opencode-console`    |
+| Google AI plan            | `packages/plugin-google-ai-plan`      | `@pmdroid/paws-plugin-google-ai-plan`      |
+| 1Password                 | `packages/plugin-1password`           | `@pmdroid/paws-plugin-1password`           |
+| MCP servers               | `packages/plugin-mcp`                 | `@pmdroid/paws-plugin-mcp`                 |
+| Rule suggestions          | `packages/plugin-rule-suggestions`    | `@pmdroid/paws-plugin-rule-suggestions`    |
+| Default branch CI         | `packages/plugin-ci-main`             | `@pmdroid/paws-plugin-ci-main`             |
+| JavaScript and TypeScript | `packages/plugin-language-javascript` | `@pmdroid/paws-plugin-language-javascript` |
+| Python                    | `packages/plugin-language-python`     | `@pmdroid/paws-plugin-language-python`     |
+| Go                        | `packages/plugin-language-go`         | `@pmdroid/paws-plugin-language-go`         |
+| Rust                      | `packages/plugin-language-rust`       | `@pmdroid/paws-plugin-language-rust`       |
+| Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
+| Rulecheck                 | `packages/plugin-rulecheck`           | `@pmdroid/paws-plugin-rulecheck`           |
+| Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
+| Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
+| Budget alerts for chat    | `packages/plugin-alert-chat`          | `@pmdroid/paws-plugin-alert-chat`          |
+| Budget alerts by email    | `packages/plugin-alert-email`         | `@pmdroid/paws-plugin-alert-email`         |
+| Cost export               | `packages/plugin-cost-export`         | `@pmdroid/paws-plugin-cost-export`         |
+| OpenTelemetry             | `packages/plugin-opentelemetry`       | `@pmdroid/paws-plugin-opentelemetry`       |
 
 The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, and [restart Paws](#restart-paws) once if the page asks for it. The page says where a plugin comes from:
 
 - **A version alone:** the package comes from npm, and its checksum has to match the one that this Paws knows.
 - **Built from this Paws' source** means the plugin comes from the same revision as Paws. The Linux executable carries prebuilt packages for plugins without pinned npm releases. Install them offline under **Available**. A source checkout builds the plugin on demand. [Update it](#update-a-plugin) after upgrading Paws.
 - **Install it from a file** appears when neither a compatible release nor a local package is available. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
+
+### Language plugins
+
+When Paws refreshes the repository list or prepares work, it checks file names on the default branch or the saved base of a local task. It ignores dependency, fixture, generated and hidden directories. A candidate branch can change which tests run. It cannot choose a package, a version or a download address.
+
+On a single-workspace installation Paws automatically installs one approved package for each matching language. A repository with `web/package.json` and two services with `pyproject.toml` gets two packages. The runner checks all three roots. Paws reuses installed packages when other repositories need them. Removing a project from the trusted branch stops its suggestions after the next scan and leaves the package installed.
+
+| Plugin                    | Example evidence                   | Test selection                      |
+| ------------------------- | ---------------------------------- | ----------------------------------- |
+| JavaScript and TypeScript | `package.json`, `bun.lock`, `*.ts` | Bun, Vitest and Jest                |
+| Python                    | `pyproject.toml`, `*.py`           | pytest                              |
+| Go                        | `go.mod`, `*.go`                   | Go packages                         |
+| Rust                      | `Cargo.toml`, `*.rs`               | Cargo and nextest                   |
+| Ruby                      | `Gemfile`, `*.rb`                  | Runs the configured command in full |
+
+Look under **Workspace › Plugins** for detected file types, project counts and installation status. Disable or remove a package to opt out. Enable or reinstall it to resume. `PAWS_PLUGINS=off` stops automatic installation. Installation alone never provisions a runtime or edits the repository. The runner combines missing tools into a single suggestion for approval.
+
+Paws can use the packages in its Linux executable offline. If installation fails, Paws waits five minutes before trying again on a scan. A repository with an unreadable tree or an unavailable plugin keeps its required checks. A compatible runner uses the full configured suite when it cannot safely narrow the tests. Missing executables, invalid policy and required reports still block a pass.
+
+For upgrades, use the runners and language packages built with that Paws release. Older runners keep their existing behavior until upgraded. If you roll back, restore the matching packages and runners together, or turn off the new language packages first. Saved [Closeout checks](closeout-policy.md) and earlier results need no conversion.
+
+### Model lists and prices
+
+On a new Paws with one workspace, the first agent or provider that needs the public catalog adds **models.dev** from Paws’ own packages. On upgrade, if Paws already has saved prices or maker lists, install **models.dev** under **Workspace › Plugins**. Use models.dev 0.1.0 and update the OpenAI and Anthropic plugins to 0.3.0 or later. The catalog uses no account key. OpenRouter reads its own list separately.
+
+Paws checks prices and provider lists at startup and every six hours. It retries a missing first list after five minutes. Before a runner reports its models, Paws supplements the bundled choices once a day. A runner’s list takes precedence. A public download serves every workspace. Turning the catalog off in all workspaces or removing it stops downloads. Enable or reinstall it to resume updates.
+
+If the catalog is unavailable, saved provider lists and prices remain available. A model removed from a provider’s list keeps its price for old work. A reported cost takes precedence over an estimate. Estimates use the exact provider and model. A missing price stays unknown, and a free model counts as zero. If you roll back Paws, restore the OpenAI and Anthropic packages built for that release. Saved prices and model lists need no conversion.
 
 ### Build our plugins as files
 
@@ -130,6 +166,8 @@ bun run paws plugin install packages/plugin-claude packages/plugin-jira
 While a package that this Paws uses is missing, Doctor names it. Work for a missing coding agent waits until its package is back. Connections, settings and links stay stored, and running work goes on. Status updates wait, and Paws sends them after you install the package and restart. Nothing has to be connected again.
 
 Without the GitHub package, Paws can't read or change repositories and doesn't take GitHub's webhooks. Work in a GitHub repository can't go on, so finish running work before you change this package. People still sign in with GitHub, and the App and the chosen repositories stay stored. After you install the package and restart, nothing has to be connected again.
+
+This release uses version 2 of the code host webhook format. Install GitHub 0.3.0 from this release and restart Paws. If **Workspace › Plugins** says that Paws can’t use this version of GitHub, update the plugin from the same release as Paws. To roll back, restore both the earlier Paws release and its matching GitHub package, then restart. Keep your existing App, webhook address and secret. Redeliver any failed requests from the GitHub App’s **Advanced** page. Paws remembers which deliveries it accepted before the restart.
 
 Without the exe.dev, Boat or Hetzner package, Paws makes, wakes and deletes no VM there. Doctor and the log at the start name each of these VMs that still exists, a VM that is on keeps costing money, and an unfinished one still counts toward its member's VM limit. Paws keeps its record of each one, with your key, the sizes and the times, and goes on with them after you install the package and restart. A VM in which Paws was just preparing a Boat snapshot isn't named. Boat ends it after an hour, and Paws deletes it once the package is back. The cost record of a Hetzner server stays open and counts toward the month until Paws has deleted the server.
 
@@ -205,6 +243,12 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB, its manifest and the licenses of the libraries in it to the `dist` folder. A library without a license stops the build.
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
+
+### Add first-party language support
+
+Follow `packages/plugin-language-python` for a selector or `packages/plugin-language-ruby` for full checks. Export one `LanguageDescriptor` from the package, with API version 1, its package ID and version, file names, source extensions and selector capabilities. The metadata-only plugin and the trusted runner import that descriptor. Register the package in the Paws catalog and the runner build. Each marker and selector ID must have one owner. Changing the descriptor requires a matching Paws and runner release.
+
+Implement `tools` for project-local suggestions and `selectors` for command validation, planning and reports. Only the runner shipped with Paws receives the runner services. A job carries approved IDs, versions and relative roots. Paws owns deadlines, test execution, approval and the decision to accept a check.
 
 ### Write the settings
 

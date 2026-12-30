@@ -1,4 +1,4 @@
-import { z } from "zod";
+export { createSharedCatalog } from "./catalog";
 import {
   enqueueJobOnce,
   hasInferenceModelsSteps,
@@ -11,10 +11,11 @@ import {
   type JobLoop,
   type ModelsDevPriceRow,
 } from "../db";
-import { MODELS_DEV_URL } from "../core";
 import { journalCaught } from "../journal";
 import {
   takesKey,
+  MOVED_PLUGINS,
+  type CatalogSnapshot,
   type AgentProvider,
   type InferenceModel,
   type InferenceProvider,
@@ -25,20 +26,6 @@ const MODEL_PRICES_JOB = "model-prices.refresh";
 const EVERY_MS = 6 * 3_600_000;
 const FIRST_LIST_RETRY_MS = 5 * 60_000;
 const MICRO = 1_000_000;
-
-const rate = z.number().finite().nonnegative();
-const Cost = z.looseObject({
-  input: rate,
-  output: rate,
-  cache_read: rate.optional(),
-  cache_write: rate.optional(),
-});
-const ModelsDev = z.record(
-  z.string(),
-  z.looseObject({
-    models: z.record(z.string(), z.looseObject({ cost: z.unknown().optional() })).optional(),
-  }),
-);
 
 type Agent = Pick<AgentProvider, "definition" | "modelsDev" | "modelsDevModel">;
 
@@ -55,11 +42,10 @@ const micros = (usd: number) => Math.round(usd * MICRO);
  * gets no row, so its turns stay unknown instead of borrowing another model's price.
  */
 export function modelsDevPrices(
-  document: unknown,
+  providers: CatalogSnapshot,
   agents: readonly Agent[],
   seen: readonly { agent: string; model: string }[],
 ): ModelsDevPriceRow[] {
-  const providers = ModelsDev.parse(document);
   const byName = new Map(agents.map((agent) => [agent.definition.name, agent]));
   return seen.flatMap(({ agent, model }) => {
     let entry: ReturnType<typeof modelsDevEntry>;
@@ -70,15 +56,9 @@ export function modelsDevPrices(
       journalCaught(error, "model-prices.entry", null);
       return [];
     }
-    const listed =
-      entry && Object.hasOwn(providers, entry.provider)
-        ? providers[entry.provider]!.models
-        : undefined;
-    const cost = Cost.safeParse(
-      entry && listed && Object.hasOwn(listed, entry.model) ? listed[entry.model]!.cost : undefined,
-    );
-    if (!cost.success) return [];
-    const { input, output, cache_read: read, cache_write: write } = cost.data;
+    const cost = entry && providers.get(entry.provider)?.get(entry.model)?.usdPerMillionTokens;
+    if (!cost) return [];
+    const { input, output, cacheRead: read, cacheWrite: write } = cost;
     return [
       {
         agent,
@@ -108,17 +88,34 @@ function offered({ id, price, ...model }: InferenceModel): InferenceModelRow {
   };
 }
 
-type Provider = Pick<KeyProvider, "definition" | "models">;
+type Provider = Pick<KeyProvider, "definition" | "models" | "catalogProvider">;
+type Catalog = () => Promise<CatalogSnapshot>;
 
 // Why: A plugin that ignores the signal must not hold up the other providers.
-async function modelsFrom(provider: Provider, limitMs: number) {
+async function modelsFrom(provider: Provider, limitMs: number, catalog: Catalog) {
+  // Why: Older maker packages would still fetch the public feed on their own, even when disabled.
+  const { name } = provider.definition;
+  if (!provider.catalogProvider && MOVED_PLUGINS.some((p) => p.usesCatalog && p.id === name))
+    throw new Error(
+      `Update the ${name} provider under Workspace › Plugins to refresh its model catalog.`,
+    );
+  const listings = provider.catalogProvider
+    ? (await catalog()).get(provider.catalogProvider)
+    : undefined;
+  if (provider.catalogProvider && !listings)
+    throw new Error(`The model catalog doesn't list ${provider.catalogProvider}.`);
   const signal = AbortSignal.timeout(limitMs);
-  const answer = provider.models(signal);
+  const answer = provider.models(signal, listings && [...listings.values()]);
   const late = new Promise<never>((_resolve, reject) => {
     signal.addEventListener("abort", () => reject(signal.reason as Error), { once: true });
   });
   const models = await Promise.race([answer, late]);
-  if (!models.length) throw new Error(`${provider.definition.name} listed no models.`);
+  // Why: An explicit deprecation retires even the last model. An empty response is a failure.
+  if (
+    !models.length &&
+    !(listings?.size && [...listings.values()].every((entry) => entry.status === "deprecated"))
+  )
+    throw new Error(`${provider.definition.name} listed no models.`);
   return models.map(offered);
 }
 
@@ -126,7 +123,7 @@ type Options = {
   agents: () => readonly Agent[];
   providers?: readonly InferenceProvider[];
   providerLimitMs?: number;
-  fetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  catalog?: Catalog;
   now?: () => number;
 };
 
@@ -134,10 +131,10 @@ export function createModelPrices(store: Db, options: Options) {
   const now = options.now ?? Date.now;
   let failing = false;
   const down = new Set<string>();
-  async function refreshProvider(provider: Provider) {
+  async function refreshProvider(provider: Provider, catalog: Catalog) {
     const { name } = provider.definition;
     try {
-      const rows = await modelsFrom(provider, options.providerLimitMs ?? 30_000);
+      const rows = await modelsFrom(provider, options.providerLimitMs ?? 30_000, catalog);
       await store.transaction((q) => saveInferenceModelsSteps(q, name, rows, now()));
       down.delete(name);
     } catch (error) {
@@ -146,16 +143,12 @@ export function createModelPrices(store: Db, options: Options) {
       down.add(name);
     }
   }
-  async function refreshAgents() {
+  async function refreshAgents(catalog: Catalog) {
     const seen = await store.run(seenAgentModelsSteps);
     if (!seen.length) return 0;
     let rows: ModelsDevPriceRow[];
     try {
-      const response = await (options.fetch ?? fetch)(MODELS_DEV_URL, {
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!response.ok) throw new Error(`${MODELS_DEV_URL} answered ${response.status}.`);
-      rows = modelsDevPrices(await response.json(), options.agents(), seen);
+      rows = modelsDevPrices(await catalog(), options.agents(), seen);
       failing = false;
     } catch (error) {
       // Why: Prices read earlier stay. Turns of a model never priced stay unknown until it answers.
@@ -167,9 +160,16 @@ export function createModelPrices(store: Db, options: Options) {
     return rows.length;
   }
   async function refresh() {
+    // Why: A fast failure still belongs to every consumer of this refresh.
+    let shared: Promise<CatalogSnapshot> | undefined;
+    const catalog = () =>
+      (shared ??=
+        options.catalog?.() ?? Promise.reject(new Error("No model catalog is installed.")));
     const [priced] = await Promise.all([
-      refreshAgents(),
-      ...(options.providers ?? []).filter(takesKey).map(refreshProvider),
+      refreshAgents(catalog),
+      ...(options.providers ?? [])
+        .filter(takesKey)
+        .map((provider) => refreshProvider(provider, catalog)),
     ]);
     return priced;
   }
@@ -177,7 +177,11 @@ export function createModelPrices(store: Db, options: Options) {
   async function unlisted() {
     const names: string[] = [];
     for (const name of down)
-      if (!(await store.run((q) => hasInferenceModelsSteps(q, name)))) names.push(name);
+      if (
+        options.providers?.some((p) => p.definition.name === name) &&
+        !(await store.run((q) => hasInferenceModelsSteps(q, name)))
+      )
+        names.push(name);
     return names;
   }
   return { refresh, unlisted };

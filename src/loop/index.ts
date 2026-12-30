@@ -1,3 +1,4 @@
+export { languageRepositoryReader } from "./language-repositories";
 export { highRiskPathsFileAt } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
@@ -33,7 +34,12 @@ export { listedRepository, repositoryGrant } from "./repositories";
 export { createLinearSessionProgress } from "./session-progress";
 export { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts } from "./artifacts";
 
-export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
+export {
+  acceptCloseout,
+  acceptCodeHostDelivery,
+  enqueueVerifiedMerge,
+  mainCommitRepository,
+} from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, halt, askSteps } from "./operations";

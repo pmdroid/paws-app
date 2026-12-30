@@ -45,6 +45,7 @@ import {
   checkoutPolicyFiles,
   checksForChange,
   anyPathMatches,
+  withLanguageSelection,
   createCloseoutSession,
   createReviewCommandRunner,
   type CloseoutSessionEvent,
@@ -1222,6 +1223,15 @@ export async function executeRunnerCommand(
 ): Promise<RunnerWorkerResult> {
   const job = RunnerJobSchema.parse(options.job);
   const command = job.command;
+  return withLanguageSelection("languages" in command ? (command.languages ?? []) : [], () =>
+    executeParsedCommand(options, job),
+  );
+}
+async function executeParsedCommand(
+  options: RunnerWorkerOptions,
+  job: ReturnType<typeof RunnerJobSchema.parse>,
+): Promise<RunnerWorkerResult> {
+  const command = job.command;
   if (process.getuid?.() === 0) throw new Error("Runner agents must run as a non-root user");
   const declared = options.installed;
   // Invariant: The program that runs the turn also reads and writes its sessions and database.
@@ -1998,7 +2008,7 @@ export async function executeRunnerCommand(
     else delete agentEnv.PAWS_RUNTIME_PATH;
     const toolchainQuestion =
       command.type === "run" && !options.preserveStalled
-        ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "")
+        ? missingToolchainQuestion(worktree, agentEnv.PATH ?? "", command.languages)
         : undefined;
     const given =
       repository || command.type === "helper"

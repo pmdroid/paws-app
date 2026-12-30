@@ -1,3 +1,12 @@
+import { runner as javascriptLanguage } from "../../packages/plugin-language-javascript/src/runner";
+import { runner as pythonLanguage } from "../../packages/plugin-language-python/src/runner";
+import { runner as goLanguage, parseGoJson } from "../../packages/plugin-language-go/src/runner";
+import {
+  runner as rustLanguage,
+  rust,
+  type CargoMetadata,
+} from "../../packages/plugin-language-rust/src/runner";
+import { runner as rubyLanguage } from "../../packages/plugin-language-ruby/src/runner";
 import { claudeRunner } from "../../packages/plugin-claude/src/runner";
 import { codexRunner } from "../../packages/plugin-codex/src/runner";
 import { openCodeSide } from "../../packages/plugin-opencode/src/runner";
@@ -248,6 +257,7 @@ export type * from "./agent-api";
 export type { OptionText } from "./option-text";
 export type * from "./agent-runner-api";
 export type * from "./inference-api";
+export type * from "./model-catalog-api";
 export { inferenceProviderProblem, takesKey } from "./inference-provider";
 export { fakeInferenceProvider } from "./fake-inference-provider";
 export type * from "./code-host-api";
@@ -355,6 +365,7 @@ export {
 } from "./vm-provider-contract";
 export {
   SETUP_PROVIDERS,
+  DEFAULT_HELPER_PROVIDER,
   MOVED_PLUGINS,
   shippedPluginLabel,
   SHIPPED_PLUGIN_IDS,
@@ -380,3 +391,17 @@ export type { RepositoryTracker, RepositoryTrackerOptions } from "./api";
 
 export type * from "./extensions";
 export type * from "./network-api";
+
+export type * from "./language-api";
+export { rust, type CargoMetadata, parseGoJson };
+export const languageRunners: readonly import("./api").LanguageRunner[] = [
+  javascriptLanguage,
+  pythonLanguage,
+  goLanguage,
+  rustLanguage,
+  rubyLanguage,
+];
+
+import { languageCatalog } from "./languages";
+export { languagePath } from "./languages";
+export const supportedLanguages = languageCatalog(languageRunners.map(({ language }) => language));

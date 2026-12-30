@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../github-delivery";
 import "../host-addresses";
 import { openStoreWithAgents } from "../agent-facts";
 import { createEvidenceStore } from "../../src/evidence";
@@ -49,7 +50,6 @@ import {
   type GitHubBinding,
 } from "../../packages/plugin-github/src/github";
 import {
-  acceptGitHubDelivery,
   repositoryCommentFilter,
   attachOrchestrator,
   closeClosedIssueTasks,
@@ -866,7 +866,7 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       ?.n ?? 0;
   let deliveries = 0;
   const deliver = (kind: string, body: unknown) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       { deliveryId: `proof-${(deliveries += 1)}`, event: kind, payload: JSON.stringify(body) },
       Date.now(),

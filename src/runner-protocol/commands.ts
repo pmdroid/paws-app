@@ -182,6 +182,16 @@ const work = {
   generation,
   repository: RunnerRepositorySchema,
   runtimes: RunnerRuntimesSchema.optional(),
+  languages: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+        version: z.string().max(64),
+        roots: z.array(z.string().max(512)).min(1).max(128),
+      }),
+    )
+    .max(32)
+    .optional(),
 };
 
 export const RunnerSecretsSchema = z.strictObject({

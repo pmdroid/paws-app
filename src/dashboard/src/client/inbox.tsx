@@ -504,7 +504,7 @@ export function Inbox({
                 {threads.length ? (
                   <button onClick={() => setFilter("all")}>Show all</button>
                 ) : (
-                  <a href={routeHref({ view: "issues", id: null })}>Go to Issues</a>
+                  <a href={routeHref({ view: "issues", id: null })}>Open Issues</a>
                 )}
               </div>
             )}

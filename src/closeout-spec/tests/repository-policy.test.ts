@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { snapshotAt } from "./git";
-import { bunTestAdapter } from "./index";
+import { adapterFor } from "./index";
 import type { SelectedCommand, TestPlan } from "./types";
 
 const source = resolve(import.meta.dir, "../../..");
@@ -14,7 +14,7 @@ const env = { PATH: process.env.PATH ?? "" };
 const snapshot = snapshotAt(source, "HEAD", env);
 
 async function plan(changed: string): Promise<TestPlan> {
-  return bunTestAdapter.plan({
+  return adapterFor("bun").plan({
     item,
     cwd: source,
     dir: source,

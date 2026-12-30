@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { mockGeneration } from "../../test/mock-helper-model";
 import { MockLanguageModelV4 } from "ai/test";
 import { manageHelpers } from "../helper-models";
 import { interpretRepositoryAnswer } from "./repository-selection";
@@ -38,7 +39,7 @@ test("a repository answer is read with a checked helper answer, without a runner
         };
       },
     });
-    const helper = createIntakeHelper(store, secretsDir, model);
+    const helper = createIntakeHelper(store, secretsDir, mockGeneration(model));
     const input = { workspaceId, helper, signal: new AbortController().signal };
     const request = "Use this https://uploads.linear.app/secret";
     const repository = { owner: "acme", repo: "app", remoteUrl: "local" };

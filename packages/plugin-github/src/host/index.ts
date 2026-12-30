@@ -5,4 +5,3 @@ export { gitHubRepository, guardedGitHub } from "./github-repository";
 export { createGitHubIssueCalls } from "./github-issue-calls";
 export { createGitHubRepositorySetup } from "./github-repository-setup";
 export { createGitHubSetupCalls } from "./github-setup";
-export { gitHubDelivery } from "./github-webhook";

@@ -772,7 +772,7 @@ async function verifyCostsSettings() {
     await page.goto(`${f.origin}/dashboard/costs`);
     await page.getByRole("button", { name: "Cost settings" }).click();
     const prices = page.getByRole("region", { name: "Prices" });
-    await expect(prices).toContainText("models.dev");
+    await expect(prices).toContainText("model catalog");
     await expect(prices.locator("input")).toHaveCount(0);
 
     const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");

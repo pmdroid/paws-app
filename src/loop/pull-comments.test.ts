@@ -1,3 +1,4 @@
+import { deliverGitHub } from "../../test/github-delivery";
 import {
   createFakeCheckRuns,
   createFakeMergeQueue,
@@ -33,7 +34,6 @@ import {
 } from "../db";
 import { advanceMerge, type MergeCapabilities } from "../merge";
 import { findOpenQuestion } from "../questions";
-import { acceptGitHubDelivery } from "./merge-jobs";
 import {
   COMMENT_FIX_INSTRUCTION,
   handlePullComments,
@@ -198,7 +198,7 @@ async function setup(threads = THREADS, start?: "dashboard" | "linear") {
   };
   let delivery = 0;
   const send = (event: string, payload: Record<string, unknown>, filter = FILTER) =>
-    acceptGitHubDelivery(
+    deliverGitHub(
       db,
       {
         deliveryId: `d-${(delivery += 1)}`,
