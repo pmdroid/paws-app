@@ -798,7 +798,7 @@ test("a checks command carries the route, and one kept with another route is can
   }
 }, 60_000);
 
-test("a verifying item whose runner lease ran past its grace re-verifies as before", async () => {
+test("a candidate whose runner lease expired survives repeated rechecks", async () => {
   const f = await fixture();
   try {
     await shutDownMidCommand(f, f.review);
@@ -814,13 +814,15 @@ test("a verifying item whose runner lease ran past its grace re-verifies as befo
     expect(await recoverOnStartup(f.db, later)).toEqual([{ type: "reverify", resumed: true }]);
     expect(await getWorkItem(f.db, f.item.id)).toMatchObject({
       state: "verifying",
-      recoveryAttempts: 1,
+      recoveryAttempts: 0,
     });
     const open = (await listJobs(f.db)).filter((job) => job.status === "pending");
     expect(open.map((job) => job.queue)).toEqual(["run.reverify"]);
     expect(open[0]!.payload).toMatchObject({ itemId: f.item.id, recheckHead: true });
     await f.restart();
-    expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([{ type: "ask_restart" }]);
+    expect(await recoverOnStartup(f.db, later + 1_000)).toEqual([
+      { type: "reverify", resumed: true },
+    ]);
     expect((await listJobs(f.db)).some((job) => job.queue === "run.resume")).toBe(false);
   } finally {
     await f.close();
