@@ -18,14 +18,13 @@ export type RunnerCommandRejection =
   | "identity_mismatch"
   | "not_yet_valid"
   | "expired"
-  | "repository_denied"
   | "account_unavailable"
   | "replayed"
   | "replay_unavailable";
 
 export type RunnerCommandVerification =
   | { ok: true; command: RunnerCommand }
-  | { ok: false; reason: RunnerCommandRejection; repository?: string };
+  | { ok: false; reason: RunnerCommandRejection };
 
 /* Security: What the runner's own part for an agent can do. Paws can't change it. */
 export type RunnerAgentRules = Readonly<{
@@ -44,7 +43,6 @@ export type RunnerCommandVerifier = {
   runnerId: string;
   workspaceId: string;
   now: number;
-  allowedRepositories?: readonly string[];
   accountBindings?: ReadonlySet<string>;
   installedPrograms?: readonly import("./agents").RunnerInstalledAgent[];
   providerBindings?: RunnerAccountCapability["bindings"];
@@ -97,21 +95,6 @@ export function checkRunnerCommand(
     return { ok: false, reason: "not_yet_valid" };
   }
   if (command.expiresAt <= context.now) return { ok: false, reason: "expired" };
-  const target = "repository" in command ? command.repository : undefined;
-  const repository =
-    command.type === "helper"
-      ? command.probe?.repository
-      : typeof target === "string"
-        ? target
-        : target?.id;
-  if (
-    repository &&
-    context.allowedRepositories &&
-    !context.allowedRepositories.some(
-      (allowed) => allowed.toLowerCase() === repository.toLowerCase(),
-    )
-  )
-    return { ok: false, reason: "repository_denied", repository };
   const agent = commandAgent(command);
   const rules = agent ? context.agentRules(agent) : undefined;
   if (rules && externalProvider(command)) return { ok: false, reason: "unknown_agent" };

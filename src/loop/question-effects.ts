@@ -39,6 +39,7 @@ import {
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
   unreportedReviewRepliesSteps,
+  applyWorkCommandSteps,
   commandInstance,
   type HeldHandoff,
   type Q,
@@ -61,7 +62,6 @@ import {
 } from "./closeout-recovery";
 import { retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
-import { answerRunnerRepositorySteps } from "./runner-repository";
 import {
   CONTINUE_FROM_TIP,
   GONE_AGENT_REASON,
@@ -151,7 +151,6 @@ export function questionEffects(
     const pending = yield* pendingAnswerHandoffsSteps(q, item.id, question.sessionId, [
       "visual-review",
       "runner-wait",
-      "runner-repository",
       "github-auth",
       "link",
       "push-outage",
@@ -424,9 +423,21 @@ export function questionEffects(
         question.reason.startsWith(`${SAVED_WORK_REASON}:`)) &&
       (yield* askedFrom(q, question)) === "queued"
     ) {
-      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
-        ready: false,
-      });
+      if (item && !item.cancelRequested)
+        yield* applyWorkCommandSteps(
+          q,
+          {
+            type: "cancel",
+            itemId: item.id,
+            requestedAt: input.now,
+            source: item.issue?.provider ?? "dashboard",
+          },
+          input.now,
+          undefined,
+          {},
+          commandInstance(store),
+          { ready: false },
+        );
       return;
     }
     if (item?.state !== "awaiting_input") return;
@@ -531,11 +542,6 @@ export function questionEffects(
       yield* verifyAgainSteps(q, question, { now: input.now, key: "runner-wait" });
     },
     "time-limit": timeLimit,
-    "runner-repository": function* (q, question) {
-      yield* answerRunnerRepositorySteps(q, question, input.now, commandInstance(store), {
-        ready: false,
-      });
-    },
     agent: resume,
     clarification: function* (q, question) {
       if (yield* answerWaitSteps(q, question, input.now, commandInstance(store))) return;

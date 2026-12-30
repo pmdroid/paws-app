@@ -18,9 +18,8 @@ import { type Q, type Db } from "./db";
 import { clearAbandonedRunnerReservationsSteps } from "./runner-reservations";
 import { jsonItemId } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
-import { runnerSlotOccupancySql } from "./runner-capacity";
+import { RUNNER_SLOTS, runnerSlotOccupancySql } from "./runner-capacity";
 import { runnerLeaseCutoff } from "./runner-lease";
-import { runnerSlotCapacitySql } from "./runner-slot-capacity";
 
 export type SchedulerItem = {
   id: string;
@@ -276,18 +275,16 @@ export function* schedulerItemsSteps(q: Q, now: number) {
 export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
   yield* clearAbandonedRunnerReservationsSteps(q, now);
   const r = alias(q.t.runner, "r");
-  const { vmHost, runnerCapacity: c } = q.t;
-  return yield* q.all(
+  const { vmHost } = q.t;
+  const rows = yield* q.all(
     q.orm
       .select({
         id: r.id,
-        capacity: runnerSlotCapacitySql(r.isolation, c.capacity, c.desired),
         used: num(sql`${runnerSlotOccupancySql(sql`r.id`, now)} +
           (SELECT count(*) FROM runner_reservation v WHERE v.runner_id=r.id AND v.expires_at>${now}
             AND NOT EXISTS(SELECT 1 FROM runner_work w WHERE w.run_id=v.run_id AND w.runner_id=v.runner_id))`),
       })
       .from(r)
-      .leftJoin(c, eq(c.runnerId, r.id))
       .where(
         and(
           eq(r.status, "active"),
@@ -299,6 +296,7 @@ export function* runnerTaskSlotsSteps(q: Q, now: number, seenAfter: number) {
         ),
       ),
   );
+  return rows.map((row) => ({ ...row, capacity: RUNNER_SLOTS }));
 }
 
 export async function runnerTaskSlots(store: Db, now: number, seenAfter: number) {

@@ -158,7 +158,6 @@ export async function probeAgentModels(
     const envelope = row!.envelope as { payload: string };
     const verified = checkRunnerCommand(envelope, {
       agentRules: runnerAgentRules,
-      allowedRepositories: [],
       accountBindings: new Set([named.bindingId]),
       claimCommand: () => true,
       runnerId,

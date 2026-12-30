@@ -23,7 +23,7 @@ for (const intake of [false, true])
     const { db, close } = await tempStore();
     try {
       const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-      await pair("hetzner-01", 3, null, "none");
+      await pair("hetzner-01", "none");
       await queue("item");
       if (intake)
         await seed(db, (q) =>
@@ -71,7 +71,7 @@ test("a new item whose owner's only runner is full asks for an issue VM", async 
   const { db, close } = await tempStore();
   try {
     const { pair, queue, pass, workspace, userId } = await workspaceWithRunners(db);
-    const owner = await pair("owner", 1, null, "issue_vm");
+    const owner = await pair("owner", "issue_vm");
     await recordRunnerHostStatus(db, owner, { runnerVersion: CURRENT_RUNNER_RELEASE }, NOW);
     await queue("busy");
     expect(await pass()).toEqual(["busy"]);

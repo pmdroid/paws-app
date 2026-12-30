@@ -3082,9 +3082,6 @@ a.visual-review-frame:focus-visible {
   font-size: var(--t-meta);
   font-weight: 400;
 }
-.runner-detail .runner-consent {
-  font-weight: 400;
-}
 .runner-detail .runner-history :is(th, td) {
   height: var(--row);
   padding: 5px var(--s-3) 5px 0;

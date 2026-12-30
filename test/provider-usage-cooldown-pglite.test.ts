@@ -21,7 +21,7 @@ import {
 import { bindingReadinessSteps } from "../src/runner-placement";
 import { tempStore } from "./pglite";
 import { seed, seedCredential } from "./pglite-fixtures";
-import { REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
+import { workspaceWithRunners } from "./runner-slot-fixture";
 
 const NOW = 1_800_000_000_000;
 const cleanup: (() => unknown)[] = [];
@@ -92,7 +92,7 @@ test("placement holds a spent account until the reset, then offers it again", as
   const { db, close } = await tempStore();
   cleanup.push(close);
   const { pair, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("usage-runner", 1, [REPOSITORY]);
+  const runnerId = await pair("usage-runner");
   const spent = await db.transaction((q) =>
     createAgentAccountSteps(q, {
       ownerUserId: userId,
@@ -133,7 +133,7 @@ async function spentAccount() {
   const secretsDir = mkdtempSync(join(tmpdir(), "extra-usage-"));
   cleanup.push(close, () => rmSync(secretsDir, { recursive: true, force: true }));
   const { pair, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("usage-runner", 1, [REPOSITORY]);
+  const runnerId = await pair("usage-runner");
   const spent = await db.transaction((q) =>
     createAgentAccountSteps(q, {
       ownerUserId: userId,

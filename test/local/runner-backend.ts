@@ -324,18 +324,9 @@ export async function probeRunnerBackend(
         ),
       )
     )[0]?.at;
-    await work.heartbeat(
-      selectedRunnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-    );
+    await work.heartbeat(selectedRunnerId, {}, undefined, undefined, undefined, undefined, [
+      { runId: command.runId, generation: command.generation, commandId: command.id },
+    ]);
     await setRunner(selectedRunnerId, { lastSeenAt: lastSeen ?? null });
   }
   async function drainCancels(selectedRunnerId: string) {
@@ -356,7 +347,6 @@ export async function probeRunnerBackend(
           runnerId: selectedRunnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           accountBindings: new Set(
             (await listAgentBindings(db, workspace.id))
               .filter((binding) => binding.runnerId === selectedRunnerId)

@@ -127,7 +127,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     eventKey: Buffer.alloc(32, 7),
   });
   boundHeartbeat(db, work);
-  await work.heartbeat(runnerId, 8);
+  await work.heartbeat(runnerId);
   const main = await git(["-C", source, "rev-parse", "HEAD"]);
   const refCalls: string[] = [];
   writeFileSync(join(source, "feature.txt"), "runner work\n");
@@ -231,7 +231,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const handled = new Set<string>();
   const runner = (async () => {
     while (!sim.stopped) {
-      await work.heartbeat(runnerId, 8);
+      await work.heartbeat(runnerId);
       for (const envelope of await work.commands(runnerId)) {
         const command = envelope.payload as RunnerCommand;
         if (handled.has(command.id)) continue;

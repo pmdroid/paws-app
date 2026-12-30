@@ -147,13 +147,9 @@ sudo install -o root -g paws-runner -m 0640 /dev/stdin /etc/paws-runner/config.j
 JSON
 ```
 
-`controlPlaneUrl` is the HTTPS or [plain HTTP](#plain-http) origin the runner joins and works through: `PAWS_RUNNER_ENROLLMENT_URL` when Paws has a [private enrollment address](#a-private-enrollment-address), and the dashboard's origin otherwise. With a private CA, add its PEM certificate as `serverCa`; an `http://` address takes none. The URL contains only the scheme, hostname and optional port. Workspace admins choose a runner's repositories on its runner page: All repositories, or a list of the workspace's repositories. A new runner starts with All repositories, whether it was added with **Add a machine** or **Create VM**. Paws keeps that choice; heartbeats never change it.
+`controlPlaneUrl` is the HTTPS or [plain HTTP](#plain-http) origin the runner joins and works through: `PAWS_RUNNER_ENROLLMENT_URL` when Paws has a [private enrollment address](#a-private-enrollment-address), and the dashboard's origin otherwise. With a private CA, add its PEM certificate as `serverCa`; an `http://` address takes none. The URL contains only the scheme, hostname and optional port.
 
-The host may also limit itself with an optional `allowedRepositories` list of exact GitHub `owner/repository` names in its config. The runner refuses any other repository, and `runner enroll` refuses an empty list, because a runner with one refuses every run. A runner takes an item only when its page setting and, when the host has one, its host config allow the item's repository, matched case-insensitively. The runner page shows the host config's list when the host reports one.
-
-When no runner the delegator may use allows an item's repository, by either list, Paws asks in the item's Linear session which list to fix instead of waiting: the question names the runner, the list that refuses and the fix, with **Retry** and **Stop**. Fixing either list answers it as Retry on its own. See [Linear agent sessions](linear-agent-sessions.md#when-work-is-waiting).
-
-The runner sizes the most simultaneous tasks this host accepts from its resources: one slot per 2 CPUs and 4 GiB of memory, the smaller of the two, from 1 to 16. It reads the CPUs the process may use and the total memory once when the daemon starts and logs one line such as `runner slots 6 from 12 CPUs and 31 GiB`. The install command and Create VM write no `concurrency`, so new runners size themselves. `concurrency` in the config, from 1 to 16, overrides the sizing; runners that already have it keep their value. Each task has its own private workspace. The value is the host's ceiling: change it in `/etc/paws-runner/config.json` and restart `paws-runner.service` to apply it. An issue VM always runs one item. A VM host runs as many VMs as Workspace › Virtual machines allows it. Pull request merges remain serialized.
+An issue VM runs one item: the one Paws made it for. A VM host runs as many VMs as Workspace › Virtual machines allows it, and no work itself. Each task has its own private workspace. Pull request merges remain serialized.
 
 `conversationConcurrency` sets simultaneous conversation turns, from 0 to 16, with a default of 2. These turns answer a person without taking a work slot. `0` disables them. Change it in `/etc/paws-runner/config.json` and restart `paws-runner.service`.
 
@@ -182,7 +178,7 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
 2. Select **Add a machine**, enter a name, then select **Create command**.
-3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, removes a `serverCa` that Paws no longer gives, and keeps every other key, such as `allowedRepositories` and `concurrency`.
+3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, removes a `serverCa` that Paws no longer gives, and keeps every other key, such as `conversationConcurrency`.
 4. Make the machine a VM host. This builds the base disk, which takes a while, and restarts the runner ([set up a VM host](../deploy/issue-vm/README.md#set-up-a-vm-host)):
 
    ```sh

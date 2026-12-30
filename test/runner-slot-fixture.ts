@@ -7,8 +7,6 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerCapacity,
-  recordRunnerRepositories,
   type RunnerHostRefusal,
   type Db,
 } from "../src/db";
@@ -41,12 +39,7 @@ export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
       .insert(q.t.workspaceRepository)
       .values({ workspaceId: workspace.id, repository: repoName, teamId: "team" }),
   );
-  const pair = async (
-    name: string,
-    slots: number,
-    repositories: string[] | null,
-    isolation: "none" | "issue_vm" = "issue_vm",
-  ) => {
+  const pair = async (name: string, isolation: "none" | "issue_vm" = "issue_vm") => {
     const id = workspaceId();
     await seed(
       db,
@@ -64,8 +57,6 @@ export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
         }),
       (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: id, agent: "claude" }),
     );
-    await recordRunnerCapacity(db, id, slots, undefined, undefined, NOW);
-    await recordRunnerRepositories(db, id, repositories, NOW);
     await bindFixtureAccounts(db, id);
     return id;
   };
@@ -92,12 +83,15 @@ export async function workspaceWithRunners(db: Db, repoName = REPOSITORY) {
       q.orm.update(q.t.workItem).set({ ownerUserId: userId }).where(eq(q.t.workItem.id, id)),
     );
   };
-  const pass = (reported: RunnerHostRefusal[][] = []) =>
+  const pass = (
+    reported: RunnerHostRefusal[][] = [],
+    agentFor: (itemId: string) => string = () => "claude",
+  ) =>
     dispatch(db, {
       now: NOW,
       admission: workspaceAdmission(db),
       itemRunners: (q, itemId) =>
-        itemRunnerVerdictsSteps(q, db, { itemId, agent: "claude", now: NOW }),
+        itemRunnerVerdictsSteps(q, db, { itemId, agent: agentFor(itemId), now: NOW }),
       onRunnerHostRefusals: (refusals) => reported.push([...refusals]),
     });
   return { pair, queue, pass, workspace, userId };

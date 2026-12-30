@@ -4,16 +4,12 @@ import type { Q, Steps } from "./db";
 import { readRequiredAccountsSteps } from "./required-accounts";
 import { workPayerSteps, type WorkPayer } from "./work-payer";
 
-type PolicyRunner = { ownerId: string; isolation: string };
-
 export type WorkAccountPolicy = {
   payer: AccountHolder;
-  // Invariant: Null means that new work may run on the runner.
-  runnerRefusal(runner: PolicyRunner): "personal" | "not-yours" | null;
-  carriesPayer(runner: Pick<PolicyRunner, "ownerId">): boolean;
+  carriesPayer(runner: { ownerId: string }): boolean;
   // Invariant: The one test of the payer's kind: a workspace key, or a member's own account.
   paysAs(account: { ownerUserId: string | null }): boolean;
-  // Invariant: Ask this only for an account that is bound to an allowed runner.
+  // Invariant: Ask this only for an account that is bound to the runner of an issue VM.
   mayPay(account: {
     ownerUserId: string | null;
     agent: string;
@@ -51,13 +47,13 @@ function* requiredTypesSteps(q: Q, workspaceId: string, itemId?: string) {
     : types;
 }
 
-/* Why: The one place that decides whose agent account pays for work and which runners may take it. It reads inside the caller's transaction, so placement and its admission check get the same answer. */
+/* Why: The one place that decides whose agent account pays for work. It reads inside the caller's transaction, so placement and its admission check get the same answer. */
 export function* workAccountPolicySteps(
   q: Q,
   input: { workspaceId: string; requesterId: string | null; itemId?: string },
 ): Steps<WorkAccountPolicy> {
   const { workspaceId, requesterId } = input;
-  const carriesPayer = (runner: Pick<PolicyRunner, "ownerId">) =>
+  const carriesPayer = (runner: { ownerId: string }) =>
     requesterId !== null && runner.ownerId === requesterId;
   // Why: Without a requester this is upkeep, such as a model probe or an alert, and no work to refuse.
   const workspace = (yield* workPayerSteps(q, workspaceId, input.itemId)) === "workspace";
@@ -70,9 +66,6 @@ export function* workAccountPolicySteps(
   return {
     paysAs,
     payer: { workspaceId, ownerUserId: workspace ? null : requesterId, types, workspace },
-    // Invariant: Work runs only in a VM made for it. A personal runner keeps the turn it has and takes no other.
-    runnerRefusal: (runner) =>
-      runner.isolation === "issue_vm" ? null : carriesPayer(runner) ? "personal" : "not-yours",
     carriesPayer,
     /* Why: A VM carries the accounts of the member it was made for. When its item passes to another member, that VM and those accounts finish the work, so any member's account counts here. */
     mayPay: (account) =>

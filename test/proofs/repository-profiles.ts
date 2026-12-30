@@ -49,7 +49,7 @@ export default {
   },
   async run(proof) {
     const { pair } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     const snapshot = async (issue: TestIssue) => {
       const runId = (await proof.item(issue))?.currentRunId;

@@ -25,7 +25,7 @@ async function fixture(isolation: "none" | "issue_vm" = "issue_vm") {
   const { db, close } = await tempStore();
   closers.push(close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("vm", 1, null, isolation);
+  const runnerId = await pair("vm", isolation);
   for (const agent of ["codex", "opencode"]) await signInFixtureRunner(db, runnerId, agent);
   await bindFixtureAccounts(db, runnerId);
   await queue("one");

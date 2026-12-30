@@ -126,7 +126,7 @@ async function fixture() {
       throw new Error("This fixture does not return a candidate");
     },
   });
-  for (const id of [agentbox, goldbox]) await work.heartbeat(id, 1);
+  for (const id of [agentbox, goldbox]) await work.heartbeat(id);
   let sequence = 0;
   const item = async (held = false) => {
     const id = `acme-${++sequence}`;
@@ -203,7 +203,7 @@ async function fixture() {
     },
     heartbeat: async (id: string) => {
       await boundPlacementAccounts(store);
-      return work.heartbeat(id, 1);
+      return work.heartbeat(id);
     },
   };
 }

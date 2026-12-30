@@ -42,7 +42,7 @@ export default {
     const db = proof.store;
     const pawsRoot = process.env.PAWS_HOME!;
     const { workspace, userId, pair } = await workspaceWithRunners(db, ACME.repository);
-    runnerId = await pair("a", 1, null);
+    runnerId = await pair("a");
     const principal = {
       workspaceId: workspace.id,
       userId,

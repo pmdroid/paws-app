@@ -119,7 +119,7 @@ test("a start that fails after its reservation leaves the slot for the next item
   const restore = setJournalSink((line) => lines.push(line));
   try {
     const { pair, queue, pass } = await workspaceWithRunners(db);
-    await pair("only", 1, null);
+    await pair("only");
     for (const id of ["bad", "good"]) await queue(id);
     await failWrites(db, "AFTER INSERT ON scheduler_admission", "WHEN (NEW.item_id = 'bad')");
     try {
@@ -131,7 +131,7 @@ test("a start that fails after its reservation leaves the slot for the next item
       lines.filter((line) => line.includes("bad") && line.includes("injected write failure")),
     ).toHaveLength(1);
     expect((await listJobs(db)).map((job) => job.payload)).toMatchObject([{ itemId: "good" }]);
-    await pair("spare", 1, null);
+    await pair("spare");
     expect(await pass()).toEqual(["bad"]);
   } finally {
     restore();

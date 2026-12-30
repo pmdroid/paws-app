@@ -143,7 +143,6 @@ export * from "./runner-runtimes";
 export * from "./skills";
 export * from "./hooks";
 export * from "./workspace-agents";
-export * from "./runner-repositories";
 export * from "./runner-agents";
 export * from "./halt";
 export * from "./restart";

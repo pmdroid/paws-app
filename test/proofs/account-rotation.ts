@@ -55,7 +55,7 @@ items:
   async run(proof) {
     const db = proof.store;
     const { pair, workspace, userId } = await workspaceWithRunners(db, ACME.repository);
-    const runnerId = await pair("rotation-runner", 1, [ACME.repository]);
+    const runnerId = await pair("rotation-runner");
     await seed(db, (q) => q.orm.update(q.t.agentAccount).set({ enabled: 0 }));
     const account = await db.transaction((q) =>
       createAgentAccountSteps(q, {

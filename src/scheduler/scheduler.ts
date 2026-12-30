@@ -363,11 +363,10 @@ function hostRefusals(verdicts: readonly ItemRunnerVerdicts[]): RunnerHostRefusa
         entry.all = false;
         continue;
       }
-      entry.refusals.set(`${repository}:${answer.hostConfig}`, {
+      entry.refusals.set(repository, {
         runnerId: answer.id,
         runnerName: answer.name,
         repository,
-        kind: answer.hostConfig,
         agent,
       });
     }

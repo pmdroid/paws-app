@@ -92,7 +92,7 @@ async function fixture() {
         : undefined,
   });
   const add = async (name: string, extraUsage = 0) => {
-    const runnerId = await pair(name, 1, null);
+    const runnerId = await pair(name);
     const bindingId = await db.transaction(function* (q) {
       const account = yield* createAgentAccountSteps(q, {
         ownerUserId: userId,

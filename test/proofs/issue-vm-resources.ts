@@ -37,7 +37,7 @@ export default {
   async run(proof) {
     const db = proof.store;
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    const host = await pair("vm-host", 4, []);
+    const host = await pair("vm-host");
     await db.run((q) =>
       recordRunnerHostStatusSteps(
         q,

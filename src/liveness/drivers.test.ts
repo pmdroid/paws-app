@@ -41,7 +41,7 @@ async function fixture() {
   };
   const startRunner = async (itemId: string) => {
     const { run } = await beginImplementRun(db, itemId, NOW);
-    const runnerId = await pair("box", 1, [REPOSITORY]);
+    const runnerId = await pair("box");
     await seed(
       db,
       (q) =>

@@ -245,7 +245,7 @@ test.each([true, false])(
     });
     try {
       const { pair, queue } = await workspaceWithRunners(db);
-      if (shared) await pair("box", 2, null, "none");
+      if (shared) await pair("box", "none");
       await queue("busy");
       await applyWorkItemEvent(db, "busy", "dispatched", { now: NOW });
       await queue("waiting");

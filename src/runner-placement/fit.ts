@@ -24,7 +24,6 @@ import {
   modelsNotProbedReason,
   recentFinishedAgentModelProbesSteps,
   runnerAccountUnsupportedSteps,
-  runnerRepositoryRefusalSteps,
   runnerSlotFreeSteps,
   slotWaitRunnersSteps,
   type RunnerCapacityWaitState,
@@ -99,18 +98,6 @@ type SignInInput = {
   role?: "implementer" | "reviewer";
   catalog?: boolean;
 };
-
-export function* repositoryRejectionSteps(
-  q: Q,
-  runnerId: string,
-  repository: string,
-): Steps<string | null> {
-  const refusal = yield* runnerRepositoryRefusalSteps(q, runnerId, repository);
-  if (!refusal) return null;
-  return refusal.list === "admin"
-    ? "repository not allowed on the runner's page"
-    : "repository not allowed in the runner's host config";
-}
 
 export function* runnerModelCatalogSteps(
   q: Q,
@@ -431,7 +418,6 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
     now: input.now,
     includeRevoked: true,
   });
-  const repositoryRefusals = new Map<string, string | null>();
   const accountFits = new Map<string, AccountFit | AccountRefusal>();
   const runners: ItemRunnerVerdict[] = [];
   for (const runner of eligible) {
@@ -456,19 +442,6 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
             ? "sign-in"
             : null,
           eligibleRefusalCode(runner.reason),
-        ),
-      );
-      continue;
-    }
-    const refused = repository ? yield* repositoryRejectionSteps(q, runner.id, repository) : null;
-    if (repository) repositoryRefusals.set(runner.id, refused);
-    if (refused) {
-      runners.push(
-        verdict(
-          refused,
-          (yield* runnerRepositoryRefusalSteps(q, runner.id, repository!))?.list === "host"
-            ? "repository"
-            : null,
         ),
       );
       continue;
@@ -505,7 +478,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
         : {}),
     });
   }
-  const precomputed: PlacementPrecomputed = { eligible, repositoryRefusals, accountFits };
+  const precomputed: PlacementPrecomputed = { eligible, accountFits };
   return { repository, runners, precomputed };
 }
 

@@ -61,7 +61,6 @@ function context(overrides: Partial<RunnerCommandVerifier> = {}): RunnerCommandV
     runnerId: common.runnerId,
     workspaceId: common.workspaceId,
     now: 1500,
-    allowedRepositories: ["ACME/PROJECT"],
     claimCommand(id) {
       if (claimed.has(id)) return false;
       claimed.add(id);
@@ -239,13 +238,8 @@ const checks = {
   carried: ["lint"],
 } satisfies RunnerCommand;
 
-test("checks are accountless and their repository must be allowed", () => {
+test("checks are accountless", () => {
   expect(runnerCommandAccount(RunnerCommandSchema.parse(checks))).toBeNull();
-  expect(checkRunnerCommand(sent(checks), context({ allowedRepositories: [] }))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/project",
-  });
   for (const field of [
     "profile",
     "account",
@@ -405,18 +399,6 @@ test.each([
   { now: Number.NaN, reason: "not_yet_valid" },
 ])("command time bounds reject $reason", ({ now, reason }) => {
   expect(checkRunnerCommand(sent(), context({ now }))).toEqual({ ok: false, reason });
-});
-
-test("repositories outside the allowlist are refused", () => {
-  expect(checkRunnerCommand(sent(), context({ allowedRepositories: ["acme/another"] }))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/project",
-  });
-});
-
-test("a runner without an allowlist accepts every repository", () => {
-  expect(checkRunnerCommand(sent(), context({ allowedRepositories: undefined })).ok).toBe(true);
 });
 
 test("atomic replay claims reject duplicate commands and fail closed on storage failure", () => {
@@ -651,14 +633,7 @@ test("a signed probe_write helper names one repository and its probe path under 
     probe: { repository: "acme/web", path: ".agents/probes/no-raw-sql.ts" },
   };
   const bound = { now: 2000, accountBindings: new Set(["binding-ada"]) };
-  expect(
-    checkRunnerCommand(sent(write), context({ ...bound, allowedRepositories: ["ACME/WEB"] })),
-  ).toEqual({ ok: true, command: write });
-  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({
-    ok: false,
-    reason: "repository_denied",
-    repository: "acme/web",
-  });
+  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({ ok: true, command: write });
   for (const refused of [
     { ...write, account: undefined },
     { ...write, probe: undefined },

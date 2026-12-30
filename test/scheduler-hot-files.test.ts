@@ -576,8 +576,8 @@ test("an older waiter whose last runner slot goes to earlier work does not hold 
   const { db, close } = await tempStore();
   try {
     const { pair } = await workspaceWithRunners(db);
-    const full = await pair("full", 1, null);
-    const open = await pair("open", 1, null);
+    const full = await pair("full");
+    const open = await pair("open");
     await heldBehindHolder(db);
     await item(db, "other", ["src/other.ts"]);
     await setState(db, "holder", "merged");
@@ -619,9 +619,9 @@ test("a waiter whose runner fills during admission does not hold a newer item th
   const { db, close } = await tempStore();
   try {
     const { pair } = await workspaceWithRunners(db);
-    const first = await pair("first", 1, null);
-    const second = await pair("second", 1, null);
-    const third = await pair("third", 1, null);
+    const first = await pair("first");
+    const second = await pair("second");
+    const third = await pair("third");
     const [one, two, three] = ["src/one.ts", "src/two.ts", "src/three.ts"];
     await conflicted(db, [one, two, three]);
     await item(db, "holder", [one, two, three]);

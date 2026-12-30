@@ -34,8 +34,6 @@ const EVENT_BODY_LIMIT = 6 * CLOSEOUT_LIVE_OUTPUT_MAX_BYTES + 32_768;
 const heartbeat = RunnerHostStatusSchema.extend({
   filesystems: RunnerFilesystemsSchema.optional(),
   terminated: z.array(RunnerTerminationSchema).max(64).optional(),
-  capacity: z.number().int().min(1).max(16).optional(),
-  ceiling: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).optional(),
   skills: RunnerInstalledSkillsSchema.optional(),
   runtimes: RunnerInstalledRuntimesSchema.optional(),
@@ -48,11 +46,6 @@ const heartbeat = RunnerHostStatusSchema.extend({
   liveAfter: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
   accounts: RunnerAccountCapabilitySchema.optional(),
   signIns: RunnerSignInsSchema.optional(),
-  repositories: z
-    .array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/))
-    .max(256)
-    .nullable()
-    .optional(),
 });
 const grant = z.object({ commandId: id, generation });
 const event = z.object({
@@ -97,13 +90,10 @@ export function createRunnerWorkHttp(
         const raw = await readBoundedJson(request, WORK_BODY_LIMIT);
         const parsed = heartbeat.parse(raw);
         const {
-          capacity,
-          ceiling,
           skills,
           runtimes,
           agents,
           live,
-          repositories,
           terminated,
           liveAfter,
           accounts,
@@ -122,14 +112,11 @@ export function createRunnerWorkHttp(
         return jsonResponse(
           await work.heartbeat(
             runnerId,
-            capacity ?? 1,
             host,
-            ceiling,
             skills,
             runtimes,
             agents,
             live,
-            repositories,
             terminated,
             liveAfter,
             accounts,

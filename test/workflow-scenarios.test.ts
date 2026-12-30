@@ -420,14 +420,11 @@ async function runnerWorld() {
   await work.acknowledge("box", command.id);
   await work.heartbeat(
     "box",
-    1,
     host,
     undefined,
     undefined,
     undefined,
-    undefined,
     [{ runId: run.id, generation: 1 }],
-    undefined,
     [],
   );
   return { w, controller, run, command, host, workspaceId: workspace.id };
@@ -471,7 +468,7 @@ describe("runner control across Paws restarts", () => {
       await held();
       await controller().acknowledge("box", cancel.id);
       w.advance(cancel.expiresAt - w.now + RUNNER_LEASE_GRACE_MS + 1);
-      await controller().heartbeat("box", 1, host, undefined, undefined, undefined, undefined, [
+      await controller().heartbeat("box", host, undefined, undefined, undefined, [
         { runId: run.id, generation: 1 },
       ]);
       await w.stop();
@@ -484,14 +481,11 @@ describe("runner control across Paws restarts", () => {
 
       await controller().heartbeat(
         "box",
-        1,
         host,
         undefined,
         undefined,
         undefined,
-        undefined,
         [],
-        undefined,
         [{ runId: run.id, generation: 1, commandId: command.id }],
       );
       expect(await runnerCancelPending(w.db, "box")).toBe(false);
@@ -519,7 +513,7 @@ describe("runner control across Paws restarts", () => {
         else await w.stop();
         await w.start();
         await expect(controller().currentAsync(run.id, 1)).rejects.toThrow(RunnerWorkFencedError);
-        await controller().heartbeat("box", 1, {}, undefined, undefined, undefined, undefined, [
+        await controller().heartbeat("box", {}, undefined, undefined, undefined, [
           { runId: run.id, generation: 1 },
         ]);
         await expect(controller().currentAsync(run.id, 1)).rejects.toThrow(RunnerWorkFencedError);

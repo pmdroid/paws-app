@@ -97,14 +97,11 @@ async function fixture() {
     ) {
       return work.heartbeat(
         "box",
-        1,
         host,
         undefined,
         undefined,
         undefined,
-        undefined,
         live,
-        undefined,
         terminated,
         liveAfter,
       );

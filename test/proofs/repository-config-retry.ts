@@ -30,7 +30,7 @@ export default {
   agent: () => [],
   async run(proof) {
     const { pair } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     let status = 429;
     let reads = 0;

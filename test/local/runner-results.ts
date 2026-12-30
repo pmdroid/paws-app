@@ -107,7 +107,6 @@ export async function probeRunnerResults(root: string, observe: Observe) {
         runnerId,
         workspaceId: workspace.id,
         now: Date.now(),
-        allowedRepositories: ["fixture/repository"],
         claimCommand: () => true,
       });
       assert(verified.ok);
