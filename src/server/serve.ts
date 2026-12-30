@@ -1344,9 +1344,11 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     return send(stuckWorkContract, 200, report);
   }
   if (path === ALERTS_PATH && secrets.store) {
-    if (request.method !== "GET") return send(alertsContract, 405, { error: "Method not allowed" });
+    if (request.method !== "GET" && request.method !== "POST")
+      return send(alertsContract, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
       return send(alertsContract, 403, { error: "Workspace admin required." });
+    if (request.method === "POST") return Response.json({ probe: true });
     return send(
       alertsContract,
       200,
