@@ -340,7 +340,6 @@ describePglite((connect) => {
       slots: { used: 4, total: 2 },
       concurrency: { desired: 2, applied: 8, ceiling: 10 },
       conversations: { used: 1, total: 3 },
-      skills: [],
       runtimes: [],
       codingAgents: [],
     });

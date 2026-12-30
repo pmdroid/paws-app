@@ -27,7 +27,7 @@ test("installed agents retain models and public sign-in metadata", async () => {
     label: "Sample",
     signIns: [signIn],
     models: [{ id: "small", label: "Small", efforts: ["low", "high"] }],
-    supports: { accountRules: false, extraUsage: false, skills: true, hooks: true, review: true },
+    supports: { accountRules: false, extraUsage: false, hooks: true, review: true },
   };
   const body = { admin: false, agents: [agent] };
   expect(await send(agentsContract, 200, body).json()).toEqual(body);

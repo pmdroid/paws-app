@@ -23,7 +23,6 @@ import {
   assignRunnerWorkSteps,
   applyWorkItemEventSteps,
   availableRunnerIdentitySteps,
-  firstWorkspaceIdSteps,
   confirmRunnerWorkSteps,
   confirmRunnerWorkTeardownSteps,
   deleteRunnerWorkGrantsSteps,
@@ -46,8 +45,6 @@ import {
   insertRunnerEventSteps,
   insertRunnerWorkGrantSteps,
   lastInstanceHeartbeatSteps,
-  listSkillsSteps,
-  skillInUse,
   lockWorkRelationsSteps,
   loseRunnerWorkSteps,
   nextRoutineHealthCommandSteps,
@@ -59,14 +56,13 @@ import {
   recordCommandAccountSteps,
   providerAccountSteps,
   getRunProfileSteps,
-  recordRunAgentSetupSteps,
+  recordRunHooksSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
   recordRunnerCapacityWakingSteps,
   recordRunnerHostStatusSteps,
   recordRunnerRepositoriesSteps,
   recordRunnerRuntimesSteps,
-  recordRunnerSkillsSteps,
   creatingIssueVmAgentListSteps,
   runnerAgentCurrentVersionSteps,
   runnerCancelPendingSteps,
@@ -124,8 +120,6 @@ import {
   type RunnerAgentCredentialFiles,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
-  type RunnerInstalledSkill,
-  type RunnerSkill,
   RunnerAgentCredentialSchema,
   type RunnerAgentCredential,
   type RunnerCommandEnvelope,
@@ -212,17 +206,6 @@ export function createRunnerWork(options: {
   const ownAgents = options.agents ?? [];
   const now = options.now ?? Date.now;
   const undeliveredSignInAt = new Map<string, number>();
-  function* skillManifestSteps(q: Q): Steps<RunnerSkill[]> {
-    return (yield* listSkillsSteps(q))
-      .filter(skillInUse)
-      .map(({ name, version, sha256, sizeBytes, agents }) => ({
-        name,
-        version,
-        sha256,
-        sizeBytes,
-        agents,
-      }));
-  }
   function* reactivateIdleSteps(q: Q, runnerId: string | undefined) {
     if (runnerId === undefined) return null;
     return (yield* reactivateIdleDrainedRunnerSteps(q, runnerId, now())) ? runnerId : null;
@@ -556,10 +539,9 @@ export function createRunnerWork(options: {
     });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
     if (command.type !== "checks")
-      yield* recordRunAgentSetupSteps(q, {
+      yield* recordRunHooksSteps(q, {
         runId: command.runId,
         runnerId: command.runnerId,
-        agent: command.profile.agent,
         hooks:
           command.type === "run" && agentFacts(q, command.profile.agent)?.hooks
             ? [
@@ -1038,7 +1020,6 @@ export function createRunnerWork(options: {
       capacity = 1,
       host: RunnerHostSample = {},
       ceiling?: number,
-      installed?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
       reported?: readonly { runId: string; generation: number; renew?: false }[],
@@ -1079,8 +1060,6 @@ export function createRunnerWork(options: {
         const placementChanged =
           Object.values(host).some((value) => value !== undefined) &&
           (yield* recordRunnerHostStatusSteps(q, runnerId, host, at));
-        const skills: RunnerSkill[] | undefined = installed && (yield* skillManifestSteps(q));
-        if (installed) yield* recordRunnerSkillsSteps(q, runnerId, installed, at);
         if (runtimes) yield* recordRunnerRuntimesSteps(q, runnerId, runtimes, at);
         const known = ({ agent }: { agent: string }) => agentFacts(q, agent) !== undefined;
         if (accounts) accounts = { ...accounts, bindings: accounts.bindings.filter(known) };
@@ -1179,7 +1158,6 @@ export function createRunnerWork(options: {
           ...(terminated === undefined ? {} : { terminated: [...terminated] }),
           ...(offlineCredit === undefined ? {} : offlineCredit),
           ...(ceiling === undefined || concurrency === undefined ? {} : { concurrency }),
-          ...(skills === undefined ? {} : { skills }),
           ...(agentsList === undefined ? {} : { agents: agentsList }),
           firstHeartbeat: lastSeenAt === null,
           agentsInstalled,
@@ -1197,16 +1175,6 @@ export function createRunnerWork(options: {
           journalCaught(error, "control.heartbeat.onAgentsInstalled", null);
         });
       return heartbeat;
-    },
-    skillBundle(runnerId: string, name: string, version: string, durable = false) {
-      return store.run(function* (q) {
-        const { workspaceId } = yield* runnerSteps(q, runnerId);
-        if (durable && workspaceId !== (yield* firstWorkspaceIdSteps(q)))
-          throw new Error("Skill bundle is not registered.");
-        const skill = (yield* skillManifestSteps(q)).find((entry) => entry.name === name);
-        if (!skill || skill.version !== version) throw new Error("Skill bundle is not registered.");
-        return { ...skill, workspaceId };
-      });
     },
     issueGrant(input: { runnerId: string; runId: string; commandId: string; generation: number }) {
       return store.transaction(function* (q) {

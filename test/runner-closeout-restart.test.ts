@@ -255,7 +255,6 @@ async function fixture(
               undefined,
               undefined,
               undefined,
-              undefined,
               [{ runId: command.runId, generation: command.generation, commandId: command.id }],
             );
           if (command.type === "run" || command.type === "checks" || command.type === "review")

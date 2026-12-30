@@ -4,17 +4,6 @@ import { workflowContracts as routes } from "../src/settings";
 
 const ci = { ciFixAttempts: 1, source: { source: "environment", variable: "LIMIT" } };
 const brief = { template: null, defaultTemplate: "text", placeholders: ["title"] };
-const source = { kind: "git", url: "a/b", ref: "main", subfolder: "a" };
-const dates = { createdAt: 1, updatedAt: 2, removedAt: null };
-const pin = { name: "a", version: "1", sha256: "0", sizeBytes: 3, agents: ["a"] };
-const skills = {
-  skills: [{ ...dates, ...pin, source }],
-  rollouts: [],
-  updates: { a: "2" },
-  limitBytes: 10,
-  notice: "Saved",
-  projectRoots: { projects: {} },
-};
 const files = { repository: "a/b", path: "a", conflicts: 2, items: ["a"], held: true };
 const merging = {
   ...ci,
@@ -35,31 +24,14 @@ const queue = {
 };
 const findings = { grouping: true, groupingTime: "06:00" };
 const experimental = { prLabelTool: true, pullRequestArtifacts: true, notebookFlush: true };
-const hooks = { hooks: [], events: [], skills: [], limit: 1, limitBytes: 10 };
-const uploaded = { skill: "formatter", path: "hooks/fmt.sh", command: "fmt.sh" };
-const foundHook = {
-  id: "hook",
-  source: "hooks.json",
-  event: "after_edit",
-  label: "Format",
-  matcher: null,
-  command: "fmt",
-  timeoutSeconds: 10,
-  reason: null,
-};
-const found = [
-  { path: "fmt", name: "format", description: "Format changes", added: false, hooks: [foundHook] },
-];
+const hooks = { hooks: [], events: [], limit: 1 };
 const samples = {
   brief,
   saveBrief: brief,
   preview: { identifier: "A-1", text: "ok", total: 2, sections: [] },
   hooks,
-  changeHooks: { ...hooks, notice: "Uploaded", uploaded },
-  changeSkills: { ...skills, found },
+  changeHooks: { ...hooks, notice: "Added the hook." },
   groupFindings: findings,
-  skills,
-  saveSkills: skills,
   merging,
   saveMerging: merging,
   queue,

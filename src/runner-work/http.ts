@@ -1,7 +1,5 @@
 import { journalCaught } from "../journal";
 import { jsonResponse, readBoundedJson } from "../webhook-body";
-import type { RunFileObjects } from "../run-files";
-import { readSkillBundle } from "../skills";
 import { z } from "zod";
 import {
   CLOSEOUT_LIVE_OUTPUT_MAX_BYTES,
@@ -17,8 +15,6 @@ import {
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
   RunnerPackageStatusSchema,
-  RunnerInstalledSkillsSchema,
-  RunnerSkillSchema,
   RunnerSignInsSchema,
   withRejectedFields,
   withoutJournalTime,
@@ -37,7 +33,6 @@ const heartbeat = RunnerHostStatusSchema.extend({
   capacity: z.number().int().min(1).max(16).optional(),
   ceiling: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).optional(),
-  skills: RunnerInstalledSkillsSchema.optional(),
   runtimes: RunnerInstalledRuntimesSchema.optional(),
   agents: RunnerInstalledAgentsSchema.optional(),
   packages: RunnerPackageStatusSchema.optional(),
@@ -75,8 +70,6 @@ function* strippedFields(raw: unknown, parsed: unknown, prefix = ""): Generator<
 export function createRunnerWorkHttp(
   work: RunnerWork,
   options: {
-    skillsRoot?: string;
-    skillObjects?: RunFileObjects;
     log?: (line: string) => void;
   } = {},
 ) {
@@ -99,7 +92,6 @@ export function createRunnerWorkHttp(
         const {
           capacity,
           ceiling,
-          skills,
           runtimes,
           agents,
           live,
@@ -125,7 +117,6 @@ export function createRunnerWorkHttp(
             capacity ?? 1,
             host,
             ceiling,
-            skills,
             runtimes,
             agents,
             live,
@@ -143,20 +134,6 @@ export function createRunnerWorkHttp(
           await readBoundedJson(request, WORK_BODY_LIMIT),
         );
         return jsonResponse(await work.refreshCredential(runnerId, input));
-      }
-      const download = /^\/v1\/skills\/([^/]+)\/([^/]+)$/.exec(path);
-      if (download && request.method === "GET" && options.skillsRoot) {
-        const skill = await work.skillBundle(
-          runnerId,
-          RunnerSkillSchema.shape.name.parse(decodeURIComponent(download[1]!)),
-          RunnerSkillSchema.shape.version.parse(decodeURIComponent(download[2]!)),
-          options.skillObjects !== undefined,
-        );
-        const file = await readSkillBundle(options.skillsRoot, skill, options.skillObjects);
-        if (file === null) return jsonResponse({ error: "Skill bundle is missing." }, 404);
-        return new Response(file, {
-          headers: { "content-type": "application/gzip", "cache-control": "no-store" },
-        });
       }
       const acknowledgment = /^\/v1\/commands\/([^/]+)\/ack$/.exec(path);
       if (acknowledgment && request.method === "POST") {

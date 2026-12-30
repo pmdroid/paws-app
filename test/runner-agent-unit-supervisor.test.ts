@@ -20,7 +20,6 @@ import {
   openRunnerAccountHome,
   publishRunnerJob,
   resetUnknownAgentUnits,
-  RUNNER_SKILLS_ENV,
   type RunnerJob,
   type RunnerSystemctl,
 } from "../src/runner-execution";
@@ -29,7 +28,6 @@ const roots: string[] = [];
 const pids: number[] = [];
 const id = "01K00000000000000000000000";
 const unit = `paws-agent@${id}.service`;
-const skillsPath = "/var/lib/paws-runner/skills/sets/01K00000000000000000000001";
 
 afterEach(() => {
   for (const pid of pids.splice(0)) {
@@ -155,7 +153,6 @@ function setup(
     ...(shared?.jobs ?? {}),
     ...(shared?.agentHome ? { agentHome: shared.agentHome } : {}),
     systemctl: fake.systemctl,
-    skills: { prepareHome() {}, hold: () => skillsPath, release() {} },
   });
   return { root, fake, supervisor, envFile: join(root, `${id}.env`) };
 }
@@ -170,9 +167,8 @@ test("a turn starts its unit with an environment file and stops it through syste
   expect(statSync(envFile).mode & 0o7777).toBe(0o600);
   const lines = readFileSync(envFile, "utf8").trimEnd().split("\n");
   expect(lines[0]).toBe("PAWS_RESUME=");
-  expect(lines[1]).toBe(`${RUNNER_SKILLS_ENV}=${skillsPath}`);
-  expect(lines[2]).toMatch(new RegExp(`^PAWS_[A-Z_]+=[0-9a-f]{16}/${id}$`));
-  expect(lines.slice(3)).toEqual(
+  expect(lines[1]).toMatch(new RegExp(`^PAWS_[A-Z_]+=[0-9a-f]{16}/${id}$`));
+  expect(lines.slice(2)).toEqual(
     existsSync("/run/paws-agent-docker")
       ? ["DOCKER_HOST=unix:///run/paws-agent-docker/docker.sock"]
       : [],

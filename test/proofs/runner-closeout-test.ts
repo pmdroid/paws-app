@@ -103,7 +103,6 @@ export default {
                   undefined,
                   undefined,
                   undefined,
-                  undefined,
                   [{ runId, generation: 2 }],
                 );
                 assert.equal(reply.leases[0]?.expiresAt, now + RUNNER_LEASE_MS);

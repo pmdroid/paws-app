@@ -123,7 +123,6 @@ export function* eligibleRunnersSteps(q: Q, input: EligibleRunnersInput): Steps<
                 "exhausted",
                 "provider-restricted",
                 "unsupported-model",
-                "runner-fault",
                 "runtime-unavailable",
               ].includes(readiness.reason)
             )

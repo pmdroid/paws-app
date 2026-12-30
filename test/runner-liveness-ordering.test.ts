@@ -102,7 +102,6 @@ async function fixture() {
         undefined,
         undefined,
         undefined,
-        undefined,
         live,
         undefined,
         terminated,

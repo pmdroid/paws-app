@@ -14,7 +14,7 @@ export function instructionsFeedback(view: {
 export function instructionsLoading(
   error: string | null,
   loading: string,
-  action: "data-brief" | "data-skill" | "data-hook",
+  action: "data-brief" | "data-hook",
 ): string {
   return `<div class="settings-list">${
     error

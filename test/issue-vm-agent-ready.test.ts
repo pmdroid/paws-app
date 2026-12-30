@@ -150,7 +150,7 @@ async function world(agent: string = AGENT) {
   });
   const no = undefined;
   const beat = async (agents: RunnerInstalledAgent[]) =>
-    (await work.heartbeat(runnerId, 1, {}, no, no, no, agents)).agents;
+    (await work.heartbeat(runnerId, 1, {}, no, no, agents)).agents;
   const nextTurn = (implementer: string, reviewer = implementer, runner?: NewVmRunner) =>
     db.transaction((q) =>
       placeAndReportIssueVmSteps(

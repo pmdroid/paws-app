@@ -13,7 +13,6 @@ export default [
   "plugin-settings",
   "plugins",
   "db",
-  "skills",
   "workspace",
   "runner-transcript-config",
 ];

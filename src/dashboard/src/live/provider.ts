@@ -50,7 +50,7 @@ import {
   listVisualReviewMarksForQuestionsSteps,
   listVisualReviewsForItemsSteps,
   listWorkItemEventRowsForItemsSteps,
-  runAgentSetupsSteps,
+  runHooksSteps,
   runnerWorkActiveForRunsSteps,
   runRunnerNamesSteps,
   runProfilesSteps,
@@ -2157,7 +2157,7 @@ async function runsFor(
       agentName: (agent: string) => agentName(q, agent),
       turns: yield* listLinearTurnsForItemsSteps(q, [...attempts.keys()]),
       pauses: yield* usagePausesSteps(q, ids),
-      setups: yield* runAgentSetupsSteps(q, ids),
+      setups: yield* runHooksSteps(q, ids),
       runners: yield* runRunnerNamesSteps(q, ids),
       profiles: yield* runProfilesSteps(q, ids),
     };
@@ -2214,14 +2214,7 @@ async function runsFor(
       ...(pause ? { usagePause: pause } : {}),
       ...(setup
         ? {
-            setup: {
-              skills: setup.skills.map((skill) => ({
-                name: skill.name,
-                version: skill.version,
-                installing: skill.status === "pending",
-              })),
-              hooks: setup.hooks,
-            },
+            setup: { hooks: setup.hooks },
           }
         : {}),
       ...(route ? { route } : {}),

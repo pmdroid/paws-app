@@ -194,10 +194,6 @@ export function queueHeading(queue: StatusQueuePosition): string {
   return until ? `${waiting.text} until ${until}` : waiting.text;
 }
 
-export function skillVersionLabel(version: string): string {
-  return /^[0-9a-f]{40}$/.test(version) ? version.slice(0, 7) : version;
-}
-
 export function clock24(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -221,10 +217,6 @@ export function parseEngineUrl(input: string): string | null {
   }
   if (!HTTP.has(url.protocol) || url.username || url.password) return null;
   return url.toString();
-}
-
-export function waitingLabel(tasks: number, runner: string): string {
-  return `Waiting for ${tasks} running ${tasks === 1 ? "item" : "items"} on ${runner}`;
 }
 
 export function plainTask(text: string): string {

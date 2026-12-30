@@ -6,7 +6,6 @@ export const S3_OBJECT_PREFIXES = {
   agentSessions: "paws/agent-sessions",
   evidence: "paws/evidence",
   closeoutEvidence: "paws/closeout-evidence",
-  skills: "paws/skills",
   runnerFiles: "paws/runner-files",
   shared: "paws/shared",
   runBundles: "paws/run-bundles",

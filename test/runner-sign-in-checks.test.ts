@@ -315,7 +315,7 @@ test("a delayed runtime failure cannot block a newer successful sign-in check", 
   ).toEqual(["ok"]);
 });
 
-test("a successful login check cannot clear a skills fault from a work command", async () => {
+test("a successful login check cannot clear a runner fault from a work command", async () => {
   const f = await fixture();
   const runnerId = await f.runner("active", f.now(), ["codex"]);
   await f.health.refresh();

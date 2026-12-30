@@ -160,7 +160,7 @@ test("checks renew after the old turn is fenced and are fenced when they disappe
     const { runId, generation } = f.command;
     const named = [{ runId, generation }];
     const beat = (live: typeof named) =>
-      f.work.heartbeat(f.runnerId, 1, {}, undefined, undefined, undefined, undefined, live);
+      f.work.heartbeat(f.runnerId, 1, {}, undefined, undefined, undefined, live);
     await expect(f.work.currentAsync(runId, generation - 1)).rejects.toThrow("fenced");
     for (let period = 0; period < 3; period++) {
       f.clock.at += RUNNER_LEASE_MS;
@@ -189,7 +189,6 @@ test("a heartbeat 70 s late for a run the runner reports, on a full runner, rene
           undefined,
           undefined,
           undefined,
-          undefined,
           running(f.run.id),
         )
       ).fenced,
@@ -207,7 +206,6 @@ test("a heartbeat 70 s late for a run the runner reports, on a full runner, rene
       f.runnerId,
       1,
       {},
-      undefined,
       undefined,
       undefined,
       undefined,
@@ -236,16 +234,7 @@ test("the same late run on a full runner is fenced when the runner does not repo
   const f = await fixture();
   try {
     f.clock.at += 60_000 + 70_000;
-    const reply = await f.work.heartbeat(
-      f.runnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-    );
+    const reply = await f.work.heartbeat(f.runnerId, 1, {}, undefined, undefined, undefined, []);
     expect(reply.fenced).toEqual(running(f.run.id));
     expect(reply.leases).toEqual([]);
     expect(await f.grants()).toBe(0);
@@ -269,16 +258,7 @@ test("a runner that does not report its work keeps today's rule: a full runner i
 test("a run reported earlier but left out of the latest report gets no grace on a full runner", async () => {
   const f = await fixture();
   try {
-    await f.work.heartbeat(
-      f.runnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      running(f.run.id),
-    );
+    await f.work.heartbeat(f.runnerId, 1, {}, undefined, undefined, undefined, running(f.run.id));
     await seed(f.db, (q) =>
       q.orm
         .update(q.t.runner)

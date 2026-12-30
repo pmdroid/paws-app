@@ -362,13 +362,12 @@ const runtime = await openRunnerRuntime({
   daemon: {
     ...acceptedBundles(publishingTo(origin, "refs/heads/paws/paws-1")),
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       await services.work.heartbeat(
         adminRunnerId,
         1,
         { runnerVersion: "9.0.0" },
         undefined,
-        skills,
         runtimes,
         agents,
         live,
@@ -378,7 +377,6 @@ const runtime = await openRunnerRuntime({
         1,
         { runnerVersion: "9.0.0" },
         undefined,
-        skills,
         runtimes,
         agents,
         live,

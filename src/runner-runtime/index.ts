@@ -42,7 +42,6 @@ import {
   readRunnerResultRange,
   removeRunnerJob,
   type RunnerBrokerClient,
-  type RunnerSkillInstaller,
   type RunnerSpool,
   type RunnerResults,
 } from "../runner-execution";
@@ -276,7 +275,6 @@ export async function openRunnerRuntime(options: {
   repositoryRoot: string;
   home: string;
   broker?: RunnerBrokerClient;
-  skills?: RunnerSkillInstaller;
   agents?: RunnerAgents;
   onFinishedRuns?: (runIds: readonly string[]) => void;
   networkGit?: Parameters<typeof createRunnerRepositories>[0]["networkGit"];
@@ -305,7 +303,6 @@ export async function openRunnerRuntime(options: {
       stateRoot: join(options.root, "workers"),
       spool: options.spool,
       results: options.results,
-      skills: options.skills,
       restoreCredentials: (id) => options.daemon.restoreCredentials?.(id),
       prepareCredentials: async (id) => options.daemon.prepareCredentials?.(id),
     });
@@ -1542,7 +1539,6 @@ export async function openRunnerRuntime(options: {
         }
         // Why: Paws renews only the work named here, so a restart that lost a command fences it.
         const response = await options.daemon.heartbeat(
-          options.skills?.installed(),
           runtimes.installed(),
           agents,
           [
@@ -1582,11 +1578,6 @@ export async function openRunnerRuntime(options: {
             journalCaught(error, "runner-runtime.pulse.apply", null);
             report(error);
           }
-        // Why: Downloads can take longer than a heartbeat, so they run beside the lease renewal.
-        if (response.skills && options.skills)
-          void options.skills
-            .sync(response.skills)
-            .catch(journalRejection("runner-runtime.pulse.sync", report, null));
         const observed = monotonic();
         if (unreachable) {
           for (const retry of resultRetries.values()) retry.at = 0;

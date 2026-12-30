@@ -117,8 +117,6 @@ export interface RunAgentOptions {
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
-  // Why: The folder that holds each agent's versioned skill folder.
-  agentSkills?: string;
   workspaceHooks?: readonly TurnHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;

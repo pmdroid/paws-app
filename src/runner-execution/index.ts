@@ -15,12 +15,7 @@ export {
   type RunnerSpool,
 } from "./spool";
 export type { RunnerBrokerClient } from "./broker";
-export {
-  AGENT_DOCKER_SOCKET,
-  agentDockerEnv,
-  createWorkerSupervisor,
-  RUNNER_SKILLS_ENV,
-} from "./supervisor";
+export { AGENT_DOCKER_SOCKET, agentDockerEnv, createWorkerSupervisor } from "./supervisor";
 export { RUNNER_AGENT_ENV_ROOT, resetUnknownAgentUnits, type RunnerSystemctl } from "./agent-unit";
 export {
   createRunnerResultDirectory,
@@ -28,11 +23,6 @@ export {
   readRunnerResultRange,
   type RunnerResults,
 } from "./results";
-export {
-  createRunnerSkillInstaller,
-  type RunnerSkillInstaller,
-  type RunnerSkillInstallerOptions,
-} from "./skills";
 export {
   RUNNER_ACCOUNT_HOMES,
   executionPrefix,

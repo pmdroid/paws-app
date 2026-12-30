@@ -404,7 +404,6 @@ for (const [kind, program] of [
             {},
             undefined,
             undefined,
-            undefined,
             agents,
             undefined,
             undefined,

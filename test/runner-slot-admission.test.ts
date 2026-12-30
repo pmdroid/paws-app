@@ -232,7 +232,7 @@ test("a parked item is placed on a runner as soon as it reports the repository a
     eventKey: Buffer.alloc(32, 7),
     now: () => clock.now,
   });
-  await work.heartbeat(goldbox, 6, {}, undefined, undefined, undefined, undefined, undefined, [
+  await work.heartbeat(goldbox, 6, {}, undefined, undefined, undefined, undefined, [
     "other/repo",
     REPOSITORY,
   ]);
@@ -372,14 +372,10 @@ test("a reconnect with unchanged reports wakes parked work once, without waking 
     eventKey: Buffer.alloc(32, 7),
     now: () => now,
   });
-  await work.heartbeat(id, 2, {}, undefined, undefined, undefined, undefined, undefined, [
-    REPOSITORY,
-  ]);
+  await work.heartbeat(id, 2, {}, undefined, undefined, undefined, undefined, [REPOSITORY]);
   expect((await getJob(db, jobId))!.runAt).toBe(now);
   await setJobRunAt(db, jobId, now + 60_000);
-  await work.heartbeat(id, 2, {}, undefined, undefined, undefined, undefined, undefined, [
-    REPOSITORY,
-  ]);
+  await work.heartbeat(id, 2, {}, undefined, undefined, undefined, undefined, [REPOSITORY]);
   expect((await getJob(db, jobId))!.runAt).toBe(now + 60_000);
 });
 

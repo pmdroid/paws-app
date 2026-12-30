@@ -236,8 +236,6 @@ test("a later turn keeps a file Codex wrote over a linked entry in the run's hom
 test("overlay propagates unexpected source errors without logging them twice", async () => {
   const root = temp();
   const source = join(root, "source");
-  const skills = join(root, "skills");
-  mkdirSync(join(skills, ".codex/skills"), { recursive: true });
   writeFileSync(source, "not a directory");
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -247,7 +245,6 @@ test("overlay propagates unexpected source errors without logging them twice", a
         agent: "codex",
         runDirectory: join(root, "run"),
         sourceEnv: { CODEX_HOME: source },
-        skills,
       }),
     ).rejects.toThrow();
     expect(lines).toEqual([]);

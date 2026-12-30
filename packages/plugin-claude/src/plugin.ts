@@ -18,7 +18,6 @@ export function createClaudeProvider(): AgentProvider {
     label: "Claude",
     runnerIntegrationId: "claude",
     restoresSessions: true,
-    skills: true,
     hooks: true,
     review: "command",
     modelFamily: claudeModelFamily,

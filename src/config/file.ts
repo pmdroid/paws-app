@@ -22,7 +22,6 @@ import {
 import { parseTimeLimitTables, type StoredTimeLimits } from "./time-limits";
 import { assignMemberVmKey, memberVmSection, type VmSizes } from "./member-vm";
 import { assignIssueVmKey, type StoredIssueVmSettings } from "./issue-vm";
-import { parseProjectSkills, type ProjectSkills } from "./skills";
 
 /* Security: Parsed saved settings. No saved settings is empty. Secret values are paths, never the
  * secret itself.
@@ -39,7 +38,6 @@ export type PawsConfigFile = {
   queueStartTimeoutHours?: number;
   queueMaxRunningPerOwner?: number;
   findingsGroupingTime?: string;
-  projectSkills?: ProjectSkills[];
   vmSizes?: VmSizes;
   issueVm?: StoredIssueVmSettings;
   briefTemplate?: string | null;
@@ -65,8 +63,6 @@ export function configFromSections(
   const config = emptyConfigFile(defaults);
   for (const [name, value] of Object.entries(sections))
     if (isTable(value)) assignTable(config, name.toLowerCase(), value);
-  const skills = parseProjectSkills(sections["skills"]);
-  if (skills.length > 0) config.projectSkills = skills;
   const brief = parseBriefTemplates(sections["brief"]);
   if (brief.template !== null) config.briefTemplate = brief.template;
   Object.assign(config, parseTimeLimitTables(sections["time_limits"]));

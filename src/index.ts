@@ -143,8 +143,6 @@ import {
   workspaceMemberUsable,
   journal,
   UnknownDatabaseError,
-  readSettingSteps,
-  updateSettingSteps,
   settingSectionsStore,
   openPawsStore,
   PgliteInUseError,
@@ -178,7 +176,6 @@ import {
   issueVmByIdSteps,
   releaseNetworkIssueVmHoldsSteps,
   getWorkItemRepositorySteps,
-  listSkillsSteps,
   type AgentUse,
   type Db,
   clearUsagePausesSteps,
@@ -431,13 +428,6 @@ import {
 } from "./costs";
 import { itemReviews } from "./dashboard";
 import {
-  createSkillResolver,
-  createSkillUpdates,
-  repairSkillBundles,
-  SKILL_BUNDLE_LIMIT,
-  SKILL_UPDATE_INTERVAL,
-} from "./skills";
-import {
   loadEnrollmentTls,
   loadLocalDashboardTls,
   loadRunnerCa,
@@ -578,7 +568,6 @@ export type StartOptions = {
 const RUNNER_ADDRESS_MISSING =
   "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, PAWS_RUNNER_ENROLLMENT_URL, or a network plugin that gives this computer an address.";
 const LOOPBACK = "127.0.0.1";
-const SKILL_UPDATES_KEY = "skills.updates";
 const SETTINGS_REFRESH_MS = 5_000;
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
@@ -1186,34 +1175,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     },
   });
   for (const { detail } of movedPluginChecks(await pluginPackages.moved())) journal(detail);
-  const skillRegistry = {
-    store,
-    root: paths.skillsDir,
-    resolver: createSkillResolver(),
-    objects: s3
-      ? createS3RunFileObjects("skill bundle", { ...s3, maxBytes: SKILL_BUNDLE_LIMIT })
-      : undefined,
-  };
-  const skillUpdates = createSkillUpdates({
-    repair: (skills) => repairSkillBundles(skillRegistry, skills),
-    store: {
-      read: async () =>
-        JSON.parse(
-          (await store.run((q) => readSettingSteps(q, SKILL_UPDATES_KEY))) ?? "{}",
-        ) as Record<string, string>,
-      write: (commits) =>
-        store.transaction((q) =>
-          updateSettingSteps(q, SKILL_UPDATES_KEY, () => JSON.stringify(commits)),
-        ),
-    },
-  });
-  periodic.push({
-    queue: "skills.updates.check",
-    everyMs: SKILL_UPDATE_INTERVAL,
-    run: async () => {
-      await skillUpdates.check(await store.run(listSkillsSteps));
-    },
-  });
   const webhooks = runtime.webhooks;
   let workspace: ReturnType<typeof startWorkspaceAccess> | undefined;
   const pullRequestsAsMember = (workspaceId: string, userId: string) =>
@@ -1440,8 +1401,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ...runnerServiceOptions(runnerConfig.root),
       hostWarnings: runnerHostRefusals.lines,
       latestRunnerVersion,
-      skillsRoot: paths.skillsDir,
-      skillObjects: skillRegistry.objects,
       publicUrl: runnerAddress === null ? null : runtime.publicUrl,
       enrollment: runnerConfig.enrollment && {
         url: runnerConfig.enrollment.url,
@@ -2427,13 +2386,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         reviews: (itemId) => itemReviews(store, itemId, paths.home, envSource),
       }),
       issueStarts,
-      skillSettings: {
-        home: paths.home,
-        root: skillRegistry.root,
-        resolver: skillRegistry.resolver,
-        objects: skillRegistry.objects,
-        updates: skillUpdates,
-      },
       agentSettings: {
         pluginPackages: (request, context) =>
           handlePluginPackages(request, {

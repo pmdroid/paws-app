@@ -425,7 +425,6 @@ async function runnerWorld() {
     undefined,
     undefined,
     undefined,
-    undefined,
     [{ runId: run.id, generation: 1 }],
     undefined,
     [],
@@ -471,7 +470,7 @@ describe("runner control across Paws restarts", () => {
       await held();
       await controller().acknowledge("box", cancel.id);
       w.advance(cancel.expiresAt - w.now + RUNNER_LEASE_GRACE_MS + 1);
-      await controller().heartbeat("box", 1, host, undefined, undefined, undefined, undefined, [
+      await controller().heartbeat("box", 1, host, undefined, undefined, undefined, [
         { runId: run.id, generation: 1 },
       ]);
       await w.stop();
@@ -482,18 +481,9 @@ describe("runner control across Paws restarts", () => {
         controller().assign({ ...command, id: "work-2", generation: 2, issuedAt: w.now }),
       ).rejects.toThrow(RunnerTeardownPending);
 
-      await controller().heartbeat(
-        "box",
-        1,
-        host,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        [],
-        undefined,
-        [{ runId: run.id, generation: 1, commandId: command.id }],
-      );
+      await controller().heartbeat("box", 1, host, undefined, undefined, undefined, [], undefined, [
+        { runId: run.id, generation: 1, commandId: command.id },
+      ]);
       expect(await runnerCancelPending(w.db, "box")).toBe(false);
       expect((await runnerOccupancy(w.db, "box", w.now)).occupied).toBe(0);
       await w.crash();
@@ -519,7 +509,7 @@ describe("runner control across Paws restarts", () => {
         else await w.stop();
         await w.start();
         await expect(controller().currentAsync(run.id, 1)).rejects.toThrow(RunnerWorkFencedError);
-        await controller().heartbeat("box", 1, {}, undefined, undefined, undefined, undefined, [
+        await controller().heartbeat("box", 1, {}, undefined, undefined, undefined, [
           { runId: run.id, generation: 1 },
         ]);
         await expect(controller().currentAsync(run.id, 1)).rejects.toThrow(RunnerWorkFencedError);

@@ -200,7 +200,6 @@ async function setup() {
               undefined,
               undefined,
               undefined,
-              undefined,
               [{ runId: command.runId, generation: command.generation, commandId: command.id }],
             );
           return command;

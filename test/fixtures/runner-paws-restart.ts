@@ -374,7 +374,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       },
     },
     status: () => paired,
-    async heartbeat(skills, runtimes, agents, live) {
+    async heartbeat(runtimes, agents, live) {
       reachable();
       heartbeats++;
       return await services.work.heartbeat(
@@ -382,7 +382,6 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
         1,
         { runnerVersion: "9.0.0" },
         undefined,
-        skills,
         runtimes,
         agents,
         live,

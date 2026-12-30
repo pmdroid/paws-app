@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { agentLabels, agentsWith } from "../src/db";
 import type { AgentBrowserSignIn } from "../src/plugins";
-import { skillAgents } from "../src/skills";
 import { factsOf } from "./agent-facts";
 import { listAgents } from "./installed-agents-fixture";
 import { createClaudeProvider, createCodexProvider, fakeAgent, agentWith } from "./plugin-sources";
@@ -12,17 +11,14 @@ test("an agent that isn't installed is offered nowhere and has no name", async (
   const providers = twoAgents();
   const store = { agentProviders: () => factsOf(...providers) };
   expect((await listAgents(providers)).map(({ id }) => id)).toEqual(["claude", "codex"]);
-  expect(agentsWith(store, "skills")).toEqual(["claude", "codex"]);
   expect(agentsWith(store, "hooks")).toEqual(["claude", "codex"]);
   expect(agentLabels(store, ["claude", "opencode"])).toBe("Claude, opencode");
-  expect(() => skillAgents(store, ["opencode"])).toThrow("Skills do not apply to opencode.");
 });
 
-test("an added agent gets the skills, hooks and reviews that its plugin declares", async () => {
+test("an added agent gets the hooks and reviews that its plugin declares", async () => {
   const able = {
     ...fakeAgent("able-agent"),
     label: "Able",
-    skills: true,
     hooks: true,
     review: "session" as const,
   };
@@ -31,12 +27,9 @@ test("an added agent gets the skills, hooks and reviews that its plugin declares
   const supports = Object.fromEntries(
     (await listAgents(providers)).map((agent) => [agent.id, agent.supports]),
   );
-  expect(supports["able-agent"]).toMatchObject({ skills: true, hooks: true, review: true });
-  expect(supports["plain-agent"]).toMatchObject({ skills: false, hooks: false, review: false });
-  for (const ability of ["skills", "hooks"] as const)
-    expect(agentsWith(store, ability)).toEqual(["claude", "codex", "able-agent"]);
-  expect(skillAgents(store, ["able-agent"])).toEqual(["able-agent"]);
-  expect(() => skillAgents(store, ["plain-agent"])).toThrow("Skills do not apply to");
+  expect(supports["able-agent"]).toMatchObject({ hooks: true, review: true });
+  expect(supports["plain-agent"]).toMatchObject({ hooks: false, review: false });
+  expect(agentsWith(store, "hooks")).toEqual(["claude", "codex", "able-agent"]);
 });
 
 test("a package from elsewhere cannot offer a browser sign-in", async () => {

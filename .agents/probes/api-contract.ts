@@ -35,8 +35,6 @@ const RUNNER_INPUT_SCHEMAS = new Set([
   "RunnerInputFilesSchema",
   "RunnerAgentTargetSchema",
   "RunnerAgentTargetsSchema",
-  "RunnerSkillSchema",
-  "RunnerSkillManifestSchema",
 ]);
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 

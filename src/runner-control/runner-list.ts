@@ -53,17 +53,6 @@ const runner = z.object({
       movable: z.boolean(),
     }),
   ),
-  skills: z.array(
-    z.object({
-      name: text,
-      version: text,
-      installedVersion: maybeText,
-      state: z.enum(["up_to_date", "installing", "out_of_date", "failed"]),
-      error: maybeText,
-      waiting: maybeNum,
-      reportedAt: maybeNum,
-    }),
-  ),
   runtimes: z.array(z.object({ ...report, tool: text, status: z.enum(["installed", "failed"]) })),
   codingAgents: z.array(z.object({ ...report, agent: text, name: text, status: agentStatus })),
   repositories: z.object({ admin: z.array(text).nullable(), host: z.array(text).nullable() }),

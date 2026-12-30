@@ -123,7 +123,6 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
       undefined,
       undefined,
       undefined,
-      undefined,
       [{ runId: run.id, generation: 1 }],
       undefined,
       [],
@@ -148,7 +147,7 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     now = cancel.expiresAt + 1;
     const report = [{ runId: run.id, generation: 1 }];
     const host = { runnerVersion: CURRENT_RUNNER_RELEASE };
-    await work.heartbeat("box", 1, host, undefined, undefined, undefined, undefined, report);
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, report);
     expect(await runnerSlotFree(db, ["box"], now, run.id)).toBe(false);
     await store.close();
     store = await openStoreWithAgents({ url: null, pgliteDir: dir });
@@ -163,7 +162,7 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
       expiresAt: now + 600_000,
     };
     await expect(work.assign(next)).rejects.toThrow(RunnerTeardownPending);
-    await work.heartbeat("box", 1, host, undefined, undefined, undefined, undefined, []);
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, []);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(1);
     const termination = { runId: run.id, generation: 1, commandId: command.id };
     const http = createRunnerWorkHttp(work);
@@ -182,18 +181,9 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     expect(await runnerSlotsHeldBetweenCommands(db, "box", now)).toBe(1);
     const { confirmed } = await runnerWork(db);
     now++;
-    await work.heartbeat(
-      "box",
-      1,
-      host,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-      undefined,
-      [termination],
-    );
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, [], undefined, [
+      termination,
+    ]);
     expect((await runnerWork(db)).confirmed).toBe(confirmed);
     await seed(db, (q) =>
       q.orm.update(q.t.runnerWork).set({ lostAt: 1 }).where(eq(q.t.runnerWork.runId, run.id)),
@@ -207,34 +197,16 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
       expiresAt: now + 60_000,
     });
     await work.acknowledge("box", cancel.id);
-    await work.heartbeat(
-      "box",
-      1,
-      host,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-      undefined,
-      [termination],
-    );
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, [], undefined, [
+      termination,
+    ]);
     expect(await runnerCancelPending(db, "box")).toBe(true);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(1);
     await releaseRunCapacity(db, run.id, now);
     expect(await runnerSlotFree(db, ["box"], now)).toBe(false);
-    await work.heartbeat(
-      "box",
-      1,
-      host,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-      undefined,
-      [{ runId: run.id, generation: 2, commandId: "cancel-2" }],
-    );
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, [], undefined, [
+      { runId: run.id, generation: 2, commandId: "cancel-2" },
+    ]);
     expect(await runnerSlotFree(db, ["box"], now)).toBe(true);
     const other = await insertQueuedItem(db, { id: "item-2", now, sessionKey: "session-2" });
     const retry = (await beginImplementRun(db, other.id, now)).run;
@@ -269,18 +241,7 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
     );
     now = undelivered.expiresAt + 1;
     expect(await runnerCancelPending(db, "box")).toBe(true);
-    await work.heartbeat(
-      "box",
-      1,
-      host,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-      undefined,
-      [],
-    );
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, [], undefined, []);
     expect(await runnerCancelPending(db, "box")).toBe(false);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(0);
     const reported = {
@@ -291,23 +252,12 @@ test("real cancellation retains ownership through receipt, expiry, live reports 
       expiresAt: now + 120_000,
     };
     await work.assign(reported);
-    await work.heartbeat("box", 1, host, undefined, undefined, undefined, undefined, [
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, [
       { runId: retry.id, generation: 2 },
     ]);
     await releaseRunCapacity(db, retry.id, now);
     now = reported.expiresAt + 1;
-    await work.heartbeat(
-      "box",
-      1,
-      host,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [],
-      undefined,
-      [],
-    );
+    await work.heartbeat("box", 1, host, undefined, undefined, undefined, [], undefined, []);
     expect(await runnerCancelPending(db, "box")).toBe(true);
     expect((await runnerOccupancy(db, "box", now)).occupied).toBe(1);
   } finally {

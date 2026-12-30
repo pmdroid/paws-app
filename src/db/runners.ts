@@ -44,7 +44,6 @@ import {
 } from "./runner-capacity";
 import type { RunnerFilesystem } from "../runner-protocol";
 import type { VmHostSettings } from "./vm-hosts";
-import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from "./skills";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
 import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
@@ -151,7 +150,6 @@ type RunnerOverview = RunnerRecord & {
   concurrency: { desired: number | null; applied: number; ceiling: number | null } | null;
   conversations: { used: number; total: number } | null;
   running: RunnerSession[];
-  skills: RunnerSkillView[];
   runtimes: RunnerRuntimeStatus[];
   codingAgents: RunnerAgentView[];
   repositories: RunnerRepositoryLists;
@@ -360,7 +358,6 @@ export function* listRunnerOverviewSteps(
     workspaceUser: owner,
   } = q.t;
   const sessions = yield* listRunnerSessionsSteps(q, workspaceId, now);
-  const pins = yield* listSkillsSteps(q);
   const conversations = yield* conversationsInUseSteps(
     q,
     (yield* listRunnersSteps(q, workspaceId)).map((entry) => entry.id),
@@ -487,7 +484,6 @@ export function* listRunnerOverviewSteps(
           ? null
           : { desired: row.desired, applied: row.applied, ceiling: row.ceiling },
       running: sessions.get(row.id) ?? [],
-      skills: yield* runnerSkillStatesSteps(q, row.id, pins),
       runtimes: yield* listRunnerRuntimesSteps(q, row.id),
       codingAgents: yield* listRunnerAgentsSteps(q, row.id),
       repositories: yield* runnerRepositoryListsSteps(q, row.id),

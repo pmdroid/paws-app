@@ -141,7 +141,6 @@ export * from "./merge-queue";
 export * from "./queue-merge";
 export * from "./usage-pause";
 export * from "./runner-runtimes";
-export * from "./skills";
 export * from "./hooks";
 export * from "./workspace-agents";
 export * from "./runner-repositories";

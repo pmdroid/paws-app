@@ -77,8 +77,6 @@ export type RunnerHttpOptions = {
   root: string;
   now?: () => number;
   repositoryAccess?: RunnerRepositoryAccessOptions;
-  skillsRoot?: string;
-  skillObjects?: RunFileObjects;
   publicUrl?: string | null;
   enrollment?: { url: string; listener: RunnerEnrollmentListener } | null;
   serverCa?: string | null;
@@ -242,10 +240,7 @@ export async function startRunnerHttp(services: RunnerServices, options: RunnerH
     disconnect: (runnerId) => api?.disconnect(runnerId),
     now: options.now,
   });
-  const workHttp = createRunnerWorkHttp(work, {
-    skillsRoot: options.skillsRoot,
-    skillObjects: options.skillObjects,
-  });
+  const workHttp = createRunnerWorkHttp(work);
   const http = createRunnerHttp(control, {
     ...(options.hostWarnings ? { hostWarnings: options.hostWarnings } : {}),
     ...(options.latestRunnerVersion ? { latestRunnerVersion: options.latestRunnerVersion } : {}),

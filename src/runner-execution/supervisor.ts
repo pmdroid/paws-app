@@ -18,7 +18,6 @@ import { executionScope, executionTag, startTime, stopExecutionProcesses } from 
 import { readRunnerJob, type RunnerSpool } from "./spool";
 import { readRunnerResultFile, type RunnerResults } from "./results";
 import type { RunnerBrokerClient } from "./broker";
-import type { RunnerSkillInstaller } from "./skills";
 import {
   confirmRunnerAccountHold,
   holdRunnerAccountHome,
@@ -39,8 +38,6 @@ import {
   writeAgentEnv,
   type RunnerSystemctl,
 } from "./agent-unit";
-
-export const RUNNER_SKILLS_ENV = "PAWS_AGENT_SKILLS";
 
 function syncDirectory(path: string): void {
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY);
@@ -72,7 +69,6 @@ export function createWorkerSupervisor(options: {
   systemctl?: RunnerSystemctl;
   agentEnvRoot?: string;
   agentHome?: string;
-  skills?: Pick<RunnerSkillInstaller, "prepareHome" | "hold" | "release">;
   restoreCredentials?: (commandId: string) => void;
   prepareCredentials?: (commandId: string) => Promise<void>;
 }): RunnerBrokerClient {
@@ -108,7 +104,6 @@ export function createWorkerSupervisor(options: {
     const home = held.get(executionId) ?? recordedHome(executionId);
     if (home) releaseRunnerAccountHome(home, executionId);
     held.delete(executionId);
-    options.skills?.release(executionId);
   }
   function receipt(executionId: string): string {
     ExecutionIdSchema.parse(executionId);
@@ -221,14 +216,9 @@ export function createWorkerSupervisor(options: {
       return false;
     }
   }
-  async function startUnit(
-    executionId: string,
-    resume: boolean,
-    skills: string | undefined,
-  ): Promise<number | undefined> {
+  async function startUnit(executionId: string, resume: boolean): Promise<number | undefined> {
     writeAgentEnv(agentEnvRoot, executionId, {
       PAWS_RESUME: resume ? "--resume" : "",
-      ...(skills ? { [RUNNER_SKILLS_ENV]: skills } : {}),
       ...executionTag(scope, executionId),
       ...agentDockerEnv(),
     });
@@ -292,9 +282,7 @@ export function createWorkerSupervisor(options: {
           await options.prepareCredentials?.(command.id);
         }
       }
-      if (home) options.skills?.prepareHome(home);
-      const skills = home ? options.skills?.hold(home, executionId) : undefined;
-      const pid = await startUnit(executionId, resume, skills);
+      const pid = await startUnit(executionId, resume);
       unit = true;
       const born = pid === undefined ? undefined : startTime(pid);
       writeSync(fd, pid === undefined || born === undefined ? "0 exited\n" : `${pid} ${born}\n`);

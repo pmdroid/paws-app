@@ -138,10 +138,8 @@ export const RunnerHookSchema = z
     command: oneLine(4096),
     timeoutSeconds: z.number().int().min(1).max(600),
     agents: z.array(agent).min(1).max(PLUGIN_AGENT_LIMIT),
-    skill: z
-      .string()
-      .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/)
-      .nullable(),
+    // Why: Runner 0.1.151 refuses a hook without it, so Paws sends it until a later runner is released.
+    skill: z.null().optional(),
   })
   .refine((hook) => hook.matcher === null || hook.event === "before_tool");
 

@@ -1,33 +1,15 @@
 import { journalCaught } from "../journal";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { projectSkillsRoot, type PawsConfigFile } from "../config";
-import { git } from "./git";
 import { isInside } from "./permissions";
 
-export async function loadImplementationSkills(input: {
-  config: PawsConfigFile;
-  root?: string;
-  pawsRoot: string;
-  worktree: string;
-  repository?: string;
-  signal?: AbortSignal;
-}): Promise<{ prompt: string; roots: string[] }> {
-  if (!input.root && !input.config.projectSkills?.length) return { prompt: "", roots: [] };
-  let repository = input.repository;
-  if (!repository) {
-    const origin = await git(["-C", input.worktree, "config", "--get", "remote.origin.url"], {
-      signal: input.signal,
-    }).catch((caughtError1) => {
-      journalCaught(caughtError1, "skills.loadImplementationSkills.git", null);
-      return "";
-    });
-    repository = /(?:github\.com[:/])([^/]+\/[^/]+?)(?:\.git)?$/.exec(origin.trim())?.[1];
-  }
-  const configured =
-    input.root ?? (repository && projectSkillsRoot(input.config, input.pawsRoot, repository));
-  if (!configured) return { prompt: "", roots: [] };
-  const root = realpathSync(configured);
+// Why: Paws sends no skills yet. Skills that plugins bring will use this, so a published runner already takes them.
+export function loadImplementationSkills(input: { root?: string; worktree: string }): {
+  prompt: string;
+  roots: string[];
+} {
+  if (!input.root) return { prompt: "", roots: [] };
+  const root = realpathSync(input.root);
   const worktree = realpathSync(input.worktree);
   if (isInside(worktree, root) || isInside(root, worktree))
     throw new Error("Local skills must be outside the repository worktree");
@@ -61,7 +43,7 @@ export async function loadImplementationSkills(input: {
     roots.push(directory);
     sections.push(`Local skill ${name}\nSource: ${skillPath}\n${readFileSync(skillPath, "utf8")}`);
   }
-  if (!roots.length) throw new Error(`No local skills found in ${configured}`);
+  if (!roots.length) throw new Error(`No local skills found in ${root}`);
   return {
     roots,
     prompt: [

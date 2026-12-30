@@ -20,8 +20,6 @@ export {
 export { BRIEF_SETTINGS_PATH, handleBriefSettingsRequest } from "./brief";
 export type { BriefSettingsOptions } from "./brief";
 export type { QueueSettingsOptions } from "./handler";
-export { SKILL_SETTINGS_PATH, handleSkillSettingsRequest } from "./skills";
-export type { SkillSettingsOptions } from "./skills";
 export { handleMergeSettingsRequest } from "./merging";
 export type { HotFileView, MergeSettingsOptions, OverlapHoldView } from "./merging";
 export { HOOK_SETTINGS_PATH, handleHookSettingsRequest } from "./hooks";

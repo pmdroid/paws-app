@@ -88,7 +88,7 @@ test("a job for Claude, Codex or OpenCode names the agent, and its runner starts
     const own = AGENTS.map((agent) => ({ agent, version: "0.9.0", status: "current" as const }));
     // Invariant: Only a runner of a VM that is being made gets a list of agents.
     const answer = await work.heartbeat(
-      ...([runnerId, 4, {}, undefined, undefined, undefined, own] as const),
+      ...([runnerId, 4, {}, undefined, undefined, own] as const),
       ...([undefined, undefined, undefined, undefined] as const),
       ...([{ protocol: 3, bindings: [] as never[] }] as const),
     );

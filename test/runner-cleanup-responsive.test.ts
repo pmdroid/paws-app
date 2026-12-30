@@ -95,7 +95,7 @@ for (const failure of ["hung", "rejected"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, reported, reports) {
+        async heartbeat(_runtimes, _agents, reported, reports) {
           heartbeats++;
           live.push([...(reported ?? [])]);
           terminated.push(...(reports ?? []));
