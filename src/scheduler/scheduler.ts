@@ -564,12 +564,21 @@ async function admit(
   const skipped = new Set<string>();
   const result = await store.transaction(function* (q) {
     yield* lockSchedulerAdmissionSteps(q);
-    let armed = (yield* closeExpiredRunnerLeasesSteps(q, now)).armed;
-    armed = (yield* requeueOrphanedWorkSteps(q, now)).armed || armed;
-    armed = (yield* requeueUnplacedRunsSteps(q, now)).armed || armed;
-    yield* releaseStrandedQueuedRunsSteps(q, now);
+    let armed = false;
     const items = yield* schedulerItemsSteps(q, now);
     const byId = new Map(items.map((item) => [item.id, item]));
+    const failed = new Set<string>();
+    function* isolate<T>(id: string, body: (tx: Q) => Steps<T>): Steps<T | undefined> {
+      if (failed.has(id)) return;
+      try {
+        return yield* q.transaction(body);
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        failed.add(id);
+        journalCaught(error, "scheduler.tick", byId.get(id)?.identifier ?? id);
+        return undefined;
+      }
+    }
     for (const [itemId, race] of races ?? []) {
       const item = byId.get(itemId);
       if (!item || item.cancelRequested || item.absent) races?.delete(itemId);
@@ -605,7 +614,10 @@ async function admit(
             unreadable: `${outage.repository} has no usable ${label} on main (${cause}); Paws starts it once main has one`,
           }[outage.reason];
           policyHolds.set(item.id, `item ${item.identifier ?? item.id} held: ${why}`);
-        } else starts.push({ item, start: yield* admission.steps.canStart(q, item.id) });
+        } else {
+          const start = yield* isolate(item.id, (tx) => admission.steps.canStart(tx, item.id));
+          if (start) starts.push({ item, start });
+        }
       }
     const pauses = new Map((yield* listStartupPausesSteps(q)).map((p) => [p.repository, p]));
     for (const entry of starts) {
@@ -629,6 +641,7 @@ async function admit(
     for (const row of saved) {
       const item = byId.get(row.itemId);
       if (
+        failed.has(row.itemId) ||
         (item && holdsSession(item)) ||
         (row.status === "running" && (row.lockedUntil === null || row.lockedUntil > now))
       ) {
@@ -706,7 +719,11 @@ async function admit(
     let draining: Set<string> | null = null;
     function* outcomeFor(itemId: string): Steps<ItemRunnerVerdictsOutcome | null> {
       if (!options.itemRunners) return null;
-      if (!answers.has(itemId)) answers.set(itemId, yield* options.itemRunners(q, itemId));
+      if (!answers.has(itemId))
+        answers.set(
+          itemId,
+          (yield* isolate(itemId, (tx) => options.itemRunners!(tx, itemId))) ?? null,
+        );
       return answers.get(itemId)!;
     }
     function* verdictsFor(itemId: string): Steps<ItemRunnerVerdicts | null> {
@@ -748,14 +765,10 @@ async function admit(
       if (available.kind === "unconstrained") return undefined;
       return available.kind === "runner" ? available.runnerId : null;
     }
-    const choices = new Map<string, string>();
-    function* takeSlot(itemId: string): Steps<boolean> {
+    function* reserveSlot(itemId: string): Steps<void> {
       const runnerId = yield* openRunner(itemId);
-      if (runnerId === undefined) return true;
-      if (runnerId === null) return false;
+      if (!runnerId) return;
       slots!.open.set(runnerId, slots!.open.get(runnerId)! - 1 + credit(itemId, runnerId));
-      choices.set(itemId, runnerId);
-      return true;
     }
     const waitTier = (wait: PriorityWait) =>
       wait.closeoutSince !== undefined ? 1 : byId.get(wait.itemId)!.mergeAt !== null ? 0 : 2;
@@ -840,7 +853,7 @@ async function admit(
       ) {
         const assigned = assignedRunners.get(item.id);
         if (assigned && slots) slots.open.set(assigned, (slots.open.get(assigned) ?? 0) - 1);
-        else yield* takeSlot(item.id);
+        else yield* reserveSlot(item.id);
       }
     const running = new Map<string, number>();
     for (const item of items)
@@ -853,18 +866,22 @@ async function admit(
     const ownerReadiness = new Map<string, boolean | "no-agent-account" | null>();
     if (options.ownerHasRunner)
       for (const item of candidates)
-        ownerReadiness.set(item.id, yield* options.ownerHasRunner(q, item.id));
+        ownerReadiness.set(
+          item.id,
+          (yield* isolate(item.id, (tx) => options.ownerHasRunner!(tx, item.id))) ?? null,
+        );
     const waiters: Item[] = [];
     for (const item of candidates) {
+      if (failed.has(item.id)) continue;
       if (held.some((entry) => entry.itemId === item.id)) continue;
       const readiness = ownerReadiness.get(item.id);
       if (readiness !== "no-agent-account" && (slots === null || readiness !== false))
         waiters.push(item);
     }
     const vms = new Map<string, IssueVmPlacement | null>();
-    function* vmFor(itemId: string): Steps<IssueVmPlacement | null> {
+    function* vmFor(tx: Q, itemId: string): Steps<IssueVmPlacement | null> {
       if (!options.issueVm) return null;
-      if (!vms.has(itemId)) vms.set(itemId, yield* options.issueVm(q, itemId));
+      if (!vms.has(itemId)) vms.set(itemId, yield* options.issueVm(tx, itemId));
       return vms.get(itemId)!;
     }
     /* Why: An item whose latest VM is still live keeps it, so its session doesn't move. This
@@ -874,12 +891,15 @@ async function admit(
     function* liveVmFor(itemId: string): Steps<IssueVmPlacement | null> {
       if (!options.issueVm || vms.has(itemId)) return vms.get(itemId) ?? null;
       const latest = yield* latestItemIssueVmSteps(q, itemId);
-      return hasLiveIssueVm(latest) ? yield* vmFor(itemId) : null;
+      return hasLiveIssueVm(latest)
+        ? ((yield* isolate(itemId, (tx) => vmFor(tx, itemId))) ?? null)
+        : null;
     }
     function* canUseVm(itemId: string): Steps<boolean> {
       if (!options.issueVm) return false;
       if (vms.has(itemId)) return vms.get(itemId) !== null;
-      const probe = yield* options.issueVm(q, itemId, { create: false });
+      const probe =
+        (yield* isolate(itemId, (tx) => options.issueVm!(tx, itemId, { create: false }))) ?? null;
       if (probe === null) vms.set(itemId, null);
       return probe !== null;
     }
@@ -907,6 +927,7 @@ async function admit(
     const outcomes = new Map<string, string>();
     let memo = { key: "", reasons: new Map<string, string | null>() };
     function* waiterReason(waiter: Item): Steps<string | null> {
+      if (failed.has(waiter.id)) return "failed";
       if (admitted.includes(waiter.id)) return null;
       const outcome = outcomes.get(waiter.id);
       if (outcome) return outcome;
@@ -948,6 +969,7 @@ async function admit(
     const unheld: Item[] = [];
     const deferred: Item[] = [];
     for (const item of candidates) {
+      if (failed.has(item.id)) continue;
       if (held.some((entry) => entry.itemId === item.id)) continue;
       const overlap = yield* overlapping(item, occupants);
       if (overlap) overlaps.set(item.id, overlap);
@@ -966,8 +988,9 @@ async function admit(
           !capped &&
           !verdict?.runnerHold &&
           !(yield* canUseVm(item.id)))
-      )
-        setup.add(item.id);
+      ) {
+        if (!failed.has(item.id)) setup.add(item.id);
+      }
     }
     const vmWaits = new Map<string, string>();
     const vmSlots = new Set<string>();
@@ -985,12 +1008,27 @@ async function admit(
       if (capped || setup.has(item.id)) outcomes.set(item.id, capped ? "cap" : "setup");
     const retried = new Set<string>();
     const attempts = [...order];
+    function releaseFailed(item: Item) {
+      overflows.delete(item.id);
+      const vm = vms.get(item.id);
+      if (vm && "runnerId" in vm && vmSlots.delete(item.id) && slots)
+        slots.open.set(vm.runnerId, slots.open.get(vm.runnerId)! + 1);
+      const next = order.find((entry) => entry.capped && entry.item.turn === item.turn);
+      if (next) {
+        next.capped = false;
+        outcomes.delete(next.item.id);
+      }
+    }
     for (const attempt of attempts) {
       const { item, capped } = attempt;
       if (capped || setup.has(item.id)) continue;
       yield* claimPriority(item);
+      if (failed.has(item.id)) {
+        releaseFailed(item);
+        continue;
+      }
       // Invariant: A new issue VM is only for an item with no usable one, never when the item is waiting briefly for its previous runner or blocked by account/policy refusals.
-      let vm = yield* liveVmFor(item.id);
+      const vm = yield* liveVmFor(item.id);
       if (vm && "wait" in vm) {
         vmWaits.set(item.id, vm.wait);
         outcomes.set(item.id, "slot");
@@ -1037,63 +1075,72 @@ async function admit(
         retried.add(item.id);
         continue;
       }
-      if (canOverflowToVm) {
-        overflowTried.add(item.id);
-        const journaledAt = overflowJournaled.get(store)?.get(item.id);
-        if (journaledAt === undefined || journaledAt <= now - OVERFLOW_JOURNAL_MS)
-          overflows.set(item.id, overflowLine(item, availability));
-        vm = yield* vmFor(item.id);
-        countVmSlot(item.id, vm);
-      }
-      if (vm && "wait" in vm) {
-        vmWaits.set(item.id, vm.wait);
-        outcomes.set(item.id, "slot");
-        continue;
-      }
-      const prepare = vm !== null && "prepare" in vm;
-      const runnerId = vm && "runnerId" in vm ? vm.runnerId : prepare ? null : ownerRunner;
-      const reused = runnerId && !vm ? credit(item.id, runnerId) : 0;
-      if (!vm && free + reused <= 0) {
-        outcomes.set(item.id, "slot");
-        continue;
-      }
-      overlaps.delete(item.id);
-      if (vm && "runnerId" in vm) choices.set(item.id, vm.runnerId);
-      else if (!prepare && !(yield* takeSlot(item.id))) {
-        outcomes.set(item.id, "slot");
-        continue;
-      }
-      yield* cancelPendingItemJobsSteps(q, JOB_KIND.start, item.id, now);
-      const handoff = options.handoffForItem
-        ? yield* options.handoffForItem(q, item.id)
-        : undefined;
-      let jobId =
-        policyRetries.get(item.id)?.id ??
-        (yield* latestItemJobIdSteps(q, item.id, [JOB_KIND.resume], ["pending"]));
-      if (jobId === null) {
-        jobId = yield* enqueueJobSteps(q, {
-          queue: JOB_KIND.start,
-          payload: { itemId: item.id, ...(handoff ? { handoff } : {}) },
+      const started = yield* isolate(item.id, function* (tx) {
+        let placement: IssueVmPlacement | null = vm;
+        if (canOverflowToVm) {
+          overflowTried.add(item.id);
+          const journaledAt = overflowJournaled.get(store)?.get(item.id);
+          if (journaledAt === undefined || journaledAt <= now - OVERFLOW_JOURNAL_MS)
+            overflows.set(item.id, overflowLine(item, availability));
+          placement = yield* vmFor(tx, item.id);
+        }
+        if (placement && "wait" in placement) {
+          vmWaits.set(item.id, placement.wait);
+          outcomes.set(item.id, "slot");
+          return null;
+        }
+        const runnerId = placement
+          ? "runnerId" in placement
+            ? placement.runnerId
+            : null
+          : ownerRunner;
+        const reused = runnerId && !placement ? credit(item.id, runnerId) : 0;
+        if (!placement && (free + reused <= 0 || (options.itemRunners && !runnerId))) {
+          outcomes.set(item.id, "slot");
+          return null;
+        }
+        yield* cancelPendingItemJobsSteps(tx, JOB_KIND.start, item.id, now);
+        const handoff = options.handoffForItem
+          ? yield* options.handoffForItem(tx, item.id)
+          : undefined;
+        const pending =
+          policyRetries.get(item.id)?.id ??
+          (yield* latestItemJobIdSteps(tx, item.id, [JOB_KIND.resume], ["pending"]));
+        const jobId =
+          pending ??
+          (yield* enqueueJobSteps(tx, {
+            queue: JOB_KIND.start,
+            payload: { itemId: item.id, ...(handoff ? { handoff } : {}) },
+            now,
+          }));
+        yield* saveSchedulerAdmissionSteps(tx, {
+          itemId: item.id,
+          jobId,
+          repositoryKey: next.repositoryKey,
           now,
+          ...(runnerId ? { runnerId } : {}),
         });
-        armed = true;
-      }
-      yield* saveSchedulerAdmissionSteps(q, {
-        itemId: item.id,
-        jobId,
-        repositoryKey: next.repositoryKey,
-        now,
-        ...(choices.has(item.id) ? { runnerId: choices.get(item.id)! } : {}),
+        return { placement, runnerId, reused, created: pending === null };
       });
+      if (!started) {
+        if (failed.has(item.id)) releaseFailed(item);
+        continue;
+      }
+      const { placement, runnerId, reused, created } = started;
+      armed ||= created;
+      overlaps.delete(item.id);
+      if (placement) countVmSlot(item.id, placement);
+      else if (runnerId && slots) slots.open.set(runnerId, slots.open.get(runnerId)! - 1 + reused);
       held.push(next);
       occupants.push(item);
       admitted.push(item.id);
-      if (!vm || (runnerId && slots?.open.has(runnerId))) free -= 1 - reused;
+      if (!placement || (runnerId && slots?.open.has(runnerId))) free -= 1 - reused;
     }
     yield* claimPriority();
     yield* savePrioritySlotsSteps(q, reservedSlots);
     const waiting = order.filter(
       ({ item }) =>
+        !failed.has(item.id) &&
         !admitted.includes(item.id) &&
         !setup.has(item.id) &&
         !overlaps.has(item.id) &&
@@ -1101,7 +1148,7 @@ async function admit(
     );
     const noOverflow = new Map<string, string>();
     for (const item of options.issueVm ? candidates : []) {
-      if (admitted.includes(item.id) || overflowTried.has(item.id)) continue;
+      if (failed.has(item.id) || admitted.includes(item.id) || overflowTried.has(item.id)) continue;
       if (vmWaits.has(item.id) || overlaps.has(item.id) || vms.get(item.id)) continue;
       if (order.find((entry) => entry.item.id === item.id)?.capped) continue;
       const outcome = yield* outcomeFor(item.id);
@@ -1369,4 +1416,44 @@ export async function registerScheduler(
     recurringEveryMs: SCHEDULER_TICK_MS,
     now,
   });
+}
+
+export async function registerRecoveryJobs(jobs: JobLoop, requestExecution: () => void) {
+  type Sweep = (q: Q, now: number, signal: AbortSignal) => Steps<{ ids: string[]; armed: boolean }>;
+  const schedules: [string, Sweep[]][] = [
+    [
+      "runner.leases",
+      [(q, now, signal) => closeExpiredRunnerLeasesSteps(q, now, undefined, signal)],
+    ],
+    [
+      "work.recovery",
+      [
+        requeueOrphanedWorkSteps,
+        requeueUnplacedRunsSteps,
+        (q, now, signal) => releaseStrandedQueuedRunsSteps(q, now, undefined, signal),
+      ],
+    ],
+  ];
+  for (const [queue, sweeps] of schedules) {
+    jobs.register(queue, async (_, { signal }) => {
+      const now = jobs.clock.now();
+      let changed = false;
+      try {
+        for (const sweep of sweeps) {
+          signal.throwIfAborted();
+          const result = await jobs.store.run((q) => sweep(q, now, signal));
+          if (result.armed) emitJobReady(jobs.store);
+          changed ||= result.ids.length > 0 || result.armed;
+        }
+      } finally {
+        if (changed) requestExecution();
+      }
+    });
+    await enqueueJobOnce(jobs.store, {
+      queue,
+      jobKey: queue,
+      recurringEveryMs: SCHEDULER_TICK_MS,
+      now: jobs.clock.now(),
+    });
+  }
 }

@@ -67,6 +67,7 @@ export type AgentFacts = Readonly<{
 /* Invariant: Holds every installed agent by its ID, and no other. */
 type AgentProviders = () => ReadonlyMap<string, AgentFacts>;
 export type Q = {
+  readonly transactionScope?: object;
   readonly agentProviders?: AgentProviders;
   /* Why: Work that is already assigned may still use an agent that is being removed. */
   readonly workspaceAgents?: (
@@ -114,6 +115,7 @@ export function afterCommit(q: Q, hook: () => void): void {
 
 type ProviderContext = Pick<
   Q,
+  | "transactionScope"
   | "workspaceAgents"
   | "agentProviders"
   | "vmProviders"
@@ -154,7 +156,8 @@ async function drivePg<T>(
   const perform = async (step: Step): Promise<unknown> => {
     if (step.kind === "transaction") {
       const inner: (() => void)[] = [];
-      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, providers));
+      const scope = providers.transactionScope ? providers : { ...providers, transactionScope: {} };
+      const value = await pg.transaction((tx) => drivePg(tx, step.body, inner, scope));
       hooks.push(...inner);
       return value;
     }
@@ -210,7 +213,9 @@ export function postgresDb(
     agentProviders,
     run: (body) => committed((hooks) => drivePg(pg, body, hooks, providers), true),
     transaction: (body) =>
-      committed((hooks) => pg.transaction((tx) => drivePg(tx, body, hooks, providers))),
+      committed((hooks) =>
+        pg.transaction((tx) => drivePg(tx, body, hooks, { ...providers, transactionScope: {} })),
+      ),
   };
 }
 

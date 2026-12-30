@@ -29,6 +29,7 @@ import {
   applyWorkItemEventSteps,
   forgetRecoveryAttemptSteps,
   getWorkItemSteps,
+  itemKeySteps,
   listInFlightItemsSteps,
   listWorkItemsByStatesSteps,
   markResumedSteps,
@@ -52,7 +53,7 @@ import {
   runOwnerSteps,
 } from "./runs";
 import { pendingRestartHandoffSteps, restartSteps } from "./restart";
-import { dropSchedulerAdmissionSteps } from "./scheduling";
+import { dropSchedulerAdmissionSteps, lockSchedulerAdmissionSteps } from "./scheduling";
 import { jsonField } from "./json-text";
 import type { Db, Q, Steps } from "./db";
 
@@ -498,16 +499,53 @@ function orphanedWork(q: Q, now: number, id?: string) {
     );
 }
 
-export function* requeueOrphanedWorkSteps(q: Q, now: number): Steps<RecoveryResult> {
-  const orphans = yield* q.all(orphanedWork(q, now));
-  const requeued: string[] = [];
+function* repairCandidates<T extends { id: string }>(
+  q: Q,
+  operation: string,
+  candidates: readonly T[],
+  repair: (tx: Q, row: T) => Steps<RecoveryResult | null>,
+  signal?: AbortSignal,
+): Steps<RecoveryResult> {
+  const ids: string[] = [];
   let armed = false;
-  for (const { id } of orphans) {
-    const result = yield* q.transaction((tx) => recoverOrphanSteps(tx, id, now, "orphan"));
-    if (result === "requeued") requeued.push(id);
-    if (result !== null) armed = true;
+  for (const row of candidates) {
+    signal?.throwIfAborted();
+    try {
+      const result = yield* q.transaction(function* (tx) {
+        yield* lockSchedulerAdmissionSteps(tx);
+        signal?.throwIfAborted();
+        const changed = yield* repair(tx, row);
+        signal?.throwIfAborted();
+        return changed;
+      });
+      if (result) {
+        ids.push(...result.ids);
+        armed ||= result.armed;
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      journalCaught(error, operation, (yield* itemKeySteps(q, row.id)) ?? row.id);
+    }
   }
-  return { ids: requeued, armed };
+  return { ids, armed };
+}
+
+export function* requeueOrphanedWorkSteps(
+  q: Q,
+  now: number,
+  signal?: AbortSignal,
+): Steps<RecoveryResult> {
+  const orphans = yield* q.all(orphanedWork(q, now));
+  return yield* repairCandidates(
+    q,
+    "work.recovery.orphan",
+    orphans,
+    function* (tx, { id }) {
+      const result = yield* recoverOrphanSteps(tx, id, now, "orphan");
+      return { ids: result === "requeued" ? [id] : [], armed: result !== null };
+    },
+    signal,
+  );
 }
 
 export function driveItemSteps(q: Q, id: string, now: number) {
@@ -609,13 +647,12 @@ function* recoverOrphanSteps(
 
 const UNPLACED_RUN_MS = 2 * 60_000;
 
-export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResult> {
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: sql<string>`i.id` })
-      .from(sql`work_item i`)
-      .where(
-        sql`i.state = 'running' AND i.cancel_requested = 0
+function unplacedRuns(q: Q, now: number, id?: string) {
+  return q.orm
+    .select({ id: sql<string>`i.id`, runId: sql<string | null>`i.current_run_id` })
+    .from(sql`work_item i`)
+    .where(
+      sql`i.state = 'running'${id === undefined ? sql`` : sql` AND i.id=${id}`} AND i.cancel_requested = 0
        AND (SELECT MAX(e.at) FROM work_item_event e WHERE e.item_id = i.id) < ${now - UNPLACED_RUN_MS}
        AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = i.current_run_id)
        AND NOT EXISTS (SELECT 1 FROM runner_command c WHERE c.run_id = i.current_run_id)
@@ -623,65 +660,87 @@ export function* requeueUnplacedRunsSteps(q: Q, now: number): Steps<RecoveryResu
          AND j.status = 'running' AND (j.locked_until IS NULL OR j.locked_until > ${now}))
        AND EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
          AND j.status = 'pending' AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}))`,
-      ),
+    );
+}
+
+export function* requeueUnplacedRunsSteps(
+  q: Q,
+  now: number,
+  signal?: AbortSignal,
+): Steps<RecoveryResult> {
+  const rows = yield* q.all(unplacedRuns(q, now));
+  return yield* repairCandidates(
+    q,
+    "work.recovery.unplaced",
+    rows,
+    function* (tx, { id, runId }) {
+      const found = yield* getWorkItemSteps(tx, id, true);
+      if (!found || found.currentRunId !== runId || !(yield* tx.one(unplacedRuns(tx, now, id))))
+        return null;
+      const pending = yield* pendingRestartHandoffSteps(tx, id);
+      yield* applyWorkItemEventSteps(tx, id, "lease_expired", { now });
+      const item = yield* getWorkItemSteps(tx, id);
+      const restarted = yield* restartSteps(tx, item!, {
+        reason: "follow_up",
+        body: pending.handoff ?? UNPLACED_HANDOFF,
+        now,
+        ...(pending.limit === undefined ? {} : { limit: pending.limit }),
+        ...(pending.spendSplit ? { carried: { spendSplit: pending.spendSplit } } : {}),
+      });
+      if (!restarted) return null;
+      journal(`item ${found.key} was running without a runner; queued it again`);
+      return { ids: [id], armed: restarted.armed };
+    },
+    signal,
   );
-  const ids: string[] = [];
-  let armed = false;
-  for (const { id } of rows) {
-    const found = yield* getWorkItemSteps(q, id);
-    if (!found) continue;
-    const pending = yield* pendingRestartHandoffSteps(q, id);
-    yield* applyWorkItemEventSteps(q, id, "lease_expired", { now });
-    const item = yield* getWorkItemSteps(q, id);
-    const restarted = yield* restartSteps(q, item!, {
-      reason: "follow_up",
-      body: pending.handoff ?? UNPLACED_HANDOFF,
-      now,
-      ...(pending.limit === undefined ? {} : { limit: pending.limit }),
-      ...(pending.spendSplit ? { carried: { spendSplit: pending.spendSplit } } : {}),
-    });
-    if (!restarted) continue;
-    journal(`item ${found.key} was running without a runner; queued it again`);
-    armed ||= restarted.armed;
-    ids.push(id);
-  }
-  return { ids, armed };
 }
 
 const UNPLACED_HANDOFF = "Start the task once a runner is available.";
 
-export function* releaseStrandedQueuedRunsSteps(
-  q: Q,
-  now: number,
-  interrupted?: { itemId: string; jobId: number },
-): Steps<void> {
-  const cutoff = interrupted ? now + 1 : now - UNPLACED_RUN_MS;
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        itemId: sql<string>`i.id`,
-        identifier: sql<string>`i.linear_identifier`,
-        runId: sql<string>`r.id`,
-      })
-      .from(sql`work_item i JOIN run r ON r.id = i.current_run_id`)
-      .where(
-        sql`i.state = 'queued' AND i.cancel_requested = 0${interrupted ? sql` AND i.id = ${interrupted.itemId}` : sql``}
+function strandedRuns(q: Q, now: number, id?: string, jobId?: number) {
+  const cutoff = jobId === undefined ? now - UNPLACED_RUN_MS : now + 1;
+  return q.orm
+    .select({
+      id: sql<string>`i.id`,
+      runId: sql<string>`r.id`,
+    })
+    .from(sql`work_item i JOIN run r ON r.id = i.current_run_id`)
+    .where(
+      sql`i.state = 'queued' AND i.cancel_requested = 0${id === undefined ? sql`` : sql` AND i.id = ${id}`}
          AND r.status IN ('active', 'provisioning') AND r.created_at < ${cutoff}
          AND NOT EXISTS (SELECT 1 FROM work_item_event e WHERE e.item_id = i.id AND e.at >= ${cutoff})
          AND NOT EXISTS (SELECT 1 FROM runner_work w WHERE w.run_id = r.id)
          AND NOT EXISTS (SELECT 1 FROM runner_command c WHERE c.run_id = r.id)
          AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")} = i.id
-           AND j.id <> ${interrupted?.jobId ?? -1}
+           AND j.id <> ${jobId ?? -1}
            AND ((j.status = 'running' AND (j.locked_until IS NULL OR j.locked_until > ${now})
              AND j.queue IN (${JOB_KIND.start}, ${JOB_KIND.resume}, ${JOB_KIND.reverify}))
            OR (j.status = 'pending' AND j.queue = ${JOB_KIND.reverify})))`,
-      ),
-  );
-  for (const { itemId, identifier, runId } of rows) {
-    yield* markRunSteps(q, runId, "lost", now);
-    if (!interrupted) yield* dropSchedulerAdmissionSteps(q, itemId);
-    journal(`item ${identifier} was queued with an active run and no work; released it`);
+    );
+}
+
+export function* releaseStrandedQueuedRunsSteps(
+  q: Q,
+  now: number,
+  interrupted?: { itemId: string; jobId: number },
+  signal?: AbortSignal,
+): Steps<RecoveryResult> {
+  const rows = yield* q.all(strandedRuns(q, now, interrupted?.itemId, interrupted?.jobId));
+  function* release(tx: Q, { id, runId }: (typeof rows)[number]) {
+    const found = yield* getWorkItemSteps(tx, id, true);
+    if (
+      !found ||
+      found.currentRunId !== runId ||
+      !(yield* tx.one(strandedRuns(tx, now, id, interrupted?.jobId)))
+    )
+      return null;
+    yield* markRunSteps(tx, runId, "lost", now);
+    if (!interrupted) yield* dropSchedulerAdmissionSteps(tx, id);
+    journal(`item ${found.key} was queued with an active run and no work; released it`);
+    return { ids: [id], armed: false };
   }
+  if (interrupted) return (rows[0] && (yield* release(q, rows[0]))) || { ids: [], armed: false };
+  return yield* repairCandidates(q, "work.recovery.stranded", rows, release, signal);
 }
 
 const RUNLESS_BREACH_MS = 10 * 60_000;
@@ -720,34 +779,52 @@ export async function requeueOrphanedWork(store: Db, now: number): Promise<strin
  * their own runner failures; delivered results remain available for import. The item follows its
  * existing lease-expiry transition atomically with the run and slot cleanup.
  */
-export function* closeExpiredRunnerLeasesSteps(
-  q: Q,
-  now: number,
-  runId?: string,
-): Steps<RecoveryResult> {
-  const { runnerWork, runnerWorkGrant } = q.t;
+function expiredLeases(q: Q, now: number, runId?: string) {
   const cutoff = runnerLeaseCutoff(now);
-  const rows = yield* q.all(
-    q.orm
-      .select({
-        runId: sql<string>`w.run_id`,
-        generation: sql<number>`w.generation`.mapWith(Number),
-      })
-      .from(sql`runner_work w JOIN run r ON r.id = w.run_id`)
-      .where(
-        sql`w.ended_at IS NULL AND w.lease_until <= ${cutoff}${runId === undefined ? sql`` : sql` AND w.run_id = ${runId}`}
+  return q.orm
+    .select({
+      id: sql<string>`r.item_id`,
+      runId: sql<string>`w.run_id`,
+      generation: sql<number>`w.generation`.mapWith(Number),
+    })
+    .from(sql`runner_work w JOIN run r ON r.id = w.run_id`)
+    .where(
+      sql`w.ended_at IS NULL AND w.lease_until <= ${cutoff}${runId === undefined ? sql`` : sql` AND w.run_id = ${runId}`}
            AND NOT EXISTS (SELECT 1 FROM job j WHERE ${jobPayloadText(q, "j", "itemId")}=r.item_id
              AND j.status='running' AND (j.locked_until IS NULL OR j.locked_until> ${now}))
            AND r.status IN ('active', 'provisioning')
            AND NOT EXISTS (SELECT 1 FROM runner_result result
              WHERE result.run_id=w.run_id AND result.generation=w.generation
                AND result.command_id=w.command_id)`,
-      )
-      .for("update", { skipLocked: true }),
-  );
+    );
+}
+
+export function* closeExpiredRunnerLeasesSteps(
+  q: Q,
+  now: number,
+  runId?: string,
+  signal?: AbortSignal,
+): Steps<RecoveryResult> {
+  if (runId === undefined) {
+    const candidates = yield* q.all(expiredLeases(q, now));
+    return yield* repairCandidates(
+      q,
+      "runner.leases",
+      candidates,
+      (tx, row) => closeLeaseSteps(tx, now, row.runId, row.generation),
+      signal,
+    );
+  }
+  return yield* closeLeaseSteps(q, now, runId);
+}
+
+function* closeLeaseSteps(q: Q, now: number, runId: string, generation?: number) {
+  const { runnerWork, runnerWorkGrant } = q.t;
+  const rows = yield* q.all(expiredLeases(q, now, runId).for("update", { skipLocked: true }));
   let armed = false;
   const closed: string[] = [];
   for (const row of rows) {
+    if (generation !== undefined && row.generation !== generation) continue;
     if (yield* publicationHoldsRunSteps(q, row.runId, now, row.generation)) continue;
     closed.push(row.runId);
     const run = (yield* getRunSteps(q, row.runId))!;
@@ -771,7 +848,7 @@ export function* closeExpiredRunnerLeasesSteps(
 }
 
 export async function closeExpiredRunnerLeases(store: Db, now: number): Promise<string[]> {
-  const result = await store.transaction((q) => closeExpiredRunnerLeasesSteps(q, now));
+  const result = await store.run((q) => closeExpiredRunnerLeasesSteps(q, now));
   if (result.armed) emitJobReady(store);
   return result.ids;
 }

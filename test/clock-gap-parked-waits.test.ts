@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { eq, inArray, sql } from "drizzle-orm";
 import { FakeClock, JOB_KIND, type Checkpoint, type Clock } from "../src/core";
 import {
+  JobLoop,
   applyWorkItemEvent,
   beginImplementRun,
   claimNextJob,
@@ -22,7 +23,7 @@ import {
   type Job,
 } from "../src/db";
 import { HostSupervisor, WakeDetector } from "../src/host";
-import { dispatch } from "../src/scheduler";
+import { dispatch, registerRecoveryJobs, SCHEDULER_TICK_MS } from "../src/scheduler";
 import { json, seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -43,7 +44,9 @@ type Wait = (typeof WAITS)[number];
 async function boot(clock: Clock & { now(): number } = new FakeClock(1_000_000)) {
   const { db, close } = await tempStore();
   const host = new HostSupervisor(db, clock, new WakeDetector(clock), 250);
-  return { db, close, host };
+  const jobs = new JobLoop(db, clock);
+  await registerRecoveryJobs(jobs, () => {});
+  return { db, close, host, jobs };
 }
 
 async function sleeps(db: Db): Promise<number[]> {
@@ -132,9 +135,12 @@ async function activities(db: Db) {
   return (await listOutbox(db)).filter((message) => message.op === "activity");
 }
 
-async function observe(db: Db, host: HostSupervisor, now: number): Promise<void> {
+async function observe(db: Db, host: HostSupervisor, jobs: JobLoop): Promise<void> {
   await host.tick();
   await host.tick();
+  await jobs.tick(["runner.leases"]);
+  await jobs.tick(["work.recovery"]);
+  const now = jobs.clock.now();
   expect(await dispatch(db, { now })).toEqual([]);
   await dispatch(db, { now });
 }
@@ -145,14 +151,14 @@ describe("a clock gap during a parked wait", () => {
       for (const [gapName, gapMs] of GAPS)
         test(`a ${wait} ${withCheckpoint ? "with" : "without"} a checkpoint keeps one owner across a gap ${gapName}`, async () => {
           const clock = new FakeClock(1_000_000);
-          const { db, close, host } = await boot(clock);
+          const { db, close, host, jobs } = await boot(clock);
           try {
             const owner = await park(db, clock.now(), wait, withCheckpoint);
             await host.tick();
             const before = await snapshot(db);
 
             clock.sleep(gapMs);
-            await observe(db, host, clock.now());
+            await observe(db, host, jobs);
 
             expect(await sleeps(db)).toEqual([gapMs]);
             expect(await snapshot(db)).toEqual(before);
@@ -164,7 +170,7 @@ describe("a clock gap during a parked wait", () => {
                 await claimNextJob(db, { now: clock.now(), queues: [...EXECUTION] }),
               ).toBeNull();
               clock.advance(due - clock.now());
-              await observe(db, host, clock.now());
+              await observe(db, host, jobs);
             }
             const claimed = await claimNextJob(db, {
               now: clock.now(),
@@ -186,7 +192,7 @@ describe("a clock gap during a parked wait", () => {
     for (const withCheckpoint of [true, false])
       test(`a process restart after a gap above two hours leaves a ${wait} ${withCheckpoint ? "with" : "without"} a checkpoint to its job`, async () => {
         const clock = new FakeClock(1_000_000);
-        const { db, close, host } = await boot(clock);
+        const { db, close, host, jobs } = await boot(clock);
         try {
           const owner = await park(db, clock.now(), wait, withCheckpoint);
           await host.tick();
@@ -198,7 +204,7 @@ describe("a clock gap during a parked wait", () => {
           clock.advance(1_000);
           expect(await recoverOnStartup(db, clock.now())).toEqual([]);
           const next = new HostSupervisor(db, clock, new WakeDetector(clock), 250);
-          await observe(db, next, clock.now());
+          await observe(db, next, jobs);
           next.stop();
 
           expect(await sleeps(db)).toEqual([]);
@@ -216,7 +222,7 @@ describe("a clock gap during a parked wait", () => {
     test(`a wall-clock correction forward and back leaves a ${wait} to its job`, async () => {
       const wall = { now: 1_000_000, mono: 1_000_000 };
       const clock: Clock = { now: () => wall.now, mono: () => wall.mono };
-      const { db, close, host } = await boot(clock);
+      const { db, close, host, jobs } = await boot(clock);
       try {
         const owner = await park(db, wall.now, wait, false);
         await host.tick();
@@ -224,12 +230,12 @@ describe("a clock gap during a parked wait", () => {
 
         wall.now += 3 * 60 * 60_000 + 1_000;
         wall.mono += 1_000;
-        await observe(db, host, wall.now);
+        await observe(db, host, jobs);
         expect(await snapshot(db)).toEqual(before);
 
         wall.now -= 3 * 60 * 60_000;
         wall.mono += 1_000;
-        await observe(db, host, wall.now);
+        await observe(db, host, jobs);
         expect(await snapshot(db)).toEqual(before);
         expect(await sleeps(db)).toEqual([3 * 60 * 60_000]);
         const due = before.jobs[0]!.runAt;
@@ -247,7 +253,7 @@ describe("a clock gap during a parked wait", () => {
 describe("ownership a clock gap does not invent", () => {
   async function abandoned(how: "stale version" | "cancelled" | "another item's job") {
     const clock = new FakeClock(1_000_000);
-    const { db, close, host } = await boot(clock);
+    const { db, close, host, jobs } = await boot(clock);
     const owner = await park(db, clock.now(), "transient backoff", false);
     if (how === "stale version") await bumpVersion(db, "eng-9");
     if (how === "cancelled")
@@ -273,7 +279,7 @@ describe("ownership a clock gap does not invent", () => {
     await host.tick();
     clock.sleep(TWO_HOURS + 1);
     await host.tick();
-    return { clock, db, close, host, owner };
+    return { clock, db, close, host, owner, jobs };
   }
 
   for (const how of ["stale version", "cancelled", "another item's job"] as const) {
@@ -298,7 +304,7 @@ describe("ownership a clock gap does not invent", () => {
     });
 
     test(`a ${how} transient retry does not keep the orphan sweep from picking the work up`, async () => {
-      const { clock, db, close, host, owner } = await abandoned(how);
+      const { clock, db, close, host, owner, jobs } = await abandoned(how);
       try {
         await enqueueJob(db, {
           queue: JOB_KIND.command,
@@ -311,7 +317,10 @@ describe("ownership a clock gap does not invent", () => {
             .set({ status: "done", finishedAt: 0 })
             .where(eq(q.t.job.queue, JOB_KIND.command)),
         );
+        expect(await jobs.tick(["work.recovery"])).not.toBeNull();
         expect(await dispatch(db, { now: clock.now() })).toEqual([]);
+        clock.advance(SCHEDULER_TICK_MS);
+        expect(await jobs.tick(["work.recovery"])).not.toBeNull();
         await dispatch(db, { now: clock.now() });
         const resumes = (await executions(db)).filter((job) => job.id !== owner);
         expect(resumes).toMatchObject([
@@ -345,7 +354,7 @@ describe("ownership a clock gap does not invent", () => {
 describe("repeated clock gaps with holds and parked waits side by side", () => {
   test("holds stay held and waits keep one owner, budget and question across three gaps", async () => {
     const clock = new FakeClock(1_000_000);
-    const { db, close, host } = await boot(clock);
+    const { db, close, host, jobs } = await boot(clock);
     try {
       await park(db, clock.now(), "transient backoff", true);
       await insertQueuedItem(db, { id: "eng-10", now: clock.now() });
@@ -382,11 +391,11 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
       for (const id of ids) before.push(await snapshot(db, id));
       const hold = await getRunnerSetupHold(db, "eng-11");
       const outbox = (await listOutbox(db)).length;
-      const jobs = (await listJobs(db)).length;
+      const jobCount = (await listJobs(db)).length;
 
       for (const gapMs of [5 * 60_000, TWO_HOURS, TWO_HOURS + 1]) {
         clock.sleep(gapMs);
-        await observe(db, host, clock.now());
+        await observe(db, host, jobs);
         clock.advance(250);
         await host.tick();
       }
@@ -398,7 +407,7 @@ describe("repeated clock gaps with holds and parked waits side by side", () => {
       expect((await getWorkItem(db, "eng-12"))?.state).toBe("awaiting_input");
       expect(await listOutbox(db)).toHaveLength(outbox);
       expect(await sleeps(db)).toHaveLength(3);
-      expect(await listJobs(db)).toHaveLength(jobs);
+      expect(await listJobs(db)).toHaveLength(jobCount);
       expect(await executions(db, "eng-11")).toEqual([]);
       expect(await executions(db, "eng-12")).toEqual([]);
       const claimed: string[] = [];
