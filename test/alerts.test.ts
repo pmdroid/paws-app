@@ -66,6 +66,25 @@ test("work_without_driver warns in the owning workspace after one quiet minute a
     },
   ]);
   expect(await warnings("other")).toEqual([]);
+  expect(
+    (await readAlerts(db, clock.now(), undefined, workspace.id)).map(({ id }) => id),
+  ).not.toContain("work_without_driver:stuck");
+  await seed(db, (q) =>
+    q.orm.insert(q.t.workItemEvent).values({
+      itemId: "stuck",
+      version: 1,
+      at: clock.now(),
+      fromState: "queued",
+      toState: "queued",
+      event: "progress",
+    }),
+  );
+  clock.advance(MINUTE - 1);
+  expect(await warnings()).toEqual([]);
+  clock.advance(1);
+  expect(await warnings()).toMatchObject([
+    { id: "work_without_driver:stuck", since: RUNNER_NOW + MINUTE },
+  ]);
   await enqueueJob(db, { queue: JOB_KIND.start, payload: { itemId: "stuck" }, now: clock.now() });
   clock.advance(MINUTE);
   expect(await warnings()).toEqual([]);
