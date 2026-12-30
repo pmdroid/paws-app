@@ -124,7 +124,7 @@
   padding-block: 14px;
   border: 0;
 }
-.personal-settings #vm-costs .ds-setting:has(.ds-controls > div) {
+.personal-settings #vm-costs .ds-setting:where(:has(.ds-controls > div)) {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
 }
 .personal-settings #vm-costs .ds-setting > :first-child {
@@ -136,7 +136,7 @@
   margin-top: 4px;
 }
 @container (max-width:600px) {
-  .personal-settings #vm-costs .ds-setting:has(.ds-controls),
+  .personal-settings #vm-costs .ds-setting,
   .personal-settings #account-settings .ds-setting {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
@@ -255,6 +255,7 @@
   display: grid;
   gap: 4px;
 }
+.personal-settings #vm-costs .settings-usage strong,
 .own-vms .adm-copy b {
   font-weight: 550;
 }
@@ -267,10 +268,6 @@
 }
 .own-vms .adm-row:hover b {
   color: var(--accent-fg);
-}
-.own-vms .adm-row > svg {
-  width: 15px;
-  height: 15px;
 }
 .own-vms .ok {
   color: var(--ok-text);
@@ -286,4 +283,129 @@
 }
 .own-vms .mute {
   color: var(--g7);
+}
+
+.personal-settings :is(.acct-group, #connections-settings) .ds-settings-section {
+  margin: 22px 0 7px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  font-size: var(--t-head);
+  line-height: 24px;
+  letter-spacing: -0.016em;
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-setting {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) clamp(175px, 16vw, 300px);
+  gap: 20px;
+  padding: 14px 0;
+  border-top: var(--hair);
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-setting > * {
+  min-width: 0;
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-hint {
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-controls {
+  max-width: none;
+  gap: var(--s-2);
+}
+.personal-settings
+  :is(.acct-group, #connections-settings)
+  :where(.acct-panel, form, [data-personal-plugin])
+  .ds-setting:where(:has(.ds-controls > div, .ds-controls > details.personal-token)) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-settings-section + .ds-setting,
+.personal-settings
+  :is(.acct-group, #connections-settings)
+  .ds-settings-section
+  + *
+  > .ds-setting:first-child {
+  border-top: 0;
+}
+.personal-settings .acct-group :is(.acct-panel, .acct-message, .acct-row) {
+  padding-inline: 0;
+}
+.personal-settings .acct-group > .acct-message {
+  margin: 0;
+  border: none;
+  padding-block: var(--s-2);
+  color: var(--g7);
+}
+.personal-settings .acct-group .ds-fold + .ds-fold > summary {
+  border-top: var(--hair);
+}
+.personal-settings .acct-group .ds-fold > summary h3 {
+  font-weight: 550;
+}
+.personal-settings #connections-settings .settings-panel-actions {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.personal-settings
+  #connections-settings
+  [data-personal-plugin]
+  .ds-setting:where(:has(input, select, textarea)) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings #connections-settings [data-personal-plugin] .ds-setting > :first-child {
+  max-width: 394px;
+}
+.personal-settings #connections-settings [data-personal-plugin] + [data-personal-plugin] > h2 {
+  margin-top: 0;
+}
+.personal-settings .acct-method-note {
+  color: var(--g7);
+  line-height: 1.6;
+  padding: var(--s-2) 0;
+}
+.personal-settings .acct-method-note a {
+  color: var(--accent-fg);
+}
+.personal-settings .personal-token {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+}
+.personal-token summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding-inline: var(--s-3);
+  border-radius: var(--radius-m);
+  border: var(--hair);
+  cursor: pointer;
+}
+.personal-token summary::-webkit-details-marker,
+.personal-token:not([open]) summary span:last-child,
+.personal-token[open] summary span:first-child {
+  display: none;
+}
+.personal-token[open] summary {
+  margin-bottom: var(--s-2);
+}
+.personal-settings #mcp-connections details {
+  width: 100%;
+}
+.personal-settings #mcp-connections summary {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  cursor: pointer;
+}
+.personal-settings #mcp-connections #mcp-add {
+  margin-top: var(--s-3);
+}
+@container (max-width:600px) {
+  .personal-settings #connections-settings [data-personal-plugin] .ds-setting,
+  .personal-settings :is(.acct-group, #connections-settings) .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .personal-settings .acct-group .ds-fold > summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    overflow-wrap: anywhere;
+  }
 }

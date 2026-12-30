@@ -89,8 +89,14 @@ function connectionRow(connection: Connection): string {
     ? `<div class="row" data-connection-actions>${canEditStarts ? '<button class="btn" type="button" data-edit-starts>Change approved repositories</button>' : ""}<button class="btn" type="button" data-revoke>Revoke</button></div>`
     : "";
   return `<div data-connection="${esc(connection.id)}">${settingsRow(
-    { label: connection.label, hint: connection.client ?? "Unknown client" },
-    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}${settingsFacts(facts)}${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
+    {
+      label: [connection.label, connection.client].filter(Boolean).join(" · "),
+      hint:
+        connection.repositories === null
+          ? "All repositories you can see"
+          : connection.repositories.join(", "),
+    },
+    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}${actions}`,
   )}</div>`;
 }
 
@@ -143,8 +149,10 @@ export function initializeMcpConnections(
   function show(connections: Connection[], status = "") {
     report?.(connections);
     paint(
-      connectRow(window.location.origin, connections.length === 0) +
-        connections.map(connectionRow).join(""),
+      connections.length
+        ? connections.map(connectionRow).join("") +
+            `<details id="mcp-add"><summary>Connect a client</summary>${connectRow(window.location.origin, false)}</details>`
+        : connectRow(window.location.origin, true),
       status,
     );
     const feedback = section.querySelector<HTMLElement>('[role="status"]')!;

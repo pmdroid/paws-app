@@ -252,7 +252,19 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
         `Step ${index + 1} of ${titles.length}`,
       );
       await expect(guide.locator(".guide-step")).toHaveCount(titles.length);
+      await expect(guide.locator(".guide-step[aria-current=step]")).toHaveCount(1);
+      await expect(
+        guide.getByRole("button", { name: /Switch to (light|dark) theme/ }),
+      ).toBeVisible();
+      expect((await guide.boundingBox())?.width).toBe(width);
       await expect(guide.locator("h1")).toBeFocused();
+      if (width === 390 && index === 0) {
+        const toggle = guide.locator(".ob-mobile-step");
+        await toggle.click();
+        await expect(guide.locator(".guide-step").first()).toBeVisible();
+        await toggle.click();
+        await expect(guide.locator(".guide-step").first()).toBeHidden();
+      }
       expect(await guide.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       await guide.locator("footer .guide-primary").click();
     }
@@ -1231,7 +1243,7 @@ async function captureDesignScreens() {
         await expect(page.locator('[data-account-id] [aria-label="Runners"]')).toHaveCount(0);
         await expect(page.getByText("Sign-in not reported")).toHaveCount(0);
         await expect(page.locator('[data-sign-in-options="claude"]')).toHaveCount(0);
-        await expect(page.getByRole("progressbar")).toHaveCount(3);
+        await expect(page.getByRole("progressbar", { includeHidden: true })).toHaveCount(3);
         await expect(page.getByRole("button", { name: "Manage Claude" })).toBeVisible();
       }
       if (name === "settings-merging") await expect(page.locator("#default-order")).toBeVisible();
@@ -2333,6 +2345,10 @@ async function verifyDashboard() {
       await visit(reader, width, name, "/dashboard/settings/agent-accounts", "Agent accounts");
       await expect(reader.locator("#agent-account-settings li")).toHaveCount(3);
       await expect(reader.locator("[data-account-manage]")).toHaveCount(canManage ? 3 : 0);
+      for (const closed of await reader
+        .locator("#agent-account-settings details:not([open]) > summary")
+        .all())
+        await closed.click();
       const last = await reader.locator("#agent-account-settings li").last().boundingBox();
       expect(last!.y + last!.height).toBeLessThanOrEqual(900);
       if (canManage) {
@@ -2405,8 +2421,11 @@ async function verifyDashboard() {
         width,
         `settings-agent-accounts-${agent}`,
         "/dashboard/settings/agent-accounts",
-        "Settings",
+        "Agent accounts",
       );
+      const agentFold = admin.locator("#personal-agent-" + agent);
+      if ((await agentFold.getAttribute("open")) === null)
+        await agentFold.locator("summary").click();
       await admin
         .getByRole("button", { name: `Sign in to ${provider} with OpenCode Console` })
         .click();

@@ -54,6 +54,7 @@ const list = z.object({
   canManage: z.literal(true),
   admin: flag,
   offAgents: z.array(text),
+  requirements: z.record(RunnerAgentIdSchema, z.enum(["subscription", "api_key", "either"])),
   accounts: z.array(account),
   providers: z.array(provider),
   plugins: z.array(plugin).optional(),

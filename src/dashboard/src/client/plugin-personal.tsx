@@ -64,7 +64,6 @@ export function PersonalPlugins({
         return (
           <section key={id} aria-label={label} data-personal-plugin={id}>
             <SettingsSection>{label}</SettingsSection>
-            <PluginFacts status={member.status} />
             {onboarding &&
               id.startsWith("issue-provider:") &&
               member.actions.some((action) => action.id === "link") && (
@@ -73,7 +72,6 @@ export function PersonalPlugins({
                   settings → Connections.
                 </p>
               )}
-            <PluginActionBar engine={engine} pluginId={id} actions={member.actions} done={load} />
             {shownFields(member).length > 0 && (
               <OwnValuesForm
                 engine={engine}
@@ -84,6 +82,9 @@ export function PersonalPlugins({
                 reload={load}
               />
             )}
+            <PluginFacts status={member.status}>
+              <PluginActionBar engine={engine} pluginId={id} actions={member.actions} done={load} />
+            </PluginFacts>
           </section>
         );
       })}

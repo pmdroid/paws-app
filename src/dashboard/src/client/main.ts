@@ -1060,6 +1060,7 @@ function paint(): void {
     shell.setCounts({
       mergeQueue: page.mergeQueue.entries.filter((entry) => entry.waitingFor !== "closeout").length,
     });
+  const issueId = model.route.view === "issues" ? model.route.id : null;
   shell.setBreadcrumb(
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
@@ -1067,6 +1068,13 @@ function paint(): void {
         ? {
             issueId: null,
             entityId: model.route.id,
+            ...(issueId &&
+            model.phase === "ready" &&
+            !openDetail(model) &&
+            model.issues &&
+            !model.issues.issues.some((item) => item.id === issueId)
+              ? { status: { tone: "mute" as const, label: "Unavailable" } }
+              : {}),
             ...(openDetail(model) && model.issueViewMode
               ? {
                   view: viewToggle(model.issueViewMode, model.issueFullTranscript),
