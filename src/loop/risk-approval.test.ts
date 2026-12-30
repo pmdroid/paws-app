@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { carriedMessage, fixChangedPaths, samePatch } from "../closeout-spec";
-import { JOB_KIND, riskCarryOverReason } from "../core";
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "../../test/input-reminders";
+import { FakeClock, JOB_KIND, riskCarryOverReason } from "../core";
 import {
   applyWorkItemEvent,
   recordReviewFindings,
@@ -1465,3 +1466,28 @@ test("only the starter or an admin decides MCP-added work, not other members or 
   expect(await decide(db, question.id, admin)).toBe("answered");
   expect(await approval(db, heads.s)).toBe("approved");
 });
+
+test.each(["high-risk", "MCP"] as const)(
+  "%s approval stays open with one reminder for its head",
+  async (kind) => {
+    const { db, sessionId, itemId, question } =
+      kind === "MCP" ? await mcpAsked(null) : await asked();
+    await subscribeToReminders(db, TEST_WORKSPACE);
+    const clock = new FakeClock(NOW);
+    clock.advance(DAY - 1);
+    await sweepLiveness(db, clock.now());
+    expect(await reminders(db)).toEqual({ notes: [], events: [] });
+    clock.advance(1);
+    await sweepLiveness(db, clock.now());
+    clock.advance(6 * DAY);
+    await sweepLiveness(db, clock.now());
+    const path = `/dashboard/issues/${itemId}#risk`;
+    expect(await reminders(db)).toEqual({
+      notes: [expect.objectContaining({ sessionId, body: expect.stringContaining(path) })],
+      events: [
+        expect.objectContaining({ item_id: itemId, question_id: question.id, answer_url: path }),
+      ],
+    });
+    expect((await findOpenQuestion(db, sessionId))?.id).toBe(question.id);
+  },
+);

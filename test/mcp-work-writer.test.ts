@@ -1,6 +1,15 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FakeClock } from "../src/core";
+import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
+import { dismissWork, reviseWork } from "../src/work-start";
 import { afterEach, expect, test } from "bun:test";
 import {
   createMcpGrantSteps,
+  openPglite,
+  postgresDb,
+  listWaitsSteps,
   getWorkItemSteps,
   itemOwnerUserIdSteps,
   mcpStartRequestSteps,
@@ -43,6 +52,10 @@ function scope(userId: string, extra: Partial<RuntimeReadScope> = {}): RuntimeRe
 async function openStore(): Promise<Db> {
   const { db, close } = await tempStore();
   openStores.push(close);
+  return seedStore(db);
+}
+
+async function seedStore(db: Db) {
   const member = (userId: string, role: string) => ({
     workspaceId: "workspace",
     userId,
@@ -395,3 +408,91 @@ test("refusing, revoking or approving in advance leaves no start in the list", a
   await writer.startWork(advance, { id: early.id, idempotencyKey: "s3" });
   expect(await needsInput(store, "ada")).toEqual([]);
 });
+
+const actor = { workspaceId: "workspace", userId: "bo" };
+
+async function requested(db: Db, clock: FakeClock) {
+  const writer = createLiveWorkWriter({ store: db, origin: () => ORIGIN, now: () => clock.now() });
+  const added = await writer.addWork(scope("bo"), work);
+  if ("refused" in added) throw new Error("refused");
+  const ask = (idempotencyKey: string) =>
+    writer.startWork(scope("bo"), { id: added.id, idempotencyKey });
+  await ask("first");
+  const [request] = await needsInput(db, "bo");
+  await subscribeToReminders(db, actor.workspaceId);
+  return { itemId: request!.itemId, ask };
+}
+
+test("an open MCP request gets one note and one webhook after a day, even across a restart", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paws-reminder-"));
+  let pg = await openPglite(dir);
+  try {
+    const db = await seedStore(postgresDb(pg));
+    const clock = new FakeClock(100);
+    const { itemId, ask } = await requested(db, clock);
+    clock.advance(DAY - 1);
+    await ask("first");
+    await sweepLiveness(db, clock.now());
+    expect(await reminders(db)).toEqual({ notes: [], events: [] });
+    clock.advance(1);
+    await Promise.all([sweepLiveness(db, clock.now()), sweepLiveness(db, clock.now())]);
+    const path = `/dashboard/issues/${itemId}`;
+    const sent = await reminders(db);
+    expect(sent).toEqual({
+      notes: [expect.objectContaining({ itemId, body: expect.stringContaining(path) })],
+      events: [expect.objectContaining({ item_id: itemId, answer_url: path })],
+    });
+    await pg.$client.close();
+    pg = await openPglite(dir);
+    const restarted = postgresDb(pg);
+    clock.advance(6 * DAY);
+    await sweepLiveness(restarted, clock.now());
+    expect(await reminders(restarted)).toEqual(sent);
+    expect(await needsInput(restarted, "bo")).toMatchObject([{ itemId, askedAt: 100 }]);
+  } finally {
+    await pg.$client.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20000);
+
+test.each(["approve", "refuse", "dismiss", "change", "revoke"] as const)(
+  "no reminder after %s before a start deadline",
+  async (action) => {
+    const db = await openStore();
+    const clock = new FakeClock(100);
+    const { itemId, ask } = await requested(db, clock);
+    clock.advance(DAY - 1);
+    const now = clock.now();
+    if (action === "revoke")
+      await db.transaction((q) =>
+        revokeMcpGrantSteps(q, { ...actor, grantId: "grant-bo", now, reason: "member" }),
+      );
+    else if (action === "dismiss")
+      expect((await dismissWork(db, { actor, itemId, now })).ok).toBe(true);
+    else if (action === "change")
+      expect((await reviseWork(db, { actor, itemId, title: "Revised", now })).ok).toBe(true);
+    else
+      expect(
+        (
+          await decideMcpStart(db, {
+            workspaceId: actor.workspaceId,
+            deciderId: "bo",
+            itemId,
+            decision: action,
+            readRepository: readable,
+            now,
+          })
+        ).ok,
+      ).toBe(true);
+    expect(await db.run((q) => listWaitsSteps(q, [itemId]))).toEqual([]);
+    if (action === "change") expect(await ask("again")).toMatchObject({ status: "requested" });
+    clock.advance(1);
+    await sweepLiveness(db, clock.now());
+    expect(await reminders(db)).toEqual({ notes: [], events: [] });
+    if (action === "change") {
+      clock.advance(DAY - 1);
+      await sweepLiveness(db, clock.now());
+      expect((await reminders(db)).events).toHaveLength(1);
+    }
+  },
+);
