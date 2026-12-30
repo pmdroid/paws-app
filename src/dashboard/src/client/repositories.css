@@ -785,6 +785,9 @@
     .head-buttons [data-slot="native-select-wrapper"] {
       width: 100%;
     }
+    #workspace-save .ds-save-bar {
+      row-gap: 0;
+    }
     #workspace-save .settings-save-feedback {
       flex-basis: 100%;
     }

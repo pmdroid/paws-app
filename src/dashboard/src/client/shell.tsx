@@ -864,6 +864,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                 <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
               )}
             </div>
+            {setup === "admin" && summary && <PageStatus {...summary} />}
             {setup === "member" && <PageStatus tone="warn" label="Waiting for admin" />}
             {authenticated &&
               (board ||

@@ -593,6 +593,117 @@
     height: 30px;
   }
 }
-body:has(.guide-signin) .ds-topbar {
+body:has(.guide-signin) .ds-topbar,
+.guide-signin .workspace-divider {
   display: none;
+}
+.guide-signin .setup-guide {
+  font-feature-settings: normal;
+  --accent-fg: #4848bd;
+  --accent-bg: #e8e8ff;
+}
+.dark .guide-signin .setup-guide {
+  --g0: #131316;
+  --g1: #19191f;
+  --g2: #222229;
+  --g4: #353541;
+  --g9: #f0f0f4;
+  --accent: #7777e3;
+  --accent-hover: #6666d6;
+  --accent-fg: #b9b9fa;
+  --accent-bg: #343460;
+}
+.guide-signin .guide-top {
+  font-size: var(--t-body);
+  font-weight: 510;
+  line-height: 1.5;
+}
+.guide-signin .guide-crumbs {
+  display: contents;
+}
+.guide-signin .guide-crumbs .ds-crumb-sep {
+  font-size: inherit;
+}
+.guide-signin .guide-tools {
+  gap: var(--s-3);
+}
+.guide-signin .guide-tools > button[data-slot] {
+  border-color: var(--g4);
+}
+.guide-signin .guide-top .view-status {
+  display: block;
+  white-space: normal;
+}
+.guide-signin .guide-content {
+  padding: 22px 0 var(--s-5);
+}
+.guide-signin .guide-content h1 {
+  margin: 0;
+  padding-bottom: var(--s-2);
+}
+@container (max-width:810px) {
+  .guide-signin .guide-top {
+    padding: 6px 10px;
+    gap: var(--s-1) var(--s-2);
+  }
+  .guide-signin .guide-tools {
+    gap: var(--s-1);
+  }
+  .guide-signin .guide-content {
+    padding-top: var(--s-2);
+  }
+}
+@media (max-width: 767px) {
+  .guide-signin .guide-tools > button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+}
+
+.ob-current [data-setup-github] {
+  select[name="installationId"] {
+    padding-right: 30px;
+  }
+  .ds-setting:has([name="repositorySearch"]) {
+    border-top: 1px solid var(--g3);
+  }
+  [data-repository-rows] > div {
+    gap: 0;
+  }
+  [data-repository-rows] .ds-setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-2);
+    padding: 12px 6px;
+    border-top: 1px solid var(--g3);
+  }
+  [data-repository-rows] .ds-setting:last-child {
+    border-bottom: 1px solid var(--g3);
+  }
+  [data-repository-rows] .ds-setting .ds-controls {
+    width: auto;
+    max-width: 50%;
+    align-items: flex-end;
+  }
+  [data-setup-connection] {
+    margin-top: var(--s-4);
+  }
+  [data-setup-connection] > summary::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    margin-right: var(--s-1);
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(45deg);
+  }
+  [data-setup-connection][open] > summary::after {
+    transform: rotate(225deg);
+  }
+  .ob-footer [data-selection] {
+    order: -1;
+    margin-left: 0;
+  }
 }

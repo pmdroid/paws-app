@@ -205,7 +205,7 @@ export default [
       ...repositories,
       "/api/workspaces/repository-setup": catalog,
     },
-    ready: "[data-repository-rows] table",
+    ready: "[data-repository-rows] [name=mapping]",
   },
   {
     name: "setup-member",
