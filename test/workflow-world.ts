@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   JOB_KIND,
@@ -27,7 +28,6 @@ import {
   pgSchema,
   prepareShutdownSteps,
   recoverOnStartupSteps,
-  requeueOrphanedWorkSteps,
   restartHold,
   saveCheckpoint,
   type Job,
@@ -374,7 +374,7 @@ export class World {
     this.trace.push(`sweep@${this.now - T0}`);
     await reapFencedJobs(this.db, this.now);
     await this.db.run((q) => closeExpiredRunnerLeasesSteps(q, this.now));
-    await this.db.run((q) => requeueOrphanedWorkSteps(q, this.now));
+    await pickUpWork(this.db, this.now);
   }
 
   async settle(): Promise<void> {

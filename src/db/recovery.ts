@@ -1,3 +1,5 @@
+import { listWaitsSteps, waitingForRetry } from "./wait-record";
+import { currentJobVersion } from "./liveness";
 import { journalCaught, journalReason } from "../journal";
 import { journal } from "./journal";
 import {
@@ -260,6 +262,13 @@ function* recoverItemsSteps(
   return decisions;
 }
 
+function* waitingForRetrySteps(q: Q, item: WorkItemRecord, now: number) {
+  return (
+    !item.cancelRequested &&
+    waitingForRetry(yield* listWaitsSteps(q, [item.id]), item.currentRunId, now)
+  );
+}
+
 function* decideRecoverySteps(
   q: Q,
   item: WorkItemRecord,
@@ -267,6 +276,7 @@ function* decideRecoverySteps(
   wake: { armed: boolean },
 ): Steps<StartupDecision | null> {
   const { now } = pass;
+  if (yield* waitingForRetrySteps(q, item, now)) return null;
   const holds = yield* runnerHoldsWorkSteps(q, item, now);
   if (item.state === "verifying" && !holds)
     yield* stopRunningCloseoutSteps(q, item.id, now, "Paws recovered an interrupted Closeout.");
@@ -419,6 +429,7 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
   if (instanceId !== undefined) yield* heartbeatInstanceSteps(q, instanceId, now);
   for (const item of yield* listWorkItemsByStatesSteps(q, ["running", "verifying"])) {
     if (!(yield* ownsSteps(q, item, instanceId))) continue;
+    if (yield* waitingForRetrySteps(q, item, now)) continue;
     if ((yield* hasParkedWorkSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
       continue;
     if (item.currentRunId !== null) {
@@ -430,6 +441,7 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
   }
   for (const item of yield* listWorkItemsByStatesSteps(q, ["merge_queue"])) {
     if (!(yield* ownsSteps(q, item, instanceId))) continue;
+    if (yield* waitingForRetrySteps(q, item, now)) continue;
     if (!(yield* runActiveSteps(q, item))) continue;
     yield* markRunSteps(q, item.currentRunId!, "lost", now);
     yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
@@ -474,11 +486,9 @@ const ORPHAN_GRACE_MS = 5 * 60_000;
 
 function progressJobSql(q: Q, now: number): SQL {
   return sql`EXISTS (SELECT 1 FROM job candidate WHERE candidate.payload->>'itemId' = work_item.id
-    AND ((candidate.status = 'running' AND candidate.locked_until > ${now})
-      OR ((candidate.status = 'pending' OR (candidate.status = 'running' AND ${claimWhere(q, now, undefined, 1, false)}))
-        AND (candidate.item_version = work_item.version OR candidate.queue = ${JOB_KIND.command}
-          OR (candidate.queue = ${JOB_KIND.reverify} AND candidate.payload->>'verificationWaitRunId' = work_item.current_run_id)
-          OR (candidate.item_version IS NULL AND candidate.queue <> ${JOB_KIND.reverify})))))`;
+    AND ${currentJobVersion()}
+    AND (candidate.status = 'pending' OR (candidate.status = 'running'
+      AND (candidate.locked_until > ${now} OR (${claimWhere(q, now, undefined, 1, false)})))))`;
 }
 
 function jobPayloadText(q: Q, alias: "job" | "j", key: "itemId" | "retry"): SQL {
@@ -515,17 +525,17 @@ function* hasPendingAnswerResumeSteps(q: Q, itemId: string): Steps<boolean> {
 
 type RecoveryResult = { ids: string[]; armed: boolean };
 
-function orphanedWork(q: Q, now: number, id?: string) {
+function undrivenItem(q: Q, now: number, id: string) {
   const { workItem } = q.t;
   const lastActivity = sql<number>`coalesce(
     (SELECT MAX(j.finished_at) FROM job j WHERE j.payload->>'itemId' = work_item.id),
     ${itemStateSinceSql(q)}, work_item.created_at)`.mapWith(Number);
   return q.orm
-    .select({ id: workItem.id, finished: lastActivity })
+    .select({ finished: lastActivity })
     .from(workItem)
     .where(
       and(
-        id === undefined ? undefined : eq(workItem.id, id),
+        eq(workItem.id, id),
         inArray(workItem.state, ["running", "verifying", "recovering", "merge_queue"]),
         eq(workItem.cancelRequested, 0),
         sql`NOT ${progressJobSql(q, now)}
@@ -533,7 +543,7 @@ function orphanedWork(q: Q, now: number, id?: string) {
          AND w.ended_at IS NULL AND w.lease_until > ${runnerLeaseCutoff(now)})
        AND NOT EXISTS (SELECT 1 FROM job j WHERE j.status IN ('pending', 'running')
          AND j.job_key LIKE ${PUBLISH_BUNDLE_JOB} || ':' || work_item.current_run_id || ':%')
-       AND ${lastActivity} < ${now - ORPHAN_GRACE_MS}`,
+       AND ${lastActivity} <= ${now - ORPHAN_GRACE_MS}`,
       ),
     );
 }
@@ -569,48 +579,23 @@ function* repairCandidates<T extends { id: string }>(
   return { ids, armed };
 }
 
-export function* requeueOrphanedWorkSteps(
-  q: Q,
-  now: number,
-  signal?: AbortSignal,
-): Steps<RecoveryResult> {
-  const orphans = yield* q.all(orphanedWork(q, now));
-  return yield* repairCandidates(
-    q,
-    "work.recovery.orphan",
-    orphans,
-    function* (tx, { id }) {
-      const result = yield* recoverOrphanSteps(tx, id, now, "orphan");
-      return { ids: result === "requeued" ? [id] : [], armed: result !== null };
-    },
-    signal,
-  );
-}
-
-export function driveItemSteps(q: Q, id: string, now: number) {
-  return recoverOrphanSteps(q, id, now, "liveness");
-}
-
-function* recoverOrphanSteps(
+export function* driveItemSteps(
   q: Q,
   id: string,
   now: number,
-  sweep: "liveness" | "orphan",
 ): Steps<"schedule" | "requeued" | "ask" | null> {
   const found = yield* getWorkItemSteps(q, id, true);
   if (!found || found.cancelRequested) return null;
-  if (sweep === "liveness") {
-    if (yield* itemHasOpenQuestionSteps(q, id, found.state === "verifying")) return null;
-    if (found.state === "queued") {
-      if (
-        (yield* jobOwnsProgressSteps(q, id, now)) ||
-        (found.currentRunId && (yield* runnerHoldsRunWorkSteps(q, found.currentRunId, now)))
-      )
-        return null;
-      return "schedule";
-    }
+  if (yield* itemHasOpenQuestionSteps(q, id, found.state === "verifying")) return null;
+  if (found.state === "queued") {
+    if (
+      (yield* jobOwnsProgressSteps(q, id, now)) ||
+      (found.currentRunId && (yield* runnerHoldsRunWorkSteps(q, found.currentRunId, now)))
+    )
+      return null;
+    return "schedule";
   }
-  const orphan = yield* q.one(orphanedWork(q, now, id));
+  const orphan = yield* q.one(undrivenItem(q, now, id));
   if (!orphan) return null;
   const runless = yield* runlessSinceSteps(q, found, orphan.finished);
   if (runless !== null && runless > now - RUNLESS_BREACH_MS) return null;
@@ -634,7 +619,6 @@ function* recoverOrphanSteps(
     return queued ? "requeued" : null;
   }
   if (
-    sweep === "liveness" &&
     found.state === "merge_queue" &&
     found.delivery === "merge" &&
     found.acceptedHead &&
@@ -716,6 +700,7 @@ export function* requeueUnplacedRunsSteps(
       const found = yield* getWorkItemSteps(tx, id, true);
       if (!found || found.currentRunId !== runId || !(yield* tx.one(unplacedRuns(tx, now, id))))
         return null;
+      if (yield* waitingForRetrySteps(tx, found, now)) return null;
       const pending = yield* pendingRestartHandoffSteps(tx, id);
       yield* applyWorkItemEventSteps(tx, id, "lease_expired", { now });
       const item = yield* getWorkItemSteps(tx, id);
@@ -808,12 +793,6 @@ function* runlessRestartedSteps(q: Q, itemId: string, now: number): Steps<boolea
   return row !== undefined;
 }
 
-export async function requeueOrphanedWork(store: Db, now: number): Promise<string[]> {
-  const result = await store.run((q) => requeueOrphanedWorkSteps(q, now));
-  if (result.armed) emitJobReady(store);
-  return result.ids;
-}
-
 /* Invariant: Close abandoned runner work once per scheduler dispatch. Live job owners handle
  * their own runner failures; delivered results remain available for import. The item follows its
  * existing lease-expiry transition atomically with the run and slot cleanup.
@@ -865,9 +844,10 @@ function* closeLeaseSteps(q: Q, now: number, runId: string, generation?: number)
   for (const row of rows) {
     if (generation !== undefined && row.generation !== generation) continue;
     if (yield* publicationHoldsRunSteps(q, row.runId, now, row.generation)) continue;
-    closed.push(row.runId);
     const run = (yield* getRunSteps(q, row.runId))!;
-    const item = yield* getWorkItemSteps(q, run.itemId);
+    const item = yield* getWorkItemSteps(q, run.itemId, true);
+    if (item?.currentRunId === row.runId && (yield* waitingForRetrySteps(q, item, now))) continue;
+    closed.push(row.runId);
     const current =
       item?.currentRunId === row.runId &&
       ["running", "verifying", "merge_queue"].includes(item.state);

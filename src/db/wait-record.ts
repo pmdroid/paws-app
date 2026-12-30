@@ -7,6 +7,17 @@ import type { Q, Steps } from "./db";
 import type { waitRecord } from "./schema-pg";
 
 export type WaitRecord = typeof waitRecord.$inferSelect;
+
+export function waitingForRetry(waits: readonly WaitRecord[], runId: string | null, now: number) {
+  return waits.some(
+    (row) =>
+      row.deadlineAt !== null &&
+      row.deadlineAt > now &&
+      (row.reason === "push_outage" ||
+        (row.reason === "usage_pause" && row.detail.runId === runId)),
+  );
+}
+
 type Wait = Pick<WaitRecord, "itemId" | "reason"> &
   Partial<
     Pick<

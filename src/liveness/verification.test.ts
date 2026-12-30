@@ -4,6 +4,8 @@ import {
   applyWorkItemEvent,
   beginImplementRun,
   claimNextJob,
+  startUsagePause,
+  clearUsagePausesSteps,
   enqueueJob,
   recoverOnStartup,
   closeoutWaitSteps,
@@ -166,29 +168,53 @@ test.each([
   ).toEqual([key]);
 });
 
-test("a long wait pauses the quiet budget without resetting the time already spent", async () => {
-  const { db, clock, wait, question } = await setup();
-  const sweep = () =>
-    sweepLiveness(db, clock.now(), {
-      closeout: {
-        cancel: async () => {},
-        journal: () => {},
-        limits: async () => ({ closeout_quiet_minutes: 30 }),
-      },
-    });
-  clock.advance(10 * minute);
-  await wait({ reason: "no_free_capacity" });
-  clock.advance(100 * minute);
-  await sweep();
-  expect(await question()).toBeNull();
-  await wait(null);
-  clock.advance(20 * minute - 1);
-  await sweep();
-  expect(await question()).toBeNull();
-  clock.advance(1);
-  await sweep();
-  expect((await question())?.reason).toBe("closeout_quiet");
-});
+test.each(["capacity", "usage"])(
+  "a long %s wait pauses the quiet budget without resetting the time already spent",
+  async (kind) => {
+    const { db, clock, wait, question, item, id } = await setup();
+    const sweep = () =>
+      sweepLiveness(db, clock.now(), {
+        closeout: {
+          cancel: async () => {},
+          journal: () => {},
+          limits: async () => ({ closeout_quiet_minutes: 30 }),
+        },
+      });
+    clock.advance(10 * minute);
+    if (kind === "usage") {
+      await startUsagePause(
+        db,
+        {
+          itemId: id,
+          runId: item.currentRunId!,
+          agent: "codex",
+          runnerId: null,
+          resetsAt: null,
+          pausedAt: clock.now(),
+          resumeAt: clock.now() + 100 * minute,
+        },
+        clock.mono(),
+      );
+      await db.run(clearUsagePausesSteps);
+      clock.advance(100 * minute - 1);
+      await sweep();
+      expect(await question()).toBeNull();
+      clock.advance(1);
+    } else {
+      await wait({ reason: "no_free_capacity" });
+      clock.advance(100 * minute);
+    }
+    await sweep();
+    expect(await question()).toBeNull();
+    await wait(null);
+    clock.advance(20 * minute - 1);
+    await sweep();
+    expect(await question()).toBeNull();
+    clock.advance(1);
+    await sweep();
+    expect((await question())?.reason).toBe("closeout_quiet");
+  },
+);
 
 test("a sibling waiting for ownership cannot replace the task runner's deadline", async () => {
   const { db, clock, id, wait, sweep, question } = await setup();

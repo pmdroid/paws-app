@@ -1,3 +1,4 @@
+import { pickUpWork } from "../../test/pickup";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -14,7 +15,6 @@ import {
   pendingRestartHandoff,
   recoverOnStartup,
   restart,
-  requeueOrphanedWork,
   reenqueueJob,
   type Db,
 } from "./index";
@@ -68,7 +68,7 @@ for (const reason of ["findings", "review", "ci"] as const) {
       } else if (recovery === "startup") {
         await recoverOnStartup(db, 10);
       } else {
-        expect(await requeueOrphanedWork(db, 700_000)).toEqual(["item"]);
+        expect(await pickUpWork(db, 700_000)).toEqual(["item"]);
       }
       const job = (await listJobs(db)).at(-1)!;
       expect(job.payload).toMatchObject({ handoff: body, limit: 4 });

@@ -1,7 +1,8 @@
+import { pickUpWork } from "./pickup";
 import { describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import { eq } from "drizzle-orm";
-import { setJournalSink, listJobs, pgSchema, requeueOrphanedWork, type Job } from "../src/db";
+import { setJournalSink, listJobs, pgSchema, type Job } from "../src/db";
 import {
   AGENT_QUEUES,
   FIXTURES,
@@ -282,10 +283,7 @@ test.each(["recovering", "verifying_candidate", "merge_inflight", "merge_queue"]
     try {
       await w.db.orm.update(pgSchema.job).set({ status: "dead", finishedAt: w.now });
       w.advance(HOUR);
-      const recovered = await Promise.all([
-        requeueOrphanedWork(w.db, w.now),
-        requeueOrphanedWork(w.db, w.now + 1),
-      ]);
+      const recovered = await Promise.all([pickUpWork(w.db, w.now), pickUpWork(w.db, w.now + 1)]);
       expect(recovered.flat()).toEqual([id]);
       expect(live(await itemJobs(w, id))).toHaveLength(1);
       expect(await violations(w.db, w.now)).toEqual([]);
@@ -327,7 +325,7 @@ test("a failed merge recovery write leaves the lane and accepted head intact for
     const lines: string[] = [];
     const restore = setJournalSink((line) => lines.push(line));
     try {
-      expect(await requeueOrphanedWork(w.db, w.now)).toEqual([]);
+      expect(await pickUpWork(w.db, w.now)).toEqual([]);
     } finally {
       restore();
       await allowWrites(w.db);
@@ -336,12 +334,13 @@ test("a failed merge recovery write leaves the lane and accepted head intact for
       lines.filter((line) => line.includes(id) && line.includes("injected write failure")),
     ).toHaveLength(1);
     expect(await dump(w.db)).toEqual(before);
-    expect(await requeueOrphanedWork(w.db, w.now)).toEqual([id]);
+    expect(await pickUpWork(w.db, w.now)).toEqual([id]);
     expect(await factsOf(w.db, id)).toMatchObject({
-      state: "verifying",
+      state: "merge_queue",
       acceptedHead: "head",
-      liveJobs: [JOB_KIND.reverify + ":pending"],
+      liveJobs: [JOB_KIND.merge + ":pending"],
     });
+    expect(live(await itemJobs(w, id))[0]?.payload).toMatchObject({ head: "head" });
   } finally {
     await w.close();
   }

@@ -2,20 +2,25 @@ import {
   MERGE_WAITS,
   CLOSEOUT_WAITS,
   JOB_KIND,
+  WAIT_INTERVAL,
   WAIT_QUESTION,
   WAIT_REASONS,
   type WorkItemState,
 } from "../core";
 import {
   type Db,
+  type JobLoop,
   type Q,
   type WaitRecord,
   type WorkItemRecord,
   clearWaitSteps,
+  clearUsageWaitSteps,
+  waitingForRetry,
   closeoutWaitSteps,
   driveItemSteps,
   dueWaitsSteps,
   emitJobReady,
+  enqueueJobOnce,
   enqueueJobOnceSteps,
   failWorkItemSteps,
   reminderTargetSteps,
@@ -122,6 +127,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
   if (!item || item.state !== driver.state || item.cancelRequested) return false;
   const waits = yield* listWaitsSteps(q, [item.id]);
+  if (waitingForRetry(waits, item.currentRunId, now)) return false;
   let drive =
     (driver.driver === "none" || (driver.driver === "question" && item.state === "verifying")) &&
     !waits.some((w) => w.detail.pausedAt === undefined && w.reason !== "item_clock");
@@ -166,6 +172,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
     }
     if (wait.atDeadline === "retry") {
       if (wait.reason === "quota_cooldown") yield* closeoutWaitSteps(q, item.id, null, now);
+      else if (wait.reason === "usage_pause") yield* clearUsageWaitSteps(q, item, now);
       else yield* clearWaitSteps(q, item.id, wait.reason, now);
       retry = true;
       drive = true;
@@ -189,7 +196,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
     });
     yield* runPendingJobNowSteps(q, id, now);
   }
-  return result !== null;
+  return result;
 }
 
 export async function sweepLiveness(
@@ -201,6 +208,7 @@ export async function sweepLiveness(
     closeout?: CloseoutMonitor;
   } = {},
 ) {
+  const pickedUp: string[] = [];
   const report = await store.run((q) => itemDriversSteps(q, now, options));
   const due = await store.run((q) => dueWaitsSteps(q, now));
   const ids = new Set(
@@ -221,12 +229,14 @@ export async function sweepLiveness(
         options.closeout &&
         driver.state === "verifying" &&
         driver.stateAgeMs >= 15 * 60_000 &&
+        driver.waitReason !== "usage_pause" &&
         !(driver.waitReason && Object.hasOwn(CLOSEOUT_WAITS, driver.waitReason))
       )
         await checkQuietCloseout(store, driver.itemId, now, options.closeout);
       if (!ids.has(driver.itemId) && !(pickup && unowned)) continue;
-      if (await store.transaction((q) => checkItemSteps(q, driver, now, pickup)))
-        emitJobReady(store);
+      const action = await store.transaction((q) => checkItemSteps(q, driver, now, pickup));
+      if (action === "requeued") pickedUp.push(driver.itemId);
+      if (action) emitJobReady(store);
     } catch (error) {
       journalCaught(
         error,
@@ -237,5 +247,33 @@ export async function sweepLiveness(
       );
     }
   }
-  return report;
+  return { ...report, pickedUp };
+}
+
+export const LIVENESS_STATES = [
+  "queued",
+  "running",
+  "recovering",
+  "verifying",
+  "merge_queue",
+] as const;
+
+export async function registerLiveness(
+  jobs: JobLoop,
+  requestExecution: () => void,
+  options: { codeHostMissing?: boolean; closeout?: CloseoutMonitor } = {},
+) {
+  jobs.register(JOB_KIND.workLiveness, async () => {
+    const result = await sweepLiveness(jobs.store, jobs.clock.now(), {
+      ...options,
+      pickup: LIVENESS_STATES,
+    });
+    if (result.pickedUp.length) requestExecution();
+  });
+  await enqueueJobOnce(jobs.store, {
+    queue: JOB_KIND.workLiveness,
+    jobKey: JOB_KIND.workLiveness,
+    recurringEveryMs: WAIT_INTERVAL,
+    now: jobs.clock.now(),
+  });
 }

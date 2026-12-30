@@ -1,3 +1,4 @@
+import { pickUpWork } from "../../test/pickup";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { JOB_KIND, MAX_TRANSIENT_RETRIES, type Checkpoint } from "../core";
@@ -15,7 +16,6 @@ import {
   listJobs,
   markRun,
   recoverOnStartup,
-  requeueOrphanedWork,
   restartHold,
   saveCheckpoint,
   setCurrentRun,
@@ -107,7 +107,7 @@ describe("follow-up after an expired runner lease", () => {
     });
     expect(job!.runAt).toBeGreaterThan(at);
     expect(job!.runAt - at).toBeLessThan(ORPHAN_GRACE_MS);
-    expect(await requeueOrphanedWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
+    expect(await pickUpWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
     expect(await closeExpiredRunnerLeases(db, at + 1)).toEqual([]);
     expect(await pending(db)).toHaveLength(1);
   });
@@ -281,7 +281,7 @@ describe("follow-up after an expired runner lease", () => {
     expect(await restartHold(db, held)).not.toBeNull();
     expect((await pending(db)).map((job) => job.queue)).toEqual(["item.ask"]);
     expect(await recoverOnStartup(db, at + 1)).toEqual([{ type: "ask_restart" }]);
-    expect(await requeueOrphanedWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
+    expect(await pickUpWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
     expect((await pending(db)).map((job) => job.queue)).toEqual(["item.ask"]);
   });
 

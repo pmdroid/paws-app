@@ -51,7 +51,7 @@ test.each([
     await finish();
     world.advance(ORPHAN_GRACE_MS - 1);
     expect(await drive(id)).toBeNull();
-    world.advance(2);
+    world.advance(1);
     expect((await Promise.all([drive(id), drive(id)])).sort()).toEqual([null, "requeued"]);
     const jobs = await pending();
     expect(jobs).toHaveLength(1);

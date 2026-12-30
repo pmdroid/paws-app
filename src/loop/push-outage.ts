@@ -12,6 +12,7 @@ import {
   recordPushOutageSteps,
   setPushOutageQuestionSteps,
   takePushOutageProbeSteps,
+  updateWaitSteps,
   type Db,
   type Q,
   type Steps,
@@ -80,25 +81,36 @@ export async function parkForPushOutage(
       ? { ...(job.payload as Record<string, unknown>) }
       : {};
   delete payload.ciWaitChecks;
-  const probe = outage.probeJobId === job.id;
-  const message = probe
-    ? `${pushOutageBanner(outage)} Next try at ${new Date(outage.nextProbeAt).toISOString()}.`
-    : pushOutageBanner(outage);
-  const runAt = probe ? outage.nextProbeAt : now + PUSH_OUTAGE_HOLD_MS;
-  const parked = await store.transaction(function* (q) {
+  return store.transaction(function* (q): Steps<"parked" | "lost"> {
+    const current = yield* getPushOutageSteps(q, outage.repository, true);
+    const probe = current?.probeJobId === job.id;
+    const runAt = current === null ? now : probe ? current.nextProbeAt : now + PUSH_OUTAGE_HOLD_MS;
+    if (current) payload.pushOutage = current.repository;
+    else delete payload.pushOutage;
     const ok = yield* parkLeasedJobSteps(q, job, {
       runAt,
-      payload: { ...payload, pushOutage: outage.repository },
+      payload,
       attempts: job.attempts - 1,
       now,
     });
-    if (ok && typeof payload.itemId === "string")
-      yield* saveMergeWaitSteps(q, payload.itemId, "push_outage", message, now, runAt, {
-        repository: outage.repository,
-      });
-    return ok;
+    if (!ok) return "lost";
+    if (current && typeof payload.itemId === "string") {
+      const message = probe
+        ? `${pushOutageBanner(current)} Next try at ${new Date(current.nextProbeAt).toISOString()}.`
+        : pushOutageBanner(current);
+      const wait = yield* saveMergeWaitSteps(
+        q,
+        payload.itemId,
+        "push_outage",
+        message,
+        now,
+        runAt,
+        { repository: current.repository },
+      );
+      yield* updateWaitSteps(q, wait, { deadlineAt: runAt, atDeadline: "retry" });
+    }
+    return "parked";
   });
-  return parked ? "parked" : "lost";
 }
 
 export async function pushWorked(
