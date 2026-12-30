@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FakeStep } from "../../../src/acp/testing/script";
+import { runnerSleepLeftovers } from "../../../src/runner-cli";
 import { issueVmReconciler } from "../../../src/runner-cli/daemon";
 import {
   createFakeIssueVmDiskHelper,
@@ -102,6 +103,7 @@ export async function startVm(input: {
   // Invariant: An issue VM keeps sign-ins in memory only, and the runner checks that.
   const memory = mkdtempSync("/dev/shm/paws-standalone-");
   const home = privateFolder(join(memory, "agent"));
+  const agentRoot = privateFolder(join(memory, "runtime"));
   const sample = createRunnerHostSampler({ workRoot: root });
   const daemon = openRunnerDaemon({
     root: privateFolder(join(root, "runner")),
@@ -110,6 +112,7 @@ export async function startVm(input: {
     // Why: On an issue VM OpenCode's sign-in needs an agent user of its own, and a proof has one user.
     agentCredentials: runnerAgentCredentials(home, !input.openCode),
     memorySignIns: () => true,
+    signInsLeft: () => runnerSleepLeftovers(home, true, agentRoot),
   });
   const paired = await daemon.enroll(`paws-vm-${id.toLowerCase()}`, input.token);
   assert(paired.phase === "paired");
@@ -210,6 +213,7 @@ export async function startVm(input: {
     root: privateFolder(join(root, "runtime")),
     agents: input.agents?.(privateFolder(join(root, "agents"))),
     repositoryRoot: privateFolder(join(root, "repositories")),
+    agentRoot,
     home,
   });
   const health = await openRunnerHealthRuntime({
