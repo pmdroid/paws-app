@@ -526,21 +526,7 @@ export async function factsOf(db: Db, id: string): Promise<ItemFacts> {
   };
 }
 
-export const KNOWN_GAP = "known gap: ";
-export const ORPHANED_MERGE_CALL =
-  "orphan recovery re-verifies an item whose merge call outcome is unknown once its merge job ended";
-export const STARTUP_RESUME_DUPLICATE =
-  "startup adds a process_restart resume beside a resume that is already pending";
-
 export type Checks = { liveness?: boolean };
-
-export async function unexpectedViolations(
-  db: Db,
-  now: number,
-  checks: Checks = {},
-): Promise<string[]> {
-  return (await violations(db, now, checks)).filter((message) => !message.includes(KNOWN_GAP));
-}
 
 const DUMPED_TABLES = [
   "work_item",
@@ -621,10 +607,7 @@ export async function violations(
 
     for (const queues of [AGENT_QUEUES, [JOB_KIND.reverify], [JOB_KIND.merge]]) {
       const open = progress.filter((job) => job.status === "pending" && queues.includes(job.queue));
-      const newest = open.at(-1)?.payload as { reason?: string } | undefined;
-      if (open.length > 1 && queues === AGENT_QUEUES && newest?.reason === "process_restart")
-        say(`${KNOWN_GAP}${STARTUP_RESUME_DUPLICATE}`);
-      else if (open.length > 1) say(`${open.length} live ${queues.join("/")} jobs`);
+      if (open.length > 1) say(`${open.length} live ${queues.join("/")} jobs`);
     }
     if (questions > 1) say(`${questions} actionable questions`);
 
@@ -665,12 +648,7 @@ export async function violations(
       if (progress.some((job) => AGENT_QUEUES.includes(job.queue)))
         say("merge queue item has a live agent job");
     }
-    if (merging && item.state !== "merge_queue")
-      say(
-        item.state === "verifying"
-          ? `${KNOWN_GAP}${ORPHANED_MERGE_CALL}`
-          : "merge call outcome unknown outside the lane",
-      );
+    if (merging && item.state !== "merge_queue") say("merge call outcome unknown outside the lane");
     if (
       liveness &&
       merging &&
