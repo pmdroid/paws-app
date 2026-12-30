@@ -1,6 +1,9 @@
 import { expect, onTestFinished, test } from "bun:test";
 import {
   acceptedCloseoutReviewsSteps,
+  applyRunnerCloseoutStepSteps,
+  getCloseoutProgress,
+  type RunnerCloseoutStep,
   closeoutHeadsStartedSteps,
   ensureCloseoutProgress,
   finishCloseoutProgress,
@@ -90,4 +93,50 @@ test("rejecting a carried head retires its source acceptance", async () => {
   );
   expect((await getWorkItem(db, "item"))?.acceptedHead).toBeNull();
   await close();
+});
+
+test("a runner cancellation stops only the running command and attempt it names", async () => {
+  const { db, close } = await tempStore();
+  onTestFinished(close);
+  await insertQueuedItem(db, { id: "item" });
+  const identity = { taskId: "task", base: "b", head: "h", policyDigest: "p", policyPath: null };
+  await ensureCloseoutProgress(db, "item", identity, 1, true);
+  const report = (step: RunnerCloseoutStep, at: number) =>
+    db.transaction((q) => applyRunnerCloseoutStepSteps(q, "item", "h", step, at));
+  const read = async () => (await getCloseoutProgress(db, "item", "h"))?.steps;
+  const start = {
+    type: "started",
+    id: "test",
+    kind: "command",
+    command: "bun test",
+    head: "h",
+    attempt: 1,
+  } as const;
+  const cancelled = {
+    ...start,
+    type: "finished",
+    state: "cancelled",
+    timedOut: false,
+    exitCode: null,
+    durationMs: 2,
+  } as const;
+  await report(start, 2);
+  await report({ ...start, id: "build" }, 3);
+  await report({ ...start, type: "output", tail: "testing" }, 4);
+  await report(cancelled, 5);
+  expect(await read()).toMatchObject([
+    {
+      id: "test",
+      state: "blocked",
+      detail: expect.stringMatching(/^Stopped: .*cancel/i),
+      finishedAt: 5,
+      liveTail: null,
+      liveAt: null,
+    },
+    { id: "build", state: "running" },
+  ]);
+  await report({ ...start, attempt: 2 }, 6);
+  await report(cancelled, 7);
+  await report({ ...cancelled, state: "failed" }, 8);
+  expect((await read())?.[0]).toMatchObject({ state: "running", attempt: 2, finishedAt: null });
 });

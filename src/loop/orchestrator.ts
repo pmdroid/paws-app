@@ -450,6 +450,7 @@ import {
   errorSummary,
   withPostgresReason,
   isHostDiskFull,
+  hasVerificationCandidate,
   isTransient,
   isTransientDatabaseError,
   isTransientGitError,
@@ -533,7 +534,6 @@ import {
   saveWorkItemRepositoryQuestionSteps,
   getPullRequestDraft,
   drainInstanceCommands,
-  runRunnerAvailability,
   releaseTestPermit,
   takeTestPermit,
   listRunsSteps,
@@ -905,8 +905,8 @@ import {
   AGENT_HUNG_REASON,
   AGENT_HUNG_RETRY,
   AGENT_HUNG_STOP,
-  KEEP_WAITING,
-  MOVE_TO_ANOTHER_RUNNER,
+  closeoutRunnerSteps,
+  runnerWaitQuestionSteps,
   missingModelReason,
   applyModelAnswersSteps,
   reviewerModelAlternatives,
@@ -933,7 +933,7 @@ import type { RuntimeList } from "../runtimes";
 import { createRuntimeLists } from "./runtime-lists";
 import { toolchainPullContext } from "./toolchain-pull";
 import { HOST_DISK_FULL_THOUGHT, hostDiskFullThoughtKeySteps } from "./disk-full";
-import { questionEffects } from "./question-effects";
+import { questionEffects, verifyAgainSteps } from "./question-effects";
 import { keepLeftForLaterSteps } from "./left-for-later";
 import {
   CONTINUE_FROM_TIP,
@@ -2274,15 +2274,19 @@ export class Orchestrator {
          * lease expiry, and the item keeps this run (PAS-898).
          */
         await settleItemAwake(waits, item.id);
-        if (
-          (await waitForRunnerSlot(
-            this.store,
-            job,
-            this.now(),
-            runnerWaitMs(waits, wait, job.queue === JOB_KIND.resume),
-            wait,
-          )) === "lost"
-        )
+        const delayMs = runnerWaitMs(waits, wait, job.queue === JOB_KIND.resume);
+        if (item.state === "verifying" && hasVerificationCandidate(item.checkpoint)) {
+          await deferWorkItem(this.store, item, {
+            retry: retryCount(job.payload),
+            delayMs,
+            handoff: null,
+            message: null,
+            now: this.now(),
+            capacityWait: wait,
+          });
+          return;
+        }
+        if ((await waitForRunnerSlot(this.store, job, this.now(), delayMs, wait)) === "lost")
           throw error;
         capacityParked = true;
         journalCaught(
@@ -6042,12 +6046,10 @@ export class Orchestrator {
     const runId = item.currentRunId;
     if (runId === null) return;
     const { pollMs, askAfterMs } = this.options.runnerWait ?? {};
-    let runnerName = "";
     const outcome = await waitForRunner({
       runner: async () => {
         await assertCurrent();
-        const runner = await runRunnerAvailability(this.store, runId);
-        if (runner) runnerName = runner.name;
+        const runner = await this.store.run((q) => closeoutRunnerSteps(q, item.id, runId));
         const need = runner && runnerWaitReason(runner, this.now()) && (await testNeed?.());
         const preview = this.options.runnerPlacement?.previewSteps;
         return need &&
@@ -6084,7 +6086,7 @@ export class Orchestrator {
           );
         });
       },
-      ask: (runner, reason) => this.askRunnerWait(item, runId, runner.name, reason),
+      ask: (_, reason) => this.askRunnerWait(item, runId, reason),
       asked: async () => {
         const asked = await this.store.run((q) => findAskedQuestionSteps(q, runId, "runner-wait"));
         return asked === null ? null : this.runnerWaitQuestion(asked.id);
@@ -6092,32 +6094,27 @@ export class Orchestrator {
       ...(pollMs === undefined ? {} : { pollMs }),
       ...(askAfterMs === undefined ? {} : { askAfterMs }),
     });
-    if (outcome === "move")
-      throw new Error(
-        `The team asked to move ${item.key} off runner ${runnerName}, so Closeout stopped waiting. No check failed. Paws cannot move a task to another runner yet; reply once a runner is available to run Closeout again.`,
-      );
+    if (outcome === "replaced") throw new RunnerCapacityWait([]);
   }
 
   private async askRunnerWait(
     item: WorkItemRecord,
     runId: string,
-    runnerName: string,
     reason: string,
   ): Promise<RunnerWaitQuestion> {
     const sessionId = this.questionSession(item);
     const minutes = Math.round((this.options.runnerWait?.askAfterMs ?? 30 * 60_000) / 60_000);
-    const body = `Runner ${runnerName} has been unavailable for ${minutes} minutes, so Closeout for ${item.key} has not started. Move the task to another runner, or keep waiting?`;
     await this.assertJobCurrent(item.id);
     const now = this.now();
     const { question } = await this.store.transaction(function* (q) {
-      const version = (yield* getWorkItemSteps(q, item.id))?.version;
+      const { version, body, options } = yield* runnerWaitQuestionSteps(q, item.id, runId, minutes);
       return yield* askSteps(
         q,
         { itemId: item.id, runId, sessionId, version },
         "runner-wait",
         body,
         {
-          options: [MOVE_TO_ANOTHER_RUNNER, KEEP_WAITING],
+          options,
           context: reason,
           now,
         },
@@ -6474,7 +6471,15 @@ export class Orchestrator {
         const question = await this.store.run((q) => getQuestionSteps(q, id));
         return question?.status === "answered" ? question.answer : null;
       },
-      cancel: () => this.store.transaction((q) => cancelQuestionSteps(q, id, this.now())),
+      cancel: (available) => {
+        const now = this.now();
+        return this.store.transaction(function* (q) {
+          const question = yield* getQuestionSteps(q, id);
+          if (question?.status !== "open" && question?.status !== "queued") return;
+          yield* cancelQuestionSteps(q, id, now);
+          if (available) yield* verifyAgainSteps(q, question, { now, key: "runner-wait" });
+        });
+      },
     };
   }
 
