@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { probeRunnerBackend } from "./local/runner-backend";
 
-test("in-turn Closeout checks share the runner test permit", async () => {
+test("in-turn Closeout checks wait for the runner's test permit", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-in-turn-permit-"));
   try {
     await probeRunnerBackend(root, (name, passed) => assert(passed, name), {

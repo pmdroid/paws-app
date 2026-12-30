@@ -245,7 +245,7 @@ test("blocker depth stays on the active item when a merged row shares its issue"
   }
 });
 
-async function runnerWithSlots(db: Db, capacity: number): Promise<void> {
+async function runners(db: Db, ids: string[]): Promise<void> {
   const userId = await putWorkspaceUser(db, {
     id: workspaceId(),
     linearUserId: "owner",
@@ -260,19 +260,19 @@ async function runnerWithSlots(db: Db, capacity: number): Promise<void> {
     tokenHash: workspaceTokenHash(await issueWorkspaceBootstrap(db, "org", 0)),
     now: 0,
   });
-  await exec(
-    db,
-    sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES('runner',${workspace.id},${userId},'runner','active',0,1000)`,
-  );
-  await exec(db, sql`INSERT INTO runner_capacity(runner_id,capacity) VALUES('runner',${capacity})`);
+  for (const id of ids)
+    await exec(
+      db,
+      sql`INSERT INTO runner(id,workspace_id,owner_user_id,name,status,created_at,last_seen_at) VALUES(${id},${workspace.id},${userId},${id},'active',0,1000)`,
+    );
 }
 
-async function placeOnRunner(db: Db, itemId: string): Promise<void> {
+async function placeOnRunner(db: Db, itemId: string, runnerId: string): Promise<void> {
   const run = await insertRun(db, { itemId, now: 0, status: "active" });
   await exec(
     db,
     sql`INSERT INTO runner_work(run_id,runner_id,workspace_id,generation,runner_fence,command_id,lease_until)
-    SELECT ${run.id},id,workspace_id,1,0,${`cmd-${itemId}`},${60_000} FROM runner WHERE id='runner'`,
+    SELECT ${run.id},id,workspace_id,1,0,${`cmd-${itemId}`},${60_000} FROM runner WHERE id=${runnerId}`,
   );
 }
 
@@ -287,11 +287,14 @@ async function leaveRunner(db: Db, itemId: string): Promise<void> {
 test("a waiting item's place in line moves up as items ahead start or leave", async () => {
   const { db, close } = await tempStore();
   try {
-    await runnerWithSlots(db, 2);
-    for (const id of ["busy-1", "busy-2"]) {
+    await runners(db, ["runner-1", "runner-2"]);
+    for (const [id, runnerId] of [
+      ["busy-1", "runner-1"],
+      ["busy-2", "runner-2"],
+    ] as const) {
       await insertQueuedItem(db, { id, now: 0 });
       await applyWorkItemEvent(db, id, "dispatched");
-      await placeOnRunner(db, id);
+      await placeOnRunner(db, id, runnerId);
     }
     const ready = ["a", "b", "c", "d"];
     for (const [index, id] of ready.entries()) await insertQueuedItem(db, { id, now: index + 1 });
@@ -346,10 +349,10 @@ test("a waiting item's place in line moves up as items ahead start or leave", as
 test("queued items wait for a free runner slot, and work in flight keeps its slot", async () => {
   const { db, close } = await tempStore();
   try {
-    await runnerWithSlots(db, 2);
+    await runners(db, ["runner-1", "runner-2"]);
     await insertQueuedItem(db, { id: "busy", now: 0 });
     await applyWorkItemEvent(db, "busy", "dispatched");
-    await placeOnRunner(db, "busy");
+    await placeOnRunner(db, "busy", "runner-1");
     for (const [index, id] of ["a", "b", "c"].entries())
       await insertQueuedItem(db, { id, now: index + 1 });
     assert.deepEqual(await workspaceDispatch(db, { now: 1000 }), ["a"]);
