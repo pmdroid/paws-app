@@ -2852,7 +2852,7 @@ a.visual-review-frame:focus-visible {
 .runner-panel > :is(ul, div) {
   width: 100%;
 }
-:is(.runner-panel, .runner-block, .runner-skill) > p.muted {
+:is(.runner-panel, .runner-block, .runner-tool) > p.muted {
   color: var(--g7);
 }
 .runner-notices .err {
@@ -2968,7 +2968,7 @@ a.visual-review-frame:focus-visible {
 .runner-block > :is(p, .runner-drain) + ul {
   border-top: 0;
 }
-:is(.slot-row, .runner-skill, .runner-gauge) {
+:is(.slot-row, .runner-tool, .runner-gauge) {
   display: grid;
   min-width: 0;
   min-height: var(--row);
@@ -3011,31 +3011,31 @@ a.visual-review-frame:focus-visible {
   flex-wrap: wrap;
   gap: 0 var(--s-3);
 }
-.runner-skill {
+.runner-tool {
   grid-template-columns: minmax(0, 1fr) auto;
 }
-.runner-skill > p {
+.runner-tool > p {
   grid-column: 1 / -1;
   font-size: var(--t-meta);
 }
-.runner-skill > .runner-state {
+.runner-tool > .runner-state {
   font-size: var(--t-meta);
 }
-.runner-skill-name {
+.runner-tool-name {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--s-2);
 }
-.runner-skill-name > b {
+.runner-tool-name > b {
   font-weight: 500;
 }
-.runner-skill-name > :not(b) {
+.runner-tool-name > :not(b) {
   color: var(--g7);
   font-size: var(--t-meta);
 }
-.runner-skill-error {
+.runner-tool-error {
   color: var(--bad-text);
   font-size: var(--t-meta);
 }

@@ -6,7 +6,6 @@ type Runtime = Awaited<ReturnType<typeof openRunnerRuntime>>;
 type Message = { id: number; method: string; args: unknown[] };
 
 export async function runtimeProcess(options: Options) {
-  if (options.skills) throw new Error("This fixture does not bridge skill installers");
   const workers = new Set<string>();
   const observations = () => ({
     alive: Object.fromEntries([...workers].map((id) => [id, options.broker?.alive?.(id) ?? true])),

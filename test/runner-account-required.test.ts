@@ -11,12 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
-import {
-  createWorkerSupervisor,
-  RUNNER_SKILLS_ENV,
-  publishRunnerJob,
-  type RunnerJob,
-} from "../src/runner-execution";
+import { createWorkerSupervisor, publishRunnerJob, type RunnerJob } from "../src/runner-execution";
 import { executeRunnerCommand, runRunnerWorker } from "../src/runner-worker";
 import { installPackage, packaged } from "./agent-package";
 import { agentSystemctl } from "./agent-systemctl";
@@ -193,22 +188,12 @@ test("the supervisor prepares no home for a job without an account", async () =>
   });
   const agentHome = join(root, "agent");
   mkdirSync(agentHome, { mode: 0o700 });
-  const preparedHomes: string[] = [];
-  const heldHomes: string[] = [];
   const launched: Record<string, string>[] = [];
   const supervisor = createWorkerSupervisor({
     stateRoot: join(root, "workers"),
     spool,
     results: { root: resultsRoot, runnerUid: process.getuid!() },
     agentHome,
-    skills: {
-      prepareHome: (home) => preparedHomes.push(home),
-      hold: (home) => {
-        heldHomes.push(home);
-        return join(root, "skills");
-      },
-      release: () => {},
-    },
     agentEnvRoot: root,
     systemctl: agentSystemctl(root, (_executionId, env) => {
       launched.push(env);
@@ -222,9 +207,6 @@ test("the supervisor prepares no home for a job without an account", async () =>
   });
   await supervisor.start(executionId);
   expect(launched).toHaveLength(1);
-  expect(launched[0]).not.toHaveProperty(RUNNER_SKILLS_ENV);
-  expect(preparedHomes).toEqual([]);
-  expect(heldHomes).toEqual([]);
   expect(existsSync(join(agentHome, ".paws-active"))).toBe(false);
   await supervisor.stop(executionId);
 });

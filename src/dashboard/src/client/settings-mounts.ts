@@ -18,7 +18,6 @@ import { createPerformance } from "./performance";
 import { dropStaleSaveBar } from "./settings-save-bar";
 import { mountWorkspaceOverview } from "./settings-overview";
 import type { ViewStatus } from "./issue-tracker";
-import { createSkillSettings } from "./skills";
 import { createStorageDisk } from "./storage-disk";
 import { createStorageSettings } from "./storage-settings";
 import { createAlertSettings } from "./alert-settings";
@@ -34,7 +33,6 @@ export function createSettingsMounts(
   summary: (status: ViewStatus | null) => void,
 ) {
   const webhooks = createWebhookSettings();
-  const skillSettings = createSkillSettings();
   const mergeSettings = createMergeSettings(paint);
   const hookSettings = createHookSettings();
   const briefSettings = createBriefSettings();
@@ -65,8 +63,6 @@ export function createSettingsMounts(
       if (overviewRoot) mountWorkspaceOverview(overviewRoot, summary);
       const helpers = document.querySelector<HTMLElement>("#helper-settings");
       if (helpers) mountHelpers(helpers, engine);
-      const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");
-      if (skillsRoot) skillSettings.mount(skillsRoot, engine);
       const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
       mergeSettings.mount(mergeRoot, engine);
       const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");

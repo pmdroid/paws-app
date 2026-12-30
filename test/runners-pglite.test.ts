@@ -323,7 +323,6 @@ describePglite((connect) => {
       version: "0.1.84",
       slots: { used: 4, total: 1 },
       conversations: { used: 1, total: 3 },
-      skills: [],
       runtimes: [],
       codingAgents: [],
     });

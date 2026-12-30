@@ -115,7 +115,6 @@ import {
   mirrorPath,
   NO_HOST_READ_PROMPT,
   snapshotAgentInputs,
-  snapshotImplementationSkills,
   runDir,
   turnNeeds,
   type AcpEvent,
@@ -217,7 +216,6 @@ import {
   ulid,
 } from "../core";
 import {
-  BINDING_REASON_TEXT,
   isInRunnerScope,
   itemSignInNeedSteps,
   sessionHolderSteps,
@@ -228,7 +226,6 @@ import {
   quotaOnlyRefusal,
   RUNNER_ONLINE_MS,
   SESSION_GRACE_MS,
-  SKILLS_UNREADABLE,
   type PlacementAccount,
   type PlacementDisposition,
   type PlacementRefusal,
@@ -402,11 +399,14 @@ export function createRemoteAgentRunner(options: {
   async function runnerName(runnerId: string) {
     return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? "the runner";
   }
-  async function runHooks(agent: string): Promise<{ hooks?: WorkspaceHook[] }> {
+  async function runHooks(agent: string): Promise<{ hooks?: (WorkspaceHook & { skill: null })[] }> {
     const hooks = (await listHooks(store)).filter((hook) =>
       (hook.agents as readonly string[]).includes(agent),
     );
-    return hooks.length ? { hooks: hooks.slice(0, WORKSPACE_HOOK_LIMIT) } : {};
+    if (!hooks.length) return {};
+    return {
+      hooks: hooks.slice(0, WORKSPACE_HOOK_LIMIT).map((hook) => ({ ...hook, skill: null })),
+    };
   }
   async function select(
     itemId: string,
@@ -1907,23 +1907,6 @@ export function createRemoteAgentRunner(options: {
                       ...suppliedInputs,
                       ...prepared.inputFiles,
                     ]);
-                    const skillBundle = turnNeeds(input).tools
-                      ? await snapshotImplementationSkills({
-                          pawsRoot: input.pawsRoot,
-                          worktree: storedCandidates
-                            ? input.worktreePath
-                            : itemCandidate(scoped.repository).mirror,
-                          repository: repositoryIdOf(scoped.repository),
-                          signal,
-                        })
-                      : undefined;
-                    const skillsInputId = skillBundle ? files.length : undefined;
-                    if (skillBundle)
-                      files.push({
-                        path: `${input.worktreePath}/.paws-skills-${randomUUID()}.json`,
-                        mimeType: "application/vnd.paws.skills+json",
-                        bytes: skillBundle,
-                      });
                     if (secretFile)
                       files.push({
                         ...secretFile,
@@ -1951,10 +1934,9 @@ export function createRemoteAgentRunner(options: {
                             selected.runId,
                           )
                         : undefined;
-                    return { prepared, skillsInputId, inputFiles, promptContext };
+                    return { prepared, inputFiles, promptContext };
                   })();
               const prepared = promptInputs?.prepared ?? { prompt: "", inputFiles: [] };
-              const skillsInputId = promptInputs?.skillsInputId;
               const inputFiles =
                 isChecks && secretFile
                   ? await options.inputs?.stage(commandId, [secretFile], selected.runId)
@@ -2116,7 +2098,6 @@ export function createRemoteAgentRunner(options: {
                         },
                       }
                     : {}),
-                  ...(skillsInputId !== undefined ? { skillsInputId } : {}),
                   ...(hooks ?? {}),
                   repository: {
                     id: repositoryIdOf(scoped.repository),
@@ -3311,22 +3292,6 @@ export function createRemoteAgentRunner(options: {
               false,
               failedBinding(selected.account, complete),
             );
-          if (selected.account && SKILLS_UNREADABLE.test(complete.errorMessage ?? "")) {
-            journal(`item ${itemId} runner ${selected.id} can't read its skills folder`);
-            await work.finish(assigned.runId, assigned.generation, ownedStore);
-            command = undefined;
-            throw new RetryableRunnerError(
-              selected.id,
-              BINDING_REASON_TEXT["runner-fault"],
-              transcript,
-              publishedEffects,
-              undefined,
-              false,
-              false,
-              selected.account.bindingId,
-              true,
-            );
-          }
           if (complete.reviewText)
             await emit({
               type: "session_update",

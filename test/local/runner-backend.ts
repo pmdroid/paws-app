@@ -325,7 +325,7 @@ export async function probeRunnerBackend(
         ),
       )
     )[0]?.at;
-    await work.heartbeat(selectedRunnerId, {}, undefined, undefined, undefined, undefined, [
+    await work.heartbeat(selectedRunnerId, {}, undefined, undefined, undefined, [
       { runId: command.runId, generation: command.generation, commandId: command.id },
     ]);
     await setRunner(selectedRunnerId, { lastSeenAt: lastSeen ?? null });
@@ -1367,13 +1367,12 @@ items:
     await saveHook(
       db,
       {
-        id: "uploaded-guard",
+        id: "guard-hook",
         event: "after_edit",
         matcher: null,
-        command: '"$PAWS_SKILL_DIR/hooks/check.sh"',
+        command: "./scripts/check.sh",
         timeoutSeconds: 60,
         agents: ["codex"],
-        skill: "guard",
       },
       Date.now(),
     );
@@ -1387,11 +1386,11 @@ items:
     let hookCommand = await next();
     while (hookCommand.type !== "run" || hookCommand.itemId !== hookRun.id)
       hookCommand = await next();
-    assert.equal(hookCommand.hooks?.[0]?.skill, "guard");
+    assert.equal(hookCommand.hooks?.[0]?.command, "./scripts/check.sh");
     hookStop.abort();
     await hooked.catch(() => undefined);
     while ((await work.commands(runnerId)).length) await next();
-    await db.run((q) => deleteHookSteps(q, "uploaded-guard"));
+    await db.run((q) => deleteHookSteps(q, "guard-hook"));
     await clearHostStatus(runnerId);
     await git(["-C", source, "reset", "--hard", base]);
     const detached = await item();

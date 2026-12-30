@@ -417,7 +417,6 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
     else if (kind === "quota")
       observations.push({ ...base, state: "exhausted", resetsAt: quota!.resetsAt });
     else if (kind === "provider") observations.push({ ...base, state: "restricted" });
-    else if (kind === "runner_fault") observations.push({ ...base, state: "runner_fault" });
     else if (kind === "model" && input.model)
       observations.push({ ...base, state: "unsupported_model", model: input.model });
     else if (kind === "ok")
@@ -595,7 +594,7 @@ function createRunnerPlacementInternal(options: PlacementOptions) {
                     },
                   }
                 : {}),
-              ...(refusal.until === undefined || refusal.code === "runner-fault"
+              ...(refusal.until === undefined || refusal.code === "runtime-unavailable"
                 ? {}
                 : { until: refusal.until }),
             });

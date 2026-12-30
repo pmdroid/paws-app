@@ -209,13 +209,13 @@ retry:
 
 Rebase returns are not configurable: three in a row on a known main commit or a conflicting push, and six in any rolling hour, then Paws asks. Only a person's reply in the session refills a budget. [Verification questions](closeout.md#resolve-a-verification-question) describe both.
 
-### Skills
+### Agent instructions
 
 Workspace › Agent instructions.
 
 - **Agent brief** › **Template** replaces the built-in agent brief for every repository; clearing it uses the built-in default.
-- **Skills** › **Add a skill** takes an npm package, a git URL (with **Git ref** and **Subfolder**) or **Or upload a folder**, for the **Agents** you check. Paws pins the exact version or commit.
-- **Repository skill roots**: a **Repository** and its **Skill root**, an absolute path to an existing folder on the Paws host with [local skills](local-skills.md). Saves apply to the next implementation turn.
+- **Hooks** › **Add a hook** runs a command in the agent's checkout, for the **Agents** you check, after a file edit, before a shell command or tool call, when a session starts or when the agent stops.
+- Skills come from the repository the agent works in: commit them where that agent looks for them, such as `.claude/skills` for Claude and `.agents/skills` for Codex.
 
 ### GitHub access
 

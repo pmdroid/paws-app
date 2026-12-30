@@ -44,7 +44,7 @@ writeFileSync(
       type: "hook_failed",
       hookId: "hook_guard",
       hookEvent: "before_shell",
-      command: '"$PAWS_SKILL_DIR/guard-secrets.sh"',
+      command: "./scripts/guard-secrets.sh",
       reason: "timed out after 10s",
     }),
 );

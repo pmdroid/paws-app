@@ -352,8 +352,8 @@ export async function checkRunnerCompatibility(options: {
       );
     assert.equal(written, "written", "The fixture sign-in was not stored.");
     const heartbeatError = await daemon
-      .heartbeat([], [], [], [], [])
-      .then(() => daemon.heartbeat([], [], [], [], []))
+      .heartbeat([], [], [], [])
+      .then(() => daemon.heartbeat([], [], [], []))
       .then(
         () => null,
         (error: unknown) => (error instanceof Error ? error.message : String(error)),

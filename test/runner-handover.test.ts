@@ -190,7 +190,7 @@ async function setup() {
           await work.acknowledge(runnerId, verified.command.id);
           const command = verified.command;
           if (command.type === "cancel")
-            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, undefined, [
+            await work.heartbeat(runnerId, {}, undefined, undefined, undefined, [
               { runId: command.runId, generation: command.generation, commandId: command.id },
             ]);
           return command;

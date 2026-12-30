@@ -138,12 +138,5 @@ export {
   vmProviderTokenStatus,
 } from "./vm-provider-tokens";
 
-export {
-  parseProjectSkillRoots,
-  projectSkillsRoot,
-  readProjectSkillRoots,
-  writeProjectSkills,
-} from "./skills";
-export type { ProjectSkills } from "./skills";
 export { resolveBriefTemplate, writeBriefTemplates } from "./brief";
 export type { BriefTemplates } from "./brief";

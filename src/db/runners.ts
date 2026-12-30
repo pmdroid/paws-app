@@ -44,7 +44,6 @@ import {
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
 import type { RunnerFilesystem } from "../runner-protocol";
-import { listSkillsSteps, runnerSkillStatesSteps, type RunnerSkillView } from "./skills";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
 
@@ -148,7 +147,6 @@ type RunnerOverview = RunnerRecord & {
   slots: { used: number; total: number };
   conversations: { used: number; total: number } | null;
   running: RunnerSession[];
-  skills: RunnerSkillView[];
   runtimes: RunnerRuntimeStatus[];
   codingAgents: RunnerAgentView[];
 };
@@ -356,7 +354,6 @@ export function* listRunnerOverviewSteps(
     workspaceUser: owner,
   } = q.t;
   const sessions = yield* listRunnerSessionsSteps(q, workspaceId, now);
-  const pins = yield* listSkillsSteps(q);
   const conversations = yield* conversationsInUseSteps(
     q,
     (yield* listRunnersSteps(q, workspaceId)).map((entry) => entry.id),
@@ -475,7 +472,6 @@ export function* listRunnerOverviewSteps(
           ? null
           : { used: conversations.get(row.id) ?? 0, total: row.conversation },
       running: sessions.get(row.id) ?? [],
-      skills: yield* runnerSkillStatesSteps(q, row.id, pins),
       runtimes: yield* listRunnerRuntimesSteps(q, row.id),
       codingAgents: yield* listRunnerAgentsSteps(q, row.id),
     });

@@ -140,7 +140,7 @@ async function fixture(
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live) {
+      async heartbeat(_runtimes, _agents, live) {
         await reachable();
         renewed = live?.some(({ runId, renew }) => runId === "run" && renew !== false) ?? false;
         reports.push((live ?? []).map((value) => value.runId));

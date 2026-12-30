@@ -251,7 +251,6 @@ export interface RunnerWorkerOptions {
   rateLimits?: RateLimitReader;
   resume?: boolean;
   preserveStalled?: boolean;
-  skills?: string;
   mise?: { path?: string; timeoutMs?: number };
   providerCli?: (cli: string) => string;
   /* Invariant: Session rules from the runner installation, never from the server. */
@@ -1261,7 +1260,6 @@ export async function executeRunnerCommand(
   };
   if (
     ![options.outputDirectory, options.workRoot, options.home].every(isAbsolute) ||
-    (options.skills !== undefined && !isAbsolute(options.skills)) ||
     (repository || probeWrite !== undefined) !== (options.repositoryBundle !== undefined) ||
     (options.repositoryBlobs !== undefined && !repository)
   )
@@ -2159,11 +2157,6 @@ export async function executeRunnerCommand(
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
-      ...(options.skills && repository
-        ? {
-            agentSkills: options.skills,
-          }
-        : {}),
       ...(command.type === "run" && command.hooks?.length ? { workspaceHooks: command.hooks } : {}),
       env: agentEnv,
       agentSecretEnv: envByTarget.agent,
@@ -3543,7 +3536,6 @@ export async function runRunnerWorker(options: {
   home: string;
   signal?: AbortSignal;
   resume?: boolean;
-  skills?: string;
 }): Promise<RunnerWorkerResult> {
   if (process.getuid?.() === 0 || process.getuid?.() !== options.results.runnerUid)
     throw new Error("Runner worker identity is invalid");
@@ -3627,7 +3619,6 @@ export async function runRunnerWorker(options: {
       options.resume &&
       job.command.type === "run" &&
       readRunnerAnswer(spool, options.executionId, RUNNER_PRESERVE_STALLED_ID)?.answer === "yes",
-    ...(options.skills ? { skills: options.skills } : {}),
     async answer(requestId, signal) {
       while (true) {
         signal.throwIfAborted();

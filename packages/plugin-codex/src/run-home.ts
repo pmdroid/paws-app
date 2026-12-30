@@ -172,7 +172,6 @@ export async function startCodexTurn(input: AgentTurnInput): Promise<AgentTurnSt
       (hook) => ({ command: hook.scriptPath }),
     ),
   };
-  const skills = input.skills && join(input.skills, ".codex/skills");
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const overlay = input.turnHome ?? join(input.runDirectory, "codex-home");
   let config: string;
@@ -180,14 +179,12 @@ export async function startCodexTurn(input: AgentTurnInput): Promise<AgentTurnSt
   if (route) {
     config = codexRouteConfig(route);
     await mkdir(overlay, { mode: 0o700 });
-    if (skills) await linkCodexSkills(undefined, overlay, skills);
     env.MODEL_PROVIDER = CODEX_ROUTE;
   } else {
     config =
       (await linkCodexHome(
         codexSourceHome(input.sourceEnv),
         overlay,
-        skills,
         document ? undefined : ["config.toml"],
       )) ?? "";
   }
@@ -230,11 +227,9 @@ async function replaceCodexFile(path: string, content: string) {
 async function linkCodexHome(
   source: string | undefined,
   overlay: string,
-  skills?: string,
   replaced: readonly string[] = ["config.toml", "hooks.json"],
 ): Promise<string | undefined> {
   await mkdir(overlay, { recursive: true, mode: 0o700 });
-  if (skills) await linkCodexSkills(source, overlay, skills);
   if (!source) return undefined;
   let entries;
   try {
@@ -244,7 +239,7 @@ async function linkCodexHome(
     throw error;
   }
   for (const entry of entries) {
-    if (replaced.includes(entry.name) || (skills && entry.name === "skills")) continue;
+    if (replaced.includes(entry.name)) continue;
     await linkCodexEntry(join(source, entry.name), join(overlay, entry.name));
   }
   const configPath = join(source, "config.toml");
@@ -257,36 +252,12 @@ async function linkCodexHome(
   return readFile(configPath, "utf8");
 }
 
-async function linkCodexSkills(
-  source: string | undefined,
-  overlay: string,
-  skills: string,
-): Promise<void> {
-  const folder = join(overlay, "skills");
-  await mkdir(folder, { recursive: true, mode: 0o700 });
-  const versioned = await names(skills);
-  if (source)
-    for (const name of await names(join(source, "skills")))
-      if (!versioned.includes(name))
-        await linkCodexEntry(join(source, "skills", name), join(folder, name));
-  for (const name of versioned) await linkCodexEntry(join(skills, name), join(folder, name));
-}
-
 async function linkCodexEntry(source: string, target: string): Promise<void> {
   try {
     await symlink(source, target);
   } catch (error) {
     if (errorCode(error) !== "EEXIST") throw error;
     if ((await lstat(target)).isSymbolicLink() && (await readlink(target)) !== source) throw error;
-  }
-}
-
-async function names(directory: string): Promise<string[]> {
-  try {
-    return await readdir(directory);
-  } catch (error) {
-    if (errorCode(error) === "ENOENT") return [];
-    throw error;
   }
 }
 

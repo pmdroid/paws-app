@@ -54,7 +54,6 @@ export async function installWorkspaceHooks(input: {
   side: AgentHookSupport;
   hooks: readonly TurnHook[];
   runDirectory: string;
-  skills?: string;
 }): Promise<InstalledAgentHook[]> {
   const installed: InstalledAgentHook[] = [];
   const hooks = hooksForAgent(input.hooks, input.agent);
@@ -66,11 +65,9 @@ export async function installWorkspaceHooks(input: {
     await writeFile(
       scriptPath,
       workspaceHookScript({
-        side: input.side,
         hook,
         pythonPath,
         failuresPath: join(input.runDirectory, HOOK_FAILURES_FILE),
-        skills: input.skills,
       }),
       { mode: 0o700 },
     );
@@ -156,25 +153,16 @@ export function watchHookFailures(
  * so a hook cannot end the session past Closeout, and records failures for the run page.
  */
 export function workspaceHookScript(input: {
-  side: AgentHookSupport;
   hook: TurnHook;
   pythonPath: string;
   failuresPath: string;
-  skills?: string;
 }): string {
   const { hook } = input;
-  const skillDir =
-    hook.skill === null
-      ? null
-      : input.skills !== undefined
-        ? join(input.skills, hook.skill)
-        : { ...input.side.skillHome, path: `skills/${hook.skill}` };
   return `#!${input.pythonPath}
 import json, os, signal, subprocess, sys, time
 HOOK = json.loads(${python({ id: hook.id, event: hook.event, command: hook.command, timeout: hook.timeoutSeconds })})
 ALLOWED = set(json.loads(${python([...ALLOWED_AGENT_ENV, ...HOOK_EXTRA_ENV])}))
 FAILURES = json.loads(${python(input.failuresPath)})
-SKILL = json.loads(${python(skillDir)})
 def record(reason):
     try:
         with open(FAILURES, "a") as out:
@@ -193,13 +181,6 @@ def sanitize(out):
     return (json.dumps(value, separators=(",", ":")) + "\\n").encode()
 def main():
     env = {k: v for k, v in os.environ.items() if k in ALLOWED}
-    if SKILL is not None:
-        if isinstance(SKILL, str):
-            env["PAWS_SKILL_DIR"] = SKILL
-        else:
-            base = env.get(SKILL["base"]) if SKILL["base"] else None
-            base = base or os.path.join(env.get("HOME", "/"), SKILL["fallback"])
-            env["PAWS_SKILL_DIR"] = os.path.join(base, SKILL["path"])
     data = sys.stdin.buffer.read()
     try:
         child = subprocess.Popen(["/bin/sh", "-c", HOOK["command"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)

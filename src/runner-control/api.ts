@@ -338,7 +338,7 @@ function runnerRouteName(path: string): string {
   }
   return parts
     .slice(0, 6)
-    .map((part, index) => (index === 3 || (index === 4 && parts[2] === "skills") ? ":id" : part))
+    .map((part, index) => (index === 3 ? ":id" : part))
     .join("/");
 }
 

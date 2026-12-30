@@ -441,15 +441,11 @@ export function createRunnerHealth(options: {
               : [];
           const runnerHealth = health.find((row) => row.kind === "runner");
           if (runtimeFailed) {
-            if (
-              !health.some((row) => row.kind === "auth" && row.observedAt > assigned.issuedAt) &&
-              !(runnerHealth?.state === "runner_fault" && runnerHealth.source !== "login_check")
-            )
+            if (!health.some((row) => row.kind === "auth" && row.observedAt > assigned.issuedAt))
               yield* observe("runner_fault", "runner");
           } else if (yield* observe(result.login.authenticated ? "ok" : "auth_required", "auth")) {
             if (result.login.authenticated) {
-              if (runnerHealth?.source === "login_check" && runnerHealth.state === "runner_fault")
-                yield* observe("ok", "runner");
+              if (runnerHealth?.state === "runner_fault") yield* observe("ok", "runner");
               woke = yield* wakeRunnerSlotWaitsSteps(q, runnerId, at);
             }
           }

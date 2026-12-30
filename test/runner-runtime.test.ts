@@ -210,7 +210,7 @@ for (const failure of ["hung", "rejected"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+        async heartbeat(_runtimes, _agents, live, terminated) {
           reports.push([...(live ?? [])]);
           terminations.push([...(terminated ?? [])]);
           return {
@@ -452,7 +452,7 @@ test("an execution an older release ended is confirmed only after the broker sto
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+      async heartbeat(_runtimes, _agents, live, terminated) {
         reports.push([...(live ?? [])]);
         terminations.push([...(terminated ?? [])]);
         return { leases: [], fenced: [], terminated: [...(terminated ?? [])] };
@@ -595,7 +595,7 @@ for (const outcome of ["renewed", "expired", "refused"] as const)
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+        async heartbeat(_runtimes, _agents, live, terminated) {
           if (link === "timeout") throw new Error("control plane timed out");
           reports.push([...(live ?? [])]);
           terminations.push([...(terminated ?? [])]);

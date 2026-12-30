@@ -442,7 +442,6 @@ const run = overviewItem.shape.run.unwrap().extend({
   links,
   setup: z
     .object({
-      skills: z.array(z.object({ name: text, version: text, installing: flag })),
       hooks: z.array(z.object({ name: text, event: text })),
     })
     .optional(),

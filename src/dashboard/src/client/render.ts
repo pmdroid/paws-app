@@ -56,7 +56,6 @@ import {
   capLine,
   heldLine,
   waitReason,
-  skillVersionLabel,
   utcClock,
 } from "./format";
 import { routeHref, type Route } from "./route";
@@ -1570,14 +1569,6 @@ const HOOK_EVENTS: Record<string, string> = {
 };
 
 export function runSetupSection(setup: StatusRunSetup): string {
-  const skills = setup.skills.length
-    ? `<ul class="run-setup-list" role="list" aria-label="Skills">${setup.skills
-        .map(
-          (skill) =>
-            `<li class="run-setup-item"><b>${esc(skill.name)}</b><span class="mono" title="${esc(skill.version)}">${esc(skillVersionLabel(skill.version))}</span>${skill.installing ? '<span class="run-setup-note"><span class="tag running">Was installing</span><span class="muted">The run may have had the earlier version.</span></span>' : ""}</li>`,
-        )
-        .join("")}</ul>`
-    : '<p class="muted">No registered skills.</p>';
   const hooks = setup.hooks.length
     ? `<ul class="run-setup-list" role="list" aria-label="Hooks">${setup.hooks
         .map(
@@ -1586,7 +1577,7 @@ export function runSetupSection(setup: StatusRunSetup): string {
         )
         .join("")}</ul>`
     : '<p class="muted">No hooks.</p>';
-  return `<section class="run-setup" aria-labelledby="setup-heading"><h3 id="setup-heading">Skills and hooks</h3><div class="run-setup-group"><h4>Skills</h4>${skills}</div><div class="run-setup-group"><h4>Hooks</h4>${hooks}</div></section>`;
+  return `<section class="run-setup" aria-labelledby="setup-heading"><h3 id="setup-heading">Hooks</h3>${hooks}</section>`;
 }
 
 function mcpStartRequestSlot(item: StatusItem): string {

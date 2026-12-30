@@ -446,7 +446,6 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       {},
       undefined,
       undefined,
-      undefined,
       reporting
         ? [...live.values()].map(({ command }) => ({
             runId: command.runId,

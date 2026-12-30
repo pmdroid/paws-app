@@ -158,7 +158,7 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       daemon: {
         ...acceptedBundles(),
         status: () => paired,
-        async heartbeat(_skills, _runtimes, _agents, live) {
+        async heartbeat(_runtimes, _agents, live) {
           const named = live?.some(
             ({ runId, generation, renew }) =>
               runId === checks.runId && generation === checks.generation && renew !== false,

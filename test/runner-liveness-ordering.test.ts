@@ -95,16 +95,7 @@ async function fixture() {
       liveAfter?: number,
       terminated?: { runId: string; generation: number; commandId: string }[],
     ) {
-      return work.heartbeat(
-        "box",
-        host,
-        undefined,
-        undefined,
-        undefined,
-        live,
-        terminated,
-        liveAfter,
-      );
+      return work.heartbeat("box", host, undefined, undefined, live, terminated, liveAfter);
     },
     async row() {
       const [row] = await db.run((q) =>

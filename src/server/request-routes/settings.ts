@@ -32,7 +32,6 @@ export const routes: readonly string[] = `
 /api/settings/queue
 /api/settings/required-accounts
 /api/settings/restart
-/api/settings/skills
 /api/settings/storage
 /api/settings/storage-usage
 /api/settings/storage-usage/refresh
