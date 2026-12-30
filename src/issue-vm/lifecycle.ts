@@ -651,7 +651,6 @@ export function createIssueVmLifecycle(
     if (!(await present(vm, driver))) return false;
     if (
       vm.runnerId === null &&
-      vm.provider !== "host" &&
       vm.state !== "creating" &&
       now() > vm.createdAt + limits.create
     )
