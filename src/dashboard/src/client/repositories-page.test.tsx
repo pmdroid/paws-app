@@ -169,6 +169,9 @@ test("a failed read can be tried again, on the first load and in the preview", a
   await shows("can't read main");
   answer = () => Response.json({ ...VIEW, preview: { checks: [{ id: "test", runs: true }] } });
   submit();
-  await shows("testRuns");
+  await waitFor(
+    () => root.querySelector('[data-preview="test"]')?.getAttribute("data-active") === "true",
+    { what: "the retried check runs" },
+  );
   expect(text()).toContain("For docs/a.md:");
 });

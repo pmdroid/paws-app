@@ -270,7 +270,7 @@
     padding-bottom: var(--s-1);
   }
   .settings-head [data-slot="native-select-wrapper"] {
-    width: 224px;
+    width: 225px;
   }
   [data-slot="native-select"] {
     min-height: 33px;
@@ -603,6 +603,9 @@
 .repository-policy .settings-head select,
 .repository-policy .pipe-control select {
   height: 34px;
+  border-radius: var(--radius-m);
+  padding-inline: 10px 32px;
+  min-width: 0;
 }
 .repository-policy .inner-tabs {
   width: 100%;
@@ -616,7 +619,14 @@
     line-height: 20px;
     margin: 0;
   }
+  .ws-layout .pipe-control > div:first-child {
+    display: block;
+    gap: 0;
+    padding: 0;
+  }
   .ws-layout .pipe-control h2 {
+    min-height: 0;
+    padding: 0;
     font-size: var(--t-head);
   }
   .ws-layout > aside .ws-facts {
@@ -656,6 +666,28 @@
 }
 @media (min-width: 768px) {
   [data-work-view] .ds-page:has(.repository-policy) {
-    padding-inline: clamp(20px, 2.3vw, 56px);
+    padding-inline-start: clamp(20px, 2.3vw, 56px);
+    padding-inline-end: clamp(20px, 2.6vw, 56px);
+  }
+}
+
+.repository-policy {
+  .ws-layout code {
+    font: var(--t-meta)/1.55 var(--font-mono);
+  }
+  .ws-layout .pipe-name h2 {
+    display: block;
+    min-height: 0;
+    padding: 0;
+    align-self: center;
+  }
+  .check-heading .chip {
+    margin: 0;
+  }
+  .ws-layout .info-fold {
+    border-top: var(--hair);
+  }
+  .ws-layout > aside section .ws-facts > div {
+    gap: var(--s-3);
   }
 }

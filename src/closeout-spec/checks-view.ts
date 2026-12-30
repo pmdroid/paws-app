@@ -137,7 +137,7 @@ function checkOf(
       ? item.exec.join(" ")
       : item.exec[0] + " …";
   }
-  if (item.kind === "command" && item.fast) check.fast = true;
+  if (item.kind === "command" && "fast" in item && item.fast) check.fast = true;
   if ("stageId" in item) check.stage = { id: item.stageId, config: item.config };
   if (item.paths !== undefined) check.paths = item.paths;
   if (item.except !== undefined) check.except = item.except;
