@@ -13,32 +13,23 @@ import {
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parse, stringify, type TomlTable } from "smol-toml";
-import {
-  mergeHooks,
-  type AgentHooks,
-  type AgentRoute,
-  type AgentTurnInput,
-  type AgentTurnStart,
-} from "../../../src/plugins/api";
+import type { AgentRoute, AgentTurnInput, AgentTurnStart } from "../../../src/plugins/api";
 
 export function codexStopCommand(bunPath: string, scriptPath: string): string {
   return `${shellQuote(bunPath)} ${shellQuote(scriptPath)}`;
 }
 
 export function codexStopHookTrustHash(command: string, timeoutSeconds: number): string {
-  return codexHookHash({
+  const body = {
     event_name: "stop",
     hooks: [{ async: false, command, timeout: timeoutSeconds, type: "command" }],
-  });
-}
-
-export function codexHookHash(body: Record<string, unknown>): string {
+  };
   return `sha256:${createHash("sha256").update(canonicalJson(body)).digest("hex")}`;
 }
 
-export function codexConfigWithTrustedHooks(
+export function codexConfigWithTrustedHook(
   source: string,
-  trusted: readonly { key: string; hash: string }[],
+  { key, hash }: Readonly<{ key: string; hash: string }>,
 ): string {
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   if (lines.at(-1) === "") lines.pop();
@@ -87,38 +78,14 @@ export function codexConfigWithTrustedHooks(
     if (lines.length > 0) lines.push("");
     lines.push("[features]", "hooks = true");
   }
-  for (const { key, hash } of trusted) {
-    const quoted = key.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
-    lines.push(
-      "",
-      `[hooks.state."${quoted}"]`,
-      `trusted_hash = ${JSON.stringify(hash)}`,
-      "enabled = true",
-    );
-  }
+  const quoted = key.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  lines.push(
+    "",
+    `[hooks.state."${quoted}"]`,
+    `trusted_hash = ${JSON.stringify(hash)}`,
+    "enabled = true",
+  );
   return `${lines.join("\n")}\n`;
-}
-
-function codexHookTrust(hooksPath: string, document: AgentHooks): { key: string; hash: string }[] {
-  const entries: { key: string; hash: string }[] = [];
-  const keys = {
-    PreToolUse: "pre_tool_use",
-    PostToolUse: "post_tool_use",
-    Stop: "stop",
-    SessionStart: "session_start",
-  } as const;
-  for (const name of Object.keys(document) as (keyof typeof keys)[])
-    for (const [group, entry] of (document[name] ?? []).entries())
-      for (const [index, handler] of entry.hooks.entries())
-        entries.push({
-          key: `${hooksPath}:${keys[name]}:${group}:${index}`,
-          hash: codexHookHash({
-            event_name: keys[name],
-            ...(entry.matcher ? { matcher: entry.matcher } : {}),
-            hooks: [{ async: false, ...handler }],
-          }),
-        });
-  return entries;
 }
 
 function codexSourceHome(env: AgentTurnInput["sourceEnv"]): string | undefined {
@@ -159,18 +126,12 @@ function codexRouteConfig({ baseUrl, model, provider }: AgentRoute) {
 
 export async function startCodexTurn(input: AgentTurnInput): Promise<AgentTurnStart> {
   const { stop, route } = input;
-  const document = stop && {
-    hooks: mergeHooks(
-      {
-        type: "command",
-        command: route
-          ? `unset OPENAI_API_KEY && exec ${shellQuote(stop.bunPath)} --no-env-file ${shellQuote(stop.scriptPath)}`
-          : codexStopCommand(stop.bunPath, stop.scriptPath),
-        timeout: stop.timeout,
-      },
-      input.hooks,
-      (hook) => ({ command: hook.scriptPath }),
-    ),
+  const handler = stop && {
+    type: "command",
+    command: route
+      ? `unset OPENAI_API_KEY && exec ${shellQuote(stop.bunPath)} --no-env-file ${shellQuote(stop.scriptPath)}`
+      : codexStopCommand(stop.bunPath, stop.scriptPath),
+    timeout: stop.timeout,
   };
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const overlay = input.turnHome ?? join(input.runDirectory, "codex-home");
@@ -185,13 +146,19 @@ export async function startCodexTurn(input: AgentTurnInput): Promise<AgentTurnSt
       (await linkCodexHome(
         codexSourceHome(input.sourceEnv),
         overlay,
-        document ? undefined : ["config.toml"],
+        handler ? undefined : ["config.toml"],
       )) ?? "";
   }
-  if (document) {
+  if (handler) {
     const hooksPath = join(overlay, "hooks.json");
-    await replaceCodexFile(hooksPath, JSON.stringify(document) + "\n");
-    config = codexConfigWithTrustedHooks(config, codexHookTrust(hooksPath, document.hooks));
+    await replaceCodexFile(
+      hooksPath,
+      JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }) + "\n",
+    );
+    config = codexConfigWithTrustedHook(config, {
+      key: `${hooksPath}:stop:0:0`,
+      hash: codexStopHookTrustHash(handler.command, handler.timeout),
+    });
   }
   await writeCodexRunConfig(overlay, config, input.networkAccess);
   await chmod(overlay, 0o700);

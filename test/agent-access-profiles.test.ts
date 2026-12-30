@@ -163,23 +163,7 @@ async function turn(
     repository: { id: "fixture/repository", baseSha },
     account: RUNNER_ACCOUNT,
     profile: { agent, model: review ? "review-model" : null },
-    ...(review ? { reviewCommand: { base } } : {}),
-    ...(review
-      ? {}
-      : {
-          hooks: [
-            {
-              id: "format",
-              event: "after_edit",
-              matcher: null,
-              command: "true",
-              timeoutSeconds: 5,
-              skill: null,
-              agents: ["claude", "codex"],
-            },
-          ],
-          checkpoint: false,
-        }),
+    ...(review ? { reviewCommand: { base } } : { checkpoint: false }),
     prompt: "Implement the issue",
   });
   if (command.type !== "run" && command.type !== "review") throw new Error("Expected agent work");
@@ -246,7 +230,7 @@ async function turn(
 }
 
 test.skipIf(!linux).each(agents)(
-  "a %s package gets the built-in agent's sign-in and hooks",
+  "a %s package gets the built-in agent's sign-in and Closeout check",
   async (agent, _variable, args) => {
     const [builtin, fromPackage] = await Promise.all([
       turn(agent, { args, package: false }),
@@ -258,16 +242,13 @@ test.skipIf(!linux).each(agents)(
     expect(fromPackage.trace.env).toEqual(builtin.trace.env);
     expect(fromPackage.trace.sessionMeta).toEqual(builtin.trace.sessionMeta);
     expect(fromPackage.codex).toBe(builtin.codex);
-    const hooks =
+    const stop =
       agent === "claude"
         ? JSON.stringify(fromPackage.trace.sessionMeta)
         : agent === "codex"
           ? fromPackage.codex
           : null;
-    if (hooks !== null) {
-      expect(hooks).toContain("closeout-stop.ts");
-      expect(hooks).toContain("workspace-hook-0");
-    }
+    if (stop !== null) expect(stop).toContain("closeout-stop.ts");
   },
 );
 

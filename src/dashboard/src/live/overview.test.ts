@@ -330,7 +330,6 @@ describe("overview resource", () => {
       await live.mergeQueue();
     });
     const wholeStep = /SELECT \* FROM closeout_step|"stdout".* from "closeout_step"/s;
-    const runHooks = /"hooks" from "runner_work"/i;
     const unrelated = [
       wholeStep,
       /\bstdout\b/,
@@ -338,7 +337,6 @@ describe("overview resource", () => {
       /FROM "?ci_round\b/i,
       /FROM "?agent_closeout_event\b/i,
       /FROM "?closeout_round\b/i,
-      runHooks,
       /FROM "?visual_review_mark\b/i,
       /FROM "?work_item_merge_settings\b/i,
     ];
@@ -347,7 +345,6 @@ describe("overview resource", () => {
     expect(detail.some((sql) => wholeStep.test(sql))).toBe(true);
     expect(detail.some((sql) => /FROM "?agent_closeout_event\b/i.test(sql))).toBe(true);
     expect(detail.some((sql) => /FROM "?work_item_merge_settings\b/i.test(sql))).toBe(true);
-    expect(detail.some((sql) => runHooks.test(sql))).toBe(true);
     expect(overview.length).toBeLessThan(detail.length);
     expect(body).not.toContain("check output that only the issue page reads");
   });

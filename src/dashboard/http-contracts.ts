@@ -440,11 +440,6 @@ const run = overviewItem.shape.run.unwrap().extend({
   summary: text,
   activity: z.array(z.object({ at: text, kind: z.enum(view.ACTIVITY_KINDS), text })),
   links,
-  setup: z
-    .object({
-      hooks: z.array(z.object({ name: text, event: text })),
-    })
-    .optional(),
   route: runRoute.optional(),
 });
 const checkWait = z.discriminatedUnion("kind", [

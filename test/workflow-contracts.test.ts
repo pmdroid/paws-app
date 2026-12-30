@@ -24,13 +24,10 @@ const queue = {
 };
 const findings = { grouping: true, groupingTime: "06:00" };
 const experimental = { prLabelTool: true, pullRequestArtifacts: true };
-const hooks = { hooks: [], events: [], limit: 1 };
 const samples = {
   brief,
   saveBrief: brief,
   preview: { identifier: "A-1", text: "ok", total: 2, sections: [] },
-  hooks,
-  changeHooks: { ...hooks, notice: "Added the hook." },
   groupFindings: findings,
   merging,
   saveMerging: merging,

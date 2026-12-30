@@ -554,19 +554,6 @@ function replace(node: DOMNode): ReactElement | undefined {
     return styled(
       "m-0 list-none divide-y divide-border rounded-base border border-border bg-secondary-background p-0 [&>li]:px-4 [&>li]:py-4",
     );
-  if (name === "ul" && has("run-setup-list"))
-    return styled("m-0 flex min-w-0 list-none flex-col divide-y divide-border/15 p-0");
-  if (has("run-setup-item"))
-    return styled(
-      "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1.5 py-2 text-sm [&>.mono]:text-right [&>.muted]:text-right",
-    );
-  if (has("run-setup-note"))
-    return styled("col-span-full flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1");
-  if (has("run-setup-group")) return styled("flex min-w-0 flex-col gap-1");
-  if (has("run-setup"))
-    return styled(
-      "grid min-w-0 grid-cols-1 content-start gap-y-4 [overflow-wrap:anywhere] [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:opacity-75",
-    );
   if (has("issue-row", "issue-title"))
     return styled(
       "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2 [&>.st]:mt-0.5 [&>.st]:justify-self-end [&>.issue-facts]:col-span-full",

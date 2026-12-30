@@ -113,7 +113,6 @@ const installedAgent = z.object({
   supports: z.object({
     accountRules: z.boolean(),
     extraUsage: z.boolean(),
-    hooks: z.boolean(),
     review: z.boolean(),
   }),
 });

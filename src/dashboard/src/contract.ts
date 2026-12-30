@@ -362,7 +362,6 @@ export interface StatusRun {
   activity: StatusActivity[];
   links: StatusLink[];
   usagePause?: StatusUsagePause;
-  setup?: StatusRunSetup;
   route?: StatusRunRoute;
 }
 
@@ -375,10 +374,6 @@ export type StatusRunRoute =
       checks?: string;
       restarted?: { on: string; reason: string };
     };
-
-export interface StatusRunSetup {
-  hooks: { name: string; event: string }[];
-}
 
 export interface StatusUsagePause {
   agent: string;
@@ -2755,9 +2750,6 @@ function readRun(input: unknown, index: number): StatusRun {
     ...(body.usagePause === undefined || body.usagePause === null
       ? {}
       : { usagePause: readUsagePause(body.usagePause, `${path}.usagePause`) }),
-    ...(body.setup === undefined || body.setup === null
-      ? {}
-      : { setup: readRunSetup(body.setup, `${path}.setup`) }),
     ...(body.route === undefined || body.route === null
       ? {}
       : { route: readRunRoute(body.route, `${path}.route`) }),
@@ -2782,19 +2774,6 @@ function readRunRoute(input: unknown, path: string): StatusRunRoute {
           },
         }
       : {}),
-  };
-}
-
-function readRunSetup(input: unknown, path: string): StatusRunSetup {
-  const body = object(input, path);
-  return {
-    hooks: array(body, "hooks", path).map((entry, index) => {
-      const hook = object(entry, `${path}.hooks[${index}]`);
-      return {
-        name: text(hook, "name", `${path}.hooks[${index}]`),
-        event: text(hook, "event", `${path}.hooks[${index}]`),
-      };
-    }),
   };
 }
 

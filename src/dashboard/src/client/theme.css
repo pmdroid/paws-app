@@ -946,19 +946,6 @@ span.evidence-meta:has(> span),
   padding: 1rem 1.25rem;
   background: var(--secondary-background);
 }
-@media (min-width: 64rem) {
-  .run-details:has(> .item-timeline) {
-    grid-template-columns: minmax(0, 3fr) minmax(16rem, 2fr);
-    grid-template-rows: auto 1fr;
-  }
-  .run-details:has(> .item-timeline) > * {
-    grid-column: 2;
-  }
-  .run-details > .item-timeline {
-    grid-row: 1 / span 2;
-    grid-column: 1;
-  }
-}
 @media (max-width: 500px) {
   .run-details > * {
     padding: 0.875rem;

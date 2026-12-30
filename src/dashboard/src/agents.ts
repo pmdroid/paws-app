@@ -1,6 +1,6 @@
 export const AGENTS_API_PATH = "/api/agents";
 
-type AgentFeature = "accountRules" | "extraUsage" | "hooks" | "review";
+type AgentFeature = "accountRules" | "extraUsage" | "review";
 
 /* Why: The plugin writes this text, and the page only draws it. */
 export type OptionText = {

@@ -3,8 +3,6 @@ import type {
   AcceptanceSnapshot,
   GitCommitIdentity,
   GitCommitPolicy,
-  HookEvent,
-  WorkspaceHook,
 } from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
@@ -33,7 +31,6 @@ import type {
 } from "./ask-team";
 import type { ArtifactLimits, PublishArtifactHook } from "./artifacts";
 
-export type TurnHook = Omit<WorkspaceHook, "agents"> & { agents: readonly string[] };
 export type TurnProfile = {
   agent: string;
   provider?: string;
@@ -49,7 +46,6 @@ export type RunOutcome = StopReason | "timeout" | "error";
 
 export type AcpEvent =
   | { type: "progress"; text: string; visible?: boolean }
-  | { type: "hook_failed"; hookId: string; hookEvent: HookEvent; command: string; reason: string }
   | {
       type: "auth_checked";
       role: AgentRole;
@@ -116,7 +112,6 @@ export interface RunAgentOptions {
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
   skillsRoot?: string;
-  workspaceHooks?: readonly TurnHook[];
   checkoutExclusions?: readonly string[];
   networkGit?: (args: string[]) => Promise<string>;
   requireProviderSession?: boolean;

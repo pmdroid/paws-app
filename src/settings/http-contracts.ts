@@ -2,7 +2,6 @@ import { PluginSwitch, ProjectEdit, ProjectOverride, SESSION_DONE } from "../db"
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { MAIN_MOVED, MERGE_ORDERS, parseExperimentalSettings } from "../config";
-import { HOOK_EVENTS } from "../core";
 
 const text = z.string(),
   number = z.number(),
@@ -17,21 +16,6 @@ const preview = z.object({
   text,
   total: number,
   sections: z.array(z.object({ name: text, characters: number })),
-});
-const event = z.enum(HOOK_EVENTS);
-const hooks = z.object({
-  hooks: z.array(
-    z.object({
-      id: text,
-      event,
-      matcher: text.nullable(),
-      command: text,
-      timeoutSeconds: number,
-      agents: names,
-    }),
-  ),
-  events: z.array(z.object({ id: event, label: text })),
-  limit: number,
 });
 const ci = z.object({
   ciFixAttempts: number,
@@ -67,34 +51,6 @@ const experimental = z.object({
   pullRequestArtifacts: flag,
 });
 
-const strings = z.preprocess(
-  (input) =>
-    Array.isArray(input) ? input.filter((value) => typeof value === "string") : undefined,
-  names.optional(),
-);
-const field = text.optional().catch(undefined);
-const hookAction = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("remove"), id: field }),
-  z.object({
-    action: z.literal("add"),
-    event: z.preprocess((input) => (typeof input === "string" ? input.trim() : input), event),
-    matcher: field,
-    command: text.catch(""),
-    agents: strings,
-    timeoutSeconds: z.preprocess(
-      (value) => (value === undefined || typeof value === "string" ? value : Number(value) || 0),
-      z.union([text, number]).optional(),
-    ),
-  }),
-]);
-const uploadErrors = {
-  ...write,
-  ...unavailable,
-  404: errorBody,
-  409: errorBody,
-  411: errorBody,
-  413: errorBody,
-};
 export const workflowContracts = {
   brief: route({
     method: "GET",
@@ -115,24 +71,6 @@ export const workflowContracts = {
     summary: "Preview a brief for a work item",
     request: z.object({ template: text, identifier: z.unknown().optional() }),
     responses: { 200: preview, ...write, 404: errorBody, 502: errorBody },
-  }),
-  hooks: route({
-    method: "GET",
-    path: "/api/settings/hooks",
-    summary: "List hooks and events",
-    responses: { 200: hooks, ...read },
-  }),
-  changeHooks: route({
-    method: "POST",
-    path: "/api/settings/hooks",
-    summary: "Add or remove a hook",
-    request: hookAction,
-    responses: {
-      200: hooks.extend({
-        notice: text,
-      }),
-      ...uploadErrors,
-    },
   }),
   merging: route({
     method: "GET",

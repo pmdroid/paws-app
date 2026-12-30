@@ -140,7 +140,6 @@ export * from "./merge-queue";
 export * from "./queue-merge";
 export * from "./usage-pause";
 export * from "./runner-runtimes";
-export * from "./hooks";
 export * from "./workspace-agents";
 export * from "./runner-agents";
 export * from "./halt";
@@ -269,7 +268,6 @@ export {
   agentFacts,
   agentLabel,
   agentLabels,
-  agentsWith,
   isAgentId,
   ownAgent,
   ownAgents,

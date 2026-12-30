@@ -298,12 +298,11 @@ export const validateAgentProvider = (provider: AgentProvider) =>
 
 /* Invariant: All that the rest of Paws knows of an installed agent is what its plugin declares. */
 export function agentFacts(provider: AgentProvider) {
-  const { definition, label, hooks, review, reviewCommand, modelFamily } = provider;
+  const { definition, label, review, reviewCommand, modelFamily } = provider;
   const rules = runnerAgentRules(definition.name);
   return {
     label,
     own: isOwnAgent(definition.name),
-    hooks,
     review,
     // Why: The runner side of a route ships with the runner, so only Paws' own agents have one.
     route: rules ? { full: rules.fullRoute, reviews: rules.routedReviews } : null,

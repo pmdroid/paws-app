@@ -1,6 +1,5 @@
 import { esc } from "./format";
 import { readCsrfToken } from "./csrf";
-import { instructionsLoading } from "./instructions-markup";
 import { settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
@@ -31,6 +30,14 @@ function previewMarkup(preview: Preview): string {
     })),
     empty: "The template has no sections.",
   })}<pre>${esc(preview.text)}</pre>`;
+}
+
+function loadingMarkup(error: string): string {
+  return `<div class="settings-list">${
+    error
+      ? `<div role="alert">${settingsStatus("bad", error)}</div><button class="btn" type="button" data-brief="reload">Try again</button>`
+      : `<div class="settings-empty" role="status">${BUSY.load}</div>`
+  }</div>`;
 }
 
 export function createBriefSettings() {
@@ -82,7 +89,7 @@ export function createBriefSettings() {
             },
             `<input name="brief-identifier" aria-label="Work item" value="${esc(identifier)}" placeholder="Work item, such as PAS-864"><button class="btn" type="submit">Preview</button>${previewError ? `<div role="alert">${settingsStatus("bad", previewError)}</div>` : ""}${preview ? previewMarkup(preview) : ""}`,
           )}</fieldset></form></section>`
-        : `<section>${heading}${instructionsLoading(error || null, BUSY.load, "data-brief")}</section>`,
+        : `<section>${heading}${loadingMarkup(error)}</section>`,
       { preserveEdits },
     );
     paintBar();

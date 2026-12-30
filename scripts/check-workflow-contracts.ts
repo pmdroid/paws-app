@@ -2,7 +2,6 @@ import type { z } from "zod";
 import type { workflowContracts } from "../src/settings";
 import type { BriefTemplates, ExperimentalSettings, QueueSettings } from "../src/config";
 import type { MergeSettingsView } from "../src/dashboard/src/merge-settings";
-import type { HookListing } from "../src/dashboard/src/client/hooks";
 import type { FindingSettings } from "../src/dashboard/src/client/finding-settings";
 
 type Routes = typeof workflowContracts;
@@ -13,7 +12,6 @@ type Preview = { text: string; total: number; sections: { name: string; characte
 export type Responses = [
   Fits<Brief, Body<"brief" | "saveBrief">>,
   Fits<Preview, Body<"preview">>,
-  Fits<HookListing, Body<"hooks" | "changeHooks">>,
   Fits<MergeSettingsView, Body<"merging" | "saveMerging">>,
   Fits<{ queue: QueueSettings }, Body<"queue" | "saveQueue">>,
   Fits<FindingSettings, Body<"findings" | "saveFindings" | "groupFindings">>,
