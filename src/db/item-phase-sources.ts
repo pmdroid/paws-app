@@ -178,7 +178,7 @@ export function* itemPhaseSourcesSteps(
       .where(
         and(
           inArray(waitRecord.itemId, ids),
-          or(schedulerWaitFilter(q), eq(waitRecord.itemState, "verifying")),
+          or(schedulerWaitFilter(q), inArray(waitRecord.itemState, ["verifying", "merge_queue"])),
         ),
       ),
   );
