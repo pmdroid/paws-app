@@ -30,7 +30,7 @@ export function createGitHubIssueCalls(
       }),
     async request(app: App, repository: string, input: Request) {
       const token = await acquireOperationToken(
-        { ...app, ...options, client, ...splitRepository(repository) },
+        { ...app, ...options, client, ...splitRepository(repository), signal: input.signal },
         "pr",
       );
       return client.request({ ...input, token });

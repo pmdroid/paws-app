@@ -135,28 +135,33 @@ export async function registerCostExport(
     journal(
       "The cost export has stopped: its plugin isn't running. Install @pmdroid/paws-plugin-cost-export under Workspace › Plugins.",
     );
-  jobs.register(JOB, async (job) => {
-    await enqueue(now() + 1);
-    const exporter = running();
-    if (!storage || !exporter) return;
-    const { day } = job.payload as { day: number };
-    for (const id of await listWorkspaceIds(store)) {
-      if (!(await costExportOn(store, exporter, id))) continue;
-      const last = await store.run((q) => lastScheduledCostExportSteps(q, id));
-      const resume = last?.status === "ok" ? Date.parse(last.toDay) + DAY_MS : day;
-      const from = Math.min(day, last?.status === "failed" ? Date.parse(last.fromDay) : resume);
-      await runCostExport(
-        store,
-        id,
-        storage,
-        "schedule",
-        { from, to: day },
-        now,
-        exporter,
-        timeoutMs,
-      );
-    }
-  });
+  jobs.register(
+    JOB,
+    async (job, context) => {
+      await enqueue(now() + 1);
+      const exporter = running();
+      if (!storage || !exporter) return;
+      const { day } = job.payload as { day: number };
+      for (const id of await listWorkspaceIds(store)) {
+        context.signal.throwIfAborted();
+        if (!(await costExportOn(store, exporter, id))) continue;
+        const last = await store.run((q) => lastScheduledCostExportSteps(q, id));
+        const resume = last?.status === "ok" ? Date.parse(last.toDay) + DAY_MS : day;
+        const from = Math.min(day, last?.status === "failed" ? Date.parse(last.fromDay) : resume);
+        await runCostExport(
+          store,
+          id,
+          storage,
+          "schedule",
+          { from, to: day },
+          now,
+          exporter,
+          timeoutMs,
+        );
+      }
+    },
+    60 * 60_000,
+  );
   await enqueue(now());
 }
 

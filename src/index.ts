@@ -2600,19 +2600,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(PUBLISH_BUNDLE_JOB, async (job, context) => {
-        const authority = await runnerReady;
-        const bundles = authority?.runBundles;
-        if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
-        const publish: PublishReceipt = async (stored, target) => {
-          const receipt = await bundles.receipt(stored.id, stored.workspaceId);
-          if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishBundle(receipt, { bundles, ...target });
-        };
-        await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
-          authority.work.scopeSteps(q, runId, workspaceId),
-        )(job, context);
-      });
+      created.jobs.register(
+        PUBLISH_BUNDLE_JOB,
+        async (job, context) => {
+          const authority = await runnerReady;
+          const bundles = authority?.runBundles;
+          if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
+          const publish: PublishReceipt = async (stored, target) => {
+            const receipt = await bundles.receipt(stored.id, stored.workspaceId);
+            if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
+            await publishBundle(receipt, { bundles, ...target });
+          };
+          await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
+            authority.work.scopeSteps(q, runId, workspaceId),
+          )(job, context);
+        },
+        60 * 60_000,
+      );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });
@@ -2638,9 +2642,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return codeHost && selected && hostFor(selected, "read");
         }),
       );
-      created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
-      created.jobs.register(JOB_KIND.vmSnapshots, (_job, context) =>
-        whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
+      created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep(), 60 * 60_000);
+      created.jobs.register(
+        JOB_KIND.vmSnapshots,
+        (_job, context) => whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
+        90 * 60_000,
       );
       await enqueueJobOnce(store, {
         queue: JOB_KIND.vmSnapshots,
@@ -2648,10 +2654,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: VM_SNAPSHOT_EVERY_MS,
         now: Date.now(),
       });
-      created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {
-        const vmId = issueVmAdvanceJobVm(job.payload);
-        if (vmId !== null) await issueVmSweep.start(vmId);
-      });
+      created.jobs.register(
+        ISSUE_VM_ADVANCE_JOB,
+        async (job) => {
+          const vmId = issueVmAdvanceJobVm(job.payload);
+          if (vmId !== null) await issueVmSweep.start(vmId);
+        },
+        60 * 60_000,
+      );
       await enqueueJobOnce(store, {
         queue: ISSUE_VM_SWEEP_JOB,
         jobKey: ISSUE_VM_SWEEP_JOB,
@@ -2679,8 +2689,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror, commit) =>
-          readMirrorRepositoryConfig(mirror, repositoryReader, commit),
+        readRepositoryConfig: (mirror, commit, signal) =>
+          readMirrorRepositoryConfig(mirror, repositoryReader, commit, signal),
         installNamedPlugins: createNamedPluginInstall({
           packages: pluginPackages,
           installed: installedPlugins,
@@ -2904,7 +2914,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         run: (workspaceId, signal) =>
           findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
       });
-      await registerScheduler(created.jobs, () => attached.reconcileExecution());
+      await registerScheduler(created.jobs, (signal) => attached.reconcileExecution(signal));
       await enqueueRunnerSetupChecks(store, Date.now());
       created.jobs.register("runner_setup.recheck", () => attached.recheckRunnerSetup());
       await enqueueJobOnce(store, {
@@ -3015,8 +3025,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         now: Date.now(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
-      created.jobs.register("worktree.sweep", (_job, context) =>
-        attached.sweepWorktrees(context.signal),
+      created.jobs.register(
+        "worktree.sweep",
+        (_job, context) => attached.sweepWorktrees(context.signal),
+        60 * 60_000,
       );
       await enqueueJobOnce(store, {
         queue: "worktree.sweep",
@@ -3055,49 +3067,59 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           run: (signal) => refreshSessions(sessionSearch(signal)),
         },
       );
-      created.jobs.register(RUNNER_TRANSCRIPT_ENCRYPT_JOB, (_job, context) =>
-        encryptRunnerTranscripts({
-          store,
-          stores: (transcriptStorage ?? loadRunnerTranscriptStores(runtime.env.home)).stores,
-          key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
-          signal: AbortSignal.any([context.signal, abort.signal]),
-        }).then(({ converted, skipped }) =>
-          journal(
-            `runner transcripts encrypted: ${converted} chunks sealed, ${skipped} unreadable`,
-          ),
-        ),
-      );
-      created.jobs.register(RUNNER_EVENT_ENCRYPT_JOB, (_job, context) =>
-        encryptRunnerEvents({
-          db: store,
-          key: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
-          signal: AbortSignal.any([context.signal, abort.signal]),
-        }).then(({ sealed }) => journal(`runner events encrypted: ${sealed} events sealed`)),
-      );
-      created.jobs.register(RUNNER_EVENT_PRUNE_JOB, async (_job, context) => {
-        const signal = AbortSignal.any([context.signal, abort.signal]);
-        const { deleted } = await pruneRunnerEvents({ store, signal });
-        if (deleted) journal(`runner events pruned: ${deleted} events deleted`);
-        const logs = await pruneCloseoutLogs({
-          store,
-          storage: closeoutLogs,
-          signal,
-          remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
-        });
-        if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
-        for (const [label, prune] of [
-          ["loop queues", pruneLoopQueues],
-          ["runner tables", pruneRunnerTables],
-        ] as const) {
-          const pruned = Object.entries(await prune({ store, signal })).filter(
-            ([, rows]) => rows > 0,
-          );
-          if (pruned.length)
+      created.jobs.register(
+        RUNNER_TRANSCRIPT_ENCRYPT_JOB,
+        (_job, context) =>
+          encryptRunnerTranscripts({
+            store,
+            stores: (transcriptStorage ?? loadRunnerTranscriptStores(runtime.env.home)).stores,
+            key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
+            signal: AbortSignal.any([context.signal, abort.signal]),
+          }).then(({ converted, skipped }) =>
             journal(
-              `${label} pruned: ${pruned.map(([table, rows]) => `${rows} ${table}`).join(", ")}`,
+              `runner transcripts encrypted: ${converted} chunks sealed, ${skipped} unreadable`,
+            ),
+          ),
+        60 * 60_000,
+      );
+      created.jobs.register(
+        RUNNER_EVENT_ENCRYPT_JOB,
+        (_job, context) =>
+          encryptRunnerEvents({
+            db: store,
+            key: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
+            signal: AbortSignal.any([context.signal, abort.signal]),
+          }).then(({ sealed }) => journal(`runner events encrypted: ${sealed} events sealed`)),
+        60 * 60_000,
+      );
+      created.jobs.register(
+        RUNNER_EVENT_PRUNE_JOB,
+        async (_job, context) => {
+          const signal = AbortSignal.any([context.signal, abort.signal]);
+          const { deleted } = await pruneRunnerEvents({ store, signal });
+          if (deleted) journal(`runner events pruned: ${deleted} events deleted`);
+          const logs = await pruneCloseoutLogs({
+            store,
+            storage: closeoutLogs,
+            signal,
+            remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
+          });
+          if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
+          for (const [label, prune] of [
+            ["loop queues", pruneLoopQueues],
+            ["runner tables", pruneRunnerTables],
+          ] as const) {
+            const pruned = Object.entries(await prune({ store, signal })).filter(
+              ([, rows]) => rows > 0,
             );
-        }
-      });
+            if (pruned.length)
+              journal(
+                `${label} pruned: ${pruned.map(([table, rows]) => `${rows} ${table}`).join(", ")}`,
+              );
+          }
+        },
+        60 * 60_000,
+      );
       await enqueueJobOnce(store, {
         queue: RUNNER_EVENT_PRUNE_JOB,
         jobKey: RUNNER_EVENT_PRUNE_JOB,
