@@ -3164,12 +3164,6 @@ export class Orchestrator {
     if (loaded === null) return;
     if (loaded.cancelRequested || loaded.state === "cancelled") return;
     if (loaded.state === "awaiting_input" || loaded.state === "paused") return;
-    if (
-      loaded.state === "queued" &&
-      (await this.store.run((q) => findOpenQuestionSteps(q, loaded.sessionId)))?.itemId ===
-        loaded.id
-    )
-      return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));

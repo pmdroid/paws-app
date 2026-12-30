@@ -18,7 +18,6 @@ import {
 } from "../db";
 import { effectiveItemLimits } from "../config";
 import { askWithLinkSteps } from "./link-ask";
-import { awaitQuestionSteps } from "./operations";
 
 const NOT_CARRIED = /^(itemId|runId|handoff|reason|admissionRunnerId|policyReadRetry|spendSplit)$/;
 
@@ -106,8 +105,7 @@ export function* holdAtSpendSteps(q: Q, input: Held): Steps<boolean> {
   if (!item || item.version !== version || item.cancelRequested) return false;
   if (!["queued", "running", "recovering"].includes(item.state)) return false;
   const where = { item, runId: item.currentRunId, head: "", detail: "" };
-  const { question } = yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });
-  if (item.state === "queued") yield* awaitQuestionSteps(q, item, question, input.now);
+  yield* askWithLinkSteps(q, { ...where, ...ask, kind: "spend" });
   if (yield* underLimitsSteps(q, itemId, input.spend))
     yield* enqueueJobSteps(q, { queue: JOB_KIND.itemLimitsSaved, now: input.now });
   return true;

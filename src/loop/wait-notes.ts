@@ -63,7 +63,6 @@ function* noteWaitSteps(
   const item = yield* getWorkItemSteps(q, wait.itemId, wait.kind === "runner" && !!verdicts?.model);
   if (!item || item.version !== wait.version) return;
   if (wait.kind === "runner" && verdicts?.model) {
-    if (verdicts.awaitingModelAnswer) return;
     const options = missingModelOptions(verdicts.runners);
     if (
       options &&
