@@ -10763,16 +10763,20 @@ export class Orchestrator {
         if (activity && progress.type !== "output") {
           activity.since = this.now();
           if (progress.type === "started") activity.commands.add(progress.id);
-          if (progress.type === "finished") {
-            activity.commands.delete(progress.id);
-            if (progress.state === "passed" || progress.state === "failed")
-              activity.resultAt = activity.since;
-          }
+          if (progress.type === "finished") activity.commands.delete(progress.id);
         }
         if (progress.type === "report") return;
-        await this.store.transaction((q) =>
-          applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
+        const now = this.now();
+        const applied = await this.store.transaction((q) =>
+          applyRunnerCloseoutStepSteps(q, item.id, head, progress, now),
         );
+        if (
+          applied &&
+          activity &&
+          progress.type === "finished" &&
+          (progress.state === "passed" || progress.state === "failed")
+        )
+          activity.resultAt = now;
         if (progress.type !== "output") await this.refreshCloseout(item.id);
       },
     };

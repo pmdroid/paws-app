@@ -33,17 +33,22 @@ export function overdueCloseout(input: {
   minutes?: number;
   changedAt: number;
   head: string;
-  progress: CloseoutProgressRecord | undefined;
+  records: CloseoutProgressRecord[];
+  resultAt: number | undefined;
   agent: AgentCloseoutEvent[];
   facts: ItemActivityFacts;
   checks: ChecksActivity | undefined;
 }) {
-  const { now, progress, facts, checks } = input;
-  const steps = progress?.steps ?? [];
+  const { now, records, facts, checks } = input;
   const since = Math.max(
     input.changedAt,
     checks?.resultAt ?? 0,
-    ...steps.map((s) => (s.state === "passed" || s.state === "failed" ? (s.finishedAt ?? 0) : 0)),
+    input.resultAt ?? 0,
+    ...records.flatMap((record) =>
+      record.steps.map((s) =>
+        s.state === "passed" || s.state === "failed" ? (s.finishedAt ?? 0) : 0,
+      ),
+    ),
     ...input.agent.map(({ at, progress: p }) =>
       p.head === input.head &&
       p.type === "finished" &&
@@ -53,7 +58,9 @@ export function overdueCloseout(input: {
     ),
   );
   if (now - since < (input.minutes ?? 90) * 60_000) return null;
-  const step = steps.find((candidate) => candidate.state === "running");
+  const step = records
+    .findLast((record) => record.decision !== "superseded")
+    ?.steps.find((candidate) => candidate.state === "running");
   const activity = facts.slotWait
     ? facts.slotWait.model
       ? "Waiting for a model"

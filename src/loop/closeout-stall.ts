@@ -76,7 +76,8 @@ export async function recoverStalledCloseout(
         if (!stillVerifying(current)) return null;
         const facts = yield* itemActivityFactsSteps(q, item, input.now);
         const records = yield* listCloseoutProgressSteps(q, [id]);
-        const last = records.findLast((p) => p.head === head && p.decision !== "superseded");
+        const candidate = records.filter((p) => p.head === head);
+        const last = candidate.findLast((p) => p.decision !== "superseded");
         const checks = input.checksActivity?.(id);
         if (protectedCloseout(facts, checks, last, input.now, ciWaitGraceMs)) return null;
         const agent = yield* listAgentCloseoutSteps(
@@ -88,7 +89,8 @@ export async function recoverStalledCloseout(
           minutes: limits?.closeout_quiet_minutes,
           changedAt,
           head,
-          progress: last,
+          records: candidate,
+          resultAt: current?.checkpoint?.closeoutResultAt,
           agent,
           facts,
           checks,
