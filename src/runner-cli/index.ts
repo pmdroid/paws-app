@@ -22,7 +22,6 @@ import { installedAgent } from "../runner-runtime";
 import { heartbeatHealthFailure, helperSandboxFailure } from "../runner-health-runtime";
 import { describeRunnerFailure, RunnerCliFailure, journalRunnerFailure } from "../runner-failure";
 import { runPairedDaemon, VM_HOST_MARKER } from "./daemon";
-import { hostResources, runnerConcurrency } from "./slots";
 import { runnerSleepLeftovers } from "./sleep-check";
 
 export {
@@ -33,7 +32,6 @@ export {
   runnerFailureLine,
   journalRunnerFailure,
 } from "../runner-failure";
-export { hostSlots, runnerConcurrency, type HostResources } from "./slots";
 export { runnerSleepLeftovers } from "./sleep-check";
 
 const PRIVATE_UMASK = 0o077;
@@ -41,12 +39,7 @@ const VM_HOST_SETUP = "/usr/lib/paws-runner-package/vm-host.py";
 
 const configuration = z.strictObject({
   controlPlaneUrl: z.string().max(2048),
-  allowedRepositories: z
-    .array(z.string().regex(/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+|local:[0-9A-HJKMNP-TV-Z]{26})$/))
-    .max(256)
-    .optional(),
   serverCa: z.string().max(32768).optional(),
-  concurrency: z.number().int().min(1).max(16).optional(),
   conversationConcurrency: z.number().int().min(0).max(16).default(2),
 });
 
@@ -151,17 +144,6 @@ export function loadConfig(path: string, runnerUid: number) {
   } finally {
     closeSync(fd);
   }
-}
-
-/* Why: Enrollment refuses an empty list, which pairs a runner that takes no work. The daemon
- * still accepts one, so a host already enrolled keeps its behaviour.
- */
-function refuseEmptyAllowList(path: string, runnerUid: number): void {
-  if (loadConfig(path, runnerUid).allowedRepositories?.length === 0)
-    throw new RunnerCliFailure(
-      "config",
-      `${path} has an empty allowedRepositories list, so this runner would refuse all work. Add at least one owner/repo to it.`,
-    );
 }
 
 export function readTokenFile(path: string): string | null {
@@ -277,7 +259,6 @@ export async function runRunnerCli(
         throw new RunnerCliFailure("usage", "Invalid enrollment command.");
       if (process.getuid?.() !== 0)
         throw new RunnerCliFailure("identity", "Enrollment must start as root.");
-      refuseEmptyAllowList(args[1], ids.runnerUid);
       const token = readTokenFile(args[5]);
       if (token !== null) secrets.push(token);
       dropToRunner(ids);
@@ -331,7 +312,6 @@ export async function runRunnerCli(
     const daemon = openRunnerDaemon({
       root: "/var/lib/paws-runner",
       ...config,
-      concurrency: runnerConcurrency(config.concurrency, hostResources, error),
       manageSystemPackages: !issueVm,
       log: error,
       sampleFilesystems: () =>

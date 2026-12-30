@@ -139,7 +139,6 @@ export async function probeStandaloneAttribution(root: string) {
       runnerId: "runner",
       workspaceId: "workspace",
       now: now + 1,
-      allowedRepositories: ["fixture/repository"],
       claimCommand: () => true,
     });
     assert(verified.ok);

@@ -141,8 +141,6 @@ export type RunnerDaemonOptions = {
   root: string;
   controlPlaneUrl: string;
   serverCa?: string;
-  allowedRepositories?: readonly string[];
-  concurrency?: number;
   conversationConcurrency?: number;
   manageSystemPackages?: boolean;
   now?: () => number;
@@ -157,13 +155,6 @@ export type RunnerDaemonOptions = {
 };
 
 export function openRunnerDaemon(options: RunnerDaemonOptions) {
-  const ceiling = z
-    .number()
-    .int()
-    .min(1)
-    .max(16)
-    .parse(options.concurrency ?? 1);
-  let applied = ceiling;
   const conversations =
     options.conversationConcurrency === undefined
       ? undefined
@@ -505,7 +496,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           (row) => row.status !== "current" || options.programReady?.(row.agent) !== false,
         );
     const rejected: RunnerCommandRejection[] = [];
-    const deniedRepositories = new Set<string>();
     for (const envelope of response.commands) {
       const result = await store.transaction(function* (tx) {
         const verified = checkRunnerCommand(envelope, {
@@ -513,7 +503,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
           runnerId: identity.runnerId,
           workspaceId: identity.workspaceId,
           now: now(),
-          allowedRepositories: options.allowedRepositories,
           accountBindings,
           providerBindings,
           installedPrograms: ready,
@@ -535,9 +524,8 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (result.ok && envelope.credential)
         credentials.receive(result.command.id, envelope.credential);
       if (!result.ok) rejected.push(result.reason);
-      if (!result.ok && result.repository) deniedRepositories.add(result.repository);
     }
-    return { commands: pendingCommands(), rejected, deniedRepositories: [...deniedRepositories] };
+    return { commands: pendingCommands(), rejected };
   }
   async function forgetCommands() {
     await store.transaction(function* (tx) {
@@ -570,9 +558,7 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const stored = readState(options.root);
       return stored !== null && stored.token !== state.token;
     },
-    capacity: () => applied,
     filesystems: () => options.sampleFilesystems?.() ?? [],
-    ceiling: () => ceiling,
     conversationCapacity: () => conversations ?? 0,
     pendingCommands,
     pruneRetired,
@@ -618,7 +604,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const signIns = options.signInsLeft && RunnerSignInsSchema.parse({ left: signInsLeft() });
       const body = {
         ...options.sampleHost?.(),
-        ...(options.concurrency === undefined ? {} : { capacity: applied, ceiling }),
         ...(signIns === undefined ? {} : { signIns }),
       };
       const reported = skills && RunnerInstalledSkillsSchema.parse(skills);
@@ -636,7 +621,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ...(installed === undefined ? {} : { runtimes: installed }),
         ...(coding === undefined ? {} : { agents: coding }),
         ...(live === undefined ? {} : { live, liveAfter: observedAt }),
-        repositories: options.allowedRepositories ?? null,
         ...(terminated === undefined ? {} : { terminated }),
         accounts: RunnerAccountCapabilitySchema.parse({
           protocol: options.memorySignIns?.()
@@ -652,8 +636,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (options.manageSystemPackages && response.packages !== undefined)
         writePackageRequests(options.root, response.packages);
       if (response.observedAt !== undefined) observedAt = Math.max(observedAt, response.observedAt);
-      if (options.concurrency !== undefined && response.concurrency !== undefined)
-        applied = Math.min(response.concurrency, ceiling);
       if (live) tidyCredentials(live);
       return response;
     },

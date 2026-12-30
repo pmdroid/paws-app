@@ -163,7 +163,7 @@ async function fixture(
       },
       async pollCommands() {
         await reachable();
-        return { commands: pending, rejected: [], deniedRepositories: [] };
+        return { commands: pending, rejected: [] };
       },
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {

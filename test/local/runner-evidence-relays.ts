@@ -151,7 +151,6 @@ export async function probeRunnerEvidenceRelays(
     root: join(root, "daemon"),
     controlPlaneUrl: listener.origin,
     serverCa: tls.cert,
-    allowedRepositories: ["fixture/repository"],
     now: () => now,
   };
   let daemon = openRunnerDaemon(options);

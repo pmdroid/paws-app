@@ -260,7 +260,6 @@ test("a worker dispatches through web without a listener", async () => {
     runnerId: identity.runnerId,
     workspaceId: workspace.id,
     now: Date.now(),
-    allowedRepositories: ["fixture/repository"],
     claimCommand: () => true,
   });
   if (!verified.ok) throw new Error("The worker's command was refused.");

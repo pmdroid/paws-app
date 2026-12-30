@@ -142,7 +142,7 @@ test.each([{ revokedAt: NOW }, { status: "revoked" }])(
   "a setup hold stops naming a runner as soon as it is removed (%j)",
   async (change) => {
     const { db, queue, pair, phase } = await world();
-    const runnerId = await pair("Old VM", 1, null);
+    const runnerId = await pair("Old VM");
     await queue("waiting");
     await holdForRunnerSetup(db, {
       itemId: "waiting",
@@ -164,7 +164,7 @@ test.each([{ revokedAt: NOW }, { status: "revoked" }])(
 
 test("a capacity wait keeps its start time across reads and admit passes", async () => {
   const { db, queue, pair, phase, linear } = await world();
-  const runnerId = await pair("hetzner-02", 1, [REPOSITORY]);
+  const runnerId = await pair("hetzner-02");
   await queue("resuming");
   const pass = (now: number) =>
     dispatch(db, {
@@ -234,7 +234,7 @@ test("a missing verdict through admit stores a placement observation", async () 
   await admit(NOW + 2_000);
   await admit(NOW + 3_000);
   expect(await rows()).toMatchObject([{ code: "access_pending", startedAt: NOW + 2_000 }]);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   await pass();
   expect(await rows()).toEqual([]);
 });
@@ -300,7 +300,7 @@ async function runningItem() {
   const { db, queue, pair } = context;
   await queue("item");
   const { run } = await beginImplementRun(db, "item", NOW);
-  const runnerId = await pair("box", 1, [REPOSITORY]);
+  const runnerId = await pair("box");
   await setState(db, "item", "running");
   await seed(
     db,

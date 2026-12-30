@@ -289,7 +289,6 @@ test("a runner joins a local Paws that has no GitHub App and no public address",
   const runner = openRunnerDaemon({
     root: join(root, "runner"),
     ...config,
-    allowedRepositories: [],
   });
   try {
     expect((await runner.enroll("Home server", token)).phase).toBe("paired");

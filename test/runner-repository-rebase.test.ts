@@ -378,7 +378,7 @@ test("the runtime runs a delivered rebase command with its grant, posts the resu
       ...bundles,
       status: () => paired,
       heartbeat: async () => ({ leases: [], fenced: [] }),
-      pollCommands: async () => ({ commands: pending, rejected: [], deniedRepositories: [] }),
+      pollCommands: async () => ({ commands: pending, rejected: [] }),
       pendingCommands: () => pending,
       async acknowledgeCommand(id) {
         requests.push(`ack ${id}`);

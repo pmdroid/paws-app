@@ -35,9 +35,7 @@ export default {
     })),
   async run(proof) {
     offered = available;
-    runnerId = await (
-      await workspaceWithRunners(proof.store, ACME.repository)
-    ).pair("runner", 1, null);
+    runnerId = await (await workspaceWithRunners(proof.store, ACME.repository)).pair("runner");
     await proof.start();
     await proof.waitFor("model question", async () => (await proof.questions()).length > 0);
     await proof.dispatch();

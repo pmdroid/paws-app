@@ -59,7 +59,6 @@ const daemonOptions = (config: Fixture) => ({
   root: join(root, "daemon"),
   controlPlaneUrl: `https://127.0.0.1:${config.runnerPort}`,
   serverCa: readFileSync(join(root, "server.pem"), "utf8"),
-  allowedRepositories: ["fixture/repository"],
   accountBindings: () =>
     config.commands
       .slice(0, 1)

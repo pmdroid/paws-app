@@ -133,7 +133,6 @@ test("signed checkpoint identity is run-bound and cannot be injected into read-o
     runnerId: "runner",
     workspaceId: "workspace",
     now: 1500,
-    allowedRepositories: ["acme/widgets"],
     claimCommand: () => true,
   };
   expect(checkRunnerCommand(envelope, context)).toEqual({

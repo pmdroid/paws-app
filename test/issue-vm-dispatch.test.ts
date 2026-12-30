@@ -316,13 +316,11 @@ test("a queued question releases admission, sleeps its VM after five minutes and
   await issueVmRunnersSignedOut(db, clock.now());
   const sessionId = item.sessionId;
   await db.transaction((q) =>
-    askSteps(
-      q,
-      { itemId: item.id, sessionId, runId: null },
-      "runner-repository",
-      "Allow this repository?",
-      { reason: "repository_not_allowed", options: ["Retry", "Stop"], now: clock.now() },
-    ),
+    askSteps(q, { itemId: item.id, sessionId, runId: null }, "agent", "Which color?", {
+      reason: "agent_question",
+      options: ["Retry", "Stop"],
+      now: clock.now(),
+    }),
   );
   expect((await db.run((q) => getWorkItemSteps(q, item.id)))?.state).toBe("awaiting_input");
   await insertQueuedItem(db, { id: "PAS-2", sessionKey: "other-work" });

@@ -79,7 +79,6 @@ test("a network that comes up later serves runners, and only them, without a res
     const runner = openRunnerDaemon({
       root: join(home, "test-runner"),
       controlPlaneUrl: `http://localhost:${port}`,
-      allowedRepositories: [],
     });
     try {
       expect((await runner.enroll("Elsewhere", token)).phase).toBe("paired");

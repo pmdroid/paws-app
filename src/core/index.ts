@@ -195,8 +195,6 @@ export {
   RunnerSetupRequired,
   RunnerUnavailableError,
   RunnerBlockedError,
-  RunnerRepositoryRefused,
-  type RunnerRepositoryRefusal,
   type AgentSignInNeed,
   type RunnerSetupNeed,
   AgentServiceError,

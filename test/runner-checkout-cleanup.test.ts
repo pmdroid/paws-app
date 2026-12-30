@@ -98,14 +98,11 @@ async function tornDownRun(state: string) {
     );
     const reply = await work.heartbeat(
       "box",
-      1,
       { runnerVersion: CURRENT_RUNNER_RELEASE },
       undefined,
       undefined,
       undefined,
-      undefined,
       [],
-      undefined,
       [{ runId: run.id, generation: 1, commandId: command.id }],
     );
     const workRoot = join(root, "work");
@@ -160,7 +157,7 @@ test("the runtime passes the runs Paws names on a heartbeat to its cleaner", asy
         expiresAt: Date.now() + 3_600_000,
       }),
       heartbeat: async () => ({ leases: [], fenced: [], finishedRuns: ["run-over"] }),
-      pollCommands: async () => ({ commands: [], rejected: [], deniedRepositories: [] }),
+      pollCommands: async () => ({ commands: [], rejected: [] }),
       pendingCommands: () => [],
       acknowledgeCommand: async () => {},
       issueRunGrant: async () => ({ token: "", expiresAt: 0 }),

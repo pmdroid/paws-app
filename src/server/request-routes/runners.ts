@@ -1,7 +1,6 @@
 export const routes: readonly string[] = `
 /api/runners
 /api/runners/:id/health
-/api/runners/:id/repositories
 /api/runners/:id/status
 /api/runners/:id/vm-host
 /api/runners/agent-accounts

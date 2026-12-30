@@ -281,7 +281,6 @@ export async function startVmHost(input: {
   const daemon = openRunnerDaemon({
     root: privateFolder(join(input.root, "host")),
     ...input.paws,
-    allowedRepositories: [],
     sampleHost: () => ({ ...sample(), ...release, ...size }),
   });
   assert((await daemon.enroll("Home server", input.token)).phase === "paired");

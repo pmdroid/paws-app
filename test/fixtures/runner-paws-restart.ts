@@ -379,9 +379,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       heartbeats++;
       return await services.work.heartbeat(
         runnerId,
-        1,
         { runnerVersion: "9.0.0" },
-        undefined,
         skills,
         runtimes,
         agents,
@@ -398,7 +396,7 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
           await services.health.submit(runnerId, result(command, workspaceId()));
         } else if (!pending.some((c) => c.id === command.id)) pending.push(command);
       }
-      return { commands: pending, rejected: [], deniedRepositories: [] };
+      return { commands: pending, rejected: [] };
     },
     pendingCommands: () => pending,
     async acknowledgeCommand(id) {

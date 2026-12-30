@@ -142,7 +142,6 @@ export async function runPairedDaemon(
     home: root,
     skills,
     agents: openRunnerAgents({ onError: report }),
-    concurrency: () => daemon.capacity(),
   });
   const storage = createRunnerStorageReporter({ root, daemon });
   let health: Awaited<ReturnType<typeof openRunnerHealthRuntime>> | undefined;

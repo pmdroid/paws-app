@@ -284,8 +284,6 @@ export async function openRunnerRuntime(options: {
   now?: () => number;
   monotonic?: () => number;
   onError?: (error: Error) => void;
-  // Why: Read before admitting work, so a lowered value holds back new work without stopping any.
-  concurrency?: number | (() => number);
   stopWaitMs?: number;
   cleanupAttemptMs?: number;
   cleanupRetryMs?: number;
@@ -361,7 +359,6 @@ export async function openRunnerRuntime(options: {
       report(new Error("Runner worker reported an invalid runtime list."));
     }
   }
-  const deniedReported = new Set<string>();
   let unsupportedCloseoutChecksReported = false;
   const stopWaitMs = options.stopWaitMs ?? 5_000;
   const settle = (work: readonly (Promise<unknown> | undefined)[], waitMs = stopWaitMs) =>
@@ -390,18 +387,6 @@ export async function openRunnerRuntime(options: {
       resumed.push(previous);
     } else recovering.push({ execution: previous, refused: Boolean(publication) });
   }
-  const concurrency = () =>
-    z
-      .number()
-      .int()
-      .min(1)
-      .max(16)
-      .parse(
-        typeof options.concurrency === "function"
-          ? options.concurrency()
-          : (options.concurrency ?? 1),
-      );
-  concurrency();
   const active = new Map<string, Active>();
   let ticking: Promise<void> | undefined;
   let pulsing: Promise<void> | undefined;
@@ -2281,7 +2266,7 @@ export async function openRunnerRuntime(options: {
     }
     const polled = await options.daemon.pollCommands().catch((error) => {
       report(error);
-      return { commands: [], rejected: [], deniedRepositories: [] };
+      return { commands: [], rejected: [] };
     });
     if (
       !unsupportedCloseoutChecksReported &&
@@ -2289,15 +2274,6 @@ export async function openRunnerRuntime(options: {
     ) {
       unsupportedCloseoutChecksReported = true;
       report(new Error('Runner refused a run command. closeoutChecks only accepts "full".'));
-    }
-    for (const repository of polled.deniedRepositories) {
-      if (deniedReported.has(repository)) continue;
-      deniedReported.add(repository);
-      report(
-        new Error(
-          `Runner refused a run for ${repository}. Add it to allowedRepositories in the runner config.`,
-        ),
-      );
     }
     if (closed) return;
     const commands = options.daemon.pendingCommands();
@@ -2377,10 +2353,9 @@ export async function openRunnerRuntime(options: {
         if (!entry.task) prepare(entry);
       }
     }
-    if (!unreachable && active.size < concurrency()) {
+    if (!unreachable && active.size === 0) {
       for (const command of commands) {
         if (!isLeasedRunnerCommand(command)) continue;
-        if (active.has(key(command))) continue;
         if (command.expiresAt <= now()) {
           await options.daemon.acknowledgeCommand(command.id);
           continue;
@@ -2430,7 +2405,7 @@ export async function openRunnerRuntime(options: {
           .catch(
             journalRejection("runner-runtime.step.acknowledgeCommand", report, command.itemId),
           );
-        if (active.size >= concurrency()) break;
+        break;
       }
     }
     for (const entry of active.values()) {

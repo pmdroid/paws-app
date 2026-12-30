@@ -7,11 +7,6 @@ const enrollmentRequest = z.strictObject({
   kind: z.literal("vm_host"),
 });
 const runnerStatus = z.strictObject({ status: runnerState });
-const repository =
-  /^(?:[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}|local:[0-9A-HJKMNP-TV-Z]{26})$/;
-const runnerRepositories = z.strictObject({
-  repositories: z.array(z.string().regex(repository)).max(256).nullable(),
-});
 
 const enrollment = z.object({
   token: z.string(),
@@ -40,13 +35,6 @@ export const runnerContracts = {
     summary: "Change runner status",
     request: runnerStatus,
     responses: { 200: ok, 403: errorBody },
-  }),
-  repositories: route({
-    method: "POST",
-    path: "/api/runners/:id/repositories",
-    summary: "Set the runner repository allowlist",
-    request: runnerRepositories,
-    responses: { 200: ok, 400: errorBody, 403: errorBody },
   }),
 };
 

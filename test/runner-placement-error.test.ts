@@ -51,7 +51,7 @@ test("a runner removed after selection has no display name", async () => {
   const { db, close } = await tempStore();
   try {
     const { pair } = await workspaceWithRunners(db);
-    const id = await pair("gone", 1, null);
+    const id = await pair("gone");
     const name = () => db.run((q) => runnerNameSteps(q, id));
     expect(await name()).toBe("gone");
     await seed(db, (q) =>

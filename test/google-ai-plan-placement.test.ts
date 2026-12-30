@@ -45,7 +45,7 @@ async function fixture({
   close = store.close;
   const db = postgresDb(store.db.orm, TEST_AGENTS, undefined, createSignInFacts(agents));
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("plan", 2, null);
+  const runnerId = await pair("plan");
   await signInFixtureRunner(db, runnerId, "opencode");
   const binding = (await listAgentBindings(db, workspace.id)).find(
     (row) => row.agent === "opencode",

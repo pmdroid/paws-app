@@ -5,7 +5,6 @@ export type PlacementRefusalCode =
   | "account_concurrency_limit"
   | "quota_cooldown"
   | "model_not_offered"
-  | "not_yours"
   | "not_signed_in"
   | "auth_expired"
   | "offline"
@@ -18,7 +17,7 @@ export type ItemRunnerVerdict = {
   name: string;
   rejection: string | null;
   code?: PlacementRefusalCode;
-  hostConfig: "repository" | "sign-in" | null;
+  hostConfig: "sign-in" | null;
   models?: string[];
   cooldown?: { account: string; until: number | null };
 };
@@ -130,7 +129,6 @@ export type RunnerHostRefusal = {
   runnerId: string;
   runnerName: string;
   repository: string;
-  kind: "repository" | "sign-in";
   agent: string;
 };
 

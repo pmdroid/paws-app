@@ -6,10 +6,6 @@ import {
   consumeWorkspaceBootstrap,
   getRunner,
   putWorkspaceUser,
-  recordRunnerRepositories,
-  runnerAllowsRepository,
-  runnerRepositoryLists,
-  setRunnerAdminRepositories,
   syncWorkspaceMember,
 } from "../../src/db";
 import {
@@ -199,34 +195,8 @@ export async function probeRunnerEnrollment(
       },
     );
 
-    assert.deepEqual(await runnerRepositoryLists(db, identity.runnerId), {
-      admin: null,
-      host: null,
-    });
-    assert.equal(await runnerAllowsRepository(db, identity.runnerId, "owner/other"), true);
-    await setRunnerAdminRepositories(db, {
-      runnerId: identity.runnerId,
-      workspaceId: workspace.id,
-      userId: member.userId,
-      repositories: ["owner/repo"],
-      now,
-    });
-    assert.equal(await runnerAllowsRepository(db, identity.runnerId, "owner/repo"), true);
-    assert.equal(await runnerAllowsRepository(db, identity.runnerId, "owner/other"), false);
-
     const vm = await control.createEnrollment(member, { name: "member-vm" });
     const vmRunner = await control.enroll({ token: vm.token, name: "member-vm" });
-    assert.deepEqual(await runnerRepositoryLists(db, vmRunner.runnerId), {
-      admin: null,
-      host: null,
-    });
-    await recordRunnerRepositories(db, vmRunner.runnerId, ["owner/repo"], now);
-    assert.equal(await runnerAllowsRepository(db, vmRunner.runnerId, "owner/repo"), true);
-    assert.equal(await runnerAllowsRepository(db, vmRunner.runnerId, "owner/other"), false);
-    observe("a dashboard enrollment and a Create VM one both start with All repositories", true, {
-      runnerId: identity.runnerId,
-      vmRunnerId: vmRunner.runnerId,
-    });
 
     const replay = await http.hostEnrollment(
       post("/api/runner-enrollments", { token: issued.token, name: "again" }),
@@ -356,7 +326,6 @@ export async function probeDaemonEnrollment(
       root: join(root, "daemon"),
       controlPlaneUrl: `https://localhost:${address.port}`,
       serverCa: tls.cert,
-      allowedRepositories: ["local/fixture"],
     });
   try {
     let daemon = open();

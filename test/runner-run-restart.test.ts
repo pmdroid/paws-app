@@ -22,7 +22,6 @@ import {
   prepareShutdown,
   putWorkspaceUser,
   recordLinearInstallation,
-  recordRunnerCapacity,
   recoverOnStartup,
   stopInstance,
   type Db,
@@ -570,26 +569,21 @@ test("a result committed before the deadline completes a turn reattached after i
   }
 }, 60_000);
 
-const fill = (code: number) => async (db: Db, runnerId: string, workspace: string) => {
-  for (let index = 0; index < code; index++) {
-    const item = await insertQueuedItem(db, { id: `occupant-${index}` });
-    const run = await insertRun(db, { itemId: item.id, now: Date.now(), status: "active" });
-    await seed(db, (q) =>
-      q.orm.insert(q.t.runnerWork).values({
-        runId: run.id,
-        runnerId,
-        workspaceId: workspace,
-        generation: 1,
-        runnerFence: 0,
-        commandId: `occupant-${index}`,
-        leaseUntil: Date.now() + 600_000,
-      }),
-    );
-  }
+const occupy = async (db: Db, runnerId: string, workspace: string) => {
+  const item = await insertQueuedItem(db, { id: "occupant" });
+  const run = await insertRun(db, { itemId: item.id, now: Date.now(), status: "active" });
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runnerWork).values({
+      runId: run.id,
+      runnerId,
+      workspaceId: workspace,
+      generation: 1,
+      runnerFence: 0,
+      commandId: "occupant",
+      leaseUntil: Date.now() + 600_000,
+    }),
+  );
 };
-
-const slots = (f: Awaited<ReturnType<typeof fixture>>) =>
-  recordRunnerCapacity(f.db, f.runnerId, 2, undefined, undefined, Date.now());
 
 const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
   f.db.run((q) =>
@@ -601,10 +595,9 @@ const refusals = (f: Awaited<ReturnType<typeof fixture>>) =>
     ),
   );
 
-test("an implement turn on a runner whose slots filled before assignment is still refused as busy", async () => {
-  const f = await fixture(5, fill(2));
+test("an implement turn on a runner whose slot filled before assignment is still refused as busy", async () => {
+  const f = await fixture(5, occupy);
   try {
-    await slots(f);
     const error = await f.services.backend
       .forItem(f.item.id)(f.options(new AbortController().signal))
       .catch((caught: unknown) => caught);

@@ -158,7 +158,6 @@ export async function probeAgentModels(
     const envelope = row!.envelope as { payload: string };
     const verified = checkRunnerCommand(envelope, {
       agentRules: runnerAgentRules,
-      allowedRepositories: [],
       accountBindings: new Set([named.bindingId]),
       claimCommand: () => true,
       runnerId,
@@ -294,10 +293,6 @@ export async function probeAgentModels(
     await catalog.refresh();
     assert.equal(await count(), 2);
     observe("background discovery yields to active runner work", true, {});
-    await exec((q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId, capacity: 3 }));
-    await catalog.refresh();
-    assert.equal(await count(), 3);
-    observe("background discovery probes a busy runner that has a free slot", true, {});
     await exec((q) =>
       q.orm
         .update(q.t.runnerWork)

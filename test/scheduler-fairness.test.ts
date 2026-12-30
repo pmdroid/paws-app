@@ -20,7 +20,7 @@ import { tempStore } from "./pglite";
 
 const NOW = 1_000;
 
-async function fixture(capacity: number) {
+async function fixture(runners: number) {
   const { db, close } = await tempStore();
   await seed(db, (q) =>
     q.orm
@@ -42,19 +42,18 @@ async function fixture(capacity: number) {
     teamIds: [],
     now: 0,
   });
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.runner).values({
-        id: "box",
+  await seed(db, (q) =>
+    q.orm.insert(q.t.runner).values(
+      Array.from({ length: runners }, (_, index) => ({
+        id: `box-${index}`,
         workspaceId: "ws-1",
         ownerUserId: "ada",
-        name: "box",
+        name: `box-${index}`,
         status: "active",
         createdAt: 0,
         lastSeenAt: NOW,
-      }),
-    (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "box", capacity }),
+      })),
+    ),
   );
   const queue = async (id: string, owner: string, createdAt: number) => {
     await insertQueuedItem(db, { id, now: createdAt });

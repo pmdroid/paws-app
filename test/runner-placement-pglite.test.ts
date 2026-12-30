@@ -86,7 +86,6 @@ describeSharedPglite((store) => {
     const db = store();
     expect(await db.run((q) => runnerPlacementPolicySteps(q, "box", "codex"))).toEqual({
       runner: null,
-      capacity: null,
       agent: null,
       membership: null,
       teams: [],
@@ -104,7 +103,6 @@ describeSharedPglite((store) => {
           createdAt: 0,
           isolation: "issue_vm",
         }),
-      (q) => q.orm.insert(q.t.runnerCapacity).values({ runnerId: "box", capacity: 2, ceiling: 4 }),
       (q) =>
         q.orm.insert(q.t.workspaceMember).values({
           workspaceId: "acme",
@@ -133,7 +131,6 @@ describeSharedPglite((store) => {
       revokedAt: null,
       isolation: "issue_vm",
     });
-    expect(policy.capacity).toEqual({ capacity: 2, ceiling: 4, desired: null });
     expect(policy.agent).toMatchObject({ runnerId: "box", agent: "codex", quotaState: "ok" });
     expect(policy.agent).not.toHaveProperty("virtualFinish");
     expect(policy.agent).not.toHaveProperty("lastUsedAt");
