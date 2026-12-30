@@ -2087,7 +2087,7 @@ async function verifyDashboard() {
             .getByRole("list", { name: "Workspace pages" })
             .getByRole("link")
         : admin.getByRole("navigation", { name: "Workspace settings" }).getByRole("link");
-    // Desktop groups related pages under one link. The mobile menu lists each destination.
+    // Why: Desktop groups related pages under one link. The mobile menu lists each destination.
     await expect(submenu).toHaveCount(width <= 390 ? 17 : 12);
     await expect(submenu.and(admin.locator('[aria-current="page"]'))).toHaveText(
       width <= 390 ? "Background helpers" : "Instructions & tools",
@@ -2549,7 +2549,7 @@ async function verifyDashboard() {
 
   const page = await open(1440);
   current = "retry-closeout@1440";
-  // A member can retry Closeout on their own work without a linked issue.
+  // Security: A member can retry Closeout on unlinked work only if they own it.
   await seed(f.db, (q) =>
     q.orm.update(q.t.workItem).set({ ownerUserId: "member" }).where(eq(q.t.workItem.id, "PAS-1")),
   );
