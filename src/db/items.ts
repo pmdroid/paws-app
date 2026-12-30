@@ -628,9 +628,20 @@ export function* saveCheckpointSteps(q: Q, id: string, checkpoint: Checkpoint | 
     ...checkpoint,
     adoptedPatchIds,
     localTestHead,
+    closeoutWaitMs: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutWaitMs : undefined,
     closeoutResultAt: kept?.wipCommit === checkpoint.wipCommit ? kept?.closeoutResultAt : undefined,
   };
   yield* setItemSteps(q, id, { checkpoint: saved });
+}
+
+export function* excludeCloseoutWaitSteps(q: Q, item: WorkItemRecord, since: number, now: number) {
+  const saved = item.checkpoint;
+  if (item.state !== "verifying" || !saved) return;
+  const spent = Math.max(0, now - Math.max(since, saved.closeoutResultAt ?? 0));
+  if (spent)
+    yield* setItemSteps(q, item.id, {
+      checkpoint: { ...saved, closeoutWaitMs: (saved.closeoutWaitMs ?? 0) + spent },
+    });
 }
 
 export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: string, at: number) {
@@ -641,7 +652,9 @@ export function* recordCloseoutResultSteps(q: Q, item: WorkItemRecord, head: str
     (saved.closeoutResultAt ?? 0) >= at
   )
     return;
-  yield* setItemSteps(q, item.id, { checkpoint: { ...saved, closeoutResultAt: at } });
+  yield* setItemSteps(q, item.id, {
+    checkpoint: { ...saved, closeoutResultAt: at, closeoutWaitMs: undefined },
+  });
 }
 
 export function* recordLocalTestSteps(q: Q, id: string, head: string) {

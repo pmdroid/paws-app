@@ -10,7 +10,7 @@ import {
   type Q,
 } from "../db";
 import type { WorkspacePrincipal } from "../workspace";
-import { vmHostSlots } from "./slots";
+import { UNREQUESTED_VM_SIZE, vmHostFits } from "./slots";
 
 export const VM_HOSTS_PATH = "/api/vm-hosts";
 
@@ -19,8 +19,9 @@ export type WorkspaceVmHostView = {
   name: string;
   status: string;
   online: boolean;
-  slots: { used: number; total: number };
-  vm: { vcpus: number; memoryGb: number; diskGb: number };
+  vmsInUse: number;
+  // Why: Whether one more VM of the smallest size fits.
+  hasRoom: boolean;
   addedBy: string | null;
 };
 
@@ -39,23 +40,18 @@ function* listSteps(q: Q, principal: WorkspacePrincipal, now: number) {
     (yield* listWorkspaceMembersSteps(q, workspaceId)).map((member) => [member.id, member.name]),
   );
   const hosts: WorkspaceVmHostView[] = [];
-  for (const machine of machines)
+  for (const machine of machines) {
+    const live = yield* liveHostIssueVmsSteps(q, machine.runnerId);
     hosts.push({
       id: machine.runnerId,
       name: machine.name,
       status: machine.status,
       online: online.has(machine.runnerId),
-      slots: {
-        used: (yield* liveHostIssueVmsSteps(q, machine.runnerId)).length,
-        total: vmHostSlots(machine, machine.host).slots,
-      },
-      vm: {
-        vcpus: machine.host.vmVcpus,
-        memoryGb: machine.host.vmMemoryGb,
-        diskGb: machine.host.vmDiskGb,
-      },
+      vmsInUse: live.length,
+      hasRoom: vmHostFits(machine, UNREQUESTED_VM_SIZE, live),
       addedBy: names.get(machine.ownerUserId) ?? null,
     });
+  }
   return { hosts } satisfies WorkspaceVmHostsView;
 }
 

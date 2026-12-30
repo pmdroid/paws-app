@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   runnerDetailMarkup,
+  runnerTallyMarkup,
   vmHostRailMarkup,
   vmHostRowMarkup,
   type Runner,
@@ -13,8 +14,8 @@ const host: VmHost = {
   name: "agentbox",
   status: "active",
   online: true,
-  slots: { used: 0, total: 2 },
-  vm: { vcpus: 2, memoryGb: 4, diskGb: 30 },
+  vmsInUse: 0,
+  hasRoom: true,
   addedBy: "Admin",
 };
 const runner: Runner = {
@@ -81,4 +82,24 @@ test("a paused VM host that has never run work asks for no agent accounts before
   expect(markup).toContain("Turn on");
   expect(markup).not.toContain("agent accounts");
   expect(markup).not.toContain("data-runner-accounts");
+});
+
+test("a draining VM host says how many VMs still run", () => {
+  const draining = { ...runner, status: "draining" as const };
+  const body = (vmsInUse: number) =>
+    runnerDetailMarkup(draining, { ...page, host: { ...host, status: "draining", vmsInUse } });
+  expect(body(2)).toContain("2 VMs in use");
+  expect(body(2)).not.toContain("Drained");
+  expect(body(2)).not.toContain("Nothing running");
+  expect(body(0)).toContain("Drained");
+});
+
+test("the tally counts the VMs in use and names no slots", () => {
+  const tally = runnerTallyMarkup([
+    { ...host, vmsInUse: 2 },
+    { ...host, online: false },
+  ]);
+  expect(tally).toContain("<b>1</b> online");
+  expect(tally).toContain("<b>2</b> VMs in use");
+  expect(tally).not.toContain("slot");
 });

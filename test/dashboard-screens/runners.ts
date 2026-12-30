@@ -133,13 +133,13 @@ const runners = [
   },
 ];
 
-const host = (id: string, name: string, status: string, used: number, total: number) => ({
+const host = (id: string, name: string, status: string, vmsInUse: number) => ({
   id,
   name,
   status,
   online: true,
-  slots: { used, total },
-  vm: { vcpus: 4, memoryGb: 8, diskGb: 40 },
+  vmsInUse,
+  hasRoom: true,
   addedBy: "Aisha Khan",
 });
 
@@ -179,10 +179,7 @@ const api = {
   ...statusApi(),
   "/api/runners": listing,
   "/api/vm-hosts": {
-    hosts: [
-      host(HOSTS[0], "vm-host-01", "active", 1, 4),
-      host(HOSTS[1], "vm-host-02", "draining", 0, 2),
-    ],
+    hosts: [host(HOSTS[0], "vm-host-01", "active", 1), host(HOSTS[1], "vm-host-02", "draining", 0)],
   },
   "/api/runners/issue-vms": {
     allowance: { inUse: 1, limit: 2, grantEndsAt: null },
@@ -308,7 +305,7 @@ export default [
           r.id === HOSTS[0] ? { ...r, status: "draining", idle: true } : r,
         ),
       },
-      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1, 4)] },
+      "/api/vm-hosts": { hosts: [host(HOSTS[0], "vm-host-01", "draining", 1)] },
     },
     widths: [1440, 390],
   },

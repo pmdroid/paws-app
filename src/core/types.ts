@@ -21,4 +21,5 @@ export type Checkpoint = {
   adoptedPatchIds?: string[];
   localTestHead?: string;
   closeoutResultAt?: number;
+  closeoutWaitMs?: number;
 };

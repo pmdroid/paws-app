@@ -126,7 +126,7 @@ export function* itemIssueVmStatusSteps(
 }
 
 function isIssueVmWait(line: string) {
-  return /^(Waiting for (an issue VM:|a VM host|a free slot on a VM host)|Reading the repository VM requirements$|VM request .* is larger than any available issue VM)/.test(
+  return /^(Waiting for (an issue VM:|a VM host|room on a VM host)|Reading the repository VM requirements$|VM request .* is larger than any available issue VM)/.test(
     line,
   );
 }

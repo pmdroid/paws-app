@@ -14,9 +14,7 @@ import {
   updateRunnerStatusSteps,
   workspaceMemberSteps,
   type RunnerRecord,
-  type VmHostSettings,
 } from "../db";
-import { parseVmHostSettings } from "../vm-hosts";
 import {
   isWorkspaceAdmin,
   workspaceId,
@@ -56,7 +54,6 @@ export function createRunnerControl(options: {
         name: string;
         adminRepositories?: readonly string[];
         kind?: "vm_host";
-        vmHost?: unknown;
       },
     ) {
       const name = runnerName(input.name);
@@ -78,15 +75,6 @@ export function createRunnerControl(options: {
           return true;
         }
         const ownerUserId = principal.userId;
-        let vmHostSettings: VmHostSettings | undefined;
-        if (kind === "vm_host")
-          try {
-            vmHostSettings = parseVmHostSettings(input.vmHost ?? {});
-          } catch (error) {
-            throw new RunnerEnrollmentInvalid(
-              error instanceof Error ? error.message : "Invalid VM host settings",
-            );
-          }
         yield* createRunnerEnrollmentSteps(q, {
           id,
           tokenHash: workspaceTokenHash(token),
@@ -96,7 +84,7 @@ export function createRunnerControl(options: {
           expiresAt,
           now: at,
           ...(input.adminRepositories ? { adminRepositories: input.adminRepositories } : {}),
-          ...(vmHostSettings ? { kind, vmHostSettings } : {}),
+          ...(kind ? { kind } : {}),
         });
         yield* auditWorkspaceAccessSteps(q, {
           workspaceId: principal.workspaceId,

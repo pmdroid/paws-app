@@ -433,14 +433,7 @@ test("work goes only to runners whose reported repositories include the item's r
 test("an item never runs on its owner's runner that hosts issue VMs, and does once it stops", async () => {
   const placed = await placeItem();
   try {
-    const host = {
-      vmVcpus: 4,
-      vmMemoryGb: 8,
-      vmDiskGb: 40,
-      reserveVcpus: 2,
-      reserveMemoryGb: 4,
-      slotCap: null,
-    };
+    const host = {};
     await seed(placed.db, (q) =>
       q.orm
         .insert(q.t.vmHost)

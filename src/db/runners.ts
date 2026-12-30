@@ -43,7 +43,6 @@ import {
   wakeRunnerSlotWaitsSteps,
 } from "./runner-capacity";
 import type { RunnerFilesystem } from "../runner-protocol";
-import type { VmHostSettings } from "./vm-hosts";
 import { listRunnerRuntimesSteps, type RunnerRuntimeStatus } from "./runner-runtimes";
 import { listRunnerAgentsSteps, type RunnerAgentView } from "./runner-agents";
 import { runnerRepositoryListsSteps, type RunnerRepositoryLists } from "./runner-repositories";
@@ -554,7 +553,6 @@ type RunnerEnrollmentRequest = {
   issueVmId?: string;
   issueVmGeneration?: number;
   kind?: "vm_host";
-  vmHostSettings?: VmHostSettings;
 };
 
 export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentRequest) {
@@ -612,7 +610,6 @@ export function* createRunnerEnrollmentSteps(q: Q, input: RunnerEnrollmentReques
       issueVmId: input.issueVmId ?? null,
       issueVmGeneration: input.issueVmGeneration ?? null,
       kind: input.kind ?? "personal",
-      vmHostSettings: input.vmHostSettings === undefined ? null : input.vmHostSettings,
     }),
   );
 }
@@ -675,7 +672,6 @@ type RunnerEnrollment = {
   issueVmId: string | null;
   issueVmGeneration: number | null;
   kind: string;
-  vmHostSettings: string | null;
 };
 
 export function* findRunnerEnrollmentSteps(
@@ -696,7 +692,6 @@ export function* findRunnerEnrollmentSteps(
         issueVmId: enrollment.issueVmId,
         issueVmGeneration: enrollment.issueVmGeneration,
         kind: enrollment.kind,
-        vmHostSettings: jsonText(enrollment.vmHostSettings),
       })
       .from(enrollment)
       .innerJoin(
@@ -804,9 +799,6 @@ export function* enrollRunnerSteps(q: Q, input: RunnerEnrollInput): Steps<Runner
   if (enrollment.kind === "vm_host")
     yield* q.exec(
       q.orm.insert(q.t.vmHost).values({
-        ...(enrollment.vmHostSettings === null
-          ? {}
-          : (JSON.parse(enrollment.vmHostSettings) as VmHostSettings)),
         runnerId: input.runnerId,
         updatedAt: input.now,
         updatedBy: enrollment.userId,

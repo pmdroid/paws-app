@@ -79,7 +79,7 @@ Open `http://127.0.0.1:8787`. An empty Paws opens on **New work** without asking
 
 ## Add this computer as the machine
 
-1. In Paws, open **Runners**, select **Add a machine**, enter a name and the size of each VM, then select **Create command**.
+1. In Paws, open **Runners**, select **Add a machine**, enter a name, then select **Create command**.
 2. Run the command on this computer within ten minutes. It installs the newest runner from `https://get.paws.boo` and connects it.
 3. Make this computer a VM host. This builds the base disk that every issue VM starts from, which takes a while and downloads Ubuntu packages, and restarts the runner. If the computer runs Docker, let its firewall forward `pawsimg0` first ([Build](../deploy/issue-vm/README.md#build)).
 

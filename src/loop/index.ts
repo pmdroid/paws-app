@@ -21,6 +21,7 @@ export {
   type RepositoryBinding,
 } from "./orchestrator";
 export { itemPathId, worktreeBranch } from "./sources";
+export { checkQuietCloseout, type CloseoutMonitor } from "./closeout-quiet";
 export { askCloseoutHelp } from "./closeout-help";
 export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { keepLeftForLaterSteps } from "./left-for-later";
@@ -33,12 +34,24 @@ export { listedRepository, repositoryGrant } from "./repositories";
 export { createLinearSessionProgress } from "./session-progress";
 export { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts } from "./artifacts";
 
-export { acceptCloseout, acceptGitHubDelivery, enqueueVerifiedMerge } from "./merge-jobs";
+export {
+  waitForMergeTurn,
+  waitForRunnerSlot,
+  acceptCloseout,
+  acceptGitHubDelivery,
+  enqueueVerifiedMerge,
+} from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
 export { restart, halt, askSteps } from "./operations";
 export { decideLinkAsk } from "./link-ask";
-export { VISUAL_REVIEW_NEEDS_LINK, postNoteSteps } from "./visual-review";
+export { runnerWaitQuestionSteps } from "./runner-wait";
+export {
+  pendingVisualReviewSteps,
+  cancelVisualReviewQuestionSteps,
+  VISUAL_REVIEW_NEEDS_LINK,
+  postNoteSteps,
+} from "./visual-review";
 export {
   failedReviewFindings,
   inertMarkdown,

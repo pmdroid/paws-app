@@ -77,7 +77,6 @@ function PrepareHost({ local, refresh }: { local: Local; refresh: () => void }) 
       const created = await request<HostEnrollment>("/api/runners/enrollments", {
         name: "Paws VM host",
         kind: "vm_host",
-        vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, slotCap: 1 },
       });
       if (
         !created.config ||
@@ -104,7 +103,7 @@ function PrepareHost({ local, refresh }: { local: Local; refresh: () => void }) 
             {problem ??
               (!origin
                 ? "Configure a private HTTPS runner endpoint and restart Paws first."
-                : "Ubuntu 24.04 · KVM available · 1 VM")}
+                : "Ubuntu 24.04 · KVM available")}
           </small>
         </div>
         {stage === "initial" && (
@@ -118,8 +117,9 @@ function PrepareHost({ local, refresh }: { local: Local; refresh: () => void }) 
           <strong>Approve host preparation?</strong>
           <p>
             Generate a one-time command for the Paws server. Running it with sudo installs runner{" "}
-            {version}, enrolls it at {origin}, starts its service and builds the base image. This
-            reserves up to one VM with 2 vCPUs, 4 GB memory and 30 GB disk.
+            {version}, enrolls it at {origin}, starts its service and builds the base image. Each
+            repository asks for the size of its VMs, and Paws keeps 4 vCPUs and 8 GB memory free for
+            the server itself.
           </p>
           <p>
             Confirm the{" "}
@@ -248,9 +248,9 @@ export function RunnerSetup({
   for (const item of catalog?.plugins ?? []) providers.set(item.id, item.label);
   const selected = catalog?.plugins?.find((item) => choice === "provider:" + item.id);
   const network = catalog?.network;
-  const slots = capacity?.hosts
-    .filter((h) => h.online && h.status === "active")
-    .reduce((total, h) => total + Math.max(0, h.slots.total - h.slots.used), 0);
+  const ready = capacity?.hosts.filter(
+    (h) => h.online && h.status === "active" && h.hasRoom,
+  ).length;
   const allowance = capacity?.allowance;
   async function prioritize(id: string) {
     save(true);
@@ -358,8 +358,8 @@ export function RunnerSetup({
             </>
           )}
           <div className="guide-row">
-            <a href={runners}>Available host slots</a>
-            <span>{slots ?? "Unknown"}</span>
+            <a href={runners}>VM hosts with room</a>
+            <span>{ready ?? "Unknown"}</span>
           </div>
           <div className="guide-row">
             <a href={settings}>Your VM allowance</a>
