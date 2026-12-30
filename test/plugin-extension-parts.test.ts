@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createOwnExtensions } from "../src/extensions/own";
-import { startInstalledPlugins } from "../src/plugin-packages";
+import { createPluginPackages, shownPlugins, startInstalledPlugins } from "../src/plugin-packages";
+import { partsOf } from "../src/plugin-packages/shown";
 import {
   extensionPartsProblem,
   extensionShapeProblem,
@@ -45,7 +46,22 @@ test("the manifest names every part, and only then does the extension start", as
 
   const { db, start } = await fixture();
   await installNotes(db);
+  expect(partsOf(parsePluginManifest(new TextEncoder().encode(JSON.stringify(manifest))))).toEqual({
+    check: false,
+    events: ["branch.checked", "review.completed"],
+    tools: [
+      { name: "find_note", changes: false },
+      { name: "file_note", changes: true },
+    ],
+    skills: ["file-notes"],
+    data: ["notes"],
+    page: "Notes",
+  });
   const installed = await start();
+  const listed = await createPluginPackages({ store: db, registry: {} as never }).list();
+  expect(shownPlugins(installed, listed).plugins).toMatchObject([
+    { id: "extension:notes", changingTools: ["file_note"] },
+  ]);
   expect(installed.stages).toEqual([]);
   expect(installed.ownExtensions).toMatchObject([
     { package: "@acme/paws-notes", label: "Notes", build: manifest.sha256 },

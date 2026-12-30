@@ -1,4 +1,4 @@
-import { PluginSwitch, ProjectEdit, ProjectOverride, SESSION_DONE } from "../db";
+import { PluginChanges, PluginSwitch, ProjectEdit, ProjectOverride, SESSION_DONE } from "../db";
 import { z } from "zod";
 import { errorBody, route, type RouteContract } from "../http-contract";
 import { MAIN_MOVED, MERGE_ORDERS, parseExperimentalSettings } from "../config";
@@ -352,7 +352,13 @@ const entry = identity.extend({
 });
 const switches = z.object({
   revision: number,
-  entries: identity.extend({ enabled: flag }).array(),
+  entries: identity
+    .extend({
+      enabled: flag,
+      /* Why: Only a plugin with tools that change something has it. */
+      changes: z.object({ allowed: flag, tools: names }).optional(),
+    })
+    .array(),
 });
 const pluginHealth = z.object({
   state: z.enum(["working", "attention", "failing"]),
@@ -433,7 +439,7 @@ export const pluginContracts = {
     method: "PUT",
     path: pluginPath,
     summary: "Save plugin settings or switch a plugin on or off",
-    request: z.union([PluginSwitch, save]),
+    request: z.union([PluginSwitch, PluginChanges, save]),
     responses: {
       200: z.union([changed, switched]),
       ...pluginErrors,

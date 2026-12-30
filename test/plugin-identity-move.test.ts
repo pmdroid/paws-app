@@ -163,6 +163,7 @@ test("installing the new kind moves every saved row once and leaves other plugin
   expect(JSON.parse(JSON.parse(after.settings.find(switches)!).value)).toEqual({
     revision: 5,
     off: [NEW, OTHER],
+    changes: [],
   });
   expect(after.settings.join()).toContain(second);
 

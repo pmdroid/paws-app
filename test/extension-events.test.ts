@@ -1,7 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   claimOutboxHeads,
   endExtensionEventsSteps,
@@ -15,92 +12,21 @@ import {
 import { createExtensions, type OwnEvent } from "../src/extensions";
 import { setJournalSink } from "../src/journal";
 import { createPluginPackages, shownPlugins } from "../src/plugin-packages";
-import type { InstalledExtension } from "../src/plugin-packages";
-import {
-  PLUGIN_API_VERSION,
-  type CodeHost,
-  type Extension,
-  type HostCheck,
-  type PluginSettingsDeclaration,
-} from "../src/plugins";
-import type { RepositoryConfig } from "../src/repository-config";
-import { storePlugin } from "./packaged-plugin";
-import { tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import type { CodeHost, HostCheck } from "../src/plugins";
+import { admin, extensionSite, repositoryFile } from "./extension-site";
 import { pluginPage } from "./plugin-page";
 import { savePluginValues, workspaceSettings } from "./plugin-values";
 
 const MINUTE = 60_000;
-const actor = { workspaceId: "w", userId: "ada" };
-const file = (plugins?: string[]): RepositoryConfig => ({
-  vm: { packages: [] },
-  mainCommit: "abcd",
-  ...(plugins ? { plugins } : {}),
-});
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
 });
 
-type Listening = Partial<Pick<Extension, "on">> & { settings?: PluginSettingsDeclaration };
 async function setup() {
-  const { db, close } = await tempStore();
-  const dir = mkdtempSync(join(tmpdir(), "paws-events-"));
-  cleanups.push(close, () => rmSync(dir, { recursive: true, force: true }));
-  await seed(
-    db,
-    (q) => q.orm.insert(q.t.workspace).values({ id: "w", name: "w", createdAt: 1 }),
-    (q) =>
-      q.orm
-        .insert(q.t.workspaceUser)
-        .values({ id: "ada", name: "ada", email: "ada@example.test", githubId: 1 }),
-    (q) =>
-      q.orm.insert(q.t.workspaceMember).values({
-        ...{ workspaceId: "w", userId: "ada", role: "admin", source: "manual" },
-        ...{ active: 1, checkedAt: 1 },
-      }),
-  );
-  const running: InstalledExtension[] = [];
-  const build = (name: string, { on, settings }: Listening, version = "1.0.0") => {
-    const sha256 = `${name}-${version}`;
-    const definition: Extension["definition"] = {
-      ...{
-        kind: "extension" as const,
-        name,
-        apiVersion: PLUGIN_API_VERSION,
-        implementationVersion: version,
-      },
-      ...{ needs: [], ...(settings ? { settings } : {}) },
-    };
-    const made: InstalledExtension = {
-      ...{ package: `@acme/${name}`, label: name, build: sha256 },
-      extension: { definition, on } as unknown as Extension,
-    };
-    const manifest = {
-      ...{ package: made.package, version, kind: "extension", id: name, sha256 },
-      ...{
-        apiVersion: PLUGIN_API_VERSION,
-        label: name,
-        needs: [],
-        events: Object.keys(on ?? {}),
-        settings,
-      },
-    };
-    return {
-      made,
-      definition,
-      store: (at = 0) => storePlugin(db, manifest, new Uint8Array(1), at),
-    };
-  };
-  const install = async (name: string, listening: Listening) => {
-    const { made, definition, store } = build(name, listening);
-    await store();
-    running.push(made);
-    return definition;
-  };
-  const extensions = createExtensions(db, dir, [], () => running);
-  const start = Date.now();
-  let at = start;
+  const site = await extensionSite(cleanups);
+  const { db, extensions } = site;
+  let at = Date.now();
   const dispatcher = new OutboxDispatcher(db, { now: () => at, mono: () => at });
   dispatcher.setTargetHandler("extension", extensions.deliverEvent);
   const deliver = async (after = 0) => {
@@ -109,7 +35,7 @@ async function setup() {
     await dispatcher.idle();
   };
   const rows = async () => (await listOutbox(db)).filter(({ target }) => target === "extension");
-  return { db, dir, extensions, running, build, install, deliver, rows };
+  return { ...site, deliver, rows };
 }
 
 const review: OwnEvent<"review.completed"> = {
@@ -129,7 +55,7 @@ async function send(
   plugins: string[] | undefined,
   event = review,
 ) {
-  const { saveSteps } = await extensions.reviewed("w", file(plugins), event);
+  const { saveSteps } = await extensions.reviewed("w", repositoryFile(plugins), event);
   await db.transaction(saveSteps);
 }
 const failureOf = (db: Db, name: string) =>
@@ -157,7 +83,7 @@ test("only the extensions that the repository chose get an event, once each and 
   await savePluginValues(db, byDefault, "w", { default_for_repositories: true });
   expect(await extensions.wantsReviews("w")).toBe(true);
 
-  const { saveSteps } = await extensions.reviewed("w", file(["first"]), review);
+  const { saveSteps } = await extensions.reviewed("w", repositoryFile(["first"]), review);
   const broken = db.transaction(function* (q) {
     yield* saveSteps(q);
     throw new Error("The change was not saved");
@@ -166,9 +92,9 @@ test("only the extensions that the repository chose get an event, once each and 
   expect(await rows()).toEqual([]);
 
   for (const nobody of [
-    file([]),
+    repositoryFile([]),
     { vm: { packages: [] }, plugins: ["first"] },
-    { ...file(["first"]), error: "unreadable" },
+    { ...repositoryFile(["first"]), error: "unreadable" },
   ])
     await db.transaction((await extensions.reviewed("w", nobody, review)).saveSteps);
   expect(await rows()).toEqual([]);
@@ -329,6 +255,27 @@ test("a failing plugin gets five tries with growing pauses and holds nobody up",
   expect(JSON.stringify(status)).not.toContain("Private words");
 });
 
+test("a try ends after 60 seconds", async () => {
+  const site = await setup();
+  const { db, install, deliver, rows } = site;
+  const clock = new AbortController();
+  const limit = spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
+  cleanups.push(() => limit.mockRestore());
+  await install("slow", {
+    on: {
+      "review.completed": () => {
+        clock.abort();
+        return new Promise(() => undefined);
+      },
+    },
+  });
+  await send(site, ["slow"]);
+  await deliver();
+  expect(limit).toHaveBeenCalledWith(MINUTE);
+  expect(await failureOf(db, "slow")).toMatchObject({ reason: "It took longer than 60 seconds." });
+  expect((await rows())[0]!.status).toBe("pending");
+});
+
 test("turning a plugin off or removing it ends its waiting events, and the others keep theirs", async () => {
   const site = await setup();
   const { db, running, install, rows, deliver, extensions } = site;
@@ -337,8 +284,8 @@ test("turning a plugin off or removing it ends its waiting events, and the other
   running.splice(0);
   await send(site, ["off", "removed", "stays"]);
   const toggle = { id: "extension:off", enabled: false, expectedRevision: 0 };
-  await db.transaction((q) => setWorkspacePluginSwitchSteps(q, actor, toggle, 1));
-  await createPluginPackages({ store: db, registry: {} as never }).remove(actor, "@acme/removed");
+  await db.transaction((q) => setWorkspacePluginSwitchSteps(q, admin, toggle, 1));
+  await createPluginPackages({ store: db, registry: {} as never }).remove(admin, "@acme/removed");
   const byName = async () =>
     Object.fromEntries(
       (await rows()).map(({ payload, status, error }) => [
@@ -397,7 +344,7 @@ test("the branch's checks arrive on each update, and a cancelled check says so",
   } as unknown as CodeHost;
   const event = { kind: "checks", repository: "acme/app", commit: "abcd" } as never;
   const update = async () => {
-    await extensions.codeHostEvent("w", event, host, async () => file(["guard"]));
+    await extensions.codeHostEvent("w", event, host, async () => repositoryFile(["guard"]));
     await deliver();
   };
   await update();

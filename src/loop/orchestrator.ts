@@ -12431,6 +12431,7 @@ export class Orchestrator {
           runId: input.runId,
           repository: repositoryIdOf(repository),
           file,
+          readFile: () => this.readRepositoryFile(item.id, repository),
           existing,
           signal: input.signal,
           role: input.role === "reviewer" ? "reviewer" : "implementer",

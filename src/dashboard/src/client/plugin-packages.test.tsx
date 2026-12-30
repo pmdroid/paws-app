@@ -130,10 +130,10 @@ const row = (label: string) =>
   [...root.querySelectorAll("[data-plugin-group] .ds-setting")].find(
     (entry) => entry.querySelector("a")?.textContent === label,
   )!;
-async function check(version: string, needs: string[], plugin: object = {}) {
+async function check(version: string, needs: string[], plugin: object = {}, parts?: object) {
   const { package: name, id, kind, label } = { ...tracker, ...plugin };
   answers.push(() =>
-    Response.json({ preview: { package: name, version, id, kind, label, needs } }),
+    Response.json({ preview: { package: name, version, id, kind, label, needs, parts } }),
   );
   type("plugin-package-name", name);
   type("plugin-package-version", version);
@@ -163,6 +163,32 @@ test("an admin checks a package, reads the warning and installs it once", async 
     { method: "POST", body: { package: tracker.package, version: "1.0.0", preview: true } },
     { method: "POST", body: { package: tracker.package, version: "1.0.0" } },
   ]);
+});
+
+test("the check says what an extension does, and marks the tools that change things", async () => {
+  await open();
+  await check(
+    "1.0.0",
+    ["tools.write"],
+    {},
+    {
+      check: true,
+      events: ["review.completed"],
+      tools: [
+        { name: "find", changes: false },
+        { name: "file_issue", changes: true },
+      ],
+      skills: ["triage"],
+      data: ["notes"],
+      page: "Findings",
+    },
+  );
+  expect(text()).toContain("It checks finished work.");
+  expect(text()).toContain("Tools for agents: find, file_issue (changes things).");
+  expect(text()).toContain("stay off until an admin allows changes");
+  expect(text()).toContain("Skills for the coding agent: triage.");
+  expect(text()).toContain("It keeps data in Paws: notes.");
+  expect(text()).toContain("It adds the page “Findings”.");
 });
 
 test("an admin installs a file, and the page says that it came from one", async () => {

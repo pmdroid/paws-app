@@ -17,7 +17,12 @@ export type PluginSummary = {
 };
 export type WorkspaceSwitches = {
   revision: number;
-  entries: { id: string; label: string; enabled: boolean }[];
+  entries: {
+    id: string;
+    label: string;
+    enabled: boolean;
+    changes?: { allowed: boolean; tools: string[] };
+  }[];
 };
 type PluginHealth = {
   state: "working" | "attention" | "failing";
@@ -118,24 +123,31 @@ export function WorkspaceSwitch({
   engine,
   switches,
   disabled,
+  changes = false,
   onChange,
 }: {
   id: string;
   engine: string;
   switches: WorkspaceSwitches | undefined;
   disabled?: boolean;
+  /* Why: The same switch for what the plugin's tools may change. */
+  changes?: boolean;
   onChange: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const entry = switches?.entries.find((row) => row.id === id);
-  if (!entry) return null;
-  const toggle = async (enabled: boolean) => {
+  if (!entry || (changes && !entry.changes)) return null;
+  const on = changes ? entry.changes!.allowed : entry.enabled;
+  const toggle = async (next: boolean) => {
     setBusy(true);
     setError("");
     try {
       const { revision: expectedRevision } = switches!;
-      await pluginSettingsRequest(engine, "PUT", { id, enabled, expectedRevision });
+      await pluginSettingsRequest(engine, "PUT", {
+        ...{ id, expectedRevision },
+        ...(changes ? { changes: next } : { enabled: next }),
+      });
     } catch (caught) {
       journalCaught(caught, "plugin-state.switch", null);
       setError(caught instanceof Error ? caught.message : "Try again.");
@@ -147,9 +159,11 @@ export function WorkspaceSwitch({
     <div>
       <SettingsChoice
         kind="toggle"
-        label={entry.enabled ? "On" : "Off"}
-        aria-label={"Use " + entry.label + " in this workspace"}
-        checked={entry.enabled}
+        label={on ? "On" : "Off"}
+        aria-label={
+          changes ? "Allow changes by " + entry.label : "Use " + entry.label + " in this workspace"
+        }
+        checked={on}
         disabled={busy || disabled}
         onChange={(event) => void toggle(event.currentTarget.checked)}
       />

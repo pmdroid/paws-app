@@ -11,6 +11,7 @@ type InstalledPackage = Readonly<{
   runningVersion: string | null;
   definition: PluginDefinition;
   ownSettings: boolean;
+  changingTools?: readonly string[];
 }>;
 export type InstalledPackages = Readonly<{
   plugins: readonly InstalledPackage[];
@@ -34,6 +35,7 @@ export function pluginList(
     gone: (id: string) => gone.has(id),
     labelOf: (id: string) => packages.get(id)?.label,
     packageOf: (id: string) => packages.get(id)?.package ?? null,
+    changingTools: (id: string) => packages.get(id)?.changingTools ?? [],
     ownSettings: (id: string) => packages.get(id)?.ownSettings === true && !known.has(id),
     about(id: string) {
       const plugin = packages.get(id);

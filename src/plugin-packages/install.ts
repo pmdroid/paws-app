@@ -7,6 +7,7 @@ import {
   deletePluginVersionSteps,
   endExtensionEventsSteps,
   forgetExtensionFailuresSteps,
+  forgetPluginChangesSteps,
   insertPluginPackageSteps,
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
@@ -635,6 +636,7 @@ export function createPluginPackages(options: {
           if (kind === "extension") {
             yield* endExtensionEventsSteps(q, { plugin: pluginId }, "The plugin was removed.");
             yield* forgetExtensionFailuresSteps(q, name);
+            yield* forgetPluginChangesSteps(q, `${kind}:${pluginId}`, now());
           }
         }
         yield* deletePluginPackageSteps(q, name);

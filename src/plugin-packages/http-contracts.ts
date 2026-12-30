@@ -43,8 +43,16 @@ const listing = z.object({
   pluginsOff: flag,
   plugins: plugin.array(),
 });
+const parts = z.object({
+  check: flag,
+  events: text.array(),
+  tools: z.object({ name: text, changes: flag }).array(),
+  skills: text.array(),
+  data: text.array(),
+  page: text.nullable(),
+});
 const answer = z.union([
-  z.object({ preview: manifest.extend({ providers }) }),
+  z.object({ preview: manifest.extend({ providers, parts: parts.optional() }) }),
   z.object({
     installed: manifest.pick({ package: true, version: true }),
     unchanged: flag.optional(),

@@ -396,6 +396,18 @@ test("an admin turns a plugin on from its page", async () => {
   expect(puts()).toEqual([{ id: "agent-tool:sample", enabled: true, expectedRevision: 2 }]);
 });
 
+test("an admin allows a plugin's tools to change things", async () => {
+  const id = "extension:findings";
+  const changes = { allowed: false, tools: ["file_issue"] };
+  switches = { revision: 2, entries: [{ id, label: "Findings", enabled: true, changes }] };
+  entries = [{ ...harbor, id }];
+  await open(id);
+  expect(status()).toContain("Lets the coding agent use file_issue");
+  document.querySelector<HTMLInputElement>('[aria-label="Allow changes by Findings"]')!.click();
+  await waitFor(() => puts().length === 1, { what: "the switch" });
+  expect(puts()).toEqual([{ id, changes: true, expectedRevision: 2 }]);
+});
+
 test("the address of a removed plugin opens the Plugins page with a note", async () => {
   entries = [];
   await open();

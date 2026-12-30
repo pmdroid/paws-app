@@ -6,18 +6,15 @@ import { localRequest, sameToken } from "../settings";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import { createBodyReader } from "../webhook-body";
 import { PluginInstallDenied, type PluginActor, type PluginPackages } from "./install";
+import { partsOf } from "./shown";
 import { MAX_PLUGIN_BYTES, PluginPackageError, type PluginManifest } from "./manifest";
 import { pluginsNeedRestart, pluginState, type InstalledPlugins } from "./startup";
 
 const readFile = createBodyReader({ slots: 2 });
-const shown = ({ package: name, version, id, kind, label, needs }: PluginManifest) => ({
-  package: name,
-  version,
-  id,
-  kind,
-  label,
-  needs,
-});
+const shown = (manifest: PluginManifest) => {
+  const { package: name, version, id, kind, label, needs } = manifest;
+  return { package: name, version, id, kind, label, needs, parts: partsOf(manifest) };
+};
 
 async function installFromFile(request: Request, packages: PluginPackages, actor: PluginActor) {
   const op = routes.install;

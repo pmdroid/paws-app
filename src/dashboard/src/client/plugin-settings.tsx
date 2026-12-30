@@ -292,6 +292,7 @@ function PluginStatus({
 }) {
   const { id } = plugin;
   const { glyph, label, reason, works } = pluginState(plugin, data.switches);
+  const changes = data.switches?.entries.find((entry) => entry.id === id)?.changes;
   return (
     <>
       <SettingsRow label={details ? "Workspace access" : "State"} hint={reason}>
@@ -300,6 +301,20 @@ function PluginStatus({
           <WorkspaceSwitch id={id} engine={engine} switches={data.switches} onChange={reload} />
         </div>
       </SettingsRow>
+      {details && changes && (
+        <SettingsRow
+          label="Allow changes"
+          hint={`Lets the coding agent use ${changes.tools.join(", ")} in repositories that name this plugin in paws.yaml.`}
+        >
+          <WorkspaceSwitch
+            changes
+            id={id}
+            engine={engine}
+            switches={data.switches}
+            onChange={reload}
+          />
+        </SettingsRow>
+      )}
       {(!details || plugin.canCheck || checked || health?.[id] || health === null) && (
         <SettingsRow
           label="Health"

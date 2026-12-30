@@ -5,7 +5,7 @@ import { workspaceReader, localWorkspace } from "./workspace-identity";
 import { routeHref } from "./route";
 import { ArrowRight, ArrowLeft, PackagePlus } from "lucide-react";
 import type { ViewStatus } from "./issue-tracker";
-import { pluginState } from "./plugin-state";
+import { eventLabel, pluginState } from "./plugin-state";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { journalCaught } from "../journal";
 import { ProviderPicker, usualChoice, type AgentProviderChoice } from "./agent-provider";
@@ -26,7 +26,19 @@ type Manifest = {
   label: string;
   needs: string[];
 };
-type Preview = Manifest & { file?: ArrayBuffer; providers?: AgentProviderChoice[] };
+type Parts = {
+  check: boolean;
+  events: string[];
+  tools: { name: string; changes: boolean }[];
+  skills: string[];
+  data: string[];
+  page: string | null;
+};
+type Preview = Manifest & {
+  parts?: Parts;
+  file?: ArrayBuffer;
+  providers?: AgentProviderChoice[];
+};
 type Installed = Manifest & {
   source: "npm" | "file" | "clone";
   sha256: string;
@@ -65,6 +77,20 @@ function detail(plugin: Installed): string {
   parts.push(`build ${plugin.sha256.slice(0, 12)}`);
   if (plugin.needs.length) parts.push(`needs ${plugin.needs.join(", ")}`);
   return `${parts.join(" · ")}.`;
+}
+
+function abilities({ check, events, tools, skills, data, page }: Parts): string[] {
+  const changes = tools.some((tool) => tool.changes);
+  const list = tools.map((tool) => tool.name + (tool.changes ? " (changes things)" : ""));
+  return [
+    check && "It checks finished work.",
+    events.length > 0 && `Paws tells it about: ${events.map(eventLabel).join(", ")}.`,
+    tools.length > 0 && `Tools for agents: ${list.join(", ")}.`,
+    changes && "Tools that change things stay off until an admin allows changes on its page.",
+    skills.length > 0 && `Skills for the coding agent: ${skills.join(", ")}.`,
+    data.length > 0 && `It keeps data in Paws: ${data.join(", ")}.`,
+    page !== null && `It adds the page “${page}”.`,
+  ].filter((line) => line !== false);
 }
 
 const SEVERAL_WORKSPACES =
@@ -707,6 +733,8 @@ function PluginPackages({
                           ? "It asks for nothing extra."
                           : `It needs: ${preview.needs.join(", ")}.`}
                       </p>
+                      {preview.parts &&
+                        abilities(preview.parts).map((line) => <p key={line}>{line}</p>)}
                       {current && added.length > 0 && (
                         <p>New in this version: {added.join(", ")}.</p>
                       )}

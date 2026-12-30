@@ -22,7 +22,22 @@ export type ShownPlugin = Readonly<{
   definition: PluginDefinition;
   /* Why: Such a plugin stores its settings itself, so only its running code can show them. */
   ownSettings: boolean;
+  /* Security: The tools that change something. They work only after an admin allowed it. */
+  changingTools: readonly string[];
 }>;
+
+/* Security: What an extension may do, so an admin sees it before the install. */
+export function partsOf({ kind, check, events, agent, data, page }: PluginManifest) {
+  if (kind !== "extension") return;
+  return {
+    check: check !== undefined,
+    events: events ?? [],
+    tools: (agent?.tools ?? []).map(({ name, changes }) => ({ name, changes: changes === true })),
+    skills: (agent?.skills ?? []).map(({ name }) => name),
+    data: (data ?? []).map(({ name }) => name),
+    page: page?.title ?? null,
+  };
+}
 
 function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDefinition {
   const { kind, id, apiVersion, version, needs, hosts } = manifest;
@@ -73,6 +88,9 @@ export function shownPlugins(
       runningVersion: running?.version ?? null,
       definition: definitionOf(manifest, ownSettings),
       ownSettings,
+      changingTools: (partsOf(manifest)?.tools ?? [])
+        .filter(({ changes }) => changes)
+        .map(({ name: tool }) => tool),
     };
   });
   const shown = new Set(plugins.map(({ id }) => id));

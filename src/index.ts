@@ -2430,7 +2430,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             return plugin ? "agent-tool:" + plugin.definition.name : undefined;
           },
           get inspectRepository() {
-            if (!installedPlugins.extensions?.length) return;
+            if (!installedPlugins.extensions?.length && !installedPlugins.ownExtensions?.length)
+              return;
             return async (workspaceId: string, repository: string) =>
               extensions.inspectRepository(
                 workspaceId,

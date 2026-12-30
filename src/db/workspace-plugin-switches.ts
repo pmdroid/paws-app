@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Q } from "./db";
 import { endExtensionEventsSteps } from "./extension-events";
 import { issueSourceInstallSteps } from "./issue-sources";
-import { readSettingSteps, updateSettingSteps } from "./settings";
+import { readSettingsByPrefixSteps, readSettingSteps, updateSettingSteps } from "./settings";
 import { auditWorkspaceAccessSteps, workspaceMemberUsable } from "./workspace";
 
 const PREFIX = "workspace-plugins-off:";
@@ -21,6 +21,12 @@ export const PluginSwitch = z.strictObject({
       /^(?:issue-provider|agent-provider|agent-tool|event-source|secrets-provider|inference-provider|extension):[a-z0-9][a-z0-9-]*$/,
     ),
   enabled: z.boolean(),
+  expectedRevision: z.number().int().nonnegative(),
+});
+
+export const PluginChanges = z.strictObject({
+  id: z.string().regex(/^extension:[a-z0-9][a-z0-9-]*$/),
+  changes: z.boolean(),
   expectedRevision: z.number().int().nonnegative(),
 });
 
@@ -42,13 +48,11 @@ export function* lockWorkspacePluginSwitchesSteps(q: Q, workspaceId: string) {
   );
 }
 
-export function* setWorkspacePluginSwitchSteps(
-  q: Q,
-  who: { workspaceId: string; userId: string },
-  input: z.infer<typeof PluginSwitch>,
-  now: number,
-) {
-  const { workspaceId, userId } = who;
+type Switches = z.infer<typeof saved>;
+type Admin = { workspaceId: string; userId: string };
+
+/* Invariant: One admin at a time. Whoever saves over a newer revision gets a conflict. */
+function* editableSwitchesSteps(q: Q, { workspaceId, userId }: Admin, expectedRevision: number) {
   const { workspaceMember: m } = q.t;
   const workspace = yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
   const member = yield* q.one(
@@ -61,10 +65,40 @@ export function* setWorkspacePluginSwitchSteps(
   if (!workspace || !workspaceMemberUsable(member) || member.role !== "admin")
     return { status: 403, error: "Workspace access denied." };
   const current = yield* workspacePluginSwitchesSteps(q, workspaceId);
-  if (input.expectedRevision !== current.revision)
-    return { status: 409, error: "Settings changed. Reload before saving again." };
-  const [kind, name] = input.id.split(":") as [string, string];
-  if (!input.enabled) {
+  return expectedRevision === current.revision
+    ? { status: 200, current }
+    : { status: 409, error: "Settings changed. Reload before saving again." };
+}
+
+function* saveSwitchesSteps(
+  q: Q,
+  { workspaceId, userId }: Admin,
+  edited: Switches,
+  subject: string,
+  now: number,
+) {
+  const next = { ...edited, revision: edited.revision + 1 };
+  yield* updateSettingSteps(q, key(workspaceId), () => JSON.stringify(next), now);
+  yield* auditWorkspaceAccessSteps(q, {
+    ...{ workspaceId, userId, action: "settings.plugins", subject, now },
+  });
+  return { status: 200, ...next };
+}
+
+const having = (ids: readonly string[], id: string, has: boolean) =>
+  [...new Set([...ids.filter((other) => other !== id), ...(has ? [id] : [])])].sort();
+
+export function* setWorkspacePluginSwitchSteps(
+  q: Q,
+  who: Admin,
+  { id, enabled, expectedRevision }: z.infer<typeof PluginSwitch>,
+  now: number,
+) {
+  const { workspaceId } = who;
+  const { current, ...refused } = yield* editableSwitchesSteps(q, who, expectedRevision);
+  if (!current) return refused;
+  const [kind, name] = id.split(":") as [string, string];
+  if (!enabled) {
     const install =
       kind === "issue-provider" && (yield* issueSourceInstallSteps(q, workspaceId, name, true));
     if (install && install.state !== "disconnected")
@@ -76,19 +110,37 @@ export function* setWorkspacePluginSwitchSteps(
         "The plugin was turned off.",
       );
   }
-  const off = new Set(current.off);
-  if (input.enabled) off.delete(input.id);
-  else off.add(input.id);
-  const next = { ...current, revision: current.revision + 1, off: [...off].sort() };
-  yield* updateSettingSteps(q, key(workspaceId), () => JSON.stringify(next), now);
-  yield* auditWorkspaceAccessSteps(q, {
-    workspaceId,
-    userId,
-    action: "settings.plugins",
-    subject: (input.enabled ? "Enabled " : "Disabled ") + input.id,
-    now,
-  });
-  return { status: 200, ...next };
+  const edited = { ...current, off: having(current.off, id, !enabled) };
+  return yield* saveSwitchesSteps(q, who, edited, (enabled ? "Enabled " : "Disabled ") + id, now);
+}
+
+export function* setPluginChangesSteps(
+  q: Q,
+  who: Admin,
+  { id, changes, expectedRevision }: z.infer<typeof PluginChanges>,
+  now: number,
+) {
+  const { current, ...refused } = yield* editableSwitchesSteps(q, who, expectedRevision);
+  if (!current) return refused;
+  const edited = { ...current, changes: having(current.changes, id, changes) };
+  const did = changes ? "Allowed changes by " : "Stopped changes by ";
+  return yield* saveSwitchesSteps(q, who, edited, did + id, now);
+}
+
+/* Security: A plugin that is installed again starts without the permission. */
+export function* forgetPluginChangesSteps(q: Q, id: string, now: number) {
+  for (const setting of (yield* readSettingsByPrefixSteps(q, PREFIX)).keys()) {
+    const workspaceId = setting.slice(PREFIX.length);
+    yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
+    const { changes, ...current } = yield* workspacePluginSwitchesSteps(q, workspaceId);
+    if (!changes.includes(id)) continue;
+    const next = {
+      ...current,
+      changes: having(changes, id, false),
+      revision: current.revision + 1,
+    };
+    yield* updateSettingSteps(q, setting, () => JSON.stringify(next), now);
+  }
 }
 
 /* Why: The workspace whose switches a setting holds, or null for any other setting. */
