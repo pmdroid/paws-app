@@ -332,7 +332,7 @@ test.each(["claude", "codex"] as const)(
       [b, second],
     ] as const) {
       const { reads, files, result } = await check(root, account, agent, true);
-      expect(reads).toHaveLength(agent === "codex" ? 2 : 1);
+      expect(reads).toHaveLength(2);
       for (const env of reads) {
         expect(env[variable]).toBe(expected);
         expect(env[other]).toBeUndefined();
