@@ -77,7 +77,7 @@ function renderItemLimitSettings(view: ItemLimitView): string {
       hint: "Default no limit (empty or 0)",
     }),
   ).join("");
-  return `<form id="item-limits-settings-form" class="settings-limits" novalidate>${settingsSection("Limits per issue")}${rows}<p class="ds-hint">While a limit is on, a value in a repository's <span class="mono">.agents/paws.yaml</span> wins for that repository.</p></form>`;
+  return `<form id="item-limits-settings-form" class="settings-limits" novalidate>${settingsSection("Limits per issue", "While a limit is on, a value in a repository's .agents/paws.yaml wins for that repository.")}${rows}</form>`;
 }
 
 export function createItemLimitSettings(): {

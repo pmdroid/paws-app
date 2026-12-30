@@ -787,7 +787,13 @@ const designOptions: HTMLReactParserOptions = {
       );
       const text = tip instanceof Element && tip.children[0];
       if (text && text.type === "text")
-        return <SettingsHelp label={node.attribs["data-settings-help"]!} text={text.data} />;
+        return (
+          <SettingsHelp
+            label={node.attribs["data-settings-help"]!}
+            text={text.data}
+            descriptionId={node.attribs["data-help-id"]}
+          />
+        );
     }
     if (node.attribs.class === "ds-markup-slot")
       return <>{domToReact(node.children as DOMNode[], options)}</>;

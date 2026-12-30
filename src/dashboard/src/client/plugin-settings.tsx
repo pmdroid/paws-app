@@ -419,7 +419,7 @@ function PluginPresets({
     <SettingsRow
       label="Fill in for …"
       controlId={id}
-      hint={[preset?.help, "Fills the settings below. Nothing is saved until you save."]
+      help={[preset?.help, "A preset fills in the form. Review the values and save to apply them."]
         .filter(Boolean)
         .join(" ")}
     >

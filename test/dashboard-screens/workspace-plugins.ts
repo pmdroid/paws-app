@@ -810,7 +810,7 @@ export default [
     ready: "#plugin-page [aria-label=Region]",
     api,
     async act(tab) {
-      await tab.getByLabel("Fill in for …").selectOption("us");
+      await tab.getByRole("combobox", { name: "Fill in for …" }).selectOption("us");
       await tab.getByRole("button", { name: "Save settings" }).scrollIntoViewIfNeeded();
     },
   },

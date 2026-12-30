@@ -12,7 +12,7 @@ export function limitRow(
   extra = "",
 ): string {
   return settingsRow(
-    { label, hint, controlId: field.id },
+    { label, help: hint, controlId: field.id },
     `${settingsNumber(field)}<p class="settings-field-error" id="${esc(field.id)}-error" role="alert" hidden></p>${extra}`,
   );
 }

@@ -1,10 +1,19 @@
 import { CircleHelp } from "lucide-react";
 import { useId } from "react";
 
-export function SettingsHelp({ label, text }: { label: string; text: string }) {
-  const id = useId();
+export function SettingsHelp({
+  label,
+  text,
+  descriptionId,
+}: {
+  label: string;
+  text: string;
+  descriptionId?: string | undefined;
+}) {
+  const generatedId = useId();
+  const id = descriptionId ?? generatedId;
   return (
-    <span className="ds-help" data-settings-help={label}>
+    <span className="ds-help" data-settings-help={label} data-help-id={descriptionId}>
       <button
         type="button"
         className="ds-help-trigger"

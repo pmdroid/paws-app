@@ -224,7 +224,7 @@ export function createIssueVmSettings() {
         )
         .join("");
       const select = `<select id="${id}" name="${key}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default">${options}</select>`;
-      return [settingsRow({ label, controlId: id, hint }, defaulted(id, select, fallback))];
+      return [settingsRow({ label, controlId: id, help: hint }, defaulted(id, select, fallback))];
     });
     if (notes.limits) rows.push(settingsRow({ label: "Limits" }, note("limits")));
     return rows.length ? `${settingsSection("Who may use them")}${rows.join("")}` : "";
@@ -271,7 +271,7 @@ export function createIssueVmSettings() {
     });
     const hint = "What the ledger charges for cloud issue VMs of the usual size.";
     const hourly = usual.length
-      ? settingsRow({ label: "Hourly prices", hint }, usual.map(list).join(""))
+      ? settingsRow({ label: "Hourly prices", help: hint }, usual.map(list).join(""))
       : "";
     if (rows.length === 0) return `${hourly}${unlisted}`;
     return `${hourly}${settingsFold(
@@ -308,7 +308,7 @@ export function createIssueVmSettings() {
     const fields = SPEND_LIMITS.map(({ key, id, label, hint }) => {
       const value = spend![key].toFixed(2);
       return settingsRow(
-        { label, controlId: id, hint },
+        { label, controlId: id, help: hint },
         defaulted(
           id,
           `<div class="settings-number"><input id="${id}" name="${key}" type="number" inputmode="decimal" min="0" max="1000000" step="0.01" required value="${esc(shown(id, value))}" data-saved="${value}" aria-describedby="${id}-hint ${id}-default"><span class="settings-unit">USD / month</span></div>`,
@@ -319,7 +319,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Cost")}${settingsRow(
       {
         label: "Everyone this month",
-        hint: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
+        help: `What the cloud issue VMs of all members cost in ${month}, against the workspace's monthly limit.`,
       },
       `${vmSpendUsage({ month, spentUsd, monthlyLimitUsd: limit }, "The workspace's monthly limit is reached: no new cloud issue VMs start this month.")}${unavailable}`,
     )}${fields}${pricesRow(spend)}`;
@@ -330,7 +330,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Issue VMs in use")}${settingsRow(
       {
         label: "Live and recent",
-        hint: "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members see their own in Settings › VM costs.",
+        help: "Every issue VM still creating, awake, or asleep, plus failures from the last day. Members see their own in Settings › VM costs.",
       },
       vms === null ? note("vms") : issueVmTable(vms, "Live and recent issue VMs"),
     )}`;
@@ -399,7 +399,7 @@ export function createIssueVmSettings() {
     return `${settingsSection("Extra usage")}${settingsRow(
       {
         label: "Grants",
-        hint: "Give one member a higher limit until a date. A grant replaces the default until it ends.",
+        help: "Give one member a higher limit until a date. A grant replaces the default until it ends.",
       },
       `${active}${grantForm()}${note("grants")}`,
     )}${usage}`;
@@ -437,7 +437,7 @@ export function createIssueVmSettings() {
     return settingsRow(
       {
         label: hostName(id),
-        hint: "A Linux runner shared as a workspace host. Each repository asks for the size of its VMs in .agents/paws.yaml. Paws keeps 4 vCPU and 8 GB of the machine free for the host itself.",
+        help: "A Linux runner shared as a workspace host. Each repository asks for the size of its VMs in .agents/paws.yaml. Paws keeps 4 vCPU and 8 GB of the machine free for the host itself.",
       },
       `<div data-vm-host="${esc(id)}">${settingsFacts(facts)}</div>`,
     );
@@ -459,7 +459,7 @@ export function createIssueVmSettings() {
         ? settingsRow(
             {
               label: shownHosts.length ? "Another host" : "Hosts",
-              hint: "Run issue VMs on one of your own idle Linux runners.",
+              help: "Run issue VMs on one of your own idle Linux runners.",
             },
             more,
           )
@@ -483,7 +483,7 @@ export function createIssueVmSettings() {
     return settingsRow(
       {
         label: "Placement order",
-        hint: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
+        help: "After checking VM hosts, Paws tries available providers in this order for new issue VMs. Changes apply immediately.",
       },
       `<ol class="settings-grants" aria-label="Cloud provider order">${rows.join("")}</ol>${note("order")}`,
     );
@@ -562,7 +562,7 @@ export function createIssueVmSettings() {
       {
         label: "Network",
         controlId: NETWORK,
-        hint: "How cloud issue VMs reach Paws. Automatic uses the network plugin that is installed and has its key. MicroVMs on your own VM hosts keep the address that Paws already has.",
+        help: "How cloud issue VMs reach Paws. Automatic uses the network plugin that is installed and has its key. MicroVMs on your own VM hosts keep the address that Paws already has.",
       },
       `<select id="${NETWORK}" name="network" data-saved="${esc(network)}" aria-describedby="${NETWORK}-hint">${options}</select>${page}${settingsFacts(facts)}`,
     )}${restart ? `<div id="${NETWORK_RESTART}"></div>` : ""}${settingsRow(
@@ -576,7 +576,7 @@ export function createIssueVmSettings() {
       {
         label: "Preview host",
         controlId: PREVIEW_HOST,
-        hint: "The host name in links to a live preview. Empty uses the runner's address.",
+        help: "The host name in links to a live preview. Empty uses the runner's address.",
       },
       `<input id="${PREVIEW_HOST}" name="preview_host" value="${esc(shown(PREVIEW_HOST, preview))}" data-saved="${esc(preview)}" placeholder="Runner address" aria-describedby="${PREVIEW_HOST}-hint">`,
     )}`;

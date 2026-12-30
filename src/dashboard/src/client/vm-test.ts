@@ -92,7 +92,7 @@ function sessionRow({ sessionStartedAt }: DebugResult): string {
   return settingsRow(
     {
       label: "Paws session",
-      hint: "An existing run or heartbeat does not prove a fresh install.",
+      help: "An existing run or heartbeat does not prove a fresh install.",
     },
     `<span>Started <time datetime="${date.toISOString()}">${esc(shown)}</time></span>`,
   );
@@ -130,7 +130,7 @@ export function createVmTest() {
     settingsRow(
       {
         label: "Issue VM diagnostics",
-        hint: "Shows how far Paws got with a test issue of your tracker.",
+        help: "Shows how far Paws got with a test issue of your tracker.",
       },
       availability === "loading"
         ? '<p class="settings-empty" role="status">Checking whether diagnostics are available…</p>'

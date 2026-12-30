@@ -148,13 +148,10 @@ function MonthlyBudget() {
   const { data, message, retry } = useResource(loadBudget);
   return (
     <section aria-label="Monthly budget" className="mb-4">
-      <SettingsSection>Monthly budget</SettingsSection>
-      <p className="ds-hint mb-3">
-        Paws warns admins at 50%, 80% and 100% of the budget each UTC month. It counts paid agent
-        usage and VM costs. Usage that a subscription includes, or that Paws only estimates from
-        models.dev prices, doesn't count. VM costs are added after each UTC day ends. Paws never
-        stops work over it. Leave the field blank for no budget.
-      </p>
+      <SettingsSection help="The budget counts paid agent usage and VM costs each UTC month. Subscription usage and estimates from models.dev are excluded. VM costs update after each UTC day. Leave the field blank for no budget.">
+        Monthly budget
+      </SettingsSection>
+      <p className="ds-hint mb-3">Admins get warnings at 50%, 80% and 100%. Work continues.</p>
       {data ? <BudgetForm initial={data} /> : <ResourceFeedback message={message} retry={retry} />}
     </section>
   );
@@ -275,7 +272,7 @@ function ChatAlertsForm({ initial, adapter }: { initial: Destinations; adapter: 
       <fieldset disabled={busy}>
         <SettingsRow
           label="Send to chat"
-          hint="Sends each budget level once a month, even if the budget changes."
+          help="Sends each budget level once a month, even if the budget changes."
         >
           <SettingsChoice
             kind="toggle"
@@ -299,7 +296,7 @@ function ChatAlertsForm({ initial, adapter }: { initial: Destinations; adapter: 
         </SettingsRow>
         <SettingsRow
           label={adapter.webhook.label}
-          hint={adapter.webhook.hint}
+          help={adapter.webhook.hint}
           controlId="alert-chat-url"
         >
           <Input
@@ -367,7 +364,7 @@ function EmailAlertsForm({ initial, adapter }: { initial: Destinations; adapter:
       onInput={() => setChanged(true)}
     >
       <fieldset key={version} disabled={busy}>
-        <SettingsRow label="Send by email" hint="Uses your own mail server.">
+        <SettingsRow label="Send by email" help="Uses your own mail server.">
           <SettingsChoice
             kind="toggle"
             label="Enabled"
@@ -375,8 +372,8 @@ function EmailAlertsForm({ initial, adapter }: { initial: Destinations; adapter:
             defaultChecked={email?.enabled}
           />
         </SettingsRow>
-        {mailFields.map(({ name, label, type, ...field }) => (
-          <SettingsRow key={name} label={label} controlId={`alert-email-${name}`} {...field}>
+        {mailFields.map(({ name, label, type, hint }) => (
+          <SettingsRow key={name} label={label} controlId={`alert-email-${name}`} help={hint}>
             <Input
               id={`alert-email-${name}`}
               name={name}
@@ -385,7 +382,7 @@ function EmailAlertsForm({ initial, adapter }: { initial: Destinations; adapter:
               placeholder={name === "password" && email ? "Saved" : undefined}
               required={name !== "password" || !email}
               defaultValue={shown(name)}
-              aria-describedby={"hint" in field ? `alert-email-${name}-hint` : undefined}
+              aria-describedby={hint ? `alert-email-${name}-hint` : undefined}
             />
           </SettingsRow>
         ))}
@@ -444,11 +441,9 @@ function BudgetAlerts() {
   const { data, message, retry } = useResource(loadDestinations);
   return (
     <section aria-label="Budget alerts" className="mb-4">
-      <SettingsSection>Budget alerts</SettingsSection>
-      <p className="ds-hint mb-3">
-        Budget warnings always show on the Alerts page. Paws can also send them to a chat channel
-        and by email, with the workspace name, the amount and the budget.
-      </p>
+      <SettingsSection help="Warnings always appear on the Alerts page. Chat and email alerts include the workspace name, amount and budget.">
+        Budget alerts
+      </SettingsSection>
       {data ? (
         <>
           {data.adapters.chat ? (
@@ -472,12 +467,12 @@ function BudgetAlerts() {
 function Prices() {
   return (
     <section aria-label="Prices" className="mt-4">
-      <SettingsSection>Prices</SettingsSection>
-      <p className="ds-hint">
-        Agent costs are what the agent reports with each turn. When a turn reports no cost, Paws
-        estimates it from the token prices on models.dev. A model that models.dev doesn't list shows
-        an unknown cost. VM costs come from each VM plugin. There is nothing to set here.
-      </p>
+      <SettingsRow
+        label="Prices"
+        help="Paws uses the cost reported by the agent. If a turn has no cost, Paws estimates it from token prices on models.dev. Unlisted models have an unknown cost. Each VM plugin supplies its rates."
+      >
+        Reported or estimated
+      </SettingsRow>
     </section>
   );
 }
@@ -485,15 +480,14 @@ function Prices() {
 function CostExport() {
   return (
     <section aria-label="Cost export" className="mt-4">
-      <SettingsSection>Cost export</SettingsSection>
-      <p className="ds-hint">
-        Paws can copy each day's costs to your S3 storage. Turn that on, check it and see the latest
-        runs on the page of the{" "}
+      <SettingsRow
+        label="Cost export"
+        help="Copy daily costs to S3. Open the plugin to enable exports, test storage and review recent runs."
+      >
         <a className="text-[var(--accent)] underline" href={pluginHref("exporter:parquet")}>
-          Cost export
-        </a>{" "}
-        plugin.
-      </p>
+          Open export plugin
+        </a>
+      </SettingsRow>
     </section>
   );
 }

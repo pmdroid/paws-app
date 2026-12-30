@@ -190,6 +190,9 @@ test("an admin sees every part of a plugin in one order", async () => {
 test("a preset fills the form and saves nothing until Save", async () => {
   await openPage("admin");
   await fill(presets(), "us");
+  const details = document.getElementById(presets().getAttribute("aria-describedby")!);
+  expect(details?.getAttribute("role")).toBe("tooltip");
+  expect(details?.textContent).toContain("Review the values and save");
   expect(control("Team").value).toBe("core");
   expect(control("Region").value).toBe("1");
   expect(calls).toEqual([]);

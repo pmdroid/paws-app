@@ -822,11 +822,21 @@ async function verifyCostsSettings() {
     await page.goto(`${f.origin}/dashboard/costs`);
     await page.getByRole("button", { name: "Cost settings" }).click();
     const prices = page.getByRole("region", { name: "Prices" });
-    await expect(prices).toContainText("models.dev");
+    const about = prices.getByRole("button", { name: "About Prices" });
+    const tip = prices.locator('[role="tooltip"]');
+    await expect(tip).toContainText("models.dev");
+    await expect(tip).toBeHidden();
+    const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");
+    await link.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(about).toBeFocused();
+    await expect(tip).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tip).toBeHidden();
     await expect(prices.locator("input")).toHaveCount(0);
 
-    const link = page.getByRole("region", { name: "Cost export" }).getByRole("link");
-    await expect(link).toHaveText("Cost export");
+    await expect(link).toHaveText("Open export plugin");
     await page.getByRole("button", { name: "Cost overview" }).scrollIntoViewIfNeeded();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await page.screenshot({ path: join(out, `costs-settings-${width}.png`) });

@@ -94,12 +94,12 @@ function addHookFold(view: HookView, data: HookListing): string {
         {
           label: "Tool matcher",
           controlId: "hook-matcher",
-          hint: "Only for a hook before a tool call. Empty matches every tool.",
+          help: "Only for a hook before a tool call. Empty matches every tool.",
         },
         `<input id="hook-matcher" name="hook-matcher" value="${esc(draft.matcher)}" placeholder="Edit|Write" autocapitalize="none" spellcheck="false" aria-describedby="hook-matcher-hint">`,
       )}
       ${settingsRow(
-        { label: "Timeout", controlId: "hook-timeout", hint: "Stop the command after this long." },
+        { label: "Timeout", controlId: "hook-timeout", help: "Stop the command after this long." },
         settingsNumber({
           id: "hook-timeout",
           name: "hook-timeout",

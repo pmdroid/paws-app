@@ -234,7 +234,13 @@ export function SettingsRow({
     <div className="ds-setting">
       <div>
         {controlId ? <label htmlFor={controlId}>{label}</label> : <span>{label}</span>}
-        {help && typeof label === "string" && <SettingsHelp label={label} text={help} />}
+        {help && typeof label === "string" && (
+          <SettingsHelp
+            label={label}
+            text={help}
+            descriptionId={controlId && !hint ? controlId + "-hint" : undefined}
+          />
+        )}
         {hint && (
           <p id={controlId && `${controlId}-hint`} className="ds-hint">
             {hint}
