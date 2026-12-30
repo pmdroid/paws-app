@@ -10,6 +10,7 @@ import { DASHBOARD_PATH, isDashboardPath } from "../../../dashboard-links";
 
 export type Route =
   | { view: "overview" }
+  | { view: "onboarding" }
   | { view: "runners"; id: string | null }
   | { view: "issues"; id: string | null }
   | { view: "question"; id: string }
@@ -41,6 +42,8 @@ export function matchRoute(path: string): Route | null {
   switch (head) {
     case undefined:
       return { view: "overview" };
+    case "onboarding":
+      return parts.length === 1 ? { view: "onboarding" } : null;
     case "runners":
       return { view: "runners", id };
     case "issues":
@@ -77,6 +80,7 @@ export function matchRoute(path: string): Route | null {
 }
 
 export function routePath(route: Route): string {
+  if (route.view === "onboarding") return "/onboarding";
   if (route.view === "overview") return "/";
   if (route.view === "workspace" && route.plugin)
     return `/workspace/plugins/${route.plugin.split(":").map(encodeURIComponent).join("/")}`;

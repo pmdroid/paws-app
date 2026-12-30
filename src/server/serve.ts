@@ -949,8 +949,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         const providers = secrets.issueVmProviders?.() ?? [];
         const plugins = await secrets.pluginSetup?.();
         const at = (secrets.dashboardNow?.() ?? new Date()).getTime();
+        const setupClient = await workspace.clientId();
         const setup = await store.run(function* (q): Steps<SetupResponse> {
-          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin);
+          const visible = yield* workspaceSessionIdsSteps(q, workspaceId, userId, setupClient);
+          const facts = yield* viewerSetupFactsSteps(q, workspaceId, userId, admin, visible);
           const viewer = { workspaceId, memberUserId: userId, at };
           return {
             role: admin ? "admin" : "member",

@@ -62,9 +62,7 @@ export function createSettingsMounts(
       related();
       webhooks.mount(document.querySelector<HTMLElement>("#webhook-settings"), engine);
       const overviewRoot = document.querySelector<HTMLElement>("#settings-overview");
-      const setupRoot = document.querySelector<HTMLElement>("#workspace-onboarding");
-      if (overviewRoot || setupRoot)
-        mountWorkspaceOverview(overviewRoot ?? setupRoot!, !!setupRoot, summary);
+      if (overviewRoot) mountWorkspaceOverview(overviewRoot, summary);
       const helpers = document.querySelector<HTMLElement>("#helper-settings");
       if (helpers) mountHelpers(helpers, engine);
       const skillsRoot = document.querySelector<HTMLElement>("#skill-settings");

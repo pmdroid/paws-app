@@ -1,0 +1,327 @@
+.ob-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.ob-scroll #content {
+  padding: 0 var(--s-6) var(--s-6);
+}
+
+.ob-scroll {
+  container-type: inline-size;
+}
+.ob-scroll #content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ob-flow {
+  font-size: var(--t-body);
+}
+.ob-flow .settings-body {
+  min-width: 0;
+}
+.ob-back,
+.ob-track-title,
+.ob-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ob-track-title,
+.ob-footer {
+  justify-content: space-between;
+}
+.ob-nav-step {
+  width: 100%;
+  text-align: left;
+}
+.ob-nav-step:hover {
+  background: var(--g2);
+}
+.ob-nav-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ob-flow .ob-footer {
+  flex-wrap: wrap;
+}
+.ob-footer > :last-child {
+  margin-left: auto;
+}
+.ob-folders {
+  display: grid;
+  gap: var(--s-2);
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--s-4);
+  background: var(--g1);
+}
+.ob-folders button {
+  text-align: left;
+}
+.ob-flow .ob-current .ws-layout .ds-controls {
+  gap: 8px;
+}
+.ob-flow .ws-layout .ds-hint {
+  font-weight: 400;
+}
+.ob-current .muted-copy {
+  color: var(--g7);
+  line-height: 1.6;
+}
+.ob-flow .ws-layout input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.ob-flow {
+  width: 100%;
+  max-width: 988px;
+  margin: 44px auto 36px;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(26px, 4vw, 64px);
+  line-height: 1.5;
+}
+.ob-track {
+  position: sticky;
+  top: 24px;
+  max-height: calc(100dvh - 112px);
+  overflow: auto;
+  padding: 0 8px 14px 0;
+  min-width: 0;
+}
+.ob-back {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  text-decoration: none;
+  min-height: 27px;
+}
+.ob-back:hover {
+  color: var(--accent-fg);
+}
+.ob-track-title {
+  margin: 22px 0 10px;
+}
+.ob-track-title b {
+  font-weight: 600;
+  font-size: var(--t-body);
+}
+.ob-track-title span {
+  font-size: var(--t-meta);
+  color: var(--g7);
+}
+.ob-meter {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 14px;
+}
+.ob-meter span {
+  height: 3px;
+  flex: 1;
+  border-radius: 3px;
+  background: var(--g3);
+}
+.ob-meter span[data-done="true"] {
+  background: var(--accent);
+}
+.ob-steps li {
+  padding-block: 1px;
+}
+.ob-nav-step {
+  color: var(--g8);
+  text-decoration: none;
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  min-height: 39px;
+  line-height: 18px;
+  padding: 10px 8px;
+  border-radius: var(--radius-m);
+}
+.ob-nav-step small {
+  display: block;
+  color: var(--g7);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.ob-nav-step > :first-child {
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.ob-nav-step[aria-current] {
+  background: var(--accent-bg);
+  color: var(--accent-fg);
+  font-weight: 500;
+}
+.ob-restart {
+  margin-top: 22px;
+}
+.ob-mobile-step {
+  display: none;
+}
+.ob-current {
+  min-width: 0;
+  container: settings/inline-size;
+}
+.ob-current h1 {
+  font-size: var(--t-title);
+  font-weight: 600;
+  line-height: 28px;
+  letter-spacing: -0.02em;
+  outline: none;
+}
+.ob-current .ws-layout .ds-setting {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  padding-block: 12px;
+  gap: 20px;
+}
+.ob-current .ws-layout .ds-setting .ds-controls {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ob-current .ws-layout .ds-setting .ds-controls > div:has(> select) {
+  width: 100%;
+}
+.ob-current .ws-layout .ds-controls textarea {
+  min-height: 74px;
+}
+.ob-current .ws-layout .ds-controls .ds-hint {
+  margin: 0;
+}
+.ob-current .ws-layout .settings-number {
+  max-width: 155px;
+}
+.ob-current .ws-layout .ds-settings-section {
+  margin: 23px 0 2px;
+  min-height: 0;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--g3);
+}
+.ob-current .muted-copy {
+  margin: 10px 0 13px;
+}
+.ob-current .ws-layout .ds-controls > code {
+  font-size: 12px;
+}
+.ob-current .ws-layout .ds-controls [data-slot="button"] {
+  white-space: normal;
+}
+.ob-detail {
+  border-block: 1px solid var(--g3);
+  padding: 0;
+}
+.ob-detail + .ob-detail,
+.ob-detail + .ds-setting {
+  border-top: none;
+}
+.ob-detail > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--g8);
+  min-height: 42px;
+  font-weight: 500;
+  font-size: var(--t-body);
+  gap: 8px;
+  list-style: none;
+}
+.ob-detail > summary::-webkit-details-marker {
+  display: none;
+}
+.ob-detail[open] > summary svg {
+  transform: rotate(180deg);
+}
+.ob-detail[open] > summary {
+  color: var(--g9);
+}
+.ob-footer {
+  border-top: 1px solid var(--g3);
+  padding-top: 16px;
+  margin-top: 22px;
+}
+.ob-footer button[data-slot="button"] {
+  min-height: 34px;
+  gap: 7px;
+  white-space: normal;
+}
+@container (max-width:810px) {
+  .ob-flow {
+    display: block;
+    margin: 20px auto 38px;
+    max-width: 696px;
+  }
+  .ob-track {
+    position: static;
+    overflow: visible;
+    max-height: none;
+    padding: 0 0 16px;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 10px;
+  }
+  .ob-steps,
+  .ob-mobile-step,
+  .ob-meter {
+    grid-column: 1/-1;
+  }
+  .ob-track-title {
+    display: none;
+  }
+  .ob-mobile-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    border: 1px solid var(--g4);
+    padding: 7px 10px;
+    border-radius: var(--radius-m);
+    font-size: 12px;
+    gap: 8px;
+  }
+  .ob-meter {
+    margin-bottom: 1px;
+  }
+  .ob-steps:not([data-open="true"]) {
+    display: none;
+  }
+  .ob-restart {
+    grid-area: 1/2;
+    margin: 0;
+  }
+  .ob-steps:has(span.ob-nav-step) ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .ob-steps span.ob-nav-step {
+    padding: 0;
+    font-size: 12px;
+    min-height: 20px;
+  }
+  .ob-steps span.ob-nav-step small {
+    display: none;
+  }
+}
+@container settings (max-width:570px) {
+  .ob-current .ws-layout .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+  .ob-current .ws-layout .ds-setting .ds-controls > div:has(> select) {
+    width: 100%;
+  }
+  .ob-current .ws-layout .ds-controls > code {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 767px) {
+  .ob-scroll #content {
+    padding: 0 16px 28px;
+  }
+}

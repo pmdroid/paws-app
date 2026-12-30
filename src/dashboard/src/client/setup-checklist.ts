@@ -229,5 +229,5 @@ export function renderSetupChecklist(setup: SetupResponse | null | undefined): s
           : "",
     });
   });
-  return `<section class="setup" aria-labelledby="setup-heading" data-setup-checklist><h2 id="setup-heading">Finish setting up Paws</h2><p class="setup-lede">${lede}</p><ol role="list">${rows.join("")}</ol>${admin ? `<p class="ds-hint">Optional · <a href="${routeHref({ view: "workspace", page: "helpers" })}">Set up background helpers</a></p>` : ""}</section>`;
+  return `<section class="setup" aria-labelledby="setup-heading" data-setup-checklist><a class="ws-link" href="${routeHref({ view: "onboarding" })}">Continue setup</a><h2 id="setup-heading">Finish setting up Paws</h2><p class="setup-lede">${lede}</p><ol role="list">${rows.join("")}</ol>${admin ? `<p class="ds-hint">Optional · <a href="${routeHref({ view: "workspace", page: "helpers" })}">Set up background helpers</a></p>` : ""}</section>`;
 }
