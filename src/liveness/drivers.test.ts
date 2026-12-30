@@ -1,3 +1,4 @@
+import { recordWaitSteps } from "../db";
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { tempStore } from "../../test/pglite";
@@ -249,15 +250,14 @@ test("pending jobs keep their kind, id and the wait that parked them", async () 
       { capacityWait: { since: NOW, attempt: 1, runnerIds: ["box"] } },
     ],
     ["verifying", JOB_KIND.reverify, "check_hold", { checkHold: checkHoldKey(REPOSITORY, "lint") }],
-    [
-      "merge_queue",
-      JOB_KIND.merge,
-      "merge_wait",
-      { mergeWait: { reason: "review", message: "Waiting for review", at: NOW } },
-    ],
+    ["merge_queue", JOB_KIND.merge, "review", {}],
   ] as const;
   for (const [state, queue, reason, wait] of parked) {
     await add(state, state);
+    if (reason === "review")
+      await db.transaction((q) =>
+        recordWaitSteps(q, { itemId: state, reason, line: "Waiting for review" }, NOW),
+      );
     const jobId = await enqueueJob(db, {
       queue,
       now: NOW,

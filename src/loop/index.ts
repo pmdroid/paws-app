@@ -80,6 +80,7 @@ export { RiskDisplayReader } from "./risk-display";
 export { HOST_DISK_FULL_THOUGHT } from "./disk-full";
 export { publishingCloseoutProgress } from "./closeout-progress";
 
+export { askMergeDeadlineSteps, mergeWaitActions } from "./merge-deadlines";
 export { repositoryAtPath } from "./repository-location";
 export { reportIssueVmPhaseSteps } from "./issue-vm-progress";
 export { refreshCloseoutPolicySummary } from "./closeout-policy-summary";

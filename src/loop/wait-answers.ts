@@ -1,6 +1,10 @@
+import { shownBlockersSteps } from "./stopped-blockers";
 import { WAIT_QUESTION, WAIT_REASONS } from "../core";
 import {
   applyWorkCommandSteps,
+  clearWaitSteps,
+  releaseDependencySteps,
+  wakeMergesBehindSteps,
   getWorkItemSteps,
   questionWaitsSteps,
   sameWaitScopeSteps,
@@ -28,7 +32,16 @@ export function* answerWaitSteps(
       continue;
     }
     const [keep, stop] = WAIT_REASONS[wait.reason].answers;
-    if (answer === stop.toLowerCase()) {
+    if (wait.reason === "stopped_dependency" && answer === "merge without it") {
+      const ids = wait.detail.blockers;
+      const shown = new Set<string>(
+        Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [],
+      );
+      for (const { node } of yield* shownBlockersSteps(q, item.id, shown))
+        yield* releaseDependencySteps(q, item.id, node, now);
+      yield* wakeMergesBehindSteps(q, now);
+      yield* clearWaitSteps(q, item.id, wait.reason, now);
+    } else if (answer === stop.toLowerCase()) {
       yield* applyWorkCommandSteps(
         q,
         {
@@ -44,7 +57,12 @@ export function* answerWaitSteps(
       );
     } else {
       const deadlineAt =
-        answer === keep.toLowerCase() ? now + Number(wait.detail.durationMs) : wait.deadlineAt;
+        answer === keep.toLowerCase()
+          ? now +
+            (WAIT_REASONS[wait.reason].deadlineAfter === 0
+              ? 24 * 3600000
+              : Number(wait.detail.durationMs))
+          : wait.deadlineAt;
       yield* updateWaitSteps(q, wait, {
         questionId: null,
         deadlineAt,

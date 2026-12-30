@@ -29,17 +29,44 @@ function reminder(line: string) {
   return { ...wait(line), deadlineAfter: 24 * 60 * 60_000, atDeadline: "ask" as const };
 }
 
-function wait(line: string, shared = false) {
+function wait(
+  line: string,
+  shared = false,
+  deadlineAfter: number | null = null,
+  atDeadline: DeadlineAction | null = deadlineAfter === null ? null : "ask",
+) {
   return {
     line,
     shared,
     lookAfter: WAIT_INTERVAL,
-    deadlineAfter: null as number | null,
-    atDeadline: null as DeadlineAction | null,
+    deadlineAfter,
+    atDeadline,
     question: "What should Paws do?",
     answers: ["Keep waiting", "Stop"] as const,
   };
 }
+
+const hour = 60 * 60_000;
+export const MERGE_WAITS = {
+  ci: wait("Waiting for CI", false, 6 * hour),
+  github_queue: wait("Waiting in the GitHub merge queue", false, 24 * hour, "retry"),
+  review: wait("Waiting for an approving review", false, 24 * hour),
+  review_unreadable: wait("Could not read reviews", false, hour),
+  github_review: wait("Waiting for GitHub review", false, 24 * hour),
+  merge_outcome: wait("Waiting for confirmation of the merge", false, hour),
+  dependencies: wait("Waiting for dependencies", false, 24 * hour),
+  stopped_dependency: wait("A blocker stopped", false, 0),
+  repository_config: wait("Cannot read pull request settings", false, 0),
+  merge_unavailable: wait("GitHub is unavailable", true, hour),
+  merge_installation: wait("The GitHub App installation is unavailable", true, hour),
+  merge_plugin: wait("The GitHub plugin is missing", true, hour),
+  ahead: wait("Waiting for the item ahead", false, 15 * 60_000, "retry"),
+  policy: wait("Waiting for policy on main"),
+  branch_update: wait("Waiting for the branch update"),
+  rate_limit: wait("Waiting for GitHub quota"),
+  push_outage: wait("Waiting to push"),
+};
+export type MergeReason = keyof typeof MERGE_WAITS;
 
 function queued(line: string, shared = false) {
   return { ...wait(line, shared), onQueueDeadline: "ask" as const };
@@ -76,6 +103,7 @@ export type CloseoutWaitReason = keyof typeof CLOSEOUT_WAITS;
 
 export const WAIT_REASONS = {
   ...CLOSEOUT_WAITS,
+  ...MERGE_WAITS,
   start_request: reminder("Waiting for a person to start the work"),
   head_approval: reminder("Waiting for approval of the commit"),
   blocked: wait("blocked by another issue"),

@@ -23,7 +23,6 @@ import type { ItemDriver, StuckWork } from "./http-contracts";
 type Payload = {
   verificationWaitRunId?: string;
   checkHold?: string;
-  mergeWait?: { message?: string; at?: number };
   usageLimitUntil?: number;
 };
 
@@ -39,14 +38,6 @@ function parkedJobWait(
       since: capacity.since,
       text: capacity.reason ?? "Waiting for a runner",
     };
-  if (payload.mergeWait) {
-    const { message, at } = payload.mergeWait;
-    return {
-      reason: "merge_wait",
-      since: typeof at === "number" ? at : job.createdAt,
-      text: typeof message === "string" ? message : "Waiting for merge",
-    };
-  }
   const check = payload.checkHold && checks.get(payload.checkHold);
   if (check && check.probeJobId !== job.id)
     return { reason: "check_hold", since: job.createdAt, text: check.line };
@@ -141,6 +132,7 @@ export function* itemDriversSteps(
           ?.find(
             (row) =>
               row.itemState === state &&
+              row.detail.pausedAt === undefined &&
               row.reason !== "item_clock" &&
               row.reason !== sources.holds.get(id)?.reason,
           );

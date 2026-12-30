@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { JOB_KIND } from "../../src/core";
-import { listJobs } from "../../src/db";
+import { listJobs, mergeWaitsSteps } from "../../src/db";
 import { createFetchGitHubClient } from "../../packages/plugin-github/src/github";
 import { type Proof } from "./harness";
 
@@ -61,13 +61,15 @@ export default {
         );
       await proof.waitFor(`rate limit ${wait} parks the merge`, async () => !!(await parked()));
       const job = await parked();
+      const id = (job?.payload as { itemId: string })?.itemId;
+      const record = id ? (await proof.store.run((q) => mergeWaitsSteps(q, [id]))).get(id) : null;
       proof.expect(
         `rate limit ${wait}: the merge waits for the reset plus 30 s and keeps its attempts`,
         job !== undefined &&
           job.attempts === 0 &&
           job.runAt < resetAt + 90_000 &&
-          (job.payload as { mergeWait?: { message?: string } }).mergeWait?.message ===
-            `Waiting for GitHub's API rate limit to reset at ${clock} UTC`,
+          record?.reason === "rate_limit" &&
+          record.line === `Waiting for GitHub's API rate limit to reset at ${clock} UTC`,
         job,
       );
       await proof.store.run((q) =>

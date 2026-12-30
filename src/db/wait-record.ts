@@ -1,5 +1,5 @@
 import { itemOwnerScopeRowSteps } from "./runner-eligibility";
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { jsonField } from "./json-text";
 import { itemStateSinceSql } from "./item-state-since";
 import { QUEUE_WAITS, WAIT_REASONS, type WaitReason, type WorkItemState } from "../core";
@@ -9,7 +9,10 @@ import type { waitRecord } from "./schema-pg";
 export type WaitRecord = typeof waitRecord.$inferSelect;
 type Wait = Pick<WaitRecord, "itemId" | "reason"> &
   Partial<
-    Pick<WaitRecord, "line" | "detail" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline">
+    Pick<
+      WaitRecord,
+      "since" | "line" | "detail" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline"
+    >
   >;
 
 export function* recordWaitSteps(
@@ -44,12 +47,12 @@ export function* recordWaitSteps(
       : wait.deadlineAt === undefined
         ? rule.deadlineAfter === null
           ? null
-          : now + rule.deadlineAfter
+          : (wait.since ?? now) + rule.deadlineAfter
         : wait.deadlineAt;
   const detail =
     deadlineAt === null
       ? (wait.detail ?? {})
-      : { ...wait.detail, durationMs: queueMs ?? Math.max(1, deadlineAt - now) };
+      : { ...wait.detail, durationMs: queueMs ?? Math.max(1, deadlineAt - (wait.since ?? now)) };
   const [row] = yield* q.all(
     q.orm
       .insert(w)
@@ -58,7 +61,7 @@ export function* recordWaitSteps(
         itemState: owner.state as WorkItemState,
         line,
         detail,
-        since: now,
+        since: wait.since ?? now,
         lookAt,
         deadlineAt,
         atDeadline: queue ?? wait.atDeadline ?? rule.atDeadline,
@@ -105,12 +108,24 @@ export function* dueWaitsSteps(q: Q, now: number) {
   );
 }
 
-export function* clearWaitSteps(q: Q, itemId: string, reason: WaitReason | null, now: number) {
+export function* clearWaitSteps(
+  q: Q,
+  itemId: string,
+  reason: WaitReason | null,
+  now: number,
+  keepCi = false,
+) {
   const { waitRecord: w, question } = q.t;
   const rows = yield* q.all(
     q.orm
       .delete(w)
-      .where(and(eq(w.itemId, itemId), reason === null ? undefined : eq(w.reason, reason)))
+      .where(
+        and(
+          eq(w.itemId, itemId),
+          reason === null ? undefined : eq(w.reason, reason),
+          keepCi ? ne(w.reason, "ci") : undefined,
+        ),
+      )
       .returning(),
   );
   for (const { questionId } of rows) {
@@ -171,7 +186,7 @@ export function* updateWaitSteps(
   q: Q,
   row: WaitRecord,
   patch: Partial<
-    Pick<WaitRecord, "questionId" | "lookAt" | "deadlineAt" | "atDeadline" | "detail">
+    Pick<WaitRecord, "detail" | "since" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline">
   >,
 ) {
   const w = q.t.waitRecord;

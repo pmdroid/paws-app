@@ -1,3 +1,4 @@
+import { mergeWaitsSteps } from "../db";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../core";
@@ -125,8 +126,11 @@ describe("a push outage", () => {
       expect(job.attempts).toBe(0);
       expect(job.payload).toMatchObject({
         pushOutage: REPOSITORY,
-        mergeWait: { reason: "push_outage" },
       });
+      const itemId = (job.payload as { itemId: string }).itemId;
+      expect((await db.run((q) => mergeWaitsSteps(q, [itemId]))).get(itemId)?.reason).toBe(
+        "push_outage",
+      );
     }
     for (const name of ["a", "b", "c"]) {
       expect((await getWorkItem(db, `item-${name}`))?.state).toBe("running");
