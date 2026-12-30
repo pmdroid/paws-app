@@ -15,6 +15,10 @@ import {
   insertQueuedItem,
   listOutbox,
   listQueuePositions,
+  listWaitsSteps,
+  openQuestionRowSteps,
+  holdForRunnerSetup,
+  releaseRunnerSetupHoldSteps,
   putWorkspaceUser,
   queueWaitSince,
   saveItemHolds,
@@ -26,7 +30,9 @@ import {
 import type { SessionUpdate } from "../src/core";
 import { noteQueued, noteWaits, type WaitNoteState } from "../src/loop/wait-notes";
 import { dispatch } from "../src/scheduler";
-import { Orchestrator } from "../src/loop";
+import { sweepLiveness } from "../src/liveness";
+import { answerPg } from "./questions";
+import { Orchestrator, questionEffects } from "../src/loop";
 import { createLiveStatusProvider } from "../src/dashboard";
 import { eq } from "drizzle-orm";
 import { describePglite, insertWorkItem, seed } from "./pglite-fixtures";
@@ -37,6 +43,45 @@ import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+
+async function queueQuestion(db: Db, itemId: string, now: number) {
+  await sweepLiveness(db, now, { pickup: ["queued"] });
+  const item = (await getWorkItem(db, itemId))!;
+  expect(item.state).toBe("queued");
+  return db.run((q) => openQuestionRowSteps(q, item.sessionId));
+}
+
+test.each(["no-runner", "sign-in-expired"] as const)(
+  "setup %s asks once and clears on release",
+  async (reason) => {
+    const { db, close } = await tempStore();
+    try {
+      await insertQueuedItem(db, { id: "waiting", now: NOW });
+      await holdForRunnerSetup(db, {
+        itemId: "waiting",
+        ownerUserId: null,
+        reason,
+        agent: "claude",
+        now: NOW + 100,
+      });
+      const pass = (now: number) => dispatch(db, { admission: workspaceAdmission(db), now });
+      await pass(NOW + 200);
+      const [wait] = await db.run((q) => listWaitsSteps(q, ["waiting"]));
+      expect(wait?.reason).toBe(reason === "no-runner" ? "runner_setup" : "sign_in");
+      expect(wait?.detail).not.toHaveProperty("agent");
+      expect(await queueQuestion(db, "waiting", NOW + DAY - 1)).toBeNull();
+      const ask = await queueQuestion(db, "waiting", NOW + DAY);
+      expect(ask?.body).toMatch(/runner|sign in/i);
+      await pass(NOW + DAY + 1);
+      expect((await queueQuestion(db, "waiting", NOW + DAY + 1))?.id).toBe(ask!.id);
+      await db.transaction((q) => releaseRunnerSetupHoldSteps(q, "waiting", NOW + DAY + 2));
+      expect(await pass(NOW + DAY + 3)).toEqual(["waiting"]);
+      expect(await queueQuestion(db, "waiting", NOW + DAY + 4)).toBeNull();
+    } finally {
+      await close();
+    }
+  },
+);
 
 function renameItem(db: Db, id: string, linearIdentifier: string): Promise<void> {
   return seed(db, (q) =>
@@ -119,6 +164,12 @@ test("a queued VM has a session wait without a slot position and the timeout use
     const latest = async (op: string) =>
       (await listOutbox(db, "session")).findLast((row) => row.op === op)?.payload as SessionUpdate;
     expect(await getQueuePosition(db, item.id)).toBeNull();
+    const [vmWait] = await db.run((q) => listWaitsSteps(q, [item.id]));
+    expect(vmWait).toMatchObject({
+      reason: "issue_vm",
+      line: starting,
+      deadlineAt: clock.now() + DAY,
+    });
     expect((await latest("linear.session.summary"))?.summary).toBe("PAS-1: " + starting);
 
     const reason = "Its issue VM goldbox can't take it: agent not signed in";
@@ -153,7 +204,8 @@ test("a queued VM has a session wait without a slot position and the timeout use
     await hold(starting);
     clock.advance(DAY);
     await noteQueued(state, [item.id]);
-    expect((await bodies("error")).join(" ")).toContain(starting);
+    expect(await bodies("error")).toEqual([]);
+    expect((await queueQuestion(db, item.id, clock.now()))?.body).toContain(starting);
   } finally {
     await close();
   }
@@ -191,9 +243,16 @@ test.each([true, false])(
       expect(current.find((row) => row.kind === "thought")?.body).toContain(reason);
       expect(current.find((row) => row.summary)?.summary).toContain(reason);
       expect(JSON.stringify(current)).not.toMatch(/in line|slot|items? ahead/);
-      clock.advance(DAY);
+      clock.advance(DAY - 1);
+      expect(await queueQuestion(db, "waiting", clock.now())).toBeNull();
+      clock.advance(1);
       await paws.reconcileExecution();
-      expect((await updates()).find((row) => row.kind === "error")?.body).toContain(reason);
+      const asked = await queueQuestion(db, "waiting", clock.now());
+      expect(asked?.body).toMatch(/owner/);
+      await applyWorkItemEvent(db, "busy", "cancel", { now: clock.now() });
+      await paws.reconcileExecution();
+      expect(await queueQuestion(db, "waiting", clock.now())).toBeNull();
+      expect(await db.run((q) => listWaitsSteps(q, ["waiting"]))).toEqual([]);
     } finally {
       await paws.shutdown();
       await close();
@@ -201,7 +260,7 @@ test.each([true, false])(
   },
 );
 
-test("a ready item waiting for a runner slot is queued once in Linear and fails after a day", async () => {
+test("a ready item waiting for a runner slot is queued once in Linear and asks after a day", async () => {
   const { db, close: closeDb } = await tempStore();
   const clock = new FakeClock(1_000);
   const orchestrator = new Orchestrator({
@@ -239,8 +298,29 @@ test("a ready item waiting for a runner slot is queued once in Linear and fails 
 
     clock.advance(2_000);
     await orchestrator.reconcileExecution();
-    expect((await getWorkItem(db, "waiting"))?.state).toBe("failed");
-    expect((await bodies("error")).some((body) => body.includes("within 24 hours"))).toBe(true);
+    const question = await queueQuestion(db, "waiting", clock.now());
+    expect(question?.body).toMatch(/slot|runner/);
+    expect(await bodies("error")).toEqual([]);
+    const answer = (body: string) =>
+      answerPg(
+        db,
+        {
+          sessionId: item.sessionId,
+          body,
+          deliveryId: body,
+          answeredBy: "owner",
+          now: clock.now(),
+        },
+        questionEffects(db, { now: clock.now() }),
+      );
+    expect((await answer("Keep waiting")).status).toBe("answered");
+    clock.advance(DAY - 1);
+    await orchestrator.reconcileExecution();
+    expect(await queueQuestion(db, "waiting", clock.now())).toBeNull();
+    clock.advance(1);
+    expect((await queueQuestion(db, "waiting", clock.now()))?.id).not.toBe(question!.id);
+    expect((await answer("Stop")).status).toBe("answered");
+    expect((await getWorkItem(db, "waiting"))?.state).toBe("cancelled");
   } finally {
     await orchestrator.shutdown();
     await closeDb();
@@ -290,10 +370,8 @@ test("the queued thought shows the place in line, and the start timeout comes fr
 
     clock.advance(2_000);
     await orchestrator.reconcileExecution();
-    expect((await getWorkItem(db, "waiting"))?.state).toBe("failed");
-    expect((await bodies("error")).some((body) => body.includes("PAS-1 within 2 hours"))).toBe(
-      true,
-    );
+    expect((await queueQuestion(db, "waiting", clock.now()))?.body).toMatch(/slot|runner/);
+    expect(await bodies("error")).toEqual([]);
   } finally {
     await orchestrator.shutdown();
     await closeDb();
