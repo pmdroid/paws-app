@@ -174,8 +174,9 @@ export class RunnerBlockedError extends Error {
 
 export class RunnerCapacityWait extends Error {
   override readonly name = "RunnerCapacityWait";
+  readonly runnerIds: readonly string[];
   constructor(
-    readonly runnerIds: readonly string[],
+    busy: readonly string[] | { ids: readonly string[]; names: readonly string[] },
     readonly holdMs?: number,
     rejections: readonly string[] = [],
     readonly modelWait = false,
@@ -185,13 +186,18 @@ export class RunnerCapacityWait extends Error {
     // Why: Closeout and the merge queue can't be held for a sign-in, so the wait carries the one that the requester has to give.
     readonly signIn?: AgentSignInNeed,
   ) {
+    const runnerIds = "ids" in busy ? busy.ids : busy;
+    const busyNames = "names" in busy ? busy.names : [];
     super(
       runnerIds.length
-        ? `Waiting for a free slot on runner ${runnerIds.join(", ")}`
+        ? busyNames.length
+          ? `Waiting for a free slot on runner ${busyNames.join(", ")}`
+          : "Waiting for a free runner slot"
         : rejections.length === 0 || rejections.some((entry) => entry.endsWith(": offline"))
-          ? `Waiting for a paired runner to come online${rejections.length ? ` (${rejections.join("; ")})` : ""}`
-          : `Waiting for a paired runner that can take this run (${rejections.join("; ")})`,
+          ? `Waiting for a runner to come online${rejections.length ? ` (${rejections.join("; ")})` : ""}`
+          : `Waiting for a runner that can take this run (${rejections.join("; ")})`,
     );
+    this.runnerIds = runnerIds;
   }
 }
 
@@ -221,13 +227,13 @@ export const HANG_ASK_AFTER = 3;
 export class AgentHungError extends Error {
   override readonly name = "AgentHungError";
   constructor(
-    readonly runnerId: string,
+    readonly runnerName: string,
     readonly runIds: readonly string[],
     readonly hangs: number,
     readonly minutes: number,
   ) {
     super(
-      `The agent hung ${hangs} times in a row after its first tool call on runner ${runnerId} (runs ${runIds.join(", ")}).`,
+      `The agent hung ${hangs} times in a row after its first tool call on ${runnerName} (runs ${runIds.join(", ")}).`,
     );
   }
 }

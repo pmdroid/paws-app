@@ -6198,7 +6198,7 @@ export class Orchestrator {
     error: AgentHungError,
   ): Promise<void> {
     const sessionId = this.questionSession(item);
-    const body = `The agent on runner ${error.runnerId} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
+    const body = `The agent on ${error.runnerName} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const version = (yield* getWorkItemSteps(q, item.id))?.version;

@@ -220,7 +220,7 @@ export {
   SavedWorkRewritten,
   transientRetryDelayMs,
 } from "./failure";
-export { mergeQueueLine, ordinal, queueLine } from "./queue-line";
+export { mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
 export {
   HOOK_EVENTS,
   HOOK_EVENT_LABELS,

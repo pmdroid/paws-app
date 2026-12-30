@@ -22,6 +22,7 @@ import {
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
+  isInRunnerScope,
   itemRunnerVerdictsSteps,
   SESSION_GRACE_MS,
   type PlacementRefusal,
@@ -1033,29 +1034,34 @@ for (const revoked of [false, true]) {
   });
 }
 
-test("placement reports every rejected runner and capacity waits include their reasons", async () => {
+test("placement reports every rejected runner and a wait includes only runners in scope", async () => {
   const placed = await placeItem();
   try {
     await setRunner(placed.db, "second", { revokedAt: placed.now() });
     await setAgentPolicy(placed.db, "own", { cooldownUntil: placed.now() + 60_000 });
-    const rejected: string[] = [];
+    const rejected: PlacementRefusal[] = [];
     expect(
       await placed.ids({
         role: "reviewer",
         purpose: "prepare",
-        onRejected: ({ runnerId, detail }) => rejected.push(`${runnerId}: ${detail}`),
+        onRejected: (refusal) => rejected.push(refusal),
       }),
     ).toEqual([]);
-    expect(rejected.toSorted()).toEqual([
+    const line = ({ runnerId, detail }: PlacementRefusal) => `${runnerId}: ${detail}`;
+    expect(rejected.map(line).toSorted()).toEqual([
       "lead: not-yours",
       "own: agent account quota cooldown",
       "pool-two: not-yours",
       "pool: not-yours",
       "second: revoked",
     ]);
-    const error = new RunnerCapacityWait([], undefined, rejected);
+    const error = new RunnerCapacityWait(
+      [],
+      undefined,
+      rejected.filter((row) => isInRunnerScope(row.eligibilityReason)).map(line),
+    );
     expect(error.message).toContain("own: agent account quota cooldown");
-    expect(error.message).toContain("second: revoked");
+    expect(error.message).not.toContain("second");
   } finally {
     await placed.close();
   }
