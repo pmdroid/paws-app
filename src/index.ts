@@ -381,7 +381,7 @@ import {
   type IssueVmBootstrapSource,
   type IssueVmDrivers,
 } from "./issue-vm";
-import { createAdmission, registerScheduler } from "./scheduler";
+import { createAdmission, registerRecoveryJobs, registerScheduler } from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -2980,6 +2980,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         run: (workspaceId, signal) =>
           findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
       });
+      await registerRecoveryJobs(created.jobs, () => attached.requestExecution());
       await registerScheduler(created.jobs, (signal) => attached.reconcileExecution(signal));
       await enqueueRunnerSetupChecks(store, Date.now());
       created.jobs.register("runner_setup.recheck", () => attached.recheckRunnerSetup());

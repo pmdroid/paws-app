@@ -1,6 +1,8 @@
+import { FakeClock } from "../src/core";
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
+  JobLoop,
   enqueueJobSteps,
   getRun,
   holdForRunnerSetupSteps,
@@ -11,7 +13,7 @@ import {
   setCurrentRun,
   takeRunnerSetupResumeSteps,
 } from "../src/db";
-import { dispatch } from "../src/scheduler";
+import { dispatch, registerRecoveryJobs } from "../src/scheduler";
 import { describePglite, insertWorkItem, seed, withoutForeignKeys } from "./pglite-fixtures";
 
 const now = 121_000;
@@ -109,6 +111,13 @@ describePglite((open) => {
         expect(await db.run((q) => releaseRunnerSetupHoldSteps(q, "item", now))).toBe(true);
       }
 
+      const jobs = new JobLoop(db, new FakeClock(now));
+      let requested = 0;
+      await registerRecoveryJobs(jobs, () => {
+        requested++;
+      });
+      await jobs.tick(["work.recovery"]);
+      expect(requested).toBe(expected === "lost" && scenario !== "runner setup" ? 1 : 0);
       const admitted = await dispatch(db, { now });
       expect(admitted).toEqual(expected === "lost" ? ["item"] : []);
       expect((await getRun(db, run.id))?.status).toBe(expected);

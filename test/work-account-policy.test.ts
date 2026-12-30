@@ -309,6 +309,23 @@ test("work needs its implementer and its reviewer signed in", async () => {
   expect(await missingFor(["claude", "codex"])).toBeNull();
 });
 
+test("a reviewer using the same agent with a different provider needs its own sign-in", async () => {
+  await onlyRequesterVm("api_key");
+  await requireTypes({});
+  const need = await db.run((q) =>
+    missingAgentAccountSteps(q, itemId, {
+      implementer: KEYS.opencode,
+      reviewer: { ...KEYS.opencode, provider: "south" },
+    }),
+  );
+  expect(need).toEqual({
+    reason: "no-agent-account",
+    agent: "opencode",
+    provider: "south",
+    forReviews: true,
+  });
+});
+
 test("a rule for one agent leaves the others alone", async () => {
   await onlyRequesterVm("subscription");
   await requireTypes({ claude: "api_key" });
