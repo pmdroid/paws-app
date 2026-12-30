@@ -21,7 +21,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { defaultGitExec, relayAccess, runGitHubGit } from "../git";
+import {
+  defaultGitExec,
+  GitCommandError,
+  gitFailureReason,
+  relayAccess,
+  runGitHubGit,
+} from "../git";
 import {
   RunnerCommandSchema,
   type RunnerCommand,
@@ -46,12 +52,25 @@ type NetworkOperation = {
 
 export type RunnerHandOver = { bundle: Buffer; sha: string };
 
+export class RepositoryTimeoutError extends Error {
+  constructor(
+    readonly command: string,
+    readonly minutes: number,
+    repository?: RepositoryId,
+  ) {
+    super(
+      `git ${command}${repository ? " for " + repository : ""} timed out after ${minutes} minutes`,
+    );
+  }
+}
+
 const queues = new Map<string, Promise<unknown>>();
 
 export function createRunnerRepositories(options: {
   root: string;
   home: string;
   readUrl(command: WorkCommand): Promise<string>;
+  timeout?: (ms: number) => AbortSignal;
   networkGit?: (input: NetworkOperation) => Promise<void>;
   snapshotFilter?: string;
   agentHome?: string;
@@ -85,7 +104,16 @@ export function createRunnerRepositories(options: {
         journalCaught(caughtError1, "runner-repositories.serialize", null);
         return undefined;
       })
-      .then(() => operation(key));
+      .then(() => operation(key))
+      .catch((error: unknown) => {
+        if (error instanceof RepositoryTimeoutError)
+          throw new RepositoryTimeoutError(error.command, error.minutes, repository);
+        if (error instanceof GitCommandError)
+          throw new Error(
+            `git ${commandName(error.args)} for ${repository}: ${gitFailureReason("", error).replace(/https?:\/\/[^\s]+/gi, "[redacted]")}`,
+          );
+        throw error;
+      });
     queues.set(key, pending);
     void pending
       .finally(() => {
@@ -103,38 +131,71 @@ export function createRunnerRepositories(options: {
       throw new Error("Repository work command is required");
     return command;
   }
-  const network = options.networkGit ?? runGitHubGit;
+  function commandName(args: string[]) {
+    let index = 0;
+    while (["--git-dir", "-C", "-c"].includes(args[index]!)) index += 2;
+    return args[index]!;
+  }
+  async function bounded<T>(
+    command: string,
+    parent: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<T>,
+  ) {
+    const minutes = command === "clone" || command === "fetch" ? 30 : 5;
+    const timeout = (options.timeout ?? AbortSignal.timeout)(minutes * 60_000);
+    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
+    try {
+      signal.throwIfAborted();
+      const result = await run(signal);
+      signal.throwIfAborted();
+      return result;
+    } catch (error) {
+      parent?.throwIfAborted();
+      if (timeout.aborted) throw new RepositoryTimeoutError(command, minutes);
+      throw error;
+    }
+  }
+  const network = (input: NetworkOperation) =>
+    bounded(input.operation, input.signal, (signal) =>
+      (options.networkGit ?? runGitHubGit)({ ...input, signal }),
+    );
   const execute = defaultGitExec();
-  const invoke = async (args: string[], signal?: AbortSignal) =>
-    (
-      await execute(
-        ["-c", "core.hooksPath=/dev/null", "-c", "transfer.fsckObjects=true", ...args],
-        {
-          cwd: options.root,
-          env: localEnv,
-          signal,
-        },
-      )
-    ).stdout;
-  async function spawnGit(
+  const invoke = (args: string[], parent?: AbortSignal) =>
+    bounded(
+      commandName(args),
+      parent,
+      async (signal) =>
+        (
+          await execute(
+            ["-c", "core.hooksPath=/dev/null", "-c", "transfer.fsckObjects=true", ...args],
+            {
+              cwd: options.root,
+              env: localEnv,
+              signal,
+            },
+          )
+        ).stdout,
+    );
+  function spawnGit(
     args: string[],
     input: { stdin?: string; env?: Record<string, string>; signal?: AbortSignal } = {},
   ) {
-    const child = Bun.spawn(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", ...args], {
-      cwd: options.root,
-      env: { ...localEnv, ...input.env },
-      stdin: input.stdin === undefined ? "ignore" : new TextEncoder().encode(input.stdin),
-      stdout: "pipe",
-      stderr: "pipe",
-      ...(input.signal ? { signal: input.signal } : {}),
+    return bounded(commandName(args), input.signal, async (signal) => {
+      const child = Bun.spawn(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", ...args], {
+        cwd: options.root,
+        env: { ...localEnv, ...input.env },
+        stdin: input.stdin === undefined ? "ignore" : new TextEncoder().encode(input.stdin),
+        stdout: "pipe",
+        stderr: "pipe",
+        signal,
+      });
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { code, stdout, stderr };
     });
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    input.signal?.throwIfAborted();
-    return { code, stdout, stderr };
   }
   async function firstParentCommits(
     mirror: string,
@@ -322,6 +383,7 @@ export function createRunnerRepositories(options: {
           ).trim() === "true";
       } catch (caughtError3) {
         signal?.throwIfAborted();
+        if (caughtError3 instanceof RepositoryTimeoutError) throw caughtError3;
         journalCaught(caughtError3, "runner-repositories.sync.trim", null);
       }
       if (!exists) rmSync(mirror, { recursive: true });
@@ -534,11 +596,14 @@ export function createRunnerRepositories(options: {
           const mainRef = `${ref}-main`;
           const checkpointHead = `${ref}-checkpoint`;
           const refs = [ref, ...(main ? [mainRef] : []), ...(restore ? [checkpointHead] : [])];
-          await invoke(["--git-dir", mirror, "update-ref", ref, base]);
+          await invoke(["--git-dir", mirror, "update-ref", ref, base], signal);
           try {
-            if (main) await invoke(["--git-dir", mirror, "update-ref", mainRef, main]);
+            if (main) await invoke(["--git-dir", mirror, "update-ref", mainRef, main], signal);
             if (restore)
-              await invoke(["--git-dir", mirror, "update-ref", checkpointHead, restore.sha]);
+              await invoke(
+                ["--git-dir", mirror, "update-ref", checkpointHead, restore.sha],
+                signal,
+              );
             signal?.throwIfAborted();
             let filtered = false;
             try {
@@ -548,6 +613,7 @@ export function createRunnerRepositories(options: {
               signal?.throwIfAborted();
               rmSync(snapshot, { force: true });
               rmSync(blobs, { force: true });
+              if (error instanceof RepositoryTimeoutError) throw error;
               journalCaught(error, "runner-repositories.prepare.filteredSnapshot", null);
               console.warn(
                 JSON.stringify({

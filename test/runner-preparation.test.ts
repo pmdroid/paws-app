@@ -19,7 +19,7 @@ async function fixture() {
   const deadlines: Array<{ at: number; controller: AbortController }> = [];
   const fetching = Promise.withResolvers<AbortSignal>();
   const finish = Promise.withResolvers<void>();
-  let expireLocal = false;
+  let localDelay = 0;
   function advance(ms: number) {
     clock.advance(ms);
     for (const { at, controller } of deadlines) if (at <= clock.now()) controller.abort();
@@ -28,7 +28,10 @@ async function fixture() {
     timeout(ms: number) {
       const controller = new AbortController();
       deadlines.push({ at: clock.now() + ms, controller });
-      if (expireLocal) advance(5 * 60_000);
+      if (ms === 5 * 60_000 && localDelay) {
+        advance(localDelay);
+        localDelay = 0;
+      }
       return controller.signal;
     },
   };
@@ -76,8 +79,8 @@ async function fixture() {
     advance,
     fetching: fetching.promise,
     finish,
-    expireLocal: () => {
-      expireLocal = true;
+    delayLocal: (ms: number) => {
+      localDelay = ms;
     },
   };
 }
@@ -113,8 +116,13 @@ test("Stop cancels a fetch without waiting for a command deadline", async () => 
 
 test("the local five minute limit leaves a healthy mirror intact", async () => {
   const f = await fixture();
-  f.expireLocal();
+  f.delayLocal(5 * 60_000);
   await expect(f.prepare()).rejects.toThrow(
     "git rev-parse for acme/widgets timed out after 5 minutes",
   );
+  f.delayLocal(5 * 60_000 - 1);
+  const retry = f.prepare();
+  await f.fetching;
+  f.finish.resolve();
+  expect((await retry).bundle).toBeTruthy();
 });
