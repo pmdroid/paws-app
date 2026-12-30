@@ -28,49 +28,10 @@ const hooks = z.object({
       command: text,
       timeoutSeconds: number,
       agents: names,
-      skill: text.nullable(),
     }),
   ),
   events: z.array(z.object({ id: event, label: text })),
-  skills: z.array(z.object({ name: text, agents: names })),
   limit: number,
-  limitBytes: number,
-});
-const source = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("npm"), package: text, subfolder: text.optional() }),
-  z.object({ kind: z.literal("git"), url: text, ref: text.optional(), subfolder: text.optional() }),
-  z.object({ kind: z.literal("upload"), folder: text }),
-]);
-const roots = z.object({ projects: z.record(text, z.object({ root: text })) });
-const skills = z.object({
-  skills: z.array(
-    z.object({
-      name: text,
-      source,
-      version: text,
-      sha256: text,
-      sizeBytes: number,
-      agents: names,
-      createdAt: number,
-      updatedAt: number,
-      removedAt: number.nullable(),
-    }),
-  ),
-  rollouts: z.array(
-    z.object({
-      name: text,
-      total: number,
-      upToDate: number,
-      installing: names,
-      waiting: z.array(z.object({ runner: text, tasks: number })),
-      outOfDate: names,
-      failed: names,
-    }),
-  ),
-  updates: z.record(text, text).optional(),
-  limitBytes: number,
-  projectRoots: roots.optional(),
-  notice: text.optional(),
 });
 const ci = z.object({
   ciFixAttempts: number,
@@ -119,7 +80,6 @@ const hookAction = z.discriminatedUnion("action", [
     event: z.preprocess((input) => (typeof input === "string" ? input.trim() : input), event),
     matcher: field,
     command: text.catch(""),
-    skill: field,
     agents: strings,
     timeoutSeconds: z.preprocess(
       (value) => (value === undefined || typeof value === "string" ? value : Number(value) || 0),
@@ -127,38 +87,6 @@ const hookAction = z.discriminatedUnion("action", [
     ),
   }),
 ]);
-const skillAction = z.object({
-  action: z.enum(["find", "add", "update", "agents", "remove"]),
-  name: field,
-  agents: strings,
-  paths: strings,
-  hooks: strings,
-  source: z
-    .union([
-      text,
-      z.object({ kind: z.literal("npm"), package: field, version: field, subfolder: field }),
-      z.object({ kind: z.literal("git"), url: field, ref: field, subfolder: field }),
-    ])
-    .optional()
-    .catch(undefined),
-});
-const foundHook = z.object({
-  id: text,
-  source: text,
-  event: event.nullable(),
-  label: text,
-  matcher: text.nullable(),
-  command: text,
-  timeoutSeconds: number,
-  reason: text.nullable(),
-});
-const foundSkill = z.object({
-  path: text,
-  name: text,
-  description: text,
-  added: flag,
-  hooks: foundHook.array(),
-});
 const uploadErrors = {
   ...write,
   ...unavailable,
@@ -197,39 +125,14 @@ export const workflowContracts = {
   changeHooks: route({
     method: "POST",
     path: "/api/settings/hooks",
-    summary: "Add or remove a hook, or upload its script",
+    summary: "Add or remove a hook",
     request: hookAction,
     responses: {
       200: hooks.extend({
         notice: text,
-        uploaded: z.object({ skill: text, path: text, command: text }).optional(),
       }),
       ...uploadErrors,
     },
-  }),
-  changeSkills: route({
-    method: "POST",
-    path: "/api/settings/skills",
-    summary: "Find, install or manage workspace skills",
-    request: skillAction,
-    responses: {
-      200: skills.extend({ found: foundSkill.array().optional() }),
-      ...uploadErrors,
-      502: errorBody,
-    },
-  }),
-  skills: route({
-    method: "GET",
-    path: "/api/settings/skills",
-    summary: "List skills and rollouts",
-    responses: { 200: skills, ...read },
-  }),
-  saveSkills: route({
-    method: "PUT",
-    path: "/api/settings/skills",
-    summary: "Update project skill roots",
-    request: z.object({ projectRoots: z.unknown().optional() }),
-    responses: { 200: skills, ...write },
   }),
   merging: route({
     method: "GET",

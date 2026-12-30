@@ -59,14 +59,9 @@ import {
   type RunnerRepositoryCommandResult,
   type RunnerInstalledAgent,
   type RunnerInstalledRuntime,
-  type RunnerInstalledSkill,
   type RunnerResult,
-  type RunnerSkill,
-  RUNNER_SKILL_BUNDLE_LIMIT,
   RunnerInstalledAgentsSchema,
   RunnerInstalledRuntimesSchema,
-  RunnerInstalledSkillsSchema,
-  RunnerSkillSchema,
   RunnerSignInsSchema,
 } from "../runner-protocol";
 import {
@@ -90,7 +85,6 @@ import { downloadRunnerInputs } from "./inputs";
 import {
   runnerOrigin,
   isIdentityRejected,
-  requestBytes,
   requestJson,
   requestStream,
   RunnerRequestError,
@@ -594,7 +588,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       return status();
     },
     async heartbeat(
-      skills?: readonly RunnerInstalledSkill[],
       runtimes?: readonly RunnerInstalledRuntime[],
       agents?: readonly RunnerInstalledAgent[],
       live?: readonly { runId: string; generation: number; renew?: false }[],
@@ -606,7 +599,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
         ...options.sampleHost?.(),
         ...(signIns === undefined ? {} : { signIns }),
       };
-      const reported = skills && RunnerInstalledSkillsSchema.parse(skills);
       const installed = runtimes?.length
         ? RunnerInstalledRuntimesSchema.parse(runtimes)
         : undefined;
@@ -617,7 +609,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       const packages = options.manageSystemPackages ? readPackageStatus(options.root) : undefined;
       const reply = await authenticated("/v1/heartbeat", "POST", {
         ...body,
-        ...(reported === undefined ? {} : { skills: reported }),
         ...(installed === undefined ? {} : { runtimes: installed }),
         ...(coding === undefined ? {} : { agents: coding }),
         ...(live === undefined ? {} : { live, liveAfter: observedAt }),
@@ -638,22 +629,6 @@ export function openRunnerDaemon(options: RunnerDaemonOptions) {
       if (response.observedAt !== undefined) observedAt = Math.max(observedAt, response.observedAt);
       if (live) tidyCredentials(live);
       return response;
-    },
-    async downloadSkill(skill: RunnerSkill): Promise<Uint8Array> {
-      const { name, version, sizeBytes } = RunnerSkillSchema.parse(skill);
-      const identity = paired();
-      const bytes = await requestBytes(
-        {
-          ...connection(identity),
-          path: `/v1/skills/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
-          method: "GET",
-        },
-        "application/gzip",
-        Math.min(sizeBytes, RUNNER_SKILL_BUNDLE_LIMIT),
-        5 * 60_000,
-      );
-      unchangedIdentity(identity);
-      return bytes;
     },
     async postHealth(result: RunnerHealthResult) {
       const body = RunnerHealthResultSchema.parse(result);

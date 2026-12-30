@@ -125,9 +125,8 @@ export function OwnValuesForm({
           <SettingsRow
             key={key}
             label={label}
-            hint={[help, typed && !choice && fallback && `Leave empty to use the ${fallback}.`]
-              .filter(Boolean)
-              .join(" ")}
+            help={help}
+            hint={typed && !choice && fallback && `Leave empty to use the ${fallback}.`}
           >
             <fieldset disabled={busy} className="min-w-0">
               <Field

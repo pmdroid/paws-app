@@ -80,6 +80,16 @@ export default [
     },
   },
   {
+    name: "settings-connections-access",
+    path: "/settings/connections",
+    api,
+    widths: [1440, 390],
+    ready: "#mcp-access-laptop",
+    async act(page) {
+      await page.locator("#mcp-access-laptop summary").click();
+    },
+  },
+  {
     name: "settings-connections-mcp",
     path: "/settings/connections",
     api,

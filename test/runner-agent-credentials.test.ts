@@ -217,7 +217,7 @@ async function withRunner(
 }
 
 const beat = (daemon: ReturnType<typeof openRunnerDaemon>) =>
-  daemon.heartbeat(undefined, undefined, undefined, []);
+  daemon.heartbeat(undefined, undefined, []);
 
 const command = (id: string, agent: "claude" | "codex" | "opencode" = "claude"): RunnerCommand => ({
   id,

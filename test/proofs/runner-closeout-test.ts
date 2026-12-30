@@ -96,14 +96,9 @@ export default {
               await assert.rejects(work.currentAsync(runId, 1), /fenced/);
               for (let beat = 0; beat < 3; beat++) {
                 now += RUNNER_LEASE_MS;
-                const reply = await work.heartbeat(
-                  paired.runnerId,
-                  {},
-                  undefined,
-                  undefined,
-                  undefined,
-                  [{ runId, generation: 2 }],
-                );
+                const reply = await work.heartbeat(paired.runnerId, {}, undefined, undefined, [
+                  { runId, generation: 2 },
+                ]);
                 assert.equal(reply.leases[0]?.expiresAt, now + RUNNER_LEASE_MS);
               }
               const result = await run(options);

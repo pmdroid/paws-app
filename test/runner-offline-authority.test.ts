@@ -239,12 +239,11 @@ async function fixture(options: { skewMs?: number; expiresInMs?: number } = {}) 
     daemon: {
       ...acceptedBundles(),
       status: () => paired,
-      async heartbeat(_skills, _runtimes, _agents, live, terminated) {
+      async heartbeat(_runtimes, _agents, live, terminated) {
         return remote("/v1/heartbeat", () =>
           paws.work.heartbeat(
             runnerId,
             { runnerVersion: "0.1.84" },
-            undefined,
             undefined,
             undefined,
             live,

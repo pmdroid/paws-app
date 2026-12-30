@@ -75,7 +75,7 @@ export function createExperimentalSettings() {
       : `<p class="settings-empty" role="status">${esc(text)}</p>`;
   const row = ({ id, key, label, hint, choice }: Switch, values: Flags) =>
     settingsRow(
-      { label, hint, controlId: id },
+      { label, help: hint, controlId: id },
       `${settingsChoice({
         kind: "toggle",
         id,

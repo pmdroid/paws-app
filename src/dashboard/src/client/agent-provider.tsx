@@ -41,15 +41,19 @@ export function ProviderPicker({
     <SettingsRow
       label={`Provider for ${agent}`}
       controlId={id}
-      hint={
+      help={
         picked === undefined
-          ? `Paws can’t get any of these packages here. Install a provider from a file first, then ${agent}.`
+          ? undefined
           : `${agent} runs its models through this provider. Its login or key is added after the installation. A paws.yaml can name another one.`
+      }
+      hint={
+        picked === undefined &&
+        `Paws can’t get any of these packages here. Install a provider from a file first, then ${agent}.`
       }
     >
       <select
         id={id}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={picked === undefined ? `${id}-hint` : undefined}
         value={picked ?? ""}
         disabled={disabled}
         onChange={(event) => pick(event.currentTarget.value)}
@@ -105,15 +109,15 @@ export function AgentDefaultProvider({
     <SettingsRow
       label="Default provider"
       controlId={id}
+      help={running ? `${label} works through it where a paws.yaml names no provider.` : undefined}
       hint={
-        running
-          ? `${label} works through it where a paws.yaml names no provider.`
-          : `${label} can’t work without a provider. Install one under Plugins, or pick one here.`
+        !running &&
+        `${label} can’t work without a provider. Install one under Plugins, or pick one here.`
       }
     >
       <select
         id={id}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={running ? undefined : `${id}-hint`}
         value={running?.id ?? ""}
         disabled={busy || choices.length === 0}
         onChange={(event) => void save(event.currentTarget.value)}

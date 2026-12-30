@@ -23,7 +23,6 @@ import {
   type AnyMessage,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { loadSettings } from "../config";
 import { agentRunner } from "../plugins";
 import { loadImplementationSkills } from "./skills";
 import { buildAgentPrompt, snapshotAgentInputs } from "./input-files";
@@ -102,15 +101,10 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         }
       : {}),
   };
-  const config = loadSettings(options.pawsRoot);
   if (options.role === "implementer" && !options.prepareOnly) {
-    const skills = await loadImplementationSkills({
-      config,
-      pawsRoot: options.pawsRoot,
+    const skills = loadImplementationSkills({
       worktree: options.worktreePath,
-      repository: options.repository,
       root: options.skillsRoot,
-      signal: options.signal,
     });
     guard.skillRoots = skills.roots;
     if (skills.prompt) preparedInput.prompt += `\n\n${skills.prompt}`;
@@ -160,7 +154,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     runDirectory: directory,
     turnHome: options.turnHome,
     sourceEnv,
-    skills: options.agentSkills,
     networkAccess: options.hostAccess === true && options.readOnly !== true,
     route,
   };
@@ -431,7 +424,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
         reply: options.reply,
         ...(options.startWork ? { startWork: options.startWork } : {}),
         publishArtifact: options.publishArtifact,
-        ...(options.withTestPermit ? { withTestPermit: options.withTestPermit } : {}),
         ...(options.closeoutProgress ? { closeoutProgress: options.closeoutProgress } : {}),
         artifactLimits: options.artifactLimits,
         context: {

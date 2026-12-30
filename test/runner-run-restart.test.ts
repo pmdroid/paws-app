@@ -449,14 +449,13 @@ test("a stopped reader cannot cancel, finish or publish after a successor attach
     const run = candidate.backend.forItem(f.item.id);
     await expect(run(f.options(abort.signal))).rejects.toBeInstanceOf(RunnerCapacityWait);
     await stopInstance(f.db, instanceId, Date.now());
-    successor = run({
-      ...f.options(stop.signal),
-      async testLane(lane) {
-        expect(lane.attached).toBe(true);
-        attached.resolve();
-        await publish.promise;
-      },
-    });
+    const successorRead = candidate.results.read;
+    candidate.results.read = async (...args) => {
+      attached.resolve();
+      await publish.promise;
+      return successorRead(...args);
+    };
+    successor = run(f.options(stop.signal));
     await attached.promise;
     await f.say(f.placed[0]!, 1, "After takeover.");
     await f.finish(f.placed[0]!);

@@ -572,7 +572,7 @@ describe.each(["source", "package"] as const)("Hetzner / %s", (kind) => {
     agentsSha256: "c".repeat(64),
   };
 
-  // Why: Skill hooks run scripts from the account homes, and noexec refuses them.
+  // Why: Agents run scripts and tools from their account homes, and noexec refuses them.
   test("all issue VM setup paths give account homes 256 MiB of temporary storage that can run scripts", () => {
     const { runnerBootstrap } = fixture().open(options, bootstrapConfig);
     for (const script of [

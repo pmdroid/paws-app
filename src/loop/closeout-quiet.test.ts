@@ -233,7 +233,7 @@ test("the repository limit reaches model and failed runner waits but protects bu
     const clock = new FakeClock(Date.now() + 1000);
     const { pair } = await workspaceWithRunners(db);
     const busy = await pair("Busy");
-    for (const id of ["model", "runner", "busy", "usage", "offline", "lane"]) {
+    for (const id of ["model", "runner", "busy", "usage", "offline"]) {
       const runId = await verify(db, id, clock.now());
       if (id === "usage")
         await startUsagePause(db, {
@@ -265,7 +265,7 @@ test("the repository limit reaches model and failed runner waits but protects bu
     const cancelled: string[] = [];
     const options = {
       limits: async () => ({ closeout_quiet_minutes: 30 }),
-      checksActivity: (id: string) => ({ running: true, since: clock.now(), busy: id === "lane" }),
+      checksActivity: () => ({ running: true, since: clock.now() }),
       waiting: async (id: { id: string }) => id.id === "offline",
       cancel: async (id: string) => {
         cancelled.push(id);

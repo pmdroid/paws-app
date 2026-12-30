@@ -156,7 +156,12 @@ test("previews a change and says why a check doesn't run", async () => {
     );
   open("acme/web");
   await shows("Which checks would run?");
-  expect(text()).toContain("max_lines and minChangedLines aren't checked");
+  expect(root.querySelector(".repo-preview [role=tooltip]")?.textContent).toContain(
+    "max_lines and minChangedLines aren't checked",
+  );
+  expect(root.querySelector(".repo-preview .ds-hint")?.textContent).toContain(
+    "skips checks that need line counts",
+  );
   root.querySelector("textarea")!.value = "docs/a.md\ndocs/b.md";
   root.querySelector<HTMLSelectElement>("select[name=route]")!.value = "small-docs";
   root

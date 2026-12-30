@@ -212,7 +212,7 @@ export function ProjectControls({ id, select, summary }: Props) {
               {timing?.sessionDone === "settled" && (
                 <Row
                   label="Quiet period"
-                  hint="Wait for a quiet pull request after CI turns green. Use 1 to 120 minutes."
+                  help="Wait for a quiet pull request after CI turns green. Use 1 to 120 minutes."
                 >
                   <div className="settings-number">
                     <input
@@ -236,11 +236,8 @@ export function ProjectControls({ id, select, summary }: Props) {
               <h2 className="ds-settings-section">Capacity</h2>
               <Row
                 label="Running issues"
-                hint={
-                  "Optional project limit across people and repositories. Leave empty to inherit " +
-                  (model.ceiling ? "the workspace maximum of " + max : "no maximum") +
-                  "."
-                }
+                hint={model.ceiling ? "Workspace maximum · " + max : "No workspace maximum"}
+                help="This limit covers everyone and every repository in the project. Leave it empty to inherit the workspace limit."
               >
                 <div className="settings-number">
                   <input
@@ -298,7 +295,7 @@ export function ProjectControls({ id, select, summary }: Props) {
               <summary>Workspace project ceiling</summary>
               <Row
                 label="Maximum per project"
-                hint="Leave empty for no workspace maximum. Each project can set a lower limit."
+                help="Leave empty for no workspace maximum. Each project can set a lower limit."
               >
                 <div className="settings-number">
                   <input

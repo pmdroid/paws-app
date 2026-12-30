@@ -196,7 +196,7 @@ export async function probedVms() {
       });
       const agents = [{ agent, version: "2.0.0", status }];
       await work.heartbeat(
-        ...([runnerId, {}, no, no, agents, no, no, no] as const),
+        ...([runnerId, {}, no, agents, no, no, no] as const),
         accounts as unknown as RunnerAccountCapability,
       );
     },

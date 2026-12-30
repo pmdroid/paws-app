@@ -18,7 +18,7 @@ import { OVERVIEW_API_PATH, parseOverviewResponse, type OverviewIssue } from "..
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import type { ItemState } from "../contract";
-import { waitReason, durationLabel, esc, skillVersionLabel, waitingLabel } from "./format";
+import { waitReason, durationLabel, esc } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { keyboardFooter, toolbar } from "./ui/design-markup";
 import { readCsrfToken } from "./csrf";
@@ -63,7 +63,6 @@ export type Runner = {
   unhealthy?: string | null;
   slots?: { used: number; total: number };
   running?: RunningSession[];
-  skills?: RunnerSkill[];
   runtimes?: RunnerRuntime[];
   codingAgents?: RunnerCodingAgent[];
 };
@@ -81,15 +80,6 @@ export type RunnerRuntime = {
   status: "installed" | "failed";
   error: string | null;
   reportedAt: number;
-};
-export type RunnerSkill = {
-  name: string;
-  version: string;
-  installedVersion: string | null;
-  state: "up_to_date" | "installing" | "out_of_date" | "failed";
-  error: string | null;
-  waiting?: number | null;
-  reportedAt: number | null;
 };
 export type StrayProcess = { pid: number; name: string; ageSeconds: number; cpuPercent: number };
 export type RunningSession = {
@@ -252,12 +242,7 @@ function runnerState(runner: Runner, now: number): RowTag[] {
 
 function runnerNotes(runner: Runner): RowTag[] {
   if (runner.status === "revoked") return [];
-  return [
-    ...(runner.skills?.some((skill) => skill.state === "failed")
-      ? [["bad", "Skill install failed"] as RowTag]
-      : []),
-    ...(runner.hostWarnings ?? []).map((line): RowTag => ["warn", line]),
-  ];
+  return [...(runner.hostWarnings ?? []).map((line): RowTag => ["warn", line])];
 }
 
 function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
@@ -643,7 +628,7 @@ function lineRailMarkup(
  <div class="line ov-tabs" role="group" aria-label="Machine details">${panels}</div>
  <div${active === "Resources" ? "" : " hidden"}>${usage}<p class="runner-rail-status">${status}</p></div>
  <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Issue VMs", inUse)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${advanced}</div>
- ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Skills and history</a>` : ""}</aside>`;
+ ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">History</a>` : ""}</aside>`;
 }
 
 export function vmHostRailMarkup(
@@ -694,42 +679,6 @@ export function runnerHistoryMarkup(usage: Usage[]): string {
   return `<table class="runner-history"><thead><tr><th>Started</th><th>Issue</th><th class="hide-phone">Agent</th><th class="hide-phone">Duration</th><th>Outcome</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-const SKILL_STATES: Record<RunnerSkill["state"], [string, string]> = {
-  up_to_date: ["ok", "Up to date"],
-  installing: ["running", "Installing"],
-  out_of_date: ["warn", "Out of date"],
-  failed: ["bad", "Install failed"],
-};
-
-export function runnerSkillsMarkup(skills: readonly RunnerSkill[], runner: string): string {
-  if (!skills.length)
-    return '<p class="muted">No skills registered. Admins add them in Workspace → Agent instructions.</p>';
-  const rows = skills
-    .map((skill) => {
-      const [tone, state] = SKILL_STATES[skill.state] ?? SKILL_STATES.installing;
-      const label = skill.waiting ? "Waiting" : state;
-      const pinned = skillVersionLabel(skill.version);
-      const has =
-        skill.installedVersion === null ? null : skillVersionLabel(skill.installedVersion);
-      const detail = skill.waiting
-        ? `${waitingLabel(skill.waiting, runner)}.${has && has !== pinned ? ` Has ${has} until they end.` : ""}`
-        : skill.state === "out_of_date" && has
-          ? `Has ${has}. Paws pins ${pinned}.`
-          : skill.state === "installing" && has && has !== pinned
-            ? `Has ${has} until no issue is using it.`
-            : skill.state === "installing" && skill.reportedAt === null
-              ? "Not reported by this runner yet."
-              : "";
-      const error =
-        skill.state === "failed"
-          ? `<p class="runner-skill-error" role="note">${esc(skill.error ?? "The runner did not report why.")}</p>`
-          : "";
-      return `<li class="runner-skill" data-skill-state="${esc(skill.state)}"><span class="runner-skill-name"><b>${esc(skill.name)}</b><span class="mono" title="${esc(skill.version)}">${esc(pinned)}</span></span><span class="runner-state ${tone}">${esc(label)}</span>${detail ? `<p class="muted">${esc(detail)}</p>` : ""}${error}</li>`;
-    })
-    .join("");
-  return `<ul class="runner-skill-list" role="list" aria-label="Installed skills">${rows}</ul>`;
-}
-
 export function runnerRuntimesMarkup(runtimes: readonly RunnerRuntime[]): string {
   if (!runtimes.length)
     return '<p class="muted">No runtimes installed yet. The runner installs a repository\'s mise runtimes when an item starts.</p>';
@@ -737,12 +686,12 @@ export function runnerRuntimesMarkup(runtimes: readonly RunnerRuntime[]): string
     .map((runtime) => {
       const failed = runtime.status === "failed";
       const error = failed
-        ? `<p class="runner-skill-error" role="note">${esc(runtime.error ?? "The runner did not report why.")}</p>`
+        ? `<p class="runner-tool-error" role="note">${esc(runtime.error ?? "The runner did not report why.")}</p>`
         : "";
-      return `<li class="runner-skill" data-runtime-status="${failed ? "failed" : "installed"}"><span class="runner-skill-name"><b>${esc(runtime.tool)}</b><span class="mono">${esc(runtime.version)}</span></span><span class="runner-state ${failed ? "bad" : "ok"}">${failed ? "Install failed" : "Installed"}</span>${error}</li>`;
+      return `<li class="runner-tool" data-runtime-status="${failed ? "failed" : "installed"}"><span class="runner-tool-name"><b>${esc(runtime.tool)}</b><span class="mono">${esc(runtime.version)}</span></span><span class="runner-state ${failed ? "bad" : "ok"}">${failed ? "Install failed" : "Installed"}</span>${error}</li>`;
     })
     .join("");
-  return `<ul class="runner-skill-list" role="list" aria-label="Installed runtimes">${rows}</ul>`;
+  return `<ul class="runner-tool-list" role="list" aria-label="Installed runtimes">${rows}</ul>`;
 }
 
 const PHASES: Record<RunningSession["phase"], [ItemState, string]> = {
@@ -978,11 +927,11 @@ export function runnerAgentsMarkup(runner: Pick<Runner, "name" | "codingAgents">
   const rows = (runner.codingAgents ?? [])
     .map(
       (entry) =>
-        `<li class="runner-skill" data-coding-agent="${esc(entry.agent)}"><span class="runner-skill-name"><b>${esc(entry.name)}</b><span class="mono">${esc(entry.version)}</span></span><span class="runner-state ${CODING_AGENT_STATE[entry.status][0]}">${CODING_AGENT_STATE[entry.status][1]}</span>${entry.error ? `<p class="runner-skill-error" role="note">${esc(entry.error)}</p>` : ""}</li>`,
+        `<li class="runner-tool" data-coding-agent="${esc(entry.agent)}"><span class="runner-tool-name"><b>${esc(entry.name)}</b><span class="mono">${esc(entry.version)}</span></span><span class="runner-state ${CODING_AGENT_STATE[entry.status][0]}">${CODING_AGENT_STATE[entry.status][1]}</span>${entry.error ? `<p class="runner-tool-error" role="note">${esc(entry.error)}</p>` : ""}</li>`,
     )
     .join("");
   return rows
-    ? `<ul class="runner-skill-list" role="list" aria-label="Agents on ${esc(runner.name)}">${rows}</ul>`
+    ? `<ul class="runner-tool-list" role="list" aria-label="Agents on ${esc(runner.name)}">${rows}</ul>`
     : '<p class="muted">No coding agents are installed on this runner yet.</p>';
 }
 
@@ -1080,17 +1029,6 @@ export function runnerDetailMarkup(
     : (runner.hostWarnings ?? [])
         .map((line) => `<p class="runner-note" data-runner-host-warning>${esc(line)}</p>`)
         .join("");
-  const skills =
-    revoked || runner.skills === undefined
-      ? ""
-      : block(
-          "skills",
-          "Skills",
-          runner.skills.length
-            ? `<span class="muted">${runner.skills.filter((skill) => skill.state === "up_to_date").length} of ${runner.skills.length} up to date</span>`
-            : "",
-          runnerSkillsMarkup(runner.skills, runner.name),
-        );
   const runtimes =
     revoked || runner.runtimes === undefined
       ? ""
@@ -1127,7 +1065,7 @@ export function runnerDetailMarkup(
     revoked || host
       ? ""
       : block("agents", "Agents", agentAccountsAside(runner, owns), runnerAgentsMarkup(runner))
-  }${skills}${runtimes}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
+  }${runtimes}${block("host", "Runner", "", runnerMetricsMarkup(metrics, view.now))}${
     metrics?.strayProcesses?.length
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
       : ""

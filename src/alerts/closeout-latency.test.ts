@@ -11,12 +11,7 @@ function historyEvent(itemId: string, version: number, event: string, at: number
   return { itemId, version, event, at, fromState: "verifying", toState: "verifying" };
 }
 
-type Check = [
-  start: number,
-  finish: number | null,
-  detail?: string,
-  test?: { files?: number; waitMinutes?: number },
-];
+type Check = [start: number, finish: number | null, detail?: string, test?: { files?: number }];
 
 function checks(
   db: Db,
@@ -53,8 +48,6 @@ function checks(
             ordinal,
             startedAt: turnEndedAt + start * MINUTE,
             finishedAt: finish === null ? null : turnEndedAt + finish * MINUTE,
-            laneWaitMs:
-              selection?.waitMinutes === undefined ? null : selection.waitMinutes * MINUTE,
             testSelection: selection
               ? { mode: "full", reasons: [], selected: 0, base: "base", files: selection.files }
               : null,
@@ -152,7 +145,7 @@ describeSharedPglite((store) => {
     const db = store();
     await accepted(db, 50, 1, NOW - 7 * HOUR);
     await accepted(db, 10, 22, NOW - MINUTE, [
-      [2, 12, undefined, { waitMinutes: 2 }],
+      [2, 12],
       [2, 12],
       [13, 16, "passed in the agent's turn at an earlier time"],
       [17, 17, "carried from old head"],
@@ -206,10 +199,10 @@ describeSharedPglite((store) => {
     },
   );
 
-  test("a ten-minute lane wait contributes to overhead and leaves two minutes of test time", async () => {
+  test("ten minutes without a check contribute to overhead and leaves two minutes of test time", async () => {
     const db = store();
     await accepted(db, 50, 1.5, NOW - 7 * HOUR, [[1, 1.5, undefined, { files: 10 }]]);
-    await accepted(db, 10, 12, NOW - MINUTE, [[0, 2, undefined, { files: 10, waitMinutes: 10 }]]);
+    await accepted(db, 10, 12, NOW - MINUTE, [[0, 2, undefined, { files: 10 }]]);
     const alerts = await latencyAlerts(db);
     expect(alerts).toEqual([
       expect.objectContaining({ id: "closeout_slow", severity: "warning" }),

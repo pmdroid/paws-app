@@ -1294,7 +1294,7 @@ test("a missing agent runtime refuses only the affected runner and reports the s
   }
 });
 
-test("a pinned implementer leaves a runner whose skills fault and disabled account leave no usable binding", async () => {
+test("a pinned implementer leaves a runner whose runtime fault and disabled account leave no usable binding", async () => {
   const placed = await placeItem();
   try {
     const at = placed.now();
@@ -1333,7 +1333,7 @@ test("a pinned implementer leaves a runner whose skills fault and disabled accou
       expect.objectContaining({
         runnerId: "second",
         code: "runner_fault",
-        detail: "runner can't read the agent account's skills folder",
+        detail: "the agent runtime is unavailable on this runner",
       }),
     );
     expect(rejected.every((refusal) => refusal.until === undefined)).toBe(true);

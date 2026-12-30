@@ -41,15 +41,13 @@ export const agentsWith = (
 
 export function agentChoices(
   agents: readonly InstalledAgent[] | null | undefined,
-  feature: "skills" | "hooks",
   chosen: readonly string[],
 ): string {
-  const name = feature === "skills" ? "skill" : "hook";
-  return `<div role="group" aria-label="Agents">${agentsWith(agents, feature)
+  return `<div role="group" aria-label="Agents">${agentsWith(agents, "hooks")
     .map((id) =>
       settingsChoice({
         kind: "checkbox",
-        name: `${name}-agent`,
+        name: "hook-agent",
         value: id,
         defaultChecked: chosen.includes(id),
         label: agentName(agents ?? [], id),
@@ -58,17 +56,14 @@ export function agentChoices(
     .join("")}</div>`;
 }
 
-/* Why: Empty when an installed agent can take the skill or hook, and otherwise says why none can be added. */
-export function noAgentFor(
-  agents: readonly InstalledAgent[] | null | undefined,
-  feature: "skills" | "hooks",
-): string {
+/* Why: Empty when an installed agent can take the hook, and otherwise says why none can be added. */
+export function noHookAgent(agents: readonly InstalledAgent[] | null | undefined): string {
   if (!agents)
-    return `<p class="settings-empty" role="status">The installed agents could not be loaded. Reload to add ${feature}.</p>`;
+    return `<p class="settings-empty" role="status">The installed agents could not be loaded. Reload to add hooks.</p>`;
   if (!agents.length) return addAgentNotice(true);
-  return agentsWith(agents, feature).length
+  return agentsWith(agents, "hooks").length
     ? ""
-    : `<p class="settings-empty" data-no-agent>No installed agent can use ${feature}.</p>`;
+    : `<p class="settings-empty" data-no-agent>No installed agent can use hooks.</p>`;
 }
 
 /* Why: Null when the list cannot be read. A page then keeps its saved choices and never calls them removed. */

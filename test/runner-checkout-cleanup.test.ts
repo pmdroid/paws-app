@@ -101,7 +101,6 @@ async function tornDownRun(state: string) {
       { runnerVersion: CURRENT_RUNNER_RELEASE },
       undefined,
       undefined,
-      undefined,
       [],
       [{ runId: run.id, generation: 1, commandId: command.id }],
     );

@@ -44,7 +44,7 @@ export function boundHeartbeat(
   work.heartbeat = async (...args) => {
     const runner = await db.run((q) => database.getRunnerSteps(q, args[0]));
     const bindings = runner ? await database.listAgentBindings(db, runner.workspaceId) : [];
-    args[8] = {
+    args[7] = {
       protocol: RUNNER_MEMORY_ACCOUNT_PROTOCOL,
       bindings: bindings
         .filter((b) => b.runnerId === args[0])

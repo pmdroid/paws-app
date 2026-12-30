@@ -529,8 +529,6 @@ import {
   saveWorkItemRepositoryQuestionSteps,
   getPullRequestDraft,
   drainInstanceCommands,
-  releaseTestPermit,
-  takeTestPermit,
   listRunsSteps,
   itemFiledIssuesSteps,
   type Job,
@@ -914,7 +912,6 @@ import {
   runnerWaitReason,
   type RunnerWaitQuestion,
 } from "./runner-wait";
-import { TEST_LANE_ACTIVITY, waitForTestLane } from "./test-lane";
 import { createRepositoryGit } from "./repository-git";
 import { readFixDiff, settleReviewEscapes } from "./review-escapes";
 import { acceptedReviewEvent, recordAcceptedFindings } from "./review-findings";
@@ -1071,7 +1068,6 @@ export type OrchestratorOptions = {
     commandsGone?(q: Q, itemId: string, since: number): Steps<boolean>;
   };
   runnerWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
-  testLaneWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   admission?: ItemAdmission;
   journal?: (line: string) => void;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
@@ -5251,7 +5247,6 @@ export class Orchestrator {
       previous?.finishedAt != null && previous.base === base ? await savedReport(head) : undefined;
     const testRetries = priorReport && previous ? sessionTestRetries(priorReport, previous) : [];
     const runnerChecks = new Map<string, Promise<string | undefined>>();
-    const laneWaits = new Map<string, number>();
     let carriedProbes: Promise<string[]> | undefined;
     let turned: readonly string[] = [];
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
@@ -5295,10 +5290,6 @@ export class Orchestrator {
             policy,
             assertCurrent,
             report: (body) => report(body),
-            recordLaneWait: (id, elapsed) => {
-              const stepKey = `${commit}:${id}`;
-              laneWaits.set(stepKey, (laneWaits.get(stepKey) ?? 0) + elapsed);
-            },
             rulesFirst,
             rulecheckScheduled: rulecheckScheduled && commit !== base,
             rulecheckMode,
@@ -5405,12 +5396,6 @@ export class Orchestrator {
       item.id,
       () => this.now(),
       this.options.closeoutLogs,
-      (stepHead, id) => {
-        const stepKey = `${stepHead}:${id}`;
-        const elapsed = laneWaits.get(stepKey);
-        laneWaits.delete(stepKey);
-        return elapsed;
-      },
     );
     const publishing = this.closeoutEvidence()?.objects?.()
       ? publishingCloseoutProgress(recorded, (paths) => this.pushCloseoutEvidence(item, paths))
@@ -5701,7 +5686,6 @@ export class Orchestrator {
       policy: GitCommitPolicy | undefined;
       assertCurrent: () => Promise<void>;
       report: (body: string) => void;
-      recordLaneWait: (id: string, elapsed: number) => void;
       fromCi?: readonly string[];
       carried?: readonly string[];
       since?: CiSince;
@@ -5721,8 +5705,11 @@ export class Orchestrator {
     let reason = "remote execution is unavailable";
     if (runner) {
       await assertCurrent();
-      const lane = this.testLane(item, input, skipped, deps.signal);
-      await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent, lane.need);
+      const testNeed = () => this.testNeed(item, input, skipped);
+      await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent, testNeed);
+      const current = await this.candidateAt(item);
+      if (current !== null && current !== head && current !== input.verified)
+        throw new Error("Verification belongs to an obsolete candidate or run");
       input.report(`Running the Closeout checks for ${item.key} on its runner at ${short}.`);
       const draft = await this.savedDraft(item.id);
       const checksRunId = `checks-command-${itemPathId(item)}-${short}-1${probe}`;
@@ -5740,9 +5727,8 @@ export class Orchestrator {
           worktreePath: runnerWorkspace(this.runnerWaitState(), checksRunId),
           pawsRoot: this.options.pawsRoot,
           checkpoint: false,
-          closeoutProgress: this.runnerCloseoutHook(item, head, lane.finished),
-          testLane: lane.wait,
-          testNeed: lane.need,
+          closeoutProgress: this.runnerCloseoutHook(item, head),
+          testNeed,
           onEvent: () => {
             const activity = this.checksActivity.get(item.id);
             if (activity) activity.since = this.now();
@@ -5775,9 +5761,7 @@ export class Orchestrator {
           result = await runner({ ...options, ...trusted });
         } finally {
           this.checksActivity.delete(item.id);
-          await lane.release();
         }
-        if (lane.failed !== undefined) throw lane.failed;
         if (input.rulecheck && result.closeoutReport)
           result = {
             ...result,
@@ -5840,8 +5824,6 @@ export class Orchestrator {
           return;
         }
       } catch (error) {
-        await lane.release();
-        if (lane.failed !== undefined) throw lane.failed;
         await assertCurrent();
         if (deps.signal?.aborted || error instanceof RunnerCapacityWait || recoveryBudgetIn(error))
           throw error;
@@ -5859,162 +5841,33 @@ export class Orchestrator {
     return reason;
   }
 
-  private testLane(
+  private async candidateAt(item: WorkItemRecord): Promise<string | null> {
+    const { repo, ref } = await this.itemHead(item);
+    if (this.storedCandidates()) return /^[0-9a-f]{40}$/.test(ref) ? ref : null;
+    return (await git(["-C", repo, "rev-parse", ref])).trim();
+  }
+
+  private async testNeed(
     item: WorkItemRecord,
-    input: {
-      base: string;
-      head: string;
-      verified?: string;
-      stepId: string | undefined;
-      assertCurrent: () => Promise<void>;
-      report: (body: string) => void;
-      recordLaneWait: (id: string, elapsed: number) => void;
-    },
+    { base, head }: { base: string; head: string },
     skipped: readonly string[],
-    signal: AbortSignal | undefined,
-  ): {
-    wait: NonNullable<RunAgentOptions["testLane"]>;
-    need: NonNullable<RunAgentOptions["testNeed"]>;
-    release(): Promise<void>;
-    finished(id: string): Promise<void>;
-    failed: unknown;
-  } {
-    const runs = new Set<string>();
-    const tests = new Set<string>();
-    let changed: readonly string[] | undefined;
-    let waitedOn: string | null | undefined;
-    const stepId = input.stepId;
-    const waitingTests = new Map<string, number>();
-    const endWait = (now: number, ids: Iterable<string> = waitingTests.keys()) => {
-      for (const id of ids) {
-        const startedAt = waitingTests.get(id);
-        if (startedAt === undefined) continue;
-        input.recordLaneWait(id, Math.max(0, now - startedAt));
-        waitingTests.delete(id);
-      }
-    };
-    const need = { cpus: 0, memoryGb: 0 };
-    let sized = false;
-    const testIds = async () => {
-      const { repo } = await this.itemHead(item);
-      if (changed === undefined) {
-        const listed = await trustedChangedPaths(repo, input.base, input.head);
-        if (listed.ok) changed = listed.paths;
-      }
-      const routed = {
+  ): Promise<{ checks: string[]; cpus: number; memoryGb: number } | null> {
+    const { repo } = await this.itemHead(item);
+    const listed = await trustedChangedPaths(repo, base, head);
+    const changed = listed.ok ? listed.paths : undefined;
+    const checks = (
+      (await mainTestChecks(repo, changed, base, undefined, {
         route: await this.closeoutRoute(item.id),
-        base: input.base,
-        head: input.head,
-      };
-      const atBase = await mainTestChecks(repo, changed, input.base, undefined, routed);
-      sized = atBase !== null;
-      const checks = (
-        atBase ??
-        (await mainTestChecks(repo, changed, undefined, undefined, routed)) ??
-        []
-      ).filter((check) => !skipped.includes(check.id));
-      tests.clear();
-      for (const check of checks) tests.add(check.id);
-      need.cpus = Math.max(0, ...checks.map((check) => check.resources.cpus));
-      need.memoryGb = Math.max(0, ...checks.map((check) => check.resources.memory_gb));
-      return checks.length > 0;
+        base,
+        head,
+      })) ?? []
+    ).filter((check) => !skipped.includes(check.id));
+    if (checks.length === 0) return null;
+    return {
+      checks: checks.map((check) => check.id),
+      cpus: Math.max(...checks.map((check) => check.resources.cpus)),
+      memoryGb: Math.max(...checks.map((check) => check.resources.memory_gb)),
     };
-    const candidateAt = async () => {
-      const { repo, ref } = await this.itemHead(item);
-      if (this.storedCandidates()) return /^[0-9a-f]{40}$/.test(ref) ? ref : null;
-      return (await git(["-C", repo, "rev-parse", ref])).trim();
-    };
-    const lane = {
-      failed: undefined as unknown,
-      need: async () => ((await testIds()) && sized ? { checks: [...tests], ...need } : null),
-      finished: async (id: string) => {
-        endWait(this.now(), [id]);
-        if (!tests.delete(id) || tests.size > 0) return;
-        for (const runId of runs) await releaseTestPermit(this.store, runId, this.now(), true);
-        runs.clear();
-      },
-      release: async () => {
-        endWait(this.now());
-        if (!(signal?.reason instanceof PawsShutdown))
-          for (const runId of runs) await releaseTestPermit(this.store, runId, this.now());
-        runs.clear();
-      },
-      wait: async ({
-        runId,
-        runnerId,
-        runner,
-        attached,
-        hold,
-      }: Parameters<NonNullable<RunAgentOptions["testLane"]>>[0]) => {
-        if (lane.failed !== undefined) throw lane.failed;
-        runs.add(runId);
-        if (attached) {
-          if (await testIds())
-            await takeTestPermit(this.store, { runId, runnerId, now: this.now(), ...need });
-          return;
-        }
-        try {
-          await waitForTestLane({
-            runner,
-            needed: async () => {
-              await input.assertCurrent();
-              const at = await candidateAt();
-              waitedOn ??= at;
-              if (at !== waitedOn || (at !== null && at !== input.head && at !== input.verified))
-                throw new Error("Verification belongs to an obsolete candidate or run");
-              return testIds();
-            },
-            take: () => takeTestPermit(this.store, { runId, runnerId, now: this.now(), ...need }),
-            release: () => releaseTestPermit(this.store, runId, this.now()),
-            hold,
-            holder: async (holder) => {
-              const run = await this.store.run((q) => getRunSteps(q, holder));
-              const owner = run && (await this.store.run((q) => getWorkItemSteps(q, run.itemId)));
-              return owner?.key ?? holder;
-            },
-            waiting: async (reason) => {
-              const now = this.now();
-              if (reason) {
-                for (const id of tests) waitingTests.set(id, waitingTests.get(id) ?? now);
-              } else endWait(now);
-              const activity = this.checksActivity.get(item.id);
-              if (activity) {
-                activity.since = this.now();
-                if (reason) activity.commands.add(TEST_LANE_ACTIVITY);
-                else activity.commands.delete(TEST_LANE_ACTIVITY);
-              }
-              if (reason) input.report(reason);
-              if (stepId)
-                await this.store.transaction((q) =>
-                  setRunningCloseoutStepDetailSteps(
-                    q,
-                    item.id,
-                    input.head,
-                    stepId,
-                    reason,
-                    this.now(),
-                  ),
-                );
-            },
-            now: () => this.now(),
-            sleep: (ms) =>
-              waitWithoutAwake(
-                this.runnerWaitState(),
-                item.id,
-                "runner",
-                ms,
-                signal,
-                this.options.testLaneWait?.sleep,
-              ),
-            ...this.options.testLaneWait,
-          });
-        } catch (error) {
-          lane.failed = error;
-          throw error;
-        }
-      },
-    };
-    return lane;
   }
 
   private async waitForTaskRunner(
@@ -9474,7 +9327,6 @@ export class Orchestrator {
             since: activity.since,
             running: activity.commands.size > 0,
             resultAt: activity.resultAt,
-            busy: activity.commands.has(TEST_LANE_ACTIVITY),
           }
         );
       },
@@ -10659,15 +10511,10 @@ export class Orchestrator {
     }
   }
 
-  private runnerCloseoutHook(
-    item: WorkItemRecord,
-    head: string,
-    finished?: (id: string) => Promise<void>,
-  ): CloseoutProgressHook {
+  private runnerCloseoutHook(item: WorkItemRecord, head: string): CloseoutProgressHook {
     return {
       record: async (progress) => {
         if (progress.head !== head) return;
-        if (progress.type === "finished") await finished?.(progress.id);
         const activity = this.checksActivity.get(item.id);
         if (activity && progress.type !== "output") {
           activity.since = this.now();

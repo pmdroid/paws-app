@@ -354,38 +354,31 @@ export async function probeRunnerDaemon(
         talking.close();
       }
       assert.throws(() => openRunnerDaemon({ ...config, conversationConcurrency: 17 }));
-      const reported = {
-        name: "impeccable",
-        version: "2.5.0",
-        sha256: "a".repeat(64),
-        status: "pending" as const,
-        waiting: 2,
-      };
       const runtime = { tool: "node", version: "22", status: "installed" as const };
       const agent = { agent: "claude" as const, version: "2.0.0", status: "current" as const };
       const sent = heartbeatBodies.length;
-      await configured.heartbeat([reported]);
-      await configured.heartbeat([reported], [runtime]);
-      await configured.heartbeat([reported], [runtime], [agent]);
-      const inventory = { ...host, skills: [reported], runtimes: [runtime], agents: [agent] };
+      await configured.heartbeat();
+      await configured.heartbeat([runtime]);
+      await configured.heartbeat([runtime], [agent]);
+      const inventory = { ...host, runtimes: [runtime], agents: [agent] };
       assert.deepEqual(heartbeatBodies.slice(sent), [
-        { ...host, skills: [reported] },
-        { ...host, skills: [reported], runtimes: [runtime] },
+        host,
+        { ...host, runtimes: [runtime] },
         inventory,
       ]);
       const refused = heartbeatBodies.length;
       denyHeartbeat = true;
       await assert.rejects(
-        configured.heartbeat([reported], [runtime], [agent]),
+        configured.heartbeat([runtime], [agent]),
         (error) => error instanceof RunnerRequestError && error.status === 403,
       );
       denyHeartbeat = false;
       assert.deepEqual(heartbeatBodies.slice(refused), [inventory]);
       const cursorStart = heartbeatBodies.length;
       heartbeatResponse = { leases: [], fenced: [], observedAt: 1234 };
-      await configured.heartbeat(undefined, undefined, undefined, []);
+      await configured.heartbeat(undefined, undefined, []);
       heartbeatResponse = { leases: [], fenced: [] };
-      await configured.heartbeat(undefined, undefined, undefined, []);
+      await configured.heartbeat(undefined, undefined, []);
       assert.deepEqual(heartbeatBodies.slice(cursorStart), [
         { ...host, live: [], liveAfter: 0 },
         { ...host, live: [], liveAfter: 1234 },

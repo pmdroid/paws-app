@@ -11,7 +11,6 @@ import {
   onTmpfs,
   RUNNER_ACCOUNT_HOMES,
   RUNNER_WORK_ROOT,
-  RUNNER_SKILLS_ENV,
   runnerAccountBindings,
   runnerAgentCredentials,
 } from "../runner-execution";
@@ -241,7 +240,6 @@ export async function runRunnerCli(
         home: process.env.HOME ?? "/var/lib/paws-agent",
         signal: abort.signal,
         resume: args[2] === "--resume",
-        ...(process.env[RUNNER_SKILLS_ENV] ? { skills: process.env[RUNNER_SKILLS_ENV] } : {}),
       });
       abort.signal.throwIfAborted();
       return 0;

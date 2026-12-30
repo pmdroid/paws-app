@@ -73,24 +73,6 @@ const runners = [
       ),
     ],
     codingAgents: [claude, codex],
-    skills: [
-      {
-        name: "release-notes",
-        version: "1.4.0",
-        installedVersion: "1.4.0",
-        state: "up_to_date",
-        error: null,
-        reportedAt: minutes(4),
-      },
-      {
-        name: "api-review",
-        version: "2.0.1",
-        installedVersion: "2.0.0",
-        state: "out_of_date",
-        error: null,
-        reportedAt: minutes(4),
-      },
-    ],
     runtimes: [
       {
         tool: "node",

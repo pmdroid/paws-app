@@ -168,7 +168,7 @@ async function capacity(mixed: boolean) {
   });
   await work.acknowledge(busyRunner, "cancel-other");
   workNow = Date.now;
-  await work.heartbeat(busyRunner, {}, undefined, undefined, undefined, [
+  await work.heartbeat(busyRunner, {}, undefined, undefined, [
     { runId: otherRun.id, generation: 1 },
   ]);
   for (const id of [freeRunner, ...spareRunners]) await work.heartbeat(id);

@@ -73,7 +73,7 @@ const ACCOUNT_REFUSAL_CODES: Partial<
   busy: "account_concurrency_limit",
   exhausted: "quota_cooldown",
   model: "model_not_offered",
-  "runner-fault": "runner_fault",
+  "runtime-unavailable": "runner_fault",
 };
 
 export function accountRefusalCode(refusal: AccountRefusal): PlacementRefusalCode {
@@ -333,7 +333,7 @@ export function* resolveRunnerAccountSteps(
         readiness.reason === "busy"
           ? "account at its concurrency limit"
           : BINDING_REASON_TEXT[readiness.reason],
-      code: readiness.reason === "runtime-unavailable" ? "runner-fault" : readiness.reason,
+      code: readiness.reason,
       ...(readiness.until !== null ? { until: readiness.until } : {}),
       ...(readiness.reason === "exhausted"
         ? {

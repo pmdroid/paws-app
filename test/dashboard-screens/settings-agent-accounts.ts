@@ -119,6 +119,15 @@ export default [
   { ...screen, name: "settings-agent-accounts" },
   {
     ...screen,
+    name: "settings-agent-accounts-usage-help",
+    act: async (page: Page) => {
+      await page.locator('[data-account-id="A1"] [data-settings-help="usage"] button').hover();
+      await page.locator('[data-account-id="A1"] [role="tooltip"]:visible').waitFor();
+    },
+    widths: [1440, 390],
+  },
+  {
+    ...screen,
     name: "settings-agent-accounts-plugin-missing",
     widths: [1440, 390],
     api: api([claude, sample], true, bundledAgents.slice(1)),

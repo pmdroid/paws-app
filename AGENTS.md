@@ -115,7 +115,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
 | `src/runner-coordinator`         | Runner service composition and the private enrollment address         |
 | `src/runner-daemon`              | Runner connection, durable state and work dispatch                    |
-| `src/runner-execution`           | Execution broker, jobs, processes, skills, spool and supervisor       |
+| `src/runner-execution`           | Execution broker, jobs, processes, spool and supervisor               |
 | `src/runner-health`              | Runner health commands and observations                               |
 | `src/runner-health-runtime`      | Runtime health probes on the runner                                   |
 | `src/runner-helpers`             | Runner helper commands and their lifecycle                            |
@@ -140,9 +140,8 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/server`                     | HTTP server, route composition and GitHub connection flows            |
 | `src/server-status`              | Setup, preview and doctor HTTP contracts                              |
 | `src/session-mirror`             | Source plugin session mirror: event delivery and acts sent back       |
-| `src/settings`                   | Settings API for agents, merge policy, hooks and skills               |
+| `src/settings`                   | Settings API for agents, merge policy and hooks                       |
 | `src/shared-storage`             | Shared storage mode: database, envelope key and bucket checks         |
-| `src/skills`                     | Skill discovery, sources, bundles, hooks and updates                  |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |

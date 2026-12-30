@@ -112,7 +112,7 @@ test("an address that isn't on the plugin's own site is refused", () => {
     expect(changed({ clone })).toBeNull();
 });
 
-/* Why: These mean github.com itself: sign-in, skills, and the repositories of Paws' own releases, documents and policy schema. */
+/* Why: These mean github.com itself: sign-in, and the repositories of Paws' own releases, documents and policy schema. */
 const GITHUB_ITSELF = [
   "auth/",
   "closeout-spec/schema/manifest.json",
@@ -121,7 +121,6 @@ const GITHUB_ITSELF = [
   "onboarding/github-setup.ts",
   "provisioning/bootstrap.ts",
   "provisioning/release.ts",
-  "skills/",
   "workspace/",
 ];
 

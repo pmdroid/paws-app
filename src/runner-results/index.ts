@@ -28,7 +28,6 @@ import {
   storedRunnerAnswerSteps,
   storedRunnerEventSteps,
   unansweredRunnerQuestionsSteps,
-  releaseTestPermitSteps,
   runCommitPublishedSteps,
   type Steps,
   type Q,
@@ -88,7 +87,6 @@ export function* recordRunnerResultSteps(
     payload: input.payload,
     receivedAt: at,
   });
-  if (command.type === "run") yield* releaseTestPermitSteps(q, input.runId, at);
   const drained =
     result.failureReason === "out_of_memory" &&
     (yield* drainRunnerOutOfMemorySteps(q, {

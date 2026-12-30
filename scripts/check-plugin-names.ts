@@ -56,11 +56,6 @@ export const ALLOWED: readonly AllowedName[] = [
   { path: `${CLIENT}/setup-screen.ts`, name: "GitHub", reason: SIGN_IN },
   { path: `${CLIENT}/workspace.ts`, name: "GitHub", reason: SIGN_IN },
   {
-    path: `${CLIENT}/skills.ts`,
-    name: "GitHub",
-    reason: "A skill is read from a public GitHub address, without the plugin.",
-  },
-  {
     path: `${CLIENT}/mcp-connections-settings.ts`,
     name: "Claude",
     reason: "The example command of a client that connects to Paws.",

@@ -398,7 +398,7 @@ for (const [kind, program] of [
         );
         const installedPrograms: RunnerInstalledAgent[] = [];
         const beat = (agents: RunnerInstalledAgent[], bindings: (typeof held)[] = []) =>
-          work.heartbeat("box", {}, undefined, undefined, agents, undefined, undefined, undefined, {
+          work.heartbeat("box", {}, undefined, agents, undefined, undefined, undefined, {
             protocol: 3,
             bindings,
           });
