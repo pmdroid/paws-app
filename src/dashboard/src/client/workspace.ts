@@ -2,9 +2,9 @@ import { initializeAccountSettings } from "./account-settings";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
 import { setWorkspaceReader } from "./workspace-identity";
-import { initializeIssueViewPreference } from "./issue-view-preference";
+import { loadPersonalAppearance } from "./appearance";
 import { journalCaught } from "../journal";
-import { setSettingsAdmin, type SettingsPage } from "./settings-pages";
+import { setSettingsAdmin, setPersonalAgents, type SettingsPage } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import type { CodeHostGuide } from "../../../plugins";
 import { setRunningCodeHost } from "./running-code-host";
@@ -14,6 +14,7 @@ import { renderSetupScreen } from "./setup-screen";
 import { errorBanner } from "./page-states";
 
 type BrowserSession = {
+  workspacePays?: boolean;
   codeHostMissing?: boolean;
   userId?: string;
   role: string;
@@ -69,6 +70,7 @@ export async function initializeWorkspaceAccess(page: () => SettingsPage | null)
   } finally {
     if (!ready) {
       setWorkspaceReader("");
+      loadPersonalAppearance();
       signedInWorkspace = null;
       setSettingsAdmin(false);
     }
@@ -140,6 +142,8 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     session.workspaces.find((workspace) => workspace.id === session.workspaceId)?.name ?? null;
   setRunningCodeHost(session.codeHost, session.mode === "local");
   setSettingsAdmin(session.role === "admin");
+  setPersonalAgents(session.workspacePays !== true, true);
+  loadPersonalAppearance();
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
@@ -174,11 +178,9 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
     local,
     codeHostMissing: session.codeHostMissing === true,
   });
-  if (local) initializeIssueViewPreference(account);
-  else
-    initializeAccountSettings(account, { ...session, workspace: named }, () =>
-      signOut(session.csrfToken),
-    );
+  initializeAccountSettings(account, { ...session, workspace: named, local }, () =>
+    signOut(session.csrfToken),
+  );
   showWorkspaceSettingsPage(page());
   return true;
 }
@@ -187,12 +189,7 @@ export function showWorkspaceSettingsPage(page: SettingsPage | null): void {
   for (const section of document.querySelectorAll<HTMLElement>(
     "#workspace-access [data-settings-page]",
   ))
-    section.hidden =
-      section.dataset.settingsPage !== page &&
-      !(page === "agent-accounts" && section.id === "account-settings");
-  document
-    .querySelector("#account-settings")
-    ?.classList.toggle("profile-only", page === "agent-accounts");
+    section.hidden = section.dataset.settingsPage !== page;
   settingsPageShown(page);
 }
 

@@ -6043,6 +6043,7 @@ div:has(> #content .costs-page) {
 @import "./work-shell.css";
 @import "./issue-browser.css";
 @import "./remaining-pages.css";
+@import "./personal-settings.css";
 @import "./work-pages.css";
 @import "./operations.css";
 @import "./repositories.css";

@@ -20,6 +20,11 @@ export function setWorkspaceReader(value: string, signedIn = false, localOwner =
   signedInReader = value;
 }
 
+export function preferenceKey(name: string): string {
+  const { workspaceId, userId } = workspaceScope();
+  return name + "." + JSON.stringify([workspaceId, userId]);
+}
+
 export function workspaceUserId(): string | null {
   return signedInReader.startsWith("[")
     ? ((JSON.parse(signedInReader) as (string | null)[])[0] ?? "")

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { bundledAgents, sampleAgent } from "../installed-agents-fixture";
 import { providerKey } from "../provider-key-fixture";
-import { statusApi, type Screen } from "./screen";
+import { standaloneSession, statusApi, type Screen } from "./screen";
 
 const now = "2026-10-07T20:15:00.000Z";
 const at = (time: string) => Date.parse(time);
@@ -161,10 +161,27 @@ export default [
     ...screen,
     name: "settings-agent-accounts-workspace-pays",
     widths: [1440, 1024, 390],
-    ready: "[data-workspace-pays]",
+    ready: ".account-summary",
     api: {
       ...api([claude, codex]),
-      "/api/setup": { workspacePays: true },
+      "/api/auth/session": { ...standaloneSession, workspacePays: true },
+      "/api/setup": {
+        workspacePays: true,
+        role: "admin",
+        codeHost: true,
+        agent: true,
+        issueVmAllowance: true,
+        issueVms: true,
+        delegated: true,
+      },
+      "/api/settings/plugins": { entries: [] },
+      "/api/mcp-connections": { connections: [] },
+      "/api/settings/issue-vm/own-spend": {
+        month: "2026-10",
+        spentUsd: 1.73,
+        monthlyLimitUsd: 150,
+      },
+      "/api/runners/issue-vms": { vms: [], allowance: { inUse: 1, limit: 2, grantEndsAt: null } },
     },
   },
 ] satisfies Screen[];

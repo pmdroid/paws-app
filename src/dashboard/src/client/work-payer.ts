@@ -10,7 +10,7 @@ import {
 } from "./provider-keys";
 import { routeHref } from "./route";
 import { settingsStatus } from "./settings-markup";
-import { settingsAreEditable } from "./settings-pages";
+import { setPersonalAgents, settingsAreEditable } from "./settings-pages";
 import { renderMarkup } from "./theme";
 import { settingsRow, settingsSection } from "./ui/design-markup";
 import { workspaceReader } from "./workspace-identity";
@@ -139,6 +139,8 @@ export function mountWorkPayer(root: HTMLElement, engine: string) {
     ]);
     known = listed?.agents ?? known;
     view = ok ? { ...(data as View), agents: known } : undefined;
+    if (current() && view)
+      setPersonalAgents(view.payer === "member", known?.length ? true : undefined);
     paint(ok ? message : (data.error ?? "Could not load who pays."), failed || !ok, editing);
   }
   async function run(work: () => Promise<void>) {
