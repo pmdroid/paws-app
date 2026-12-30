@@ -23,7 +23,7 @@ test("the runner installer installs the coding agents from their plugins' lockfi
     child.exited,
   ]);
   expect(stdout + stderr).not.toContain("skipped");
-  expect(stderr).toMatch(/Ran 13 tests[\s\S]*\nOK\n?$/);
+  expect(stderr).toMatch(/Ran 14 tests[\s\S]*\nOK\n?$/);
   expect(code).toBe(0);
 }, 90_000);
 
