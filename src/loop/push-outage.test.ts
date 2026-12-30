@@ -1,7 +1,7 @@
-import { mergeWaitsSteps } from "../db";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { JOB_KIND } from "../core";
+import { sweepLiveness } from "../liveness";
+import { FakeClock, JOB_KIND } from "../core";
 import {
   beginImplementRun,
   claimNextJob,
@@ -11,12 +11,14 @@ import {
   getWorkItem,
   insertQueuedItem,
   listOpenQuestions,
+  mergeWaitsSteps,
   type Db,
 } from "../db";
 import { CodeHostError } from "../plugins";
 import { findOpenQuestion, getQuestion } from "../questions";
 import {
   PUSH_OUTAGE_QUESTION_MS,
+  PUSH_OUTAGE_HOLD_MS,
   askAboutPushOutage,
   holdPush,
   parkForPushOutage,
@@ -72,21 +74,22 @@ async function attempt(
   db: Db,
   now: number,
   pushes: (jobId: number) => "refused" | "works",
+  repository = REPOSITORY,
 ): Promise<{ id: number; pushed: boolean; held?: boolean } | null> {
   const job = await claim(db, now);
   if (!job) return null;
   try {
-    await holdPush(db, REPOSITORY, job.id);
+    await holdPush(db, repository, job.id);
     if (pushes(job.id) === "refused")
       throw new Error("push failed", { cause: new CodeHostError("push_outage", DENIED) });
-    await pushWorked(db, REPOSITORY, now);
+    await pushWorked(db, repository, now);
     await setJob(db, job.id, { status: "done" });
     return { id: job.id, pushed: true };
   } catch (caught) {
     const error = pushOutageCause(caught);
     if (!error) throw caught;
     const outage = await pushRefused(db, {
-      repository: REPOSITORY,
+      repository,
       error,
       jobId: job.id,
       installationUrl: "https://github.com/settings/installations/2",
@@ -137,6 +140,84 @@ describe("a push outage", () => {
       expect(await findOpenQuestion(db, `ses-${name}`)).toBeNull();
     }
     expect(await listOpenQuestions(db)).toEqual([]);
+  });
+
+  test("a probe and held pushes wait for their own retry deadlines across repeated refusals", async () => {
+    const { db, jobs } = await lane();
+    const clock = new FakeClock(100);
+    const park = () => attempt(db, clock.now(), () => "refused");
+    await park();
+    await park();
+    await park();
+    const waits = () => db.run((q) => mergeWaitsSteps(q, ["item-a", "item-b", "item-c"]));
+    const before = await waits();
+    const first = clock.now() + MINUTE;
+    const hold = clock.now() + PUSH_OUTAGE_HOLD_MS;
+    for (const [itemId, due] of [
+      ["item-a", first],
+      ["item-b", hold],
+      ["item-c", hold],
+    ] as const)
+      expect(before.get(itemId)).toMatchObject({
+        reason: "push_outage",
+        lookAt: due,
+        deadlineAt: due,
+        atDeadline: "retry",
+      });
+    clock.advance(MINUTE - 1);
+    await sweepLiveness(db, clock.now(), { pickup: ["running"] });
+    expect(await claim(db, clock.now())).toBeNull();
+    expect(await waits()).toEqual(before);
+    clock.advance(1);
+    expect(await park()).toMatchObject({ id: jobs[0], held: false });
+    const next = clock.now() + 2 * MINUTE;
+    await sweepLiveness(db, clock.now(), { pickup: ["running"] });
+    expect((await waits()).get("item-a")).toMatchObject({
+      since: 100,
+      deadlineAt: next,
+      lookAt: next,
+      atDeadline: "retry",
+    });
+    expect((await getJob(db, jobs[0]))?.runAt).toBe(next);
+    await setJob(db, jobs[1], { runAt: clock.now() });
+    expect(await park()).toMatchObject({ id: jobs[1], held: true });
+    expect((await waits()).get("item-b")?.deadlineAt).toBe(hold + MINUTE);
+    expect((await getPushOutage(db, REPOSITORY))?.probeJobId).toBe(jobs[0]);
+    expect(await listOpenQuestions(db)).toEqual([]);
+  });
+
+  test("success clears the running probe and its held items without releasing another repository", async () => {
+    const { db, jobs } = await lane();
+    const clock = new FakeClock(100);
+    await attempt(db, clock.now(), () => "refused");
+    await attempt(db, clock.now(), () => "refused");
+    clock.advance(1);
+    await attempt(db, clock.now(), () => "refused", "acme/other");
+    clock.advance(MINUTE - 1);
+    expect(await attempt(db, clock.now(), () => "works")).toEqual({ id: jobs[0], pushed: true });
+    const left = await db.run((q) => mergeWaitsSteps(q, ["item-a", "item-b", "item-c"]));
+    expect([...left.keys()]).toEqual(["item-c"]);
+    expect(left.get("item-c")?.deadlineAt).toBe(clock.now() + 1);
+    expect((await getJob(db, jobs[1]))?.runAt).toBe(clock.now());
+    expect((await getJob(db, jobs[2]))?.runAt).toBe(clock.now() + 1);
+  });
+
+  test("a late park cannot restore a cleared outage or claim another worker's job", async () => {
+    const { db, jobs } = await lane();
+    const clock = new FakeClock(100);
+    await attempt(db, clock.now(), () => "refused");
+    const outage = (await getPushOutage(db, REPOSITORY))!;
+    const stale = (await claim(db, clock.now()))!;
+    const active = (await claim(db, clock.now()))!;
+    await pushWorked(db, REPOSITORY, clock.now());
+    expect(await parkForPushOutage(db, active, outage, clock.now())).toBe("parked");
+    expect((await getJob(db, jobs[2]))?.runAt).toBe(clock.now());
+    clock.advance(MINUTE);
+    const replacement = (await claim(db, clock.now()))!;
+    expect(replacement.id).toBe(stale.id);
+    expect(await parkForPushOutage(db, stale, outage, clock.now())).toBe("lost");
+    expect((await getJob(db, stale.id))?.lockedBy).toBe(replacement.lockedBy);
+    expect((await db.run((q) => mergeWaitsSteps(q, ["item-a", "item-b", "item-c"]))).size).toBe(0);
   });
 
   test("one probe retries after 1, 2 and 5 minutes, then every 10 minutes", async () => {
