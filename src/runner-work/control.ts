@@ -56,7 +56,6 @@ import {
   recordCommandAccountSteps,
   providerAccountSteps,
   getRunProfileSteps,
-  recordRunHooksSteps,
   recordRunnerAccountCapabilitySteps,
   recordRunnerAgentsSteps,
   recordRunnerConversationsSteps,
@@ -537,22 +536,6 @@ export function createRunnerWork(options: {
       now: at,
     });
     yield* deleteRunnerWorkGrantsSteps(q, command.runId);
-    if (command.type !== "checks")
-      yield* recordRunHooksSteps(q, {
-        runId: command.runId,
-        runnerId: command.runnerId,
-        hooks:
-          command.type === "run" && agentFacts(q, command.profile.agent)?.hooks
-            ? [
-                { name: "Paws Closeout", event: "stop" },
-                ...(command.hooks ?? []).map((hook) => ({
-                  name: hook.command,
-                  event: hook.event,
-                })),
-              ]
-            : [],
-        at,
-      });
     if (beforeDispatch) yield* beforeDispatch(q);
     if (item.state === "queued")
       yield* applyWorkItemEventSteps(q, item.id, "dispatched", { now: at });

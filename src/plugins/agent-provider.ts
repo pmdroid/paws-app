@@ -55,13 +55,8 @@ export function validateAgentProvider(
     typeof provider.restoresSessions !== "boolean"
   )
     throw new Error(`Incomplete agent provider "${name}".`);
-  if (
-    typeof provider.hooks !== "boolean" ||
-    ![null, "command", "session"].includes(provider.review)
-  )
-    throw new Error(
-      `"${name}" doesn't say whether it takes hooks and how it reviews. Install a version made for this Paws.`,
-    );
+  if (![null, "command", "session"].includes(provider.review))
+    throw new Error(`"${name}" doesn't say how it reviews. Install a version made for this Paws.`);
   if (provider.reviewCommand !== undefined && provider.review !== "session")
     throw new Error(`"${name}" names a review command, but it doesn't review in a session.`);
   const { inference } = provider;

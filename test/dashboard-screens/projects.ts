@@ -46,14 +46,14 @@ export default [
     name: "project-inherited",
     path: "/projects/settings/platform",
     api,
-    ready: ".project-controls .ws-layout",
+    ready: ".project-controls .repo-flag.blocked",
     widths: [1440, 390],
   },
   {
     name: "project-reset",
     path: "/projects/settings/dash",
     api,
-    ready: ".project-controls .ws-layout",
+    ready: ".project-controls .repo-flag.ready",
     widths: [1440, 390],
     async act(page) {
       await page.getByRole("button", { name: "Clear overrides" }).click();

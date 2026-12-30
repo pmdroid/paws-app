@@ -27,7 +27,6 @@ const RUNNER_INPUT_SCHEMAS = new Set([
   "RunnerCheckpointBotSchema",
   "RunnerCommitPolicySchema",
   "RunnerProfileSchema",
-  "RunnerHookSchema",
   "RunnerRuntimeSchema",
   "RunnerRuntimesSchema",
   "RunnerPromptContextSchema",

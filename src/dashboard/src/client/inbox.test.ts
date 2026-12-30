@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { fullStatusFixture, overviewOf } from "../../test/fixtures";
 import { conversations } from "./inbox";
-import { showsBoard } from "./board-view";
+import { showsBacklog, showsBoard } from "./board-view";
 
 test("only the unfiltered Issues route defaults to Board, retaining repository and project links", () => {
   const route = { view: "issues", id: null } as const;
@@ -47,4 +47,15 @@ test("a question and its updates share a thread, and only a new event changes it
   expect(current().signature).toBe(key);
   item.message.id = 2;
   expect(current().signature).not.toBe(key);
+});
+test("direct backlog links show proposal actions without dropping advanced list filters", () => {
+  expect(showsBacklog("?state=backlog&owner=mine&project=p&q=test")).toBe(true);
+  for (const query of [
+    "?state=active",
+    "?state=backlog&view=list",
+    "?state=backlog&repo=web",
+    "?state=backlog&preview=PAWS-21",
+    "?state=backlog&sort=Title",
+  ])
+    expect(showsBacklog(query)).toBe(false);
 });

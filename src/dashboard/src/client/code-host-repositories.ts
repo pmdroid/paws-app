@@ -1,3 +1,5 @@
+import { ArrowRight } from "lucide-react";
+import { actionStyle, icon } from "./work-pages";
 import { journalCaught } from "../journal";
 import { renderMarkup } from "./theme";
 import { ago, esc } from "./format";
@@ -38,7 +40,8 @@ type Catalog = {
 export type SetupHost = Pick<
   CodeHostSetupGuide,
   "id" | "label" | "app" | "hosts" | "permissionsUrl"
->;
+> &
+  Partial<Pick<CodeHostSetupGuide, "steps">>;
 
 /* Security: The browser only goes to the code host's own sites. */
 function hostUrl({ hosts, label }: SetupHost, value = ""): string {
@@ -56,21 +59,30 @@ export function initializeCodeHostRepositories(
   localOwner = false,
 ) {
   const { label, app } = host;
+  const setup = root.hasAttribute("data-setup-github");
   const ownPage = routePath({ view: "workspace", page: "plugins", plugin: host.id });
   const connectionHint = `Paws opens pull requests with its ${app}.`;
-  const accessHint = `Select the repositories Paws can work on.${localOwner ? "" : " Every member can start work on every repository you choose."}`;
+  const scope =
+    host.steps?.repositories.hint ?? "Every member can start work on every repository you choose.";
+  const accessHint = localOwner
+    ? "Select the repositories Paws can work on."
+    : `Select the repositories Paws can work on. ${scope}`;
   // Why: A local Paws has no sign-in page. Opening its dashboard again gives the owner a session.
   const [signInPath, signInLabel] = localOwner
     ? [dashboardPath(ownPage), "Open this page again"]
     : ["/auth/github", "Sign in again"];
   const section = document.createElement("section");
   section.id = "code-host-repositories";
+  const connection = settingsRow(
+    { label: "Connection", hint: connectionHint },
+    '<div data-status role="status"></div><div class="settings-buttons" data-actions hidden></div><div data-feedback role="alert" hidden></div>',
+  );
+  const targets = '<div data-access role="alert" hidden></div><div data-repository-editor></div>';
   renderMarkup(
     section,
-    `<div>${settingsSection("Repositories")}${settingsRow(
-      { label: "Connection", hint: connectionHint },
-      '<div data-status role="status"></div><div class="settings-buttons" data-actions hidden></div><div data-feedback role="alert" hidden></div>',
-    )}<div data-access role="alert" hidden></div><div data-repository-editor></div></div>`,
+    setup
+      ? `<div>${targets}<details class="ob-detail" data-setup-connection open><summary>Connection settings</summary><div data-host-credentials></div>${connection}</details></div>`
+      : `<div>${settingsSection("Repositories")}${connection}${targets}</div>`,
   );
   root.append(section);
   const status = section.querySelector<HTMLElement>("[data-status]")!;
@@ -78,6 +90,12 @@ export function initializeCodeHostRepositories(
   const feedback = section.querySelector<HTMLElement>("[data-feedback]")!;
   const access = section.querySelector<HTMLElement>("[data-access]")!;
   const editor = section.querySelector<HTMLElement>("[data-repository-editor]")!;
+  const connectionPanel = section.querySelector<HTMLDetailsElement>("[data-setup-connection]");
+  function showConnection() {
+    if (!connectionPanel) return;
+    connectionPanel.open = true;
+    root.dispatchEvent(new Event("paws:code-host-disconnected"));
+  }
   let catalog: Catalog | null = null;
   let requiresSignIn = false;
   let pending = false;
@@ -116,7 +134,7 @@ export function initializeCodeHostRepositories(
     for (const control of section.querySelectorAll<
       HTMLInputElement | HTMLButtonElement | HTMLSelectElement
     >("input,button,select"))
-      control.disabled = disabled;
+      if (!control.closest("[data-host-credentials]")) control.disabled = disabled;
     if (!disabled && catalog?.signedIn && editor.querySelector("form")) {
       if (editor.querySelector("[data-repository-rows]")) paintRows();
       else updateSelection();
@@ -172,6 +190,7 @@ export function initializeCodeHostRepositories(
         connected = false;
         catalog = null;
         renderMarkup(editor, "");
+        showConnection();
         paintActions();
       }
       throw new Error(
@@ -190,6 +209,7 @@ export function initializeCodeHostRepositories(
     connected = false;
     catalog = null;
     renderMarkup(editor, "");
+    showConnection();
     if (data.reconnect) {
       installRequired = false;
       showStatus(null, `Opening ${label} to reconnect…`);
@@ -220,7 +240,8 @@ export function initializeCodeHostRepositories(
       `${count} ${count === 1 ? "repository" : "repositories"} selected`;
     const button = editor.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     const removing = selection.length === 0 && (catalog?.mappings.length ?? 0) > 0;
-    button.textContent = removing ? "Remove all repository access" : "Save repository access";
+    const saveLabel = button.querySelector("[data-save-label]") ?? button;
+    saveLabel.textContent = removing ? "Remove all repository access" : "Save repository access";
     button.disabled =
       pending ||
       unavailable.length > 0 ||
@@ -242,30 +263,41 @@ export function initializeCodeHostRepositories(
     );
     const lastPage = Math.max(0, Math.ceil(repositories.length / PAGE_SIZE) - 1);
     page = Math.min(page, lastPage);
+    const groups = catalog.teams ?? [];
     const teams = (repository: string) =>
-      (catalog!.teams ?? [])
+      groups
         .map((team) =>
           settingsCheckbox(
             `name="mapping" data-repository="${esc(repository)}" value="${esc(team.id)}" aria-label="Match ${esc(repository)} to ${esc(team.name)}"`,
-            "Every member",
+            setup ? (groups.length === 1 ? "All members" : team.name) : "Every member",
             selection.some((entry) => entry.repository === repository && entry.teamId === team.id),
           ),
         )
         .join("");
+    const visible = repositories.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     renderMarkup(
       rows,
-      settingsTable({
-        label: "Repository choices",
-        columns: [{ label: "Repository" }, { label: "Visibility" }, { label: "Available to" }],
-        rows: repositories.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((repo) => ({
-          cells: [
-            esc(repo.repository),
-            repo.private ? "Private" : "Public",
-            `<div class="settings-buttons" role="group" aria-label="Members for ${esc(repo.repository)}">${teams(repo.repository)}</div>`,
-          ],
-        })),
-        empty: "No matching repositories.",
-      }),
+      setup
+        ? visible
+            .map((repo) =>
+              settingsRow(
+                { label: repo.repository, hint: repo.private ? "Private" : "Public" },
+                teams(repo.repository),
+              ),
+            )
+            .join("") || '<p class="ds-hint">No matching repositories.</p>'
+        : settingsTable({
+            label: "Repository choices",
+            columns: [{ label: "Repository" }, { label: "Visibility" }, { label: "Available to" }],
+            rows: visible.map((repo) => ({
+              cells: [
+                esc(repo.repository),
+                repo.private ? "Private" : "Public",
+                `<div class="settings-buttons" role="group" aria-label="Members for ${esc(repo.repository)}">${teams(repo.repository)}</div>`,
+              ],
+            })),
+            empty: "No matching repositories.",
+          }),
     );
     editor.querySelector<HTMLElement>("[data-page]")!.textContent =
       `${page * PAGE_SIZE + 1}–${Math.min((page + 1) * PAGE_SIZE, repositories.length)} of ${repositories.length} repositories`;
@@ -297,20 +329,20 @@ export function initializeCodeHostRepositories(
           `<select id="code-host-installation" name="installationId">${catalog.installations.map((installation) => `<option value="${esc(installation.id)}"${installation.id === catalog!.installationId ? " selected" : ""}>${esc(installation.account)}</option>`).join("")}</select>`,
         )
       : "";
+    const searchInput =
+      '<input class="settings-narrow" type="search" name="repositorySearch" aria-label="Find a repository" placeholder="Search repositories">';
     const choices =
       repositories.length && teams.length
-        ? `<input class="settings-narrow" type="search" name="repositorySearch" aria-label="Find a repository" placeholder="Search repositories"><div data-repository-rows class="settings-fill"></div><div class="settings-buttons" data-paging hidden><button class="btn" type="button" data-previous>Previous</button><span class="settings-unit" data-page></span><button class="btn" type="button" data-next>Next</button></div>`
+        ? `${setup ? settingsRow({ label: "Repositories", help: accessHint }, searchInput) : searchInput}<div data-repository-rows class="settings-fill"></div><div class="settings-buttons" data-paging hidden><button class="btn" type="button" data-previous>Previous</button><span class="settings-unit" data-page></span><button class="btn" type="button" data-next>Next</button></div>`
         : `<span>${!catalog.installations?.length ? `Give the ${esc(app)} access to your repositories, then refresh this list.` : !repositories.length ? `Choose repositories the App can access on ${esc(label)}, then refresh this list.` : "Workspace access is unavailable. Refresh this list to try again."}</span>`;
+    const save = setup
+      ? `<button ${actionStyle()} type="submit"><span data-save-label>Save repository access</span>${icon(ArrowRight)}</button>`
+      : '<button class="btn primary" type="submit">Save repository access</button>';
+    const controls = `${choices}<div data-unavailable role="status" hidden></div><div class="${setup ? "ob-footer" : "settings-buttons"}">${save}<span class="settings-unit" data-selection role="status"></span></div><div data-save-result role="status" hidden></div>`;
     renderMarkup(
       editor,
       plainMarkup(
-        `<form>${permissions}${account}${settingsRow(
-          {
-            label: "Repositories",
-            hint: accessHint,
-          },
-          `${choices}<div data-unavailable role="status" hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save repository access</button><span class="settings-unit" data-selection role="status"></span></div><div data-save-result role="status" hidden></div>`,
-        )}</form>`,
+        `<form>${setup ? settingsSection("Repository access") : ""}${permissions}${account}${setup ? controls : settingsRow({ label: "Repositories", hint: accessHint }, controls)}</form>`,
       ),
     );
     if (repositories.length && teams.length) paintRows();
@@ -383,6 +415,7 @@ export function initializeCodeHostRepositories(
         catalog = null;
         fill(actions, "");
         renderMarkup(editor, "");
+        showConnection();
         showStatus("attention", "Setup needed", `Set up the ${app} first, then reload this page.`);
         return;
       }
@@ -394,6 +427,7 @@ export function initializeCodeHostRepositories(
         connected = false;
         catalog = null;
         renderMarkup(editor, "");
+        showConnection();
         showStatus("attention", `Sign in again to manage ${label} repositories`);
       } else {
         let data = await request(
@@ -438,11 +472,23 @@ export function initializeCodeHostRepositories(
         else
           showStatus("off", "Not connected", `Sign in with ${label} to choose your repositories.`);
         paintEditor();
-        if (catalog.signedIn) root.dispatchEvent(new Event("paws:code-host-signed-in"));
+        if (catalog.signedIn) {
+          if (connectionPanel)
+            connectionPanel.open =
+              !catalog.teams?.length ||
+              !!catalog.missingPermissions?.length ||
+              !catalog.repositories?.length ||
+              !!unavailableMappings().length ||
+              !!connectionPanel.querySelector(
+                "[name=privateKeyPem]:required, [name=webhookSecret]:required",
+              );
+          root.dispatchEvent(new Event("paws:code-host-signed-in"));
+        } else showConnection();
       }
       paintActions();
     } catch (error) {
       journalCaught(error, "code-host-repositories.load.fetch", null);
+      showConnection();
       connected = false;
       showStatus(
         "bad",

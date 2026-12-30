@@ -29,7 +29,6 @@ export {
   RunnerCommitBotSchema,
   RunnerCommitPolicySchema,
   RunnerProfileSchema,
-  RunnerHookSchema,
   RunnerRuntimeSchema,
   RunnerRuntimesSchema,
   RunnerInstalledRuntimeSchema,

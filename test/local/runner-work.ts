@@ -18,7 +18,6 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   revokeLinearInstallation,
-  runHooksSteps,
   type Db,
 } from "../../src/db";
 import { createRunnerControl } from "../../src/runner-control";
@@ -176,33 +175,12 @@ export async function probeRunnerWork(
       (await control.list(principal, [])).find((runner) => runner.id === firstRunner)?.hasRunWork,
       false,
     );
-    const assigned = await work.assign({
-      ...command,
-      hooks: [
-        {
-          id: workspaceId(),
-          event: "after_edit",
-          matcher: null,
-          command: "bun run fmt",
-          timeoutSeconds: 60,
-          agents: ["codex"],
-        },
-      ],
-    });
+    const assigned = await work.assign(command);
     assert.equal(
       (await control.list(principal, [])).find((runner) => runner.id === firstRunner)?.hasRunWork,
       true,
     );
     assert.equal(assigned.leaseUntil, now + 60_000);
-    assert.deepEqual(
-      await db.run(function* (q) {
-        return (yield* runHooksSteps(q, [run.id])).get(run.id);
-      }),
-      [
-        { name: "Paws Closeout", event: "stop" },
-        { name: "bun run fmt", event: "after_edit" },
-      ],
-    );
     const verified = checkRunnerCommand(assigned.envelope, {
       agentRules: runnerAgentRules,
       runnerId: firstRunner,

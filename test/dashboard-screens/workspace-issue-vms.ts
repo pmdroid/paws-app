@@ -166,7 +166,15 @@ export default [
     now,
     ready,
     api: admin,
-    act: (page) => page.locator("#vm-sizes > :last-child").scrollIntoViewIfNeeded(),
+    act: (page) => page.locator('[data-vm-tab="vm-hosts"]').click(),
+  },
+  {
+    name: "workspace-issue-vms-providers",
+    path,
+    now,
+    ready,
+    api: admin,
+    act: (page) => page.locator('[data-vm-tab="vm-providers"]').click(),
   },
   {
     name: "workspace-issue-vms-network",
@@ -174,7 +182,10 @@ export default [
     now,
     ready,
     api: admin,
-    act: (page) => page.locator("#issue-vm-network-preview").scrollIntoViewIfNeeded(),
+    act: async (page) => {
+      await page.locator('[data-vm-tab="vm-providers"]').click();
+      await page.locator("#issue-vm-network-preview").scrollIntoViewIfNeeded();
+    },
   },
   {
     name: "workspace-issue-vms-editing",
@@ -184,7 +195,7 @@ export default [
     api: admin,
     act: async (page) => {
       await page.locator("#issue-vm-grant-add > summary").click();
-      await page.locator(`[data-vm-host="${HOST}"]`).scrollIntoViewIfNeeded();
+      await page.locator("#issue-vm-grant-limit").scrollIntoViewIfNeeded();
     },
   },
 ] satisfies Screen[];

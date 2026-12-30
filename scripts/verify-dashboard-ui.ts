@@ -239,7 +239,7 @@ async function checkOnboarding(width: number, role: "member" | "admin") {
     await page.goto(f.origin + "/dashboard");
     const guide = page.locator("dialog.paws-guide");
     const titles = member
-      ? [/^Welcome to /, /^Your connections$/, /^Review your access$/]
+      ? [/^Join /, /^Your connections$/, /^Review your access$/]
       : [
           /^Where will work start/,
           /^Who will use Paws/,
@@ -1620,6 +1620,11 @@ async function verifyDashboard() {
       ["deleteAfterHours", "14"],
     ] as const)
       await admin.locator(`#issue-vm-${key}`).selectOption(value);
+    const machineTab = (id: string) => admin.locator(`[data-vm-tab="${id}"]`).click();
+    await machineTab("vm-hosts");
+    await expect(admin.locator("#vm-capacity")).toBeHidden();
+    await machineTab("vm-capacity");
+    await expect(admin.locator("#issue-vm-perMember")).toHaveValue("3");
     await saveVms();
     expect(issueVmLimits).toEqual({ perMember: 3, workspaceMax: 20, deleteAfterHours: 14 });
     await admin.locator("#issue-vm-grant-add > summary").click();
@@ -1629,15 +1634,18 @@ async function verifyDashboard() {
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
     await admin.getByRole("button", { name: "Give grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
+    await machineTab("vm-hosts");
     await expect(admin.locator(`[data-vm-host="${vmRunner}"]`)).toContainText(
       "16 vCPU / 64 GB memory",
     );
+    await machineTab("vm-providers");
     await expect(admin.locator("#vm-sizes :is(select, input)")).toHaveCount(0);
     await admin.getByRole("button", { name: "Move boat up" }).click();
     await expect(admin.locator("#vm-sizes ol li").first()).toContainText("1. Boat");
     await admin.screenshot({ path: join(out, `issue-vms-${width}.png`), fullPage: true });
     await admin.locator("#vm-sizes").scrollIntoViewIfNeeded();
     await admin.screenshot({ path: join(out, `vm-sizes-${width}.png`) });
+    await machineTab("vm-capacity");
     await admin.locator("[data-revoke]").click();
     await expect(admin.locator("#content")).toContainText("Grant revoked.");
     await expect(admin.locator("[data-revoke]")).toHaveCount(0);
@@ -1689,6 +1697,7 @@ async function verifyDashboard() {
     await admin.setViewportSize({ width: width === 1440 ? 1280 : width, height: 900 });
     const machines = ["/dashboard/workspace/virtual-machines", "Virtual machines"] as const;
     await visit(admin, width, "vm-providers", ...machines);
+    await machineTab("vm-providers");
     const vmProvider = (id: string) => admin.locator(`[data-vm-provider="${id}"]`);
     await expect(vmProvider("exe-dev")).toContainText("On for new VMs");
     await expect(vmProvider("boat").getByRole("alert")).toHaveText(
@@ -1697,6 +1706,7 @@ async function verifyDashboard() {
     await admin.screenshot({ path: join(out, `vm-providers-light-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "dark" });
     await admin.reload();
+    await machineTab("vm-providers");
     await expect(admin.locator("[data-vm-provider]")).toHaveCount(2);
     await admin.screenshot({ path: join(out, `vm-providers-dark-${width}.png`), fullPage: true });
     await admin.emulateMedia({ colorScheme: "light" });
@@ -1939,13 +1949,17 @@ async function verifyDashboard() {
       }),
     );
     await visit(admin, width, "settings-audit", "/dashboard/workspace/audit", "Audit history");
-    const auditRows = admin.locator("[data-audit-table] tbody tr");
+    const auditRows = admin.locator("[data-audit-table] details");
     await expect(auditRows).toHaveCount(5);
-    await expect(auditRows.first().locator("td").first()).toHaveText(
+    await expect(auditRows.first().locator("summary h3")).toHaveText(
       "workspace member role changed",
     );
-    await expect(auditRows.nth(2).locator("td").nth(1)).toHaveText("Paws");
-    const auditWords = await admin.locator("[data-audit-table] td").evaluateAll((cells) =>
+    await expect(auditRows.first().locator("dl")).toBeHidden();
+    await admin.screenshot({ path: join(out, `settings-audit-${width}.png`), fullPage: true });
+    for (const row of await auditRows.all()) await row.locator("summary").click();
+    await expect(auditRows.nth(2).locator("dd").first()).toBeVisible();
+    await expect(auditRows.nth(2).locator("dd").first()).toHaveText("Paws");
+    const auditWords = await admin.locator("[data-audit-table] dd").evaluateAll((cells) =>
       cells
         .filter((cell) => ["Admin", "Person", "workspace"].includes(cell.textContent ?? ""))
         .map((cell) => {
@@ -1959,7 +1973,10 @@ async function verifyDashboard() {
     expect(await admin.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       width,
     );
-    await admin.screenshot({ path: join(out, `settings-audit-${width}.png`), fullPage: true });
+    const query = admin.getByRole("searchbox", { name: "Search changes" });
+    await query.fill("workspace member role changed");
+    await expect(auditRows).toHaveCount(1);
+    await query.clear();
     await admin.getByRole("button", { name: "Load older changes" }).click();
     await expect(auditRows).toHaveCount(6);
     await expect(admin.getByRole("button", { name: "Load older changes" })).toBeHidden();
@@ -2097,7 +2114,8 @@ async function verifyDashboard() {
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
     const tools = admin.getByRole("navigation", { name: "Instructions & tools" });
     const helpers = tools.getByRole("link", { name: "Background helpers" });
-    const instructions = tools.getByRole("link", { name: "Agent instructions" });
+    await expect(tools.getByRole("link")).toHaveText(["Agent brief", "Background helpers"]);
+    const instructions = tools.getByRole("link", { name: "Agent brief" });
     await admin.mouse.move(1, 1);
     await expect(helpers).toHaveAttribute("aria-current", "page");
     await expect(helpers).toHaveCSS("border-bottom-width", "2px");
@@ -2266,6 +2284,7 @@ async function verifyDashboard() {
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
     ] as const)
       await visit(admin, width, name, path, heading);
+    await expect(admin.locator("#brief-settings")).toBeVisible();
     const sidebar = (viewer: Page) =>
       viewer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
     if (width > 1050)

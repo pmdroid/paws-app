@@ -146,7 +146,6 @@ export * from "./merge-queue";
 export * from "./queue-merge";
 export * from "./usage-pause";
 export * from "./runner-runtimes";
-export * from "./hooks";
 export * from "./workspace-agents";
 export * from "./runner-agents";
 export * from "./halt";
@@ -271,15 +270,7 @@ export * from "./issue-source-updates";
 export * from "./issue-sources";
 export * from "./provider-launch";
 export type { AgentFacts } from "./db";
-export {
-  agentFacts,
-  agentLabel,
-  agentLabels,
-  agentsWith,
-  isAgentId,
-  ownAgent,
-  ownAgents,
-} from "./agent-id";
+export { agentFacts, agentLabel, agentLabels, isAgentId, ownAgent, ownAgents } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
 

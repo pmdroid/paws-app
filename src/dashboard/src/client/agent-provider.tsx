@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { journalCaught } from "../journal";
 import { pluginPackagesRequest } from "./plugin-requests";
 import { SettingsRow } from "./ui/design";
+import { NativeSelect } from "./ui/native-select";
 
 /* Why: A coding agent works only through a provider, so whoever installs one also picks this. */
 export type AgentProviderChoice = {
@@ -115,9 +116,9 @@ export function AgentDefaultProvider({
         `${label} can’t work without a provider. Install one under Plugins, or pick one here.`
       }
     >
-      <select
+      <NativeSelect
         id={id}
-        aria-describedby={running ? undefined : `${id}-hint`}
+        aria-describedby={`${id}-hint`}
         value={running?.id ?? ""}
         disabled={busy || choices.length === 0}
         onChange={(event) => void save(event.currentTarget.value)}
@@ -128,7 +129,7 @@ export function AgentDefaultProvider({
             {choice.label}
           </option>
         ))}
-      </select>
+      </NativeSelect>
       {error && <p role="alert">{error}</p>}
     </SettingsRow>
   );

@@ -161,7 +161,7 @@ for (const role of ["admin", "member"] as const)
       document.querySelector<HTMLSelectElement>(`#connections-settings [aria-label="${UPDATES}"]`);
     await waitFor(() => updates() !== null);
     expect([...updates()!.options].map((option) => option.textContent)).toEqual([
-      "Use workspace default (Standard)",
+      "Use workspace default · Standard",
       "Quiet",
       "Standard",
       "Detailed",

@@ -1,8 +1,6 @@
 .paws-guide {
   letter-spacing: normal;
   --tint: #f6f6fe;
-  --accent-fg: #4848bd;
-  --accent-bg: #e8e8ff;
   --guide-muted: #636370;
   margin: auto;
   padding: 0;
@@ -452,15 +450,6 @@
 .dark .paws-guide {
   --tint: #1b1b29;
   --guide-muted: #ababbb;
-  --g0: #131316;
-  --g1: #19191f;
-  --g2: #222229;
-  --g4: #353541;
-  --g9: #f0f0f4;
-  --accent: #7777e3;
-  --accent-hover: #6666d6;
-  --accent-fg: #b9b9fa;
-  --accent-bg: #343460;
 }
 .guide-top .guide-quiet {
   padding: 6px;

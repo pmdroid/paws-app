@@ -34,6 +34,7 @@ import {
   settingsPagesVersion,
   subscribeSettingsPages,
   WORKSPACE_PAGES,
+  workspacePages,
   type WorkspacePage,
 } from "./settings-pages";
 import { usePluginMatches } from "./plugin-search";
@@ -220,16 +221,18 @@ export function WorkspaceNavigation({ page }: { page: Section }) {
 
 export function WorkspaceTrail({
   page,
+  plugin,
   folded,
   toggle,
 }: {
   page: Section;
+  plugin?: string | undefined;
   folded: boolean;
   toggle: () => void;
 }) {
   const navigate = useNavigate();
   const section = activeSection(page);
-  const tabs = WORKSPACE_PAGES.filter(
+  const tabs = workspacePages().filter(
     (p) =>
       workspaceSection(p.id) === section &&
       openableSettingsPages().some((allowed) => allowed.id === p.id),
@@ -247,7 +250,15 @@ export function WorkspaceTrail({
         </button>
         <Link to={path("overview")}>Workspace</Link>
         <ChevronRight />
-        <span>{nameOf(section)}</span>
+        {plugin ? (
+          <>
+            <Link to={path(section)}>{nameOf(section)}</Link>
+            <ChevronRight />
+            <span aria-current="page">{plugin}</span>
+          </>
+        ) : (
+          <span>{nameOf(section)}</span>
+        )}
         <select
           aria-label="Choose workspace section"
           value={section}
@@ -273,7 +284,7 @@ export function WorkspaceTrail({
               to={path(tab.id)}
               aria-current={tab.id === page ? "page" : undefined}
             >
-              {tab.name}
+              {tab.id === "brief" ? "Agent brief" : tab.name}
             </Link>
           ))}
         </nav>

@@ -33,15 +33,16 @@ async function read<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
-async function audit(compact: boolean) {
+async function audit(omitEmpty: boolean) {
   const { entries } = await read<{ entries: AuditEntry[] }>("/api/workspaces/audit");
   const last = entries[0];
+  if (!last && omitEmpty) return "";
   const content =
     (last
       ? `<p>${esc(last.action.replaceAll(/[._]/g, " "))} · ${esc(last.subject)}</p><small>${esc(last.actorName ?? last.actorId ?? "Paws")} · ${settingsTime(last.createdAt)}</small>`
       : "<p>No changes recorded yet.</p>") +
     contextLink("View audit history", { view: "workspace", page: "audit" });
-  return compact ? content : contextSection("Latest change", content);
+  return content;
 }
 
 async function accountSummary() {
@@ -108,12 +109,13 @@ export function createWorkspaceRelated() {
     workspaceContext(root, "", "audit");
     show("");
     if (page !== "audit" && editable && workspaceUserId()) {
-      void audit(page === "plugins")
+      const plugins = page === "plugins";
+      void audit(plugins && !root.querySelector("#plugin-page"))
         .then((html) => {
           if (current())
             workspaceContext(
               root,
-              page === "plugins"
+              html
                 ? `<details class="ws-audit-details"><summary>Latest change</summary>${html}</details>`
                 : html,
               "audit",

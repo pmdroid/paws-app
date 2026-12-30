@@ -35,7 +35,6 @@ import { sandboxedLaunch, writeSandboxed } from "./sandbox";
 import { resolveAdapter, type AgentRole } from "./adapters";
 import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
 import { installCloseoutStopHook, prepareAgentTurn } from "./closeout-hook";
-import { watchHookFailures } from "./workspace-hooks";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, KEY_REFUSED_MESSAGE, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
 import { accountSecretValues, accountAgentEnv, minimalAgentEnv, privateRouteEnv } from "./env";
@@ -120,8 +119,7 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
       route.agent !== profile.agent ||
       route.model !== profile.model ||
       options.requireProviderSession ||
-      (!side?.route.full &&
-        (options.resume || options.workspaceHooks?.length || options.role === "reviewer"))
+      (!side?.route.full && (options.resume || options.role === "reviewer"))
     )
       throw new Error("This turn can't use a provider key.");
     checkRoutedWorkspace(route.agent, options.worktreePath);
@@ -169,7 +167,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
           ...turnInput,
           socketPath,
           closeoutStopLimits: options.closeoutStopLimits,
-          ...(options.workspaceHooks ? { workspaceHooks: options.workspaceHooks } : {}),
         })
       : undefined;
   const { env: turnEnv, sessionMeta } = stopHook ?? (await prepareAgentTurn(turnInput));
@@ -304,22 +301,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     Promise.resolve(sent).catch((caughtError) => {
       journalCaught(redaction.caught(caughtError), "run.runAgent.reported", options.itemId);
     });
-  const stopWatchingHooks = stopHook
-    ? watchHookFailures(directory, (failure) => {
-        void Promise.resolve(
-          emit({
-            type: "hook_failed",
-            hookId: failure.id,
-            hookEvent: failure.event,
-            command: failure.command,
-            reason: failure.reason,
-          }),
-        ).catch((caughtError2) => {
-          journalCaught(redaction.caught(caughtError2), "run.runAgent.resolve", options.itemId);
-          return undefined;
-        });
-      })
-    : undefined;
 
   const terminals = new TerminalRegistry(guard, options.env ?? process.env, {
     ...options.agentSecretEnv,
@@ -708,7 +689,6 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
     result.agentExited = await stopChild(child, graceMs);
     if (sandboxed) result.agentExited = await sandboxed.cleanup(undefined, result.agentExited);
     await dropRouteKey();
-    stopWatchingHooks?.();
     result.pid = child.pid;
     result.transcriptPath = transcript;
     result.agentExited = (await terminals.close(graceMs)) && result.agentExited;

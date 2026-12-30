@@ -16,7 +16,6 @@ export function createFakeAgentProvider(
     label: "Sample agent",
     runnerIntegrationId,
     restoresSessions: true,
-    hooks: false,
     review: null,
     models: () => [{ id: "sample", label: "Sample", efforts: ["low", "high"], fast: false }],
     inference: { usualProvider: "example-inference", protocols: ["openai-responses"] },

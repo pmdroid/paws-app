@@ -140,7 +140,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/server`                     | HTTP server, route composition and GitHub connection flows            |
 | `src/server-status`              | Setup, preview and doctor HTTP contracts                              |
 | `src/session-mirror`             | Source plugin session mirror: event delivery and acts sent back       |
-| `src/settings`                   | Settings API for agents, merge policy and hooks                       |
+| `src/settings`                   | Settings API for agents and merge policy                              |
 | `src/shared-storage`             | Shared storage mode: database, envelope key and bucket checks         |
 | `src/source-wiring`              | Issue source wiring: session mirror, intake, installs, Linear paths   |
 | `src/storage-cleanup`            | Startup sweep of old temporary files; the runner's legacy cleaner     |

@@ -111,14 +111,12 @@ import {
   BRIEF_SETTINGS_PATH,
   handleBriefSettingsRequest,
   FINDING_SETTINGS_PATH,
-  HOOK_SETTINGS_PATH,
   handleQueueSettingsRequest,
   REQUIRED_ACCOUNTS_PATH,
   handleRequiredAccountsRequest,
   handleMergeSettingsRequest,
   type MergeSettingsOptions,
   handleFindingSettingsRequest,
-  handleHookSettingsRequest,
   handleIssueVmSettingsRequest,
   ISSUE_VM_SETTINGS_PATH,
   handlePluginSettings,
@@ -1492,23 +1490,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     const store = secrets.store;
     return (await handleTimeLimitSettingsRequest(request, {
       home: secrets.agentSettings.home,
-      csrfToken,
-      ...(principal === undefined ? {} : { role: principal.role }),
-      audit: (action, subject) =>
-        auditWorkspaceAccess(store, {
-          workspaceId: principal?.workspaceId ?? null,
-          userId: principal?.userId ?? null,
-          action,
-          subject,
-          now: Date.now(),
-        }),
-      ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
-    }))!;
-  }
-  if (path === HOOK_SETTINGS_PATH && secrets.store) {
-    const store = secrets.store;
-    return (await handleHookSettingsRequest(request, {
-      store,
       csrfToken,
       ...(principal === undefined ? {} : { role: principal.role }),
       audit: (action, subject) =>

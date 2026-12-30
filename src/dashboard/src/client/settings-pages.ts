@@ -57,7 +57,14 @@ export const WORKSPACE_PAGES = [
     name: "Background helpers",
     description:
       "A model that chooses the kind of work and repository, and groups findings. It never writes or reviews code.",
-    sections: ["Provider", "Model", "Monthly token limit"],
+    sections: [
+      "Enable helpers",
+      "Workspace key",
+      "Provider",
+      "Helper model",
+      "Session search",
+      "Monthly token limit",
+    ],
   },
   {
     id: "merging",
@@ -86,7 +93,8 @@ export const WORKSPACE_PAGES = [
     sections: [
       "Destination",
       "Bucket",
-      "Endpoint and region",
+      "Endpoint",
+      "Region",
       "Credentials",
       "Retention",
       "Closeout logs",
@@ -99,7 +107,7 @@ export const WORKSPACE_PAGES = [
     description: "How much work runs at once, and how long it may take.",
 
     sections: [
-      "Queue",
+      "Scheduling",
       "Time limits",
       "Start timeout",
       "Running issues per person",
@@ -125,11 +133,13 @@ export const WORKSPACE_PAGES = [
     description:
       "An issue VM is a machine of its own for one delegated issue. Paws makes it when the issue starts, lets it sleep while the issue waits, and deletes it after it has slept for the time set below.",
     sections: [
+      "Capacity",
       "Who may use them",
       "Cost",
       "Issue VMs in use",
       "Extra usage",
       "VM hosts",
+      "Diagnostics",
       "Cloud providers",
       "Network",
       "Test a VM",
@@ -138,9 +148,8 @@ export const WORKSPACE_PAGES = [
   {
     id: "brief",
     name: "Agent instructions",
-    description: "What coding agents are told: the brief and hooks.",
-
-    sections: ["Agent brief", "Template", "Placeholders", "Preview", "Hooks", "Add a hook"],
+    description: "The brief that every coding agent gets.",
+    sections: ["Agent brief", "Template", "Insert a placeholder", "Preview"],
   },
   {
     id: "webhooks",
@@ -170,8 +179,8 @@ export const WORKSPACE_PAGES = [
       "Choose who pays for agent work, how members sign in to each agent, and see who is ready.",
     sections: [
       "Agent accounts",
-      "Who pays",
-      "Providers",
+      "Payment responsibility",
+      "Workspace keys",
       "Sign-in requirements",
       "Member readiness",
       "Subscription",
@@ -373,9 +382,7 @@ const SETTINGS_BODIES: Record<Exclude<SettingsPage, UserSettingsPage>, () => str
   onboarding: () => mountPoint("workspace-onboarding"),
   helpers: () => mountPoint("helper-settings", "agent-settings"),
   merging: () => mountPoint("merge-settings"),
-  brief: () =>
-    mountPoint("brief-settings", "settings-instructions") +
-    mountPoint("hook-settings", "settings-instructions"),
+  brief: () => mountPoint("brief-settings", "settings-instructions"),
   storage: () => mountPoint("storage-settings") + mountPoint("storage-disk-settings"),
   limits: () => mountPoint("limit-settings"),
   "item-limits": () => mountPoint("item-limit-settings"),

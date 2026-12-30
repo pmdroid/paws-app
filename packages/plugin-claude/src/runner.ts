@@ -136,9 +136,7 @@ export const claudeRunner = {
     live: liveLimits,
   },
   review: claudeReview,
-  hooks: {
-    editMatcher: "Edit|Write|MultiEdit|NotebookEdit",
-  },
+  stopHook: true,
   lateReplyMs: null,
   limitError: null,
   startTurn: startClaudeTurn,

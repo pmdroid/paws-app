@@ -12,6 +12,7 @@ import { journalCaught } from "../journal";
 import { AgentDefaultProvider, type DefaultProvider } from "./agent-provider";
 import { CodeHostSetupPart } from "./code-host-page";
 import { ProbeCollections } from "./probe-collections";
+import { ProviderBilling } from "./provider-billing";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
   PluginActionBar,
@@ -255,6 +256,9 @@ function PluginConnections({
           </a>
         )}
       </SettingsRow>
+      {kind === "inference-provider" && agent && (
+        <ProviderBilling key={agent} engine={engine} provider={agent} />
+      )}
     </>
   );
 }
