@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { openStoreWithAgents } from "../../test/agent-facts";
 import { copyMigratedPglite, tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
-import { workspaceWithRunners } from "../../test/runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "../../test/runner-slot-fixture";
 import { FakeClock, JOB_KIND } from "../core";
 import {
   applyRunnerCloseoutStepSteps,
@@ -16,6 +16,7 @@ import {
   claimNextJob,
   enqueueJob,
   ensureCloseoutProgress,
+  getCloseoutProgress,
   getJob,
   getWorkItem,
   insertQueuedItem,
@@ -319,17 +320,15 @@ test("a completed result survives the next attempt and startup on the same head"
     for (const id of ids) {
       const runId = await verify(db, id, start);
       await seed(db, (q) =>
-        q.orm
-          .insert(q.t.runnerWork)
-          .values({
-            runId,
-            runnerId,
-            workspaceId: workspace.id,
-            generation: 1,
-            runnerFence: 0,
-            commandId: id,
-            leaseUntil: start + 180 * minute,
-          }),
+        q.orm.insert(q.t.runnerWork).values({
+          runId,
+          runnerId,
+          workspaceId: workspace.id,
+          generation: 1,
+          runnerFence: 0,
+          commandId: id,
+          leaseUntil: start + 180 * minute,
+        }),
       );
       await enqueueJob(db, { queue: JOB_KIND.reverify, payload: { itemId: id }, now: start });
       const at = start + 89 * minute;
@@ -407,7 +406,7 @@ test("a completed result survives the next attempt and startup on the same head"
 test("only a current busy runner wait can shield a quiet verification", async () => {
   const { db, close } = await tempStore();
   try {
-    const clock = new FakeClock(Date.now() + 1000);
+    const clock = new FakeClock(NOW);
     const { pair } = await workspaceWithRunners(db);
     const busy = await pair("Busy", 1, null);
     const revoked = await pair("Removed", 1, null);
@@ -454,6 +453,69 @@ test("only a current busy runner wait can shield a quiet verification", async ()
       journal: () => {},
     });
     expect(cancelled.sort()).toEqual(["missing", "offline", "removed", "stale"]);
+  } finally {
+    await close();
+  }
+}, 60000);
+
+test("replaying a result and receiving a late result do not move the current head's clock", async () => {
+  const { db, close } = await tempStore();
+  try {
+    const clock = new FakeClock(NOW);
+    for (const id of ["review", "runner"]) {
+      await verify(db, id, clock.now());
+      const result = async (attempt: number) => {
+        if (id === "review")
+          return step(db, id, clock.now(), { state: "failed", attempt, finishedAt: clock.now() });
+        await db.transaction((q) =>
+          applyRunnerCloseoutStepSteps(
+            q,
+            id,
+            "head",
+            {
+              id: "independent-review",
+              kind: "command",
+              command: "test",
+              head: "head",
+              state: "failed",
+              type: "finished",
+              attempt,
+              durationMs: 100,
+              exitCode: 1,
+              timedOut: false,
+            },
+            clock.now(),
+          ),
+        );
+      };
+      const read = async () => (await getCloseoutProgress(db, id, "head"))?.steps[0];
+      const time = async () => (await getWorkItem(db, id))?.checkpoint?.closeoutResultAt;
+      await step(db, id, clock.now());
+      clock.advance(minute);
+      const first = clock.now();
+      await result(1);
+      clock.advance(minute);
+      await result(1);
+      expect((await read())?.finishedAt).toBe(first);
+      await step(db, id, clock.now(), { attempt: 2 });
+      clock.advance(minute);
+      await result(1);
+      expect(await read()).toMatchObject({ state: "running", attempt: 2, finishedAt: null });
+      expect(await time()).toBe(first);
+      await result(2);
+      const second = clock.now();
+      clock.advance(minute);
+      const checkpoint = {
+        phase: "verifying" as const,
+        baseSha: "base",
+        wipCommit: "head",
+        closeoutResultAt: clock.now(),
+      };
+      await saveCheckpoint(db, id, checkpoint);
+      expect(await time()).toBe(second);
+      await saveCheckpoint(db, id, { ...checkpoint, wipCommit: "other" });
+      expect(await time()).toBeUndefined();
+    }
   } finally {
     await close();
   }
