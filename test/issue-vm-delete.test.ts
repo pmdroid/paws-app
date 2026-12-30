@@ -60,7 +60,6 @@ async function world(driver = createFakeIssueVmDriver()): Promise<World> {
   await withoutForeignKeys(db);
   await insertWorkItem(db, "PAS-1");
   const clock = { t: Date.now() };
-  const size = { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 };
   await seed(
     db,
     runner("host", () => clock.t),
@@ -68,10 +67,7 @@ async function world(driver = createFakeIssueVmDriver()): Promise<World> {
       q.orm
         .insert(q.t.runnerHostStatus)
         .values({ runnerId: "host", cpuCount: 16, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
-    (q) =>
-      q.orm
-        .insert(q.t.vmHost)
-        .values({ runnerId: "host", ...size, slotCap: null, updatedAt: 0, updatedBy: "owner" }),
+    (q) => q.orm.insert(q.t.vmHost).values({ runnerId: "host", updatedAt: 0, updatedBy: "owner" }),
   );
   const sweep = createIssueVmSweep(db, {
     drivers: { host: driver, "exe-dev": driver },

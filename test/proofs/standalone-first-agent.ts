@@ -128,7 +128,6 @@ async function addMachine(
   await send(`${accounts}/${reviewer.id}/token`, { token: "sk-ant-oat01-fixture" }, "PUT");
   const offered = await send("/api/runners/enrollments", {
     ...{ name: "Home server", kind: "vm_host" },
-    vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
   });
   const host = await startVmHost({
     ...{ root, token: offered.token, paws: offered.config as PawsAddresses, agents: installer },

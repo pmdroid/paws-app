@@ -60,12 +60,6 @@ test("setup facts use configured providers and the viewer's VM allowance", async
   await f.db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: "host",
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: null,
       updatedAt: 1,
       updatedBy: "admin",
     }),

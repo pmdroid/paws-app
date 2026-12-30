@@ -97,7 +97,6 @@ function programs(root: string): AgentPrograms {
 async function addMachine({ send }: OpenedWithGitHub, root: string, memberUserId: string) {
   const offered = await send("/api/runners/enrollments", {
     ...{ name: "Home server", kind: "vm_host" },
-    vmHost: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30 },
   });
   const host = await startVmHost({
     ...{ root, token: offered.token, paws: offered.config as PawsAddresses, agents },

@@ -148,7 +148,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: what Paws sends and how the export goes                  |
-| `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
+| `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |

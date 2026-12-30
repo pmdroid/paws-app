@@ -181,7 +181,7 @@ An agent can read the key it runs with. Create a separate key for Paws and set a
 ## Add the host
 
 1. As a workspace admin, open **Runners**. Verify that the Linux machine has a usable `/dev/kvm` device. Paws displays **KVM: not known** because the runner does not report KVM availability.
-2. Select **Add a machine**, enter a name and the size of each microVM, then select **Create command**.
+2. Select **Add a machine**, enter a name, then select **Create command**.
 3. Copy the command and run it on the VM. It installs the runner, writes `/etc/paws-runner/config.json` for this Paws, stores a single-use enrollment token in a root-owned mode 0600 file, enrolls, and starts `paws-runner.service`. When `/etc/paws-runner/config.json` already exists, the command sets only its `controlPlaneUrl` and, with `PAWS_RUNNER_CA_PATH`, `serverCa`, removes a `serverCa` that Paws no longer gives, and keeps every other key, such as `allowedRepositories` and `concurrency`.
 4. Make the machine a VM host. This builds the base disk, which takes a while, and restarts the runner ([set up a VM host](../deploy/issue-vm/README.md#set-up-a-vm-host)):
 
@@ -227,7 +227,7 @@ sudo apt-get install paws-runner
 
 ### Add a workspace VM host
 
-A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and an optional `vmHost` object with the issue VM size and reserve that **Workspace › Virtual machines** accepts (`vmVcpus`, `vmMemoryGb`, `vmDiskGb`, `reserveVcpus`, `reserveMemoryGb`, `slotCap`). Fields you leave out take the defaults: 2 vCPUs, 4 GB memory, 30 GB disk, a reserve of 4 vCPUs and 8 GB, and no slot cap. A size out of range is refused with the field's limits. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, together with its VM host settings. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a request without `"kind": "vm_host"`.
+A workspace admin can enroll a machine directly as a workspace VM host. `POST /api/runners/enrollments` takes `"kind": "vm_host"` and a name. Each repository asks for the size of its issue VMs under `vm` in `.agents/paws.yaml`. Paws places a VM on the host while its CPUs and memory have room for it, and keeps 4 vCPUs and 8 GB free for the host itself. Run the command it gives on the host as for any runner. When the host enrolls, Paws creates the runner, owned by you and paused, and makes it a VM host. Paws doesn't bind your agent accounts to it, neither when you resume it nor when you sign in an account later. Members receive a 403 response and Paws records the attempt in the workspace audit log. The API rejects a request without `"kind": "vm_host"`.
 
 ## Start the daemon and check health
 

@@ -14,15 +14,6 @@ const GIB = 1024 ** 3;
 const NOW = 1_000_000_000;
 const LIVE = "01JRRNNER0000000000000000A";
 const GONE = "01JRRNNER0000000000000000B";
-const SIZE = {
-  vmVcpus: 2,
-  vmMemoryGb: 4,
-  vmDiskGb: 30,
-  reserveVcpus: 4,
-  reserveMemoryGb: 8,
-  slotCap: null,
-};
-
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
@@ -72,7 +63,7 @@ async function store(): Promise<Db> {
         }),
       );
       yield* recordRunnerHostStatusSteps(q, id, { cpuCount: 20, memoryTotalBytes: 121 * GIB }, 1);
-      yield* saveVmHostSteps(q, { ...SIZE, runnerId: id, updatedAt: 1, updatedBy: "grace" });
+      yield* saveVmHostSteps(q, { runnerId: id, updatedAt: 1, updatedBy: "grace" });
     }
     yield* insertIssueVmSteps(q, {
       workspaceId: "acme",
@@ -101,7 +92,7 @@ function call(db: Db, userId: string, method = "GET") {
   }) as Promise<Response>;
 }
 
-test("a member sees every VM host with its slots, offline ones too", async () => {
+test("a member sees every VM host with its VMs in use, offline ones too", async () => {
   const db = await store();
   const seen = (await (await call(db, "ada")).json()) as WorkspaceVmHostsView;
   expect(seen).toEqual({
@@ -111,8 +102,8 @@ test("a member sees every VM host with its slots, offline ones too", async () =>
         name: "goldbox",
         status: "active",
         online: true,
-        slots: { used: 1, total: 8 },
-        vm: { vcpus: 2, memoryGb: 4, diskGb: 30 },
+        vmsInUse: 1,
+        hasRoom: true,
         addedBy: "Grace",
       },
       {
@@ -120,12 +111,24 @@ test("a member sees every VM host with its slots, offline ones too", async () =>
         name: "silverbox",
         status: "active",
         online: false,
-        slots: { used: 0, total: 8 },
-        vm: { vcpus: 2, memoryGb: 4, diskGb: 30 },
+        vmsInUse: 0,
+        hasRoom: true,
         addedBy: "Grace",
       },
     ],
   });
+});
+
+test("a host without space for the smallest VM has no room", async () => {
+  const db = await store();
+  await db.run((q) =>
+    recordRunnerHostStatusSteps(q, LIVE, { cpuCount: 7, memoryTotalBytes: 121 * GIB }, 2),
+  );
+  const { hosts } = (await (await call(db, "ada")).json()) as WorkspaceVmHostsView;
+  expect(hosts.map(({ name, hasRoom }) => [name, hasRoom])).toEqual([
+    ["goldbox", false],
+    ["silverbox", true],
+  ]);
 });
 
 test("an inactive or removed member is refused, and only GET is allowed", async () => {

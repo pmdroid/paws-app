@@ -140,26 +140,14 @@ const runnerRows = (db: Db, runnerId: string) =>
     };
   });
 
-test("an admin's vm_host token enrolls a VM host with its size and no agent bindings", async () => {
+test("an admin's vm_host token enrolls a VM host with no agent bindings", async () => {
   const { db, adminId, mint, enroll } = await fixture();
-  const response = await mint(adminId, {
-    name: "rack-1",
-    kind: "vm_host",
-    vmHost: { vmVcpus: 4, vmMemoryGb: 8, slotCap: 3 },
-  });
+  const response = await mint(adminId, { name: "rack-1", kind: "vm_host" });
   expect(response?.status).toBe(200);
   const { token } = (await response!.json()) as { token: string };
   const runnerId = await enroll(token, "rack-1");
   const { vmHost, bindings } = await runnerRows(db, runnerId);
-  expect(vmHost).toMatchObject({
-    vmVcpus: 4,
-    vmMemoryGb: 8,
-    vmDiskGb: 30,
-    reserveVcpus: 4,
-    reserveMemoryGb: 8,
-    slotCap: 3,
-    updatedBy: adminId,
-  });
+  expect(vmHost).toMatchObject({ updatedBy: adminId });
   expect(bindings).toEqual([]);
   await db.transaction((q) => bindToOwnerRunnersSteps(q, "account", NOW));
   expect((await runnerRows(db, runnerId)).bindings).toEqual([]);
@@ -176,18 +164,6 @@ test("a member asking for a vm_host token gets 403 and an audit row, and nothing
   const { enrollments, audits } = await rows(db);
   expect(enrollments).toEqual([]);
   expect(audits).toMatchObject([{ userId: memberId, subject: "vm_host" }]);
-});
-
-test("an invalid vmHost size is refused with the parser's message", async () => {
-  const { db, adminId, mint } = await fixture();
-  const response = await mint(adminId, {
-    name: "rack-1",
-    kind: "vm_host",
-    vmHost: { vmVcpus: 99 },
-  });
-  expect(response?.status).toBe(400);
-  expect(await response!.json()).toEqual({ error: "vmVcpus must be a whole number from 1 to 32." });
-  expect((await rows(db)).enrollments).toEqual([]);
 });
 
 test("an enrollment request without kind vm_host is refused for admins and members, and nothing is stored", async () => {
