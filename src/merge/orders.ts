@@ -5,6 +5,7 @@ import {
   clearPullCiFailuresSteps,
   emitJobReady,
   getItemPullRequestSteps,
+  getItemCandidate,
   getLinearSessionGenerationSteps,
   getWorkItemSteps,
   enqueueWorkspaceWebhookSteps,
@@ -605,6 +606,10 @@ export async function mergeThroughGitHubQueue(
     ...(authorize ? { authorize } : {}),
     ...(caps.ownComment ? { ownComment: caps.ownComment(name) } : {}),
     ...(caps.countRead ? { countRead: caps.countRead } : {}),
+    publishedAt: async (commit) => {
+      const candidate = await getItemCandidate(store, item.id);
+      return candidate?.sha === commit ? candidate.recordedAt : null;
+    },
     isCancelled: () => mergeHeld(merge),
     sleep: caps.sleep ?? sleep,
     now: caps.now,
@@ -654,18 +659,10 @@ export async function mergeThroughGitHubQueue(
       );
       return "no_queue";
     case "checks_pending":
-    case "unreadable":
-      return {
-        kind: "wait",
-        message: result.message,
-        head,
-        reason: "ci",
-        githubQueue: watch,
-        ...(result.outcome === "checks_pending" && result.checks ? { checks: result.checks } : {}),
-        ...(result.outcome === "checks_pending" && result.recheckAt !== undefined
-          ? { recheckAt: result.recheckAt }
-          : {}),
-      };
+    case "unreadable": {
+      const { outcome: _outcome, ...wait } = result;
+      return { kind: "wait", ...wait, head, reason: "ci", githubQueue: watch };
+    }
     case "queued": {
       const line = githubQueueLine(name, result.position);
       if (!watch.queued)

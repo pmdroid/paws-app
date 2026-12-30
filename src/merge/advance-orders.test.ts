@@ -1117,20 +1117,28 @@ describe("advanceMerge when main has a GitHub merge queue", () => {
     },
   );
 
-  test("before queue entry a missing pull request run asks ten minutes after a new head", async () => {
-    const { h, queue } = await githubQueue(true);
-    const path = ".github/workflows/ci.yml";
-    const name = "lint, format, types, test, dashboard build";
-    h.state.required = [name];
-    h.state.workflows = { files: { [path]: "on:\n  push:\n  pull_request:\n" }, runs: [] };
-    h.state.ci = () => [fakeWorkflowCheck(name, "push", "SUCCESS")];
-    const due = h.clock.now() + 10 * minute;
-    h.clock.advance(10 * minute - 1);
-    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", recheckAt: due });
-    h.clock.advance(1);
-    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", ask: true });
-    expect(queue.enqueued).toEqual([]);
-  });
+  test.each(["missing", "running"] as const)(
+    "before queue entry a pull request run is %s ten minutes after a new head",
+    async (state) => {
+      const { h, queue } = await githubQueue(true);
+      const path = ".github/workflows/ci.yml";
+      const name = "lint, format, types, test, dashboard build";
+      h.state.required = [name];
+      h.state.workflows = { files: { [path]: "on:\n  push:\n  pull_request:\n" }, runs: [] };
+      h.state.ci = () => [fakeWorkflowCheck(name, "push", "SUCCESS")];
+      const due = h.clock.now() + 10 * minute;
+      h.clock.advance(10 * minute - 1);
+      expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "ci", recheckAt: due });
+      if (state === "running")
+        h.state.workflows.runs = [{ path, status: "in_progress", conclusion: null }];
+      h.clock.advance(1);
+      const step = await h.pass("ENG-1");
+      expect(step).toMatchObject({ kind: "wait", reason: "ci" });
+      if (state === "running") expect(step).not.toHaveProperty("ask");
+      else expect(step).toHaveProperty("ask", true);
+      expect(queue.enqueued).toEqual([]);
+    },
+  );
 
   test("a repository without CI enters the host queue at five minutes", async () => {
     const { h, queue } = await githubQueue(true);
