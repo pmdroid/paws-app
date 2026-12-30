@@ -1,3 +1,4 @@
+import { initializeGuide, type GuideProgress } from "./onboarding";
 import { initializeAccountSettings } from "./account-settings";
 import { initializeConnections } from "./connections-settings";
 import { clearAllTextDrafts } from "./draft-store";
@@ -22,6 +23,7 @@ type BrowserSession = {
   csrfToken: string;
   workspaces: { id: string; name: string; role: string }[];
   setup?: { complete: boolean };
+  onboarding?: GuideProgress | null;
   codeHost?: CodeHostGuide;
   /* Invariant: A local Paws has one owner and no sign-in. The server stores it, so nothing here guesses it from a missing route. */
   mode?: "local" | "connected";
@@ -142,7 +144,15 @@ async function loadWorkspaceAccess(page: () => SettingsPage | null): Promise<boo
   const named = signedInWorkspace ?? "Workspace";
   const csrf = document.querySelector('meta[name="paws-csrf"]');
   csrf?.setAttribute("content", session.csrfToken);
-  if (session.setup?.complete === false) {
+  initializeGuide(session.onboarding, {
+    role: session.role === "admin" ? "admin" : "member",
+    workspaceId: session.workspaceId,
+    name: named,
+    local,
+    user: session.user?.name || session.user?.email || "Your account",
+    csrf: session.csrfToken,
+  });
+  if (session.onboarding === undefined && session.setup?.complete === false) {
     setLoginLayout(true);
     if (root !== null) root.hidden = true;
     const content = document.querySelector<HTMLElement>("#page-content");

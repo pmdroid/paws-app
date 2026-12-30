@@ -65,7 +65,30 @@ const catalog = {
 
 const signedOut = { "/api/auth/session": 401 };
 
+function onboardingScreen(role: "admin" | "member", resumeAt: string): Screen {
+  return {
+    name: "onboarding-" + role + "-" + resumeAt,
+    path: "/",
+    widths: [1440, 390],
+    api: {
+      ...api,
+      "/api/overview": overview,
+      "/api/setup": { ...setup, role },
+      "/api/auth/session": {
+        ...session(role),
+        onboarding: { revision: 1, preset: "local", resumeAt, status: "active" },
+      },
+      "/api/settings/plugins": { entries: [] },
+      "/api/runners/issue-vms": { allowance: { limit: 2, inUse: 0, grantEndsAt: null }, vms: [] },
+    },
+    ready: "dialog.paws-guide[open] #guide-title",
+  };
+}
+
 export default [
+  onboardingScreen("admin", "workflow"),
+  onboardingScreen("member", "workspace"),
+  onboardingScreen("member", "review"),
   {
     name: "setup-overview",
     path: "/",

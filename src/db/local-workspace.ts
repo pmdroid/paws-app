@@ -1,3 +1,4 @@
+import { startOnboardingSteps } from "./onboarding";
 import { eq, isNotNull, or } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import { auditWorkspaceAccessSteps } from "./workspace";
@@ -69,6 +70,7 @@ export async function openLocalWorkspace(
         checkedAt: input.now,
       }),
     );
+    yield* startOnboardingSteps(q, { ...input, role: "admin" }, input.now);
     yield* auditWorkspaceAccessSteps(q, {
       workspaceId: input.workspaceId,
       userId: input.userId,

@@ -1,3 +1,4 @@
+import { GuideLauncher, hasGuide } from "./onboarding";
 import { createElement, type ReactElement } from "react";
 import { typing } from "./shortcuts";
 import { journalCaught } from "../journal";
@@ -817,21 +818,28 @@ function paint(): void {
           banner: renderBanner(model),
           title: "Paws status · Overview",
           content: model.overview
-            ? viewOverview(model.overview, model.setup, themedMarkup, model.overviewSelection, {
-                runners: overviewRunners,
-                control: drawsLocally()
-                  ? async (action, workItemId, version) => {
-                      const queued = await sendExecutionControl(workItemId, action, {
-                        workItemId,
-                        version,
-                      });
-                      await reload();
-                      return queued;
-                    }
-                  : undefined,
-                focusSearch: focusFilterOnSlash,
-                newWork,
-              })
+            ? viewOverview(
+                model.overview,
+                hasGuide() ? null : model.setup,
+                themedMarkup,
+                model.overviewSelection,
+                {
+                  runners: overviewRunners,
+                  control: drawsLocally()
+                    ? async (action, workItemId, version) => {
+                        const queued = await sendExecutionControl(workItemId, action, {
+                          workItemId,
+                          version,
+                        });
+                        await reload();
+                        return queued;
+                      }
+                    : undefined,
+                  focusSearch: focusFilterOnSlash,
+                  newWork,
+                },
+                createElement(GuideLauncher),
+              )
             : renderPending(model),
         }
       : route.view === "issues" &&

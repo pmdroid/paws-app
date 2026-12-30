@@ -38,8 +38,7 @@ form,details{background:white;border:1px solid #dadee3;border-radius:12px;paddin
 summary{cursor:pointer;font-weight:600}
 code{display:block;overflow-wrap:anywhere;font-size:13px;margin:4px 0}
 label{display:block;font-weight:600;margin-bottom:14px}
-input,textarea,button{width:100%;border:1px solid #b6bfc9;font:inherit;padding:9px 12px;border-radius:7px;margin-top:5px}
-textarea{font:13px/1.4 monospace;resize:vertical}
+input,button{width:100%;border:1px solid #b6bfc9;font:inherit;padding:9px 12px;border-radius:7px;margin-top:5px}
 button{background:#202326;color:white;cursor:pointer;font-weight:600}
 [role=alert]{color:#a23420}
 </style></head><body><main>
@@ -53,14 +52,14 @@ button{background:#202326;color:white;cursor:pointer;font-weight:600}
 <code>${host}/auth/github-attribution/callback</code>
 <p>Webhook URL</p><code>${host}/webhooks/github</code>
 </details>
-<form action="/setup" method="post" autocomplete="off">
+<form action="/setup" method="post" enctype="multipart/form-data" autocomplete="off">
 ${error ? `<p role="alert">${escape(error)}</p>` : ""}
 <input type="hidden" name="token" value="${escape(token)}">
 <label>App ID<input name="appId" inputmode="numeric" pattern="[1-9][0-9]{0,19}" required></label>
 <label>Client ID<input name="clientId" spellcheck="false" required></label>
 <label>Client secret<input name="clientSecret" type="password" required></label>
 <label>Webhook secret<input name="webhookSecret" type="password" required></label>
-<label>Private key (PEM)<textarea name="privateKeyPem" rows="4" spellcheck="false" required></textarea></label>
+<label>Private key (PEM)<input type="file" accept=".pem" name="privateKeyPem" required></label>
 <button>Sign in with ${label}</button>
 </form></main></body></html>`;
   return new Response(body, {
@@ -76,15 +75,37 @@ ${error ? `<p role="alert">${escape(error)}</p>` : ""}
 }
 
 export async function githubSetupForm(request: Request): Promise<URLSearchParams | Response> {
-  if (
-    request.headers.get("content-type")?.split(";")[0]?.trim() !==
-    "application/x-www-form-urlencoded"
-  )
+  const contentType = request.headers.get("content-type") ?? "";
+  const type = contentType.split(";")[0]?.trim();
+  if (type !== "multipart/form-data" && type !== "application/x-www-form-urlencoded")
     return new Response("Expected a form.", { status: 415 });
   const body = await readForm(request, 16 * 1024);
   if (body instanceof Response)
     return new Response("Could not read the setup form.", { status: body.status });
-  return new URLSearchParams(body.toString());
+  if (type !== "multipart/form-data") return new URLSearchParams(body.toString());
+  const invalid = () => new Response("Choose a non-empty .pem file up to 8 KB.", { status: 400 });
+  try {
+    const entries = await new Response(body, {
+      headers: { "content-type": contentType },
+    }).formData();
+    const fields = new URLSearchParams();
+    for (const [name, value] of entries) {
+      if (name === "privateKeyPem") {
+        if (
+          typeof value === "string" ||
+          !value.size ||
+          value.size > 8192 ||
+          !/\.pem$/i.test(value.name)
+        )
+          return invalid();
+        fields.append(name, await value.text());
+      } else if (typeof value === "string") fields.append(name, value);
+      else return invalid();
+    }
+    return fields;
+  } catch {
+    return invalid();
+  }
 }
 
 export function githubSetupFields(form: URLSearchParams): GitHubAppFields {

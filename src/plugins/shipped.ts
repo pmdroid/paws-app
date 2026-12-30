@@ -211,3 +211,9 @@ export const usualAgentOf = (provider: string) =>
 export function shippedPluginLabel(kind: MovedPlugin["kind"], id: string): string {
   return MOVED_PLUGINS.find((plugin) => plugin.kind === kind && plugin.id === id)?.label ?? id;
 }
+
+// The two presets offered before any plugin has been installed.
+export const SETUP_PROVIDERS = {
+  host: { id: "code-host:github", label: shippedPluginLabel("code-host", "github") },
+  tracker: { id: "issue-provider:linear", label: shippedPluginLabel("issue-provider", "linear") },
+};

@@ -1,4 +1,6 @@
 import {
+  onboardingSteps,
+  saveOnboardingSteps,
   workspaceMemberUsable,
   auditWorkspaceAccessSteps,
   claimStandaloneWorkspaceSteps,
@@ -167,6 +169,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
         ...(signIn === "github" ? GITHUB_SIGN_IN_PATHS : []),
         ...(local ? [] : [ADMIN_LINK_PATH]),
         "/api/auth/session",
+        "/api/setup/onboarding",
         "/api/workspaces/audit",
         "/api/workspaces/decisions",
         "/api/auth/logout",
@@ -501,6 +504,34 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       now: now(),
     });
     if (invites !== null) return invites;
+    if (path === "/api/setup/onboarding" && request.method === "PUT") {
+      if (request.headers.get("origin") !== origin || !validWorkspaceCsrf(request, access.session))
+        return json({ error: "CSRF token required." }, 403, contract);
+      const change = await readBody(routes.onboarding, request, 2048).catch((error) => {
+        journalCaught(error, "access.onboarding.read", null);
+        return null;
+      });
+      if (
+        !change ||
+        (change.role === "member" &&
+          (change.preset !== "local" ||
+            !["workspace", "connections", "review"].includes(change.resumeAt))) ||
+        (change.role === "admin" && change.resumeAt === "connections")
+      )
+        return json({ error: "Invalid onboarding step." }, 400, contract);
+      const viewer = access.principal;
+      if (viewer.workspaceId !== change.workspaceId || viewer.role !== change.role)
+        return json({ error: "Workspace access changed." }, 403, contract);
+      const saved = await store.transaction(function* (q) {
+        const member = yield* workspaceMemberSteps(q, viewer.workspaceId, viewer.userId);
+        if (!workspaceMemberUsable(member) || member.role !== viewer.role) return false;
+        return yield* saveOnboardingSteps(q, viewer, change, now());
+      });
+      if (saved === false) return json({ error: "Workspace access changed." }, 403, contract);
+      if (!saved)
+        return json({ error: "Setup changed in another tab. Reload to continue." }, 409, contract);
+      return json(saved, 200, contract);
+    }
     if (path === "/api/auth/session" && request.method === "GET") {
       const member = await memberOf(access.principal.workspaceId, access.principal.userId);
       const repositories = await store.run((q) =>
@@ -508,6 +539,7 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
       );
       return json({
         ...access.principal,
+        onboarding: await store.run((q) => onboardingSteps(q, access.principal)),
         ...(options.codeHostMissing ? { codeHostMissing: true } : {}),
         ...(options.codeHost ? { codeHost: options.codeHost } : {}),
         user: member ? { name: member.name, email: member.email } : null,

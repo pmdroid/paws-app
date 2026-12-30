@@ -159,6 +159,7 @@ export function viewOverview(
   markup: (html: string) => ReactNode,
   selection?: string,
   tools?: OverviewTools,
+  guide?: ReactNode,
 ) {
   const warnings = `${renderSetupChecklist(setup)}${renderPushOutages(overview)}${renderIntakeAlerts(overview)}`;
   return (
@@ -167,6 +168,7 @@ export function viewOverview(
         title="Overview"
         filters={
           <>
+            {guide}
             <a className="overview-all" href={routeHref({ view: "issues", id: null })}>
               All issues
               <ArrowRight size={14} />

@@ -1,3 +1,5 @@
+import { TrackerLinks } from "./registration-links";
+import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
@@ -261,7 +263,17 @@ function CopyRow({ label, value }: { label: string; value: string | null }) {
   );
 }
 
-function PluginAddresses({ links = [], copy = [] }: Pick<Entry, "links" | "copy">) {
+function PluginAddresses({
+  links = [],
+  copy = [],
+  id,
+  webhooks,
+}: Pick<Entry, "links" | "copy" | "id"> & { webhooks: boolean }) {
+  const callback =
+    id === SETUP_PROVIDERS.tracker.id
+      ? copy.find((item) => item.id === "callback-url")?.value
+      : null;
+  const webhook = webhooks ? (copy.find((item) => item.id === "webhook-url")?.value ?? null) : null;
   if (!links.length && !copy.length) return null;
   return (
     <section aria-label="Links and addresses">
@@ -269,16 +281,20 @@ function PluginAddresses({ links = [], copy = [] }: Pick<Entry, "links" | "copy"
       {links.length > 0 && (
         <SettingsRow label="Links">
           <div className="settings-links">
-            {links.map(({ label, url }) => (
-              <a key={url} href={url} target="_blank" rel="noopener noreferrer">
-                {label}
-              </a>
-            ))}
+            {links.map(({ label, url }, index) =>
+              callback && index === 0 ? (
+                <TrackerLinks key={url} label={label} callback={callback} webhook={webhook} />
+              ) : (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                  {label}
+                </a>
+              ),
+            )}
           </div>
         </SettingsRow>
       )}
-      {copy.map(({ id, label, value }) => (
-        <CopyRow key={id} label={label} value={value} />
+      {copy.map(({ id: copyId, label, value }) => (
+        <CopyRow key={copyId} label={label} value={value} />
       ))}
     </section>
   );
@@ -444,7 +460,7 @@ function PluginSettings({
 }
 
 /* Invariant: Every plugin's page has the same order: head, status, buttons, addresses, secrets, settings, repositories, log and removal. */
-function PluginPage({
+export function PluginPage({
   engine,
   id,
   head,
@@ -453,8 +469,8 @@ function PluginPage({
 }: {
   engine: string;
   id: string;
-  head: HTMLElement;
-  status: HTMLElement;
+  head?: HTMLElement;
+  status?: HTMLElement;
   open: (path: string) => void;
 }) {
   const [data, setData] = useState<Listing>();
@@ -566,10 +582,12 @@ function PluginPage({
     });
   return (
     <div data-design-primitive="">
-      {createPortal(<PluginHead plugin={plugin} name={name} />, head)}
+      {head && createPortal(<PluginHead plugin={plugin} name={name} />, head)}
       {data &&
         plugin &&
-        createPortal(
+        (status
+          ? (body: React.ReactNode) => createPortal(body, status)
+          : (body: React.ReactNode) => body)(
           <div data-design-primitive="">
             <PluginStatus
               engine={engine}
@@ -603,7 +621,6 @@ function PluginPage({
               )}
             </PluginActionBar>
           </div>,
-          status,
         )}
       {error && (
         <p role="alert">
@@ -622,7 +639,12 @@ function PluginPage({
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
       {data && plugin && (
         <div data-plugin-settings="">
-          <PluginAddresses links={plugin.links} copy={plugin.copy} />
+          <PluginAddresses
+            id={id}
+            links={plugin.links}
+            copy={plugin.copy}
+            webhooks={(changes?.webhooks ?? plugin.workspace.webhooks) === true}
+          />
           <PluginSecrets
             withSettings={withSettings}
             bindings={plugin.bindings}
@@ -645,8 +667,8 @@ function PluginPage({
               setSecrets(keys);
             }}
           />
-          <CodeHostSetupPart id={id} />
-          {plugin.repository && (
+          <CodeHostSetupPart id={id} setup={!head} />
+          {head && plugin.repository && (
             <RepositoryValues
               engine={engine}
               pluginId={id}
@@ -655,7 +677,7 @@ function PluginPage({
               reload={() => load("form")}
             />
           )}
-          {plugin.member && (
+          {head && plugin.member && (
             <p className="ds-hint">
               What each person sets for themselves is under{" "}
               <a href={routeHref({ view: "settings", page: "connections" })}>
@@ -664,15 +686,15 @@ function PluginPage({
               .
             </p>
           )}
-          {(kind === "agent-tool" || kind === "secrets-provider") && (
+          {head && (kind === "agent-tool" || kind === "secrets-provider") && (
             <RepositoryAccess
               key={plugin.revision}
               engine={engine}
               repositories={data.repositories ?? []}
             />
           )}
-          <PluginLog engine={engine} id={id} revision={data} />
-          {plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
+          {head && <PluginLog engine={engine} id={id} revision={data} />}
+          {head && plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
         </div>
       )}
     </div>

@@ -18,7 +18,7 @@ type Personal = FormPart &
 type Entry = { id: string; label: string; member?: Personal };
 
 /* Why: What a person sets for themselves in each plugin, with the same parts as the plugin's own page. */
-function PersonalPlugins({ engine }: { engine: string }) {
+export function PersonalPlugins({ engine }: { engine: string }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [error, setError] = useState("");
   const load = async () => {

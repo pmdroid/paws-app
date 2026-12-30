@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { AppLinks } from "./registration-links";
 import { esc } from "./format";
 import { githubUrl } from "./github-url";
 import { plainMarkup, settingsButtons, settingsInput, settingsSubmitRow } from "./settings-forms";
@@ -95,14 +97,10 @@ export async function initializeGitHubAppSetup(
         "OAuth client secret",
         `type="password" ${editing ? 'placeholder="Saved"' : "required"}`,
       ) +
-      settingsRow(
-        { label: "Private key PEM", controlId: "github-app-privateKeyPem" },
-        `<textarea id="github-app-privateKeyPem" name="privateKeyPem" rows="6" maxlength="8192" spellcheck="false"${hasKey ? ' placeholder="Saved"' : " required"}></textarea>`,
-      ) +
       settingsInput({
         id: "github-app-keyFile",
-        label: "Or upload a private key",
-        attributes: 'name="keyFile" type="file" accept=".pem"',
+        label: hasKey ? "Replace private key (PEM)" : "Private key (PEM)",
+        attributes: 'name="privateKeyPem" type="file" accept=".pem"' + (hasKey ? "" : " required"),
       }) +
       (hasWebhookSecret
         ? ""
@@ -123,12 +121,10 @@ export async function initializeGitHubAppSetup(
             { label: "Webhook URL" },
             `<code class="break-all">${esc(data.webhookUrl)}</code>`,
           );
-    const callbacks = localOwner
-      ? settingsRow(
-          { label: "Callback URLs", hint: "Register both URLs in your GitHub App settings." },
-          `<div class="settings-stack"><code class="break-all">${esc(window.location.origin)}/auth/github-app/callback</code><code class="break-all">${esc(window.location.origin)}/auth/github-attribution/callback</code></div>`,
-        )
-      : "";
+    const callbacks = settingsRow(
+      { label: "Callback URLs", hint: "Register both URLs in your GitHub App settings." },
+      `<div class="settings-stack">${localOwner ? "" : `<code class="break-all">${esc(window.location.origin)}/auth/github/callback</code>`}<code class="break-all">${esc(window.location.origin)}/auth/github-app/callback</code><code class="break-all">${esc(window.location.origin)}/auth/github-attribution/callback</code></div>`,
+    );
     const instructions = editing
       ? "Leave fields marked Saved blank to keep their values."
       : "Enter the credentials from your GitHub App settings.";
@@ -140,12 +136,17 @@ export async function initializeGitHubAppSetup(
       `<div>${editing ? "" : settingsSection("GitHub")}${connection(
         status + (collapsed ? toggle : ""),
         hint,
-      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}>${callbacks}${webhook}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
+      )}<div id="workspace-github-app-setup"${collapsed ? " hidden" : ""}><div data-registration></div>${callbacks}${webhook}${requirements}${data.canManage ? plainMarkup(`<form autocomplete="off">${fields}</form>`) : ""}</div></div>`,
     );
+    const place = section.querySelector<HTMLElement>("[data-registration]");
+    if (place && data.canManage && !editing)
+      renderMarkup(
+        place,
+        createElement(AppLinks, { data, local: localOwner, label: "Register GitHub App" }),
+      );
     const form = section.querySelector("form");
     if (!form) return;
-    const pem = form.elements.namedItem("privateKeyPem") as HTMLTextAreaElement;
-    const file = form.elements.namedItem("keyFile") as HTMLInputElement | null;
+    const file = form.elements.namedItem("privateKeyPem") as HTMLInputElement;
     const error = form.querySelector<HTMLElement>("[data-error]")!;
     const say = (text: string) => {
       renderMarkup(error, text ? settingsStatus("bad", text) : "");
@@ -160,20 +161,6 @@ export async function initializeGitHubAppSetup(
       }
       (event.currentTarget as HTMLElement).setAttribute("aria-expanded", String(!panel.hidden));
     });
-    file?.addEventListener("change", () => {
-      void (async () => {
-        try {
-          if (file?.files?.[0]) {
-            const selected = file.files[0];
-            if (selected.size > 8192) throw new Error("Choose a PEM file no larger than 8 KB.");
-            const text = await selected.text();
-            if (file.files[0] === selected) pem.value = text;
-          }
-        } catch (caught) {
-          say((caught as Error).message);
-        }
-      })();
-    });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       void (async () => {
@@ -183,6 +170,15 @@ export async function initializeGitHubAppSetup(
         say("");
         try {
           const values = new FormData(form);
+          const key = file.files?.[0];
+          values.delete("privateKeyPem");
+          if (key) {
+            if (!/\.pem$/i.test(key.name) || !key.size || key.size > 8192)
+              throw new Error("Choose a non-empty .pem file no larger than 8 KB.");
+            const pem = await key.text();
+            if (file.files?.[0] !== key) throw new Error("The key changed. Submit again.");
+            values.set("privateKeyPem", pem);
+          } else if (!hasKey) throw new Error("Choose a private key file.");
           const body = Object.fromEntries(
             ["appId", "clientId", "clientSecret", "privateKeyPem", "webhookSecret"]
               .filter((name) => values.get(name))

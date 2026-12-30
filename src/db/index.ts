@@ -276,3 +276,5 @@ export {
 } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
+
+export { onboardingSteps, saveOnboardingSteps } from "./onboarding";
