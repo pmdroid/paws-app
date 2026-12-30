@@ -107,6 +107,7 @@ test.each([0, 1, 2])("the alert catalog with %i oversize repositories", async (c
     {
       oversize,
       holds,
+      drivers: [{ itemId: "stranded", key: "PAS-12", driver: "none", since }],
       keys: [{ agent: "claude", reason: "refused", since }],
       budget: [{ month: "2026-12", level: 80, raisedAt: since, detail: "Paid costs are $80.00." }],
     },

@@ -4,6 +4,7 @@ import { journal, journalCaught } from "../journal";
 import {
   JOB_KIND,
   untilAborted,
+  holdLine,
   holdsExecution,
   isLocalRepository,
   isTerminalWorkItemState,
@@ -88,7 +89,6 @@ import { createAdmission, type Admission as StartAdmission, type ItemAdmission }
 import {
   itemWaitsSteps,
   keepQueuedWaitsSteps,
-  overlapLine,
   postConflictHoldsSteps,
   type ItemWait,
 } from "./waits";
@@ -143,26 +143,6 @@ export type SchedulerOptions = {
 };
 
 const loggedPolicyHolds = new WeakMap<Db, Map<string, string>>();
-
-const HOLD_LINES: Record<ItemHold["reason"], string> = {
-  blocked: "blocked by another issue",
-  project: "its project has not released it yet",
-  cap: "its owner already runs the most tasks at once",
-  slot: "no free slot on any runner",
-  workspace: "its workspace is not ready",
-  overlap: "waiting for other work that changes the same files to merge",
-  paused: "new starts in its repository are paused",
-};
-
-function holdLine(hold: ItemHold): string {
-  if (hold.reason === "overlap" && hold.blockers.length)
-    return overlapLine(hold.blockers[0]!, hold.files ?? [], hold.start);
-  if ((hold.reason === "slot" || hold.reason === "paused") && hold.blockers[0])
-    return hold.blockers[0];
-  return hold.reason === "blocked" && hold.blockers.length
-    ? `blocked by ${hold.blockers.join(", ")}`
-    : HOLD_LINES[hold.reason];
-}
 
 type Overlap = { blocker: Item; files: string[]; start?: true };
 

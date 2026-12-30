@@ -613,47 +613,6 @@ test("a run command carries at most 16 well-formed Paws-defined tools within 32,
   expect(parses(wide(16))).toBe(true);
 });
 
-test("a repository summary helper names one repository and carries no tools or Slack thread", () => {
-  const helper = {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + 120_000,
-    sessionId: "summary-request",
-    sessionGeneration: 0,
-    purpose: "repository_summary",
-    profile,
-    prompt: "Summarise this README.",
-    summary: { repository: "acme/web" },
-  };
-  expect(RunnerCommandSchema.safeParse(helper).success).toBe(true);
-  for (const refused of [
-    { ...helper, summary: undefined },
-    { ...helper, summary: { repository: "acme" } },
-    { ...helper, summary: { repository: "acme/web/extra" } },
-    { ...helper, summary: { repository: "acme/web", token: "secret" } },
-    { ...helper, tools: [{ name: "linear_issue", description: "Read.", inputSchema: {} }] },
-    {
-      ...helper,
-      slack: {
-        requestId: "summary-request",
-        teamId: "T0ACME",
-        channelId: "C0GENERAL",
-        threadTs: "1795053091.151000",
-        memberUserId: "member-ada",
-        installGeneration: 0,
-      },
-    },
-    {
-      ...helper,
-      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
-    },
-    { ...helper, expiresAt: common.issuedAt + 120_001 },
-    { ...helper, prompt: "x".repeat(65_537) },
-    { ...helper, purpose: "classify", expiresAt: common.issuedAt + 60_000 },
-  ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
 test("a probe_distill helper runs under an account and carries no repositories or tools", () => {
   const distill = {
     ...common,
@@ -709,7 +668,6 @@ test("a signed probe_write helper names one repository and its probe path under 
     { ...write, probe: { repository: "acme/web", path: ".agents/probes/../x.ts" } },
     { ...write, probe: { repository: "acme/web", path: ".agents/probes/Rule.ts" } },
     { ...write, purpose: "probe_distill" },
-    { ...write, purpose: "repository_summary", summary: { repository: "acme/web" } },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
 });
@@ -861,7 +819,6 @@ test("a consult helper reads up to five repositories and carries no tools, conve
         installGeneration: 2,
       },
     },
-    { ...helper, summary: { repository: "acme/web" } },
     { ...helper, prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2 + 1) },
     { ...helper, expiresAt: common.issuedAt + 900_001 },
     { ...helper, repositories: ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"] },

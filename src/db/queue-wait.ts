@@ -1,5 +1,6 @@
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
+import { clearWaitSteps, recordWaitSteps } from "./wait-record";
 import type { QueueWaitingFor } from "./runner-verdicts";
 
 export function queueWaitSince(
@@ -8,25 +9,13 @@ export function queueWaitSince(
   version: number,
   now: number,
 ): Promise<number> {
-  return db.run(function* (q) {
-    const { itemWait } = q.t;
-    yield* q.exec(
-      q.orm
-        .insert(itemWait)
-        .values({ itemId, kind: "queue", version, since: now })
-        .onConflictDoUpdate({
-          target: [itemWait.itemId, itemWait.kind],
-          set: { version, since: now },
-          setWhere: ne(itemWait.version, sql`excluded.version`),
-        }),
+  return db.transaction(function* (q) {
+    const record = yield* recordWaitSteps(
+      q,
+      { itemId, reason: "queue_clock", detail: { version } },
+      now,
     );
-    const row = yield* q.one(
-      q.orm
-        .select({ since: itemWait.since })
-        .from(itemWait)
-        .where(and(eq(itemWait.itemId, itemId), eq(itemWait.kind, "queue"))),
-    );
-    return row!.since;
+    return record.since;
   });
 }
 
@@ -34,11 +23,8 @@ export function queueWaitSince(
  * wait.
  */
 export function clearQueueWait(db: Db, itemId: string): Promise<void> {
-  return db.run(function* (q) {
-    const { itemWait } = q.t;
-    yield* q.exec(
-      q.orm.delete(itemWait).where(and(eq(itemWait.itemId, itemId), eq(itemWait.kind, "queue"))),
-    );
+  return db.transaction(function* (q) {
+    yield* clearWaitSteps(q, itemId, "queue_clock", Date.now());
   });
 }
 

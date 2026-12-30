@@ -2152,9 +2152,7 @@ export async function executeRunnerCommand(
         !provider &&
         !(
           command.type === "helper" &&
-          ["repository_summary", "probe_distill", "probe_write", "consult"].includes(
-            command.purpose,
-          )
+          ["probe_distill", "probe_write", "consult"].includes(command.purpose)
         ),
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
       ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),

@@ -22,6 +22,8 @@ import { stopRunningCloseoutSteps } from "./closeout-progress";
 import { applyDecisionSteps } from "./decisions";
 import { cancelLostStartSteps, claimWhere, emitJobReady, enqueueJobOnceSteps } from "./jobs";
 import { itemStateSinceSql } from "./item-state-since";
+import { itemHasOpenQuestionSteps } from "./question-handoffs";
+import { queueMergeSteps } from "./queue-merge";
 import { recordSessionActivitySteps } from "./session-activity";
 import {
   applyWorkItemEventSteps,
@@ -539,16 +541,36 @@ export function* requeueOrphanedWorkSteps(
     "work.recovery.orphan",
     orphans,
     function* (tx, { id }) {
-      const result = yield* recoverOrphanSteps(tx, id, now);
+      const result = yield* recoverOrphanSteps(tx, id, now, "orphan");
       return { ids: result === "requeued" ? [id] : [], armed: result !== null };
     },
     signal,
   );
 }
 
-function* recoverOrphanSteps(q: Q, id: string, now: number): Steps<"requeued" | "ask" | null> {
+export function driveItemSteps(q: Q, id: string, now: number) {
+  return recoverOrphanSteps(q, id, now, "liveness");
+}
+
+function* recoverOrphanSteps(
+  q: Q,
+  id: string,
+  now: number,
+  sweep: "liveness" | "orphan",
+): Steps<"schedule" | "requeued" | "ask" | null> {
   const found = yield* getWorkItemSteps(q, id, true);
-  if (!found) return null;
+  if (!found || found.cancelRequested) return null;
+  if (sweep === "liveness") {
+    if (yield* itemHasOpenQuestionSteps(q, id)) return null;
+    if (found.state === "queued") {
+      if (
+        (yield* jobOwnsProgressSteps(q, id, now)) ||
+        (found.currentRunId && (yield* runnerHoldsRunWorkSteps(q, found.currentRunId, now)))
+      )
+        return null;
+      return "schedule";
+    }
+  }
   const orphan = yield* q.one(orphanedWork(q, now, id));
   if (!orphan) return null;
   const runless = yield* runlessSinceSteps(q, found, orphan.finished);
@@ -572,8 +594,27 @@ function* recoverOrphanSteps(q: Q, id: string, now: number): Steps<"requeued" | 
     );
     return queued ? "requeued" : null;
   }
+  if (
+    sweep === "liveness" &&
+    found.state === "merge_queue" &&
+    found.delivery === "merge" &&
+    found.acceptedHead &&
+    found.checkpoint?.phase === "merge_queue" &&
+    found.checkpoint.wipCommit === found.acceptedHead &&
+    !(yield* runActiveSteps(q, found))
+  ) {
+    const merge = yield* queueMergeSteps(q, {
+      itemId: id,
+      jobKey: `merge:pickup:${id}:${now}`,
+      payload: { head: found.acceptedHead, summary: "Closeout accepted." },
+      now,
+    });
+    return merge?.armed ? "requeued" : null;
+  }
   const item =
-    found.state === "merge_queue" ? yield* applyWorkItemEventSteps(q, id, "lease_expired") : found;
+    found.state === "merge_queue"
+      ? yield* applyWorkItemEventSteps(q, id, "lease_expired", { now })
+      : found;
   const key = `${runless === null ? "orphan" : "runless"}:${item.id}:${now}`;
   const { inserted } = yield* enqueueJobOnceSteps(q, {
     queue: item.state === "verifying" ? JOB_KIND.reverify : JOB_KIND.resume,

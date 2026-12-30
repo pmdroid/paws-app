@@ -42,6 +42,7 @@ import {
   workAccountPolicySteps,
   costBudgetTitle,
 } from "../db";
+import { itemDriversSteps } from "../liveness";
 import type { CodeHostPlugin, PluginId } from "../plugins";
 import { formatBytes, JOB_KIND, normalizeFailure, policyOutageCause } from "../core";
 import { filesystemAlmostFull } from "../runner-protocol";
@@ -862,14 +863,16 @@ export async function readAlerts(
   const disks = await db.run((q) => activeRunnerFilesystemsSteps(q, workspaceId));
   const closeout = await db.run((q) => closeoutAlertFactsSteps(q, now - 60 * MINUTE_MS, now));
   const paused = await db.run((q) => listStartupPausesSteps(q));
-  const { oversize, holds, keys, budget } = await db.run(function* (q) {
+  const { oversize, holds, keys, budget, drivers } = await db.run(function* (q) {
     const id = workspaceId ?? (yield* firstWorkspaceIdSteps(q));
-    if (id === null) return { oversize: [], holds: [], keys: [], budget: [] };
+    if (id === null) return { oversize: [], holds: [], keys: [], budget: [], drivers: [] };
     return {
       oversize: yield* listIssueVmOversizeSteps(q, id),
       holds: yield* activeIssueVmProviderHoldsSteps(q, id, now),
       keys: yield* failedWorkspaceKeysSteps(q, id),
       budget: yield* reachedCostBudgetLevelsSteps(q, id, now),
+      drivers: (yield* itemDriversSteps(q, now, { workspaceId: id, codeHostMissing: !codeHost }))
+        .items,
     };
   });
   const failures = await db.run((q) =>
@@ -929,6 +932,21 @@ export async function readAlerts(
       : []),
     ...metricLoadAlerts(load),
     ...runningAlerts(running, facts.capacity, now),
+    ...drivers.flatMap((item): Alert[] => {
+      if (item.driver !== "none") return [];
+      const since = Math.max(item.since, item.lastProgressAt ?? item.since);
+      if (now - since < MINUTE_MS) return [];
+      return [
+        {
+          id: `work_without_driver:${item.itemId}`,
+          severity: "warning",
+          title: `${item.key} has nothing scheduled to move it forward`,
+          detail:
+            "Paws has no active job, runner, open question or recorded wait for this item. Check its activity.",
+          since,
+        },
+      ];
+    }),
     ...runnerHttp4xx(metrics),
     ...(codeHost
       ? [

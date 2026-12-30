@@ -167,9 +167,9 @@ export default {
           runnerId: full,
           runnerFence: 0,
           sessionGeneration: 0,
-          purpose: "repository_summary",
+          purpose: "probe_write",
           envelope: {},
-          expiresAt: backoff,
+          expiresAt: NOW + 900_000,
         }),
     );
     const ready = (runnerIds = capacityWait.runnerIds) =>
