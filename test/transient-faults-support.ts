@@ -99,7 +99,7 @@ export type Row = {
 };
 
 export const signedOut =
-  "No paired runner can run claude for this issue right now: box: agent not signed in. Check runner availability and usage limits, then retry.";
+  "No runner can run claude for this issue right now: box: agent not signed in. Check runner availability and usage limits, then retry.";
 
 export const errorRows: [string, Row][] = [
   [

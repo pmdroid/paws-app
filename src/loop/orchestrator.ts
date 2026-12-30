@@ -1,3 +1,4 @@
+import { issueVmLimitSteps } from "../issue-vm";
 import { livePreviewFor } from "../repository-config";
 import type { RunExtensions } from "../extensions";
 import { assertReviewerInstalledSteps, ReviewerNotInstalled } from "./missing-reviewer";
@@ -164,6 +165,7 @@ import {
   type RunnerHostRefusal,
 } from "../db";
 import { finishOpenedSessions } from "./session-done";
+import { reconcileStoppedBlockers } from "./stopped-blockers";
 import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
@@ -1127,6 +1129,7 @@ export type OrchestratorOptions = {
   ) => Steps<IssueVmPlacement | null>;
   // Why: The runner release new issue VMs get, so a VM with another one is replaced at its next turn.
   issueVmRunner?: () => { version: string; since: number } | null;
+  canCreateIssueVm?: (itemId: string, now: number) => Promise<boolean>;
   runnerSetupNeed?: (itemId: string, use: AgentUse, now: number) => Promise<RunnerSetupNeed | null>;
   repositoryRefusals?: (
     itemId: string,
@@ -2682,7 +2685,11 @@ export class Orchestrator {
       // Why: Read before the runner: a sign-in that arrives between the two would resume the item without a runner to name.
       if (!(await this.store.run((q) => this.holdSignedInSteps(q, hold, candidate)))) return null;
       const runner = await eligibleRunner(item.id, candidate, now);
-      return runner || waitsForSignIn(hold) ? { runnerName: runner?.name } : null;
+      return runner ||
+        waitsForSignIn(hold) ||
+        (hold.reason === "no-runner" && (await this.options.canCreateIssueVm?.(item.id, now)))
+        ? { runnerName: runner?.name }
+        : null;
     };
     let ready = await usable(use);
     // Why: One sign-in is not enough for work whose reviewer needs another one that is still missing.
@@ -3013,6 +3020,15 @@ export class Orchestrator {
     if (need.reason === "agent-not-signed-in")
       return `Your runner ${need.runnerName} needs a healthy bound ${agentLabel(q, need.agent)} account${key && !loginsWanted(q, need).plan ? ` with a ${key} API key` : ""}. Add or bind an account in Settings › Agent accounts; I'll start right after.`;
     const scope = yield* itemOwnerScopeSteps(q, itemId);
+    if (scope) {
+      const limit = yield* issueVmLimitSteps(q, {
+        workspaceId: scope.workspaceId,
+        memberUserId: scope.ownerUserId,
+        at: this.now(),
+      });
+      if (limit)
+        return `${limit.reason === "member_limit" ? "Your" : "The workspace"} issue VM limit is ${limit.limit}. I'll start as soon as a slot opens or an admin raises the limit.`;
+    }
     const member = scope
       ? yield* workspaceMemberSteps(q, scope.workspaceId, scope.ownerUserId)
       : null;
@@ -5763,7 +5779,10 @@ export class Orchestrator {
     }
   }
 
-  private readonly checksActivity = new Map<string, { since: number; commands: Set<string> }>();
+  private readonly checksActivity = new Map<
+    string,
+    { since: number; commands: Set<string>; resultAt?: number }
+  >();
 
   private async runRunnerCloseout(
     item: WorkItemRecord,
@@ -6198,7 +6217,7 @@ export class Orchestrator {
     error: AgentHungError,
   ): Promise<void> {
     const sessionId = this.questionSession(item);
-    const body = `The agent on runner ${error.runnerId} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
+    const body = `The agent on ${error.runnerName} hung after its first tool call ${error.hangs} times in a row for ${item.key}: the runner kept confirming the command, but the agent sent nothing for ${error.minutes} minutes. Runs: ${error.runIds.join(", ")}. Paws stopped retrying. Retry once, or stop?`;
     const now = this.now();
     await this.store.transaction(function* (q) {
       const version = (yield* getWorkItemSteps(q, item.id))?.version;
@@ -9549,6 +9568,8 @@ export class Orchestrator {
       signal.throwIfAborted();
       await this.forgetEndedItems();
       signal.throwIfAborted();
+      await reconcileStoppedBlockers(this.store, this.now());
+      signal.throwIfAborted();
       await this.deliverPendingSessionMessages();
       signal.throwIfAborted();
       await this.dispatch(signal);
@@ -9586,10 +9607,17 @@ export class Orchestrator {
     await recoverStalledCloseout(this.store, {
       now: this.now(),
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
-      retryLimit: async (item) => (await this.repositoryLimits(item.id))?.closeout_stall_retries,
+      limits: (item) => this.repositoryLimits(item.id),
       checksActivity: (id) => {
         const activity = this.checksActivity.get(id);
-        return activity && { since: activity.since, running: activity.commands.size > 0 };
+        return (
+          activity && {
+            since: activity.since,
+            running: activity.commands.size > 0,
+            resultAt: activity.resultAt,
+            busy: activity.commands.has(TEST_LANE_ACTIVITY),
+          }
+        );
       },
       waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
@@ -9879,8 +9907,8 @@ export class Orchestrator {
           }
         : {}),
       onWaiting: (itemIds) => noteQueued(this.waitNoteState(), itemIds),
-      onWaits: async (waits) => {
-        await this.noteWaits(waits, modelVerdicts);
+      onWaits: async (waits, blocked) => {
+        await this.noteWaits(waits, modelVerdicts, blocked);
         await this.finishOpenedSessions();
       },
       ...(itemRunners
@@ -10119,6 +10147,8 @@ export class Orchestrator {
       await clearQueueWait(this.store, item.id);
       const use = missing ? undefined : await this.implementerUse(item);
       const need = missing ?? (use && (await this.options.runnerSetupNeed?.(item.id, use, now)));
+      if (need?.reason === "no-runner" && (await this.options.canCreateIssueVm?.(item.id, now)))
+        continue;
       if (need) {
         await this.store.transaction((q) => this.queuedRunnerSetupHoldSteps(q, item.id, need, now));
         emitJobReady(this.store);
@@ -10147,8 +10177,9 @@ export class Orchestrator {
   private async noteWaits(
     waits: readonly ItemWait[],
     modelVerdicts?: ReadonlyMap<string, ItemRunnerVerdicts>,
+    blocked: readonly string[] = [],
   ): Promise<void> {
-    await noteWaits(this.waitNoteState(), waits, modelVerdicts);
+    await noteWaits(this.waitNoteState(), waits, modelVerdicts, blocked, this.options.publicUrl);
   }
 
   private waitNoteState(): WaitNoteState {
@@ -10787,9 +10818,17 @@ export class Orchestrator {
           if (progress.type === "finished") activity.commands.delete(progress.id);
         }
         if (progress.type === "report") return;
-        await this.store.transaction((q) =>
-          applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
+        const now = this.now();
+        const applied = await this.store.transaction((q) =>
+          applyRunnerCloseoutStepSteps(q, item.id, head, progress, now),
         );
+        if (
+          applied &&
+          activity &&
+          progress.type === "finished" &&
+          (progress.state === "passed" || progress.state === "failed")
+        )
+          activity.resultAt = now;
         if (progress.type !== "output") await this.refreshCloseout(item.id);
       },
     };

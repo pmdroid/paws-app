@@ -2825,6 +2825,20 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
+              canCreateIssueVm: (itemId: string, at: number) =>
+                store.run(function* (q) {
+                  const scope = yield* itemOwnerScopeSteps(q, itemId);
+                  return (
+                    scope !== null &&
+                    (yield* canCreateIssueVmSteps(q, {
+                      workspaceId: scope.workspaceId,
+                      memberUserId: scope.ownerUserId,
+                      providers: issueVmProviders(),
+                      at,
+                      requireSlot: true,
+                    }))
+                  );
+                }),
               runnerSetupNeed: (itemId: string, use: AgentUse, now: number) =>
                 store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
               eligibleRunner: (itemId: string, use: AgentUse, now: number) =>

@@ -1,5 +1,5 @@
 import { itemKeySql } from "./item-key";
-import { and, eq, gt, inArray, isNotNull, isNull, like, or, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, like, ne, or, sql } from "drizzle-orm";
 import { type WorkItemState } from "../core";
 import { type Q, type Steps } from "./db";
 import { type ItemHoldReason } from "./item-hold";
@@ -139,7 +139,14 @@ export function* itemPhaseSourcesSteps(
         since: runnerSetupHold.since,
       })
       .from(runnerSetupHold)
-      .leftJoin(runner, eq(runner.id, runnerSetupHold.runnerId))
+      .leftJoin(
+        runner,
+        and(
+          eq(runner.id, runnerSetupHold.runnerId),
+          isNull(runner.revokedAt),
+          ne(runner.status, "revoked"),
+        ),
+      )
       .where(inArray(runnerSetupHold.itemId, ids)),
   );
   const unsigned = setupHolds.filter(
