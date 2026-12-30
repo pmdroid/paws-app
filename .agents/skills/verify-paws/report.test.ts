@@ -156,6 +156,7 @@ test("wait decisions have focused checks and keep workflow fixtures out of core"
     "src/merge/wait-clock.test.ts",
     "src/db/runless-recovery.test.ts",
     "test/scheduler-orphan-tick.test.ts",
+    "test/clock-gap-parked-waits.test.ts",
     "test/publication-recovery-sweeps.test.ts",
     "test/usage-pause-pglite.test.ts",
     "src/loop/push-outage.test.ts",
