@@ -339,7 +339,7 @@ async function issuesResponse(
   const provider = liveProvider(options);
   const source = options.provider ?? options.store ?? EMPTY_SOURCE;
   const rest = new URL(request.url).pathname.slice(ISSUES_API_PATH.length + 1);
-  const contract = rest === "" ? routes.issues : undefined;
+  const contract = rest === "" ? routes.issues : routes.issue;
   try {
     if (rest === "") {
       if (provider.issues === undefined) return json({ error: "Not found" }, 404, contract);
@@ -358,7 +358,8 @@ async function issuesResponse(
     const segments = rest.split("/");
     if (segments.length > 1) return issueCheckLogResponse(request, provider, segments, sizes);
     const id = itemId(segments[0]!);
-    if (id === null || provider.issue === undefined) return json({ error: "Not found" }, 404);
+    if (id === null || provider.issue === undefined)
+      return json({ error: "Not found" }, 404, contract);
     const read = provider.issue.bind(provider);
     const built = await cache.get<IssueDetailResponse | null>(
       source,
@@ -370,9 +371,9 @@ async function issuesResponse(
         return parsed.ok ? { value: parsed.response } : { error: parsed.error };
       },
     );
-    if ("error" in built) return json({ error: built.error }, 500);
-    if (built.value === null) return json({ error: "Not found" }, 404);
-    return conditional(sizes, request, built.value);
+    if ("error" in built) return json({ error: built.error }, 500, contract);
+    if (built.value === null) return json({ error: "Not found" }, 404, contract);
+    return conditional(sizes, request, built.value, contract);
   } catch (caughtError6) {
     if (caughtError6 instanceof ContractResponseError) throw caughtError6;
     journalCaught(caughtError6, "handler.issuesResponse", null);
@@ -766,13 +767,12 @@ function conditional(
   sizes: ResponseSizeJournal,
   request: Request,
   body: { generatedAt: string },
-  contract?: RouteContract,
+  contract: RouteContract,
 ): Response | Promise<Response> {
   const etag = statusEtag(body);
   const headers = { ETag: etag, [GENERATED_AT_HEADER]: body.generatedAt };
   if (etagMatches(request.headers.get("If-None-Match"), etag))
     return new Response(null, { status: 304, headers: { ...CORS, ...JSON_HEADERS, ...headers } });
-  if (!contract) return served(sizes, request, JSON.stringify(body), headers);
   const response = json(body, 200, contract);
   if (!response.ok) return response;
   return response.text().then((encoded) => served(sizes, request, encoded, headers));
