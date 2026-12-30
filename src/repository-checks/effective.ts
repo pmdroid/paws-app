@@ -1,4 +1,3 @@
-import type { AgentProfile } from "../config";
 import type { policyChecks } from "../closeout-spec";
 import {
   resolveRepositorySettings,
@@ -9,7 +8,7 @@ import {
 
 const file = REPOSITORY_CONFIG_PATH;
 const closeout = ".agents/closeout.yaml";
-function name(profile: AgentProfile) {
+function name(profile: NonNullable<NonNullable<RepositoryConfig["agents"]>["implementer"]>) {
   return [profile.agent, profile.provider, profile.model, profile.effort]
     .filter(Boolean)
     .join(" · ");
