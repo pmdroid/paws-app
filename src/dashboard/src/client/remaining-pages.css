@@ -186,6 +186,9 @@
 .workspace-trail select {
   display: none;
 }
+html.light .workspace-trail select {
+  appearance: auto;
+}
 .workspace-trail button {
   padding: 5px;
   border-radius: var(--radius-s);
@@ -543,6 +546,7 @@ a.adm-row:hover {
 }
 .adm-themes svg,
 .adm-appearance svg,
+#account-settings .ds-setting:has(#issue-view-mode) svg,
 .adm-profile svg {
   width: 16px;
   height: 16px;

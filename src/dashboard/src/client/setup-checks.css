@@ -414,6 +414,9 @@
 .setup-guide .ob-nav-step[aria-current] svg {
   color: var(--wait-text);
 }
+.setup-guide:modal .ob-nav-step[aria-current] svg {
+  color: var(--wait);
+}
 .setup-guide .ob-nav-step:enabled svg {
   color: var(--ok-text);
 }
