@@ -1313,6 +1313,8 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (/^\/api\/repositories(?:\/|$)/.test(path) && secrets.repositoryChecks)
     return secrets.repositoryChecks(request, principal);
   if (path === "/api/costs" && secrets.costs) return secrets.costs(request, principal);
+  if (path === "/api/alerts/schema-probe" && request.method === "GET")
+    return Response.json({ probe: true });
   if (path === ALERTS_PATH && secrets.store) {
     if (request.method !== "GET") return send(alertsContract, 405, { error: "Method not allowed" });
     if (principal !== undefined && !isWorkspaceAdmin(principal.role))
