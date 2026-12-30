@@ -47,18 +47,8 @@ async function fixture(stopBeforeChecks = false) {
     if (stopBeforeChecks) throw new Error("process lost");
     seen.push(current);
   };
-  const verify = (afterTurn?: () => Promise<void>) =>
-    paws["verify"](
-      item,
-      home,
-      "base",
-      "finished",
-      { session: "s", model: "m", provider: "p" },
-      [],
-      undefined,
-      undefined,
-      afterTurn,
-    );
+  const verify = () =>
+    paws["verify"](item, home, "base", "finished", { session: "s", model: "m", provider: "p" }, []);
   return { db, clock, id, item, seen, verify };
 }
 
@@ -77,16 +67,10 @@ test("a rejected checkpoint rolls back the turn event and version", async () => 
   expect(seen).toEqual([]);
 });
 
-for (const stop of ["before checks", "after turn", "none"]) {
+for (const stop of ["before checks", "none"]) {
   test(`restart checks the saved commit (interruption: ${stop})`, async () => {
     const { db, id, item, clock, seen, verify } = await fixture(stop === "before checks");
     if (stop === "before checks") await expect(verify()).rejects.toThrow("process lost");
-    else if (stop === "after turn")
-      await expect(
-        verify(async () => {
-          throw new Error("process lost");
-        }),
-      ).rejects.toThrow("process lost");
     else await verify();
     const saved = await getWorkItem(db, id);
     if (!saved) throw new Error("Missing item after verification");

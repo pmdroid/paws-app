@@ -1625,7 +1625,6 @@ async function verifyDashboard() {
     await expect(admin.locator("[data-revoke]")).toHaveCount(0);
     await admin.unroute("**/api/runners", vmRunners);
     let experimental = {
-      notebookFlush: false,
       prLabelTool: false,
       pullRequestArtifacts: false,
     };
@@ -1637,7 +1636,7 @@ async function verifyDashboard() {
     await admin.route("**/api/settings/experimental", experimentalRoute);
     await visit(admin, width, "experimental", "/dashboard/workspace/experimental", "Experimental");
     const switches = admin.locator("#experimental-settings").getByRole("switch");
-    await expect(switches).toHaveCount(3);
+    await expect(switches).toHaveCount(2);
     await expect(switches.and(admin.locator(":checked"))).toHaveCount(0);
     const labelTool = admin.locator("#experimental-pr-label-tool");
     await labelTool.check();

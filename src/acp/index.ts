@@ -37,7 +37,6 @@ export {
   recoverAcpConversation,
   createAcpPromptLifecycle,
   reconstructAcpPrompt,
-  replayHistory,
   currentRequest,
   type AcpConversationEntry,
 } from "./lifecycle";

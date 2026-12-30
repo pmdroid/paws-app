@@ -23,7 +23,7 @@ const queue = {
   revision: "rev",
 };
 const findings = { grouping: true, groupingTime: "06:00" };
-const experimental = { prLabelTool: true, pullRequestArtifacts: true, notebookFlush: true };
+const experimental = { prLabelTool: true, pullRequestArtifacts: true };
 const hooks = { hooks: [], events: [], limit: 1 };
 const samples = {
   brief,
