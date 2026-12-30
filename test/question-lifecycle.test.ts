@@ -57,8 +57,8 @@ const reply = (deliveryId: string, body: string, now = NOW + 100) => ({
 
 test("a question asks at once when the session waits on nothing", async () => {
   const { db, asker } = await setup();
-  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", {
-    options: ["Move to another runner", "Keep waiting"],
+  const asked = await ask(db, asker, "runner-wait", "Keep waiting?", {
+    options: ["Keep waiting"],
     context: "Waiting: runner goldbox is paused.",
     now: NOW,
   });
@@ -96,8 +96,8 @@ test("a second ask is queued and delivered in order once the open one is answere
 test("a newer runner wait replaces a queued one of the same kind", async () => {
   const { db, asker } = await setup();
   await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
-  const older = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
-  const newer = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 2 });
+  const older = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 1 });
+  const newer = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 2 });
   expect((await getQuestion(db, older.question.id))?.status).toBe("cancelled");
   expect((await getQuestion(db, newer.question.id))?.status).toBe("queued");
 });
@@ -205,7 +205,7 @@ test("a queued Closeout help is dropped once the Closeout policy changed", async
 
 test("the answer is idempotent on the delivery id and runs its kind's effect once", async () => {
   const { db, asker } = await setup();
-  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW });
+  const asked = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW });
   const resumed: string[] = [];
   const effects = {
     "runner-wait": (_q: Q, question: { id: string }) =>
@@ -227,7 +227,7 @@ test("the answer is idempotent on the delivery id and runs its kind's effect onc
 test("replying with an option's label records its full value", async () => {
   const { db, asker } = await setup();
   const value = "d".repeat(100);
-  const asked = await ask(db, asker, "runner-wait", "Move or keep waiting?", {
+  const asked = await ask(db, asker, "runner-wait", "Keep waiting?", {
     options: [{ label: "Defer to PAS-3681", value }],
     now: NOW,
   });
@@ -241,7 +241,7 @@ test("replying with an option's label records its full value", async () => {
 test("a queued question for a run that is no longer current is dropped with a journal entry", async () => {
   const { db, asker } = await setup();
   await openQuestionPg(db, { ...asker, body: "Include archived rows?", now: NOW });
-  const stale = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
+  const stale = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 1 });
   await setCurrentRun(db, asker.itemId, null);
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
@@ -265,7 +265,7 @@ test("cancelling the task cancels its open and queued questions", async () => {
     body: "Include archived rows?",
     now: NOW,
   });
-  const queued = await ask(db, asker, "runner-wait", "Move or keep waiting?", { now: NOW + 1 });
+  const queued = await ask(db, asker, "runner-wait", "Keep waiting?", { now: NOW + 1 });
   await cancelItemQuestions(db, asker.itemId, NOW + 2);
   expect((await getQuestion(db, open.id))?.status).toBe("cancelled");
   expect((await getQuestion(db, queued.question.id))?.status).toBe("cancelled");
