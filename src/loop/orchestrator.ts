@@ -1466,13 +1466,11 @@ export class Orchestrator {
       const itemId = readString(job.payload, "itemId");
       const item =
         itemId === null ? null : await this.store.run((q) => getWorkItemSteps(q, itemId));
-      if (
-        !item ||
-        !this.reverifyEligible(item) ||
-        !(await context.isCurrent()) ||
-        !(await this.reverifyJobCurrent(job, item))
-      )
+      if (!item || !this.reverifyEligible(item) || !(await context.isCurrent())) return;
+      if (!(await this.reverifyJobCurrent(job, item))) {
+        await this.replaceStaleReverify(job, context, item.id);
         return;
+      }
       if (
         await this.store.transaction((q) =>
           checkHoldParkedSteps(q, item, job.payload, this.now(), job.id),
@@ -1480,7 +1478,10 @@ export class Orchestrator {
       )
         return;
       const kept = await this.supersededReverify(job, item);
-      if (!kept) return;
+      if (!kept) {
+        await this.replaceStaleReverify(job, context, item.id);
+        return;
+      }
       job = kept;
       await this.failOnLastAttempt(job, context, "reverify", async () => {
         if (await this.reverifyHeld(item)) {
@@ -3167,12 +3168,6 @@ export class Orchestrator {
     if (loaded === null) return;
     if (loaded.cancelRequested || loaded.state === "cancelled") return;
     if (loaded.state === "awaiting_input" || loaded.state === "paused") return;
-    if (
-      loaded.state === "queued" &&
-      (await this.store.run((q) => findOpenQuestionSteps(q, loaded.sessionId)))?.itemId ===
-        loaded.id
-    )
-      return;
     if ((await this.store.run((q) => restartHoldSteps(q, loaded))) !== null) return;
     if (loaded.state === "recovering" && loaded.currentRunId) {
       const choice = await this.store.run((q) => itemAgentSteps(q, loaded.id));
@@ -4437,17 +4432,17 @@ export class Orchestrator {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current === null || current.state !== "running") return;
     if (await this.visualReviewOutdated(current, worktree, base, head)) return;
-    await this.store.transaction((q) => applyWorkItemEventSteps(q, item.id, "turn_ended"));
-    const verifying = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (verifying === null) return;
-    await this.store.run((q) =>
-      saveCheckpointSteps(q, item.id, {
-        ...verifying.checkpoint,
-        phase: "verifying",
+    const verifying = await this.store.transaction(function* (q) {
+      const ended = yield* applyWorkItemEventSteps(q, item.id, "turn_ended");
+      const checkpoint = {
+        ...ended.checkpoint,
+        phase: "verifying" as const,
         baseSha: base,
         wipCommit: head,
-      }),
-    );
+      };
+      yield* saveCheckpointSteps(q, item.id, checkpoint);
+      return { ...ended, checkpoint };
+    });
     const ciCandidate = await this.pushCiCandidate(verifying, worktree, base, head);
     // Invariant: The item is already verifying here, so a restart during this step resumes the checks and never repeats the work turn.
     await afterTurn?.();
@@ -7353,6 +7348,32 @@ export class Orchestrator {
 
   private reverifyEligible(item: WorkItemRecord): boolean {
     return !item.cancelRequested && (item.state === "verifying" || item.state === "merge_queue");
+  }
+
+  private async replaceStaleReverify(job: Job, context: JobContext, itemId: string) {
+    const now = this.now();
+    const inserted = await this.store.transaction(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId, true);
+      if (
+        !item ||
+        item.state !== "verifying" ||
+        item.cancelRequested ||
+        !(yield* context.isCurrentSteps(q))
+      )
+        return false;
+      if (
+        (yield* hasOpenItemJobSteps(q, JOB_KIND.reverify, itemId, job.id)) ||
+        (yield* hasLiveJobSteps(q, itemId, now, job.id))
+      )
+        return false;
+      return (yield* enqueueJobOnceSteps(q, {
+        queue: JOB_KIND.reverify,
+        jobKey: `reverify:stale:${itemId}:${item.version}`,
+        payload: { itemId, runId: item.currentRunId, recheckHead: true, failClosed: true },
+        now,
+      })).inserted;
+    });
+    if (inserted) emitJobReady(this.store);
   }
 
   private async reverifyJobCurrent(job: Job, item: WorkItemRecord): Promise<boolean> {

@@ -87,7 +87,6 @@ async function world(): Promise<{ db: Db; runs: Record<string, string> }> {
     await row(db, "activity", `fail:${id}:1`, undefined, `${id} failed once`, "error");
     await row(db, "activity", `session:${id}:a`, session, `Posted for ${id} in session`);
     await row(db, "activity", `session:${id}:b`, session, "Session line without identifier");
-    await row(db, "elicitation", `ask:q-${id}`, session, `Which way for ${id}?`);
     await row(db, "comment", `${run}:comment`, session, `${id} comment op`);
     await row(db, "activity", `${id}:verdict:${HEAD}:accepted`, session, "Closeout: accepted");
   }
@@ -99,7 +98,6 @@ async function world(): Promise<{ db: Db; runs: Record<string, string> }> {
 async function unrelated(db: Db) {
   await row(db, "activity", "PAS-99:note", "session-PAS-99", "Another item's note");
   await row(db, "activity", "run-elsewhere:turn", "session-PAS-99", "Another run");
-  await row(db, "elicitation", "ask:q-other", "session-other", "Not ours");
   await row(db, "comment", "session:PAS-1:c", "session-PAS-1", "PAS-1 comment in session");
   await row(db, "activity", "PAS-99:pr:12", undefined, "Opened https://github.com/o/r/pull/12.");
 }
@@ -128,10 +126,10 @@ const digest = (json: string) => createHash("sha256").update(json).digest("hex")
 
 const MAIN_RESPONSE_DIGESTS = {
   issues: "d2fd92ce3a8282d0fd1917ac19522570ecaec1691de0858046bc1f48970e2011",
-  records: "e072c2d7c59928066d1fb4cd131b62454d7c0b400222c2f1511a184d7a5a09c8",
+  records: "c49fc12a3030bf3e1f1c9745a2bc666c1d09fd9e24402dab31c58289026e6936",
   mergeQueue: "cb070053d3ac6151650046f377f98e7b3a447a2e926d924f47b463ac991bd7e4",
   scopedIssues: "003041db050e2672b3e9f298f673feaf3201be84910673ab3d09428d8e965f3a",
-  scopedRecords: "3ac6b9a5dd236fa79358c85e1dfdcca7c849fb2075e58d682c694c8c5a105228",
+  scopedRecords: "31eb5d97f6c5d0ed25a48b7b5cedce9c0c08acfab83e07b111e1481af7979516",
   scopedMergeQueue: "cb070053d3ac6151650046f377f98e7b3a447a2e926d924f47b463ac991bd7e4",
 };
 
@@ -156,7 +154,7 @@ describe("the issue list and merge queue outbox read", () => {
     expect(await responses(db, ["session-PAS-1", "session-PAS-2"])).toEqual(scoped);
   });
 
-  test("reads only the listed items' activity, elicitation and pull request rows", async () => {
+  test("reads only the listed items' activity and pull request rows", async () => {
     const { db, runs } = await world();
     await unrelated(db);
     const keys = async (orderingKeys?: string[]) =>
@@ -177,7 +175,6 @@ describe("the issue list and merge queue outbox read", () => {
       "fail:PAS-1:1",
       "session:PAS-1:a",
       "session:PAS-1:b",
-      "ask:q-PAS-1",
       `PAS-1:verdict:${HEAD}:accepted`,
       "PAS-1:pr:9",
     ]);
@@ -186,7 +183,6 @@ describe("the issue list and merge queue outbox read", () => {
       "cap:PAS-1:1",
       "session:PAS-1:a",
       "session:PAS-1:b",
-      "ask:q-PAS-1",
       `PAS-1:verdict:${HEAD}:accepted`,
     ]);
     expect(await keys([])).toEqual([]);

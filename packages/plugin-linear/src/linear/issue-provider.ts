@@ -352,6 +352,7 @@ export function createLinearIssueProvider(options: LinearIssueProviderOptions): 
       }
     },
 
+    recheckBlockers: true,
     async dependencies(externalId) {
       const edges = await options.tracker.listDeps(externalId);
       const blockers = new Map<string, IssueDependency>();

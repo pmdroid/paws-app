@@ -759,7 +759,6 @@ async function admit(
       if (!options.itemRunners) return { kind: "unconstrained" };
       const verdicts = yield* verdictsFor(itemId);
       if (!verdicts) return { kind: "no_runner" };
-      if (verdicts.awaitingModelAnswer) return { kind: "blocked" };
       const open = (id: string) => (slots?.open.get(id) ?? 0) + credit(itemId, id);
       let anyEligible = false;
       for (const runner of verdicts.runners) {
@@ -1020,8 +1019,7 @@ async function admit(
       vmSlots.add(itemId);
     }
     for (const { item, capped } of order) {
-      if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
-        continue;
+      if (capped || setup.has(item.id)) continue;
       countVmSlot(item.id, yield* liveVmFor(item.id));
     }
     for (const { item, capped } of order)
@@ -1041,8 +1039,7 @@ async function admit(
     }
     for (const attempt of attempts) {
       const { item, capped } = attempt;
-      if (capped || setup.has(item.id) || (yield* verdictsFor(item.id))?.awaitingModelAnswer)
-        continue;
+      if (capped || setup.has(item.id)) continue;
       yield* claimPriority(item);
       if (failed.has(item.id)) {
         releaseFailed(item);

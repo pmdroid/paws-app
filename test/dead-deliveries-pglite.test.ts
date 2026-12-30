@@ -37,7 +37,7 @@ async function deadItem(db: Db) {
       q.orm.insert(q.t.outbox).values([
         {
           target: "linear",
-          op: "elicitation",
+          op: "activity",
           orderingKey: "session-1",
           idempotencyKey: "question:q-1",
           payload: json(db, { questionId: "q-1", body: "Which repository?" }),
@@ -128,7 +128,7 @@ describePglite((connect) => {
       {
         kind: "outbox",
         id: 1,
-        name: "linear.elicitation",
+        name: "linear.activity",
         error: "boom",
         attempts: 5,
         createdAt: 300,
