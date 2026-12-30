@@ -120,6 +120,7 @@ export const WAIT_REASONS = {
   runner_fault: queued("Waiting for the runner to recover"),
   issue_vm: queued("Waiting for the issue VM to start"),
   usage_limit: queued("Waiting for the usage limit to reset"),
+  usage_pause: wait("Waiting for agent quota", false, null, "retry"),
   runner_setup: queued("Waiting for runner setup"),
   sign_in: queued("Waiting for an agent sign in"),
   code_host_missing: queued("Waiting for the GitHub plugin"),
