@@ -51,7 +51,7 @@ describe("startup recovery", () => {
         checkpoint: checkpoint("verifying"),
         sinceResumeMs: 1_000,
       }),
-    ).toEqual({ type: "ask_restart" });
+    ).toEqual({ type: "reverify", resumed: true });
   });
 
   test("a verifying item without a recorded candidate resumes as before", () => {

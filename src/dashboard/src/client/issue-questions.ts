@@ -281,7 +281,17 @@ export function issueQuestions(
     .map(staticQuestion)
     .join("")}`;
   const openIds = new Set(open.map((question) => question.id));
-  const notices = `${closedQuestionNotices(itemId, options.tracker)}${sentReplies(itemId, openIds)
+  const delivery = asked
+    .map((question) =>
+      question.undeliveredTo
+        ? `<p class="issue-ask-note">Not delivered to ${esc(question.undeliveredTo)}${asked.length > 1 ? ` · ${esc(plainTask(question.title))}` : ""}</p>`
+        : "",
+    )
+    .join("");
+  const notices = `${delivery}${closedQuestionNotices(itemId, options.tracker)}${sentReplies(
+    itemId,
+    openIds,
+  )
     .map((reply) => sentReplyNotice(itemId, reply, "Your reply was sent:"))
     .join("")}`;
   return cards || notices

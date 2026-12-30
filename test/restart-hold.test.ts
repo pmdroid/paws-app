@@ -6,6 +6,7 @@ import {
   JobLoop,
   OutboxDispatcher,
   applyDecision,
+  applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
   cancelOpenJobs,
@@ -21,7 +22,7 @@ import {
   saveCheckpoint,
   type Db,
 } from "../src/db";
-import { attachOrchestrator, questionEffects } from "../src/loop";
+import { askSteps, attachOrchestrator, questionEffects } from "../src/loop";
 import { findOpenQuestion } from "../src/questions";
 import { answerPg as answer } from "./questions";
 import { workspaceAdmission } from "./fake-workspace";
@@ -160,47 +161,72 @@ describe("restart hold", () => {
     },
   );
 
-  test("a delivered question survives startups, and one answer resumes once", async () => {
-    const db = await fixture();
-    await recoverOnStartup(db, 100);
-    await orchestrate(db, 200).tick(["item.ask"]);
-    expect((await getWorkItem(db, "item"))?.state).toBe("awaiting_input");
-    for (const now of [300, LATER, LATER * 2]) {
-      await recoverOnStartup(db, now);
-      expect(await requeueOrphanedWork(db, now + ORPHAN_LATER)).toEqual([]);
-    }
-    expect(await liveAsks(db)).toEqual([]);
-    expect(await actionableQuestions(db)).toHaveLength(1);
-    expect(await executions(db)).toEqual([]);
+  test.each(["tracker", "local"])(
+    "a %s question survives startups, and one answer resumes once",
+    async (source) => {
+      const db = await fixture();
+      if (source === "local") {
+        await seedRows(db, (q) =>
+          q.orm
+            .update(q.t.workItem)
+            .set({ sessionKey: null, sessionId: "paws-session" })
+            .where(eq(q.t.workItem.id, "item")),
+        );
+      }
+      await recoverOnStartup(db, 100);
+      await orchestrate(db, 200).tick(["item.ask"]);
+      expect((await getWorkItem(db, "item"))?.state).toBe("awaiting_input");
+      for (const now of [300, LATER, LATER * 2]) {
+        await recoverOnStartup(db, now);
+        expect(await requeueOrphanedWork(db, now + ORPHAN_LATER)).toEqual([]);
+      }
+      expect(await liveAsks(db)).toEqual([]);
+      expect(await actionableQuestions(db)).toHaveLength(1);
+      expect(await executions(db)).toEqual([]);
 
-    const reply = {
-      sessionId: "session",
-      deliveryId: "reply-1",
-      body: "Start again",
-      answeredBy: "lead",
-      now: LATER * 3,
-    };
-    expect((await answer(db, reply, questionEffects(db, { now: reply.now }))).status).toBe(
-      "answered",
-    );
-    expect((await answer(db, reply, questionEffects(db, { now: reply.now }))).status).toBe(
-      "duplicate",
-    );
-    expect(
-      (
-        await answer(
-          db,
-          { ...reply, deliveryId: "reply-2" },
-          questionEffects(db, { now: reply.now }),
-        )
-      ).status,
-    ).toBe("unasked");
-    const item = (await getWorkItem(db, "item"))!;
-    expect(item).toMatchObject({ state: "queued", recoveryAttempts: 1 });
-    expect(await restartHold(db, item)).toBeNull();
-    expect(await executions(db)).toHaveLength(1);
-    expect((await executions(db))[0]?.jobKey).toStartWith("resume:answer:");
-  });
+      const reply = {
+        sessionId: source === "local" ? "paws-session" : "session",
+        deliveryId: "reply-1",
+        body: "Start again",
+        answeredBy: "lead",
+        now: LATER * 3,
+      };
+      expect((await answer(db, reply, questionEffects(db, { now: reply.now }))).status).toBe(
+        "answered",
+      );
+      expect((await answer(db, reply, questionEffects(db, { now: reply.now }))).status).toBe(
+        "duplicate",
+      );
+      expect(
+        (
+          await answer(
+            db,
+            { ...reply, deliveryId: "reply-2" },
+            questionEffects(db, { now: reply.now }),
+          )
+        ).status,
+      ).toBe("unasked");
+      const item = (await getWorkItem(db, "item"))!;
+      expect(item).toMatchObject({ state: "queued", recoveryAttempts: 1 });
+      expect(await db.run((q) => q.all(q.orm.select().from(q.t.restartHold)))).toEqual([]);
+      expect(await executions(db)).toHaveLength(1);
+      expect((await executions(db))[0]?.jobKey).toStartWith("resume:answer:");
+      await applyWorkItemEvent(db, "item", "dispatched");
+      await db.transaction((q) =>
+        askSteps(
+          q,
+          { itemId: item.id, runId: item.currentRunId, sessionId: item.sessionId },
+          "agent",
+          "Which direction?",
+          { now: reply.now + 1 },
+        ),
+      );
+      await recoverOnStartup(db, reply.now + 1);
+      expect(await liveAsks(db)).toEqual([]);
+      expect(await actionableQuestions(db)).toEqual([]);
+      expect((await findOpenQuestion(db, item.sessionId))?.body).toBe("Which direction?");
+    },
+  );
 
   test("an answer to a cancelled restart question does not resume", async () => {
     const db = await fixture();

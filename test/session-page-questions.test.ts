@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
 import {
   JobLoop,
+  syncSessionMirrorProvidersSteps,
   OutboxDispatcher,
   QUESTIONS_NOT_MIRRORED,
   applyWorkItemEvent,
@@ -25,7 +26,8 @@ import {
   handleLinkAskAnswer,
   handleQuestionAnswer,
 } from "../src/questions";
-import { openLinkAskPg, openQuestionPg } from "./questions";
+import { readAlerts } from "../src/alerts";
+import { askPg, openLinkAskPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { sessionTimeline } from "./session-timeline";
@@ -151,7 +153,12 @@ test("with the mirror off a question stays out of Linear and other activity stil
       (q) =>
         q.orm
           .update(q.t.workItem)
-          .set({ issueProvider: "linear", issueExternalId: "issue-7", issueKey: "PAS-7" })
+          .set({
+            sessionKey: null,
+            issueProvider: "linear",
+            issueExternalId: "issue-7",
+            issueKey: "PAS-7",
+          })
           .where(eq(q.t.workItem.id, item.id)),
       (q) =>
         q.orm.insert(q.t.workStart).values({
@@ -164,14 +171,24 @@ test("with the mirror off a question stays out of Linear and other activity stil
         }),
     );
     await mirror(db, false);
-    const elicitation = await enqueueOutboxOnce(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_7",
-      idempotencyKey: "elicitation:q1",
-      payload: { sessionId: "ses_7", itemId: item.id, body: "Which way?" },
-      now: NOW,
-    });
+    await db.transaction((q) => syncSessionMirrorProvidersSteps(q, ["linear"], NOW));
+    const { question } = await askPg(
+      db,
+      { itemId: item.id, sessionId: item.sessionId, runId: null },
+      "agent",
+      "Which way?",
+      { now: NOW },
+    );
+    await seed(db, (q) =>
+      q.orm
+        .update(q.t.sessionMirrorEvent)
+        .set({ deliveredAt: NOW, outcome: "failed", attempts: 10, lastError: "Unavailable" })
+        .where(eq(q.t.sessionMirrorEvent.eventId, `question:${question.id}:opened`)),
+    );
+    const warnings = async () =>
+      (await readAlerts(db, NOW)).filter((alert) => alert.id === "question_not_delivered");
+    expect(await warnings()).toHaveLength(0);
+    expect((await sessionTimeline(db, item.id)).questions[0]).not.toHaveProperty("undeliveredTo");
     const note = await enqueueOutboxOnce(db, {
       target: "linear",
       op: "activity",
@@ -190,7 +207,6 @@ test("with the mirror off a question stays out of Linear and other activity stil
     });
     const rows = await listOutbox(db);
     const byId = (id: number) => rows.find((row) => row.id === id);
-    expect(byId(elicitation)).toMatchObject({ status: "dropped", error: QUESTIONS_NOT_MIRRORED });
     expect(byId(note)).toMatchObject({ status: "dropped", error: QUESTIONS_NOT_MIRRORED });
     expect(byId(thought)?.status).toBe("pending");
 
@@ -200,15 +216,8 @@ test("with the mirror off a question stays out of Linear and other activity stil
     });
 
     await mirror(db, true);
-    const mirrored = await enqueueOutboxOnce(db, {
-      target: "linear",
-      op: "elicitation",
-      orderingKey: "ses_7",
-      idempotencyKey: "elicitation:q2",
-      payload: { sessionId: "ses_7", itemId: item.id, body: "Which way now?" },
-      now: NOW + 2,
-    });
-    expect((await listOutbox(db)).find((row) => row.id === mirrored)?.status).toBe("pending");
+    expect(await warnings()).toHaveLength(1);
+    expect((await sessionTimeline(db, item.id)).questions[0]).toHaveProperty("undeliveredTo");
   } finally {
     await close();
   }

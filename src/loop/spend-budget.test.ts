@@ -4,7 +4,7 @@ import {
   getWorkItem,
   grantSpendSteps,
   insertQueuedItem,
-  listOutbox,
+  listOpenQuestions,
   recordAgentUsageSteps,
   type Db,
 } from "../db";
@@ -69,9 +69,9 @@ test("a queued item moves to awaiting_input with the spend question, and Keep go
   expect(await db.transaction((q) => holdAtSpendSteps(q, input))).toBe(true);
   const waiting = { state: "awaiting_input", version: item.version + 1 };
   expect(await getWorkItem(db, item.id)).toMatchObject(waiting);
-  const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation")!;
-  expect(elicitation.payload).toMatchObject({ options: ["Keep going (+$60)", "Stop"] });
-  const { questionId } = elicitation.payload as { questionId: string };
+  const question = (await listOpenQuestions(db))[0]!;
+  expect(question).toMatchObject({ options: ["Keep going (+$60)", "Stop"] });
+  const questionId = question.id;
   const ask = (await getLinkAsk(db, questionId))!;
   await db.transaction((q) => grantSpendSteps(q, ask));
   await spend(db, 59);
@@ -87,9 +87,9 @@ async function askAtLimit(db: Db, item: { id: string; version: number }) {
   const over = (await turnsCheck(db, 60))!;
   const input = { itemId: item.id, version: item.version, spend: over, publicUrl: null, now: NOW };
   expect(await db.transaction((q) => holdAtSpendSteps(q, input))).toBe(true);
-  const elicitation = (await listOutbox(db)).find((row) => row.op === "elicitation")!;
-  const { questionId } = elicitation.payload as { questionId: string };
-  return { payload: elicitation.payload, ask: (await getLinkAsk(db, questionId))! };
+  const question = (await listOpenQuestions(db))[0]!;
+  const questionId = question.id;
+  return { payload: question, ask: (await getLinkAsk(db, questionId))! };
 }
 
 test("14 implementer turns start and 15 hold; reviews, helpers and task commands don't count; 0 never holds; Keep going moves the next hold to 30", async () => {
