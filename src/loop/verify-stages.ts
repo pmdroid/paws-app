@@ -8,8 +8,10 @@ import {
   type Db,
   type WorkItemRecord,
 } from "../db";
+import { journalCaught } from "../journal";
 import {
   checksStage,
+  type CheckExtension,
   type JsonValue,
   missingStageNeeds,
   reviewStage,
@@ -18,6 +20,7 @@ import {
   type VerifyInput,
 } from "../plugins";
 import type { EvidenceSink } from "./artifacts";
+import { checkStage } from "./check-extension";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
 import { stageReviewApprovedSteps } from "./stage-review";
@@ -26,8 +29,10 @@ import { StageToolBlocked } from "./stage-tool";
 type Attempt = Omit<VerifyInput, "config">;
 
 export type VerifyRegistration = {
-  plugin: StagePlugin<StageNeed>;
+  plugin: StagePlugin<StageNeed> | CheckExtension;
   displayName?: string;
+  /* Why: The checksum of the installed code, so a result of one build is never reused for another. */
+  build?: string;
   approvedScenarioDigest?(itemId: string): Promise<string>;
   capabilities?(
     input: Attempt,
@@ -54,20 +59,25 @@ export function verifyRegistrations(
   return all;
 }
 
-type Verification = Pick<StageHost, "assertCurrent" | "reportProgress"> & {
-  tools?: StageHost["tools"];
-  pages?(config: JsonValue): StageHost["pages"];
-  pageBlocked?: string;
-  /* Why: The reason that a stage isn't registered, as the end of a sentence about its plugin. */
-  missing?(stageId: string): Promise<string>;
-  signal?: AbortSignal;
-  store: Db;
-  evidence?: EvidenceSink;
-  item: WorkItemRecord;
-  repository?: string;
-  base: string;
-  head: string;
+/* Why: Each is the end of a sentence about a stage's plugin: why it isn't registered, or why this workspace doesn't let it run. */
+export type StageReasons = {
+  missing(stageId: string): Promise<string>;
+  off?(stageId: string): Promise<string | null | undefined>;
 };
+
+type Verification = Partial<StageReasons> &
+  Pick<StageHost, "assertCurrent" | "reportProgress"> & {
+    tools?: StageHost["tools"];
+    pages?(config: JsonValue): StageHost["pages"];
+    pageBlocked?: string;
+    signal?: AbortSignal;
+    store: Db;
+    evidence?: EvidenceSink;
+    item: WorkItemRecord;
+    repository?: string;
+    base: string;
+    head: string;
+  };
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -81,13 +91,15 @@ const holdText = (checkId: string, stageId: string, reason: string) =>
 export async function verifyStageInfo(
   registrations: readonly VerifyRegistration[],
   check: { id: string; stage: { id: string; config: JsonValue } },
-  missing: (stageId: string) => Promise<string>,
+  why: StageReasons,
 ): Promise<{ label: string; hold?: string }> {
   const { id, config } = check.stage;
   const entry = registrations.find(({ plugin }) => plugin.definition.name === id);
-  if (entry?.plugin.phase !== "verify")
-    return { label: id, hold: holdText(check.id, id, await missing(id)) };
+  if (!entry || checkStage(entry.plugin).phase !== "verify")
+    return { label: id, hold: holdText(check.id, id, await why.missing(id)) };
   const label = entry.displayName ?? id;
+  const off = await why.off?.(id);
+  if (off) return { label, hold: holdText(check.id, id, off) };
   return installed(entry.plugin, config)
     ? { label }
     : { label, hold: holdText(check.id, id, BAD_SETTINGS) };
@@ -112,9 +124,12 @@ export function closeoutStages(
     async resolve(stageId, config, checkId) {
       const hold = (reason: string) => ({ hold: holdText(checkId, stageId, reason) });
       const entry = registrations.find(({ plugin }) => plugin.definition.name === stageId);
-      if (!entry || entry.plugin.phase !== "verify")
+      const stage = entry && checkStage(entry.plugin);
+      if (!entry || stage?.phase !== "verify")
         return hold((await host.missing?.(stageId)) ?? "which isn't installed.");
-      const { needs } = entry.plugin.definition;
+      const off = await host.off?.(stageId);
+      if (off) return hold(off);
+      const { needs } = stage.definition;
       if (!entry.capabilities && needs.includes("visitPages") && host.pageBlocked)
         return hold(host.pageBlocked);
       const lacking = entry.capabilities
@@ -132,7 +147,7 @@ export function closeoutStages(
       if (!invoke) return hold(BAD_SETTINGS);
       const repository = host.repository;
       if (!repository) throw new Error("Missing verifier repository");
-      signal.throwIfAborted();
+      if (signal.aborted) return hold("which can't run because this work was stopped.");
       await host.assertCurrent();
       const item = await getWorkItem(host.store, host.item.id);
       if (
@@ -171,6 +186,7 @@ export function closeoutStages(
             brief.acceptanceCriteria,
           ]),
           target: digest([item.id, repository, branch]),
+          ...(entry.build ? { build: entry.build } : {}),
         },
         async reviewed(head, evidence) {
           await host.assertCurrent();
@@ -216,12 +232,17 @@ export function closeoutStages(
             ...(host.pages && needs.includes("visitPages") ? { pages: host.pages(config) } : {}),
             ...entry.capabilities?.(input, candidate.itemId),
             signal,
+            checkId: candidate.itemId,
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
           }).catch((error: unknown) => {
             if (error instanceof StageToolBlocked)
               return { kind: "blocked" as const, reason: error.message };
-            throw error;
+            journalCaught(error, "closeoutStages.run", item.id);
+            const how = signal.aborted
+              ? "was stopped before it finished"
+              : "failed before it finished";
+            return { kind: "blocked" as const, reason: `${candidate.itemId} ${how}.` };
           });
           return verdict.kind === "needs_input"
             ? { kind: "blocked", reason: "Verifier needs input" }

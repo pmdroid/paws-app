@@ -13,6 +13,7 @@ import {
   TRACKER_BUTTONS,
   type AgentProvider,
   type AgentToolPlugin,
+  type CheckExtension,
   type EventSource,
   type SecretsProvider,
   type InferenceProvider,
@@ -51,11 +52,12 @@ export type LoadedPlugin =
   | ConnectedApp
   | CodeHostPlugin
   | StagePlugin<StageNeed>
+  | CheckExtension
   | Exporter;
 
 type PluginSummary = Pick<
   PluginDefinition,
-  "kind" | "name" | "apiVersion" | "needs" | "tools" | "hosts"
+  "kind" | "name" | "apiVersion" | "needs" | "tools" | "hosts" | "configSchema"
 > & {
   implementationVersion: string;
 };
@@ -73,6 +75,7 @@ const METHODS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "inference-provider": [],
   "event-source": [],
   network: [],
+  extension: [],
 };
 const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "issue-provider": ["label"],
@@ -87,6 +90,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "inference-provider": ["label"],
   "event-source": [],
   network: [],
+  extension: ["check"],
 };
 
 /* Security: Only a whole scheme. A shorter start would make Paws hand ordinary keys to the plugin. */
@@ -105,6 +109,29 @@ const appSetup = z.strictObject({
   webhook: z.strictObject({ invite: setupHelp, issued: setupHelp }).optional(),
   revocationHelp: setupHelp.optional(),
 });
+
+const checkDefinition = z.strictObject({
+  kind: z.literal("extension"),
+  name: z.string(),
+  apiVersion: z.literal(PLUGIN_API_VERSION),
+  implementationVersion: z.string(),
+  needs: z.array(z.string()),
+  configSchema: z.union([z.boolean(), z.record(z.string(), z.unknown())]),
+});
+
+/* Security: A part that Paws doesn't run must be refused. Otherwise an admin would think that it runs. */
+function extensionProblem(plugin: Readonly<Record<string, unknown>>): string | null {
+  const definition = checkDefinition.safeParse(plugin.definition);
+  if (!definition.success)
+    return "An extension's definition holds its name, both versions, its needs and its configSchema, and nothing else.";
+  const extra = Object.keys(plugin).filter((name) => name !== "definition" && name !== "check");
+  if (extra.length) return `An extension can only hold a check. Remove: ${extra.join(", ")}.`;
+  const { check } = plugin as { check?: Record<string, unknown> | null };
+  if (typeof check !== "object" || check === null || typeof check.run !== "function")
+    return "An extension needs a check with a function run.";
+  const parts = Object.keys(check).filter((name) => name !== "run");
+  return parts.length ? `A check only has run. Remove: ${parts.join(", ")}.` : null;
+}
 
 export async function startPlugin(
   path: string,
@@ -261,6 +288,10 @@ export async function startPlugin(
       definition.needs[0] !== "readCheckResults")
   )
     missing.push("Rulecheck receipt v1 with readCheckResults");
+  if (definition.kind === "extension") {
+    const problem = extensionProblem(members);
+    if (problem) throw new PluginPackageError(problem);
+  }
   if (missing.length)
     throw new PluginPackageError(`The plugin is incomplete. Missing: ${missing.join(", ")}.`);
   if (definition.kind === "vm-provider") {
@@ -295,6 +326,9 @@ export function definitionProblem(
     definition.apiVersion !== manifest.apiVersion && "API version",
     definition.implementationVersion !== manifest.version && "version",
     !sameNames(definition.needs, manifest.needs) && "needs",
+    manifest.kind === "extension" &&
+      !Bun.deepEquals(definition.configSchema, manifest.check?.configSchema) &&
+      "options",
     !Bun.deepEquals(definition.tools ?? [], manifest.tools ?? []) && "tools",
     !sameNames(definition.hosts ?? [], manifest.hosts ?? []) && "hosts",
   ].filter((name) => name !== false);

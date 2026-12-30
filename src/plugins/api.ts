@@ -12,6 +12,7 @@ export const PLUGIN_KINDS = [
   "event-source",
   "secrets-provider",
   "inference-provider",
+  "extension",
 ] as const;
 
 export type JsonValue =
@@ -861,6 +862,7 @@ export type * from "./vm-api";
 
 export type * from "./stage-api";
 export type * from "./rulecheck-api";
+export type * from "./extension-api";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";

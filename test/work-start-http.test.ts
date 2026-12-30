@@ -1,12 +1,24 @@
+import { createHmac } from "node:crypto";
+import { rmSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import ciMain from "../packages/plugin-ci-main/src/plugin";
+import sentry from "../packages/plugin-sentry/src/plugin";
+import { sealSecret } from "../src/credentials";
 import {
   getWorkItemSteps,
   mcpStartRequestSteps,
   openMcpStartRequestSteps,
+  proposedWorkSteps,
+  replaceSecretSteps,
   workStartForKeySteps,
+  workStartSteps,
   type Db,
 } from "../src/db";
+import { createExtensions } from "../src/extensions";
+import { pluginSettings, riskApprovalFor } from "../src/loop";
+import type { CodeHost } from "../src/plugins";
+import { bindingName } from "../src/settings";
 import { issueWorkspaceSession, type WorkspacePrincipal } from "../src/workspace";
 import {
   approveWork,
@@ -18,6 +30,7 @@ import {
   WORK_PROPOSALS_PATH,
   WORK_SCHEDULES_PATH,
 } from "../src/work-start";
+import { scratchDirectory } from "./local/scratch";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -264,6 +277,126 @@ test("proposals refuse outsiders and bad CSRF, and recheck repository and approv
   expect((await call(revise, mine)).status).toBe(200);
   expect((await call({ itemId: id, version: 1, action: "start" }, mine)).status).toBe(409);
 });
+
+async function sentryProposal(store: Db, dir: string) {
+  const source = sentry();
+  const id = "event-source:sentry";
+  await pluginSettings(store, async () => "workspace", { installations: [source] }).update(
+    "admin",
+    id,
+    0,
+    {
+      organization: "acme",
+      start_as: "bea",
+      projects: { web: { repository: "acme/widgets", min_events: 1 } },
+    },
+  );
+  const name = bindingName("workspace", id, "client-secret", "sentry-client-secret");
+  const key = "synthetic-test-string";
+  await store.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
+  const body = JSON.stringify({
+    action: "created",
+    data: {
+      issue: { id: "124", level: "error", title: "Broke", count: "2", project: { slug: "web" } },
+    },
+  });
+  const signature = createHmac("sha256", key).update(body).digest("hex");
+  const delivered = await createExtensions(store, dir, [source]).webhook(
+    "workspace",
+    "sentry",
+    new Request("https://paws.test", {
+      method: "POST",
+      body,
+      headers: { "sentry-hook-signature": signature },
+    }),
+  );
+  expect(delivered.status).toBe(200);
+}
+
+async function ciProposal(store: Db, dir: string) {
+  const source = ciMain();
+  await pluginSettings(store, async () => "workspace", { installations: [source] }).update(
+    "admin",
+    "event-source:ci-main",
+    0,
+    { start_as: "bea" },
+  );
+  const commit = "a".repeat(40);
+  const repository = "acme/widgets";
+  const ready = <T>(value: T) => ({ state: "ready" as const, value });
+  const host = {
+    files: { resolve: async () => ready({ commit }) },
+    checks: async () => ({ known: true, value: [{ name: "test", state: "failed", url: null }] }),
+    repositories: async () => ready([{ id: repository, defaultBranch: "main" }]),
+  } as unknown as CodeHost;
+  await createExtensions(store, dir, [source]).codeHostEvent(
+    "workspace",
+    { kind: "checks", repository, commit } as never,
+    host,
+    async () => ({ vm: { packages: [] } }),
+  );
+}
+
+test.each([
+  ["Sentry", sentryProposal],
+  ["a failed CI run", ciProposal],
+])(
+  "a member starts work that %s proposed, and the start approves no merge",
+  async (_name, propose) => {
+    const store = await openStore();
+    const dir = scratchDirectory("paws-start-");
+    try {
+      await propose(store, dir);
+      const [proposal] = await store.run((q) => proposedWorkSteps(q, "workspace"));
+      const { itemId, version } = proposal!;
+      const start = { itemId, version, action: "start" };
+      expect((await call(start, { store, principal: OLA })).status).toBe(403);
+      expect(
+        (await call({ ...start, version: version + 1 }, { store, principal: ADA })).status,
+      ).toBe(409);
+      expect((await store.run((q) => workStartSteps(q, itemId)))?.approvedBy).toBeNull();
+
+      const started = await call(start, { store, principal: ADA });
+      expect(started.status).toBe(201);
+      expect(await store.run((q) => workStartSteps(q, itemId))).toMatchObject({
+        proposedBy: "bea",
+        approvedBy: "ada",
+        approvedVersion: version,
+        startedBy: "ada",
+      });
+      expect(await store.run((q) => getWorkItemSteps(q, itemId))).toMatchObject({
+        state: "queued",
+      });
+      const merge = { itemId, head: "a".repeat(40), samePatch: async () => true };
+      expect(await riskApprovalFor(store, { ...merge, publicUrl: "https://paws.test" })).toBe(
+        "missing",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each(["mcp:grant:event-source:sentry", "event-sourced", "unknown:event-source:sentry"])(
+  "Start refuses work saved under the key %s until a person approves it",
+  async (idempotencyKey) => {
+    const store = await openStore();
+    const saved = await saveWork(store, {
+      actor: ADA,
+      ...form,
+      idempotencyKey,
+      needsApproval: true,
+      now: 2,
+    });
+    if (!saved.ok) throw new Error(saved.refusal.message);
+    const start = { itemId: saved.item.id, version: 0, action: "start" };
+    const refused = await call(start, { store, principal: ADA });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({
+      error: "This work waits for an approval before it starts.",
+    });
+  },
+);
 
 test("saved proposals rank by priority, clear to normal, and keep the proposer", async () => {
   const store = await openStore();

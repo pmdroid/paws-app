@@ -1,0 +1,1 @@
+ALTER TABLE "issue_vm" ADD COLUMN "delete_failures" integer DEFAULT 0 NOT NULL;

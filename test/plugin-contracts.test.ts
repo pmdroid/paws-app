@@ -12,6 +12,7 @@ const state = {
   source: "clone",
   state: "running",
   installedAt: 1,
+  sha256: "0123456789abcdef".repeat(4),
   rebuildable: true,
   problem: null,
 };

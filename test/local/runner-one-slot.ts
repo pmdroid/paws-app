@@ -89,7 +89,8 @@ export async function probeOneSlot(root: string) {
       async issueRunGrant() {
         return { token: Buffer.alloc(32, 1).toString("base64url"), expiresAt: now + 60_000 };
       },
-      async sendEvent() {
+      async sendEvent({ event }) {
+        if (event.type === "progress" && event.preparation) return { duplicate: false };
         throw new Error("A held worker cannot publish events");
       },
       async answers() {

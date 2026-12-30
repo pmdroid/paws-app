@@ -5,6 +5,7 @@ import {
   Code2,
   GitBranch,
   CheckCircle2,
+  ShieldCheck,
   Server,
   Webhook,
   Terminal,
@@ -116,14 +117,15 @@ export function PluginList({
           <SettingsSection>{name}</SettingsSection>
           {group.map((plugin) => {
             const { id, label, version, package: from } = plugin;
+            const kind = id.split(":")[0]!;
             const icon = MOVED_PLUGINS.find((p) => p.kind + ":" + p.id === id)?.catalogIcon;
-            const Icon = icon ? catalogIcons[icon] : Box;
+            const Icon = icon
+              ? catalogIcons[icon]
+              : kind === "stage" || kind === "extension"
+                ? ShieldCheck
+                : Box;
             const { glyph, label: state, reason, works } = pluginState(plugin, switches);
-            const about = [
-              pluginKindLabel(id.split(":")[0]!),
-              version && `v${version}`,
-              relationship(plugin),
-            ];
+            const about = [pluginKindLabel(kind), version && `v${version}`, relationship(plugin)];
             return (
               <SettingsRow
                 key={id}

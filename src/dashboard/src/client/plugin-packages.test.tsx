@@ -28,6 +28,7 @@ const tracker = {
   label: "Acme Tracker",
   needs: ["network"],
   source: "npm" as "npm" | "clone" | "file",
+  sha256: "0123456789abcdef".repeat(4),
   rebuildable: false,
   installedAt: 1,
   state: "running" as const,
@@ -167,7 +168,9 @@ test("an admin checks a package, reads the warning and installs it once", async 
 test("an admin installs a file, and the page says that it came from one", async () => {
   listing.plugins = [{ ...tracker, source: "file" }];
   await open();
-  expect(text()).toContain("version 1.0.0 · installed from a file");
+  expect(text()).toContain(
+    "version 1.0.0 · installed from a file · build 0123456789ab · needs network.",
+  );
   const { package: name, version, id, kind, label, needs } = tracker;
   answers.push(() =>
     Response.json({ preview: { package: name, version, id, kind, label, needs } }),
@@ -465,6 +468,7 @@ test("every plugin shows once, under the job of its kind, and its name opens its
     "agent-provider": "Agents and models",
     "inference-provider": "Agents and models",
     stage: "Checks",
+    extension: "Checks",
     "vm-provider": "Machines",
     network: "Machines",
     "agent-tool": "Tools and secrets",

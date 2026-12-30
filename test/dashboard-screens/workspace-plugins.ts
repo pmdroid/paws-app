@@ -31,6 +31,7 @@ const tracker = {
   label: "Acme Tracker",
   needs: ["Network access to acme.example"],
   source: "npm",
+  sha256: "0123456789abcdef".repeat(4),
   rebuildable: false,
   installedAt: 1,
   state: "running",

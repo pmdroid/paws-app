@@ -92,6 +92,7 @@ export async function handlePluginPackages(
         kind: manifest.kind,
         label: manifest.label,
         needs: manifest.needs,
+        sha256: manifest.sha256,
         source,
         rebuildable: source === "clone" && rebuildable.has(manifest.package),
         installedAt,

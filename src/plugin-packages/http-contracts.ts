@@ -28,6 +28,7 @@ const providers = identity.extend({ installed: flag, source }).array().optional(
 const moved = identity.extend({ kind: text, version: text.nullable(), source, providers }).array();
 const manifest = identity.extend({ kind: text, version: text, needs: text.array() });
 const plugin = manifest.extend({
+  sha256: text,
   rebuildable: flag,
   installedAt: z.number(),
   source: z.enum(["npm", "file", "clone"]),

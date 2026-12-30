@@ -9,6 +9,7 @@ import {
   lockPluginPackagesSteps,
   onlyWorkspaceSteps,
   openVmAllocationsSteps,
+  liveInstancesSteps,
   liveIssueVmIdsSteps,
   pluginInUseSteps,
   pluginPackagesSteps,
@@ -26,6 +27,7 @@ import { issueVmName } from "../issue-vm";
 import { MOVED_PLUGINS, SHIPPED_PLUGIN_IDS, type MovedPlugin } from "../plugins";
 import { readPluginArchive } from "./archive";
 import { createPluginClone, type PluginClone } from "./clone";
+import { identityMoveOf, moveIdentitySteps } from "./identity-moves";
 import {
   exactVersion,
   MAX_PLUGIN_BYTES,
@@ -127,6 +129,8 @@ function* storePluginSteps(
   plugin: PluginPackage & { integrity: string; source: PluginSource },
   actor: PluginActor | null,
   now: number,
+  /* Invariant: Only the command line may move a plugin to a new ID, because a running Paws still reads the rows under the old one. */
+  mayMove = false,
 ) {
   const { manifest, code, integrity, source } = plugin;
   const { package: name, version, kind, id } = manifest;
@@ -134,16 +138,30 @@ function* storePluginSteps(
   if (actor) yield* requireInstallerSteps(q, actor);
   const prior = (yield* pluginPackagesSteps(q)).filter((row) => row.package === name);
   const same = prior.find((row) => row.version === version);
+  const old = prior.at(-1);
   if (source === "npm") refuseChanged(same, integrity);
-  if (same && same === prior.at(-1) && same.source === source && same.integrity === integrity)
+  if (same && same === old && same.source === source && same.integrity === integrity)
     return { manifest, replaced: null, unchanged: true };
   // Invariant: Startup retains one version per package. Changing identity would silently remove a connected plugin.
-  if (prior.some((row) => row.kind !== kind || row.pluginId !== id))
+  const changed = prior.some((row) => row.kind !== kind || row.pluginId !== id);
+  const move = changed ? identityMoveOf(manifest, prior) : null;
+  if (changed && !(move && mayMove))
     throw new PluginPackageError(
-      "Every version must provide the same plugin ID and kind. Remove the existing package before changing it.",
+      move
+        ? `${manifest.label} ${version} is a new kind of plugin, so Paws can't install it while it runs. Back up the database, stop Paws and run "paws plugin install <file>" with this version's file.`
+        : "Every version must provide the same plugin ID and kind. Remove the existing package before changing it.",
     );
   const other = yield* pluginProvidedByOtherSteps(q, { package: name, kind, pluginId: id });
   if (other) throw new PluginPackageError(`The package ${other} already provides "${id}".`);
+  if (move) {
+    // Invariant: An older Paws that still runs keeps the old kind in memory and would go on judging work with it.
+    if ((yield* liveInstancesSteps(q, now)).length)
+      throw new PluginPackageError(
+        "Paws is still running, so the old version stays installed. Stop every Paws process that uses this database and try again. After a crash, wait a minute first.",
+      );
+    yield* moveIdentitySteps(q, move, now);
+    yield* deletePluginPackageSteps(q, name);
+  }
   // Why: A developer builds one version many times, so a new build takes the place of the one before it.
   if (same) yield* deletePluginVersionSteps(q, name, version);
   yield* insertPluginPackageSteps(q, {
@@ -158,7 +176,7 @@ function* storePluginSteps(
     code,
     installedBy: actor?.userId ?? "command line",
     // Why: Startup and pruning use installation order, even when two writes share a millisecond.
-    installedAt: Math.max(now, (prior.at(-1)?.installedAt ?? -1) + 1),
+    installedAt: Math.max(now, (old?.installedAt ?? -1) + 1),
   });
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId: actor?.workspaceId ?? (yield* onlyWorkspaceSteps(q)),
@@ -167,7 +185,7 @@ function* storePluginSteps(
     subject:
       source === "npm"
         ? `${name}@${version}`
-        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}`,
+        : `${name}@${version} from ${source === "clone" ? "this Paws' own source" : "a file"}${actor ? "" : " on the command line"}, SHA-256 ${manifest.sha256}${move && old ? `, in place of ${move.from} ${old.version}, SHA-256 ${old.sha256}` : ""}`,
     now,
   });
   return { manifest, replaced: same?.source ?? null, unchanged: false };
@@ -223,7 +241,7 @@ function* saveDefaultProviderSteps(
 /* Security: For the command line only. Whoever can open this Paws' database already stands above its admins. */
 export function installPluginFile(store: Db, file: Uint8Array, now = Date.now()) {
   const plugin = readPluginFile(file);
-  return store.transaction((q) => storePluginSteps(q, plugin, null, now));
+  return store.transaction((q) => storePluginSteps(q, plugin, null, now, true));
 }
 
 async function download(request: RegistryFetch, url: string, signal: AbortSignal) {
@@ -608,7 +626,7 @@ export function createPluginPackages(options: {
                 ? "This plugin is still in use. Disconnect it or turn it off on its page first."
                 : kind === "vm-provider"
                   ? "This plugin still has VMs. Wait until Paws has deleted them."
-                  : kind === "stage"
+                  : kind === "stage" || kind === "extension"
                     ? "Open work still needs this check. Finish or cancel that work first."
                     : "This plugin still has accounts. Remove them first.",
             );

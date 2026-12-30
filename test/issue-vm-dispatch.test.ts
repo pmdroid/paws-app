@@ -53,6 +53,7 @@ import {
   markIssueVmAwakeSteps,
   recordIssueVmSteps,
   issueVmSizes,
+  ISSUE_VM_DELETE_SLOW_RETRY_MS,
   type IssueVmDrivers,
 } from "../src/issue-vm";
 import { startupPluginSettingsSteps } from "../src/plugin-settings";
@@ -2029,7 +2030,17 @@ async function lifetimeVm(listsSizes = true) {
     bootstrap.installed.add(name);
     return name;
   };
-  return { db, billing, plugin, seen, rows, queue, sweep, create, advance: () => (now += 61_000) };
+  return {
+    db,
+    billing,
+    plugin,
+    seen,
+    rows,
+    queue,
+    sweep,
+    create,
+    advance: (ms = 61_000) => (now += ms),
+  };
 }
 
 test("a plugin billed for VM lifetime reserves before create and only closes on exact deletion", async () => {
@@ -2095,7 +2106,8 @@ test("a lost create keeps the slot until inventory proves all charges were remov
     expect(seen.deleted).toEqual([]);
   }
   billing.listOwned = async () => [name, "ip", "volume"];
-  advance();
+  // Why: The three failed deletes reached the limit, so the next retry waits the longer interval.
+  advance(ISSUE_VM_DELETE_SLOW_RETRY_MS);
   await sweep();
   expect(seen.deleted).toEqual([[name, "ip", "volume"]]);
   expect((await rows())[0]?.cleanup).toBe("deleted");

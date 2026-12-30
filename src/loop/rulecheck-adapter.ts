@@ -16,7 +16,9 @@ export function installedRulecheck(
 ): RulecheckAdapter | undefined {
   const stage = stages.find(({ plugin }) => plugin.definition.name === "rulecheck")?.plugin;
   if (
-    stage?.phase !== "verify" ||
+    !stage ||
+    !("phase" in stage) ||
+    stage.phase !== "verify" ||
     !("rulecheckReceiptVersion" in stage) ||
     stage.rulecheckReceiptVersion !== 1 ||
     typeof stage.run !== "function" ||

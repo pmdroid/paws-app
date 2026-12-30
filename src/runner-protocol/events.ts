@@ -200,10 +200,17 @@ export const RUNNER_QUESTION_EVENT_TYPES: readonly string[] = [
   "tool",
 ];
 
-export const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [
-  ...RUNNER_QUESTION_EVENT_TYPES,
-  "checkpoint",
-];
+const RUNNER_WAKE_EVENT_TYPES: readonly string[] = [...RUNNER_QUESTION_EVENT_TYPES, "checkpoint"];
+
+export function wakesRunnerTurn(event: RunnerEvent): boolean {
+  return (
+    RUNNER_WAKE_EVENT_TYPES.includes(event.type) ||
+    (event.type === "progress" && event.preparation !== undefined)
+  );
+}
+
+const RunnerPreparationSchema = z.enum(["started", "retrying", "finished"]);
+export type RunnerPreparation = z.infer<typeof RunnerPreparationSchema>;
 
 export const RunnerEventSchema = z.discriminatedUnion("type", [
   z.object({
@@ -215,6 +222,8 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     type: z.literal("progress"),
     text: z.string().min(1).max(500),
     notice: z.literal(true).optional(),
+    // Why: The runner is released before the Paws that reads this. A released Paws shows the text and drops the field, but refuses an unknown event type.
+    preparation: RunnerPreparationSchema.optional(),
   }),
   z.object({ type: z.literal("reply"), text: z.string().min(1).max(4000) }),
   z.object({ type: z.literal("activity"), update: RunnerActivitySchema }),
