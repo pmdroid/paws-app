@@ -45,7 +45,37 @@ function queued(line: string, shared = false) {
   return { ...wait(line, shared), onQueueDeadline: "ask" as const };
 }
 
+function closeout(line: string, minutes: number, atDeadline: DeadlineAction = "ask") {
+  return { ...wait(line), deadlineAfter: minutes * 60_000, atDeadline };
+}
+
+export const CLOSEOUT_WAITS = {
+  account_concurrency_limit: closeout(
+    "The reviewer’s account has reached its concurrency limit",
+    60,
+  ),
+  offline: closeout("The reviewer’s runner is offline", 60),
+  reviewer_paused: closeout("The reviewer’s runner is paused", 60),
+  not_yours: closeout("The reviewer cannot use the available runners", 60),
+  not_signed_in: closeout("The reviewer is not signed in", 60),
+  auth_expired: closeout("The reviewer’s sign-in expired", 60),
+  reviewer_unavailable: closeout("No runner can take the reviewer", 60),
+  quota_cooldown: closeout("Waiting for the reviewer’s quota to reset", 5, "retry"),
+  task_runner: closeout("The task’s runner is unavailable", 30),
+  no_runner: closeout("No runner is available for this item's Closeout", 20),
+  verification_owner: closeout("Waiting for the previous runner to release verification", 20),
+  check_hold: closeout("A Closeout check is failing on several items", 120),
+  model_not_offered: closeout("The requested model is unavailable", 60),
+  verification_runner_fault: closeout("A runner fault is preventing verification", 60),
+  no_free_capacity: closeout("All runners are busy", 240),
+  github_unavailable: closeout("GitHub is unavailable", 60),
+  github_missing: closeout("The GitHub plugin is missing", 60),
+};
+
+export type CloseoutWaitReason = keyof typeof CLOSEOUT_WAITS;
+
 export const WAIT_REASONS = {
+  ...CLOSEOUT_WAITS,
   start_request: reminder("Waiting for a person to start the work"),
   head_approval: reminder("Waiting for approval of the commit"),
   blocked: wait("blocked by another issue"),

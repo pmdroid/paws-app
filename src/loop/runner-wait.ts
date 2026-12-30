@@ -1,4 +1,4 @@
-import { RETRY_NEW_VM, sameModel } from "../core";
+import { CLOSEOUT_WAITS, RETRY_NEW_VM, sameModel } from "../core";
 import { vmRetryWarning } from "./vm-retry";
 import type { AgentProfiles } from "../config";
 import {
@@ -12,7 +12,7 @@ import {
 } from "../db";
 
 export const RUNNER_OFFLINE_MS = 60_000;
-export const RUNNER_WAIT_ASK_MS = 30 * 60_000;
+export const RUNNER_WAIT_ASK_MS = CLOSEOUT_WAITS.task_runner.deadlineAfter;
 export const RUNNER_WAIT_POLL_MS = 5_000;
 export const KEEP_WAITING = "Keep waiting";
 export const AGENT_HUNG_REASON = "agent_hung";
@@ -131,6 +131,7 @@ export async function waitForRunner(input: {
   now(): number;
   sleep(ms: number): Promise<void>;
   waiting(reason: string | null): unknown;
+  deadline?(reason: string, at: number): Promise<number>;
   notify(reason: string): void;
   ask(runner: RunnerAvailability, reason: string): RunnerWaitQuestion | Promise<RunnerWaitQuestion>;
   asked?(): Promise<RunnerWaitQuestion | null>;
@@ -140,7 +141,7 @@ export async function waitForRunner(input: {
   const askAfterMs = input.askAfterMs ?? RUNNER_WAIT_ASK_MS;
   const pollMs = input.pollMs ?? RUNNER_WAIT_POLL_MS;
   let shown: string | null = null;
-  let since = 0;
+  let deadline = 0;
   let available = false;
   let question = (await input.asked?.()) ?? undefined;
   try {
@@ -153,7 +154,10 @@ export async function waitForRunner(input: {
         available = true;
         return "available";
       }
-      if (shown === null) since = input.now();
+      if (reason !== shown || answer !== null) {
+        const at = shown === null || answer !== null ? input.now() + askAfterMs : deadline;
+        deadline = input.deadline ? await input.deadline(reason, at) : at;
+      }
       if (reason !== shown) {
         shown = reason;
         await input.waiting(reason);
@@ -161,9 +165,8 @@ export async function waitForRunner(input: {
       }
       if (answer !== null) {
         question = undefined;
-        since = input.now();
       }
-      if (question === undefined && input.now() - since >= askAfterMs)
+      if (question === undefined && input.now() >= deadline)
         question = await input.ask(runner, reason);
       await input.sleep(pollMs);
     }

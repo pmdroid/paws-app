@@ -17,7 +17,7 @@ import {
   sessionActivitySteps,
   type Db,
 } from "../src/db";
-import { recoverStalledCloseout } from "../src/loop/closeout-stall";
+import { checkCloseout } from "./closeout-liveness";
 import { acceptGitHubDelivery, askAboutSlowCi } from "../src/loop/merge-jobs";
 import { findOpenQuestion } from "../src/questions";
 import { seed } from "./pglite-fixtures";
@@ -54,41 +54,30 @@ test("slow CI asks a person", async () => {
   expect(await asked(db)).toBe("time-limit");
 });
 
-test.each([
-  { minutes: 15, reason: "closeout_stalled" },
-  { minutes: 24 * 60, reason: "closeout_quiet" },
-])(
-  "a stalled Closeout first checked after $minutes minutes asks in the standalone session",
-  async ({ minutes, reason }) => {
-    const db = await work();
-    const clock = new FakeClock(Date.now());
-    await applyWorkItemEvent(db, "eng-1", "turn_ended", { now: clock.now() });
-    await saveCheckpoint(db, "eng-1", { phase: "verifying", baseSha: "b", wipCommit: "h" });
-    const cancelled: string[] = [];
-    const recover = () =>
-      recoverStalledCloseout(db, {
-        now: clock.now(),
-        cancel: async (id) => {
-          cancelled.push(id);
-        },
-        journal: () => {},
-      });
-    clock.advance(minutes * 60_000);
-    await recover();
-    expect(cancelled).toEqual(["eng-1"]);
-    const retries = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify);
-    if (reason === "closeout_stalled") {
-      expect(retries).toHaveLength(1);
-      expect((await getWorkItem(db, "eng-1"))?.state).toBe("verifying");
-      expect(await asked(db)).toBeUndefined();
-      clock.advance(15 * 60_000);
-      await recover();
-      expect(cancelled).toEqual(["eng-1", "eng-1"]);
-    } else expect(retries).toHaveLength(0);
-    expect(await findOpenQuestion(db, "eng-1")).toMatchObject({ kind: "closeout-help", reason });
-  },
-);
-
+test("a quiet Closeout asks in the standalone session", async () => {
+  const db = await work();
+  const clock = new FakeClock(Date.now());
+  await applyWorkItemEvent(db, "eng-1", "turn_ended", { now: clock.now() });
+  await saveCheckpoint(db, "eng-1", { phase: "verifying", baseSha: "b", wipCommit: "h" });
+  const cancelled: string[] = [];
+  const recover = () =>
+    checkCloseout(db, {
+      now: clock.now(),
+      cancel: async (id) => {
+        cancelled.push(id);
+      },
+      journal: () => {},
+    });
+  clock.advance(90 * 60_000);
+  await recover();
+  expect(cancelled).toEqual(["eng-1"]);
+  const retries = (await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify);
+  expect(retries).toHaveLength(0);
+  expect(await findOpenQuestion(db, "eng-1")).toMatchObject({
+    kind: "closeout-help",
+    reason: "closeout_quiet",
+  });
+});
 test("reaching the time limit asks a person instead of failing the work", async () => {
   const db = await work();
   await configureWorkItem(db, "eng-1", { maxAwakeMs: 60_000 });

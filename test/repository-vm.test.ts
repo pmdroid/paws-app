@@ -77,7 +77,6 @@ describe("parseRepositoryConfig", () => {
     const limits = {
       ci_fix_attempts: 1,
       ci_reruns: 2,
-      closeout_stall_retries: 0,
       closeout_quiet_minutes: 30,
       turn_recoveries: 5,
       stop_hook_refusals: 1,
@@ -105,8 +104,7 @@ describe("parseRepositoryConfig", () => {
     "ci_fix_attempts: 11",
     "ci_reruns: -1",
     "ci_reruns: 4",
-    "closeout_stall_retries: -1",
-    "closeout_stall_retries: 4",
+    "closeout_stall_retries: 1",
     "closeout_quiet_minutes: 10",
     "closeout_quiet_minutes: 721",
     "closeout_quiet_minutes: 20.5",

@@ -7,8 +7,22 @@ import {
   type InstanceRole,
 } from "./instances";
 import { finishOrphanedCommandDeliveriesSteps } from "./command-delivery";
-import { and, desc, eq, inArray, isNotNull, isNull, like, or, sql, type SQL } from "drizzle-orm";
 import {
+  and,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
+import {
+  CLOSEOUT_WAITS,
+  type CloseoutWaitReason,
   decideStartup,
   isTransientDatabaseError,
   hasVerificationCandidate,
@@ -259,7 +273,7 @@ function* decideRecoverySteps(
   const restart = yield* ensureRestartQuestionSteps(q, item, now);
   if (restart.armed) wake.armed = true;
   if (restart.held) return { type: "ask_restart" };
-  if (yield* hasParkedCapacityWaitSteps(q, item)) return null;
+  if (yield* hasParkedWorkSteps(q, item)) return null;
   if (yield* hasPendingAnswerResumeSteps(q, item.id)) return null;
   if (yield* hasPendingTransientRetrySteps(q, item)) return null;
   if (item.state === "recovering" && (yield* hasPendingResumeSteps(q, item, "orphaned")))
@@ -301,7 +315,7 @@ function* finishRecoverySteps(q: Q, taken: readonly RecoveryCandidate[], now: nu
   }
 }
 
-function* hasParkedCapacityWaitSteps(q: Q, item: WorkItemRecord) {
+function* hasParkedWorkSteps(q: Q, item: WorkItemRecord) {
   if (item.cancelRequested || !["running", "recovering", "verifying"].includes(item.state))
     return false;
   const { job } = q.t;
@@ -310,7 +324,32 @@ function* hasParkedCapacityWaitSteps(q: Q, item: WorkItemRecord) {
     eq(job.status, "pending"),
     inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify]),
     payloadIs(q, "itemId", item.id),
-    isNotNull(jsonField(job.payload, "capacityWait")),
+    or(
+      isNotNull(jsonField(job.payload, "capacityWait")),
+      item.state === "verifying"
+        ? and(
+            eq(job.queue, JOB_KIND.reverify),
+            eq(job.itemVersion, item.version),
+            or(
+              payloadIs(q, "reason", "closeout_fault"),
+              exists(
+                q.orm
+                  .select({ id: q.t.waitRecord.itemId })
+                  .from(q.t.waitRecord)
+                  .where(
+                    and(
+                      eq(q.t.waitRecord.itemId, item.id),
+                      inArray(
+                        q.t.waitRecord.reason,
+                        Object.keys(CLOSEOUT_WAITS) as CloseoutWaitReason[],
+                      ),
+                    ),
+                  ),
+              ),
+            ),
+          )
+        : undefined,
+    ),
     or(isNull(job.itemVersion), eq(job.itemVersion, item.version)),
   );
 }
@@ -380,7 +419,7 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
   if (instanceId !== undefined) yield* heartbeatInstanceSteps(q, instanceId, now);
   for (const item of yield* listWorkItemsByStatesSteps(q, ["running", "verifying"])) {
     if (!(yield* ownsSteps(q, item, instanceId))) continue;
-    if ((yield* hasParkedCapacityWaitSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
+    if ((yield* hasParkedWorkSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
       continue;
     if (item.currentRunId !== null) {
       yield* markRunSteps(q, item.currentRunId, "lost", now);
@@ -561,7 +600,7 @@ function* recoverOrphanSteps(
   const found = yield* getWorkItemSteps(q, id, true);
   if (!found || found.cancelRequested) return null;
   if (sweep === "liveness") {
-    if (yield* itemHasOpenQuestionSteps(q, id)) return null;
+    if (yield* itemHasOpenQuestionSteps(q, id, found.state === "verifying")) return null;
     if (found.state === "queued") {
       if (
         (yield* jobOwnsProgressSteps(q, id, now)) ||

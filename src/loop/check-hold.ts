@@ -2,6 +2,7 @@ import type { GateResult } from "../closeout";
 import { JOB_KIND } from "../core";
 import {
   checkHoldKey,
+  closeoutWaitSteps,
   enqueueJobOnceSteps,
   getWorkItemSteps,
   type CloseoutStepRecord,
@@ -58,9 +59,23 @@ export function* holdForCheckSteps(
   });
   const checkId = failing.length === 1 ? failing[0]?.id : undefined;
   const line = checkId === undefined ? undefined : held.get(checkId);
-  if (!line || checkId === undefined) return null;
+  if (!line || checkId === undefined) {
+    if (input.jobId !== undefined) yield* closeoutWaitSteps(q, itemId, null, input.now, "check");
+    return null;
+  }
   const current = yield* getWorkItemSteps(q, itemId);
   if (current?.state !== "verifying" || current.cancelRequested) return null;
+  yield* closeoutWaitSteps(
+    q,
+    itemId,
+    {
+      reason: "check_hold",
+      line,
+      lookAt: input.now + CHECK_HOLD_RECHECK_MS,
+      detail: { repository: input.repository, checkId },
+    },
+    input.now,
+  );
   yield* parkSteps(q, current, checkHoldKey(input.repository.toLowerCase(), checkId), {
     runAt: input.now + CHECK_HOLD_RECHECK_MS,
     now: input.now,

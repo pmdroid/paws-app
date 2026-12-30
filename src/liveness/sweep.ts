@@ -1,10 +1,11 @@
-import { JOB_KIND, WAIT_QUESTION, WAIT_REASONS, type WorkItemState } from "../core";
+import { CLOSEOUT_WAITS, JOB_KIND, WAIT_QUESTION, WAIT_REASONS, type WorkItemState } from "../core";
 import {
   type Db,
   type Q,
   type WaitRecord,
   type WorkItemRecord,
   clearWaitSteps,
+  closeoutWaitSteps,
   driveItemSteps,
   dueWaitsSteps,
   emitJobReady,
@@ -22,7 +23,15 @@ import {
   updateWaitSteps,
 } from "../db";
 import { journalCaught } from "../journal";
-import { askSteps, postNoteSteps } from "../loop";
+import {
+  askSteps,
+  postNoteSteps,
+  checkQuietCloseout,
+  type CloseoutMonitor,
+  runnerWaitQuestionSteps,
+  pendingVisualReviewSteps,
+  cancelVisualReviewQuestionSteps,
+} from "../loop";
 import { SCHEDULER_TICK_MS } from "../scheduler";
 import { itemDriversSteps } from "./drivers";
 import type { ItemDriver } from "./http-contracts";
@@ -34,7 +43,25 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
     yield* updateWaitSteps(q, wait, { questionId: shared });
     return;
   }
+  const visual = item.state === "verifying" ? yield* pendingVisualReviewSteps(q, item) : null;
+  if (visual) yield* cancelVisualReviewQuestionSteps(q, visual.question.id, "cancelled", now);
   if (yield* openQuestionRowSteps(q, item.sessionId)) return;
+  if (wait.reason === "task_runner" && item.currentRunId) {
+    const { version, body, options } = yield* runnerWaitQuestionSteps(
+      q,
+      item.id,
+      item.currentRunId,
+      Math.round(Number(wait.detail.durationMs) / 60_000),
+    );
+    yield* askSteps(
+      q,
+      { itemId: item.id, runId: item.currentRunId, sessionId: item.sessionId, version },
+      "runner-wait",
+      body,
+      { options, context: wait.line, now },
+    );
+    return;
+  }
   const scope = rule.shared
     ? " Your answer applies to all your work waiting for this reason in this repository."
     : "";
@@ -85,7 +112,9 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
   if (!item || item.state !== driver.state || item.cancelRequested) return false;
   const waits = yield* listWaitsSteps(q, [item.id]);
-  let drive = driver.driver === "none" && !waits.some((w) => w.reason !== "item_clock");
+  let drive =
+    (driver.driver === "none" || (driver.driver === "question" && item.state === "verifying")) &&
+    !waits.some((w) => w.reason !== "item_clock");
   const failure = waits.find(
     (wait) => wait.atDeadline === "fail" && wait.deadlineAt !== null && wait.deadlineAt <= now,
   );
@@ -109,9 +138,19 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
       if (current?.status === "open" && current.cancelledAt === null) continue;
       yield* updateWaitSteps(q, wait, { questionId: null });
     }
-    if (wait.atDeadline === "ask") yield* askDeadlineSteps(q, item, wait, now);
+    if (wait.atDeadline === "ask") {
+      if (wait.reason === "verification_owner" && driver.jobId !== null) continue;
+      if (
+        wait.reason === "task_runner" &&
+        driver.jobId !== null &&
+        (yield* getJobSteps(q, driver.jobId))?.status === "running"
+      )
+        continue;
+      yield* askDeadlineSteps(q, item, wait, now);
+    }
     if (wait.atDeadline === "retry") {
-      yield* clearWaitSteps(q, item.id, wait.reason, now);
+      if (wait.reason === "quota_cooldown") yield* closeoutWaitSteps(q, item.id, null, now);
+      else yield* clearWaitSteps(q, item.id, wait.reason, now);
       retry = true;
       drive = true;
     }
@@ -140,7 +179,11 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
 export async function sweepLiveness(
   store: Db,
   now: number,
-  options: { pickup?: readonly WorkItemState[]; codeHostMissing?: boolean } = {},
+  options: {
+    pickup?: readonly WorkItemState[];
+    codeHostMissing?: boolean;
+    closeout?: CloseoutMonitor;
+  } = {},
 ) {
   const report = await store.run((q) => itemDriversSteps(q, now, options));
   const due = await store.run((q) => dueWaitsSteps(q, now));
@@ -155,12 +198,27 @@ export async function sweepLiveness(
   );
   for (const driver of report.items) {
     const pickup = options.pickup?.includes(driver.state) ?? false;
-    if (!ids.has(driver.itemId) && !(pickup && driver.driver === "none")) continue;
+    const unowned =
+      driver.driver === "none" || (driver.driver === "question" && driver.state === "verifying");
     try {
+      if (
+        options.closeout &&
+        driver.state === "verifying" &&
+        driver.stateAgeMs >= 15 * 60_000 &&
+        !(driver.waitReason && Object.hasOwn(CLOSEOUT_WAITS, driver.waitReason))
+      )
+        await checkQuietCloseout(store, driver.itemId, now, options.closeout);
+      if (!ids.has(driver.itemId) && !(pickup && unowned)) continue;
       if (await store.transaction((q) => checkItemSteps(q, driver, now, pickup)))
         emitJobReady(store);
     } catch (error) {
-      journalCaught(error, "liveness.checkItem", driver.itemId);
+      journalCaught(
+        error,
+        "liveness.checkItem",
+        driver.itemId,
+        undefined,
+        options.closeout?.journal,
+      );
     }
   }
   return report;

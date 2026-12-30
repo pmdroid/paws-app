@@ -23,6 +23,7 @@ import {
   JobLoop,
   latestItemIssueVmSteps,
   listJobs,
+  listWaitsSteps,
   listOutbox,
   listRuns,
   listWorkItems,
@@ -36,6 +37,7 @@ import {
   fixRoundsSteps,
 } from "../src/db";
 import { issueVmPlacementSteps } from "../src/issue-vm";
+import { sweepLiveness } from "../src/liveness";
 import { itemPathId } from "../src/loop";
 import { parseRepositoryConfig } from "../src/repository-config";
 import type { RuntimeList } from "../src/runtimes";
@@ -147,7 +149,7 @@ async function verified(
     },
     db,
   );
-  const offered: { refusal: Refusal } = { refusal: null };
+  const offered: { refusal: Refusal; until?: number } = { refusal: null };
   const owner = { workspaceId: TEST_WORKSPACE, memberUserId: TEST_STARTER };
   const vm = { requests: 0, providers: ["boat"] as ("boat" | "host")[] };
   const attach = (itemRunners: boolean, issueVms = false) =>
@@ -177,7 +179,14 @@ async function verified(
               const code = offered.refusal === "empty" ? "offline" : (offered.refusal ?? "other");
               const rejection =
                 profile.model === "gpt-other" && offered.refusal ? `no: ${code}` : null;
-              const box = { id: "box", name: "box", rejection, code, hostConfig: null };
+              const box = {
+                id: "box",
+                name: "box",
+                rejection,
+                code,
+                hostConfig: null,
+                ...(offered.until ? { cooldown: { account: "review", until: offered.until } } : {}),
+              };
               const runners = offered.refusal === "empty" ? [] : [box];
               return { repository: null, agent: profile.agent, agentLabel: profile.agent, runners };
             },
@@ -269,6 +278,8 @@ async function verified(
       await db.run((q) => q.exec(q.orm.update(q.t.run).set({ status: "ended" })));
       await db.run((q) => q.exec(q.orm.insert(q.t.runnerWork).values({ ...work, ...lease })));
     },
+    waits: () => db.run((q) => listWaitsSteps(q)),
+    sweep: () => sweepLiveness(db, clock.now(), { pickup: ["verifying"] }),
     tickReverify: () => jobs.tick([JOB_KIND.reverify]),
     async drainReverify() {
       while ((await jobs.tick([JOB_KIND.reverify])) !== null);
@@ -338,8 +349,11 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     const jobId = await f.enqueueReverify();
     await f.drainReverify();
     const parked = (await f.reverifyJobs()).find((job) => job.id === jobId)!;
-    const why = refusal === "empty" ? "offline" : refusal;
-    expect(parked).toMatchObject({ status: "pending", payload: { verificationWaitReason: why } });
+    const why = refusal === "empty" ? "no_runner" : refusal;
+    expect(parked.status).toBe("pending");
+    expect(parked.payload).not.toHaveProperty("verificationWaitReason");
+    expect(parked.payload).not.toHaveProperty("verificationWaitSince");
+    expect(await f.waits()).toMatchObject([{ reason: why, atDeadline: "ask" }]);
     expect(parked.runAt).toBeGreaterThan(Date.now() + 4 * 60_000);
     expect([await f.rechecks(), f.reviewed.length]).toEqual([before, 1]);
     expect(await listOpenQuestions(f.db)).toEqual([]);
@@ -360,6 +374,7 @@ for (const name of [...cases.split(" "), "empty", "not_signed_in"])
     await wakeRunnerSlotWaits(f.db, "box", f.now());
     await f.drainReverify();
     expect(await f.rechecks()).toBe(before + 1);
+    expect(await f.waits()).toEqual([]);
     expect(await listOpenQuestions(f.db)).toEqual([]);
     expect((await f.reverifyJobs()).find((job) => job.id === jobId)!.status).toBe("done");
     if (variant === "implementer")
@@ -380,10 +395,8 @@ test("a recheck with no runner and no issue VM asks for the item's issue VM", as
   await using f = await verified();
   const parked = await f.reverifyWithIssueVms("empty");
   expect(await f.issueVm()).toMatchObject({ state: "creating", want: "awake" });
-  expect(parked).toMatchObject({
-    status: "pending",
-    payload: { verificationWaitReason: "offline" },
-  });
+  expect(parked.status).toBe("pending");
+  expect(await f.waits()).toMatchObject([{ reason: "offline" }]);
   expect(await f.thoughts()).toContain("Requested an issue VM on boat.");
   expect(await listOpenQuestions(f.db)).toEqual([]);
 });
@@ -406,25 +419,45 @@ test("a recheck no issue VM can serve asks once after 20 minutes", async () => {
   await using f = await verified();
   f.vm.providers = [];
   await f.reverifyWithIssueVms("empty");
+  const [first] = await f.waits();
+  expect(first?.reason).toBe("no_runner");
+  expect(first!.deadlineAt! - first!.since).toBe(20 * 60_000);
+  await f.reattach(true);
   f.advance(19 * 60_000);
   await f.drainReverify();
+  await f.sweep();
+  expect(await f.waits()).toMatchObject([{ since: first!.since, deadlineAt: first!.deadlineAt }]);
   expect(await listOpenQuestions(f.db)).toEqual([]);
-  for (let poll = 0; poll < 3; poll++) {
-    f.advance(5 * 60_000);
-    await f.drainReverify();
-  }
+  f.advance(60_000);
+  await f.sweep();
+  await f.sweep();
   const questions = await listOpenQuestions(f.db);
   expect(questions).toHaveLength(1);
-  expect(questions[0]).toMatchObject({ options: ["Retry Closeout"] });
+  expect(questions[0]).toMatchObject({ options: ["Keep waiting", "Stop"] });
   expect(JSON.stringify(questions)).toContain("No runner is available for this item's Closeout");
   expect(await f.issueVm()).toBeNull();
 });
 
 test("a recheck waiting for a reviewer's usage limit asks for no issue VM", async () => {
   await using f = await verified();
+  const until = f.now() + 2 * 60 * 60_000;
+  f.offered.until = until;
   const parked = await f.reverifyWithIssueVms("quota_cooldown");
-  expect(parked.payload).toMatchObject({ verificationWaitReason: "quota_cooldown" });
+  expect(await f.waits()).toMatchObject([
+    { reason: "quota_cooldown", deadlineAt: until, atDeadline: "retry" },
+  ]);
+  expect(parked.runAt).toBe(until);
   expect([f.vm.requests, await f.issueVm()]).toEqual([0, null]);
+  f.advance(119 * 60_000);
+  await f.sweep();
+  expect(await f.tickReverify()).toBeNull();
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+  f.offered.refusal = null;
+  f.advance(60_000);
+  await f.sweep();
+  expect((await f.tickReverify())?.id).toBe(parked.id);
+  expect(await f.waits()).toEqual([]);
+  expect(await listOpenQuestions(f.db)).toEqual([]);
 });
 
 test("a reverify job parked for an old head or policy ends without a recheck", async () => {
