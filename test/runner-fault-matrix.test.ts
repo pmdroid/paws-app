@@ -17,7 +17,7 @@ import { expect, test } from "bun:test";
 import { and, count, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { mirrorPath, providerFor, type RunAgentOptions, type RunAgentResult } from "../src/acp";
 import { useGitReader } from "../src/closeout-spec";
-import { JOB_KIND, systemClock } from "../src/core";
+import { FakeClock, JOB_KIND, systemClock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -226,7 +226,68 @@ test("a usage limit is waited out inside failover and the task reaches Closeout 
   ).toBe(true);
 }, 60_000);
 
-async function runRemoteFault(fault: Fault) {
+type HandoffProbe = {
+  beforePush: () => Promise<void>;
+  watch: (ms: number, due: () => void) => () => void;
+  report: (line: string) => void;
+};
+
+test.each([44_999, 45_000])(
+  "a pending worker handoff reports the blocked publication at its deadline (%i ms)",
+  async (elapsed) => {
+    const clock = new FakeClock();
+    const lines: string[] = [];
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let alarm: { at: number; due: () => void } | undefined;
+    const advance = (ms: number) => {
+      clock.advance(ms);
+      if (alarm && clock.now() >= alarm.at) alarm.due();
+    };
+    const running = runRemoteFault("sealed-restart", {
+      beforePush: () => {
+        reached.resolve();
+        return release.promise;
+      },
+      watch: (ms, due) => {
+        alarm = { at: clock.now() + ms, due };
+        return () => {
+          alarm = undefined;
+        };
+      },
+      report: (line) => lines.push(line),
+    });
+    const blocked = await Promise.race([
+      reached.promise.then(() => true),
+      running.then(() => false),
+    ]);
+    advance(elapsed);
+    const snapshot = [...lines];
+    release.resolve();
+    const result = await running;
+    expect(blocked).toBe(true);
+    expect(lines).toEqual(snapshot);
+    expect(snapshot).toEqual(
+      elapsed < 45_000
+        ? []
+        : [
+            "F48 deadline foreground=tick helper=before-push last=attached takeovers=1 pushes=1 updates=0",
+          ],
+    );
+    expect(alarm).toBeUndefined();
+    expect(result).toMatchObject({
+      state: "merge_queue",
+      turns: 1,
+      pushes: 1,
+      branchUpdates: 1,
+      results: 1,
+      issueVmChecks: 0,
+    });
+  },
+  60_000,
+);
+
+async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
   const root = mkdtempSync(join(tmpdir(), "paws-runner-faults-"));
   const source = join(root, "source");
   const origin = join(root, "origin.git");
@@ -412,6 +473,7 @@ async function runRemoteFault(fault: Fault) {
     if (tip === stored.candidateSha) return;
     if (tip === null ? !allowed.absent : !allowed.heads.includes(tip))
       throw new BranchMovedError(ref, tip);
+    if (probe) await probe.beforePush();
     await beforePush({
       git: (args) => git(["-C", source, ...args]),
       ...{ directory: source, tip, main: () => gitRef("refs/heads/main") },
