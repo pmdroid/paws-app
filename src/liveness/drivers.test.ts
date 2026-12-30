@@ -328,6 +328,22 @@ test("queued work shows its scheduler hold or the setup phase of an incoming VM"
     waitReason: "issue_vm",
     waitText: "Requesting its issue VM",
   });
+  await saveItemHolds(
+    db,
+    [
+      {
+        itemId: "vm",
+        reason: "slot",
+        queueReason: "issue_vm",
+        blockers: ["Waiting for its issue VM runner to activate"],
+      },
+    ],
+    NOW + 10,
+  );
+  expect((await read(NOW + 20)).items.find((row) => row.itemId === "vm")).toMatchObject({
+    waitReason: "issue_vm",
+    waitText: "Requesting its issue VM",
+  });
 });
 
 test("a stale pending reverify drives only the run it is still waiting for", async () => {
