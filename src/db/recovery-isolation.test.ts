@@ -83,7 +83,7 @@ test("a lost database connection aborts startup", async () => {
   const { db, clock, refuse } = await interrupted();
   await refuse("08006");
   await expect(recoverOnStartup(db, clock.now(), undefined, "live")).rejects.toMatchObject({
-    cause: { code: "08006" },
+    cause: { message: "resume rejected" },
   });
 });
 
