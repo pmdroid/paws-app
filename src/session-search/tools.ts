@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { visibleSessionSteps, searchSessionSteps, type Db } from "../db";
+import { embedSessionText, sessionEmbeddingProfileSteps } from "../helper-models";
+import { hasSessionEmbeddingsSteps, visibleSessionSteps, searchSessionSteps, type Db } from "../db";
 import { SESSION_RULES_VERSION, sessionSecrets, sessionCleaner } from "../runner-transcripts";
 import { HOST_TOOL_LIMITS } from "../runner-protocol";
 
@@ -17,7 +18,7 @@ const search = z.strictObject({
     .min(1)
     .max(512)
     .optional()
-    .describe("Words to find together in a passage."),
+    .describe("Words or a question. Semantic search also finds paraphrases when enabled."),
   path: z
     .string()
     .trim()
@@ -70,6 +71,7 @@ type Options = {
   repository: string;
   clientId: () => Promise<string>;
   secretsDir: string;
+  fetch?: typeof fetch;
   starter: () => Promise<Starter | null>;
 };
 
@@ -87,18 +89,53 @@ function sessions(options: Options): SessionSearch {
     if (!starter) throw new Refused("The person who started this work no longer has access.");
     const access = { ...starter, item, repository, clientId: await options.clientId() };
     const key = JSON.stringify([starter.workspaceId, starter.userId, item.id, repository, query]);
-    const cursor = (offset: number) =>
+    const cursorFor = (offset: number, profile?: string) =>
       offset +
       "." +
       createHash("sha256")
-        .update(key + "\n" + offset)
+        .update(JSON.stringify([key, offset, profile]))
         .digest("base64url");
     const offset = next === undefined ? 0 : Number(next.split(".")[0]);
-    if (
-      next !== undefined &&
-      (!Number.isSafeInteger(offset) || offset < 1 || cursor(offset) !== next)
-    )
-      throw new Refused("Use next only with the same work and the same request.");
+    const invalid = () => new Refused("Use next only with the same work and the same request.");
+    if (next !== undefined && (!Number.isSafeInteger(offset) || offset < 1)) throw invalid();
+    const localPage = next !== undefined && next === cursorFor(offset);
+    const words = "words" in query ? query.words : undefined;
+    let semantic: { profile: string; vector: number[] } | undefined;
+    if (words && !localPage) {
+      const profile = await store.run(function* (q) {
+        const selected = yield* sessionEmbeddingProfileSteps(q, starter.workspaceId);
+        if (!selected) return null;
+        const visible = yield* visibleSessionSteps(q, access);
+        if (!visible) return null;
+        const present = yield* hasSessionEmbeddingsSteps(
+          q,
+          { ...access, ...query, visible, rulesVersion: SESSION_RULES_VERSION },
+          selected,
+        );
+        return present ? selected : null;
+      });
+      if (profile) {
+        if (next !== undefined && next !== cursorFor(offset, profile)) throw invalid();
+        const clean = sessionCleaner(await sessionSecrets(store, options.secretsDir));
+        if (clean(words) === words) {
+          const vectors = await embedSessionText(options, {
+            workspaceId: starter.workspaceId,
+            profile,
+            texts: [words],
+            query: true,
+          });
+          if (
+            vectors &&
+            (await store.run((q) => sessionEmbeddingProfileSteps(q, starter.workspaceId))) ===
+              profile
+          )
+            semantic = { profile, vector: vectors[0]! };
+        }
+      }
+    }
+    // Invariant: A page cannot resume halfway through a different ranking.
+    const cursor = (position: number) => cursorFor(position, semantic?.profile);
+    if (next !== undefined && next !== cursor(offset)) throw invalid();
     const rows = await store.run(function* (q) {
       const visible = yield* visibleSessionSteps(q, access);
       if (!visible) throw new Refused("The person who started this work no longer has access.");
@@ -106,6 +143,7 @@ function sessions(options: Options): SessionSearch {
         ...access,
         ...query,
         visible,
+        semantic,
         offset,
         rulesVersion: SESSION_RULES_VERSION,
       });
@@ -115,7 +153,12 @@ function sessions(options: Options): SessionSearch {
     const clean = sessionCleaner(await sessionSecrets(store, options.secretsDir));
     for (const row of rows.slice(0, 10)) {
       const title = clean(row.title)?.slice(0, 240) ?? "";
-      const passage = { ...row, at: new Date(row.at).toISOString(), title };
+      const passage = {
+        ...row,
+        text: clean(row.text) ?? "[redacted]",
+        at: new Date(row.at).toISOString(),
+        title,
+      };
       const candidate = reply({
         passages: [...passages, passage],
         next: cursor(offset + passages.length + 1),

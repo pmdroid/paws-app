@@ -1,7 +1,7 @@
 import { sessionCleaner } from "./redact";
 import { transcriptEvents } from "./transcript";
 
-export const SESSION_RULES_VERSION = 1;
+export const SESSION_RULES_VERSION = 2;
 
 type Transcript = { at: number; bytes: Buffer };
 type Message = { at: number; text: string };

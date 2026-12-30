@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, index, integer, pgTable, text, unique } from "drizzle-orm/pg-core";
+import { bigint, check, index, integer, pgTable, real, text, unique } from "drizzle-orm/pg-core";
 import { jsonb, tsvector } from "./types";
 import { workItem } from "./items";
 
@@ -40,6 +40,9 @@ export const sessionPassage = pgTable(
     seq: integer().notNull(),
     kind: text({ enum: ["agent", "person", "plan", "change"] }).notNull(),
     body: text().notNull(),
+    embedding: real().array(),
+    embeddingProfile: text("embedding_profile"),
+    embedAfter: bigint("embed_after", { mode: "number" }).default(0).notNull(),
     paths: jsonb().$type<string[]>().notNull(),
     search: tsvector().generatedAlwaysAs(
       sql`to_tsvector('simple', regexp_replace(body, '[[:punct:]]+', ' ', 'g'))`,
