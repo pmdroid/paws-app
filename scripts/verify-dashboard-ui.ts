@@ -2114,7 +2114,12 @@ async function verifyDashboard() {
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
     const tools = admin.getByRole("navigation", { name: "Instructions & tools" });
     const helpers = tools.getByRole("link", { name: "Background helpers" });
-    const instructions = tools.getByRole("link", { name: "Agent instructions" });
+    await expect(tools.getByRole("link")).toHaveText([
+      "Agent brief",
+      "Hooks",
+      "Background helpers",
+    ]);
+    const instructions = tools.getByRole("link", { name: "Agent brief" });
     await admin.mouse.move(1, 1);
     await expect(helpers).toHaveAttribute("aria-current", "page");
     await expect(helpers).toHaveCSS("border-bottom-width", "2px");
