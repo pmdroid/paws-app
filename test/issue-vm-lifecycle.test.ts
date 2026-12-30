@@ -387,6 +387,28 @@ describePglite((connect) => {
     ).toBe(true);
   });
 
+  test("a create that missed its deadline with no runner fails instead of settling asleep", async () => {
+    const w = await world(connect);
+    const { vm } = (await awake(w)) as { vm: IssueVm };
+    w.driver.aroundNext("create", async (run) => {
+      w.clock.t += 16 * 60_000;
+      return run();
+    });
+    w.driver.aroundNext("reconcile", () => new Promise(() => undefined));
+    await sweep(w, { reconcile: 10 });
+    expect(await row(w.db)).toMatchObject({ id: vm.id, state: "unknown", operation: "create" });
+    w.driver.vms.set(vm.id, "off");
+    await sweep(w);
+    expect(await row(w.db)).toMatchObject({
+      id: vm.id,
+      state: "failed",
+      operation: null,
+      runnerId: null,
+      failure: "The VM was not created before its deadline",
+    });
+    expect(ops(w).filter((op) => op === "wake")).toEqual([]);
+  });
+
   test("a call that misses its deadline is aborted, and the sweep reconciles it to the provider's state", async () => {
     const w = await world(connect);
     await awakeVm(w);
