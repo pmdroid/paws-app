@@ -43,6 +43,7 @@ export type CheckResults = Readonly<{
   base: string;
   head: string;
   blocked?: string;
+  rulecheck?: import("./rulecheck-api").RulecheckReceipt;
   items: readonly Readonly<{ id: string; kind: string; state: string; message: string }>[];
 }>;
 

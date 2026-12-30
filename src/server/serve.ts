@@ -17,7 +17,6 @@ import { statusContracts as contracts } from "../server-status";
 import { approvePreview, workspacePluginSwitchesSteps } from "../db";
 import { ISSUE_VM_DEBUG_PATH, type IssueVmDebug } from "./issue-vm-debug";
 import { routeApp } from "./connected-app";
-import { routeHootIntegration } from "./hoot-integration";
 import {
   manageWebhookSetup,
   manageWorkspaceWebhooks,
@@ -61,7 +60,11 @@ import type { createRepositoryChecksHandler } from "../repository-checks";
 import { COST_BUDGET_PATH, handleCostBudgetRequest, type createCostsHandler } from "../costs";
 import { runnerContracts } from "../runner-control";
 import { ALERTS_PATH, alertsContract, readAlerts, type DeployLagCheck } from "../alerts";
-import { ALERT_DESTINATIONS_PATH, handleAlertDestinationsRequest } from "../alert-destinations";
+import {
+  ALERT_DESTINATIONS_PATH,
+  handleAlertDestinationsRequest,
+  type ResolveAlertAdapter,
+} from "../alert-destinations";
 import type { PublicTls } from "../deployment";
 import { DEFAULT_HOST, DEFAULT_PORT, loadRuntime, pawsPaths } from "../config";
 import { sessionVisibility } from "../session-search";
@@ -257,6 +260,7 @@ export type ServerOptions = {
     sessionIds: readonly string[],
   ) => Promise<Response | null>;
   storageUsage?: StorageUsageSettingsOptions["usage"];
+  alertAdapter?: ResolveAlertAdapter | undefined;
   probeCollection?: (
     request: Request,
     context: { csrfToken: string; workspaceId: string } & {
@@ -346,8 +350,7 @@ export type ServerOptions = {
   visualReviewChanges?: VisualReviewChanges;
   issueStarts?: IssueStarts;
   connectedApp?: (request: Request) => Promise<Response> | undefined;
-  hootIntegration?: (request: Request) => Promise<Response>;
-  hootInstalled?: boolean;
+  receiverHints?: () => { invite: string; issued: string }[];
   agentSettings?: Omit<QueueSettingsOptions, "csrfToken"> & {
     readRunValues?: (
       identifier: string,
@@ -549,7 +552,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ? await mcp()?.handle(request, { ip })
           : null) ??
         (await (options.connectedApp ?? routeApp)(request)) ??
-        (await routeHootIntegration(request, options.hootIntegration)) ??
         route(request, {
           health,
           ...(codeHost ? { codeHost } : {}),
@@ -579,8 +581,9 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.doctor ? { doctor: options.doctor } : {}),
           ...(options.costs ? { costs: options.costs } : {}),
           repositoryChecks: options.repositoryChecks,
-          hootInstalled: options.hootInstalled,
+          receiverHints: options.receiverHints,
           ...(options.deployLag ? { deployLag: options.deployLag } : {}),
+          alertAdapter: options.alertAdapter,
           ...(options.probeCollection ? { probeCollection: options.probeCollection } : {}),
           ...(options.executionControls ? { executionControls: options.executionControls } : {}),
           ...(options.readRepositoryAccess
@@ -707,13 +710,14 @@ type Secrets = {
   installedAgents?: ServerOptions["installedAgents"];
   runnerControl?: ServerOptions["runnerControl"];
   storageUsage?: ServerOptions["storageUsage"];
+  alertAdapter?: ServerOptions["alertAdapter"];
   probeCollection?: ServerOptions["probeCollection"];
   vmPluginCatalogue?: ServerOptions["vmPluginCatalogue"];
   doctor?: ServerOptions["doctor"];
   deployLag?: ServerOptions["deployLag"];
   costs?: ServerOptions["costs"];
   repositoryChecks?: ServerOptions["repositoryChecks"];
-  hootInstalled?: ServerOptions["hootInstalled"];
+  receiverHints?: ServerOptions["receiverHints"];
   executionControls?: ServerOptions["executionControls"];
   readRepositoryAccess?: ServerOptions["readRepositoryAccess"];
   mcpWrites?: McpWorkControl | null;
@@ -908,7 +912,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           principal: access.principal,
           secretsDir: pawsPaths(runtime.env.home).secretsDir,
-          hoot: secrets.hootInstalled ?? false,
+          receiverHints: secrets.receiverHints?.(),
         });
       }
       if (path === "/api/workspaces/github-integration" && secrets.db) {
@@ -1273,6 +1277,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   if (path === ALERT_DESTINATIONS_PATH && secrets.store) {
     const runtime = loadRuntime(secrets.statusEnv ?? process.env);
     return handleAlertDestinationsRequest(request, {
+      alertAdapter: secrets.alertAdapter,
       store: secrets.store,
       secretsDir: pawsPaths(runtime.env.home).secretsDir,
       origin: runtime.publicUrl ?? "http://127.0.0.1:8787",

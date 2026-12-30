@@ -6,8 +6,19 @@ export function createHootApp(): ConnectedApp {
       name: "hoot",
       kind: "connected-app",
       apiVersion: 1,
-      implementationVersion: "0.1.0",
+      implementationVersion: "0.1.1",
       needs: [],
+    },
+    setup: {
+      route: "/api/integrations/hoot/v1",
+      configurationHelp:
+        "Set PAWS_HOOT_TOKEN_SHA256, PAWS_HOOT_WORKSPACE_ID, PAWS_PUBLIC_URL and PAWS_HOOT_CALLBACK_URL together. Use HTTPS and the exact /auth/paws/callback address. Restart Paws after changing the environment.",
+      webhook: {
+        invite: "Paste a one-time token into Hoot under Connections → Paws.",
+        issued: "Paste it into Hoot under Connections → Paws.",
+      },
+      revocationHelp:
+        "Paws could not confirm every revocation. Remove Hoot from the authorized apps in your previous issue tracker.",
     },
     async handle({ method, path, body }, host) {
       if (method === "GET") {

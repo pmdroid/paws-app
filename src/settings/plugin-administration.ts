@@ -19,6 +19,7 @@ import {
   workspacePluginSwitchesSteps,
   setWorkspacePluginSwitchSteps,
   memberRepositoriesSteps,
+  listLocalRepositoriesSteps,
   workspaceMemberSteps,
   workspaceMemberUsable,
   readSecretSteps,
@@ -85,6 +86,7 @@ export type PluginCheckRun = (
 ) => Promise<Health>;
 type Values = Record<string, unknown>;
 export type PluginAdministration = PluginButtons & {
+  probeProvider?: string;
   inspectRepository?: (workspaceId: string, repository: string) => Promise<unknown>;
   availableSources?: () => readonly { id: string; label: string }[];
   installations: readonly PluginInstallation[];
@@ -458,7 +460,14 @@ export async function handlePluginSettings(request: Request, options: RequestOpt
               workspace: values,
               defaults: spec?.defaults ?? {},
               bindings,
-              canCheck: plugins.checks?.has(id) === true,
+              canCheck: plugins.checks?.has(id) === true && id !== plugins.probeProvider,
+              ...(id === plugins.probeProvider && values.enabled === true && !problems.has(id)
+                ? {
+                    probeFolders: (
+                      await store.run((q) => listLocalRepositoriesSteps(q, workspaceId))
+                    ).map(({ id: folder, name }) => ({ id: folder, label: name })),
+                  }
+                : {}),
               ...(d.kind === "agent-provider"
                 ? {
                     defaultProvider: await store.run((q) => agentProviderChoicesSteps(q, d.name)),
