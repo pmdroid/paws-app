@@ -219,15 +219,6 @@ export {
   transientRetryDelayMs,
 } from "./failure";
 export { mergeQueueLine, ordinal, OWNER_CAP_WAIT, queueLine } from "./queue-line";
-export {
-  HOOK_EVENTS,
-  HOOK_EVENT_LABELS,
-  HOOK_TIMEOUT_DEFAULT_SECONDS,
-  WORKSPACE_HOOK_LIMIT,
-  workspaceHookProblem,
-  type HookEvent,
-  type WorkspaceHook,
-} from "./hooks";
 
 export {
   journal,

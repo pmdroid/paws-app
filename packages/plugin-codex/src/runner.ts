@@ -106,9 +106,7 @@ export const codexRunner = {
     live: () => [],
   },
   review: codexReview,
-  hooks: {
-    editMatcher: "apply_patch|Edit|Write",
-  },
+  stopHook: true,
   lateReplyMs: null,
   limitError: (data) => data.codexErrorInfo === "usageLimitExceeded",
   startTurn: startCodexTurn,

@@ -22,7 +22,7 @@ import {
 } from "../src/acp/closeout-hook";
 import { setJournalSink } from "../src/journal";
 import {
-  codexConfigWithTrustedHooks,
+  codexConfigWithTrustedHook,
   codexStopCommand,
   codexStopHookTrustHash,
 } from "../packages/plugin-codex/src/run-home";
@@ -158,7 +158,7 @@ test("codex stop trust hash matches the 0.159.3 command fingerprint", () => {
 test("codex overlay config forces hooks on and records only the stop hook trust", () => {
   const key = "/tmp/run/codex-home/hooks.json:stop:0:0";
   const hash = "sha256:abc";
-  const config = (source: string) => codexConfigWithTrustedHooks(source, [{ key, hash }]);
+  const config = (source: string) => codexConfigWithTrustedHook(source, { key, hash });
   const patched = config('model = "gpt"\n[features]\nhooks = false\n\n[sandbox]\nhooks = false\n');
   expect(patched).toContain('model = "gpt"');
   expect(patched).toContain("hooks = true");

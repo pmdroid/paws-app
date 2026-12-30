@@ -52,7 +52,6 @@ export type AgentFacts = Readonly<{
   label: string;
   // Security: True only for a package of Paws' own. Another agent signs in and launches by stricter rules.
   own: boolean;
-  hooks: boolean;
   review: "command" | "session" | null;
   // Invariant: Null for an agent that can't use a model through another company's provider.
   route: Readonly<{ full: boolean; reviews: boolean }> | null;

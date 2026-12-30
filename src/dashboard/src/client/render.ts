@@ -41,7 +41,6 @@ import type {
   StatusItemEvent,
   StatusLink,
   StatusRun,
-  StatusRunSetup,
   StatusUsagePause,
   StatusVerdict,
 } from "../contract";
@@ -1296,9 +1295,9 @@ function factList(facts: ReadonlyArray<readonly [string, string]>): string {
   return `<dl class="issue-facts-grid">${facts.map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
-function runDetails(item: StatusItem, run: StatusRun | undefined): string {
-  const parts = [itemTimeline(item), run?.setup ? runSetupSection(run.setup) : ""].filter(Boolean);
-  return parts.length ? `<div class="run-details">${parts.join("")}</div>` : "";
+function runDetails(item: StatusItem): string {
+  const timeline = itemTimeline(item);
+  return timeline ? `<div class="run-details">${timeline}</div>` : "";
 }
 
 const RESTART_REASON_LABELS: Record<string, string> = {
@@ -1470,7 +1469,7 @@ function historySection(
   transcriptHref: string | null,
 ): string {
   const rounds = fixRounds(snapshot, item, run);
-  const extra = runDetails(item, run);
+  const extra = runDetails(item);
   if (!run && !rounds && !extra) return "";
   const events = historyEvents(item, run);
   const key = `history:${item.id}`;
@@ -1558,26 +1557,6 @@ function attemptVerdict(
 
 function inRun(run: StatusRun, id: string): boolean {
   return run.id === id || (run.attempts?.includes(id) ?? false);
-}
-
-const HOOK_EVENTS: Record<string, string> = {
-  after_edit: "After a file edit",
-  before_shell: "Before a shell command",
-  before_tool: "Before a tool call",
-  stop: "When the agent stops",
-  session_start: "When a session starts",
-};
-
-export function runSetupSection(setup: StatusRunSetup): string {
-  const hooks = setup.hooks.length
-    ? `<ul class="run-setup-list" role="list" aria-label="Hooks">${setup.hooks
-        .map(
-          (hook) =>
-            `<li class="run-setup-item"><b>${esc(hook.name)}</b><span class="muted">${esc(HOOK_EVENTS[hook.event] ?? hook.event)}</span></li>`,
-        )
-        .join("")}</ul>`
-    : '<p class="muted">No hooks.</p>';
-  return `<section class="run-setup" aria-labelledby="setup-heading"><h3 id="setup-heading">Hooks</h3>${hooks}</section>`;
 }
 
 function mcpStartRequestSlot(item: StatusItem): string {

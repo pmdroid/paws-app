@@ -12,7 +12,6 @@ export function createOpencodeProvider(): AgentProvider {
     label: "OpenCode",
     runnerIntegrationId: "opencode",
     restoresSessions: true,
-    hooks: false,
     review: "session",
     reviewCommand: "/review",
     // Why: OpenCode names a model "provider/model" with models.dev's own provider IDs.

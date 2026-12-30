@@ -26,8 +26,6 @@ import {
   bindWorkItemRepositorySteps,
   getWorkItem,
   saveCheckpoint,
-  saveHook,
-  deleteHookSteps,
   listAgentCloseout,
   recordAgentCloseout,
   resumeUsagePauseNow,
@@ -1083,34 +1081,6 @@ export async function probeRunnerBackend(
         ),
       { runtimeCommand, runtimeLines },
     );
-    await saveHook(
-      db,
-      {
-        id: "guard-hook",
-        event: "after_edit",
-        matcher: null,
-        command: "./scripts/check.sh",
-        timeoutSeconds: 60,
-        agents: ["codex"],
-      },
-      Date.now(),
-    );
-    await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const hookRun = await item();
-    const hookStop = new AbortController();
-    const hooked = backend.forItem(hookRun.id)(
-      input(hookRun, { signal: hookStop.signal, checkpoint: false }),
-    );
-    void hooked.catch(() => undefined);
-    let hookCommand = await next();
-    while (hookCommand.type !== "run" || hookCommand.itemId !== hookRun.id)
-      hookCommand = await next();
-    assert.equal(hookCommand.hooks?.[0]?.command, "./scripts/check.sh");
-    hookStop.abort();
-    await hooked.catch(() => undefined);
-    while ((await work.commands(runnerId)).length) await next();
-    await db.run((q) => deleteHookSteps(q, "guard-hook"));
-    await clearHostStatus(runnerId);
     await git(["-C", source, "reset", "--hard", base]);
     const detached = await item();
     const shutdown = new AbortController();

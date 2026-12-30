@@ -30,7 +30,7 @@ export type RunnerCommandVerification =
 export type RunnerAgentRules = Readonly<{
   /* Why: The inference protocols that the agent speaks. */
   protocols: readonly string[];
-  /* Why: Whether a turn at another inference provider can also run hooks, resume a session and review. */
+  /* Why: Whether a turn at another inference provider can also resume a session and review. */
   fullRoute: boolean;
   /* Why: Whether the agent has a review command, and whether that can use another inference provider. */
   reviews: boolean;
@@ -59,10 +59,7 @@ function agentCan(rules: RunnerAgentRules, command: RunnerCommand): boolean {
   if (review) return rules.routedReviews;
   return (
     rules.fullRoute ||
-    (command.type === "run" &&
-      !command.hooks?.length &&
-      !command.resumeSessionId &&
-      !command.restoreSession)
+    (command.type === "run" && !command.resumeSessionId && !command.restoreSession)
   );
 }
 

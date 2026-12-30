@@ -3,7 +3,6 @@ import { createAgentAccountSettings } from "./agent-account-settings";
 import { mountHelpers } from "./helper-settings";
 import { createBriefSettings } from "./brief-settings";
 import { createDoctorChecks } from "./doctor-checks";
-import { createHookSettings } from "./hooks";
 import { mountPluginPackages } from "./plugin-packages";
 import { mountPluginPage } from "./plugin-settings";
 import { createExperimentalSettings } from "./experimental-settings";
@@ -34,7 +33,6 @@ export function createSettingsMounts(
 ) {
   const webhooks = createWebhookSettings();
   const mergeSettings = createMergeSettings(paint);
-  const hookSettings = createHookSettings();
   const briefSettings = createBriefSettings();
   const storageSettings = createStorageSettings();
   const alertSettings = createAlertSettings();
@@ -65,8 +63,6 @@ export function createSettingsMounts(
       if (helpers) mountHelpers(helpers, engine);
       const mergeRoot = document.querySelector<HTMLElement>("#merge-settings");
       mergeSettings.mount(mergeRoot, engine);
-      const hooksRoot = document.querySelector<HTMLElement>("#hook-settings");
-      if (hooksRoot) hookSettings.mount(hooksRoot, engine);
       const accountsRoot = document.querySelector<HTMLElement>("#agent-account-settings");
       if (accountsRoot) agentAccountSettings.mount(accountsRoot, engine);
       limitSettings.mount(document.querySelector<HTMLElement>("#limit-settings"), engine);

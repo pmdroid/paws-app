@@ -55,7 +55,6 @@ import {
   runnerRejectionsLine,
   reachTimeLimit,
   refundLostTurnAsync,
-  listHooks,
   startAgentWait,
   endAgentWait,
   prioritySlotsReservedSteps,
@@ -208,9 +207,7 @@ import {
   repositoryIdOf,
   SavedWorkNotOnBranch,
   SavedWorkRewritten,
-  WORKSPACE_HOOK_LIMIT,
   systemClock,
-  type WorkspaceHook,
   ulid,
 } from "../core";
 import {
@@ -397,15 +394,6 @@ export function createRemoteAgentRunner(options: {
   }
   async function runnerName(runnerId: string) {
     return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? "the runner";
-  }
-  async function runHooks(agent: string): Promise<{ hooks?: (WorkspaceHook & { skill: null })[] }> {
-    const hooks = (await listHooks(store)).filter((hook) =>
-      (hook.agents as readonly string[]).includes(agent),
-    );
-    if (!hooks.length) return {};
-    return {
-      hooks: hooks.slice(0, WORKSPACE_HOOK_LIMIT).map((hook) => ({ ...hook, skill: null })),
-    };
   }
   async function select(
     itemId: string,
@@ -1968,10 +1956,6 @@ export function createRemoteAgentRunner(options: {
                     };
                   })
                 : undefined;
-              const hooks =
-                isChecks || !turnNeeds(input).tools || !profile || freshSession
-                  ? undefined
-                  : await runHooks(profile.agent);
               signal.throwIfAborted();
               const runtimes = runtimeList?.runtimes.length ? runtimeList.runtimes : undefined;
               const runtimeNotices = runtimeList?.notices ?? [];
@@ -2087,7 +2071,6 @@ export function createRemoteAgentRunner(options: {
                         },
                       }
                     : {}),
-                  ...(hooks ?? {}),
                   repository: {
                     id: repositoryIdOf(scoped.repository),
                     baseSha: baseSha!,
@@ -2646,7 +2629,6 @@ export function createRemoteAgentRunner(options: {
                   origin,
                 );
               }
-              if (event.type === "hook_failed") await emit(event, origin);
               const waitRun = { itemId, runId: assigned.runId, generation: assigned.generation };
               if (event.type === "agent_wait_started")
                 await startAgentWait(ownedStore, waitRun, mono(), now());

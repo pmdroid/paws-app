@@ -67,8 +67,6 @@ export function accountSafeEvent(
     case "progress":
     case "reply":
       return { ...event, text: text(event.text) };
-    case "hook_failed":
-      return { ...event, command: text(event.command), reason: text(event.reason) };
     case "agent_wait_started":
     case "agent_wait_ended":
       return {

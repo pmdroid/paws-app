@@ -1,24 +1,28 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { mergeHooks, type AgentTurnInput, type AgentTurnStart } from "../../../src/plugins/api";
+import type { AgentTurnInput, AgentTurnStart } from "../../../src/plugins/api";
 
-function hookOptions({ stop, hooks, route }: AgentTurnInput) {
+function hookOptions({ stop, route }: AgentTurnInput) {
   if (!stop) return undefined;
   const { bunPath, scriptPath } = stop;
   return {
     settings: {
-      hooks: mergeHooks(
-        {
-          type: "command",
-          command: route ? "/usr/bin/env" : bunPath,
-          args: route
-            ? ["-u", "ANTHROPIC_AUTH_TOKEN", bunPath, "--no-env-file", scriptPath]
-            : [scriptPath],
-          timeout: stop.timeout,
-        },
-        hooks,
-        (hook) => ({ command: hook.interpreter, args: [hook.scriptPath] }),
-      ),
+      hooks: {
+        Stop: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: route ? "/usr/bin/env" : bunPath,
+                args: route
+                  ? ["-u", "ANTHROPIC_AUTH_TOKEN", bunPath, "--no-env-file", scriptPath]
+                  : [scriptPath],
+                timeout: stop.timeout,
+              },
+            ],
+          },
+        ],
+      },
     },
     env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(stop.blocks) },
   };

@@ -8,7 +8,6 @@ export const routes: readonly string[] = `
 /api/settings/experimental
 /api/settings/findings
 /api/settings/helpers
-/api/settings/hooks
 /api/settings/issue-sources
 /api/settings/issue-sources/:source/callback
 /api/settings/issue-sources/identities

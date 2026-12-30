@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentLabels, agentsWith } from "../src/db";
+import { agentLabels } from "../src/db";
 import type { AgentBrowserSignIn } from "../src/plugins";
 import { factsOf } from "./agent-facts";
 import { listAgents } from "./installed-agents-fixture";
@@ -11,25 +11,21 @@ test("an agent that isn't installed is offered nowhere and has no name", async (
   const providers = twoAgents();
   const store = { agentProviders: () => factsOf(...providers) };
   expect((await listAgents(providers)).map(({ id }) => id)).toEqual(["claude", "codex"]);
-  expect(agentsWith(store, "hooks")).toEqual(["claude", "codex"]);
   expect(agentLabels(store, ["claude", "opencode"])).toBe("Claude, opencode");
 });
 
-test("an added agent gets the hooks and reviews that its plugin declares", async () => {
+test("an added agent gets the reviews that its plugin declares", async () => {
   const able = {
     ...fakeAgent("able-agent"),
     label: "Able",
-    hooks: true,
     review: "session" as const,
   };
   const providers = [...twoAgents(), able, fakeAgent("plain-agent")];
-  const store = { agentProviders: () => factsOf(...providers) };
   const supports = Object.fromEntries(
     (await listAgents(providers)).map((agent) => [agent.id, agent.supports]),
   );
-  expect(supports["able-agent"]).toMatchObject({ hooks: true, review: true });
-  expect(supports["plain-agent"]).toMatchObject({ hooks: false, review: false });
-  expect(agentsWith(store, "hooks")).toEqual(["claude", "codex", "able-agent"]);
+  expect(supports["able-agent"]).toMatchObject({ review: true });
+  expect(supports["plain-agent"]).toMatchObject({ review: false });
 });
 
 test("a package from elsewhere cannot offer a browser sign-in", async () => {

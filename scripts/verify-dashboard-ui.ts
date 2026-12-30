@@ -2114,11 +2114,7 @@ async function verifyDashboard() {
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
     const tools = admin.getByRole("navigation", { name: "Instructions & tools" });
     const helpers = tools.getByRole("link", { name: "Background helpers" });
-    await expect(tools.getByRole("link")).toHaveText([
-      "Agent brief",
-      "Hooks",
-      "Background helpers",
-    ]);
+    await expect(tools.getByRole("link")).toHaveText(["Agent brief", "Background helpers"]);
     const instructions = tools.getByRole("link", { name: "Agent brief" });
     await admin.mouse.move(1, 1);
     await expect(helpers).toHaveAttribute("aria-current", "page");
@@ -2288,13 +2284,7 @@ async function verifyDashboard() {
       ["settings-brief", "/dashboard/workspace/brief", "Agent instructions"],
     ] as const)
       await visit(admin, width, name, path, heading);
-    const instructionTabs = admin.getByRole("navigation", { name: "Instructions & tools" });
-    await instructionTabs.getByRole("link", { name: "Hooks", exact: true }).click();
-    await expect(admin.locator("#hook-settings")).toBeVisible();
-    await expect(admin.locator("#brief-settings")).toBeHidden();
-    await instructionTabs.getByRole("link", { name: "Agent brief", exact: true }).click();
     await expect(admin.locator("#brief-settings")).toBeVisible();
-    await expect(admin.locator("#hook-settings")).toBeHidden();
     const sidebar = (viewer: Page) =>
       viewer.getByRole("navigation", { name: "Main navigation" }).getByRole("link");
     if (width > 1050)

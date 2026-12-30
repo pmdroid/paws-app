@@ -9,10 +9,6 @@ export const isAgentId = (value: unknown): value is string =>
 export const agentFacts = (q: Pick<Q, "agentProviders">, id: string) =>
   q.agentProviders?.().get(id);
 
-/* Invariant: In the order in which the plugins were loaded. */
-export const agentsWith = (q: Pick<Q, "agentProviders">, ability: "hooks") =>
-  [...(q.agentProviders?.() ?? [])].flatMap(([id, facts]) => (facts[ability] ? [id] : []));
-
 /* Invariant: Only agents from Paws' own packages, whose sign-ins runners check. */
 export const ownAgents = (q: Pick<Q, "agentProviders">) =>
   [...(q.agentProviders?.() ?? [])].flatMap(([id, { own }]) => (own ? [id] : []));
