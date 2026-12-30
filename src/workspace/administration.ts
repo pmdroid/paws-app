@@ -11,7 +11,6 @@ import {
   listWorkspaceRepositoriesSteps,
   replaceWorkspaceRepositoriesSteps,
   standaloneTeamId,
-  type WorkspaceRole,
   type WorkspaceSession,
   type Db,
 } from "../db";
@@ -90,56 +89,37 @@ export async function handleWorkspaceAdministration(
     !validWorkspaceCsrf(request, options.session)
   )
     return deny("CSRF token required.");
-  let body: unknown;
+  const update = path === routes.changeMember.path ? routes.changeMember : routes.replace;
+  let body;
   try {
-    body = contract
-      ? await readBody(routes.replace, request, 16 * 1024)
-      : await readWorkspaceJson(request);
+    body =
+      update === routes.changeMember
+        ? await readBody(routes.changeMember, request, 16 * 1024)
+        : await readBody(routes.replace, request, 16 * 1024);
   } catch (caughtError1) {
-    journalCaught(
-      caughtError1,
-      "administration.handleWorkspaceAdministration.readWorkspaceJson",
-      null,
-    );
+    journalCaught(caughtError1, "administration.handleWorkspaceAdministration.readBody", null);
     const issue = caughtError1 instanceof ContractBodyError ? caughtError1.issues[0] : undefined;
-    if (contract) {
-      let error = "Expected a JSON body of at most 16 KiB.";
-      if (issue) {
-        if (!issue.path.length && issue.code === "invalid_type")
-          error = "Invalid workspace settings.";
-        else error = issue.path.length > 1 ? "Choose a repository." : "Choose repositories.";
-      }
-      return send(contract, 400, { error });
+    let error = "Expected a JSON body of at most 16 KiB.";
+    if (issue) {
+      if (update === routes.changeMember) error = issue.message;
+      else if (!issue.path.length && issue.code === "invalid_type")
+        error = "Invalid workspace settings.";
+      else error = issue.path.length > 1 ? "Choose a repository." : "Choose repositories.";
     }
-    return Response.json({ error: "Expected a JSON body of at most 16 KiB." }, { status: 400 });
+    return send(update, 400, { error });
   }
-  if (!record(body))
-    return Response.json({ error: "Invalid workspace settings." }, { status: 400 });
   try {
-    if (path.endsWith("/members")) {
-      if (
-        Object.keys(body).length !== 2 ||
-        typeof body["userId"] !== "string" ||
-        !(
-          typeof body["revoked"] === "boolean" ||
-          (typeof body["role"] === "string" && ["admin", "member"].includes(body["role"]))
-        )
-      )
-        throw new Error(
-          "revoked" in body
-            ? "Choose a workspace member and set revoked to true or false."
-            : "Choose a workspace member and role.",
-        );
-      const userId = body["userId"];
-      if (typeof body["revoked"] === "boolean") {
+    if ("userId" in body) {
+      const { userId } = body;
+      if ("revoked" in body) {
         const stopped = await changeWorkspaceRevocation(store, {
           workspaceId: principal.workspaceId,
           actorId: principal.userId,
           userId,
-          revoked: body["revoked"],
+          revoked: body.revoked,
           now: options.now,
         });
-        if (body["revoked"])
+        if (body.revoked)
           void Promise.resolve()
             .then(() => options.onMemberRevoked?.())
             .catch((error) => journalCaught(error, "administration.revoke.disconnect", null));
@@ -147,18 +127,17 @@ export async function handleWorkspaceAdministration(
           void Promise.resolve()
             .then(() => options.interruptItem?.(itemId))
             .catch((error) => journalCaught(error, "administration.revoke.interruptItem", itemId));
-        return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+        return send(update, 200, { ok: true });
       }
       await changeWorkspaceRole(options.store, {
         workspaceId: principal.workspaceId,
         actorId: principal.userId,
         userId,
-        role: body["role"] as WorkspaceRole,
+        role: body.role,
         now: options.now,
       });
     } else {
-      const entries = body["repositories"] as { repository: string }[];
-      const repositories = entries.map(({ repository }) => ({
+      const repositories = body.repositories.map(({ repository }) => ({
         repository: repository.toLowerCase(),
         teamId: standaloneTeamId(workspaceId),
       }));
@@ -170,16 +149,14 @@ export async function handleWorkspaceAdministration(
       };
       await store.transaction((q) => replaceWorkspaceRepositoriesSteps(q, replacement));
     }
-    if (contract) return send(contract, 200, { ok: true });
-    return Response.json({ ok: true }, { headers: { "cache-control": "no-store" } });
+    return send(update, 200, { ok: true });
   } catch (error) {
     if (error instanceof ContractResponseError) throw error;
     journalCaught(error, "administration.handleWorkspaceAdministration.endsWith", null);
     const bodyError = {
       error: error instanceof Error ? error.message : "Workspace settings could not be changed.",
     };
-    if (contract) return send(contract, 400, bodyError);
-    return Response.json(bodyError, { status: 400, headers: { "cache-control": "no-store" } });
+    return send(update, 400, bodyError);
   }
 }
 
@@ -204,8 +181,4 @@ export async function readWorkspaceJson(request: Request): Promise<unknown> {
   } finally {
     reader.releaseLock();
   }
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

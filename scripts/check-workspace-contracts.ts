@@ -20,5 +20,8 @@ export type WorkspaceResponses = [
   Matches<{ invites: Awaited<ReturnType<typeof listWorkspaceInvites>> }, Body<Routes["invites"]>>,
   Matches<Decisions, Body<Routes["decisions"]>>,
   Matches<{ id: string }, Body<Routes["decide"]>>,
-  Matches<{ ok: true }, Body<Routes["select" | "logout" | "replace" | "invite" | "revoke"]>>,
+  Matches<
+    { ok: true },
+    Body<Routes["select" | "logout" | "changeMember" | "replace" | "invite" | "revoke"]>
+  >,
 ];
