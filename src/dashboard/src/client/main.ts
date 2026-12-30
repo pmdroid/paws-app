@@ -132,13 +132,6 @@ const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
 const issueStart = createIssueStart(reload);
-function updateRunnerSummary() {
-  const label = document.querySelector("#workspace-summary [data-online]");
-  if (label)
-    label.textContent = overviewRunners
-      ? `${overviewRunners.online} of ${overviewRunners.total} online`
-      : "View runner status";
-}
 const wideIssue = matchMedia("(min-width: 1051px)");
 function railDefault() {
   return wideIssue.matches;
@@ -166,7 +159,6 @@ let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
   shell.setRunners(presence);
-  updateRunnerSummary();
   refreshOverview();
 });
 livePoll(() => {
@@ -186,6 +178,7 @@ const settingsPage = lazyPage(async () =>
   (await import("./settings-mounts")).createSettingsMounts(
     paint,
     (path) => void router.navigate(path, { replace: true }),
+    shell.setSummary,
   ),
 );
 
@@ -1097,7 +1090,6 @@ function paint(): void {
   scrollToLinkedCard();
 
   settings?.mount(currentEngine());
-  if (route.view === "workspace") updateRunnerSummary();
   scrollToSettingsMatch(
     document.querySelector<HTMLElement>("#content"),
     `${location.pathname}${location.search}`,

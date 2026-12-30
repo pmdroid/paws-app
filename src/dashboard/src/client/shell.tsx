@@ -90,6 +90,43 @@ const ICONS = {
   repositories: FolderGit2,
   projects: Briefcase,
 };
+function WorkspaceEditStatus({ section }: { section: string }) {
+  const [state, show] = useState("idle");
+  useEffect(() => {
+    const root = document.querySelector("#page-content");
+    if (!root) return;
+    const read = () => {
+      const problem = [...root.querySelectorAll<HTMLElement>('[role="alert"]')].some(
+        (e) => e.getClientRects().length && e.textContent?.trim(),
+      );
+      show(
+        problem
+          ? "error"
+          : root.querySelector("[data-unsaved]")
+            ? "dirty"
+            : root.querySelector("#workspace-save [data-save-bar]")
+              ? "saved"
+              : "idle",
+      );
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-unsaved", "hidden"],
+    });
+    return () => observer.disconnect();
+  }, [section]);
+  if (state === "error") return <PageStatus tone="warn" label="Needs attention" detail={section} />;
+  if (state === "dirty") return <PageStatus tone="warn" label="Unsaved changes" detail={section} />;
+  if (state === "saved") return <PageStatus tone="ok" label="All changes saved" detail={section} />;
+  return (
+    <PageStatus tone="mute" label={localWorkspace() ? "Local owner" : "Admin"} detail={section} />
+  );
+}
+
 function PageStatus({ tone, label, detail, href }: ViewStatus) {
   const Icon =
     tone === "ok"
@@ -447,7 +484,7 @@ export function Breadcrumb({
       /
     </span>
   );
-  const title = pageTitle(route.view);
+  const title = route.view === "workspace" ? "Workspace" : pageTitle(route.view);
   if (authenticated && route.view !== "question")
     return (
       <nav
@@ -583,11 +620,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [compact, setCompact] = useState(() => route.view !== "notebooks");
     const workView = route.view !== "question";
-    const nested = projects
-      ? "projects"
-      : isWorkspacePage(settingsPage) && settingsPage !== "overview"
-        ? settingsPage
-        : null;
+    const nested = projects ? "projects" : isWorkspacePage(settingsPage) ? settingsPage : null;
     const [folded, fold] = useState(false);
     const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
@@ -799,8 +832,22 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
             {authenticated &&
-              (board || overview || route.view === "repositories" || route.view === "projects") &&
+              (board ||
+                overview ||
+                route.view === "repositories" ||
+                route.view === "projects" ||
+                route.view === "workspace") &&
               summary && <PageStatus {...summary} />}
+            {authenticated &&
+              route.view === "workspace" &&
+              settingsAreEditable() &&
+              !summary &&
+              settingsPage && (
+                <WorkspaceEditStatus
+                  key={settingsPage}
+                  section={SETTINGS_PAGES.find((p) => p.id === settingsPage)!.name}
+                />
+              )}
             {issueList && (
               <div className="kb-switch issue-views" role="group" aria-label="Issues layout">
                 <button
@@ -881,9 +928,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                           : settings
                             ? nested
                               ? "settings-scroll settings-page workspace-detail workspace-pane"
-                              : settingsOverview
-                                ? "settings-scroll settings-page workspace-directory"
-                                : "settings-scroll settings-page personal-settings"
+                              : "settings-scroll settings-page personal-settings"
                             : "ds-page extra-page"
                         : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
               }
