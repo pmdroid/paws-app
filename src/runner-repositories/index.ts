@@ -596,8 +596,8 @@ export function createRunnerRepositories(options: {
           const mainRef = `${ref}-main`;
           const checkpointHead = `${ref}-checkpoint`;
           const refs = [ref, ...(main ? [mainRef] : []), ...(restore ? [checkpointHead] : [])];
-          await invoke(["--git-dir", mirror, "update-ref", ref, base], signal);
           try {
+            await invoke(["--git-dir", mirror, "update-ref", ref, base], signal);
             if (main) await invoke(["--git-dir", mirror, "update-ref", mainRef, main], signal);
             if (restore)
               await invoke(
