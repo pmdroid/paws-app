@@ -5,8 +5,11 @@ import type { AgentTurnInput, AgentTurnStart } from "../../../src/plugins/api";
 function hookOptions({ stop, route }: AgentTurnInput) {
   if (!stop) return undefined;
   const { bunPath, scriptPath } = stop;
+  const env = { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(stop.blocks) };
   return {
     settings: {
+      // Security: The repository's settings could name a lower number. These win over them.
+      env,
       hooks: {
         Stop: [
           {
@@ -24,7 +27,7 @@ function hookOptions({ stop, route }: AgentTurnInput) {
         ],
       },
     },
-    env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: String(stop.blocks) },
+    env,
   };
 }
 
@@ -44,7 +47,12 @@ export async function startClaudeTurn(input: AgentTurnInput): Promise<AgentTurnS
           ...(input.route
             ? { settingSources: [] }
             : options && { settingSources: ["user", "project"] }),
-          settings: { ...options?.settings, attribution: { commit: "", pr: "" } },
+          settings: {
+            ...options?.settings,
+            // Security: Always set, because the repository's settings could turn off Closeout's hook too.
+            disableAllHooks: !input.hooksFrom && !input.stop,
+            attribution: { commit: "", pr: "" },
+          },
         },
       },
     },
