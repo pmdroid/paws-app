@@ -48,7 +48,7 @@ describe("interrupted verification", () => {
     expect(await recoverOnStartup(db, NOW + 2)).toEqual([{ type: "reverify", resumed: true }]);
     expect(await getWorkItem(db, item.id)).toMatchObject({
       state: "verifying",
-      recoveryAttempts: 1,
+      recoveryAttempts: 0,
     });
     expect((await pending(db)).map((job) => job.queue)).toEqual([JOB_KIND.reverify]);
   });
@@ -65,17 +65,20 @@ describe("interrupted verification", () => {
     expect(await recoverOnStartup(db, NOW + 120_000)).toEqual([
       { type: "reverify", resumed: true },
     ]);
-    expect(await recoverOnStartup(db, NOW + 180_000)).toEqual([{ type: "ask_restart" }]);
+    expect(await recoverOnStartup(db, NOW + 180_000)).toEqual([
+      { type: "reverify", resumed: true },
+    ]);
   });
 
-  test("a crash start re-verifies the candidate once and then asks", async () => {
+  test("three hard restarts keep just one recheck and leave the turn budget untouched", async () => {
     const { db, item } = await verifying();
-    expect(await recoverOnStartup(db, NOW + 1)).toEqual([{ type: "reverify", resumed: true }]);
-    expect(await recoverOnStartup(db, NOW + 2)).toEqual([{ type: "ask_restart" }]);
-    expect((await listJobs(db)).some((job) => job.queue === JOB_KIND.resume)).toBe(false);
-    const held = (await getWorkItem(db, item.id))!;
-    expect(held.state).toBe("recovering");
-    expect(await restartHold(db, held)).not.toBeNull();
+    for (const at of [1, 2, 3]) {
+      expect(await recoverOnStartup(db, NOW + at)).toEqual([{ type: "reverify", resumed: true }]);
+      expect((await pending(db)).map((job) => job.queue)).toEqual([JOB_KIND.reverify]);
+      const current = (await getWorkItem(db, item.id))!;
+      expect(current).toMatchObject({ state: "verifying", recoveryAttempts: 0 });
+      expect(await restartHold(db, current)).toBeNull();
+    }
   });
 
   test("a start leaves a backed-off re-verify of a deferred candidate where it is", async () => {
