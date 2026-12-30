@@ -470,7 +470,7 @@ function mapTurn(row: Q["t"]["linearTurn"]["$inferSelect"]): StoredLinearTurn {
   };
 }
 
-export function* listLinearTurnsForItemSteps(q: Q, itemId: string): Steps<StoredLinearTurn[]> {
+export function* listAppliedTurnsForItemSteps(q: Q, itemId: string): Steps<StoredLinearTurn[]> {
   return (yield* listLinearTurnsForItemsSteps(q, [itemId])).get(itemId) ?? [];
 }
 

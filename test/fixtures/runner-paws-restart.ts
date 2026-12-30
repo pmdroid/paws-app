@@ -570,7 +570,7 @@ function finish(command: RunnerCommand) {
       commandId: command.id,
       run: result(command, id),
       ...(candidate ? { candidateSha: head } : {}),
-      ...(command.type === "review" ? { reviewText: "[]" } : {}),
+      ...(command.type === "review" ? { reviewText: JSON.stringify({ findings: [] }) } : {}),
     }),
     { mode: 0o600 },
   );

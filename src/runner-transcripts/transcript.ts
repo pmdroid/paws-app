@@ -1,8 +1,14 @@
 import { journalCaught } from "../journal";
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
-import type { StatusActivity, TranscriptEntry } from "../contract";
-import { redactCloseoutText } from "../server/artifact";
+import { redactTranscriptText } from "./redact";
+
+type TranscriptEntry = {
+  at: string;
+  text: string;
+  session: number;
+  kind: "system" | "tool" | "elicitation" | "err";
+};
 
 export function* fullAgentTranscript(
   sources: readonly (Buffer | undefined)[],
@@ -39,6 +45,30 @@ export function readLocalAgentTranscript(home: string | undefined, runId: string
   }
 }
 
+export function* transcriptEvents(bytes: Buffer, at: string) {
+  for (const line of bytes.toString("utf8").split("\n")) {
+    if (!line) continue;
+    let record;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      // Security: Parse errors can include session text. Skip broken and unfinished records silently.
+      continue;
+    }
+    if (typeof record?.t === "string" && Number.isFinite(Date.parse(record.t))) at = record.t;
+    const event = record?.event;
+    if (!event || typeof event !== "object") continue;
+    const update = event.type === "session_update" ? event.update : undefined;
+    const message =
+      update?.sessionUpdate === "agent_message_chunk" &&
+      update.content?.type === "text" &&
+      typeof update.content.text === "string"
+        ? (update.content.text as string)
+        : undefined;
+    yield { at, event, update, message };
+  }
+}
+
 function* parseTranscript(
   bytes: Buffer,
   fallbackAt: string,
@@ -46,7 +76,6 @@ function* parseTranscript(
   sessions: { started: number },
 ): Generator<TranscriptEntry> {
   try {
-    const lines = bytes.toString("utf8").split("\n");
     let pending: TranscriptEntry | undefined;
     let message = false;
     const terminal = new Map<
@@ -54,23 +83,10 @@ function* parseTranscript(
       { at: string; title: string; text: string; session: number }
     >();
     const tools = new Map<string, { title?: string; kind?: string }>();
-    let lastAt = fallbackAt;
     const session = () => Math.max(1, sessions.started);
-    if (lines.at(-1) === "") lines.pop();
-    for (const [index, line] of lines.entries()) {
+    for (const { at, event, update, message: answer } of transcriptEvents(bytes, fallbackAt)) {
       try {
-        let record;
-        try {
-          record = JSON.parse(line);
-        } catch (parseError) {
-          if (index === lines.length - 1) continue;
-          throw parseError;
-        }
-        const event = record.event;
-        if (typeof record.t === "string" && Number.isFinite(Date.parse(record.t)))
-          lastAt = record.t;
-        const at = lastAt;
-        let kind: StatusActivity["kind"] = "system";
+        let kind: TranscriptEntry["kind"] = "system";
         let text = "";
         let chunk = false;
         if (event?.type === "progress") {
@@ -82,9 +98,8 @@ function* parseTranscript(
             message = false;
           }
         } else if (event?.type === "session_update") {
-          const update = event.update;
-          if (update?.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
-            text = update.content.text;
+          if (answer !== undefined) {
+            text = answer;
             chunk = true;
           } else if (["tool_call", "tool_call_update"].includes(update?.sessionUpdate)) {
             const previous = tools.get(update.toolCallId);
@@ -145,8 +160,8 @@ function* parseTranscript(
           pending = { at, kind, text: entryText, session: session() };
         }
         message = chunk;
-      } catch (caughtError1) {
-        journalCaught(caughtError1, "transcript.readFile.parse", null);
+      } catch {
+        continue;
       }
     }
     if (pending) yield { ...pending, text: redactTranscriptText(pending.text, env) };
@@ -157,8 +172,8 @@ function* parseTranscript(
         session: output.session,
         text: redactTranscriptText(`${output.title}\n${output.text}`, env),
       };
-  } catch (caughtError2) {
-    journalCaught(caughtError2, "transcript.parseTranscript", null);
+  } catch {
+    journalCaught(new Error("Invalid transcript"), "transcript.parseTranscript", null);
   }
 }
 
@@ -181,31 +196,4 @@ function toolValue(value: unknown): string {
           : entry,
     ) ?? ""
   );
-}
-
-function redactTranscriptText(text: string, env: NodeJS.ProcessEnv): string {
-  return redactCloseoutText(text, env)
-    .replace(
-      /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g,
-      "[redacted]",
-    )
-    .replace(/\b(Bearer|Basic)\s+[^\s"'<>]+/gi, "$1 [redacted]")
-    .replace(
-      /\b([\w-]*(?:api[_-]?key|password|secret|token|authorization|cookie)[\w-]*["']?\s*[:=]\s*)(\[redacted\]|"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
-      (_match, prefix: string, value: string) =>
-        `${prefix}${value.startsWith('"') ? '"[redacted]"' : value.startsWith("'") ? "'[redacted]'" : "[redacted]"}`,
-    )
-    .replace(/https?:\/\/[^\s<>"']+/g, (raw) => {
-      try {
-        const url = new URL(raw);
-        url.username = "";
-        url.password = "";
-        url.search = "";
-        url.hash = "";
-        return url.href;
-      } catch (caughtError3) {
-        journalCaught(caughtError3, "transcript.redactTranscriptText", null);
-        return "[redacted URL]";
-      }
-    });
 }

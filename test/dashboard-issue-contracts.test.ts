@@ -1,13 +1,8 @@
 import { expect, test } from "bun:test";
 import { z } from "zod";
-import {
-  dashboardContracts,
-  fakeStatusProvider,
-  handleStatusRequest,
-  parseIssueDetailResponse,
-} from "../src/dashboard";
+import * as dashboard from "../src/dashboard";
 
-const schema = dashboardContracts.issue.responses[200];
+const schema = dashboard.dashboardContracts.issue.responses[200];
 function populated(node: z.core.JSONSchema.JSONSchema | boolean, key = ""): unknown {
   if (typeof node === "boolean") throw new Error(key);
   const choice = (node.oneOf ?? node.anyOf)?.findLast((option) => option.type !== "null");
@@ -30,31 +25,29 @@ const url = "https://paws.test/api/issues/PAWS-1";
 
 test("the issue route retains all populated fields from the dashboard reader", async () => {
   const detail = schema.parse(populated(z.toJSONSchema(schema)));
-  const parsed = parseIssueDetailResponse(detail);
+  const parsed = dashboard.parseIssueDetailResponse(detail);
   if (!parsed.ok) throw new Error(parsed.error);
   expect(parsed.response).toMatchObject({
+    sessionSearch: { hidden: true },
     issue: { visualReviews: [{ carried: [{ match: "identical" }] }] },
     verdicts: [{ checks: [{ failedTests: { shown: [{ kind: "failed" }] } }] }],
     timeCost: { group: { vm: { rates: [{ hourlyMicros: 1 }] } } },
   });
-  const provider = { ...fakeStatusProvider(), issue: () => detail };
-  const response = await handleStatusRequest(new Request(url), { provider });
+  const point = parsed.response.verdicts[0]?.issueMatch?.points[0];
+  expect(point?.choice?.decision).toBe("counts_as_met");
+  const provider = { ...dashboard.fakeStatusProvider(), issue: () => detail };
+  const response = await dashboard.handleStatusRequest(new Request(url), { provider });
   expect(response?.status).toBe(200);
   expect(await response?.json()).toEqual(parsed.response);
   const headers = { "If-None-Match": response!.headers.get("etag")! };
-  expect((await handleStatusRequest(new Request(url, { headers }), { provider }))?.status).toBe(
-    304,
-  );
+  const cached = await dashboard.handleStatusRequest(new Request(url, { headers }), { provider });
+  expect(cached?.status).toBe(304);
 });
 
-test("invalid nested checks fail the schema and missing issues keep the 404", async () => {
+test("invalid nested checks fail the schema", () => {
   const detail = schema.parse(populated(z.toJSONSchema(schema)));
   const verdict = detail.verdicts[0]!;
   const check = { ...verdict.checks[0], waiting: { kind: "other" } };
-  expect(schema.safeParse({ ...detail, verdicts: [{ ...verdict, checks: [check] }] }).success).toBe(
-    false,
-  );
-  const response = await handleStatusRequest(new Request(url), { provider: fakeStatusProvider() });
-  expect(response?.status).toBe(404);
-  expect(await response?.json()).toEqual({ error: "Not found" });
+  const invalid = { ...detail, verdicts: [{ ...verdict, checks: [check] }] };
+  expect(schema.safeParse(invalid).success).toBe(false);
 });

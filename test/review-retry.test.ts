@@ -139,9 +139,8 @@ test("a reviewer that answers with prose and then with findings passes", async (
   expect(result.session).toBe("review-session");
   expect(runs).toHaveLength(2);
   const followUp = runs[1]!;
-  expect(followUp.prompt).toBe(
-    "Your findings were not valid JSON: reply did not contain a JSON array. Send only the findings array.",
-  );
+  expect(followUp.prompt).toContain("Include only findings.");
+  expect(followUp.prompt).toContain(FINDING_FORMAT);
   expect(followUp.resume?.sessionId).toBe("review-session");
   expect(followUp.resume?.replayPrompt).toContain(runs[0]!.prompt);
   expect(followUp.resume?.replayPrompt).toContain(prose);

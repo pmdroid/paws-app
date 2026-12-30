@@ -873,7 +873,7 @@ export function reviewReporting(findings: Finding[]): FakeScript["steps"] {
       type: "update",
       update: {
         sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: JSON.stringify(findings) },
+        content: { type: "text", text: JSON.stringify({ findings }) },
       },
     },
     { type: "end", stopReason: "end_turn" },

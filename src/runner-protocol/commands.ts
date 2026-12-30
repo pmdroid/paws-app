@@ -423,6 +423,19 @@ export const RunnerCommandSchema = z
         .strictObject({
           base: z.string().regex(/^[a-f0-9]{40}$/),
           brief: z.string().min(1).max(REVIEW_BRIEF_LIMIT).optional(),
+          acceptance: z
+            .strictObject({
+              hash: z.string().regex(/^[0-9a-f]{64}$/),
+              scenarios: z
+                .array(
+                  z.strictObject({
+                    id: z.string().regex(/^scenario-[1-9][0-9]?$/),
+                    text: z.string().min(1).max(4096),
+                  }),
+                )
+                .max(20),
+            })
+            .optional(),
           earlier: z
             .array(
               z.strictObject({

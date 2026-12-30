@@ -30,10 +30,10 @@ describePglite((open) => {
     const db = await connect(open, "a");
     expect(await db.run((q) => getItemCandidateSteps(q, "a"))).toBeNull();
     const first = { itemId: "a", sha: "s1", branch: "b1", recordedAt: 1 };
-    await db.run((q) => recordItemCandidateSteps(q, first));
+    await db.transaction((q) => recordItemCandidateSteps(q, first, { start: false }));
     expect(await db.run((q) => getItemCandidateSteps(q, "a"))).toEqual(first);
     const second = { itemId: "a", sha: "s2", branch: "b2", recordedAt: 2 };
-    await db.run((q) => recordItemCandidateSteps(q, second));
+    await db.transaction((q) => recordItemCandidateSteps(q, second, { start: false }));
     expect(await db.run((q) => getItemCandidateSteps(q, "a"))).toEqual(second);
   });
 

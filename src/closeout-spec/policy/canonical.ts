@@ -217,6 +217,7 @@ function kindJson(item: ResolvedRequirement): Record<string, unknown> {
         differentModel: item.independence.differentModel,
       },
       failOn: item.failOn,
+      ...(item.issueMatch !== undefined ? { issueMatch: item.issueMatch } : {}),
       ...(item.scope !== undefined ? { scope: item.scope } : {}),
       ...(item.parallel !== undefined ? { parallel: item.parallel } : {}),
       ...(item.minChangedLines !== undefined ? { minChangedLines: item.minChangedLines } : {}),

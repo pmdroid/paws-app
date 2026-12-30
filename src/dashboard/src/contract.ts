@@ -573,6 +573,7 @@ export interface StatusVerdict {
   policyDigest?: string | null;
   policyPath?: string | null;
   attempts?: StatusCloseoutAttempt[];
+  issueMatch?: StatusIssueMatch;
   reviews?: StatusReview[];
   skippedRules?: string[];
 }
@@ -612,6 +613,20 @@ export interface StatusFiledIssue {
   url: string | null;
 }
 
+export const ACCEPTANCE_PATH = "/api/review-findings/acceptance";
+export interface StatusIssueMatch {
+  itemId: string;
+  review: string;
+  points: {
+    id: string;
+    text: string;
+    verdict: "met" | "missing" | "settled" | "unclear" | "not_checked";
+    reason: string;
+    proof?: string;
+    choice?: { decision: "counts_as_met" | "not_needed"; by: string; at: string };
+  }[];
+  notAskedFor: { location: string; what: string }[];
+}
 export const FINDING_ISSUE_PATH = "/api/review-findings/issues";
 
 export const FOLLOW_UP_START_PATH = "/api/follow-ups/start";
@@ -839,16 +854,18 @@ export function issueListItem(item: StatusItem): IssueListItem {
 
 export type IssueListResponse = z.infer<(typeof dashboardContracts.issues.responses)[200]>;
 
-export const ISSUE_VM_STATES = [
-  "creating",
-  "awake",
-  "asleep",
-  "unknown",
-  "deleting",
-  "failed",
-] as const;
+export {
+  ISSUE_VM_STATES,
+  ISSUE_VM_PHASES,
+  ISSUE_VM_ATTEMPT_STATES,
+  SESSION_ACTIVITY_KINDS,
+  SESSION_QUESTION_STATUSES,
+  UNTRUSTED_FEEDBACK_KINDS,
+};
 
-export const ISSUE_VM_PHASES = [
+const ISSUE_VM_STATES = ["creating", "awake", "asleep", "unknown", "deleting", "failed"] as const;
+
+const ISSUE_VM_PHASES = [
   "waiting",
   "requested",
   "creating",
@@ -875,7 +892,7 @@ export type StatusIssueVm = {
   detail?: string | null;
 };
 
-export const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
+const ISSUE_VM_ATTEMPT_STATES = [...ISSUE_VM_STATES, "deleted"] as const;
 
 export type StatusIssueVmAttempt = {
   attempt: number;
@@ -926,6 +943,7 @@ export interface StatusAgentCheck {
   detail: string | null;
 }
 
+export const SESSION_VISIBILITY_PATH = "/api/issues/session-search";
 export type IssueDetailResponse = z.infer<(typeof dashboardContracts.issue.responses)[200]>;
 
 export interface StatusRequest {
@@ -933,8 +951,8 @@ export interface StatusRequest {
   acceptanceCriteria: string | null;
 }
 
-export const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
-export const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
+const SESSION_ACTIVITY_KINDS = ["thought", "action", "response", "error"] as const;
+const SESSION_QUESTION_STATUSES = ["queued", "open", "answered", "cancelled"] as const;
 
 export interface StatusSessionTimeline {
   pawsOnly: boolean;
@@ -1009,7 +1027,7 @@ export interface StatusSplitParent {
   split?: StatusSplit;
 }
 
-export const UNTRUSTED_FEEDBACK_KINDS = [
+const UNTRUSTED_FEEDBACK_KINDS = [
   "review",
   "review_comment",
   "issue_comment",
@@ -1157,11 +1175,21 @@ export function parseIssueDetailResponse(input: unknown): IssueDetailParseResult
       const head = readResourceHead(body, path);
       const list = <T>(key: string, read: (entry: unknown, at: string) => T) =>
         array(body, key, path).map((entry, index) => read(entry, `${path}.${key}[${index}]`));
+      const search =
+        body.sessionSearch === undefined ? null : object(body.sessionSearch, "issue.sessionSearch");
       const preview = body.preview === undefined ? null : object(body.preview, "issue.preview");
       const vm = body.issueVm === undefined ? null : object(body.issueVm, "issue.issueVm");
       return {
         ...head,
         issue: readItem(body.issue, 0),
+        ...(search
+          ? {
+              sessionSearch: {
+                itemId: text(search, "itemId", path),
+                hidden: boolean(search, "hidden", path),
+              },
+            }
+          : {}),
         ...(preview && /^https?:\/\//.test(string(preview, "url", path))
           ? {
               preview: {
@@ -2982,6 +3010,9 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
             readAttempt(entry, `${path}.attempts[${attempt}]`),
           ),
         }),
+    ...(body.issueMatch === undefined
+      ? {}
+      : { issueMatch: readMatch(body.issueMatch, path + ".issueMatch") }),
     ...(body.reviews === undefined
       ? {}
       : {
@@ -2992,6 +3023,46 @@ function readVerdict(input: unknown, index: number): StatusVerdict {
     ...(body.skippedRules === undefined
       ? {}
       : { skippedRules: stringArray(body, "skippedRules", path) }),
+  };
+}
+
+function readMatch(input: unknown, path: string): StatusIssueMatch {
+  const body = object(input, path);
+  return {
+    itemId: text(body, "itemId", path),
+    review: text(body, "review", path),
+    points: array(body, "points", path).map((entry) => {
+      const p = object(entry, path);
+      const choice = p.choice === undefined ? undefined : object(p.choice, path);
+      return {
+        id: text(p, "id", path),
+        text: string(p, "text", path),
+        verdict: oneOf(
+          string(p, "verdict", path),
+          ["met", "missing", "settled", "unclear", "not_checked"] as const,
+          path,
+        ),
+        reason: string(p, "reason", path),
+        ...(p.proof !== undefined ? { proof: string(p, "proof", path) } : {}),
+        ...(choice
+          ? {
+              choice: {
+                decision: oneOf(
+                  string(choice, "decision", path),
+                  ["counts_as_met", "not_needed"] as const,
+                  path,
+                ),
+                by: string(choice, "by", path),
+                at: string(choice, "at", path),
+              },
+            }
+          : {}),
+      };
+    }),
+    notAskedFor: array(body, "notAskedFor", path).map((entry) => {
+      const p = object(entry, path);
+      return { location: string(p, "location", path), what: string(p, "what", path) };
+    }),
   };
 }
 

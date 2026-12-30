@@ -298,6 +298,11 @@ function reviewContext(
     }));
   return {
     base: review.base,
+    ...(review.acceptance
+      ? {
+          acceptance: { hash: review.acceptance.hash, scenarios: [...review.acceptance.scenarios] },
+        }
+      : {}),
     ...(brief ? { brief } : {}),
     ...(earlier.length > 0 ? { earlier } : {}),
   };
@@ -1235,7 +1240,13 @@ export function createRemoteAgentRunner(options: {
           if (claimLost) throw ownershipLost;
         };
         const recordCandidate = (sha: string, branch: string) =>
-          owned((q) => recordItemCandidateSteps(q, { itemId, sha, branch, recordedAt: now() }));
+          owned((q) =>
+            recordItemCandidateSteps(
+              q,
+              { itemId, sha, branch, recordedAt: now() },
+              { start: false },
+            ),
+          );
         const answerOwned = (value: Parameters<typeof results.answer>[0]) =>
           results.answer(value, ownedStore);
         const emit = async (event: AcpEvent, origin?: AcpEventOrigin) => {
@@ -1672,7 +1683,7 @@ export function createRemoteAgentRunner(options: {
                   branch: scoped.item.branchName,
                   recordedAt: now(),
                 };
-                await owned((q) => recordItemCandidateSteps(q, candidate));
+                await owned((q) => recordItemCandidateSteps(q, candidate, { start: true }));
               }
               phase("start_commit");
 
@@ -3384,7 +3395,7 @@ export function createRemoteAgentRunner(options: {
               branch: scoped.item.branchName,
               recordedAt: now(),
             };
-            await owned((q) => recordItemCandidateSteps(q, candidate));
+            await owned((q) => recordItemCandidateSteps(q, candidate, { start: false }));
             if (complete.stopReason !== "end_turn" || complete.errorMessage) {
               const wipCommit = complete.candidateSha;
               await owned(function* (q) {
