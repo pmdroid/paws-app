@@ -1,4 +1,4 @@
-import { recordWaitSteps } from "../db";
+import { recordWaitSteps, startUsagePause } from "../db";
 import { afterEach, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { tempStore } from "../../test/pglite";
@@ -274,27 +274,26 @@ test("a queued item waits for startup while a running item waits for quota", asy
   await add("start");
   await add("quota");
   const { run } = await beginImplementRun(db, "quota", NOW);
-  await seed(
-    db,
-    (q) =>
-      q.orm.insert(q.t.startupPause).values({
-        repository: REPOSITORY,
-        line: "Startup failed",
-        since: NOW + 1,
-        probeAt: NOW + 100,
-      }),
-    (q) =>
-      q.orm.insert(q.t.usagePause).values({
-        itemId: "quota",
-        runId: run.id,
-        agent: "claude",
-        pausedAt: NOW + 2,
-        resumeAt: NOW + 100,
-      }),
+  await seed(db, (q) =>
+    q.orm.insert(q.t.startupPause).values({
+      repository: REPOSITORY,
+      line: "Startup failed",
+      since: NOW + 1,
+      probeAt: NOW + 100,
+    }),
   );
+  await startUsagePause(db, {
+    runnerId: null,
+    resetsAt: null,
+    itemId: "quota",
+    runId: run.id,
+    agent: "claude",
+    pausedAt: NOW + 2,
+    resumeAt: NOW + 100,
+  });
   expect((await read(NOW + 99)).items).toMatchObject([
     { itemId: "start", driver: "wait", waitReason: "startup_pause", since: NOW + 1 },
-    { itemId: "quota", driver: "wait", waitReason: "usage_limit", since: NOW + 2 },
+    { itemId: "quota", driver: "wait", waitReason: "usage_pause", since: NOW + 2 },
   ]);
 });
 

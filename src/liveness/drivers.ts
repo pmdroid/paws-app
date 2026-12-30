@@ -102,7 +102,7 @@ export function* itemDriversSteps(
       },
     );
     for (const item of group) {
-      const { id, state, currentRunId } = item;
+      const { id, state } = item;
       const stateSince = item.stateSince ?? item.createdAt;
       const phase = phases.get(id)?.currentPhase;
       const work = sources.work.get(id);
@@ -142,13 +142,6 @@ export function* itemDriversSteps(
           if (pause && pause.probeItemId !== id)
             return wait("startup_pause", pause.since, pause.line);
         }
-        const usage = currentRunId ? sources.pauses.get(currentRunId) : null;
-        if (usage && usage.resumeAt > now)
-          return wait(
-            "usage_limit",
-            usage.pausedAt,
-            phase?.code === "usage_pause" ? phase.text : "Waiting for agent quota",
-          );
         if (job?.status === "pending") {
           const until = (job.payload as Payload).usageLimitUntil;
           if (until && until > now)

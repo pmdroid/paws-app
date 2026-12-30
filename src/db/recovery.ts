@@ -1,3 +1,4 @@
+import { listWaitsSteps, waitingForRetry } from "./wait-record";
 import { currentJobVersion } from "./liveness";
 import { journalCaught, journalReason } from "../journal";
 import { journal } from "./journal";
@@ -261,6 +262,13 @@ function* recoverItemsSteps(
   return decisions;
 }
 
+function* waitingForRetrySteps(q: Q, item: WorkItemRecord, now: number) {
+  return (
+    !item.cancelRequested &&
+    waitingForRetry(yield* listWaitsSteps(q, [item.id]), item.currentRunId, now)
+  );
+}
+
 function* decideRecoverySteps(
   q: Q,
   item: WorkItemRecord,
@@ -268,6 +276,7 @@ function* decideRecoverySteps(
   wake: { armed: boolean },
 ): Steps<StartupDecision | null> {
   const { now } = pass;
+  if (yield* waitingForRetrySteps(q, item, now)) return null;
   const holds = yield* runnerHoldsWorkSteps(q, item, now);
   if (item.state === "verifying" && !holds)
     yield* stopRunningCloseoutSteps(q, item.id, now, "Paws recovered an interrupted Closeout.");
@@ -420,6 +429,7 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
   if (instanceId !== undefined) yield* heartbeatInstanceSteps(q, instanceId, now);
   for (const item of yield* listWorkItemsByStatesSteps(q, ["running", "verifying"])) {
     if (!(yield* ownsSteps(q, item, instanceId))) continue;
+    if (yield* waitingForRetrySteps(q, item, now)) continue;
     if ((yield* hasParkedWorkSteps(q, item)) || (yield* runnerHoldsWorkSteps(q, item, now)))
       continue;
     if (item.currentRunId !== null) {
@@ -431,6 +441,7 @@ export function* prepareShutdownSteps(q: Q, now: number, instanceId: string | un
   }
   for (const item of yield* listWorkItemsByStatesSteps(q, ["merge_queue"])) {
     if (!(yield* ownsSteps(q, item, instanceId))) continue;
+    if (yield* waitingForRetrySteps(q, item, now)) continue;
     if (!(yield* runActiveSteps(q, item))) continue;
     yield* markRunSteps(q, item.currentRunId!, "lost", now);
     yield* applyWorkItemEventSteps(q, item.id, "lease_expired");
@@ -715,6 +726,7 @@ export function* requeueUnplacedRunsSteps(
       const found = yield* getWorkItemSteps(tx, id, true);
       if (!found || found.currentRunId !== runId || !(yield* tx.one(unplacedRuns(tx, now, id))))
         return null;
+      if (yield* waitingForRetrySteps(tx, found, now)) return null;
       const pending = yield* pendingRestartHandoffSteps(tx, id);
       yield* applyWorkItemEventSteps(tx, id, "lease_expired", { now });
       const item = yield* getWorkItemSteps(tx, id);
@@ -864,9 +876,10 @@ function* closeLeaseSteps(q: Q, now: number, runId: string, generation?: number)
   for (const row of rows) {
     if (generation !== undefined && row.generation !== generation) continue;
     if (yield* publicationHoldsRunSteps(q, row.runId, now, row.generation)) continue;
-    closed.push(row.runId);
     const run = (yield* getRunSteps(q, row.runId))!;
-    const item = yield* getWorkItemSteps(q, run.itemId);
+    const item = yield* getWorkItemSteps(q, run.itemId, true);
+    if (item?.currentRunId === row.runId && (yield* waitingForRetrySteps(q, item, now))) continue;
+    closed.push(row.runId);
     const current =
       item?.currentRunId === row.runId &&
       ["running", "verifying", "merge_queue"].includes(item.state);

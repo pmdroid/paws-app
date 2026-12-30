@@ -121,7 +121,11 @@ export async function checkQuietCloseout(
   const quiet = await store.transaction(function* (q) {
     const current = yield* getWorkItemSteps(q, id, true);
     if (!current || !stillVerifying(current)) return null;
-    if ((yield* listWaitsSteps(q, [id])).some((row) => Object.hasOwn(CLOSEOUT_WAITS, row.reason)))
+    if (
+      (yield* listWaitsSteps(q, [id])).some(
+        (row) => row.reason === "usage_pause" || Object.hasOwn(CLOSEOUT_WAITS, row.reason),
+      )
+    )
       return null;
     const changedAt = (yield* listLastWorkItemEventTimesSteps(q, [id])).get(id) ?? 0;
     const facts = yield* itemActivityFactsSteps(q, current, now);
@@ -152,7 +156,11 @@ export async function checkQuietCloseout(
   await store.transaction(function* (q) {
     const current = yield* getWorkItemSteps(q, id, true);
     if (!current || !stillVerifying(current)) return;
-    if ((yield* listWaitsSteps(q, [id])).some((row) => Object.hasOwn(CLOSEOUT_WAITS, row.reason)))
+    if (
+      (yield* listWaitsSteps(q, [id])).some(
+        (row) => row.reason === "usage_pause" || Object.hasOwn(CLOSEOUT_WAITS, row.reason),
+      )
+    )
       return;
     const visual = yield* pendingVisualReviewSteps(q, current);
     if (visual) yield* cancelVisualReviewQuestionSteps(q, visual.question.id, "cancelled", now);

@@ -2,11 +2,22 @@ import { and, eq, gt, inArray } from "drizzle-orm";
 import { systemClock } from "../core";
 import { resumeAccountHealthNowSteps } from "./agent-account-health";
 import { type Db, type Q, type Steps } from "./db";
-import { accrueAwakeSteps, getWorkItemSteps } from "./items";
-import { clearWaitSteps, listWaitsSteps, recordWaitSteps } from "./wait-record";
+import {
+  accrueAwakeSteps,
+  getWorkItemSteps,
+  excludeCloseoutWaitSteps,
+  type WorkItemRecord,
+} from "./items";
+import { clearWaitSteps, recordWaitSteps } from "./wait-record";
 import { usagePause as usagePauseTable } from "./schema-pg";
 
 export type UsagePause = typeof usagePauseTable.$inferSelect;
+
+export function* clearUsageWaitSteps(q: Q, item: WorkItemRecord, now: number) {
+  const [row] = yield* clearWaitSteps(q, item.id, "usage_pause", now);
+  if (row && row.detail.runId === item.currentRunId)
+    yield* excludeCloseoutWaitSteps(q, item, row.since, Math.min(now, row.deadlineAt ?? now));
+}
 
 export async function startUsagePause(
   store: Db,
@@ -55,7 +66,7 @@ export function* startUsagePauseSteps(
     !["running", "recovering", "verifying", "merge_queue"].includes(item.state)
   )
     return;
-  yield* clearWaitSteps(q, item.id, "usage_pause", pause.pausedAt);
+  yield* clearUsageWaitSteps(q, item, pause.pausedAt);
   yield* recordWaitSteps(
     q,
     {
@@ -113,19 +124,20 @@ export function* endUsagePauseSteps(
 ): Steps<void> {
   const pause = yield* usagePauseSteps(q, runId);
   if (!pause) return;
-  yield* accrueAwakeSteps(q, pause.itemId, mono, now);
-  const waits = yield* listWaitsSteps(q, [pause.itemId]);
-  if (waits.some((row) => row.reason === "usage_pause" && row.detail.runId === runId))
-    yield* clearWaitSteps(q, pause.itemId, "usage_pause", now);
+  const {
+    outcome: { item },
+  } = yield* accrueAwakeSteps(q, pause.itemId, mono, now);
+  if (item.currentRunId === runId) yield* clearUsageWaitSteps(q, item, now);
   yield* q.exec(q.orm.delete(q.t.usagePause).where(eq(q.t.usagePause.runId, runId)));
 }
 
 export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Steps<boolean> {
   const { usagePause: pauses, runnerAgentPolicy } = q.t;
   const pause = yield* usagePauseSteps(q, runId);
-  if (!pause || (yield* getWorkItemSteps(q, pause.itemId, true))?.currentRunId !== runId)
-    return false;
-  yield* clearWaitSteps(q, pause.itemId, "usage_pause", now);
+  if (!pause) return false;
+  const item = yield* getWorkItemSteps(q, pause.itemId, true);
+  if (item?.currentRunId !== runId) return false;
+  yield* clearUsageWaitSteps(q, item, now);
   yield* q.exec(q.orm.update(pauses).set({ resumeAt: now }).where(eq(pauses.runId, runId)));
   yield* q.exec(
     q.orm

@@ -14,6 +14,8 @@ import {
   type WaitRecord,
   type WorkItemRecord,
   clearWaitSteps,
+  clearUsageWaitSteps,
+  waitingForRetry,
   closeoutWaitSteps,
   driveItemSteps,
   dueWaitsSteps,
@@ -125,6 +127,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
   if (!item || item.state !== driver.state || item.cancelRequested) return false;
   const waits = yield* listWaitsSteps(q, [item.id]);
+  if (waitingForRetry(waits, item.currentRunId, now)) return false;
   let drive =
     (driver.driver === "none" || (driver.driver === "question" && item.state === "verifying")) &&
     !waits.some((w) => w.detail.pausedAt === undefined && w.reason !== "item_clock");
@@ -169,6 +172,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
     }
     if (wait.atDeadline === "retry") {
       if (wait.reason === "quota_cooldown") yield* closeoutWaitSteps(q, item.id, null, now);
+      else if (wait.reason === "usage_pause") yield* clearUsageWaitSteps(q, item, now);
       else yield* clearWaitSteps(q, item.id, wait.reason, now);
       retry = true;
       drive = true;
@@ -225,6 +229,7 @@ export async function sweepLiveness(
         options.closeout &&
         driver.state === "verifying" &&
         driver.stateAgeMs >= 15 * 60_000 &&
+        driver.waitReason !== "usage_pause" &&
         !(driver.waitReason && Object.hasOwn(CLOSEOUT_WAITS, driver.waitReason))
       )
         await checkQuietCloseout(store, driver.itemId, now, options.closeout);
