@@ -6,7 +6,9 @@ import type { waitRecord } from "./schema-pg";
 
 export type WaitRecord = typeof waitRecord.$inferSelect;
 type Wait = Pick<WaitRecord, "itemId" | "reason"> &
-  Partial<Pick<WaitRecord, "line" | "detail" | "lookAt" | "deadlineAt" | "atDeadline">>;
+  Partial<
+    Pick<WaitRecord, "line" | "detail" | "questionId" | "lookAt" | "deadlineAt" | "atDeadline">
+  >;
 
 export function* recordWaitSteps(q: Q, wait: Wait, now: number): Steps<WaitRecord> {
   const { workItem: item, waitRecord: w } = q.t;

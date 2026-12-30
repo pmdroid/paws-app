@@ -368,32 +368,8 @@
   .ws-layout summary {
     cursor: pointer;
   }
-  .inner-tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px 23px;
-    flex-wrap: wrap;
-    border-bottom: 1px solid var(--g4);
-  }
   .settings-head:has(+ .inner-tabs) {
     border: 0;
-  }
-  .inner-tabs button {
-    padding: 12px 0;
-    border-bottom: 2px solid transparent;
-    margin-bottom: -1px;
-    line-height: 20px;
-    color: var(--g7);
-    font-size: var(--t-body);
-    font-weight: 500;
-  }
-  .inner-tabs button:hover {
-    color: var(--g9);
-  }
-  .inner-tabs button[aria-current] {
-    color: var(--g9);
-    border-color: var(--accent);
-    font-weight: 600;
   }
   .ws-layout .info-fold {
     margin-top: 10px;
@@ -584,13 +560,6 @@
     }
   }
   @container (max-width:660px) {
-    .inner-tabs {
-      gap: 0 17px;
-    }
-    .inner-tabs button {
-      font-size: var(--t-body);
-      padding: 9px 0;
-    }
     .settings-head [data-slot="native-select-wrapper"],
     .pipe-control > div:last-child {
       width: 100%;

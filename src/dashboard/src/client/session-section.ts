@@ -1,5 +1,5 @@
 import type { StatusSessionTimeline } from "../contract";
-import { esc, plainTask } from "./format";
+import { esc, plainTask, decisionNote } from "./format";
 import { sessionMessageForm } from "./session-message";
 
 /* Invariant: The Session section shows at most this many entries, newest last. */
@@ -64,7 +64,13 @@ export function sessionSection(
         ...activities.map((activity, index) => ({
           at: activity.at,
           order: index,
-          html: entry(ACTIVITY_LABELS[activity.kind], activity.at, esc(plainTask(activity.body))),
+          html: entry(
+            ACTIVITY_LABELS[activity.kind],
+            activity.at,
+            (activity.kind === "thought" && !activity.personMessage
+              ? decisionNote(activity.body)
+              : null) ?? esc(plainTask(activity.body)),
+          ),
         })),
         ...session.questions.map((question, index) => ({
           at: question.askedAt,

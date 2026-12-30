@@ -3,6 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import {
   getWorkItemSteps,
   isActionableWait,
+  reminderTargetSteps,
   OutboxFinalDisposition,
   webhookCoversProject,
   webhookEnvelopeForOrigin,
@@ -68,6 +69,16 @@ function* currentSteps(
       );
       return recorded?.pullNumber === event.data.pull_number;
     }
+    case "needs_input.reminder":
+      return (
+        event.data.requested_at !== undefined &&
+        (yield* reminderTargetSteps(
+          q,
+          item,
+          event.data.question_id ?? null,
+          event.data.requested_at,
+        )) === event.data.answer_url
+      );
     case "question.opened":
     case "question.answered": {
       const questionId = event.data.question_id;

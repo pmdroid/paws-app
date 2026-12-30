@@ -2,6 +2,8 @@ import { WAIT_QUESTION } from "../core";
 import { emitSessionMirrorEventSteps, enqueueWorkspaceWebhookSteps, isActionableWait } from "../db";
 import {
   activeItemQuestionsSteps,
+  RISK_WAIT_REASON,
+  recordWaitSteps,
   questionWaitsSteps,
   updateWaitSteps,
   amendQuestionRowSteps,
@@ -279,6 +281,12 @@ function* promoteNextSteps(q: Q, sessionId: string, now: number): Steps<void> {
     const stale = yield* staleReasonSteps(q, next);
     if (stale === null) {
       yield* promoteQuestionRowSteps(q, next.id, now);
+      if (next.reason === RISK_WAIT_REASON)
+        yield* recordWaitSteps(
+          q,
+          { itemId: next.itemId, reason: "head_approval", questionId: next.id, lookAt: null },
+          now,
+        );
       yield* deliverSteps(q, next, now);
       return;
     }

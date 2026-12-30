@@ -222,3 +222,9 @@ export function parseEngineUrl(input: string): string | null {
 export function plainTask(text: string): string {
   return text.replace(/(?<=[A-Za-z0-9._-])-[0-9A-HJKMNP-TV-Z]{26}\b/g, "");
 }
+
+export function decisionNote(text: string): string | null {
+  const match = /\[([^\]\n]{1,80})\]\((\/dashboard\/issues\/[\w-]+(?:#risk)?)\)$/.exec(text);
+  if (!match) return null;
+  return `${esc(plainTask(text.slice(0, match.index)))}<a class="underline" href="${match[2]}">${esc(match[1]!)}</a>`;
+}

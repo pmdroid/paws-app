@@ -3,7 +3,11 @@ import { and, asc, desc, eq, isNull, like } from "drizzle-orm";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { dashboardIssuePath, dashboardPath } from "../dashboard-links";
 import { savedSourceUrl } from "./visual-reviews";
-import { getWorkItemSteps } from "./items";
+import { mcpStartRequestSteps } from "./mcp-start-requests";
+import { workStartSteps } from "./work-start";
+import { getLinkAskSteps } from "./link-asks";
+import { questionRowByIdSteps } from "./question-rows";
+import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { isActionableWait, RISK_WAIT_REASON, type WaitShape } from "./waits";
 import { readSettingSteps, updateSettingSteps } from "./settings";
 import { ownerWorkspaceSteps } from "./item-workspace";
@@ -22,6 +26,7 @@ export { PROJECT_TRACKER };
 export const WEBHOOK_EVENT_TYPES = [
   "question.opened",
   "question.answered",
+  "needs_input.reminder",
   "pull_request.opened",
   "pull_request.ready",
   "pull_request.merged",
@@ -40,6 +45,7 @@ export type WebhookSubscription = {
   encryptedSecret: string;
 };
 type EventInput = { itemId: string; now: number } & (
+  | { type: "needs_input.reminder"; questionId: string | null; since: number }
   | { type: "question.opened" | "question.answered"; questionId: string }
   | { type: "pull_request.opened"; url: string | null; pullNumber: number }
   | { type: "pull_request.ready"; url: string | null; pullNumber: number; head: string }
@@ -63,6 +69,7 @@ export type WebhookEnvelope = {
     url: string;
     answer_url?: string;
     question_id?: string;
+    requested_at?: number;
     pull_number?: number;
     head?: string;
     merge_sha?: string;
@@ -302,6 +309,39 @@ function* actionableQuestionSteps(
   return row !== undefined && isActionableWait(row) ? row : null;
 }
 
+export function* reminderTargetSteps(
+  q: Q,
+  item: WorkItemRecord,
+  questionId: string | null,
+  since: number,
+) {
+  if (item.cancelRequested) return null;
+  const path = dashboardIssuePath(item.id);
+  if (questionId === null) {
+    if (item.state !== "proposed") return null;
+    const request = yield* mcpStartRequestSteps(q, item.id);
+    if (!request || request.resolution !== null || request.requestedAt !== since) return null;
+    const start = yield* workStartSteps(q, item.id);
+    return start?.version === request.version && start.workspaceId === request.workspaceId
+      ? path
+      : null;
+  }
+  const question = yield* questionRowByIdSteps(q, questionId);
+  if (
+    !question ||
+    question.itemId !== item.id ||
+    question.sessionId !== item.sessionId ||
+    question.status !== "open" ||
+    question.cancelledAt !== null ||
+    question.createdAt !== since ||
+    question.reason !== RISK_WAIT_REASON ||
+    (question.runId !== null && question.runId !== item.currentRunId)
+  )
+    return null;
+  const ask = yield* getLinkAskSteps(q, questionId);
+  return ask?.kind === "risk" && ask.closedAt === null ? path + "#risk" : null;
+}
+
 const answerPath = (itemId: string, questionId: string, wait: WaitShape) =>
   wait.kind === "link" && wait.reason === RISK_WAIT_REASON
     ? `${dashboardIssuePath(itemId)}#risk`
@@ -362,6 +402,19 @@ export function* enqueueWorkspaceWebhookSteps(q: Q, source: EventInput): Steps<v
   let data: WebhookEnvelope["data"];
   let identity: string;
   switch (source.type) {
+    case "needs_input.reminder": {
+      const target = yield* reminderTargetSteps(q, item, source.questionId, source.since);
+      if (!target) return;
+      identity = source.questionId ?? String(source.since);
+      data = {
+        ...issue,
+        url: target,
+        answer_url: target,
+        requested_at: source.since,
+        ...(source.questionId ? { question_id: source.questionId } : {}),
+      };
+      break;
+    }
     case "question.opened":
     case "question.answered": {
       const wait = yield* actionableQuestionSteps(

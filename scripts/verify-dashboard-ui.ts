@@ -2077,6 +2077,19 @@ async function verifyDashboard() {
       "Background helpers",
     );
     await expect(admin.locator(".settings-nav")).toHaveCount(0);
+    const tools = admin.getByRole("navigation", { name: "Instructions & tools" });
+    const helpers = tools.getByRole("link", { name: "Background helpers" });
+    const instructions = tools.getByRole("link", { name: "Agent instructions" });
+    await admin.mouse.move(1, 1);
+    await expect(helpers).toHaveAttribute("aria-current", "page");
+    await expect(helpers).toHaveCSS("border-bottom-width", "2px");
+    await expect(helpers).not.toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
+    await expect(instructions).toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)");
+    await instructions.click();
+    await expect(instructions).toHaveAttribute("aria-current", "page");
+    await expect(helpers).not.toHaveAttribute("aria-current", "page");
+    await helpers.click();
+    await expect(helpers).toHaveAttribute("aria-current", "page");
     if (width <= 390) await admin.getByRole("button", { name: "Open navigation" }).click();
     const submenu =
       width <= 390
