@@ -138,14 +138,14 @@ jobs:
               printf '\n</details>\n'
             done
           } > comment.md
-      - name: Build the interactive visual diff
+      - name: Write the interactive visual diff's builder
         run: |
-          node --input-type=module <<'JS'
+          cat > diff.mjs <<'JS'
           import { readFileSync, readdirSync, writeFileSync } from "node:fs";
           const files = new Set(readdirSync("changed"));
           const views = [];
           let omitted = 0;
-          let remaining = 5_000_000;
+          let remaining = Number(process.argv[2]);
           const image = name => "data:image/png;base64," + readFileSync("changed/" + name).toString("base64");
           // Prefer a comparison for each screen before additional themes and widths.
           const priority = name => name.endsWith("-1440-light.png") ? 0 : 1;
@@ -218,8 +218,15 @@ jobs:
           echo "CURRENT_PR=true" >> "$GITHUB_ENV"
           gh api --silent --method PUT "$api/artifacts/Dashboard%20screenshots" \
             -f type=generic -f commit_oid="$HEAD_SHA" -F body=@comment.md
-          number=$(gh api --method PUT "$api/artifacts/Visual%20Diff" \
-            -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@diff.html --jq .number)
+          # GitHub documents no size limit for an artifact and has lowered it before, so shrink until it fits.
+          # Views left out stay in the Dashboard screenshots artifact.
+          for bytes in 5000000 3000000 2000000 1000000 500000 0; do
+            node diff.mjs "$bytes"
+            number=$(gh api --method PUT "$api/artifacts/Visual%20Diff" \
+              -f type=embedded_html -f commit_oid="$HEAD_SHA" -F body=@diff.html --jq .number 2> refused.txt) && break
+            cat refused.txt >&2
+            grep -q "exceeds the size limit" refused.txt
+          done
           [[ "$number" =~ ^[0-9]+$ ]]
           echo "DIFF_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR/artifacts/$number" >> "$GITHUB_ENV"
       - name: Comment on the pull request
