@@ -1,5 +1,6 @@
 import { JOB_KIND, ordinal, OUTBOX_ACTIVITY, queueLine, RunnerModelUnavailable } from "../core";
 import {
+  currentItemSlotWaitSteps,
   enqueueOutboxOnceSteps,
   failWorkItemSteps,
   fixRoundsSteps,
@@ -78,7 +79,7 @@ function* noteWaitSteps(
   if (wait.kind === "runner" && wait.reminderKey && wait.noRunner) {
     yield* postSteps(state, q, item, "thought", wait.noRunner, wait.reminderKey);
     state.waitFaces().set(wait.itemId, face);
-    return;
+    if (!wait.restart) return;
   }
   const progress = yield* sessionProgressSteps(state, q, item);
   if (!progress) return;
@@ -108,7 +109,7 @@ function* noteWaitSteps(
             : wait.restart === "conflict"
               ? "resolve a merge conflict"
               : `fix Closeout findings (${round} of ${limit})`
-      }`,
+      }${wait.noRunner ? ". " + wait.noRunner : ""}`,
     );
   } else if (wait.kind === "runner")
     yield* progress.wait(
@@ -116,7 +117,9 @@ function* noteWaitSteps(
       "Wait for a runner",
       wait.noRunner
         ? `${name}: ${wait.noRunner}`
-        : `${name}: ${ordinal(wait.position)} in line for a runner`,
+        : wait.position === null
+          ? `${name}: waiting for a runner`
+          : `${name}: ${ordinal(wait.position)} in line for a runner`,
     );
   else if (wait.kind === "paused")
     yield* progress.status(q, `${name}: paused by ${wait.by ?? "a workspace member"}`);
@@ -134,6 +137,20 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
     if (!item || item.state !== "queued" || item.cancelRequested) continue;
     if (await state.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.start, item.id))) continue;
     const name = item.key;
+    const wait = await state.store.run((q) => currentItemSlotWaitSteps(q, id));
+    const position = await getQueuePosition(state.store, item.id);
+    const queued = position?.waitingFor;
+    const reason =
+      wait && wait.line !== "Waiting for a free runner"
+        ? { kind: "runner" as const, text: wait.line }
+        : queued?.kind === "slots"
+          ? null
+          : queued;
+    const line = reason
+      ? reason.kind === "quota"
+        ? usageLimitLine(reason.agentLabel ?? reason.agent ?? "The agent", reason.until ?? null)
+        : reason.text.replace(/\.$/, "")
+      : "Waiting for a free runner";
     if (
       now - (await queueWaitSince(state.store, item.id, item.version, now)) >=
       hours * 3_600_000
@@ -143,7 +160,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
           q,
           item,
           "start_timeout",
-          `Paws couldn't start ${name} within ${hours === 1 ? "1 hour" : `${hours} hours`} because every runner slot stayed busy. Delegate it again to retry.`,
+          `Paws couldn't start ${name} within ${hours === 1 ? "1 hour" : `${hours} hours`}. ${line}. Delegate it again to retry.`,
           now,
         ),
       );
@@ -151,8 +168,6 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
     }
     await state.store.transaction((q) => queuedNoticeSteps(q, item.id, now));
     const sessionId = questionSession(item);
-    const position = await getQueuePosition(state.store, item.id);
-    const reason = position?.waitingFor?.kind === "slots" ? null : (position?.waitingFor ?? null);
     await state.store.transaction((q) =>
       enqueueOutboxOnceSteps(q, {
         target: OUTBOX_ACTIVITY.target,
@@ -165,9 +180,9 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
           kind: "thought",
           body: reason
             ? reason.kind === "quota"
-              ? `Queued. ${usageLimitLine(reason.agentLabel ?? reason.agent ?? "The agent", reason.until ?? null)}. Paws starts ${name} when the quota is back or a runner can take it.`
-              : `Queued. ${reason.text.replace(/\.$/, "")}. Paws starts ${name} once a runner can take it.`
-            : `${position ? queueLine(position) : "Queued: every runner slot is busy."} Paws starts ${name} when a slot frees.`,
+              ? `Queued. ${line}. Paws starts ${name} when the quota is back or a runner can take it.`
+              : `Queued. ${line}. Paws starts ${name} once a runner can take it.`
+            : `${position ? queueLine(position) : "Queued. Waiting for a free runner."} Paws starts ${name} when a slot frees.`,
         },
         now,
       }),

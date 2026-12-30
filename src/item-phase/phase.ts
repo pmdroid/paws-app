@@ -297,7 +297,9 @@ function queuedPhase(
   const settingUp = vmSetupPhase(hold, vm);
   if (settingUp) return settingUp;
   const held = hold && holdPhase(audience, hold);
-  if (held) return held;
+  const position = sources.positions.get(item.id);
+  if (held && !(held.code === "slot" && position && position > 1 && fullDetail(audience)))
+    return held;
   const observed = sources.observations.find(
     (row) =>
       row.itemId === item.id && row.source === "placement" && row.itemVersion === item.version,
@@ -316,11 +318,10 @@ function queuedPhase(
         subject: rest,
       };
   }
-  const position = sources.positions.get(item.id);
-  if (position !== undefined)
+  if (position !== undefined && (!hold || held?.code === "slot"))
     return {
       code: "runner_queue",
-      text: `Waiting for a runner (${position - 1} items ahead)`,
+      text: `Waiting for a runner (${position - 1} item${position === 2 ? "" : "s"} ahead)`,
       kind: "waiting",
       since: hold?.since ?? null,
     };

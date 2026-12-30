@@ -224,6 +224,12 @@ test("the queue position counts the items ahead", async () => {
       .values({ itemId: "third", position: 3, busySlots: 1, totalSlots: 1, updatedAt: NOW }),
   );
   expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
+  await saveItemHolds(
+    db,
+    [{ itemId: "third", reason: "slot", blockers: ["Waiting for a free runner"] }],
+    NOW,
+  );
+  expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
   for (const reason of [
     "Waiting for its issue VM to start.",
     "Its issue VM goldbox can't take it: agent not signed in",
