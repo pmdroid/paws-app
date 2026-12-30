@@ -322,7 +322,7 @@ export default {
       const reviewerHold = await getRunnerSetupHold(store, "missing-reviewer");
       const reviewLines = async () =>
         (await proof.posts()).filter(({ body }) =>
-          body.includes("signed in a Codex account with a subscription for reviews"),
+          body.includes("signed in to Codex for reviews in Paws"),
         );
       proof.expect(
         "Scheduler admission holds for the reviewer, creates no VM and posts one thought",
