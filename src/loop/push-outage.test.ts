@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { sweepLiveness } from "../liveness";
 import { FakeClock, JOB_KIND } from "../core";
 import {
   beginImplementRun,
   claimNextJob,
   enqueueJob,
+  dueWaitsSteps,
   getJob,
   getPushOutage,
   getWorkItem,
@@ -150,6 +150,7 @@ describe("a push outage", () => {
     await park();
     await park();
     const waits = () => db.run((q) => mergeWaitsSteps(q, ["item-a", "item-b", "item-c"]));
+    const dueWaits = () => db.run((q) => dueWaitsSteps(q, clock.now()));
     const before = await waits();
     const first = clock.now() + MINUTE;
     const hold = clock.now() + PUSH_OUTAGE_HOLD_MS;
@@ -165,13 +166,14 @@ describe("a push outage", () => {
         atDeadline: "retry",
       });
     clock.advance(MINUTE - 1);
-    await sweepLiveness(db, clock.now(), { pickup: ["running"] });
+    expect(await dueWaits()).toEqual([]);
     expect(await claim(db, clock.now())).toBeNull();
     expect(await waits()).toEqual(before);
     clock.advance(1);
+    expect(await dueWaits()).toMatchObject([{ itemId: "item-a", atDeadline: "retry" }]);
     expect(await park()).toMatchObject({ id: jobs[0], held: false });
     const next = clock.now() + 2 * MINUTE;
-    await sweepLiveness(db, clock.now(), { pickup: ["running"] });
+    expect(await dueWaits()).toEqual([]);
     expect((await waits()).get("item-a")).toMatchObject({
       since: 100,
       deadlineAt: next,
