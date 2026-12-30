@@ -20,7 +20,6 @@ export interface CostTotals {
 export interface CostRow extends CostTotals {
   key: string | null;
   label?: string | null;
-  scope?: "project";
 }
 
 interface CostsResponse {
@@ -109,7 +108,7 @@ export function createIssueCosts() {
       if (next === null || item === null) return;
       request = new AbortController();
       const { signal } = request;
-      const params = new URLSearchParams({ group: "item", item });
+      const params = new URLSearchParams({ group: "item", item, billing: "paid" });
       void fetchCosts(params, signal)
         .then(({ entries, total: { agent, runner, vm } }) => {
           if (signal.aborted || entries.length === 0) return;

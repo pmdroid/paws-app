@@ -25,7 +25,6 @@ const render = (accounts: CentralAccount[], change: Partial<AccountsView> = {}) 
     accounts,
     providers: [],
     agents: bundledAgents,
-    runners: null,
     busy: null,
     error: null,
     confirm: null,

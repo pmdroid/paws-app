@@ -1,3 +1,5 @@
+import { settingsAreEditable } from "./settings-pages";
+import { localWorkspace } from "./workspace-identity";
 import type { Route } from "./route";
 
 export const PAGES = {
@@ -26,3 +28,15 @@ export const NAVIGATION = [
   },
   { label: "Manage", views: ["costs", "repositories", "runners"] },
 ] as const;
+
+export function visiblePage(view: Route["view"]) {
+  return view !== "runners" || settingsAreEditable();
+}
+
+export function pageTitle(view: Route["view"]) {
+  if (view === "costs" && !localWorkspace())
+    return settingsAreEditable() ? "Workspace costs" : "My costs";
+  if (view === "settings") return "My settings";
+  if (view === "workspace") return "Workspace settings";
+  return PAGES[view].title;
+}

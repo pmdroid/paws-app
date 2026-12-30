@@ -1,5 +1,7 @@
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
+import { costSums, fetchCosts, money } from "./costs";
+import { journalCaught } from "../journal";
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -27,7 +29,7 @@ import {
   FolderGit2,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
-import { NAVIGATION, PAGES } from "./navigation";
+import { NAVIGATION, pageTitle, visiblePage } from "./navigation";
 import {
   isWorkspacePage,
   userSettingsPages,
@@ -61,7 +63,7 @@ import {
   SidebarMenu,
   SidebarMenuLink,
 } from "./ui/sidebar";
-import { standaloneWorkspace } from "./workspace-identity";
+import { workspaceReader } from "./workspace-identity";
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
@@ -75,6 +77,43 @@ const ICONS = {
   costs: ChartColumn,
   repositories: FolderGit2,
 };
+function MonthlySpend() {
+  const [label, setLabel] = useState("Loading costs…");
+  const today = new Date().toISOString().slice(0, 10);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetchCosts(
+      new URLSearchParams({
+        group: "day",
+        from: today.slice(0, 8) + "01",
+        to: today,
+        billing: "paid",
+      }),
+      signal,
+    )
+      .then(({ total }) => {
+        if (!signal.aborted)
+          setLabel(
+            Object.entries(costSums(total))
+              .map(([currency, value]) => money(value, currency))
+              .join(" / ") + " paid this month",
+          );
+      })
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        journalCaught(error, "costs.monthly", null);
+        setLabel("Monthly spend unavailable");
+      });
+    return () => controller.abort();
+  }, [today]);
+  return (
+    <span role="status" className="monthly-spend">
+      {label}
+    </span>
+  );
+}
+
 const ControllerRegions = memo(function ControllerRegions() {
   return (
     <>
@@ -129,7 +168,10 @@ function ShortcutsHelp({
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...(settingsOverview ? SETTINGS_OVERVIEW_SHORTCUTS.slice(0, 2) : []),
-    ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
+    ...PAGE_SHORTCUTS.filter((s) => visiblePage(s.route.view)).map((shortcut) => [
+      shortcut.keys,
+      shortcut.label,
+    ]),
     [shortcutLabel(), "Jump to…"],
     ...(settings ? SETTINGS_SHORTCUTS : []),
     ["?", "Keyboard shortcuts"],
@@ -206,18 +248,19 @@ export function Navigation({
           <h2 className="ds-nav-heading">{group.label}</h2>
           <SidebarMenu>
             {group.views.map((view) => {
+              if (!visiblePage(view)) return null;
               const Icon = ICONS[view];
               const count = counts[view] ?? 0;
               return (
                 <li key={view}>
                   <SidebarMenuLink
-                    title={PAGES[view].title}
+                    title={pageTitle(view)}
                     to={routePath({ view, id: null } as Route)}
                     active={route.view === view}
                     onClick={onNavigate}
                   >
                     <Icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span>{PAGES[view].title}</span>
+                    <span>{pageTitle(view)}</span>
                     {count > 0 && (
                       <span
                         className="ds-nav-count"
@@ -251,7 +294,7 @@ export function Navigation({
                 }
               >
                 <Building2 className="size-4 shrink-0" aria-hidden="true" />
-                <span>{PAGES.workspace.title}</span>
+                <span>{pageTitle("workspace")}</span>
               </SidebarFlyoutItem>
             )}
           </SidebarMenu>
@@ -277,7 +320,7 @@ export function Navigation({
           }
         >
           <Settings className="size-4 shrink-0" aria-hidden="true" />
-          <span>Settings</span>
+          <span>My settings</span>
         </SidebarFlyoutItem>
       </SidebarMenu>
     </nav>
@@ -331,7 +374,7 @@ export function Breadcrumb({
       /
     </span>
   );
-  const title = PAGES[route.view].title;
+  const title = pageTitle(route.view);
   if (authenticated && route.view !== "question")
     return (
       <nav
@@ -574,7 +617,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               <SidebarContent>
                 <Navigation route={route} counts={counts} flyout />
               </SidebarContent>
-              {!workView && <SidebarRunners runners={runners} />}
+              {!workView && settingsAreEditable() && <SidebarRunners runners={runners} />}
             </div>
           </Sidebar>
         )}
@@ -639,6 +682,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
                 </Sheet>
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
+              {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               {authenticated && issueDetail && detail?.view && (
@@ -647,19 +691,13 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
-              {(overview ||
-                (authenticated && workView && !issueDetail && standaloneWorkspace())) && (
+              {authenticated && workView && !issueDetail && route.view !== "settings" && (
                 <Link
                   className="workspace-badge"
-                  title={workspace ?? "Workspace"}
-                  to={routePath(
-                    settingsAreEditable()
-                      ? { view: "workspace", page: "overview" }
-                      : { view: "settings" },
-                  )}
+                  title={workspace ?? "My settings"}
+                  to={routePath({ view: "settings" })}
                 >
-                  <span />
-                  {standaloneWorkspace() ? "Standalone" : workspace || "Workspace"}
+                  <Settings size={15} aria-hidden="true" /> My settings
                 </Link>
               )}
               {authenticated && workView && (

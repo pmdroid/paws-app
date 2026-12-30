@@ -186,6 +186,7 @@ export function* aggregateInfraCostsSteps(q: Q, query: CostQuery) {
       .where(
         and(
           or(eq(runner.workspaceId, query.workspaceId), eq(vm.workspaceId, query.workspaceId)),
+          query.excludeSystem ? isNotNull(cost.itemId) : undefined,
           gte(cost.day, query.from),
           lte(cost.day, query.to),
           ...costConditions(query, dimensions),

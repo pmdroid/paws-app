@@ -35,6 +35,7 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       agent: "codex",
       repository,
       reported: true,
+      billing: "pay_per_use" as const,
       observedAt,
     };
     const runner = {
@@ -297,7 +298,6 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
     expect(projects.total.agent.turns).toBe(2);
     expect(projects.entries).toMatchObject([
       { key: project, label: projectName, agent: { turns: 2 } },
-      { key: project, label: projectName, scope: "project", agent: { turns: 3 } },
     ]);
 
     const kinds = (await (await request("group=kind")).json()) as CostsResponse;
@@ -354,15 +354,62 @@ test("costs aggregate both ledgers with workspace and member visibility", async 
       );
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        entries: expect.arrayContaining([
-          expect.objectContaining({
-            key: "included-only",
-            scope: "project",
-            runner: { micros: 500, seconds: 10 },
-          }),
-        ]),
+        billing: "paid",
+        entries: [],
+        total: { agent: { turns: 0 }, runner: { micros: 0 }, vm: { micros: 0 } },
       });
     }
+    const own = async (query: string) => {
+      const response = await request(query, cookie);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(response.status).toBe(200);
+      const result = (await response.json()) as CostsResponse;
+      expect(result).toMatchObject({ billing: "paid" });
+      return result;
+    };
+    const reports = async () =>
+      Promise.all(
+        ["day", "project", "repository", "agent", "model", "item", "kind"].map((group) =>
+          own("group=" + group + "&billing=all&member=admin&workspaceId=workspace"),
+        ),
+      );
+    expect((await request("workspaceId=foreign", cookie)).status).toBe(403);
+    const before = await reports();
+    await seed(
+      db,
+      (q) =>
+        q.orm.update(q.t.workItem).set({ ownerUserId: "admin" }).where(eq(q.t.workItem.id, itemId)),
+      (q) =>
+        q.orm.insert(q.t.agentUsage).values({
+          ...turn,
+          id: "second-owner",
+          commandId: "second-owner",
+          ownerUserId: "admin",
+          costMicros: 99000n,
+          currency: "USD",
+        }),
+      (q) =>
+        q.orm.insert(q.t.infraCost).values({
+          ...infra,
+          itemId: otherMemberItemId,
+          ownerUserId: "admin",
+          amountMicros: 98000n,
+        }),
+    );
+    expect(await reports()).toEqual(before);
+    for (const item of ["PAS-2", otherMemberItemId, foreignItemId]) {
+      expect(await own("group=project&item=" + item)).toMatchObject({
+        entries: [],
+        total: { agent: { turns: 0 }, runner: { micros: 0 }, vm: { micros: 0 } },
+      });
+    }
+    const paid = (await (await request("group=member&billing=paid")).json()) as CostsResponse;
+    expect(paid.entries.find((row) => row.key === "member")).toMatchObject(projects.total);
+    expect(paid.total).toMatchObject({
+      agent: { turns: 6 },
+      runner: { micros: 99800 },
+      vm: { micros: 600 },
+    });
   } finally {
     await fixture.close();
   }

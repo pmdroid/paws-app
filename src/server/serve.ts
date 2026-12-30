@@ -838,6 +838,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         return send(sourceContracts.identities, 200, { sources });
       }
       const privileged =
+        path === runnerContracts.list.path ||
+        (path.startsWith("/api/runners/") &&
+          path !== ISSUE_VMS_PATH &&
+          path !== "/api/runners/models" &&
+          path !== "/api/runners/agent-accounts" &&
+          !path.startsWith("/api/runners/agent-accounts/")) ||
         (path.startsWith("/api/settings/") &&
           !(
             (path === ISSUE_VM_MEMBERS_PATH ||
@@ -1549,7 +1555,13 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
     ...(principal === undefined ? {} : { viewerId: principal.userId }),
     ...(principal === undefined
       ? {}
-      : { viewer: { workspaceId: principal.workspaceId, userId: principal.userId } }),
+      : {
+          viewer: {
+            workspaceId: principal.workspaceId,
+            userId: principal.userId,
+            admin: isWorkspaceAdmin(principal.role),
+          },
+        }),
     ...(workspace === undefined ? {} : { trustedOrigin: workspace.origin }),
     ...(issueStarts && startsFor !== undefined
       ? {

@@ -310,7 +310,7 @@ function cacheKey(
   if (perViewer)
     parts.push(
       options.viewer
-        ? [options.viewer.workspaceId, options.viewer.userId]
+        ? [options.viewer.workspaceId, options.viewer.userId, options.viewer.admin === true]
         : (options.viewerId ?? null),
     );
   return JSON.stringify(parts);
