@@ -1,7 +1,7 @@
 import { FileText, Lock } from "lucide-react";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import { SETUP_PROVIDERS } from "../../../plugins/shipped";
-import { trackerSetupRegistration } from "../../../onboarding/registration";
+import { trackerSetupRegistration } from "../../../dashboard-links";
 import type { Entry } from "./plugin-settings";
 import { Field, shownFields, type Values } from "./plugin-fields";
 import { PluginActionBar, stateLabels } from "./plugin-actions";

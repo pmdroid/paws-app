@@ -1,7 +1,7 @@
 import { appRegistration } from "./github-url";
 import { useState } from "react";
 import { Button } from "./ui/button";
-import { trackerRegistration } from "../../../onboarding/registration";
+import { trackerRegistration } from "../../../dashboard-links";
 
 function useCopyFeedback(url: string) {
   const [feedback, set] = useState({ url, text: "" });

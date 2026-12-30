@@ -166,6 +166,8 @@ test("only invited GitHub accounts sign in, and a revoked member is refused", as
   expect(stranger.status).toBe(403);
   expect(stranger.cookie).toBeNull();
   expect(stranger.body).toContain("stranger has not been invited");
+  expect(stranger.body).toContain("This account has no invitation");
+  expect(stranger.body).toContain('href="/auth/github"');
 
   const invited = await f.api(cookie, "POST", "/api/workspaces/invites", { login: "@Invited-Dev" });
   expect(invited.status).toBe(200);
@@ -360,6 +362,10 @@ test("GitHub App setup requires the private link, matching origin and valid fiel
   expect(form?.status).toBe(200);
   expect(form?.headers.get("cache-control")).toBe("no-store");
   const html = await form!.text();
+  expect(html).toContain('class="paws-guide"');
+  expect(html).toContain("callback_urls%5B%5D=");
+  expect(html).toContain("webhook_active=false");
+  expect(html).not.toContain(ORIGIN + "/webhooks/github");
   for (const field of ["appId", "clientId", "clientSecret", "webhookSecret", "privateKeyPem"])
     expect(html).toContain('name="' + field + '"');
   expect((await post({ token: "wrong" })).status).toBe(403);

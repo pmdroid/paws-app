@@ -71,7 +71,7 @@ function* authorizedSteps(q: Q, actor: Actor, repository: string): Steps<boolean
   return (yield* memberRepositoriesSteps(q, workspaceId, userId)).includes(repository);
 }
 
-// The tracker identifies a project. Only the active workspace member can authorize its code target.
+// Security: The tracker identifies a project. Only the active workspace member can authorize its code target.
 export function* projectTargetSteps(
   q: Q,
   actor: Actor,
@@ -114,7 +114,7 @@ function* applySteps(
   now: number,
 ): Steps<{ error: string; status: 403 | 409 } | { body: unknown }> {
   const { workspaceId, userId } = actor;
-  // Serialize writes per installation, including the first write before a settings row exists.
+  // Why: The first concurrent writes have no settings row to lock yet.
   const install = yield* issueSourceInstallSteps(q, workspaceId, page.source, !!edit);
   if (
     !install ||

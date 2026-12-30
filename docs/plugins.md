@@ -99,8 +99,8 @@ These plugins have their own packages:
 The ones that this Paws doesn't have yet are listed under **Available** in **Workspace › Plugins**. Select **Install** next to each plugin that you want, and [restart Paws](#restart-paws) once if the page asks for it. The page says where a plugin comes from:
 
 - **A version alone:** the package comes from npm, and its checksum has to match the one that this Paws knows.
-- **Built from this Paws' source:** the plugin isn't on npm yet, and Paws runs from a clone of this repository. Paws builds the plugin from the folder in that clone, with the same code that Paws itself runs from. Building takes a few seconds. After you pull new commits or change the plugin's folder, [update it](#update-a-plugin) to build it again.
-- **Install it from a file:** the plugin isn't on npm yet, and Paws runs from a package without its source. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
+- **Built from this Paws' source** means the plugin comes from the same revision as Paws. The Linux executable carries prebuilt packages for plugins without pinned npm releases. Install them offline under **Available**. A source checkout builds the plugin on demand. [Update it](#update-a-plugin) after upgrading Paws.
+- **Install it from a file** appears when neither a compatible release nor a local package is available. [Build the file](#build-our-plugins-as-files) on a computer with a clone.
 
 ### Build our plugins as files
 

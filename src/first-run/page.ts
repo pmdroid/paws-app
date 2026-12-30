@@ -1,6 +1,5 @@
 import { SETUP_PROVIDERS } from "../plugins";
-import { readFileSync } from "node:fs";
-import { assetPath } from "../assets";
+import { assetPath, dashboardStylesheet } from "../assets";
 
 const assets = "src/dashboard/dist/assets/";
 export function bootstrapAsset(path: string) {
@@ -10,8 +9,7 @@ export function bootstrapAsset(path: string) {
       headers: { "content-type": "text/javascript; charset=utf-8" },
     });
   if (name === "theme.css") {
-    const html = readFileSync(assetPath("src/dashboard/dist/index.html"), "utf8");
-    const file = html.match(/href="assets\/(app-[a-f0-9]+\.css)"/)?.[1];
+    const file = dashboardStylesheet();
     if (file) return new Response(Bun.file(assetPath(assets + file)));
   }
   if (["onboarding.svg", "inter.woff2", "geist-mono.woff2"].includes(name))

@@ -1,3 +1,4 @@
+import { MOVED_PLUGINS } from "../src/plugins";
 import { mkdtempSync, copyFileSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -111,11 +112,46 @@ try {
     onboarding: { resumeAt: string };
   };
   if (details.onboarding?.resumeAt !== "agents") throw new Error("Local setup lost progress");
+  const route = "/api/settings/plugin-packages";
+  const catalog = (await (await paws.request(route)).json()) as {
+    moved: { package: string; source: string | null }[];
+    available: {
+      package: string;
+      id: string;
+      kind: string;
+      source: string | null;
+      providers?: { id: string; source: string | null }[];
+    }[];
+  };
+  const offered = [...catalog.available, ...catalog.moved];
+  for (const entry of MOVED_PLUGINS) {
+    const plugin = offered.find((p) => p.package === entry.package);
+    if (!plugin?.source) throw new Error("Missing setup package: " + entry.package);
+  }
+  const agent = catalog.available.find((p) => p.kind === "agent-provider" && p.source === "clone");
+  if (agent) {
+    const provider = agent.providers?.find((p) => p.source === "clone");
+    if (!provider) throw new Error("No bundled inference provider");
+    const install = await paws.request(route, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ package: agent.package, source: agent.source, provider: provider.id }),
+    });
+    if (!install.ok) throw new Error("Offline installation failed: " + (await install.text()));
+  }
   const pressed = await paws.request("/api/settings/restart", { method: "POST" });
   if (pressed.status !== 202) throw new Error(`Restart was refused: ${await pressed.text()}`);
   await starts(2);
   if ((await fetch("http://127.0.0.1:18787/dashboard")).status !== 200)
     throw new Error("Dashboard did not come back after a restart");
+  if (agent) {
+    const ready = await openLocalPaws({ port: 18787 });
+    const active = (await (await ready.request("/api/agents")).json()) as {
+      agents: { id: string }[];
+    };
+    if (!active.agents.some((a) => a.id === agent.id))
+      throw new Error("Bundled agent missing after restart");
+  }
   server.kill("SIGTERM");
   if ((await server.exited) !== 0) throw new Error("Paws did not stop after a restart");
 } finally {

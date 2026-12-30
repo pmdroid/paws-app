@@ -20,6 +20,14 @@ Open the private link on the installing computer within 15 minutes. On a remote 
 
 If you close the tab before choosing access, restart setup for a fresh link. Use `systemctl --user restart paws-personal.service` for a packaged personal installation or `sudo systemctl restart paws.service` for a team. After choosing access, return to the dashboard or use the team setup link to finish GitHub sign-in. Existing installations use their usual upgrade and sign-in process.
 
+## Finish setup
+
+Pick Local to start work in the dashboard, GitHub for repositories and pull requests, or Linear to delegate issues. Choose delivery before connecting each provider. Leave public delivery off for a private installation. [Webhook setup](webhook-address.md) covers the separate listener, Tailscale Funnel and verification.
+
+Install the plugins you want. You can defer agent sign-in and runner preparation. Keep the tab open if Paws asks to restart. Finish opens **Projects**, even when the workspace has no repositories. Select **Add project** to inspect a folder or repository. Review any proposed policy changes before creating a setup branch or pull request.
+
+Invited members sign in with the invited GitHub account. The member guide shows their workspace, personal connections and access. It can be resumed from Overview. A member can enter the workspace with no VM allowance or agent account.
+
 ## Settings of a person and of the workspace
 
 **Settings** has what counts only for you: **Account**, **Agent accounts**, **Connections** and **VM costs**. **VM costs** only shows: your own VMs, how many you have in use and can have at once, and what they cost this month. **Workspace** has what counts for everyone. Only admins can open it:

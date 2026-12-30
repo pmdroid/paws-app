@@ -20,7 +20,12 @@ import {
 } from "../db";
 import { refreshStoredSecrets } from "../credentials";
 import { GITHUB_APP_RECORD, type GitHubAppFields } from "../config";
-import { githubSetupPage, githubSetupFields, githubSetupForm } from "../onboarding";
+import {
+  invitationRefused,
+  githubSetupPage,
+  githubSetupFields,
+  githubSetupForm,
+} from "../onboarding";
 import type { GitHubAppClient } from "./github-identity";
 import { journalCaught } from "../journal";
 import { ADMIN_LINK_PATH } from "./admin-link";
@@ -413,10 +418,11 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
           now: now(),
         });
         if (signedIn.outcome === "revoked") throw new WorkspaceAccessRevoked();
-        if (signedIn.outcome === "not-invited")
-          return refuse(
-            `${result.user.login} has not been invited to this Paws workspace. Ask a workspace admin to invite your GitHub account.`,
-          );
+        if (signedIn.outcome === "not-invited") {
+          const refused = invitationRefused(result.user.login);
+          refused.headers.append("set-cookie", CLEAR_LOGIN_COOKIE);
+          return refused;
+        }
         userId = signedIn.userId;
       }
       return await openDashboard(request, { userId, workspaceId: workspace.id }, result.mcp);

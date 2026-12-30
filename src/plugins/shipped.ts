@@ -25,6 +25,7 @@ export type MovedPlugin = Readonly<{
   release: Readonly<{ version: string; integrity: string }> | null;
   /* Why: A plugin that isn't installed can't say which others it works with, and an agent needs a provider from its first turn. */
   setup?: "host" | "tracker";
+  setupIcon?: "burst" | "code" | "frame";
   usualProvider?: string;
   agents?: readonly string[];
 }>;
@@ -144,6 +145,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Claude",
     package: "@pmdroid/paws-plugin-claude",
     release: null,
+    setupIcon: "burst",
     usualProvider: "anthropic",
   },
   {
@@ -152,6 +154,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "Codex",
     package: "@pmdroid/paws-plugin-codex",
     release: null,
+    setupIcon: "code",
     usualProvider: "openai",
   },
   {
@@ -160,6 +163,7 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     label: "OpenCode",
     package: "@pmdroid/paws-plugin-opencode",
     release: null,
+    setupIcon: "frame",
     usualProvider: "opencode-console",
   },
   {

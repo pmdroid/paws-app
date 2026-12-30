@@ -294,7 +294,21 @@ export function RunnerSetup({
       </label>
       {choice === "later" ? (
         <div className="guide-note">
-          <Server size={17} />
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <rect x="3" y="3" width="18" height="7" rx="1" />
+            <rect x="3" y="14" width="18" height="7" rx="1" />
+            <path d="M7 6.5h1M7 17.5h1" />
+          </svg>
           You can add a runner from Projects when you’re ready to run a task.
         </div>
       ) : (

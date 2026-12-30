@@ -22,7 +22,7 @@ type Access = Pick<CodeHost, "gitAccess" | "repositories"> & {
   changes: Pick<CodeHost["changes"], "open">;
 };
 
-// Make a temporary bare copy. Never check out, run hooks or execute a project's checks here.
+// Security: Make a temporary bare copy. Never check out, run hooks or execute a project's checks here.
 export async function hostedPolicy(
   input: Request,
   host: Access,

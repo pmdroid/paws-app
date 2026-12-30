@@ -1,4 +1,4 @@
-import { Check, Server, CodeXml } from "lucide-react";
+import { Check, Server, Code2 } from "lucide-react";
 import { Delivery, NetworkDetails } from "./onboarding-delivery";
 import { routeHref } from "./route";
 import { useEffect, useRef, useState } from "react";
@@ -629,7 +629,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               </>
             ) : (
               <>
-                <CodeXml size={18} />
+                <Code2 size={18} />
                 Code &amp; issues
               </>
             )
@@ -691,7 +691,7 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
                 <>
                   <Account viewer={viewer} />
                   <div className="guide-row">
-                    <CodeXml size={19} aria-hidden="true" />
+                    <Code2 size={19} aria-hidden="true" />
                     <div>
                       <strong>Commit credit</strong>
                       <small>{viewer.credit ?? "No verified identity"}</small>
@@ -757,9 +757,11 @@ function Walkthrough({ guide, dismiss }: { guide: Guide; dismiss: () => void }) 
               <button
                 className="guide-quiet"
                 disabled={busy}
-                onClick={() => (previous && !action?.check ? void save(previous) : close())}
+                onClick={() =>
+                  previous && step !== "agents" && !action?.check ? void save(previous) : close()
+                }
               >
-                {previous && !action?.check ? "Back" : "Set up later"}
+                {previous && step !== "agents" && !action?.check ? "Back" : "Set up later"}
               </button>
               {provider && submitReady && (
                 <button type="submit" form="setup-plugin-form" className="guide-quiet guide-save">
