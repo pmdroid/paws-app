@@ -98,7 +98,8 @@ export async function waitingForRunnerSlot(
     return false;
   const runId = item.currentRunId ?? "";
   const now = state.now();
-  if (await state.store.run((q) => capacityWaitReadySteps(q, runId, waited, now))) return false;
+  if (await state.store.run((q) => capacityWaitReadySteps(q, runId, waited, now, item.id)))
+    return false;
   const next = { ...waited, attempt: waited.attempt + 1 };
   job = (await beforePark?.()) ?? job;
   const delayMs = runnerWaitMs(state, next, job.queue === JOB_KIND.resume);
