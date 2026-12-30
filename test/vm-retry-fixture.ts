@@ -17,6 +17,7 @@ import {
 } from "../src/issue-vm";
 import { askSteps } from "../src/loop/operations";
 import { questionEffects } from "../src/loop/question-effects";
+import { runnerWaitQuestionSteps } from "../src/loop/runner-wait";
 import { vmRetryQuestionSteps } from "../src/loop/vm-retry";
 import { answerSteps } from "../src/questions";
 import { seedWork } from "./runner-rows";
@@ -45,13 +46,11 @@ export async function vmRetry(db: Db, legacy = false, closeout = false) {
     yield* markIssueVmAwakeSteps(q, { id, now: NOW });
     if (closeout) {
       yield* applyWorkItemEventSteps(q, itemId, "turn_ended", { now });
-      return (yield* askSteps(
-        q,
-        { itemId, sessionId, runId },
-        "runner-wait",
-        "Retry in a new VM, or keep waiting?",
-        { options: [RETRY_NEW_VM, "Keep waiting"], now },
-      )).question;
+      const { body, options } = yield* runnerWaitQuestionSteps(q, itemId, runId, 30);
+      return (yield* askSteps(q, { itemId, sessionId, runId }, "runner-wait", body, {
+        options,
+        now,
+      })).question;
     }
     const { body, options } = yield* vmRetryQuestionSteps(q, itemId);
     if (legacy) options[1] = "Retry on another runner";

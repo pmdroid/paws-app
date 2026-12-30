@@ -71,13 +71,15 @@ for (const restart of [false, true])
     try {
       const w = await vmRetry(db, false, true);
       const before = await w.latest();
+      expect(w.question.options).toEqual(["Retry in a new VM", "Keep waiting"]);
+      expect(w.question.body).toContain("checkpoint aaaaaaaa. Later changes may be lost.");
       if (restart) await recoverOnStartup(db, NOW + 2);
       expect((await w.answer()).status).toBe("answered");
       expect(await w.latest()).toMatchObject({ id: before!.id, state: "deleting" });
       expect(await w.item()).toMatchObject({
         state: "verifying",
         currentRunId: w.runId,
-        checkpoint: { wipCommit: "a".repeat(40) },
+        checkpoint: { phase: "verifying", wipCommit: "a".repeat(40) },
       });
       expect(
         (await listJobs(db)).filter((j) => j.queue === JOB_KIND.reverify && j.status === "pending"),
