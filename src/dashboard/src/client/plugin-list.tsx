@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Box, Bot, CodeXml, Link2, Server, Webhook, ShieldCheck, ChevronRight } from "lucide-react";
+import { Box, Bot, Code2, Link2, Server, Webhook, ShieldCheck, ChevronRight } from "lucide-react";
 import { pluginHref } from "./route";
 import { groupPlugins, pluginKindLabel } from "./plugin-groups";
 import {
@@ -76,7 +76,7 @@ export function PluginList({
                 {
                   "agent-provider": Bot,
                   "issue-provider": Link2,
-                  "code-host": CodeXml,
+                  "code-host": Code2,
                   stage: ShieldCheck,
                   "vm-provider": Server,
                   "event-source": Webhook,
