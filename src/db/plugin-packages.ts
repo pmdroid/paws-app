@@ -1,4 +1,17 @@
-import { and, asc, eq, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import { journalCaught } from "../journal";
@@ -49,6 +62,21 @@ export function* pluginPackageSteps(q: Q, name: string, version: string) {
         .select()
         .from(p)
         .where(and(eq(p.package, name), eq(p.version, version))),
+    )) ?? null
+  );
+}
+
+/* Why: The version that runs or starts next. A stored version before it never writes again. */
+export function* newestPluginPackageSteps(q: Q, name: string) {
+  const p = q.t.pluginPackage;
+  return (
+    (yield* q.one(
+      q.orm
+        .select({ manifest: p.manifest, sha256: p.sha256 })
+        .from(p)
+        .where(eq(p.package, name))
+        .orderBy(desc(p.installedAt))
+        .limit(1),
     )) ?? null
   );
 }

@@ -4,6 +4,7 @@ export { skillFiles } from "./extension-parts";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
 export { createPluginPackages } from "./install";
+export type { PluginManifest } from "./manifest";
 export { createNamedPluginInstall } from "./named";
 export {
   createFakeNpmRegistry,
@@ -12,6 +13,7 @@ export {
   type NpmRegistry,
   type RegistryFetch,
 } from "./registry";
+export { checkRow, rowHash } from "./rows";
 export { shownPlugins, storedExtensionsSteps } from "./shown";
 export {
   missingStage,
