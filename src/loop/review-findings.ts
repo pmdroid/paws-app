@@ -1,5 +1,6 @@
 import { bugClass, reviewRecordsAt } from "../closeout";
-import { findingPlace, repositoryIdOf } from "../core";
+import type { ReviewCompletedEvent } from "../plugins";
+import { findingPlace, repositoryIdOf, reviewFindingKey } from "../core";
 import {
   acceptedCloseoutReviewsSteps,
   getWorkItemRepositorySteps,
@@ -79,4 +80,40 @@ async function recordRun(
       reviewed,
     }),
   );
+}
+
+export async function acceptedReviewEvent(
+  store: Db,
+  input: {
+    itemId: string;
+    head: string;
+    version: number;
+    now: number;
+    repository: string;
+    pawsRoot: string;
+  },
+): Promise<ReviewCompletedEvent | null> {
+  const { itemId, head, version, repository } = input;
+  const accepted = await store.run((q) => acceptedCloseoutReviewsSteps(q, itemId, head));
+  if (!accepted || accepted.head !== head || !accepted.reviews.length) return null;
+  const records = await reviewRecordsAt(accepted.taskId, head, input.pawsRoot);
+  const findings = nonBlockingFindings(accepted.reviews, records);
+  if (!findings.length) return null;
+  return {
+    name: "review.completed",
+    id: Bun.SHA256.hash(JSON.stringify([itemId, head, version]), "hex"),
+    repository,
+    itemId,
+    head,
+    occurredAtMs: input.now,
+    truncated: findings.length > 100,
+    findings: findings.slice(0, 100).map(({ reviewId, severity, location, explanation, why }) => ({
+      key: Bun.SHA256.hash(reviewFindingKey({ repository, location, text: explanation }), "hex"),
+      review: reviewId,
+      severity,
+      location: location.slice(0, 500),
+      explanation: explanation.slice(0, 1000),
+      why,
+    })),
+  };
 }

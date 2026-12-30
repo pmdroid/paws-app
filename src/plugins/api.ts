@@ -852,6 +852,7 @@ export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-respo
 export type * from "./vm-api";
 
 export type * from "./stage-api";
+export type * from "./rulecheck-api";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";

@@ -26,7 +26,7 @@ describe("dashboard route coverage", () => {
     const unmapped = sourceRoutes(ROOT)
       .filter(
         ({ file, path }) =>
-          file !== "src/server/hoot-integration.ts" || path !== "/auth/paws/callback",
+          file !== "src/server/app-configuration.ts" || path !== "/auth/paws/callback",
       )
       .filter(
         (route) =>

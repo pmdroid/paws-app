@@ -1,3 +1,4 @@
+import { RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CheckView, RepositoryChecksView } from "../repository-checks";
 import { journalCaught } from "../journal";
@@ -140,7 +141,7 @@ function Checks({ name }: { name: string }) {
       )}
       {value?.rulecheck && (
         <p>
-          Rulecheck also reads the rules in <code>.rulecheck/rules</code>
+          {RULECHECK_RESULT_LABEL} also reads the rules in <code>.rulecheck/rules</code>
           {value.rulecheck === "enforce"
             ? ", and work waits until it passes."
             : " and reports what it finds, without holding work."}

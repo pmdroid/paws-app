@@ -6,6 +6,8 @@ import { join } from "node:path";
 import {
   createAgentAccount,
   commitIssueProviderEventsSteps,
+  changeWorkspaceWebhooksSteps,
+  workspaceWebhooksSteps,
   issueProviderEventKey,
   issueProviderEventSteps,
   openVmAllocationsSteps,
@@ -102,6 +104,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
   expect(await first.failing()).toEqual([]);
   expect(JSON.stringify(await first.read("/api/settings/issue-sources"))).not.toContain("Jira");
   expect((await first.hoot()).status).toBe(404);
+  expect(await first.read("/api/settings/webhooks")).toMatchObject({ receiverHints: [] });
   const { workspaceId, userId } = first.session;
   const digest = sha(["paws-hoot-token-v3", workspaceId, CALLBACK, TOKEN].join("\0"));
   const now = Date.now();
@@ -141,6 +144,21 @@ test("Paws starts without the packages of plugins in use, names each one, and go
         .values({ workspaceId, repositories: '["acme/web"]' }),
     );
     yield* putHootStateSteps(q, "grant", sha(GRANT), grant, now);
+    yield* changeWorkspaceWebhooksSteps(q, workspaceId, () => ({
+      rows: [
+        {
+          id: "existing-subscription",
+          url: "https://hoot.example.test/webhook",
+          projectId: null,
+          events: ["pull_request.merged"],
+          revision: 2,
+          enabled: true,
+          verified: true,
+          encryptedSecret: "sealed",
+        },
+      ],
+      value: null,
+    }));
     yield* setIssueSourceValueSteps(q, "jira", "value", "account", JIRA, now);
     const event = { instance: "jira", eventId: "label", externalId: "10001", key: "PAS-7" };
     yield* commitIssueProviderEventsSteps(
@@ -164,6 +182,7 @@ test("Paws starts without the packages of plugins in use, names each one, and go
     PAWS_HOOT_TOKEN_SHA256: digest,
   };
   const without = await running(env);
+  expect(await without.read("/api/settings/webhooks")).toMatchObject({ receiverHints: [] });
   const named = (await without.failing()).map(({ detail }) => detail).join("\n");
   for (const name of ["jira", "github-issues", "hoot"])
     expect(named).toContain(`install @pmdroid/paws-plugin-${name}`);
@@ -182,6 +201,20 @@ test("Paws starts without the packages of plugins in use, names each one, and go
 
   await installFromSource(home, ["jira", "github-issues", "hoot"]);
   const installed = await running(env);
+  expect(await installed.read("/api/settings/webhooks")).toMatchObject({
+    receiverHints: [{ invite: expect.stringContaining("Hoot") }],
+  });
+  expect(
+    await installed.paws.store.run((q) => workspaceWebhooksSteps(q, workspaceId)),
+  ).toMatchObject([
+    {
+      id: "existing-subscription",
+      enabled: true,
+      verified: true,
+      revision: 2,
+      encryptedSecret: "sealed",
+    },
+  ]);
   // Why: This home has no GitHub plugin, which GitHub Issues works through.
   expect(
     (await installed.failing())
