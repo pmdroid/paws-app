@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
+import { readAlerts } from "../src/alerts";
 import { FakeClock } from "../src/core";
 import {
   JobLoop,
@@ -40,7 +41,7 @@ import {
   sessionPageActs,
   type SessionMirrorActs,
 } from "../src/session-mirror";
-import { askPg, openQuestionPg } from "./questions";
+import { answerQuestionPg, askPg, cancelItemQuestionsPg, openQuestionPg } from "./questions";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { wireSources } from "./wire-sources";
@@ -364,6 +365,121 @@ describe("the session mirror contract", () => {
   });
 });
 
+describe("question delivery", () => {
+  const alerts = async () =>
+    (await readAlerts(db, clock)).filter((alert) => alert.id === "question_not_delivered");
+  const calls = () =>
+    provider.sessionMirror.deliveries.filter((event) => event.kind === "question_opened");
+
+  async function failQuestion() {
+    const { mirror } = await paws();
+    await mirror.sync();
+    const item = await sourcedItem("pending-question");
+    await applyWorkItemEvent(db, item.id, "blocking_question");
+    await mirror.deliver();
+    const { question } = await askPg(
+      db,
+      { itemId: item.id, runId: null, sessionId: item.sessionId },
+      "agent",
+      "Which colour?",
+      { now: clock },
+    );
+    for (let attempt = 0; attempt < MAX_MIRROR_DELIVERY_ATTEMPTS; attempt++) {
+      clock += 600_000;
+      provider.sessionMirror.failures.push(new Error("Tracker offline"));
+      await mirror.deliver();
+    }
+    expect(calls()).toHaveLength(MAX_MIRROR_DELIVERY_ATTEMPTS);
+    return { mirror, item, question };
+  }
+
+  test("an exhausted question stays visible until one successful ten-minute retry", async () => {
+    const { mirror, item } = await failQuestion();
+    expect(await alerts()).toMatchObject([
+      { severity: "warning", detail: expect.stringContaining("Tracker offline") },
+    ]);
+    expect((await sessionTimeline(db, item.id)).questions[0]).toMatchObject({
+      undeliveredTo: fakeIssueProviderDefinition.name,
+    });
+    await says(item.id, "thought", "Still here");
+    clock += 599_999;
+    await mirror.deliver();
+    expect(shown(item.sessionId).at(-1)).toMatchObject({ kind: "thought", body: "Still here" });
+    expect(calls()).toHaveLength(10);
+    clock++;
+    provider.sessionMirror.failures.push(new Error("Still offline"));
+    await mirror.deliver();
+    expect(calls()).toHaveLength(11);
+    const last = (await alerts())[0]!;
+    expect(last.detail).toContain("Still offline");
+    expect(last.count).toBe(1);
+    clock += 600_000;
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const send = provider.sessionMirror.deliver;
+    provider.sessionMirror.deliver = async (event, options) => {
+      started.resolve();
+      await finish.promise;
+      await send(event, options);
+    };
+    const retry = mirror.deliver();
+    await started.promise;
+    try {
+      expect(await alerts()).toMatchObject([{ count: 1, detail: last.detail }]);
+    } finally {
+      finish.resolve();
+      await retry;
+    }
+    clock += 600_000;
+    await mirror.deliver();
+    expect(new Set(calls().map((event) => event.eventId)).size).toBe(1);
+    expect(shown(item.sessionId).filter((event) => event.kind === "question_opened")).toHaveLength(
+      1,
+    );
+    expect(await alerts()).toEqual([]);
+    expect((await sessionTimeline(db, item.id)).questions[0]).not.toHaveProperty("undeliveredTo");
+  });
+
+  test.each(["answer", "cancel"])("%s in Paws prevents another attempt", async (action) => {
+    const { mirror, item, question } = await failQuestion();
+    if (action === "answer")
+      await answerQuestionPg(db, question.id, {
+        answer: "blue",
+        answeredBy: "paws:user-2",
+        now: clock,
+      });
+    else await cancelItemQuestionsPg(db, item.id, clock);
+    clock += 600_000;
+    await mirror.deliver();
+    expect(calls()).toHaveLength(10);
+    expect(await alerts()).toEqual([]);
+    expect((await sessionTimeline(db, item.id)).questions[0]).not.toHaveProperty("undeliveredTo");
+  });
+
+  test("later events pass a question between attempts and a slow recovery raises no alert", async () => {
+    const { mirror } = await paws();
+    await mirror.sync();
+    const item = await sourcedItem("temporary");
+    await mirror.deliver();
+    await askPg(
+      db,
+      { itemId: item.id, sessionId: item.sessionId, runId: null },
+      "agent",
+      "Which?",
+      { now: clock },
+    );
+    provider.sessionMirror.failures.push(new Error("Retry"));
+    await says(item.id, "thought", "Continuing");
+    await mirror.deliver();
+    expect(shown(item.sessionId).at(-1)).toMatchObject({ kind: "thought", body: "Continuing" });
+    expect(await alerts()).toEqual([]);
+    clock += 5_000;
+    await mirror.deliver();
+    expect(shown(item.sessionId).at(-1)?.kind).toBe("question_opened");
+    expect(await alerts()).toEqual([]);
+  });
+});
+
 describe("a failing mirror", () => {
   test("a mirror that fails every call does not delay or fail the work item", async () => {
     const { mirror, intake } = await paws();
@@ -418,9 +534,12 @@ describe("a failing mirror", () => {
       await mirror.deliver();
     }
     const given = await stored(item.sessionId);
-    expect(given.map((record) => record.outcome)).toEqual(given.map(() => "failed"));
+    expect(given.find((record) => record.kind === "question_opened")?.outcome).toBe("skipped");
+    expect(given.map((record) => record.outcome)).toEqual(
+      given.map((record) => (record.kind === "question_opened" ? "skipped" : "failed")),
+    );
     expect(given.map((record) => record.attempts)).toEqual(
-      given.map(() => MAX_MIRROR_DELIVERY_ATTEMPTS),
+      given.map((record) => (record.kind === "question_opened" ? 0 : MAX_MIRROR_DELIVERY_ATTEMPTS)),
     );
     expect((await getWorkItem(db, item.id))!.state).toBe("cancelled");
   });

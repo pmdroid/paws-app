@@ -35,7 +35,9 @@ function questionNeed(question: OverviewQuestion, title: string): NeedsYou {
   return {
     itemId,
     title,
-    reason,
+    reason: question.undeliveredTo
+      ? `Not delivered to ${question.undeliveredTo} · ${reason}`
+      : reason,
     searchDetail: linkAsk?.detail,
     action: linkAsk ? LINK_ASK_ACTIONS[linkAsk.kind] : "Answer question",
     href: `${routeHref({ view: "issues", id: itemId })}#${anchor}`,

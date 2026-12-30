@@ -2,6 +2,7 @@ import type { WorkBrief } from "../../../core";
 import {
   itemMirroredSteps,
   itemQuestionRowsSteps,
+  questionDeliverySteps,
   itemTrackerSessionSteps,
   sessionActivitySteps,
   trackerLabel,
@@ -54,6 +55,10 @@ export function* sessionTimelineSteps(
     (start === null || start.startedAt !== null) &&
     (item.state !== "merged" || issue === null);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
+  const delivery = yield* questionDeliverySteps(
+    q,
+    questions.filter((question) => question.status === "open").map((question) => question.id),
+  );
   const members = questions.some((question) => question.answeredBy !== null)
     ? yield* workspaceMemberNamesSteps(q, null)
     : [];
@@ -85,6 +90,9 @@ export function* sessionTimelineSteps(
     })),
     questions: questions.map((question) => ({
       id: question.id,
+      ...(delivery.has(question.id)
+        ? { undeliveredTo: delivery.get(question.id)!.undeliveredTo }
+        : {}),
       body: question.body,
       status:
         question.cancelledAt !== null || !QUESTION_STATUSES.has(question.status)

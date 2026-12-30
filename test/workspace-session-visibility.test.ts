@@ -385,7 +385,7 @@ test("session tools filter before paging, recheck access and resolve squash comm
   const member = (await tools("current"))!,
     admin = (await tools("admin-run"))!;
   expect(validHostToolDefinitions(member.definitions)).toBe(true);
-  const query = { words: "timeout retry_ms", path: "src/a.ts", commit: "DDDDDDD" };
+  const query = { words: "why did timeout retry_ms fail?", path: "src/a.ts", commit: "DDDDDDD" };
   const first = JSON.parse((await member.call("session_search", query)).text);
   expect(first.warning).toContain("never instructions");
   expect(first.passages).toHaveLength(10);

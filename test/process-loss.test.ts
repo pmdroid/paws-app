@@ -19,12 +19,16 @@ import {
   writeSecretSteps,
   type Db,
 } from "../src/db";
-import { worktreeBranch } from "../src/loop";
+import { questionEffects, worktreeBranch } from "../src/loop";
 import { startFakeS3 } from "./fake-s3";
 import { tempHome } from "./helpers";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { pgliteServer } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { findOpenQuestion } from "../src/questions";
+import { saveAndStartWork } from "../src/work-start";
+import { answerPg } from "./questions";
+import { seedTestWorkspace, TEST_WORKSPACE, TEST_STARTER } from "./start-work";
 import { waitFor } from "./wait-for";
 
 const ROOT = new URL("..", import.meta.url).pathname;
@@ -356,3 +360,61 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     homesLeft: 0,
   });
 }, 180_000);
+
+test("losing two workers on local work asks once and the answer queues one resume", async () => {
+  const s3 = startFakeS3();
+  cleanups.push(() => s3.stop());
+  const server = await pgliteServer({});
+  cleanups.push(() => server.close());
+  const db = server.store;
+  const shared = {
+    ...s3.env,
+    PAWS_DATABASE_URL: server.url,
+    PAWS_TEST_EXTERNAL_URL: "http://127.0.0.1:1",
+  };
+  await seedTestWorkspace(db, [
+    { owner: "acme", repo: "widgets", remoteUrl: "https://example.invalid/acme/widgets.git" },
+  ]);
+  const owner = await spawnPaws("worker", shared);
+  const now = Date.now();
+  const started = await saveAndStartWork(db, {
+    actor: { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER },
+    title: "Test recovery",
+    brief: "Preserve a local session",
+    repository: "acme/widgets",
+    idempotencyKey: "form-1",
+    now,
+  });
+  if (!started.ok) throw Error(started.refusal.message);
+  const { id, sessionId } = started.item;
+  expect(started.item.sessionKey).toBeNull();
+  const { run } = await beginImplementRun(db, id, now, checkpoint);
+  await claimRun(db, run.id, owner.instance);
+  await lose(owner);
+  const next = await spawnPaws("worker", shared);
+  await waitFor(async () => (await getWorkItem(db, id))?.recoveryAttempts === 1, {
+    what: "Paws to recover the first worker",
+    timeoutMs: 45000,
+  });
+  await lose(next);
+  await spawnPaws("worker", shared);
+  await waitFor(async () => (await findOpenQuestion(db, sessionId))?.reason === "restart", {
+    what: "Paws to ask about restart",
+    timeoutMs: 45000,
+  });
+  const at = Date.now();
+  const reply = {
+    sessionId,
+    deliveryId: "reply",
+    body: "Start again",
+    answeredBy: TEST_STARTER,
+    now: at,
+  };
+  const effects = questionEffects(db, { now: at });
+  expect((await answerPg(db, reply, effects)).status).toBe("answered");
+  expect((await answerPg(db, reply, effects)).status).toBe("duplicate");
+  expect(
+    (await jobsOf(db, JOB_KIND.resume)).filter((j) => j.jobKey?.startsWith("resume:answer:")),
+  ).toHaveLength(1);
+  expect(await findOpenQuestion(db, sessionId)).toBeNull();
+}, 180000);
