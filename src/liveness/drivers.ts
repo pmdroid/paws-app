@@ -5,6 +5,7 @@ import {
   type Job,
   itemDriverFactsSteps,
   itemPhaseSourcesSteps,
+  listWaitsSteps,
   listLastWorkItemEventTimesSteps,
   listPolicyOutagesSteps,
   listStartupPausesSteps,
@@ -78,6 +79,7 @@ export function* itemDriversSteps(
   const items: ItemDriver[] = [];
   const ids = yield* unfinishedItemIdsSteps(q, options.workspaceId);
   if (!ids.length) return { counts, items };
+  const records = Map.groupBy(yield* listWaitsSteps(q, ids), (row) => row.itemId);
   const sources = yield* itemPhaseSourcesSteps(q, ids, now);
   const { jobs, questions, checks } = yield* itemDriverFactsSteps(q, ids, now);
   const failed = yield* questionDeliverySteps(
@@ -134,6 +136,16 @@ export function* itemDriversSteps(
         text,
       });
       const waiting = () => {
+        const record = records
+          .get(id)
+          ?.find(
+            (row) =>
+              row.itemState === state &&
+              row.reason !== "item_clock" &&
+              row.reason !== "queue_clock" &&
+              row.reason !== sources.holds.get(id)?.reason,
+          );
+        if (record) return wait(record.reason, record.since, record.line);
         const setup = sources.setupHolds.get(id);
         if (state === "queued" && setup)
           return wait("runner_setup", setup.since, phase?.text ?? null);

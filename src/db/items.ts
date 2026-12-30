@@ -1,3 +1,5 @@
+import { clearWaitSteps } from "./wait-record";
+import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
 import { itemKeySql, pawsSessionIdOf } from "./item-key";
 import { type RunnerAccountLimit, hostAddress, repositoryIdOf } from "../core";
@@ -330,7 +332,12 @@ export function* applyWorkItemEventSteps(
   ) {
     yield* supersedeCloseoutProgressSteps(q, id, record.now ?? Date.now());
   }
-  if (current.state !== result.to) yield* wakeMergesBehindSteps(q, record.now ?? Date.now());
+  if (current.state !== result.to) {
+    const now = record.now ?? Date.now();
+    const cleared = yield* clearWaitSteps(q, id, null, now);
+    if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
+    yield* wakeMergesBehindSteps(q, now);
+  }
   if (result.to === "cancelled")
     yield* q.exec(
       q.orm.delete(itemReconciliationRequest).where(eq(itemReconciliationRequest.itemId, id)),

@@ -132,6 +132,7 @@ import {
   type GitCommitPolicy,
   type Clock,
   JOB_KIND,
+  WAIT_INTERVAL,
   type IssueClosedEvent,
   repositoryIdOf,
   hostedRepository,
@@ -337,6 +338,7 @@ import {
   RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
+import { sweepLiveness } from "./liveness";
 import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
@@ -3092,6 +3094,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         queue: "closeout.stall",
         jobKey: "closeout.stall",
         recurringEveryMs: 60_000,
+        now: Date.now(),
+      });
+      created.jobs.register(JOB_KIND.workLiveness, async () => {
+        await sweepLiveness(store, Date.now(), { codeHostMissing: codeHost === null });
+      });
+      await enqueueJobOnce(store, {
+        queue: JOB_KIND.workLiveness,
+        jobKey: JOB_KIND.workLiveness,
+        recurringEveryMs: WAIT_INTERVAL,
         now: Date.now(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
