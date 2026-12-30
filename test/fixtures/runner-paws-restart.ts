@@ -421,7 +421,10 @@ const runtimeOptions: Parameters<typeof openRunnerRuntime>[0] = {
       reachable();
       const receipt = await services.work.event({ runnerId, token, ...event });
       if (receipt.duplicate) duplicateEvents++;
-      if (!lostEventReceipts.has(`${event.runId}:${event.generation}`)) {
+      if (
+        !(event.event.type === "progress" && event.event.preparation) &&
+        !lostEventReceipts.has(`${event.runId}:${event.generation}`)
+      ) {
         lostEventReceipts.add(`${event.runId}:${event.generation}`);
         throw new RunnerRequestError(503, "POST", "/events");
       }

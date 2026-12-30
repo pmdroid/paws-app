@@ -368,7 +368,8 @@ export async function probeRunnerRepositories(
     const preparing = repositories.prepare(interrupted, abort.signal);
     assert(await abortOnceExists(interruptedSnapshot, preparing, abort));
     await assert.rejects(preparing, { name: "AbortError" });
-    assert.equal(calls.at(-1)?.signal, abort.signal);
+    assert.equal(calls.at(-1)?.signal?.aborted, true);
+    assert.equal(calls.at(-1)?.signal?.reason, abort.signal.reason);
     assert.equal(existsSync(interruptedSnapshot), false);
   } finally {
     await releasePackedRefs();
@@ -403,7 +404,8 @@ export async function probeRunnerRepositories(
     const preparing = repositories.prepare(refAbortCommand, refAbort.signal);
     assert(await abortOnceExists(refAbortPath, preparing, refAbort));
     await assert.rejects(preparing, { name: "AbortError" });
-    assert.equal(calls.at(-1)?.signal, refAbort.signal);
+    assert.equal(calls.at(-1)?.signal?.aborted, true);
+    assert.equal(calls.at(-1)?.signal?.reason, refAbort.signal.reason);
     assert.equal(existsSync(refAbortPath), false);
     assert.equal(existsSync(join(options.root, `snapshot-${refAbortHash}.bundle`)), false);
   } finally {

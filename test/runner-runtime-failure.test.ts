@@ -24,6 +24,10 @@ async function fixture(
     unit?: string;
     resume?: boolean;
     gitError?: string;
+    gitFailures?: number;
+    outageTries?: number;
+    loseFirstReceipt?: boolean;
+    stalled?: boolean;
     plugin?: boolean | "network" | "outage" | "provider";
   } = {},
 ) {
@@ -45,7 +49,7 @@ async function fixture(
     itemId: "item",
     generation: 1,
     issuedAt: now,
-    expiresAt: now + 600_000,
+    expiresAt: now + 3_600_000,
     profile: { agent: "claude" as const, model: null },
     prompt: "signed prompt",
   };
@@ -80,10 +84,12 @@ async function fixture(
   ];
   const results: RunnerResult[] = [];
   const errors: string[] = [];
+  const events: unknown[] = [];
   const starts: string[] = [];
+  const unblock = Promise.withResolvers<void>();
   let gitCalls = 0;
   let resumes = 0;
-  let outages = options.plugin === "outage" ? 2 : 0;
+  let outages = options.outageTries ?? (options.plugin === "outage" ? 2 : 0);
   const runtime = await openRunnerRuntime({
     root,
     spool,
@@ -98,7 +104,17 @@ async function fixture(
     onError: (error) => errors.push(error.message),
     async networkGit(input) {
       gitCalls++;
-      if (options.gitError) throw new Error(options.gitError);
+      if (options.gitError && gitCalls <= (options.gitFailures ?? Infinity))
+        throw new Error(options.gitError);
+      if (options.stalled)
+        await Promise.race([
+          unblock.promise,
+          new Promise<void>((_, reject) =>
+            input.signal!.addEventListener("abort", () => reject(input.signal!.reason), {
+              once: true,
+            }),
+          ),
+        ]);
       await networkGit(input);
     },
     broker: {
@@ -149,7 +165,10 @@ async function fixture(
       async issueRunGrant() {
         return { token: "token", expiresAt: now + 60_000 };
       },
-      async sendEvent() {
+      async sendEvent({ event }) {
+        events.push(event);
+        if (options.loseFirstReceipt && events.length === 1)
+          throw new RunnerRequestError(503, "POST", "/events");
         return { duplicate: false };
       },
       async answers() {
@@ -171,17 +190,19 @@ async function fixture(
     },
   });
   await runtime.tick();
-  if (options.plugin !== "outage")
+  if (options.plugin !== "outage" && !options.loseFirstReceipt)
     await waitFor(
-      () => starts.length > 0 || results.length > 0 || (gitCalls > 0 && !!options.gitError),
+      () => starts.length > 0 || results.length > 0 || (!!options.gitError && errors.length > 0),
     );
   return {
     runtime,
     starts,
+    events,
     results,
     errors,
     commands,
     gitCalls: () => gitCalls,
+    unblock: unblock.resolve,
     resumes: () => resumes,
     advance: (ms: number) => {
       clock += ms;
@@ -225,16 +246,42 @@ test("a plugin network fault reports a retryable runner failure without asking f
   }
 });
 
-test("a launch that can't reach Paws for its sign-in waits and starts later", async () => {
-  const f = await fixture({ plugin: "outage" });
+test("a lost preparation receipt replays the start before checkout, without spending a Git attempt", async () => {
+  const f = await fixture({ loseFirstReceipt: true });
   try {
-    await waitFor(async () => {
+    await waitFor(() => f.errors.length === 1);
+    f.advance(9_999);
+    await f.runtime.tick();
+    expect(f.gitCalls()).toBe(0);
+    f.advance(1);
+    await f.runtime.tick();
+    await waitFor(() => f.starts.length === 1);
+    expect(f.events.slice(0, 3)).toMatchObject([
+      { type: "progress", notice: true, preparation: "started", text: "Preparing the repository." },
+      { type: "progress", notice: true, preparation: "started", text: "Preparing the repository." },
+      {
+        type: "progress",
+        preparation: "retrying",
+        text: expect.stringContaining("Preparing the repository, attempt 1. "),
+      },
+    ]);
+    expect(f.results).toHaveLength(0);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a launch that can't reach Paws for its sign-in waits and starts later", async () => {
+  const f = await fixture({ plugin: "outage", outageTries: 8 });
+  try {
+    for (const [i, pause] of [10, 30, 60, 120, 120, 120, 120, 120].entries()) {
+      await waitFor(() => f.errors.length === i + 1);
+      f.advance(pause * 1000);
       await f.runtime.tick();
-      return f.starts.length > 0 || f.results.length > 0;
-    });
-    expect(f.starts).toHaveLength(1);
+    }
+    await waitFor(() => f.starts.length === 1);
     expect(f.results).toEqual([]);
-    expect(f.errors).toEqual([SIGN_IN_RETRY, SIGN_IN_RETRY]);
+    expect(f.errors).toEqual(Array(8).fill(SIGN_IN_RETRY));
   } finally {
     await f.cleanup();
   }
@@ -278,28 +325,104 @@ test("a launch that fails on a git error reports a run failure within one tick",
     expect(f.results).toHaveLength(1);
     expect(f.results[0]!.stopReason).toBe("error");
     expect(f.results[0]!.errorMessage).toContain("could not fetch 914306a from promisor remote");
+    expect(f.results[0]!.failureReason).toEqual("preparation_failed");
     expect(f.gitCalls()).toBe(1);
   } finally {
     await f.cleanup();
   }
 });
 
-test.each([
-  ["a lost connection", "fatal: unable to access: Could not resolve host: github.com"],
-  ["a failed request outside git", "fetch failed"],
-])("a launch that hits %s keeps retrying", async (_name, gitError) => {
+test("repository errors back off four times, then report the command without credentials", async () => {
+  const gitError =
+    "fatal: unable to access https://user:fake-secret@server/: Could not resolve host: github.com";
   const f = await fixture({ gitError });
   try {
-    await until(() => f.gitCalls() > 0);
-    await Bun.sleep(20);
-    await f.runtime.tick();
-    await until(() => f.gitCalls() > 1);
-    expect(f.gitCalls()).toBeGreaterThan(1);
-    expect(f.results).toHaveLength(0);
+    for (const [i, pause] of [10, 30, 60, 120].entries()) {
+      f.advance(pause * 1000 - 1);
+      await f.runtime.tick();
+      expect(f.gitCalls()).toBe(i + 1);
+      expect(f.results).toHaveLength(0);
+      f.advance(1);
+      await f.runtime.tick();
+      await waitFor(() => f.errors.length >= i + 2);
+    }
+    await waitFor(() => f.results.length === 1);
+    expect(f.gitCalls()).toBe(5);
+    expect(f.starts).toEqual([]);
+    expect(f.results[0]!.failureReason).toEqual("preparation_failed");
+    expect(f.results[0]!.errorMessage).toContain("git clone");
+    expect(f.results[0]!.errorMessage).toContain("acme/widgets");
+    expect(f.results[0]!.errorMessage).toContain("Could not resolve host");
+    expect(JSON.stringify([f.results, f.events, f.errors])).not.toContain("fake-secret");
+    expect(f.events.at(-1)).toMatchObject({
+      preparation: "finished",
+      text: "Preparing the repository failed.",
+    });
   } finally {
     await f.cleanup();
   }
 });
+
+test("two transient errors leave preparation able to launch the worker once", async () => {
+  const f = await fixture({ gitError: "fetch failed", gitFailures: 2 });
+  try {
+    f.advance(10_000);
+    await f.runtime.tick();
+    await waitFor(() => f.errors.length === 2);
+    f.advance(30_000);
+    await f.runtime.tick();
+    await waitFor(() => f.starts.length === 1);
+    await f.runtime.tick();
+    expect(f.starts).toHaveLength(1);
+    expect(f.events).toEqual([
+      { type: "progress", notice: true, preparation: "started", text: "Preparing the repository." },
+      {
+        type: "progress",
+        notice: true,
+        preparation: "retrying",
+        text: expect.stringMatching(/^Preparing the repository, attempt 2\. .*fetch failed/s),
+      },
+      {
+        type: "progress",
+        notice: true,
+        preparation: "retrying",
+        text: expect.stringMatching(/^Preparing the repository, attempt 3\. .*fetch failed/s),
+      },
+      { type: "progress", notice: true, preparation: "finished", text: "The repository is ready." },
+    ]);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test.each([false, true])(
+  "the forty minute preparation budget applies across retries, expires = %s",
+  async (expires) => {
+    const f = await fixture({ stalled: true, gitError: "fetch failed", gitFailures: 1 });
+    try {
+      f.advance(20 * 60_000);
+      await f.runtime.tick();
+      await waitFor(() => f.gitCalls() === 2);
+      f.advance(20 * 60_000 - 1);
+      await f.runtime.tick();
+      expect(f.results).toHaveLength(0);
+      if (expires) {
+        f.advance(1);
+        await f.runtime.tick();
+        await waitFor(() => f.results.length > 0);
+        expect(f.results[0]?.errorMessage).toContain("40 minutes");
+        expect(f.results[0]?.failureReason).toEqual("preparation_failed");
+        expect(f.starts).toEqual([]);
+      } else {
+        f.unblock();
+        await waitFor(() => f.starts.length === 1);
+        expect(f.results).toHaveLength(0);
+      }
+    } finally {
+      await f.cleanup();
+    }
+  },
+);
 
 test("a lease watchdog interrupt reports a failure with its reason", async () => {
   const f = await fixture();

@@ -231,7 +231,21 @@ test.skipIf(process.platform !== "linux" || process.getuid!() === 0 || process.g
       renameSync(join(directory, "held-result.json"), join(directory, "result.json"));
       await tickUntil(() => posted.length > 0);
       expect(posted[0]?.result.closeoutReport).toBe(closeoutReport);
-      expect(reportedProgress).toEqual([{ type: "closeout", progress }]);
+      expect(reportedProgress).toEqual([
+        {
+          type: "progress",
+          notice: true,
+          preparation: "started",
+          text: "Preparing the repository.",
+        },
+        {
+          type: "progress",
+          notice: true,
+          preparation: "finished",
+          text: "The repository is ready.",
+        },
+        { type: "closeout", progress },
+      ]);
       expect(posted.map((entry) => entry.runId)).toEqual(["run-b"]);
       await tickUntil(() => !existsSync(join(spool.root, executions.get("run-b")!)));
       expect(discarded).toEqual([executions.get("run-b")!]);

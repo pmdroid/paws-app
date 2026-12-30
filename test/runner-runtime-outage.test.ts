@@ -177,7 +177,7 @@ async function fixture(
       },
       async sendEvent(event) {
         await reachable();
-        events.push(event);
+        if (!(event.event.type === "progress" && event.event.preparation)) events.push(event);
         return { duplicate: false };
       },
       async answers() {

@@ -255,6 +255,7 @@ const DEFAULT_POLL_INTERVAL_MS = 250;
  */
 const DEFAULT_SILENT_RUN_MS = 20 * 60_000;
 const RUN_CONFIRMATION_MS = 60_000;
+const REPOSITORY_PREPARATION_MS = 45 * 60_000;
 const DEFAULT_HUNG_RUN_MS = 45 * 60_000;
 const RUN_LOST_THOUGHT = "The runner lost this run after it restarted; continuing from the branch.";
 const RUN_HUNG_THOUGHT = (minutes: number) =>
@@ -2335,7 +2336,13 @@ export function createRemoteAgentRunner(options: {
           let restore = "restore" in placed ? placed.restore : undefined;
           const scoped = await work.scope(selected.runId, selected.workspaceId);
           let cursor = attached?.cursor ?? 0;
-          const replayTo = input.closeoutProgress ? cursor : 0;
+          const replayTo = cursor;
+          let preparingSince: number | null = null;
+          function observePreparation(event: RunnerEvent, receivedAt: number) {
+            if (event.type !== "progress") return;
+            if (event.preparation === "started") preparingSince ??= receivedAt;
+            if (event.preparation === "finished") preparingSince = null;
+          }
           let replayed = 0;
           let complete: RunnerResult | null = null;
           let disposition: PlacementDisposition | undefined;
@@ -2500,6 +2507,14 @@ export function createRemoteAgentRunner(options: {
               const consumed = consumedPage.filter((event) => event.sequence <= replayTo);
               if (consumed.length === 0) replayed = replayTo;
               for (const row of consumed) {
+                observePreparation(row.event, row.receivedAt);
+                if (
+                  !input.closeoutProgress &&
+                  !(row.event.type === "progress" && row.event.preparation)
+                ) {
+                  replayed = replayTo;
+                  break;
+                }
                 if (row.event.type === "closeout") {
                   await check();
                   await input.closeoutProgress!.record(row.event.progress);
@@ -2513,7 +2528,11 @@ export function createRemoteAgentRunner(options: {
             );
             if (read === FENCED) continue;
             complete =
-              read && turnNeeds(input).workspace === "read-only" ? withSignedOutAuth(read) : read;
+              read &&
+              read.failureReason !== "preparation_failed" &&
+              turnNeeds(input).workspace === "read-only"
+                ? withSignedOutAuth(read)
+                : read;
             if (complete && !disposition)
               disposition = await owned(function* (q) {
                 return (
@@ -2657,7 +2676,11 @@ export function createRemoteAgentRunner(options: {
                   origin,
                 );
               }
-              if (
+              if (event.type === "progress" && event.preparation) {
+                observePreparation(event, row.receivedAt);
+                if (event.preparation !== "finished")
+                  await emit({ type: "progress", text: event.text + "\n", visible: true }, origin);
+              } else if (
                 event.type === "progress" &&
                 !(event.notice && /^Installed runtimes /.test(event.text))
               ) {
@@ -3083,13 +3106,15 @@ export function createRemoteAgentRunner(options: {
             if (
               options.placement &&
               !recovering &&
-              now() - heardAt >= silentRunMs &&
+              (preparingSince === null
+                ? now() - heardAt >= silentRunMs
+                : now() - preparingSince >= REPOSITORY_PREPARATION_MS) &&
               !(await unreachableWithAuthority())
             ) {
               const confirmedAt = (await liveness())?.confirmedAt ?? null;
               const unconfirmed =
                 confirmedAt === null || confirmedAt <= now() - RUN_CONFIRMATION_MS;
-              if (unconfirmed || now() - heardAt >= hungRunMs) {
+              if (preparingSince !== null || unconfirmed || now() - heardAt >= hungRunMs) {
                 const at = now();
                 const minutes = Math.round((at - heardAt) / 60_000);
                 const { recovered, hangs, waits } = await owned(function* (q) {
@@ -3098,7 +3123,7 @@ export function createRemoteAgentRunner(options: {
                   return {
                     waits: false,
                     hangs:
-                      !unconfirmed && assigned.type === "run"
+                      preparingSince === null && !unconfirmed && assigned.type === "run"
                         ? yield* recordRunHangSteps(q, assigned.runId, selected.id, at)
                         : null,
                     recovered:
@@ -3131,6 +3156,11 @@ export function createRemoteAgentRunner(options: {
                     hangs.count,
                     minutes,
                   );
+                }
+                if (preparingSince !== null) {
+                  const reason = "Preparing the repository did not finish within 45 minutes.";
+                  if (!recovered?.retryable) throw new Error(reason);
+                  throw await lostRun(reason, reason);
                 }
                 if (!recovered?.retryable) throw new Error(RUN_LOST_MESSAGE);
                 throw await lostRun(
@@ -3176,6 +3206,8 @@ export function createRemoteAgentRunner(options: {
               throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
             throw new RemoteRunTimedOut();
           }
+          if (complete.failureReason === "preparation_failed" && complete.errorMessage)
+            await emit({ type: "progress", text: complete.errorMessage + "\n", visible: true });
           if (complete.failureReason !== "worker_stalled") {
             await check();
             if (question && (complete.handedOver || complete.handoverFailure)) await question;
