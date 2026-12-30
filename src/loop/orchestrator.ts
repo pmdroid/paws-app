@@ -4429,17 +4429,17 @@ export class Orchestrator {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current === null || current.state !== "running") return;
     if (await this.visualReviewOutdated(current, worktree, base, head)) return;
-    await this.store.transaction((q) => applyWorkItemEventSteps(q, item.id, "turn_ended"));
-    const verifying = await this.store.run((q) => getWorkItemSteps(q, item.id));
-    if (verifying === null) return;
-    await this.store.run((q) =>
-      saveCheckpointSteps(q, item.id, {
-        ...verifying.checkpoint,
-        phase: "verifying",
+    const verifying = await this.store.transaction(function* (q) {
+      const ended = yield* applyWorkItemEventSteps(q, item.id, "turn_ended");
+      const checkpoint = {
+        ...ended.checkpoint,
+        phase: "verifying" as const,
         baseSha: base,
         wipCommit: head,
-      }),
-    );
+      };
+      yield* saveCheckpointSteps(q, item.id, checkpoint);
+      return { ...ended, checkpoint };
+    });
     const ciCandidate = await this.pushCiCandidate(verifying, worktree, base, head);
     // Invariant: The item is already verifying here, so a restart during this step resumes the checks and never repeats the work turn.
     await afterTurn?.();
