@@ -27,8 +27,13 @@ import {
   runnerCheckpointRequestId,
 } from "../../../src/runner-answers";
 import { openRunnerHealthRuntime } from "../../../src/runner-health-runtime";
-import type { RunnerCommand } from "../../../src/runner-protocol";
-import { openRunnerRuntime, type RunnerAgents } from "../../../src/runner-runtime";
+import { writeAgentStatus, writeInstalledAgent } from "../../agent-package";
+import { readAgentList, type RunnerCommand } from "../../../src/runner-protocol";
+import {
+  openRunnerAgents,
+  openRunnerRuntime,
+  type RunnerAgents,
+} from "../../../src/runner-runtime";
 import { executeRunnerCommand, type RunnerWorkerOptions } from "../../../src/runner-worker";
 import { CURRENT_RUNNER_RELEASE } from "../../pglite-fixtures";
 
@@ -224,6 +229,26 @@ export async function startVm(input: {
   };
 }
 
+function simulatedInstaller(root: string): RunnerAgents {
+  const base = join(root, "opt");
+  const status = join(root, "status.json");
+  const agents = openRunnerAgents({ base, status, requests: join(root, "requests.json") });
+  let installed: string | undefined;
+  return {
+    ...agents,
+    apply(list) {
+      agents.apply(list);
+      if (!list || list === installed) return;
+      const receipts = readAgentList(list).map((target) => [
+        target.agent,
+        writeInstalledAgent(base, target, "exit 1", target.review ? "exit 1" : undefined),
+      ]);
+      writeAgentStatus(status, Object.fromEntries(receipts));
+      installed = list;
+    },
+  };
+}
+
 /* Why: The VM host's own runner and its own reconcile loop, with fake VM units. Paws creates, names
  * and stops the VMs, and each one joins with the token Paws made for it.
  */
@@ -272,7 +297,7 @@ export async function startVmHost(input: {
         models: input.models,
         openCode: input.openCode,
         programs: input.programs,
-        agents: input.agents,
+        agents: input.agents ?? simulatedInstaller,
         ran: (command) => void ran.push({ vm: id, command }),
         failed,
       });
