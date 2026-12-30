@@ -1,3 +1,4 @@
+import { preferenceKey } from "./workspace-identity";
 import { journalCaught } from "../journal";
 import { useSyncExternalStore } from "react";
 import { Check, Moon, Sun } from "lucide-react";
@@ -33,13 +34,17 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-export function initializeAppearance(): void {
+export function loadPersonalAppearance(): void {
   try {
-    preference = parseAppearance(localStorage.getItem(STORAGE_KEY));
+    preference = parseAppearance(localStorage.getItem(preferenceKey(STORAGE_KEY)));
   } catch (caughtError1) {
     journalCaught(caughtError1, "appearance.initializeAppearance.parseAppearance", null);
     preference = "system";
   }
+  notify();
+}
+export function initializeAppearance(): void {
+  loadPersonalAppearance();
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   systemDark = media.matches;
   media.addEventListener("change", () => {
@@ -47,7 +52,7 @@ export function initializeAppearance(): void {
     notify();
   });
   window.addEventListener("storage", (event) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    if (event.key !== preferenceKey(STORAGE_KEY) && event.key !== null) return;
     preference = parseAppearance(event.newValue);
     notify();
   });
@@ -86,7 +91,7 @@ export function AppearanceControl() {
 function chooseAppearance(value: Appearance) {
   preference = value;
   try {
-    localStorage.setItem(STORAGE_KEY, preference);
+    localStorage.setItem(preferenceKey(STORAGE_KEY), preference);
   } catch (error) {
     journalCaught(error, "appearance.choose", null);
   }
@@ -94,6 +99,11 @@ function chooseAppearance(value: Appearance) {
 }
 
 export function AppearanceChoices() {
+  const choice = useSyncExternalStore(
+    subscribe,
+    () => preference,
+    () => "system",
+  );
   const resolved = useSyncExternalStore(
     subscribe,
     () => resolveAppearance(preference, systemDark),
@@ -101,7 +111,21 @@ export function AppearanceChoices() {
   );
   return (
     <>
-      <h2>Appearance</h2>
+      <div className="appearance-heading">
+        <h2>Appearance</h2>
+        {choice === "system" ? (
+          <span className="muted-copy">Using system theme</span>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => chooseAppearance("system")}
+          >
+            Use system theme
+          </Button>
+        )}
+      </div>
       <div className="adm-themes">
         {(["light", "dark"] as const).map((mode) => {
           const selected = mode === resolved;

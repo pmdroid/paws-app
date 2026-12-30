@@ -39,12 +39,8 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     const route = settingsPageRoute(page.id);
     expect(parseRoute(routeHref(route))).toEqual(route);
     const result = render({ ...model, route });
-    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(
-      route.view === "settings" && page.id !== "agent-accounts"
-        ? "Settings"
-        : page.id === "overview"
-          ? "Workspace"
-          : page.name,
+    expect(result.content).toContain(
+      '<h1 class="sr-only">' + page.name.replaceAll("&", "&amp;") + "</h1>",
     );
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
@@ -54,7 +50,7 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
 test("the workspace menu groups its pages by person, work and machines", () => {
   const names = (id: string) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
   expect(workspaceGroups.map(([group, ids]) => [group, ids.map(names)])).toEqual([
-    ["People", ["Members", "Agent accounts", "Audit history"]],
+    ["People", ["Members", "Accounts & payment", "Audit history"]],
     ["Plugins", ["Plugins"]],
     [
       "Work",
@@ -69,7 +65,7 @@ test("the workspace menu groups its pages by person, work and machines", () => {
 test("the settings have 20 pages, and a plugin has none of its own there", () => {
   expect(SETTINGS_PAGES.map((page) => page.name).sort()).toEqual([
     "Account",
-    "Agent accounts",
+    "Accounts & payment",
     "Agent accounts",
     "Agent instructions",
     "Alerts",
@@ -93,7 +89,7 @@ test("the settings have 20 pages, and a plugin has none of its own there", () =>
 
 test("Health shows the prerequisites above the measurements", () => {
   const html = renderSettingsPage("health");
-  expect(html).toContain("<h1>Health</h1>");
+  expect(html).toContain('<h1 class="sr-only">Health</h1>');
   expect(html.indexOf("doctor-checks")).toBeLessThan(html.indexOf("performance-settings"));
   expect(renderSettingsPage("plugins")).not.toContain("doctor-checks");
 });

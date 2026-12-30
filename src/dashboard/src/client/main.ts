@@ -64,6 +64,7 @@ import {
   settingsAreEditable,
   settingsQuery,
   settingsRedirect,
+  setInstalledAgents,
   shownSettingsPage,
 } from "./settings-pages";
 import { scrollToSettingsMatch } from "./settings-search";
@@ -321,8 +322,12 @@ async function boot(): Promise<void> {
   booted = true;
   phase = "loading";
   if (settingsAreEditable()) void runnerPresence.refresh();
+  const reader = workspaceReader();
   void loadAgents(currentEngine()).then((listed) => {
-    if (listed) paint();
+    if (listed && workspaceReader() === reader) {
+      setInstalledAgents(listed.agents.length > 0);
+      if (!followSettingsRedirect()) paint();
+    }
   });
   if (followSettingsRedirect()) return;
   paint();

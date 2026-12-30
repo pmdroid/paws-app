@@ -43,6 +43,7 @@ import {
   isWorkspacePage,
   userSettingsPages,
   settingsAreEditable,
+  SIGN_IN_SERVICE,
   SETTINGS_PAGES,
   settingsPagesVersion,
   shownSettingsPage,
@@ -72,7 +73,7 @@ import {
   SidebarMenu,
   SidebarMenuLink,
 } from "./ui/sidebar";
-import { workspaceReader } from "./workspace-identity";
+import { localWorkspace, workspaceReader } from "./workspace-identity";
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
@@ -785,6 +786,17 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               </div>
             )}
             {authenticated && issueDetail && detail?.status && <PageStatus {...detail.status} />}
+            {authenticated && route.view === "settings" && (
+              <PageStatus
+                tone="ok"
+                label={localWorkspace() ? "Local owner" : "Signed in"}
+                detail={
+                  localWorkspace()
+                    ? "This computer"
+                    : SIGN_IN_SERVICE + " · " + (settingsAreEditable() ? "Admin" : "Member")
+                }
+              />
+            )}
             {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
             <div className="flex shrink-0 items-center gap-2 workspace-actions">
               {authenticated && issueDetail && detail?.view && (
