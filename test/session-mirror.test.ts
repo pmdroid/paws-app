@@ -575,6 +575,8 @@ describe("what a mirror sends back", () => {
     await intake.pollOnce("fake");
     await mirror.apply();
     expect(followUps).toEqual([{ itemId: item.id, body: "Any news?" }]);
+    await mirror.deliver();
+    expect(replies(item.sessionId)).toEqual([]);
   });
 
   test("a tampered delivery is refused and nothing is stored", async () => {
@@ -727,9 +729,9 @@ describe("what a mirror sends back", () => {
     await mirror.apply();
     for (const event of [stranger, guest, foreign, unknown, long])
       expect((await inbound(event.eventId))?.outcome).toBe("refused");
-    expect((await inbound(stranger.eventId))?.lastError).toContain("doesn't know the actor");
-    expect((await inbound(guest.eventId))?.lastError).toContain("invited workspace member");
-    expect((await inbound(foreign.eventId))?.lastError).toContain("isn't one of this source's");
+    expect((await inbound(stranger.eventId))?.lastError).toBe("not_member");
+    expect((await inbound(guest.eventId))?.lastError).toBe("not_member");
+    expect((await inbound(foreign.eventId))?.lastError).toBe("wrong_session");
     expect((await getWorkItem(db, item.id))!.state).toBe("running");
     expect((await getWorkItem(db, other.id))!.state).toBe("running");
 
@@ -755,7 +757,7 @@ describe("what a mirror sends back", () => {
     );
     await mirror.apply();
     expect((await inbound(idle.eventId))?.outcome).toBe("applied");
-    expect((await inbound(crossed.eventId))?.lastError).toContain("isn't part of this session");
+    expect((await inbound(crossed.eventId))?.lastError).toBe("question_missing");
     expect((await getQuestion(db, question.id))?.status).not.toBe("answered");
     expect(followUps).toEqual([]);
   });

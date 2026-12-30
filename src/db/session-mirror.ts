@@ -579,14 +579,11 @@ export function* retrySessionMirrorInboundSteps(
   return failed ? "failed" : "retry";
 }
 
-export function* mirroredSessionItemSteps(
-  q: Q,
-  input: { sessionId: string; provider: string },
-): Steps<string | null> {
+export function* mirroredSessionItemSteps(q: Q, input: { sessionId: string; provider: string }) {
   const { workItem } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ id: workItem.id })
+      .select({ itemId: workItem.id, issueExternalId: workItem.issueExternalId })
       .from(workItem)
       .where(
         and(eq(workItem.sessionId, input.sessionId), eq(workItem.issueProvider, input.provider)),
@@ -594,7 +591,9 @@ export function* mirroredSessionItemSteps(
       .orderBy(desc(workItem.id))
       .limit(1),
   );
-  return row?.id ?? null;
+  return row?.issueExternalId
+    ? { itemId: row.itemId, issueExternalId: row.issueExternalId, provider: input.provider }
+    : null;
 }
 
 export function* issueStartInstanceSteps(

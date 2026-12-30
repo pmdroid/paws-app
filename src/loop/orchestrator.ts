@@ -245,6 +245,8 @@ import {
   unsupportedModelsSteps,
   getCloseoutProgressSteps,
   getWorkItemSteps,
+  itemHasOpenQuestionSteps,
+  listJobsForItemsSteps,
   openSpendLinkAsksSteps,
   type LinkAsk,
   publicationHeldWorkSteps,
@@ -671,6 +673,7 @@ import {
   visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
   visualReviewHandoffSteps,
+  postNoteSteps,
 } from "./visual-review";
 import {
   closeLinkAsksOnHead,
@@ -11932,7 +11935,31 @@ export class Orchestrator {
   }
 
   private async answerInStore(reply: QuestionReply, effects: AnswerEffects) {
-    const outcome = await this.store.transaction((q) => answerSteps(q, reply, effects));
+    const now = reply.now ?? this.now();
+    const outcome = await this.store.transaction(function* (q) {
+      const result = yield* answerSteps(q, reply, effects);
+      if (result.status !== "answered") return result;
+      const { question } = result;
+      const item = yield* getWorkItemSteps(q, question.itemId);
+      if (item?.state !== "awaiting_input" || (yield* itemHasOpenQuestionSteps(q, item.id)))
+        return result;
+      const jobs = yield* listJobsForItemsSteps(q, [item.id]);
+      if (
+        !jobs.some(
+          (job) =>
+            job.status === "pending" || (job.status === "running" && (job.lockedUntil ?? 0) > now),
+        )
+      )
+        yield* postNoteSteps(
+          q,
+          question.sessionId,
+          item,
+          "Paws saved your answer, but work did not resume.",
+          `answer-idle:${question.id}`,
+          now,
+        );
+      return result;
+    });
     emitJobReady(this.store);
     return outcome;
   }

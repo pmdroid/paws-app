@@ -7,6 +7,7 @@ import {
   OutboxDispatcher,
   applyWorkItemEvent,
   beginImplementRun,
+  enqueueJob,
   getWorkItem,
   listJobs,
   type Db,
@@ -109,27 +110,32 @@ const resumes = async (db: Db): Promise<object[]> =>
     .filter((job) => job.queue === JOB_KIND.resume)
     .map((job) => ({ ...(job.payload as object), runId: undefined }));
 
-test("answering a Closeout question with no recovery leaves one timeline note", async () => {
-  const { db, close, item, question, submit } = await setup();
-  try {
-    await seed(db, (q) =>
-      q.orm
-        .update(q.t.question)
-        .set({ kind: "closeout-help" })
-        .where(eq(q.t.question.id, question.id)),
-    );
-    const body = { questionId: question.id, answer: "Please check again." };
-    expect((await submit(body))?.status).toBe(200);
-    await submit(body);
-    const notes = (await sessionTimeline(db, item.id)).activities.filter((entry) =>
-      entry.body.includes("did not resume"),
-    );
-    expect(notes).toHaveLength(1);
-    expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
-  } finally {
-    await close();
-  }
-});
+test.each([false, true])(
+  "a Closeout answer with no recovery leaves a timeline note only when idle (pending job = %s)",
+  async (pending) => {
+    const { db, close, item, question, submit } = await setup();
+    try {
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.question)
+          .set({ kind: "closeout-help" })
+          .where(eq(q.t.question.id, question.id)),
+      );
+      if (pending)
+        await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: item.id }, now: NOW });
+      const body = { questionId: question.id, answer: "Please check again." };
+      expect((await submit(body))?.status).toBe(200);
+      await submit(body);
+      const notes = (await sessionTimeline(db, item.id)).activities.filter((entry) =>
+        entry.body.includes("did not resume"),
+      );
+      expect(notes).toHaveLength(pending ? 0 : 1);
+      expect((await getWorkItem(db, item.id))?.state).toBe("awaiting_input");
+    } finally {
+      await close();
+    }
+  },
+);
 
 test("signed out, another workspace or an answered question are refused", async () => {
   const { db, close, question, submit } = await setup();
