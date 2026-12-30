@@ -296,7 +296,7 @@ export function* distinctWorkspaceRepositoriesSteps(q: Q) {
 
 export function* workspaceMemberNamesSteps(q: Q, workspaceId: string | null) {
   const { workspaceMember: m, workspaceUser: u } = q.t;
-  const columns = { id: u.id, linearUserId: u.linearUserId, name: u.name };
+  const columns = { id: u.id, trackerId: u.linearUserId, name: u.name };
   if (workspaceId === null) return yield* q.all(q.orm.select(columns).from(u));
   return yield* q.all(
     q.orm

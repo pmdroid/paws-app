@@ -120,6 +120,7 @@ import {
   handlePluginSettings,
   PLUGIN_PACKAGES_PATH,
   PLUGINS_SETTINGS_PATH,
+  PROJECT_SETTINGS_PATH,
   PLUGIN_ACTIONS_PATH,
   PLUGIN_VALUES_PATH,
   type PluginAdministration,
@@ -1403,7 +1404,12 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
   }
 
   if (
-    [PLUGINS_SETTINGS_PATH, PLUGIN_ACTIONS_PATH, PLUGIN_VALUES_PATH].includes(path) &&
+    [
+      PLUGINS_SETTINGS_PATH,
+      PLUGIN_ACTIONS_PATH,
+      PLUGIN_VALUES_PATH,
+      PROJECT_SETTINGS_PATH,
+    ].includes(path) &&
     principal &&
     secrets.agentSettings &&
     secrets.store

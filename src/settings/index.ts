@@ -2,6 +2,7 @@ export { codeHostAccountLink, opensPullRequestsAsMember } from "./account-link";
 export { handleQueueSettingsRequest, localRequest, sameToken } from "./handler";
 export {
   PLUGINS_SETTINGS_PATH,
+  PROJECT_SETTINGS_PATH,
   PLUGIN_PACKAGES_PATH,
   handlePluginSettings,
   bindingName,

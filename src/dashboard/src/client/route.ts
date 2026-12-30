@@ -15,6 +15,7 @@ export type Route =
   | { view: "question"; id: string }
   | { view: "mergeQueue" }
   | { view: "costs" }
+  | { view: "projects"; id: string | null }
   | { view: "repositories"; id: string | null }
   | { view: "findings" }
   | { view: "evidence"; id: string | null }
@@ -50,6 +51,8 @@ export function matchRoute(path: string): Route | null {
       return { view: "mergeQueue" };
     case "costs":
       return parts.length === 1 ? { view: "costs" } : null;
+    case "projects":
+      return parts.length <= 2 ? { view: "projects", id } : null;
     case "repositories":
       if (parts.length === 1) return { view: "repositories", id: null };
       return parts.length === 3 ? { view: "repositories", id: `${parts[1]}/${parts[2]}` } : null;

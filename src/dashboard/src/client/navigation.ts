@@ -1,5 +1,5 @@
 import { settingsAreEditable } from "./settings-pages";
-import { localWorkspace } from "./workspace-identity";
+import { hasProjects, localWorkspace } from "./workspace-identity";
 import type { Route } from "./route";
 
 export const PAGES = {
@@ -9,6 +9,7 @@ export const PAGES = {
   mergeQueue: { title: "Merge queue" },
   costs: { title: "Costs" },
   repositories: { title: "Repositories" },
+  projects: { title: "Projects" },
   findings: { title: "Findings" },
   evidence: { title: "Evidence" },
   notebooks: {
@@ -24,12 +25,21 @@ export const PAGES = {
 export const NAVIGATION = [
   {
     label: "Work",
-    views: ["overview", "issues", "notebooks", "mergeQueue", "findings", "repositories"],
+    views: [
+      "overview",
+      "issues",
+      "notebooks",
+      "mergeQueue",
+      "findings",
+      "repositories",
+      "projects",
+    ],
   },
   { label: "Manage", views: ["costs", "runners"] },
 ] as const;
 
 export function visiblePage(view: Route["view"]) {
+  if (view === "projects") return settingsAreEditable() && hasProjects();
   return view !== "runners" || settingsAreEditable();
 }
 

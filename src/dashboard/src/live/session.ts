@@ -66,7 +66,7 @@ export function* sessionTimelineSteps(
       : (members.find((member) =>
           answeredBy.startsWith("paws:")
             ? `paws:${member.id}` === answeredBy
-            : member.linearUserId === answeredBy,
+            : member.trackerId === answeredBy,
         )?.name ?? null);
   return {
     pawsOnly,

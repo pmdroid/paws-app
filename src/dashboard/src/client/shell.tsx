@@ -37,6 +37,7 @@ import {
   Columns3,
   List,
   FolderGit2,
+  Briefcase,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, pageTitle, visiblePage } from "./navigation";
@@ -74,7 +75,7 @@ import {
   SidebarMenu,
   SidebarMenuLink,
 } from "./ui/sidebar";
-import { localWorkspace, workspaceReader } from "./workspace-identity";
+import { localWorkspace, workspaceReader, hasProjects } from "./workspace-identity";
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
@@ -87,6 +88,7 @@ const ICONS = {
   notebooks: Book,
   costs: CircleDollarSign,
   repositories: FolderGit2,
+  projects: Briefcase,
 };
 function PageStatus({ tone, label, detail, href }: ViewStatus) {
   const Icon =
@@ -571,13 +573,17 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const settingsPage = shownSettingsPage(route);
-    const settings = settingsPage !== null;
+    const projects = route.view === "projects" && settingsAreEditable() && hasProjects();
+    const settings = settingsPage !== null || projects;
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [compact, setCompact] = useState(() => route.view !== "notebooks");
     const workView = route.view !== "question";
-    const nested =
-      isWorkspacePage(settingsPage) && settingsPage !== "overview" ? settingsPage : null;
+    const nested = projects
+      ? "projects"
+      : isWorkspacePage(settingsPage) && settingsPage !== "overview"
+        ? settingsPage
+        : null;
     const [folded, fold] = useState(false);
     const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
@@ -788,9 +794,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
-            {authenticated && (board || overview || route.view === "repositories") && summary && (
-              <PageStatus {...summary} />
-            )}
+            {authenticated &&
+              (board || overview || route.view === "repositories" || route.view === "projects") &&
+              summary && <PageStatus {...summary} />}
             {issueList && (
               <div className="kb-switch issue-views" role="group" aria-label="Issues layout">
                 <button

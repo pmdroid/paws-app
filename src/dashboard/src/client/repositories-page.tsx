@@ -132,6 +132,67 @@ function policyState(view?: Loaded<RepositoryChecksView>) {
   if (!value?.mainCommit) return "unknown";
   return value.error || value.checks.some((check) => check.plugin?.hold) ? "blocked" : "ready";
 }
+function PolicyFlag({ view }: { view: Loaded<RepositoryChecksView> | undefined }) {
+  const repo = view?.value;
+  const status = policyState(view);
+  const statusText =
+    status === "unknown"
+      ? view?.error
+        ? "Unavailable"
+        : "Unchecked"
+      : status === "ready"
+        ? "Ready"
+        : repo?.error
+          ? repo.error.includes("missing")
+            ? "Missing policy"
+            : "Invalid policy"
+          : "Holds work";
+  const StatusIcon =
+    status === "unknown" ? Info : status === "ready" ? CheckCircle2 : TriangleAlert;
+  return (
+    <span className={"repo-flag " + status}>
+      <StatusIcon size={14} />
+      {statusText}
+    </span>
+  );
+}
+export function ProjectRepositories({ repositories }: { repositories: string[] }) {
+  const entries = useMemo(
+    () => repositories.map((name) => ({ id: name, name, local: false, branch: "" })),
+    [repositories],
+  );
+  const { views, more } = usePolicies(entries);
+  return (
+    <>
+      {repositories.map((name) => {
+        const view = views.get(name);
+        const error = view?.value?.error;
+        const description = error
+          ? "Work paused · " +
+            (error.includes("ci_fix_attempts") ? "Invalid CI fix limit" : "Review policy")
+          : "Source and verification policy";
+        return (
+          <a className="item-link" key={name} href={routeHref({ view: "repositories", id: name })}>
+            <FolderGit2 size={17} />
+            <span>
+              <b>{name}</b>
+              <small className="ds-hint">{description}</small>
+            </span>
+            <span className="item-extra">
+              <PolicyFlag view={view} />
+            </span>
+            <ChevronRight size={15} />
+          </a>
+        );
+      })}
+      {more && (
+        <button type="button" onClick={more}>
+          Check more policies
+        </button>
+      )}
+    </>
+  );
+}
 function RepositoryList({ summary, local }: Summary) {
   const { value, error, retry } = useRead<Directory>("/api/repositories");
   const { value: overview } = useRead<OverviewResponse>(OVERVIEW_API_PATH);
@@ -239,21 +300,6 @@ function RepositoryList({ summary, local }: Summary) {
           const repo = view?.value;
           const probes = repo?.policy?.probes ?? 0;
           const issueCount = issueCounts.get(entry.name) ?? 0;
-          const status = state(entry);
-          const statusText =
-            status === "unknown"
-              ? view?.error
-                ? "Unavailable"
-                : "Unchecked"
-              : status === "ready"
-                ? "Ready"
-                : repo?.error
-                  ? repo.error.includes("missing")
-                    ? "Missing policy"
-                    : "Invalid policy"
-                  : "Holds work";
-          const StatusIcon =
-            status === "unknown" ? Info : status === "ready" ? CheckCircle2 : TriangleAlert;
           return (
             <li className="repo-grid repo-row" key={entry.id}>
               <a href={routeHref({ view: "repositories", id: entry.id })} className="repo-name">
@@ -267,10 +313,7 @@ function RepositoryList({ summary, local }: Summary) {
                 </span>
               </a>
               <span className="repo-state">
-                <span className={"repo-flag " + status}>
-                  <StatusIcon size={14} />
-                  {statusText}
-                </span>
+                <PolicyFlag view={view} />
               </span>
               <span className="repo-count" title={view?.error ?? repo?.error}>
                 {!repo?.mainCommit

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   Activity,
+  Briefcase,
   ArrowLeft,
   Bell,
   Bot,
@@ -37,6 +38,7 @@ import {
 import { usePluginMatches } from "./plugin-search";
 import { routePath } from "./route";
 import { typing } from "./shortcuts";
+import { visiblePage } from "./navigation";
 import { workspaceGroups } from "./workspace-groups";
 
 export const workspaceIcons = {
@@ -62,18 +64,29 @@ const ownIcons = {
   connections: Link2,
   "vm-costs": Cpu,
 };
-const path = (page: WorkspacePage) => routePath({ view: "workspace", page });
-const nameOf = (id: WorkspacePage) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
-function groups(query: string) {
+type Section = WorkspacePage | "projects";
+const path = (page: Section) =>
+  page === "projects"
+    ? routePath({ view: "projects", id: null })
+    : routePath({ view: "workspace", page });
+const nameOf = (id: Section) =>
+  id === "projects" ? "Projects" : WORKSPACE_PAGES.find((page) => page.id === id)!.name;
+function groups(query: string): { name: string; ids: Exclude<Section, "overview">[] }[] {
   const pages = new Set(
     (query.trim() ? searchSettings(query) : openableSettingsPages()).map((p) => p.id),
   );
-  return workspaceGroups
+  const list: { name: string; ids: Exclude<Section, "overview">[] }[] = workspaceGroups
     .map(([name, ids]) => ({ name, ids: ids.filter((id) => pages.has(id)) }))
     .filter((g) => g.ids.length);
+  if (
+    visiblePage("projects") &&
+    "projects timing quiet session limit".includes(query.trim().toLowerCase())
+  )
+    list.push({ name: "Projects", ids: ["projects"] });
+  return list;
 }
 
-export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
+export function WorkspaceNavigation({ page }: { page: Section }) {
   const location = useLocation();
   const initial = new URLSearchParams(location.search).get("q") ?? "";
   const [query, setQuery] = useState(initial);
@@ -145,7 +158,7 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
           <section key={name}>
             <h3>{name}</h3>
             {ids.map((id) => {
-              const Icon = workspaceIcons[id];
+              const Icon = id === "projects" ? Briefcase : workspaceIcons[id];
               return (
                 <Link
                   key={id}
@@ -203,7 +216,7 @@ export function WorkspaceTrail({
   folded,
   toggle,
 }: {
-  page: WorkspacePage;
+  page: Section;
   folded: boolean;
   toggle: () => void;
 }) {
@@ -224,7 +237,7 @@ export function WorkspaceTrail({
       <select
         aria-label="Choose workspace section"
         value={page}
-        onChange={(e) => void navigate(path(e.target.value as WorkspacePage))}
+        onChange={(e) => void navigate(path(e.target.value as Section))}
       >
         {groups("").map(({ name, ids }) => (
           <optgroup key={name} label={name}>

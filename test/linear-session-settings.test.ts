@@ -76,6 +76,7 @@ async function site(sources: readonly IssueSource[]) {
     (await call(who, "GET", "")).answer.entries.find((shown: { id: string }) => shown.id === id);
   return {
     entry,
+    call,
     async saveOwn(who: Person, values: object) {
       const { revision } = (await entry(who)).member;
       const body = { pluginId: LINEAR, expectedRevision: revision, values };
@@ -215,4 +216,70 @@ describe("the Linear plugin's session settings", () => {
       expect(await jira.entry(who)).toBeUndefined();
     }
   });
+});
+
+test("project controls require an active tracker and administrator, inherit defaults and reject stale writes", async () => {
+  const paws = await linear();
+  const id = "a4b5ee84-cffd-4a35-ab1e-2c4ed29dd52a";
+  const get = () => paws.call("ada", "GET", "/projects");
+  const write = (body: object) => paws.call("ada", "PUT", "/projects", body);
+  expect((await get()).status).toBe(404);
+  await item("p1", { startedBy: "sam" });
+  await item("p2", { startedBy: "sam" });
+  await seed(
+    db,
+    (q) =>
+      q.orm.insert(q.t.issueSourceInstall).values({
+        id: "test",
+        workspaceId: "ws",
+        source: "linear",
+        instance: "tracker",
+        state: "connected",
+        accountId: "org",
+        connectedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    (q) =>
+      q.orm
+        .insert(q.t.linearProjectTeam)
+        .values({ workspaceId: "ws", projectId: id, teamId: "team", seenAt: 1 }),
+    (q) => q.orm.update(q.t.workItem).set({ projectId: id }).where(eq(q.t.workItem.id, "p1")),
+  );
+  const project = await get();
+  expect(project.status).toBe(200);
+  expect(project.answer).toMatchObject({
+    revision: 0,
+    ceiling: null,
+    projects: [{ id, teams: ["team"] }],
+  });
+  expect((await paws.call("sam", "GET", "/projects")).status).toBe(403);
+  expect((await paws.call("sam", "PUT", "/projects", { revision: 0, ceiling: 3 })).status).toBe(
+    403,
+  );
+  expect((await write({ revision: 0, ceiling: 3 })).status).toBe(200);
+  const timing = { sessionDone: "settled", sessionQuietMinutes: 7 };
+  const change = { revision: 1, projectId: id, override: { timing, runningLimit: 2 } };
+  expect((await write({ ...change, projectId: "unrelated" })).status).toBe(404);
+  expect((await write({ ...change, override: { timing, runningLimit: 4 } })).status).toBe(400);
+  expect(
+    (
+      await write({
+        ...change,
+        override: { timing: { ...timing, sessionQuietMinutes: 121 }, runningLimit: 2 },
+      })
+    ).status,
+  ).toBe(400);
+  expect((await write(change)).status).toBe(200);
+  expect((await write(change)).status).toBe(409);
+  expect((await write({ revision: 2, ceiling: 1 })).status).toBe(400);
+  expect(await sessionOf("p1")).toMatchObject(timing);
+  expect((await sessionOf("p2")).sessionDone).toBe("pull_request");
+  expect(
+    (await write({ ...change, revision: 2, override: { timing: null, runningLimit: null } }))
+      .status,
+  ).toBe(200);
+  expect((await sessionOf("p1")).sessionDone).toBe("pull_request");
+  await seed(db, (q) => q.orm.update(q.t.issueSourceInstall).set({ state: "disconnected" }));
+  expect((await get()).status).toBe(404);
 });

@@ -70,7 +70,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createIssueStart } from "./issue-start";
-import { localWorkspace, standaloneWorkspace } from "./workspace-identity";
+import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
@@ -127,6 +127,7 @@ const localChange = createLocalChange();
 const workFiles = createWorkFiles();
 const issueRelations = createIssueRelations(reload);
 const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage);
+const projectsPage = lazyPage(async () => (await import("./projects-page")).ProjectsPage);
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -479,7 +480,10 @@ function followSettingsRedirect(): boolean {
   const path = pathname.slice(routerBase(pathname).length);
   const { search } = router.state.location;
   const target =
-    currentRoute().view === "runners" && !settingsAreEditable() ? "/" : settingsRedirect(path);
+    (currentRoute().view === "projects" && (!settingsAreEditable() || !hasProjects())) ||
+    (currentRoute().view === "runners" && !settingsAreEditable())
+      ? "/"
+      : settingsRedirect(path);
   if (target === null) return false;
   void router.navigate(`${target}${search}`, { replace: true });
   return true;
@@ -819,15 +823,18 @@ function paint(): void {
             ? findingsPage
             : route.view === "costs"
               ? costsPage
-              : route.view === "repositories"
-                ? repositoriesPage
-                : null;
+              : route.view === "projects"
+                ? projectsPage
+                : route.view === "repositories"
+                  ? repositoriesPage
+                  : null;
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
   const browserList =
     !board && route.view === "issues" && route.id === null && standaloneWorkspace();
   if (browserList) issueBrowser.load();
-  const ownPage = board || route.view === "costs" || route.view === "repositories";
+  const ownPage =
+    board || route.view === "projects" || route.view === "costs" || route.view === "repositories";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
   const settings = settingsPage.value;
@@ -858,6 +865,7 @@ function paint(): void {
   };
   const CostsPage = costsPage.value;
   const RepositoriesPage = repositoriesPage.value;
+  const ProjectsPage = projectsPage.value;
   const view = board
     ? {
         top: "",
@@ -970,30 +978,42 @@ function paint(): void {
                 admin: settingsAreEditable(),
               }),
             }
-          : route.view === "repositories" && RepositoriesPage
+          : route.view === "projects" && ProjectsPage && settingsAreEditable() && hasProjects()
             ? {
                 top: "",
                 banner: "",
-                title: `Paws status · ${route.id ?? "Repositories"}`,
-                content: createElement(RepositoriesPage, {
+                title: "Paws status · Projects",
+                content: createElement(ProjectsPage, {
                   key: workspaceReader(),
-                  repository: route.id,
+                  id: route.id,
                   summary: shell.setSummary,
-                  local: localWorkspace(),
-                  admin: settingsAreEditable(),
+                  select: (id: string) => void router.navigate(routePath({ view: "projects", id })),
                 }),
               }
-            : ((ownPage || browserList
-                ? null
-                : pageRenderer.value?.render({
-                    ...model,
-                    backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
-                  })) ?? {
-                top: "",
-                banner: renderBanner(model),
-                title: "Paws status",
-                content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
-              });
+            : route.view === "repositories" && RepositoriesPage
+              ? {
+                  top: "",
+                  banner: "",
+                  title: `Paws status · ${route.id ?? "Repositories"}`,
+                  content: createElement(RepositoriesPage, {
+                    key: workspaceReader(),
+                    repository: route.id,
+                    summary: shell.setSummary,
+                    local: localWorkspace(),
+                    admin: settingsAreEditable(),
+                  }),
+                }
+              : ((ownPage || browserList
+                  ? null
+                  : pageRenderer.value?.render({
+                      ...model,
+                      backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
+                    })) ?? {
+                  top: "",
+                  banner: renderBanner(model),
+                  title: "Paws status",
+                  content: renderPending({ ...model, phase: chunkFailed ? "error" : "loading" }),
+                });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id

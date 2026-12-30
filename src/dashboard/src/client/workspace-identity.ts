@@ -2,6 +2,10 @@
 let signedInReader = "";
 let standalone = false;
 let local = false;
+let projects = false;
+export function hasProjects() {
+  return projects && !local;
+}
 export function localWorkspace(): boolean {
   return local;
 }
@@ -14,9 +18,15 @@ export function workspaceReader(): string {
   return signedInReader;
 }
 
-export function setWorkspaceReader(value: string, signedIn = false, localOwner = false): void {
+export function setWorkspaceReader(
+  value: string,
+  signedIn = false,
+  localOwner = false,
+  trackerProjects = false,
+): void {
   standalone = signedIn;
   local = localOwner;
+  projects = trackerProjects;
   signedInReader = value;
 }
 

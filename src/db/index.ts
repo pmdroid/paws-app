@@ -235,6 +235,7 @@ export * from "./setup-facts";
 export { GITHUB_BLOB_CACHE_MAX_BYTES, githubBlobCache } from "./github-blobs";
 export * from "./session-done";
 export * from "./tracker-session";
+export * from "./project-settings";
 export * from "./agent-auth";
 export * from "./account-provider-usage";
 export * from "./notebook";
