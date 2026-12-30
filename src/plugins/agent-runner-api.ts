@@ -56,6 +56,8 @@ export type AgentTurnInput = Readonly<{
   turnHome: string | undefined;
   sourceEnv: Readonly<Record<string, string | undefined>>;
   networkAccess: boolean;
+  /* Why: The checkout whose own hooks this turn runs. `null` for a turn that writes no code, such as a review. */
+  hooksFrom: string | null;
   route: AgentRoute | undefined;
   /* Why: Closeout's check at the end of a turn. `blocks` is how often it may hold the turn. */
   stop: Readonly<{

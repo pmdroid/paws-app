@@ -29,6 +29,7 @@ type AgentTurn = {
   sourceEnv: NodeJS.ProcessEnv;
   turnHome?: string;
   networkAccess?: boolean;
+  hooksFrom?: string | null;
   route?: InferenceRoute;
 };
 
@@ -156,13 +157,15 @@ try {
 `;
 }
 
-function turnInput({ agent, runDirectory, sourceEnv, turnHome, networkAccess, route }: AgentTurn) {
+function turnInput(turn: AgentTurn) {
+  const { agent, runDirectory, sourceEnv, turnHome, networkAccess, hooksFrom, route } = turn;
   if (route && !routeFits(agent, route)) throw new Error("This agent can't use this route.");
   return {
     runDirectory,
     sourceEnv,
     turnHome,
     networkAccess: networkAccess ?? false,
+    hooksFrom: hooksFrom ?? null,
     route,
   };
 }
