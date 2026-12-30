@@ -266,7 +266,7 @@ export async function acceptGitHubDelivery(
     };
   });
   if (accepted === null) return false;
-  if (accepted.ready) emitJobReady(store);
+  if (accepted.ready || accepted.outside?.jobReady) emitJobReady(store);
   for (const jobId of accepted.woken) for (const wake of ciWakes.get(jobId) ?? []) wake();
   if (accepted.outside?.running && followUp)
     await Promise.resolve(

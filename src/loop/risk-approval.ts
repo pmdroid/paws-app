@@ -269,11 +269,12 @@ export async function askRiskApproval(
   return "asked";
 }
 
-export function* approveRiskSteps(
+export function* reverifyRiskSteps(
   q: Q,
   linkAsk: LinkAsk,
   item: WorkItemRecord,
   now: number,
+  movedHead?: string,
 ): Steps<{ applied: boolean; jobReady: boolean }> {
   if (item.state !== "awaiting_input") return { applied: false, jobReady: false };
   yield* applyWorkItemEventSteps(q, item.id, "reverify_requested", { now });
@@ -281,12 +282,14 @@ export function* approveRiskSteps(
     yield* saveCheckpointSteps(q, item.id, {
       ...item.checkpoint,
       phase: "verifying",
-      wipCommit: linkAsk.headCommit,
+      wipCommit: movedHead ?? linkAsk.headCommit,
     });
   const job = yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
-    jobKey: `risk-approved:${linkAsk.questionId}`,
-    payload: { itemId: item.id, decide: true },
+    jobKey: movedHead ? `risk-moved:${linkAsk.questionId}` : `risk-approved:${linkAsk.questionId}`,
+    payload: movedHead
+      ? { itemId: item.id, runId: item.currentRunId, recheckHead: true, failClosed: true }
+      : { itemId: item.id, decide: true },
     now,
   });
   return { applied: true, jobReady: job.inserted };
