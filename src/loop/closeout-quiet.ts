@@ -23,7 +23,6 @@ import { pendingVisualReviewSteps, cancelVisualReviewQuestionSteps } from "./vis
 export type ChecksActivity = {
   running: boolean;
   since: number;
-  busy?: boolean;
   resultAt?: number;
 };
 
@@ -38,7 +37,6 @@ export function protectedCloseout(
     facts.usagePause !== null ||
     (facts.ciWaitSince !== null && now - facts.ciWaitSince < ciWaitGraceMs) ||
     !!facts.slotWait?.runners.length ||
-    checks?.busy ||
     progress?.steps.some(
       (step) =>
         step.state === "running" &&

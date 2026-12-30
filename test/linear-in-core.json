@@ -161,7 +161,6 @@
   "src/questions/needs-input-route.ts": 1,
   "src/repository-config/merge.ts": 2,
   "src/runner-backend/checkpoint.ts": 1,
-  "src/runner-backend/index.ts": 1,
   "src/runner-helpers/index.ts": 7,
   "src/runner-placement/eligible.ts": 5,
   "src/runner-placement/placement.ts": 13,

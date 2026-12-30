@@ -11,7 +11,6 @@ import type { AgentInputFile } from "./input-files";
 import type {
   CloseoutFocus,
   CloseoutRoute,
-  CloseoutSessionOptions,
   EarlierFinding,
   PolicyFilesLoad,
   PullRequestDraft,
@@ -138,13 +137,6 @@ export interface RunAgentOptions {
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
-  testLane?: (placed: {
-    runId: string;
-    runnerId: string;
-    runner: string;
-    attached?: boolean;
-    hold(): Promise<void>;
-  }) => Promise<void>;
   testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: CloseoutRoute;
@@ -177,7 +169,6 @@ export interface RunAgentOptions {
   checkpointEnv?: NodeJS.ProcessEnv;
   checkpointIdentity?: GitCommitIdentity;
   commitPolicy?: GitCommitPolicy;
-  withTestPermit?: CloseoutSessionOptions["withTestPermit"];
   closeoutPolicy?: () => Promise<PolicyFilesLoad>;
   githubRead?: { prompt: string };
   accountRedaction?: AccountRedaction;
