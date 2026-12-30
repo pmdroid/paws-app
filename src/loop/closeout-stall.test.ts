@@ -164,7 +164,7 @@ test("zero automatic retries asks on the first stall", async () => {
     await verifyingItem("stalled", db, now);
     await recoverStalledCloseout(db, {
       now: now + 16 * 60_000,
-      retryLimit: async () => 0,
+      limits: async () => ({ closeout_stall_retries: 0 }),
       cancel: async () => {},
       journal: () => {},
     });

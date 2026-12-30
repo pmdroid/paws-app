@@ -5779,7 +5779,10 @@ export class Orchestrator {
     }
   }
 
-  private readonly checksActivity = new Map<string, { since: number; commands: Set<string> }>();
+  private readonly checksActivity = new Map<
+    string,
+    { since: number; commands: Set<string>; resultAt?: number }
+  >();
 
   private async runRunnerCloseout(
     item: WorkItemRecord,
@@ -9604,10 +9607,17 @@ export class Orchestrator {
     await recoverStalledCloseout(this.store, {
       now: this.now(),
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
-      retryLimit: async (item) => (await this.repositoryLimits(item.id))?.closeout_stall_retries,
+      limits: (item) => this.repositoryLimits(item.id),
       checksActivity: (id) => {
         const activity = this.checksActivity.get(id);
-        return activity && { since: activity.since, running: activity.commands.size > 0 };
+        return (
+          activity && {
+            since: activity.since,
+            running: activity.commands.size > 0,
+            resultAt: activity.resultAt,
+            busy: activity.commands.has(TEST_LANE_ACTIVITY),
+          }
+        );
       },
       waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
@@ -10808,9 +10818,17 @@ export class Orchestrator {
           if (progress.type === "finished") activity.commands.delete(progress.id);
         }
         if (progress.type === "report") return;
-        await this.store.transaction((q) =>
-          applyRunnerCloseoutStepSteps(q, item.id, head, progress, this.now()),
+        const now = this.now();
+        const applied = await this.store.transaction((q) =>
+          applyRunnerCloseoutStepSteps(q, item.id, head, progress, now),
         );
+        if (
+          applied &&
+          activity &&
+          progress.type === "finished" &&
+          (progress.state === "passed" || progress.state === "failed")
+        )
+          activity.resultAt = now;
         if (progress.type !== "output") await this.refreshCloseout(item.id);
       },
     };

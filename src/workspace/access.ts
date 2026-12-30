@@ -10,6 +10,7 @@ import {
   signInWithGitHub,
   standaloneWorkspaceSteps,
   countWorkspaceRepositoriesSteps,
+  workspacePayerSteps,
   deleteWorkspaceSessionSteps,
   getWorkspaceSteps,
   standaloneTeamId,
@@ -541,11 +542,16 @@ export function createWorkspaceAccess(options: WorkspaceAccessOptions) {
     }
     if (path === "/api/auth/session" && request.method === "GET") {
       const member = await memberOf(access.principal.workspaceId, access.principal.userId);
-      const repositories = await store.run((q) =>
-        countWorkspaceRepositoriesSteps(q, access.principal.workspaceId),
-      );
+      const { repositories, payer } = await store.run(function* (q) {
+        const workspaceKey = access.principal.workspaceId;
+        return {
+          repositories: yield* countWorkspaceRepositoriesSteps(q, workspaceKey),
+          payer: yield* workspacePayerSteps(q, workspaceKey),
+        };
+      });
       return json({
         ...access.principal,
+        ...(payer === "workspace" ? { workspacePays: true } : {}),
         onboarding: await store.run((q) => onboardingSteps(q, access.principal)),
         ...(access.principal.role === "member"
           ? {

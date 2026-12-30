@@ -1,10 +1,10 @@
 import { createElement } from "react";
 import { AppearanceChoices } from "./appearance";
-import { standaloneWorkspace } from "./workspace-identity";
+import { preferenceKey, standaloneWorkspace } from "./workspace-identity";
 import { journalCaught } from "../journal";
 import { onSettingsVisit } from "./settings-loads";
 import { renderMarkup } from "./theme";
-import { settingsRow, settingsSection } from "./ui/design-markup";
+import { settingsRow } from "./ui/design-markup";
 
 export type IssueViewMode = "simple" | "detailed";
 
@@ -17,7 +17,7 @@ function parseMode(value: string | null | undefined): IssueViewMode {
 
 export function readIssueViewMode(): IssueViewMode {
   try {
-    return parseMode(globalThis.localStorage?.getItem(STORAGE_KEY));
+    return parseMode(globalThis.localStorage?.getItem(preferenceKey(STORAGE_KEY)));
   } catch (error) {
     journalCaught(error, "issue-view-preference.read", null);
     return parseMode(null);
@@ -26,7 +26,7 @@ export function readIssueViewMode(): IssueViewMode {
 
 export function writeIssueViewMode(mode: IssueViewMode): boolean {
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, mode);
+    globalThis.localStorage?.setItem(preferenceKey(STORAGE_KEY), mode);
     return true;
   } catch (error) {
     journalCaught(error, "issue-view-preference.write", null);
@@ -42,11 +42,11 @@ function issueViewMarkup(): string {
         `<option value="${value}"${mode === value ? " selected" : ""}>${value === "simple" ? "Simple" : "Detailed"}</option>`,
     )
     .join("");
-  return `<div>${settingsSection("Display")}${settingsRow(
+  return `<div>${settingsRow(
     {
       label: "Issue detail view",
       controlId: "issue-view-mode",
-      hint: "Both views show the transcript and Closeout checks. Detailed adds setup, agent checks and run details. Saved in this browser only.",
+      hint: "Detailed view adds setup, agent checks and run details.",
     },
     `<select id="issue-view-mode" aria-describedby="issue-view-mode-hint">${options}</select><p id="issue-view-mode-feedback" class="ds-hint empty:hidden" role="status"></p>`,
   )}</div>`;
@@ -56,7 +56,7 @@ export function initializeIssueViewPreference(root: HTMLElement): void {
   const appearance = document.createElement("section");
   appearance.className = "adm-appearance";
   renderMarkup(appearance, createElement(AppearanceChoices));
-  root.prepend(appearance);
+  root.append(appearance);
   const section = document.createElement("section");
   renderMarkup(section, issueViewMarkup());
   root.append(section);
