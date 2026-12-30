@@ -70,7 +70,7 @@ import {
 import { scrollToSettingsMatch } from "./settings-search";
 
 import { createIssueStart } from "./issue-start";
-import { standaloneWorkspace } from "./workspace-identity";
+import { localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
 import { createNeedsInput } from "./needs-input";
@@ -978,6 +978,9 @@ function paint(): void {
                 content: createElement(RepositoriesPage, {
                   key: workspaceReader(),
                   repository: route.id,
+                  summary: shell.setSummary,
+                  local: localWorkspace(),
+                  admin: settingsAreEditable(),
                 }),
               }
             : ((ownPage || browserList

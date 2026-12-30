@@ -72,18 +72,21 @@ function open(repository: string | null, view?: Partial<RepositoryChecksView>) {
   renderMarkup(root, <RepositoriesPage repository={repository} />, { preserveEdits: false });
 }
 
-test("groups a policy's checks by the file that defines them", async () => {
+test("groups checks into stages and identifies the file that defines each one", async () => {
   open("acme/web", {});
   await shows("site/e2e");
   const sections = [...root.querySelectorAll("section[aria-label]")];
   expect(sections.map((entry) => entry.getAttribute("aria-label"))).toEqual([
     "Preview",
-    ".agents/closeout.yaml",
-    "apps/site/checks.yaml",
+    "Commands",
   ]);
   const check = (id: string) => root.querySelector(`[data-check="${id}"]`)!.textContent;
-  expect(check("test")).toBe("testcommandFilessrc/**Exceptsrc/**/*.mdSkipped by profiledocs");
-  expect(check("site/e2e")).toBe("site/e2ecommandOptionalWaits fortestAdded by profiledocs");
+  expect(check("test")).toContain("Source.agents/closeout.yaml");
+  expect(check("test")).toContain("Skipped by profiledocs");
+  expect(check("test")).toContain("Applies tosrc/**Excludessrc/**/*.md");
+  expect(check("site/e2e")).toContain("Sourceapps/site/checks.yaml");
+  expect(check("site/e2e")).toContain("Optional");
+  expect(check("site/e2e")).toContain("RequirestestAdded by profiledocs");
 });
 
 test("shows an invalid policy's message, and says when there is no policy", async () => {
@@ -108,7 +111,7 @@ test("marks a check whose plugin is missing", async () => {
 test("previews a change and says why a check doesn't run", async () => {
   answer = (path) =>
     Response.json(
-      path.includes("?")
+      path.includes("?paths=")
         ? {
             ...VIEW,
             preview: {
@@ -124,15 +127,16 @@ test("previews a change and says why a check doesn't run", async () => {
   await shows("Which checks would run?");
   expect(text()).toContain("max_lines and minChangedLines aren't checked");
   root.querySelector("textarea")!.value = "docs/a.md\ndocs/b.md";
-  root.querySelector("select")!.value = "small-docs";
+  root.querySelector<HTMLSelectElement>("select[name=route]")!.value = "small-docs";
   root
     .querySelector("form")!
     .dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }) as never);
   await shows("skipped by profile docs of route small-docs");
   expect(calls.at(-1)).toBe(
-    "/api/repositories/acme/web/checks?paths=docs%2Fa.md&paths=docs%2Fb.md&route=small-docs",
+    "/api/repositories/acme/web/checks?paths=docs%2Fa.md&paths=docs%2Fb.md&route=small-docs&policy=1",
   );
-  expect(root.querySelector('[data-preview="site/e2e"]')!.textContent).toBe("site/e2eRuns");
+  expect(root.querySelector('[data-preview="site/e2e"]')?.getAttribute("data-active")).toBe("true");
+  expect(root.querySelector('[data-preview="test"]')?.getAttribute("data-active")).toBe("false");
 });
 
 test("lists repositories, and shows why one can't be opened", async () => {

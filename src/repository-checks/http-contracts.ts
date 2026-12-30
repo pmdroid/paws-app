@@ -13,6 +13,14 @@ const check = z.object({
   optional: z.literal(true).optional(),
   skippedBy: names,
   addedBy: names,
+  timeoutSeconds: z.number().optional(),
+  attempts: z.number().optional(),
+  executable: z.string().optional(),
+  command: z.string().optional(),
+  fast: z.boolean().optional(),
+  scope: z.string().optional(),
+  failOn: z.string().optional(),
+  independence: z.object({ differentSession: z.boolean(), differentModel: z.boolean() }).optional(),
   plugin: z
     .object({
       id: z.string(),
@@ -31,6 +39,20 @@ const checks = z.object({
   repository: z.string(),
   mainCommit: z.string(),
   policyDigest: z.string().nullable(),
+  folder: z.object({ name: z.string(), branch: z.string() }).optional(),
+  policy: z
+    .object({
+      probes: z.number(),
+      groups: z.array(
+        z.object({
+          title: z.string(),
+          facts: z.array(z.object({ label: z.string(), value: z.string(), source: z.string() })),
+        }),
+      ),
+      preparation: z.array(check),
+      profiles: names,
+    })
+    .optional(),
   error: z.string().optional(),
   checks: z.array(check),
   rulecheck: z.enum(["shadow", "enforce"]).optional(),
@@ -43,7 +65,15 @@ export const repositoryContracts = {
     method: "GET",
     path: "/api/repositories",
     summary: "List repositories visible to the member",
-    responses: { 200: z.object({ repositories: names }), ...denied },
+    responses: {
+      200: z.object({
+        repositories: names,
+        folders: z
+          .array(z.object({ id: z.string(), name: z.string(), branch: z.string() }))
+          .optional(),
+      }),
+      ...denied,
+    },
   }),
   checks: route({
     method: "GET",
