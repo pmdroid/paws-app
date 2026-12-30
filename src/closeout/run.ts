@@ -1,3 +1,4 @@
+import { rulecheckRunner } from "../plugins";
 import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
@@ -819,12 +820,7 @@ async function repairFeedback(
   }
   const check = evaluation.rulecheck;
   if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
-    parts.push(
-      ...check.findings.map(
-        ({ path: file, line, column, ruleId, remediation }) =>
-          `${file}:${line}:${column} [${ruleId}] ${remediation}`,
-      ),
-    );
+    parts.push(...check.findings.map(rulecheckRunner.remediation));
     if (check.findingsOmitted) parts.push(`${check.findingsOmitted} more Rulecheck findings.`);
   }
   return parts.join("\n\n");

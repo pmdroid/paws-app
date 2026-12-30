@@ -38,7 +38,6 @@ export type ItemRunnerVerdicts = {
   model?: string | null;
   runners: ItemRunnerVerdict[];
   sessionWaitRunnerId?: string;
-  awaitingModelAnswer?: true;
   runnerHold?: { text: string; reminderKey?: string };
 };
 

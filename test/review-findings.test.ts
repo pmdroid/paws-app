@@ -16,6 +16,7 @@ import {
   upsertCloseoutStep,
   type Db,
 } from "../src/db";
+import { acceptedReviewEvent } from "../src/loop/review-findings";
 import { formatFixFeedback } from "../src/closeout";
 import { failedReviewFindings, recordAcceptedFindings, reviewFindingGroups } from "../src/loop";
 import { tempHome } from "./helpers";
@@ -142,6 +143,18 @@ test("an accepted head stores its two non-blocking findings and not the waived b
       findings: [STALE, MINOR, BLOCKING],
       preExisting: [0],
     });
+    const source = {
+      itemId: "item-a",
+      head: "a".repeat(40),
+      version: 3,
+      now: 100,
+      pawsRoot: home,
+      repository: "acme/platform",
+    };
+    const event = await acceptedReviewEvent(db, source);
+    expect(event?.findings.map((f) => f.why)).toEqual(["pre-existing", "below failOn"]);
+    expect((await acceptedReviewEvent(db, { ...source, now: 150 }))?.id).toBe(event?.id);
+    expect(await acceptedReviewEvent(db, { ...source, head: "c".repeat(40) })).toBeNull();
     const result = await recordAcceptedFindings(db, {
       itemId: "item-a",
       head: "a".repeat(40),

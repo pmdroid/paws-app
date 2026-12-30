@@ -483,3 +483,11 @@ For the implementer, a matching route comes first. Repository profiles take prec
 The first independent review answers up to 20 acceptance points and lists changes outside the request. Set `issueMatch: inform` on a different review to choose it instead. Only one review may enable issue match. Set `issueMatch: off` on the first review to skip the comparison.
 
 With the default `inform`, the answers appear on the work page. With `issueMatch: block`, a missing point sends the work back for changes within the usual review round limit. Unclear or unchecked points and extra changes never block. A member who can see the work can choose **Counts as met** or **Not needed** and undo the decision. A decision follows the exact text through later reviews, even if the points move.
+
+### Try the Rulecheck plugin
+
+Use `paws plugin pack packages/plugin-rulecheck` with the matching Paws source tree and [install the resulting file](plugins.md#install-a-plugin-from-a-file). By default, Paws compares the plugin's interpretation with the saved runner result. It logs disagreements and keeps the existing Closeout decision. It sends no extra scan command. Keep both `rulecheck` and `rulecheck-evaluator` on the runner.
+
+After verifying the application and runner together, set `PAWS_RULECHECK_ADAPTER=required` on the Paws service and restart it. Repositories with rules on the base now need the plugin for a judged result. In enforce mode, a missing or incompatible plugin holds Closeout. Install or update the plugin, enable plugins and retry. For a missing runner result, update the runner to match the Paws release. Shadow mode still reports an unevaluated check without gating on its findings.
+
+To roll back, let active runs finish, unset `PAWS_RULECHECK_ADAPTER`, remove the plugin and restore the previous matching Paws and runner releases. Leave repository modes and baselines in place. Older verdicts remain readable.

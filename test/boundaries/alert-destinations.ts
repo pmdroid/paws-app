@@ -4,6 +4,7 @@ export default [
   "credentials",
   "dashboard-links",
   "db",
+  "plugins",
   "public-address",
   "settings",
 
