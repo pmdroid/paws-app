@@ -1,3 +1,8 @@
+.guide-content h1:has(+ .setup-plugin) {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+}
 .setup-plugin {
   font: 14px/1.5 var(--font-sans);
   color: var(--g9);
@@ -10,14 +15,14 @@
   overflow-wrap: anywhere;
 }
 .setup-plugin p {
-  margin: 0 0 16px;
+  margin: 0 0 15px;
 }
 .setup-plugin small {
   display: block;
   margin-top: 5px;
 }
 .setup-plugin p.setup-plugin-subtitle {
-  margin: 5px 0 17px;
+  margin: 4px 0 17px;
 }
 .setup-plugin-private {
   display: flex;
@@ -27,8 +32,8 @@
   background: var(--tint);
   padding: 10px 12px;
   font-size: 13px;
-  border-radius: 7px;
-  margin: 0 0 16px;
+  border-radius: 6px;
+  margin: 0 0 17px;
 }
 .setup-plugin-private svg {
   flex: none;
@@ -42,8 +47,8 @@
 .setup-plugin label {
   display: block;
   font-size: 14px;
-  font-weight: 560;
-  margin: 0 0 16px;
+  font-weight: 550;
+  margin: 0 0 15px;
   min-width: 0;
 }
 .setup-plugin
@@ -52,8 +57,8 @@
   display: block;
   width: 100%;
   max-width: none;
-  padding: 8px 11px;
-  font: 14px/21px var(--font-mono);
+  padding: 9px 11px;
+  font: 430 13px/1.5 var(--font-mono);
   color: var(--g9);
   background: var(--g0);
   border: 1px solid var(--g4);
@@ -63,10 +68,33 @@
 .setup-plugin label select {
   appearance: auto;
   height: 39px;
-  font: 14px/21px var(--font-sans);
+  padding-block: 8px;
+  font: 430 14px/21px var(--font-sans);
+}
+.setup-plugin label:has(> select[name="appOwner"]) {
+  position: relative;
+  font-weight: 540;
+}
+.setup-plugin label select[name="appOwner"] {
+  margin-top: 5px;
+  appearance: none;
+  padding-right: 32px;
+}
+.setup-plugin label:has(> select[name="appOwner"])::after {
+  content: "";
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  right: 15px;
+  bottom: 18px;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
 }
 .setup-plugin input::placeholder {
-  color: var(--g6);
+  color: var(--guide-muted);
+  opacity: 0.85;
 }
 .setup-plugin .setup-key-file {
   display: flex;
@@ -104,7 +132,7 @@
 .setup-plugin-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 16px;
+  column-gap: 15px;
 }
 .setup-plugin .setup-plugin-toggle {
   display: flex;
@@ -128,9 +156,21 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
-  margin-bottom: 16px;
+  margin-bottom: 19px;
 }
-.setup-registration:has(button) a {
+.setup-registration + p {
+  line-height: 1.48;
+}
+.setup-registration button {
+  padding: 5px 0;
+  font-size: 13px;
+  line-height: 20px;
+  border: 1px solid transparent;
+}
+.setup-plugin .setup-registration:has(button) a {
+  display: inline-flex;
+  justify-content: center;
+  font-weight: 520;
   padding: 8px 12px;
   line-height: 20px;
   background: var(--tint);
@@ -151,14 +191,37 @@
   white-space: pre-wrap;
 }
 @media (max-width: 760px) {
+  .guide-content h1:has(+ .setup-plugin) {
+    font-size: 21px;
+  }
+}
+@media (max-width: 560px) {
+  .guide-panel:has(.setup-plugin) footer .guide-primary {
+    max-width: 66%;
+    padding-inline: 9px;
+  }
+  .setup-plugin .setup-registration {
+    gap: 6px 14px;
+  }
+  .setup-registration:has(button) a {
+    width: 100%;
+  }
+  .setup-registration button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 500px) {
+  .setup-plugin-private {
+    padding: 8px 10px;
+  }
   .setup-plugin-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .setup-registration {
-    gap: 8px 12px;
-    font-size: 13px;
+  .setup-plugin .setup-registration {
+    margin-bottom: 17px;
   }
-  .setup-plugin-private {
-    align-items: flex-start;
+  .setup-registration + p,
+  .setup-plugin label:has(> select[name="appOwner"]) {
+    margin-bottom: 13px;
   }
 }

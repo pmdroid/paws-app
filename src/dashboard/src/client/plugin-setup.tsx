@@ -148,6 +148,7 @@ function AppEditor({ onSetupAction }: Pick<Props, "onSetupAction">) {
               <label>
                 App owner
                 <select
+                  name="appOwner"
                   value={org ? "org" : "self"}
                   onChange={(event) => select(event.target.value === "org")}
                 >
