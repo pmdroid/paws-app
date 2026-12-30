@@ -148,6 +148,7 @@ test("wait decisions have focused checks and keep workflow fixtures out of core"
     "src/db/wait-record.test.ts",
     "src/db/drive-item.test.ts",
     "src/liveness/sweep.test.ts",
+    "test/scheduler-fairness.test.ts",
     "test/scheduler-parked-overflow.test.ts",
     "test/mcp-work-writer.test.ts",
     "src/loop/risk-approval.test.ts",
