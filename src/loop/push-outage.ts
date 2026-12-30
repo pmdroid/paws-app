@@ -8,6 +8,7 @@ import {
   getWorkItemSteps,
   listPushOutagesSteps,
   parkLeasedJobSteps,
+  saveMergeWaitSteps,
   recordPushOutageSteps,
   setPushOutageQuestionSteps,
   takePushOutageProbeSteps,
@@ -83,18 +84,20 @@ export async function parkForPushOutage(
   const message = probe
     ? `${pushOutageBanner(outage)} Next try at ${new Date(outage.nextProbeAt).toISOString()}.`
     : pushOutageBanner(outage);
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, {
-      runAt: probe ? outage.nextProbeAt : now + PUSH_OUTAGE_HOLD_MS,
-      payload: {
-        ...payload,
-        pushOutage: outage.repository,
-        mergeWait: { reason: "push_outage", message, at: now },
-      },
+  const runAt = probe ? outage.nextProbeAt : now + PUSH_OUTAGE_HOLD_MS;
+  const parked = await store.transaction(function* (q) {
+    const ok = yield* parkLeasedJobSteps(q, job, {
+      runAt,
+      payload: { ...payload, pushOutage: outage.repository },
       attempts: job.attempts - 1,
       now,
-    }),
-  );
+    });
+    if (ok && typeof payload.itemId === "string")
+      yield* saveMergeWaitSteps(q, payload.itemId, "push_outage", message, now, runAt, {
+        repository: outage.repository,
+      });
+    return ok;
+  });
   return parked ? "parked" : "lost";
 }
 

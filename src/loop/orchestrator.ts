@@ -168,6 +168,7 @@ import { finishOpenedSessions } from "./session-done";
 import { reconcileStoppedBlockers } from "./stopped-blockers";
 import { noteQueued, noteWaits, type WaitNoteState } from "./wait-notes";
 import { createHash, randomUUID } from "node:crypto";
+import { mergeWaitActions } from "./merge-deadlines";
 import { askSteps, restartSteps, awaitQuestionSteps } from "./operations";
 import { closeActiveRunSteps, planHook, type PlanStepState } from "./plan-steps";
 import {
@@ -1624,7 +1625,7 @@ export class Orchestrator {
       if (waiting === undefined) return;
       const waitingId = readString(job.payload, "itemId");
       if (waitingId) await settleItemAwake(waits, waitingId);
-      const parked = await parkMerge(this.store, job, this.now(), waiting);
+      const parked = await parkMerge(this.store, job, this.now(), waiting, mergeWaitActions);
       if (parked === "parked" || parked === "lost") return;
       const itemId = readString(job.payload, "itemId");
       if (
@@ -2033,7 +2034,12 @@ export class Orchestrator {
         job,
         this.now(),
         GITHUB_WORKSPACE_RETRY_MS,
-        verifying ? "github_missing" : undefined,
+        verifying && job.queue === JOB_KIND.reverify
+          ? "github_missing"
+          : {
+              reason: "merge_plugin",
+              line: "The GitHub plugin is missing.",
+            },
       );
     return true;
   }
@@ -2972,7 +2978,12 @@ export class Orchestrator {
         held,
         this.now(),
         GITHUB_WORKSPACE_RETRY_MS,
-        "github_unavailable",
+        operation === "re-verify"
+          ? "github_unavailable"
+          : {
+              reason: "merge_unavailable",
+              line: "GitHub is unavailable. Paws cannot read the repository.",
+            },
       )) === "lost"
     )
       throw error;
@@ -3004,7 +3015,12 @@ export class Orchestrator {
       firstHold && itemId ? await this.store.run((q) => getWorkItemSteps(q, itemId)) : null;
     const repository = item ? await this.repositoryForItem(item) : null;
     const installation = repository ? this.githubForRepository(repository)?.installationId : null;
-    if ((await waitForMergeTurn(this.store, heldJob, this.now(), 5 * 60_000)) === "lost")
+    if (
+      (await waitForMergeTurn(this.store, heldJob, this.now(), 5 * 60_000, {
+        reason: "merge_installation",
+        line: "GitHub cannot find the App installation for this repository.",
+      })) === "lost"
+    )
       throw error;
     if (firstHold)
       journalCaught(

@@ -1,8 +1,10 @@
 import { journalCaught } from "../journal";
-import { JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
+import { type MergeReason, JOB_KIND, TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
   markedReadySteps,
   armCiWakeSteps,
+  mergeWaitsSteps,
+  saveMergeWaitSteps,
   parkVerificationSteps,
   enqueueJobOnceSteps,
   type NewJob,
@@ -61,23 +63,36 @@ export async function waitForMergeTurn(
   job: Job,
   now: number,
   delayMs = MERGE_OWNER_POLL_MS,
-  reason?: "github_missing" | "github_unavailable",
+  wait?: "github_missing" | "github_unavailable" | { reason: MergeReason; line: string },
 ): Promise<"parked" | "lost"> {
-  if (job.queue === JOB_KIND.reverify && reason)
+  if (job.queue === JOB_KIND.reverify && typeof wait === "string")
     return (await store.transaction((q) =>
-      parkVerificationSteps(q, job, now, now + delayMs, { reason }),
+      parkVerificationSteps(q, job, now, now + delayMs, { reason: wait }),
     ))
       ? "parked"
       : "lost";
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, {
-      runAt: now + delayMs,
-      payload: payloadRecord(job.payload),
+  const runAt = now + delayMs;
+  const payload = payloadRecord(job.payload);
+  return store.transaction(function* (q) {
+    const parked = yield* parkLeasedJobSteps(q, job, {
+      runAt,
+      payload,
       attempts: job.attempts - 1,
       now,
-    }),
-  );
-  return parked ? "parked" : "lost";
+    });
+    if (!parked) return "lost";
+    if (
+      typeof wait === "object" &&
+      job.queue === JOB_KIND.merge &&
+      typeof payload.itemId === "string"
+    ) {
+      const repository = yield* getWorkItemRepositorySteps(q, payload.itemId);
+      yield* saveMergeWaitSteps(q, payload.itemId, wait.reason, wait.line, now, runAt, {
+        repository: repository && repositoryIdOf(repository),
+      });
+    }
+    return "parked";
+  });
 }
 
 const GITHUB_RATE_LIMIT_MARGIN_MS = 30_000;
@@ -102,15 +117,10 @@ export async function waitForGitHubRateLimit(
   const runAt = githubRateLimitRunAt(resetAt, now, job.id);
   const { pushOutage: _, ...payload } = payloadRecord(job.payload);
   delete payload.ciWaitChecks;
-  const parked = await store.run((q) =>
-    parkLeasedJobSteps(q, job, {
-      runAt,
-      payload: { ...payload, mergeWait: { reason: "rate_limit", message, at: now, until: runAt } },
-      attempts: job.attempts - 1,
-      now,
-    }),
-  );
-  return parked ? "parked" : "lost";
+  return waitForMergeTurn(store, { ...job, payload }, now, runAt - now, {
+    reason: "rate_limit",
+    line: message,
+  });
 }
 
 export async function waitForRunnerSlot(
@@ -268,7 +278,8 @@ export async function acceptGitHubDelivery(
             (item !== null && facts.branches.has(worktreeBranch(item))) ||
             (bound !== null &&
               repositoryIdOf(bound).toLowerCase() === moved?.repository.toLowerCase());
-      if (matches && !waitsForRateLimit(payload, now)) yield* nudgeJobRunAtSteps(q, job.id, now);
+      if (matches && !(item && (yield* waitsForRateLimit(q, item.id, now))))
+        yield* nudgeJobRunAtSteps(q, job.id, now);
     }
     const woken: number[] = [];
     for (const waiting of hasFacts ? yield* ciWaitingJobsSteps(q) : []) {
@@ -391,9 +402,9 @@ function deliveryFacts(event: string, body: unknown): { shas: Set<string>; branc
   return { shas: strings(shas), branches: strings(branches) };
 }
 
-function waitsForRateLimit(payload: Record<string, unknown>, now: number): boolean {
-  const wait = payloadRecord(payload.mergeWait);
-  return wait.reason === "rate_limit" && typeof wait.until === "number" && now < wait.until;
+function* waitsForRateLimit(q: Q, itemId: string, now: number) {
+  const wait = (yield* mergeWaitsSteps(q, [itemId])).get(itemId);
+  return wait?.reason === "rate_limit" && wait.lookAt !== null && now < wait.lookAt;
 }
 
 async function deliveryTrust(store: Db, event: string, body: unknown, filter: PullCommentFilter) {

@@ -287,3 +287,4 @@ export * from "./session-embeddings";
 export * from "./pull-request-ready";
 export * from "./wait-record";
 export * from "./closeout-waits";
+export * from "./merge-waits";

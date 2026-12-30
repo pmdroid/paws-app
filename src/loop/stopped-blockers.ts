@@ -8,9 +8,8 @@ import {
   type Db,
   type Q,
   type WorkItemRecord,
-  type DependencyNode,
 } from "../db";
-import { stoppedBlockersSteps } from "../intake";
+import { blockerIdentity, stoppedBlockersSteps } from "../intake";
 import { cancelItemQuestionsSteps, type StoredQuestion } from "../questions";
 import { askSteps, restartSteps } from "./operations";
 
@@ -18,13 +17,12 @@ const PREFIX = "stopped-blockers:";
 const START = "Start anyway";
 const CANCEL = "Cancel this work";
 
-function identity({ id, node }: { id: string; node: DependencyNode }) {
-  return JSON.stringify([node.kind, node.ref, id]);
-}
-
 function* stillStopped(q: Q, itemId: string, reason: string) {
   const shown = new Set<string>(JSON.parse(reason.slice(PREFIX.length)));
-  return (yield* stoppedBlockersSteps(q, itemId)).filter((b) => shown.has(identity(b)));
+  return yield* shownBlockersSteps(q, itemId, shown);
+}
+export function* shownBlockersSteps(q: Q, itemId: string, shown: Set<string>) {
+  return (yield* stoppedBlockersSteps(q, itemId)).filter((b) => shown.has(blockerIdentity(b)));
 }
 
 export function* askStoppedBlockersSteps(
@@ -44,7 +42,11 @@ export function* askStoppedBlockersSteps(
     { itemId: item.id, runId: item.currentRunId, sessionId: item.sessionId, version: item.version },
     "clarification",
     `${item.key} is waiting for ${lines.join(", ")}. Start anyway releases only these blockers. What should Paws do?`,
-    { reason: PREFIX + JSON.stringify(blockers.map(identity)), options: [START, CANCEL], now },
+    {
+      reason: PREFIX + JSON.stringify(blockers.map(blockerIdentity)),
+      options: [START, CANCEL],
+      now,
+    },
   );
 }
 

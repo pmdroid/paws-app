@@ -1,3 +1,4 @@
+import { recordWaitSteps } from "../../../db";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1171,10 +1172,16 @@ describe("live status provider", () => {
           payload: {
             itemId: review.id,
             head,
-            mergeWait: { reason: "review", message: "Waiting for an approving review.", at: 4 },
           },
         })
         .where(sql`${q.t.job.payload}->>'itemId' = ${review.id}`),
+    );
+    await db.transaction((q) =>
+      recordWaitSteps(
+        q,
+        { itemId: review.id, reason: "review", line: "Waiting for an approving review." },
+        4,
+      ),
     );
     await keepTaskMergeSettings(
       db,

@@ -1,3 +1,4 @@
+import { mergeWaitsSteps } from "../../../db";
 import {
   isNativeWorkItem,
   itemRepositoryNamesSteps,
@@ -51,9 +52,7 @@ import {
   latestByDependencyRef,
   listedRecords,
   mergePlaces,
-  mergeJob,
   mergeStatusesSteps,
-  mergeWait,
   mergedTimesFor,
   publicId,
   pullRequest,
@@ -198,9 +197,14 @@ function* overviewReadsSteps(
   );
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
+  const waits = yield* mergeWaitsSteps(
+    q,
+    records.map((row) => row.id),
+  );
   return {
     agentName: (agent: string) => agentName(q, agent),
-    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs),
+    waits,
+    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs, waits),
     pauses: yield* usagePausesSteps(q, currents),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
@@ -255,8 +259,7 @@ function overviewIssue(
     record.state === "merge_queue" || record.state === "verifying"
       ? context.places.get(record.id)
       : undefined;
-  const mergeDetail =
-    record.state === "merge_queue" ? mergeWait(mergeJob(record.id, context.jobs))?.message : null;
+  const mergeDetail = record.state === "merge_queue" ? reads.waits.get(record.id)?.line : null;
   const blockers = blockersFrom(reads, record);
   const message =
     reads.messages.get(record.id) ??

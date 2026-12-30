@@ -223,7 +223,15 @@ export function* wakeMergesBehindSteps(q: Q, now: number) {
         and(
           eq(job.queue, JOB_KIND.merge),
           eq(job.status, "pending"),
-          inArray(jsonField(job.payload, "mergeWait", "reason"), ["ahead", "dependencies"]),
+          inArray(
+            jsonField(job.payload, "itemId"),
+            q.orm
+              .select({ id: q.t.waitRecord.itemId })
+              .from(q.t.waitRecord)
+              .where(
+                inArray(q.t.waitRecord.reason, ["ahead", "dependencies", "stopped_dependency"]),
+              ),
+          ),
         ),
       ),
   );
