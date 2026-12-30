@@ -1,6 +1,7 @@
 export {
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
+  issueVmLimitSteps,
   issueVmWakeAdmissionSteps,
 } from "./admission";
 export type { IssueVmAdmission } from "./admission";

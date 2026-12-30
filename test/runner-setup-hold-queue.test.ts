@@ -16,6 +16,10 @@ import {
   ensureLinearSession,
   getRunnerSetupHold,
   holdForRunnerSetup,
+  holdIssueVmProviderSteps,
+  latestItemIssueVmSteps,
+  listItemHolds,
+  insertIssueVmSteps,
   getWorkItem,
   insertQueuedItem,
   insertRun,
@@ -39,6 +43,7 @@ import {
 } from "../src/db";
 import type { FakeTracker } from "../packages/plugin-linear/src/linear";
 import { createAccountManagement, recheckWorkspaceKeys } from "../src/account-management";
+import { issueVmPlacementSteps, canCreateIssueVmSteps } from "../src/issue-vm";
 import { Orchestrator } from "../src/loop";
 import {
   itemOwnerEligibleRunnerSteps,
@@ -273,6 +278,7 @@ test("an issue-VM item whose only sign-in expired is held before any VM is creat
   const clock = new FakeClock(START);
   const requested: (boolean | undefined)[] = [];
   const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+    canCreateIssueVm: async () => true,
     store: withInstalledAgents(db, ["claude"]),
     issueVm: (_q, _itemId, _now, options) =>
       syncSteps(() => {
@@ -307,12 +313,145 @@ test("an issue-VM item whose only sign-in expired is held before any VM is creat
     expect(await thoughts(db)).toEqual([
       `Your Claude sign-in was rejected by the provider. Sign in again in Settings › Agent accounts: ${ORIGIN}/dashboard/settings/agent-accounts. I'll start as soon as it works.`,
     ]);
+    clock.advance(60_000);
+    await paws.recheckRunnerSetup();
+    expect((await getRunnerSetupHold(db, "mine"))?.reason).toBe("sign-in-expired");
     expect(requested.filter((create) => create !== false)).toEqual([]);
   } finally {
     await paws.shutdown();
     await close();
   }
 });
+
+for (const missing of [false, true]) {
+  test(`the owner cap waits for ${missing ? "a missing account" : "capacity, not setup"}`, async () => {
+    const { db, close } = await tempStore();
+    const clock = new FakeClock(START);
+    const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+      scheduling: async () => ({ ownerCap: 1 }),
+      ...(missing
+        ? {
+            ownerHasRunner: () => syncSteps(() => "no-agent-account" as const),
+            runnerSetupNeed: async () => ({ reason: "no-agent-account" as const, agent: "claude" }),
+          }
+        : {}),
+    });
+    try {
+      const users = await workspace(db);
+      await insertQueuedItem(db, { id: "busy", now: START - 1 });
+      await seed(db, (q) =>
+        q.orm
+          .update(q.t.workItem)
+          .set({ ownerUserId: users.me, state: "running" })
+          .where(eq(q.t.workItem.id, "busy")),
+      );
+      await paws.reconcileExecution();
+      const hold = await getRunnerSetupHold(db, "mine");
+      if (missing) expect(hold?.reason).toBe("no-agent-account");
+      else {
+        expect(hold).toBeNull();
+        expect(await listItemHolds(db)).toContainEqual({
+          itemId: "mine",
+          reason: "cap",
+          blockers: [],
+        });
+        expect(await thoughts(db)).not.toContain(HOLD_LINE);
+      }
+    } finally {
+      await paws.shutdown();
+      await close();
+    }
+  });
+}
+
+for (const scenario of ["unconfigured", "refused", "available", "full"]) {
+  test(`runner setup checks issue VM readiness for the owner when ${scenario}`, async () => {
+    const { db, close } = await tempStore();
+    const clock = new FakeClock(START);
+    const store = withInstalledAgents(db);
+    const users = await workspace(db);
+    const owner = { workspaceId: "ws", memberUserId: users.me! };
+    const providers: string[] = scenario === "unconfigured" ? [] : ["boat"];
+    let placement = false;
+    const paws = orchestrator(db, clock, new JobLoop(db, clock), {
+      store,
+      canCreateIssueVm: async (id, at) => {
+        expect(id).toBe("mine");
+        return store.run((q) =>
+          canCreateIssueVmSteps(q, { ...owner, providers, at, requireSlot: true }),
+        );
+      },
+      issueVm: (q, itemId, now, opts) =>
+        placement
+          ? issueVmPlacementSteps(q, {
+              ...owner,
+              providers,
+              itemId,
+              now,
+              repository: { kind: "none" },
+              create: opts?.create,
+            })
+          : syncSteps(() => null),
+    });
+    try {
+      if (scenario === "refused")
+        await db.transaction((q) =>
+          holdIssueVmProviderSteps(q, {
+            workspaceId: "ws",
+            provider: "boat",
+            since: START,
+            until: START + 120_000,
+            status: 402,
+            message: "refused",
+          }),
+        );
+      if (scenario === "full")
+        for (const id of ["one", "two"]) {
+          await insertQueuedItem(db, { id, now: START });
+          await db.transaction((q) =>
+            insertIssueVmSteps(q, { ...owner, itemId: id, provider: "boat", now: START }),
+          );
+          await seed(db, (q) =>
+            q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, id)),
+          );
+        }
+      await paws.reconcileExecution();
+      if (scenario === "available") {
+        expect(await getRunnerSetupHold(db, "mine")).toBeNull();
+        expect(await thoughts(db)).toEqual([]);
+        return;
+      }
+      expect(await getRunnerSetupHold(db, "mine")).toMatchObject({ reason: "no-runner" });
+      clock.advance(60_000);
+      await paws.recheckRunnerSetup();
+      expect(await getRunnerSetupHold(db, "mine")).toMatchObject({ reason: "no-runner" });
+      expect(await db.run((q) => latestItemIssueVmSteps(q, "mine"))).toBeNull();
+      if (scenario === "full") {
+        expect((await thoughts(db)).join(" ")).toContain("issue VM limit");
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.issueVm)
+            .set({ state: "deleted", deletedAt: clock.now() })
+            .where(eq(q.t.issueVm.itemId, "one")),
+        );
+      }
+      if (!providers.length) providers.push("boat");
+      placement = true;
+      clock.advance(60_000);
+      await seen(db, clock.now());
+      await paws.recheckRunnerSetup();
+      const vm = await db.run((q) => latestItemIssueVmSteps(q, "mine"));
+      expect(await getRunnerSetupHold(db, "mine")).toBeNull();
+      expect(vm).toMatchObject({ ...owner, provider: "boat" });
+      await paws.reconcileExecution();
+      expect(await getRunnerSetupHold(db, "mine")).toBeNull();
+      expect((await db.run((q) => latestItemIssueVmSteps(q, "mine")))?.id).toBe(vm!.id);
+    } finally {
+      await paws.shutdown();
+      await close();
+    }
+  });
+}
 
 const HOLD_LINE =
   "No runner or issue VM is available to you yet. Ask a workspace admin to set up issue VMs. I'll start as soon as one is available.";

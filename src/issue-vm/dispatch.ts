@@ -49,6 +49,7 @@ import {
 import {
   issueVmAdmissionSteps,
   issueVmAllowanceSteps,
+  issueVmLimitSteps,
   issueVmHoldReason,
   type IssueVmAdmission,
 } from "./admission";
@@ -205,7 +206,10 @@ function* noIssueVmSteps(q: Q, given: IssueVmDispatchInput): Steps<{ wait: strin
 
 export function* canCreateIssueVmSteps(
   q: Q,
-  input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & { at: number },
+  input: Pick<IssueVmDispatchInput, "workspaceId" | "memberUserId" | "providers"> & {
+    at: number;
+    requireSlot?: boolean;
+  },
 ): Steps<boolean> {
   const providers = yield* availableProvidersSteps(q, input.workspaceId, input.providers, input.at);
   const { configuredHosts, cloudProviders } = yield* configuredProvidersSteps(q, {
@@ -214,7 +218,9 @@ export function* canCreateIssueVmSteps(
   });
   return (
     (configuredHosts.length > 0 || cloudProviders.length > 0) &&
-    (yield* issueVmAllowanceSteps(q, input)) > 0
+    (input.requireSlot
+      ? !(yield* issueVmLimitSteps(q, input))
+      : (yield* issueVmAllowanceSteps(q, input)) > 0)
   );
 }
 
