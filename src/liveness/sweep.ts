@@ -25,6 +25,7 @@ import {
 import { journalCaught } from "../journal";
 import {
   askSteps,
+  askMergeDeadlineSteps,
   postNoteSteps,
   checkQuietCloseout,
   type CloseoutMonitor,
@@ -37,6 +38,7 @@ import { itemDriversSteps } from "./drivers";
 import type { ItemDriver } from "./http-contracts";
 
 function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: number) {
+  if (item.state === "merge_queue") return yield* askMergeDeadlineSteps(q, item, wait, now);
   const rule = WAIT_REASONS[wait.reason];
   const shared = rule.shared ? yield* sharedWaitQuestionSteps(q, wait) : null;
   if (shared) {
@@ -114,7 +116,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
   const waits = yield* listWaitsSteps(q, [item.id]);
   let drive =
     (driver.driver === "none" || (driver.driver === "question" && item.state === "verifying")) &&
-    !waits.some((w) => w.reason !== "item_clock");
+    !waits.some((w) => w.detail.pausedAt === undefined && w.reason !== "item_clock");
   const failure = waits.find(
     (wait) => wait.atDeadline === "fail" && wait.deadlineAt !== null && wait.deadlineAt <= now,
   );
@@ -133,10 +135,16 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
       yield* remindSteps(q, item, wait, now);
       continue;
     }
+    if (wait.reason === "ci" || wait.reason === "github_queue") {
+      retry = true;
+      drive = true;
+      continue;
+    }
     if (wait.questionId) {
       const current = yield* questionRowByIdSteps(q, wait.questionId);
       if (current?.status === "open" && current.cancelledAt === null) continue;
       yield* updateWaitSteps(q, wait, { questionId: null });
+      wait.questionId = null;
     }
     if (wait.atDeadline === "ask") {
       if (wait.reason === "verification_owner" && driver.jobId !== null) continue;

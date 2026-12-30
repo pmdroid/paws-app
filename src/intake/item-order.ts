@@ -69,6 +69,10 @@ export function* stoppedBlockersSteps(q: Q, itemId: string) {
   const item = yield* readItemDependencyTargetSteps(q, itemId);
   if (!item) return [];
   const blockers = yield* itemOrderBlockersSteps(q, item);
+  return stopped(blockers);
+}
+
+function stopped(blockers: ItemOrderBlocker[]) {
   return blockers.flatMap(({ node, blocker }) => {
     if (!blocker || isBlockerSatisfied(blocker)) return [];
     const { id, key, state } = blocker;
@@ -80,6 +84,26 @@ export function* stoppedBlockersSteps(q: Q, itemId: string) {
       return [];
     return [{ node, id, key, state }];
   });
+}
+
+export function blockerIdentity({ id, node }: { id: string; node: DependencyNode }) {
+  return JSON.stringify([node.kind, node.ref, id]);
+}
+
+export function* mergeBlockersSteps(q: Q, itemId: string) {
+  const item = yield* readItemDependencyTargetSteps(q, itemId);
+  if (!item) return null;
+  const all = yield* itemOrderBlockersSteps(q, item);
+  if (!all.length) return null;
+  const missing = stopped(all);
+  const line =
+    "Waiting for " +
+    all.map(({ key, blocker }) => key + " (" + (blocker?.state ?? "open") + ")").join(", ") +
+    ".";
+  return {
+    line: missing.length ? line + " Merge without it releases only the stopped blockers." : line,
+    stopped: missing.map(blockerIdentity).sort(),
+  };
 }
 
 const HOLD_TEXT: Record<BlockerHold, (key: string) => string> = {

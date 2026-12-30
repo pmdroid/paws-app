@@ -164,11 +164,16 @@ function judgeChecks(
           outcome: "ready",
           message: `No CI on this repository: no checks on the candidate or on ${baseBranch}, and none required.`,
         }
-      : { outcome: "pending", message: "Waiting for CI on the candidate commit." };
+      : {
+          outcome: "pending",
+          missingChecks: ["any CI check"],
+          message: "Waiting for CI on the candidate commit.",
+        };
   const waiting = new Set([...unreported, ...names(checks.filter((check) => !green(check)))]);
   if (waiting.size > 0)
     return {
       outcome: "pending",
+      ...(unreported.length ? { missingChecks: unreported } : {}),
       message: `Waiting for checks: ${[...waiting].sort().join(", ")}.${notes(all, required)}`,
     };
   return { outcome: "ready", message: `CI passed.${notes(all, required)}` };

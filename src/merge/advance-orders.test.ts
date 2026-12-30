@@ -6,6 +6,8 @@ import {
   applyWorkItemEvent,
   claimNextJob,
   enqueueJob,
+  recordWaitSteps,
+  insertQueuedItem,
   getConfirmedRemoteMerge,
   getJob,
   getWorkItem,
@@ -149,16 +151,23 @@ describe("advanceMerge in the repository merge queue", () => {
       await h.pass(id);
       h.clock.advance(1_000);
     }
+    await h.db.transaction((q) =>
+      recordWaitSteps(q, { itemId: "ENG-122", reason: "ahead" }, h.clock.now()),
+    );
     const behind = await enqueueJob(h.db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "ENG-122", mergeWait: { reason: "ahead" } },
+      payload: { itemId: "ENG-122" },
       runAt: h.clock.now() + 300_000,
       now: h.clock.now(),
     });
 
+    await insertQueuedItem(h.db, { id: "ENG-124", now: h.clock.now() });
+    await h.db.transaction((q) =>
+      recordWaitSteps(q, { itemId: "ENG-124", reason: "review" }, h.clock.now()),
+    );
     const review = await enqueueJob(h.db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "ENG-124", mergeWait: { reason: "review" } },
+      payload: { itemId: "ENG-124" },
       runAt: h.clock.now() + 300_000,
       now: h.clock.now(),
     });
@@ -192,9 +201,12 @@ describe("advanceMerge in the repository merge queue", () => {
       await h.pass(id);
       h.clock.advance(1_000);
     }
+    await h.db.transaction((q) =>
+      recordWaitSteps(q, { itemId: "ENG-126", reason: "ahead" }, h.clock.now()),
+    );
     const behind = await enqueueJob(h.db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "ENG-126", mergeWait: { reason: "ahead" } },
+      payload: { itemId: "ENG-126" },
       runAt: h.clock.now() + 300_000,
       now: h.clock.now(),
     });
@@ -330,9 +342,12 @@ describe("advanceMerge in the repository merge queue", () => {
       now: h.clock.now(),
     });
     h.clock.advance(1_000);
+    await h.db.transaction((q) =>
+      recordWaitSteps(q, { itemId: "ENG-131", reason: "dependencies" }, h.clock.now()),
+    );
     const waiting = await enqueueJob(h.db, {
       queue: JOB_KIND.merge,
-      payload: { itemId: "ENG-131", mergeWait: { reason: "dependencies" } },
+      payload: { itemId: "ENG-131" },
       runAt: h.clock.now() + 300_000,
       now: h.clock.now(),
     });
@@ -1253,7 +1268,7 @@ describe("advanceMerge when GitHub's merge queue needs a review", () => {
     expect(step).toMatchObject({
       kind: "wait",
       reason: "review",
-      githubQueue: { queued: false, reviewSince: h.clock.now() },
+      githubQueue: { queued: false },
     });
     expect(step.kind === "wait" && step.message).toStartWith(waiting);
     expect((await getWorkItem(h.db, "ENG-1"))?.state).toBe("merge_queue");
@@ -1294,7 +1309,7 @@ describe("advanceMerge when GitHub's merge queue needs a review", () => {
     expect(await h.pass("ENG-1")).toMatchObject({
       kind: "wait",
       reason: "review",
-      githubQueue: { reviewAsked: true },
+      githubQueue: { queued: false },
     });
     h.clock.advance(24 * 60 * 60_000);
     await h.pass("ENG-1");

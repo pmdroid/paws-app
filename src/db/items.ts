@@ -1,3 +1,4 @@
+import { pauseCiSteps } from "./merge-waits";
 import { clearWaitSteps } from "./wait-record";
 import { closeHoldIntervalSteps } from "./item-hold";
 import { itemVisibleSql } from "./visible-items";
@@ -334,7 +335,11 @@ export function* applyWorkItemEventSteps(
   }
   if (current.state !== result.to) {
     const now = record.now ?? Date.now();
-    const cleared = yield* clearWaitSteps(q, id, null, now);
+    const rechecking =
+      (current.state === "merge_queue" && result.to === "verifying") ||
+      (current.state === "verifying" && result.to === "merge_queue");
+    if (rechecking) yield* pauseCiSteps(q, id, now);
+    const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
     if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
     yield* wakeMergesBehindSteps(q, now);
   }

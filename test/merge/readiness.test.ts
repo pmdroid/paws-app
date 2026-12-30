@@ -476,6 +476,7 @@ test("no CI stays pending when push time is missing, invalid or in the future", 
     expect(await readOnce(() => noCi(pushedAt))).toEqual({
       outcome: "pending",
       checks: [],
+      missingChecks: ["any CI check"],
       message: "Waiting for CI on the candidate commit.",
     });
   }

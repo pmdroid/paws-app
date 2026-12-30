@@ -1,3 +1,4 @@
+import { mergeWaitsSteps, type WaitRecord } from "../../../db";
 import { searchControlSteps, agentLabel, isAgentId, livePreviewSteps } from "../../../db";
 import {
   issueVmProviderLabel,
@@ -1407,16 +1408,12 @@ async function readIssueScope(
     const runId = storedRuns.get(record.id)?.[0]?.id;
     const verdicts: StatusVerdict[] = [];
     const mergeEntry = merge.mergeQueue.find((entry) => entry.itemId === publicId(record));
-    const mergePayload = mergeJob(record.id, jobs)?.payload as {
-      mergeWait?: { reason: string; at: number };
-      ciWaitHead?: string;
-      ciWaitStartedAt?: number;
-    } | null;
-    if (mergeEntry?.waitingFor === "ci" && mergePayload?.mergeWait?.reason === "ci")
+    const ci = mergeEntry?.ciWait;
+    if (mergeEntry?.waitingFor === "ci" && ci?.startedAt)
       mergeEntry.waiting = {
         kind: "pr_ci",
-        runUrl: ciUrl(record.id, "pull_request", mergePayload.ciWaitHead ?? null),
-        since: iso(mergePayload.ciWaitStartedAt ?? mergePayload.mergeWait.at),
+        runUrl: ciUrl(record.id, "pull_request", ci.head),
+        since: ci.startedAt,
       };
     for (const found of verdictFor(
       record,
@@ -3054,14 +3051,14 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
           bound: yield* listWorkItemRepositoriesSteps(q, ids),
           kept: yield* listTaskMergeSettingsSteps(q, ids),
           merges: yield* listConfirmedRemoteMergesSteps(q, ids),
-          mergeStatuses: yield* mergeStatusesSteps(q, input.listed ?? records, jobs),
+          waits: yield* mergeWaitsSteps(q, ids),
         };
       })
     : {
         bound: new Map(),
         kept: new Map(),
         merges: new Map(),
-        mergeStatuses: new Map<string, MergeStatus>(),
+        waits: new Map<string, WaitRecord>(),
       };
   const settingsOf = (itemId: string) => mergeSettings(reads.kept.get(itemId));
   const repositoryOf = (record: WorkItemRecord): string | null => {
@@ -3075,19 +3072,29 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
     );
   };
   const paths = await store.run(latestCandidatePathsSteps);
+  const mergeStatuses = await store.run((q) =>
+    mergeStatusesSteps(q, input.listed ?? records, jobs, reads.waits),
+  );
   const waiting: StatusMergeEntry[] = [];
   for (const record of input.listed ?? records) {
     if (record.state !== "merge_queue" && !(record.state === "verifying" && places.has(record.id)))
       continue;
     const job = mergeJob(record.id, jobs);
     const place = places.get(record.id);
-    const wait = mergeWait(job);
+    const wait = reads.waits.get(record.id);
     const reason =
       record.state === "verifying"
         ? "closeout"
         : place?.nextItemId
           ? "ahead"
-          : (wait?.reason ?? "ci");
+          : wait?.reason === "review_unreadable" || wait?.reason === "github_review"
+            ? "review"
+            : wait?.reason === "branch_update" ||
+                wait?.reason === "review" ||
+                wait?.reason === "rate_limit" ||
+                wait?.reason === "ahead"
+              ? wait.reason
+              : "ci";
     const ahead = place?.nextItemId
       ? records.find((candidate) => candidate.id === place.nextItemId)
       : undefined;
@@ -3106,8 +3113,8 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
             : null
           : reason === "closeout"
             ? "Re-checking, keeps its place."
-            : (wait?.message ?? null));
-    const ciWait = reads.mergeStatuses.get(record.id)?.ciWait;
+            : (wait?.line ?? null));
+    const ciWait = mergeStatuses.get(record.id)?.ciWait;
     waiting.push({
       ...(ciWait ? { ciWait } : {}),
       position: place?.position ?? null,
@@ -3168,7 +3175,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
     });
   }
   history.sort((left, right) => right.at.localeCompare(left.at));
-  return { mergeQueue: waiting, mergeHistory: history, mergeStatuses: reads.mergeStatuses };
+  return { mergeQueue: waiting, mergeHistory: history, mergeStatuses };
 }
 
 function compareRepositories(left: string | null, right: string | null): number {
@@ -3196,24 +3203,6 @@ function mergeSettings(kept: TaskMergeSettings | undefined): StatusMergeSettings
   const rule = isRecord(kept.resolved.rule) ? readString(kept.resolved.rule, "label") : null;
   const ruled = sources.order === "rule" || sources.mainMoved === "rule";
   return { order: kept.order, mainMoved: kept.mainMoved, rule: ruled ? rule : null };
-}
-
-export function mergeWait(job: Job | undefined): {
-  reason: "ci" | "review" | "branch_update" | "ahead" | "rate_limit";
-  message: string | null;
-} | null {
-  const wait = isRecord(job?.payload) ? job.payload.mergeWait : undefined;
-  if (!isRecord(wait)) return null;
-  const reason = wait.reason;
-  if (
-    reason !== "ci" &&
-    reason !== "review" &&
-    reason !== "branch_update" &&
-    reason !== "ahead" &&
-    reason !== "rate_limit"
-  )
-    return null;
-  return { reason, message: blank(readString(wait, "message")) };
 }
 
 function backWithAgent(
@@ -3296,6 +3285,7 @@ export function* mergeStatusesSteps(
   q: Q,
   records: readonly WorkItemRecord[],
   jobs: readonly Job[],
+  waits: ReadonlyMap<string, WaitRecord>,
 ) {
   const statuses = new Map<string, MergeStatus>();
   for (const record of records) {
@@ -3308,21 +3298,19 @@ export function* mergeStatusesSteps(
       record.id,
       merging
         ? { mergePhase: "merging" }
-        : mergeWait(job)?.reason === "ci"
-          ? { mergePhase: "ci", ciWait: ciWaitFor(job?.payload) }
+        : waits.get(record.id)?.reason === "ci"
+          ? { mergePhase: "ci", ciWait: ciWaitFor(job?.payload, waits.get(record.id)!.since) }
           : { mergePhase: "queued" },
     );
   }
   return statuses;
 }
 
-function ciWaitFor(input: unknown): StatusCiWait {
+function ciWaitFor(input: unknown, start: number): StatusCiWait {
   const payload = isRecord(input) ? input : {};
-  const wait = isRecord(payload.mergeWait) ? payload.mergeWait : {};
   const checks = waitingChecks(payload.ciWaitChecks);
   const required = checks.filter((check) => check.required);
   const counted = required.length ? required : checks;
-  const start = payload.ciWaitStartedAt ?? wait.at;
   return {
     head: blank(readString(payload, "ciWaitHead")),
     startedAt: typeof start === "number" ? iso(start, "") || null : null,

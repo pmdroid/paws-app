@@ -59,7 +59,7 @@ import {
   retriesCloseout,
   rewrittenRestart,
 } from "./closeout-recovery";
-import { retriesMerge } from "../merge";
+import { MERGE_REVIEW_REASON, retriesMerge } from "../merge";
 import { worktreeBranch } from "./sources";
 import { answerRunnerRepositorySteps } from "./runner-repository";
 import {
@@ -283,6 +283,11 @@ export function questionEffects(
     );
   }
   function* mergeHelp(q: Q, question: StoredQuestion): Steps<void> {
+    if (
+      question.reason !== MERGE_REVIEW_REASON &&
+      (yield* answerWaitSteps(q, question, input.now, commandInstance(store)))
+    )
+      return;
     const replies = (yield* unreportedReviewRepliesSteps(q, question.itemId)).filter(
       (reply) => reply.restartKey === `ci-help:${question.id}`,
     );

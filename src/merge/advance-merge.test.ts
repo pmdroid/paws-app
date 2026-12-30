@@ -10,6 +10,7 @@ import {
   completeMergedItem,
   enqueueJob,
   getJob,
+  mergeWaitsSteps,
   getConfirmedRemoteMerge,
   getWorkItem,
   listJobs,
@@ -342,9 +343,9 @@ describe("Manual merge policy", () => {
     const job = (await claimNextJob(h.db, { now: h.clock.now(), queues: [JOB_KIND.merge] }))!;
     expect(job.id).toBe(jobId);
     expect(await parkMerge(h.db, job, h.clock.now(), saved)).toBe("parked");
-    expect((await getJob(h.db, jobId))?.payload).toMatchObject({
-      mergeWait: { manualReview: receipt },
-    });
+    expect(
+      (await h.db.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id)?.detail,
+    ).toMatchObject({ manualReview: receipt });
     expect(h.github.merged).toEqual([]);
     await h.addItem("ENG-2");
     expect(await h.pass("ENG-2")).toEqual({ kind: "merged" });
