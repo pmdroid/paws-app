@@ -1,3 +1,4 @@
+export const DEFAULT_QUEUE_START_TIMEOUT_HOURS = 24;
 export const HOLD_REASONS = [
   "blocked",
   "project",

@@ -3,8 +3,15 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } f
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField } from "./json-text";
 import { syncWaitsSteps } from "./wait-record";
-import { DEFAULT_QUEUE_START_TIMEOUT_HOURS } from "../config";
-import { SLOT_WAITS, HOLD_REASONS, holdLine, JOB_KIND, OWNER_CAP_WAIT, ulid } from "../core";
+import {
+  DEFAULT_QUEUE_START_TIMEOUT_HOURS,
+  SLOT_WAITS,
+  HOLD_REASONS,
+  holdLine,
+  JOB_KIND,
+  OWNER_CAP_WAIT,
+  ulid,
+} from "../core";
 
 export type ItemHoldReason = (typeof HOLD_REASONS)[number];
 export type ItemHold = {
