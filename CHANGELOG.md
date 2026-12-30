@@ -14,6 +14,7 @@ Changes that need action on upgrade come first in each entry. Settings are in th
 
 - **Work that Paws makes from work an outside agent added through `/mcp` waits for a person's approval of its exact commit too.** That covers the pieces of a split, follow-ups, continuations, scheduled runs, finding groups and combined rule work, over any number of steps. It also covers existing work whose source Paws has recorded. A workspace admin or the member who started the item can approve it ([Approve the merge](docs/mcp.md#approve-the-merge)).
 - **Follow-ups and continuations of work from a connected app are merged by a person**, like the work they come from.
+- **Work from Rule suggestions keeps the merge approval of the pull requests it was collected from.** When a merged pull request came from work that an outside agent or a connected app added, the rules collected from its discussion wait for a person too. Choose **Collect** again for suggestions that were collected before this version.
 
 ## 2026-12-29: Cloud issue VMs reach Paws over Tailscale by default
 

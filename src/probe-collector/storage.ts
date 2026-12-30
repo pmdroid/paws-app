@@ -2,8 +2,12 @@ import { z } from "zod";
 import {
   activeLocalRepositorySteps,
   getJobSteps,
+  getWorkItemSteps,
+  listPullRequestItemsSteps,
   lockWorkspacePluginSwitchesSteps,
   memberRepositoriesSteps,
+  outsideOriginSteps,
+  personMergeRequiredSteps,
   pluginScopedValuesSteps,
   readSettingSteps,
   savePluginScopedValueSteps,
@@ -16,7 +20,7 @@ import {
   type Q,
   type Steps,
 } from "../db";
-import { isLocalRepository } from "../core";
+import { isLocalRepository, type RepositoryBinding } from "../core";
 import { readPluginSettingsSteps } from "../plugin-settings";
 import type { AgentToolPlugin, ReviewExamples } from "../plugins";
 import { isWorkspaceAdmin } from "../workspace";
@@ -68,6 +72,27 @@ export function* visibleSteps(q: Q, actor: Start, clientId: string, ids: readonl
   if (!ids.length) return new Set<string>();
   const keys = yield* workspaceSessionIdsSteps(q, actor.workspaceId, actor.userId, clientId);
   return yield* visibleSourceIdsSteps(q, ids, keys);
+}
+
+/* Security: The work items behind these pull requests whose merge needs a person. Rule work built from what people wrote there keeps that. */
+export function* outsidePullItemsSteps(
+  q: Q,
+  repository: RepositoryBinding,
+  pullNumbers: readonly number[],
+): Steps<Map<number, string[]>> {
+  const outside = new Map<number, string[]>();
+  const opened = yield* listPullRequestItemsSteps(q, repository, pullNumbers);
+  for (const { itemId, pullNumber } of opened) {
+    const item = yield* getWorkItemSteps(q, itemId);
+    if (
+      item &&
+      (yield* outsideOriginSteps(q, itemId)) === null &&
+      !(yield* personMergeRequiredSteps(q, item))
+    )
+      continue;
+    outside.set(pullNumber, [...(outside.get(pullNumber) ?? []), itemId]);
+  }
+  return outside;
 }
 
 export function* saveSteps(q: Q, scope: Scope, row: Snapshot) {
