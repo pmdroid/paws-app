@@ -30,6 +30,7 @@ export type PublishChangeInput = Readonly<{
   repository: RepositoryId;
   itemId: string;
   issue: string;
+  early?: boolean;
   closes?: boolean | string;
   title: string;
   description?: string;
@@ -50,6 +51,7 @@ export type PublishChangeInput = Readonly<{
 
 export type PublishedChange = Readonly<{
   outcome: "published";
+  draft?: boolean;
   branch: string;
   head: string;
   pull: { number: number; url: string; body: string };
@@ -64,7 +66,7 @@ export type PublishChangeResult =
   | Readonly<{ outcome: "foreign"; number: number; url: string }>
   | Readonly<{ outcome: "nothing_to_open" }>;
 
-/* Invariant: Pushes and opens only what Closeout accepted. */
+/* Invariant: Only early CI publication may precede Closeout acceptance. */
 export async function publishChange(input: PublishChangeInput): Promise<PublishChangeResult> {
   return input.linkedPull === undefined
     ? publishOwnChange(input)
@@ -95,15 +97,21 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
   const published = (change: Change, evidence: string): PublishedChange => ({
     outcome: "published",
     ...pushed,
+    ...(change.draft === undefined ? {} : { draft: change.draft }),
     pull: { number: change.ref.number, url: change.url, body: change.body },
     evidence,
   });
   if (input.recordedPull !== undefined) {
     const recorded = await recordedChange(input, input.recordedPull, branch);
     if (recorded && "outcome" in recorded) return recorded;
-    if (recorded) return published(await updated(recorded.ref, text.body), text.evidence);
+    if (recorded)
+      return published(
+        input.early ? recorded : await updated(recorded.ref, text.body),
+        text.evidence,
+      );
   }
   const opened = await changes.open({
+    draft: true,
     repository,
     branch,
     expectedHead: head,
@@ -139,7 +147,7 @@ async function publishOwnChange(input: PublishChangeInput): Promise<PublishChang
     if (input.ownPulls && !input.ownPulls.includes(ref.number))
       return { outcome: "foreign", number: ref.number, url: change.url };
     const { body, evidence } = refusedText ?? text;
-    return published(await updated(ref, body), evidence);
+    return published(input.early ? change : await updated(ref, body), evidence);
   }
   // Why: The pull request exists now. A failure here must not lose it, because the next try would take it for someone else's.
   const author = member && memberRefused === undefined ? member.login : null;
@@ -217,6 +225,13 @@ async function publishLinkedChange(
   const pushed = await input.push();
   const change = await read();
   if ("outcome" in change) return change;
+  if (input.early)
+    return {
+      outcome: "published",
+      ...pushed,
+      pull: { number, url: change.url, body: change.body },
+      evidence: "",
+    };
   const marker = publishedMarker(pushed.head);
   const comments = readyValue(await changes.comments(ref));
   if (!comments.some(({ body }) => body.includes(marker)))

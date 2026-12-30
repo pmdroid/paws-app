@@ -52,6 +52,8 @@ import {
   approvalRules,
   type EvidenceApproval,
   type PublishedEvidence,
+  DraftCiTimeout,
+  DraftConflict,
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
@@ -316,7 +318,13 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       },
     });
   const runFailed = (error: unknown): Evaluation => {
-    if (input.signal?.aborted || isTransient(error)) throw error;
+    if (
+      input.signal?.aborted ||
+      error instanceof DraftCiTimeout ||
+      error instanceof DraftConflict ||
+      isTransient(error)
+    )
+      throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);

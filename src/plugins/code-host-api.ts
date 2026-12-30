@@ -252,6 +252,7 @@ export type ChangeRef = Readonly<{ repository: RepositoryId; number: number }>;
 export type HostAccount = Readonly<{ login: string; bot: boolean }>;
 
 export type Change = Readonly<{
+  draft?: boolean;
   ref: ChangeRef;
   url: string;
   title: string;
@@ -272,6 +273,7 @@ export type MergedChange = Readonly<{
 }>;
 
 export type OpenChange = Readonly<{
+  draft?: boolean;
   repository: RepositoryId;
   branch: string;
   expectedHead: string;
@@ -302,6 +304,7 @@ export type ChangeComment = Readonly<{
 }>;
 
 export interface HostChanges {
+  markReady(change: ChangeRef, call?: HostCall): Promise<HostAnswer<"ready" | "closed">>;
   read(change: ChangeRef, call?: HostCall): Promise<HostAnswer<Change | null>>;
   find(
     repository: RepositoryId,
@@ -334,6 +337,7 @@ export type CheckRun = Readonly<{ runId: string; jobId?: string }>;
 
 export type HostCheck = Readonly<{
   name: string;
+  workflowEvent?: string;
   /* Invariant: `passed` is a real success only. GitHub's "neutral" is `skipped`, and a state that Paws doesn't know is `unknown`. */
   state: "passed" | "failed" | "queued" | "running" | "skipped" | "unknown";
   /* Why: `thirdParty` is a check from someone else than the host's own CI. Paws may treat a stuck one as optional. */

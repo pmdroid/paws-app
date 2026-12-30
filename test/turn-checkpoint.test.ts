@@ -19,7 +19,7 @@ import { fixtureRepositoryConfig } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
 
-async function fixture(stopBeforePush = false) {
+async function fixture(stopBeforeChecks = false) {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1000);
   const home = tempHome();
@@ -43,12 +43,8 @@ async function fixture(stopBeforePush = false) {
     wipCommit: "old",
   });
   const seen: WorkItemRecord[] = [];
-  paws["pushCiCandidate"] = async (current) => {
-    if (stopBeforePush) throw new Error("process lost");
-    seen.push(current);
-    return false;
-  };
   paws["evaluateHead"] = async (current) => {
+    if (stopBeforeChecks) throw new Error("process lost");
     seen.push(current);
   };
   const verify = (afterTurn?: () => Promise<void>) =>
@@ -81,10 +77,10 @@ test("a rejected checkpoint rolls back the turn event and version", async () => 
   expect(seen).toEqual([]);
 });
 
-for (const stop of ["before push", "after turn", "none"]) {
+for (const stop of ["before checks", "after turn", "none"]) {
   test(`restart checks the saved commit (interruption: ${stop})`, async () => {
-    const { db, id, item, clock, seen, verify } = await fixture(stop === "before push");
-    if (stop === "before push") await expect(verify()).rejects.toThrow("process lost");
+    const { db, id, item, clock, seen, verify } = await fixture(stop === "before checks");
+    if (stop === "before checks") await expect(verify()).rejects.toThrow("process lost");
     else if (stop === "after turn")
       await expect(
         verify(async () => {
@@ -99,9 +95,7 @@ for (const stop of ["before push", "after turn", "none"]) {
       version: item.version + 1,
       checkpoint: { phase: "verifying", baseSha: "base", wipCommit: "finished", turn: 2 },
     });
-    expect(seen).toEqual(
-      stop === "before push" ? [] : stop === "after turn" ? [saved] : [saved, saved],
-    );
+    expect(seen).toEqual(stop === "none" ? [saved] : []);
     expect(await recoverOnStartup(db, clock.now() + 1)).toEqual([
       { type: "reverify", resumed: true },
     ]);

@@ -1,6 +1,7 @@
 import { journalCaught } from "../journal";
 import { TIME_LIMIT_MERGE, repositoryIdOf } from "../core";
 import {
+  markedReadySteps,
   armCiWakeSteps,
   enqueueJobOnceSteps,
   type NewJob,
@@ -196,6 +197,22 @@ export async function acceptGitHubDelivery(
   const appLogin = pushed ? (comments?.appLogin(repositoryIdOf(pushed)) ?? null) : null;
   const accepted = await store.transaction(function* (q) {
     if (!(yield* recordGitHubDeliverySteps(q, { ...delivery, body }, now))) return null;
+    if (delivery.event === "pull_request") {
+      const payload = payloadRecord(body);
+      const { action } = payload;
+      const number = payloadRecord(payload.pull_request).number;
+      const fullName = payloadRecord(payload.repository).full_name;
+      if (
+        (action === "ready_for_review" || action === "converted_to_draft") &&
+        typeof number === "number" &&
+        typeof fullName === "string"
+      ) {
+        const [owner, repo] = fullName.split("/");
+        const item = owner && repo ? yield* itemForPullSteps(q, owner, repo, number) : null;
+        // Invariant: Converting a ready PR back to draft leaves the next ready mark to a person.
+        if (item) yield* markedReadySteps(q, item.id, number, now, action === "converted_to_draft");
+      }
+    }
     const review = yield* recordReviewDeliverySteps(q, delivery.event, body, now, wait, trust);
     const comment = recordComment ? yield* recordComment(q) : null;
     const moved = mainMove(delivery.event, body);

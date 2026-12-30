@@ -32,6 +32,7 @@ export type PolicyCheck = {
   executable?: string;
   command?: string;
   fast?: boolean;
+  runInCi?: true;
   scope?: string;
   failOn?: string;
   independence?: { differentSession: boolean; differentModel: boolean };
@@ -137,6 +138,7 @@ function checkOf(
       ? item.exec.join(" ")
       : item.exec[0] + " …";
   }
+  if (item.kind === "command" && "run_in" in item && item.run_in === "ci") check.runInCi = true;
   if (item.kind === "command" && "fast" in item && item.fast) check.fast = true;
   if ("stageId" in item) check.stage = { id: item.stageId, config: item.config };
   if (item.paths !== undefined) check.paths = item.paths;

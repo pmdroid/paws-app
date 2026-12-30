@@ -1,6 +1,5 @@
 import type { policyChecks } from "../closeout-spec";
 import {
-  resolveRepositorySettings,
   resolveRepositoryMergeSettings,
   REPOSITORY_CONFIG_PATH,
   type RepositoryConfig,
@@ -24,7 +23,6 @@ export function effectivePolicy(
   local: boolean,
 ) {
   const { agents, vm, merge, limits } = config;
-  const resolved = resolveRepositorySettings(config);
   const merging = resolveRepositoryMergeSettings(config);
   const group = (title: string, facts: ReturnType<typeof fact>[]) => ({ title, facts });
   const retries = policy.retry;
@@ -50,11 +48,10 @@ export function effectivePolicy(
       ),
     ]),
     group("Execution", [
-      fact(
-        "Tests",
-        resolved.closeoutTest.value,
-        resolved.closeoutTest.source === "default" ? "Default" : file,
-      ),
+      fact("Default command execution", "runner", "Default"),
+      ...policy.checks
+        .filter((check) => !local && check.runInCi)
+        .map((check) => fact("Run in CI", check.id, check.file)),
       ...(config.closeout?.check_results
         ? [fact("Check results", config.closeout.check_results)]
         : []),

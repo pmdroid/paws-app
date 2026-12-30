@@ -1,6 +1,8 @@
 # Review checks and evidence
 
-Closeout checks an agent's work before Paws publishes or merges its pull request. Each repository chooses its checks in its [Closeout policy](closeout-policy.md), `.agents/closeout.yaml` on `origin/main`. CI, reviews and GitHub branch protection also determine when a pull request can merge.
+Closeout checks an agent's work before Paws merges its pull request. Each repository chooses its checks in its [Closeout policy](closeout-policy.md), `.agents/closeout.yaml` on `origin/main`. CI, reviews and GitHub branch protection also determine when a pull request can merge.
+
+When a command uses `run_in: ci`, Paws opens a draft so the repository's pull request workflow can run alongside the agent reviews. Closeout reads the jobs for that commit. A fix updates the same draft. With only VM commands, Paws waits for Closeout to accept the work before opening the draft.
 
 ## Follow verification
 
@@ -20,6 +22,6 @@ Read the failed check and its output before choosing an action. When review roun
 
 ## Follow merging
 
-After verification accepts the candidate, the pull request enters the merge queue. Paws waits for required CI and reviews. If the target branch moves or a reviewer requests changes, Paws follows your [merge settings](configuration.md#merging) and may ask the agent to fix or recheck the work.
+Only accepted work on a pull request that is ready for review can enter the merge queue. Drafts wait outside it until the [ready setting](configuration.md#pull-requests) takes effect or someone marks them ready. Paws waits for required CI and reviews. If the target branch moves or a reviewer requests changes, Paws follows your [merge settings](configuration.md#merging) and may ask the agent to fix or recheck the work.
 
 When the pull request merges, Paws saves the parts listed under **Left for later** as follow-ups linked to the merged work. You can start or dismiss each one in Paws. If the work came from a tracker, Paws replies in the original session with links to the follow-ups. If no workspace member can take the work, the reply lists the parts as text.

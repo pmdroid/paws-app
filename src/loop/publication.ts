@@ -74,6 +74,7 @@ export function guardCodeHost(host: PublishingHost, guard: PublicationGuard): Pu
     changes: {
       read: (ref, call) => read(call, (on) => changes.read(ref, on)),
       find: (repository, branch, call) => read(call, (on) => changes.find(repository, branch, on)),
+      markReady: (ref, call) => write(call, (on) => changes.markReady(ref, on)),
       open: (input, call) => write(call, (on) => changes.open(input, on)),
       edit: (ref, text, call) => write(call, (on) => changes.edit(ref, text, on)),
       close: (ref, call) => write(call, (on) => changes.close(ref, on)),

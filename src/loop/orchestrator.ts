@@ -103,10 +103,6 @@ import {
   itemDelegationIssueIdSteps,
   listBlockedConversationsSteps,
   listPendingLinearTurnsSteps,
-  markJobAwakeWait,
-  clearCiWait,
-  recordLocalTestSteps,
-  recordCiPublicationSteps,
   recentRepositoryNamesSteps,
   recordAgentCloseout,
   applyRunnerCloseoutStepSteps,
@@ -397,15 +393,16 @@ import {
   type CarriedPass,
   type TurnPass,
   type CloseoutRoute,
-  broadTestCheck,
   candidatePolicyDigests,
   diskMirrorMain,
   readMainPolicy,
   ciMappings,
-  ciPattern,
   trustedMergeResultPolicyError,
   mainTestChecks,
   mainPreviewChecks,
+  DraftCiTimeout,
+  DraftConflict,
+  anyPathMatches,
   checksForChange,
   POLICY_SCHEMA_SUMMARY,
   STALE_POLICY_EVIDENCE,
@@ -744,9 +741,10 @@ import {
   waitingSuggestions,
   withDecisions,
 } from "./suggested-findings";
-import { CI_TEST_SHARDS, candidateCiResult } from "./candidate-ci";
+import { lastReviewActivity, waitForReady } from "./pull-request-ready";
+import { waitForDraft } from "./draft-ci";
 import { readChangeCi } from "./change-ci";
-import { ciForRecheck, testFromCandidateCi, type CiRecheck } from "./ci-recheck";
+import { ciForRecheck, type CiRecheck } from "./ci-recheck";
 import { sweepHandMerges, type HandMergeSweep } from "./hand-merges";
 import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
@@ -843,7 +841,6 @@ import {
   sessionTestRetries,
 } from "./closeout-progress";
 import {
-  ciBranch,
   itemPathId,
   linkedBranch,
   taskBranchKey,
@@ -902,6 +899,7 @@ import {
   readRemoteChangedPathsAtHead,
   remoteCommitPatchIds,
   sameRemoteCandidatePatch,
+  draftConflicts,
   validateRemoteCandidateAttribution,
 } from "./candidate-reads";
 import { classifyPathsRisk, candidateRiskInputs } from "./candidate-risk";
@@ -1242,7 +1240,6 @@ export class Orchestrator {
   private readonly repositoryReadRetries = new Map<string, number>();
   private readonly repositoryReads = new Set<string>();
   private readonly repositoryPasses = new Set<Promise<void>>();
-  private readonly notedRunnerTests = new Set<string>();
   private readonly activitySeqs = new Map<string, Map<string, number>>();
   private readonly posts: (() => Promise<void>)[] = [];
   private posting: Promise<void> | null = null;
@@ -1281,9 +1278,6 @@ export class Orchestrator {
       createIntakeHelper(this.store, options.secretsDir ?? join(options.pawsRoot, "secrets"));
     this.bus.subscribe((command) => {
       this.abortItem(command.itemId);
-      void this.deleteCiBranch(command.itemId).catch((error: unknown) =>
-        journalCaught(error, "orchestrator.bus.deleteCiBranch", command.itemId),
-      );
     });
     this.register();
   }
@@ -2099,7 +2093,7 @@ export class Orchestrator {
           await settleItemAwake(waits, item.id);
           await deferWorkItem(this.store, item, {
             retry: 0,
-            retryCandidateCi: true,
+
             delayMs: GITHUB_WORKSPACE_RETRY_MS,
             handoff: null,
             message: null,
@@ -4466,12 +4460,10 @@ export class Orchestrator {
       yield* saveCheckpointSteps(q, item.id, checkpoint);
       return { ...ended, checkpoint };
     });
-    const ciCandidate = await this.pushCiCandidate(verifying, worktree, base, head);
     // Invariant: The item is already verifying here, so a restart during this step resumes the checks and never repeats the work turn.
     await afterTurn?.();
     await this.evaluateHead(verifying, worktree, base, head, candidate, {
       fromTurn,
-      ciCandidate,
       ...(conflict ? { conflict } : {}),
       ...(ci ? { ci } : {}),
     });
@@ -4490,9 +4482,6 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
-      ciCandidate?: boolean;
-      pushCi?: boolean;
-      retryCi?: boolean;
       heldCheck?: string;
     } = {},
   ): Promise<void> {
@@ -4532,9 +4521,6 @@ export class Orchestrator {
       fromTurn?: readonly TurnPass[];
       conflict?: ConflictChecks;
       ci?: CiChecks;
-      ciCandidate?: boolean;
-      pushCi?: boolean;
-      retryCi?: boolean;
       heldCheck?: string;
     },
     assertCurrent: () => Promise<void>,
@@ -4554,9 +4540,14 @@ export class Orchestrator {
       await this.flush();
     if (!options.decide && (await this.openVisualReviewCheck(item, worktree, base, head)))
       await this.flush();
-    const ci = options.decide
-      ? null
-      : await githubCaller("ci-recheck", () => this.recheckCi(item, worktree, head));
+    const draft = options.decide
+      ? []
+      : await this.draftChecks(item, worktree, base, head, assertCurrent);
+    if (!draft) return;
+    const ci =
+      options.decide || draft.length
+        ? null
+        : await githubCaller("ci-recheck", () => this.recheckCi(item, worktree, head));
     if (ci?.kind === "ci-failed" && (await this.sendBackForCi(item, head, ci.checks))) {
       await this.flush();
       return;
@@ -4566,14 +4557,7 @@ export class Orchestrator {
       return;
     }
     const fromCi = ci?.kind === "check" ? ci.fromCi : [];
-    const ciCandidate =
-      options.ciCandidate ||
-      (ci === null && options.pushCi && (await this.pushCiCandidate(item, worktree, base, head)));
     const reusableTurn = options.fromTurn?.filter((pass) => pass.rejected === undefined) ?? [];
-    const test =
-      ci === null && ciCandidate
-        ? await this.candidateTest(item, worktree, head, reusableTurn, options.retryCi)
-        : null;
     const fromCiFix = options.ci
       ? await this.ciFixCarried(item, worktree, head, options.ci, reusableTurn)
       : undefined;
@@ -4595,13 +4579,30 @@ export class Orchestrator {
         candidate,
         assertCurrent,
         decide,
-        test ? [...fromCi, test] : fromCi,
+        [...fromCi, ...draft],
         options.fromTurn,
         carried,
         fromCiFix?.since,
         options.heldCheck,
         options.reverifyJobId,
-      ).catch((error: unknown) => this.askForeignCommits(item, error));
+      ).catch(async (error: unknown) => {
+        if (error instanceof DraftConflict && (await this.sendBackForConflict(item, head)))
+          return null;
+        if (!(error instanceof DraftCiTimeout)) return this.askForeignCommits(item, error);
+        const sessionId = this.questionSession(item);
+        const now = this.now();
+        await this.store.transaction(function* (q) {
+          yield* askSteps(
+            q,
+            { itemId: item.id, runId: item.currentRunId, sessionId },
+            "closeout-help",
+            `CI has not finished for ${head.slice(0, 7)}. Waiting for ${error.message}.`,
+            { reason: "draft_ci", options: ["Run on the VM this time", "Keep waiting"], now },
+          );
+        });
+        await this.flush();
+        return null;
+      });
       if (result === null) return;
       await assertOwned();
       const owner = this.options.remoteExecution
@@ -5338,7 +5339,6 @@ export class Orchestrator {
       ? await this.repositorySettings(item.id, repository)
       : undefined;
     const rulecheckMode = repoSettings?.ruleMode.value ?? "shadow";
-    const allowFromCi = repoSettings ? repoSettings.closeoutTest.value === "ci" : true;
     await this.pullCloseoutEvidence(item, true);
     const previous = this.options.remoteExecution
       ? await this.store.run((q) => getCloseoutProgressSteps(q, item.id, head))
@@ -5402,7 +5402,7 @@ export class Orchestrator {
               ? {}
               : { probeJobId: reverifyJobId }),
             fromCi:
-              commit === head && allowFromCi
+              commit === head
                 ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
                 : [],
             carried:
@@ -7601,15 +7601,12 @@ export class Orchestrator {
     const candidate = await this.candidateForItem(item, { base, head });
     if (!candidate) return;
     const decide = readBoolean(payload, "decide") === true;
-    const retry = readBoolean(payload, "retry") || readBoolean(payload, "retryCandidateCi");
     const heldCheck = readString(payload, "heldCheck") ?? undefined;
     await this.evaluateHead(item, worktree, base, head, candidate, {
       decide,
       reverifyJobId: jobId,
       ...(heldCheck === undefined ? {} : { heldCheck }),
       onOwned,
-      pushCi: !decide && (retry === true || Boolean(this.options.remoteExecution)),
-      retryCi: readBoolean(payload, "retry") === true,
     });
   }
 
@@ -7715,6 +7712,21 @@ export class Orchestrator {
         },
         publish: async (item) => {
           const published = await this.publishForMerge(item, run);
+          if (!("kind" in published)) {
+            const wait = await waitForReady(
+              this.store,
+              item.id,
+              published,
+              this.now(),
+              this.options.appLogin?.(published.change.repository) ?? null,
+              async () =>
+                resolveRepositoryMergeSettings(
+                  await this.readRepositoryFile(item.id, published.repository),
+                ),
+              (checks) => this.sendBackForCi(item, published.head, checks),
+            );
+            if (wait) return wait;
+          }
           if (
             "kind" in published ||
             !woke ||
@@ -8152,6 +8164,13 @@ export class Orchestrator {
           : { branch, reason: `no commits between main and ${branch}` },
         live.controller.signal,
       );
+    if (!item.linkedPull && published.draft === false && !facts.pull)
+      await this.post(
+        item,
+        "thought",
+        "This repository does not support drafts. Paws opened a regular pull request and will wait for the ready setting before merging.",
+        `${item.id}:no-drafts:${published.pull.number}`,
+      );
     await this.addDraftLabels(
       item,
       repository,
@@ -8229,6 +8248,7 @@ export class Orchestrator {
         itemId: item.id,
         pullNumber: published.pull.number,
         pullUrl: published.pull.url,
+        draft: item.linkedPull || published.draft === undefined ? 0 : published.draft ? 1 : -1,
         openedAt: now(),
         published: { head: published.head, line: openLine },
       });
@@ -8512,231 +8532,150 @@ export class Orchestrator {
     }
   }
 
-  private async candidateCiRepository(item: WorkItemRecord, worktree?: string) {
-    if (item.delivery === "local_branch") return null;
-    const itemHead = (q: Q) => this.itemHeadSteps(q, item);
-    const { repository, repo } = await this.store.run(function* (q) {
-      return {
-        repository: yield* getWorkItemRepositorySteps(q, item.id),
-        repo: worktree ?? (yield* itemHead(q)).repo,
-      };
-    });
-    if (!repository) return null;
-    const file = await this.readRepositoryFile(item.id, repository);
-    const { closeoutTest } = resolveRepositorySettings(file);
-    if (closeoutTest.value === "runner") {
-      if (worktree !== undefined && !this.notedRunnerTests.has(item.id)) {
-        this.notedRunnerTests.add(item.id);
-        const prefix = `item ${item.key}`;
-        const log = this.options.journal ?? journal;
-        if (file.error) log(`${prefix} ${file.error}`);
-        log(`${prefix} test runs on the runner for ${repository.owner}/${repository.repo}`);
-      }
-      return null;
-    }
-    const github = this.githubForRepository(repository);
-    if (!github) return null;
-    const host = this.codeHost(repository);
-    if (!host) return null;
-    if (!this.storedCandidates() && !existsSync(repo)) return null;
-    if ((await ciMappings(repo)).length === 0) return null;
-    return { repository, github, host };
-  }
-
-  private async pushCiCandidate(
+  private async draftChecks(
     item: WorkItemRecord,
     worktree: string,
     base: string,
     head: string,
-  ) {
-    const deferred = Boolean(this.options.remoteExecution);
-    let broad = false;
-    try {
-      const ci = await this.candidateCiRepository(item, worktree);
-      if (!ci) return false;
-      const covers = (pattern: string) =>
-        CI_TEST_SHARDS.every((name) => ciPattern(pattern).test(name));
-      const test = await broadTestCheck({ id: TEST_CHECK, repo: worktree, base, head, covers });
-      if (!test.broad) {
-        this.options.journal?.(`item ${item.key} paws-ci skipped: selection ${test.selection}`);
-        return false;
-      }
-      broad = true;
-      const at = await this.itemHead(item);
-      const named = !this.storedCandidates() && at.ref !== "HEAD" && at.repo === worktree;
-      if (named && (await git(["-C", worktree, "rev-parse", at.ref])).trim() !== head)
-        throw new Error(`push failed: ${at.ref} no longer names ${head.slice(0, 7)}`);
-      return await this.publishCiBranch(item, ci, worktree, head, named ? at.ref : head);
-    } catch (error) {
-      this.options.journal?.(
-        `item ${item.key} ci_candidate_push_failed at ${head.slice(0, 7)}: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      if (
-        error instanceof BranchMovedError ||
-        (isCodeHostError(error) && error.code === "branch_moved")
-      )
-        return false;
-      return broad && deferred;
-    }
-  }
-
-  private async publishCiBranch(
-    item: WorkItemRecord,
-    ci: { repository: RepositoryBinding; github: RepositoryHost },
-    worktree: string,
-    head: string,
-    ref: string,
-  ): Promise<boolean> {
-    const previous = (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.checkpoint
-      ?.ciPublication;
-    const repository = repositoryIdOf(ci.repository);
-    const expected =
-      previous?.repository === repository && previous.branch === ciBranch(item)
-        ? previous.head
-        : null;
-    if (!(await this.cancelSupersededCi(item, ci, head, expected))) return false;
-    const published = await ci.github.pushBranch({
-      worktree,
-      ...(this.storedCandidates() ? { candidate: head } : { ref }),
-      expected,
-      ci: true,
-      issue: item.key,
-      branchKey: taskBranchKey(item),
-      ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
+    assertCurrent: () => Promise<void>,
+  ): Promise<CiSource[] | null> {
+    if (item.delivery === "local_branch" || item.checkpoint?.localTestHead === head) return [];
+    const checks = await checksForChange({
+      repo: worktree,
+      base,
+      head,
+      policyCommit: await this.rulesCommit(item.id),
+      route: await this.closeoutRoute(item.id),
     });
-    await this.store.transaction((q) =>
-      recordCiPublicationSteps(q, item.id, { repository, ...published }),
+    const commands = (checks ?? []).flatMap((check) =>
+      check.kind === "command" && !("supported" in check) && check.run_in === "ci" && check.ci
+        ? [{ id: check.id, ci: check.ci, paths: check.paths, except: check.except }]
+        : [],
     );
-    return true;
-  }
-
-  private async candidateTest(
-    item: WorkItemRecord,
-    worktree: string,
-    head: string,
-    fromTurn: readonly TurnPass[],
-    retryCi?: boolean,
-  ): Promise<CiSource | null> {
-    const ci = await this.candidateCiRepository(item, worktree);
-    if (!ci || fromTurn.some((pass) => pass.id === TEST_CHECK && pass.head === head)) return null;
-    const repository = repositoryIdOf(ci.repository);
-    const short = head.slice(0, 7);
-    const signal = await this.signalForItem(item.id);
-    const call = signal ? { signal } : {};
-    const deferred = Boolean(this.options.remoteExecution);
-    const later = async () => {
-      const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
-      if (!deferred && current?.checkpoint?.localTestHead === head) return null;
-      this.options.journal?.(`item ${item.key} waits for CI to run test at ${short}`);
-      const job = this.leasedJobs.get(item.id);
-      const clock = this.options.clock ?? systemClock;
-      const mark = async () => {
-        if (job) await markJobAwakeWait(this.store, job, true, clock.mono(), clock.now(), "ci");
-      };
-      await mark();
-      const test = await testFromCandidateCi({
-        id: TEST_CHECK,
-        head,
-        deferred,
-        assertCurrent: () => this.assertJobCurrent(item.id),
-        read: (after) => candidateCiResult({ host: ci.host, repository, head, after }, call),
-        rerun:
-          retryCi && ci.host.checkRuns
-            ? async ({ run }, reason) => {
-                await this.assertJobCurrent(item.id);
-                const candidate = { head, run: Number(run.runId) };
-                return this.rerunCi(item, { candidate }, reason, signal).then(
-                  (result) => Boolean(result.rerun),
-                  (error: unknown) => {
-                    journalCaught(error, "orchestrator.candidateTest.rerun", item.id);
-                    return false;
-                  },
-                );
-              }
-            : undefined,
-        sleep: async (ms) => {
-          await mark();
-          await delay(ms, undefined, signal ? { signal } : {});
-        },
-        now: () => this.now(),
-        ...(this.options.ciRecheckWait ?? {}),
-      });
-      this.options.journal?.(
-        `item ${item.key} test at ${short} from CI: ${test.kind === "ci" ? `read ${test.ci.run}` : `${test.kind === "local" ? "runs locally, " : ""}${test.reason}`}`,
-      );
-      if (!this.options.remoteExecution)
-        await clearCiWait(this.store, item.id, clock.mono(), clock.now());
-      if (test.kind === "ci") return test.ci;
-      if (test.kind === "unreported") throw new Error(`${test.reason}.`);
-      if (!test.unread) await this.store.run((q) => recordLocalTestSteps(q, item.id, head));
-      return null;
-    };
-    return { id: TEST_CHECK, later };
-  }
-
-  private async cancelSupersededCi(
-    item: WorkItemRecord,
-    ci: { repository: RepositoryBinding; github: RepositoryHost },
-    head: string,
-    previous: string | null,
-  ): Promise<boolean> {
-    const short = head.slice(0, 7);
-    return ci.github
-      .cancelSupersededCi({
-        previous,
-        branch: ciBranch(item),
-        sha: head,
-      })
-      .then(({ cancelled, refused }) => {
-        const prefix = `item ${item.key} paws-ci at ${short}`;
-        if (refused) this.options.journal?.(`${prefix} not pushed: ${refused}`);
-        else if (cancelled.length > 0)
-          this.options.journal?.(`${prefix} cancelled superseded runs ${cancelled.join(", ")}`);
-        return refused === undefined;
-      })
-      .catch((error: unknown) => {
-        journalCaught(
-          error,
-          "orchestrator.cancelSupersededCi",
-          item.id,
-          undefined,
-          this.options.journal,
-        );
-        this.options.journal?.(
-          `item ${item.key} paws-ci at ${short} not pushed: older runs could not be checked`,
-        );
-        return false;
-      });
-  }
-
-  private async deleteCiBranch(itemId: string): Promise<void> {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
-    if (!item || !["merged", "completed", "cancelled", "failed"].includes(item.state)) return;
-    const published = item.checkpoint?.ciPublication;
-    if (!published) return;
-    const ci = await this.candidateCiRepository(item).catch(() => null);
+    if (!commands.length) return [];
+    const diff = await trustedChangedPaths(worktree, base, head);
+    const mappings = commands.filter(
+      (c) => !diff.ok || !c.paths?.length || anyPathMatches(c.paths ?? [], diff.paths, c.except),
+    );
+    if (!mappings.length) return [];
+    const repository = await this.repositoryForItem(item);
+    if (!repository) return [];
+    const host = this.codeHost(repository);
+    const github = this.githubForRepository(repository);
+    if (!host || !github) throw new Error("Cannot read the CI jobs for this repository.");
+    const signal = (await this.signalForItem(item.id)) ?? new AbortController().signal;
+    const name = repositoryIdOf(repository);
+    const guard = publicationGuard({
+      signal,
+      ...(this.options.publicationGitExec ? { gitExec: this.options.publicationGitExec } : {}),
+      onCleanupFailure: () => this.blockConversation(item.id),
+      isCurrent: async () => {
+        await assertCurrent();
+        const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
+        return !!current && !current.cancelRequested && current.state === item.state;
+      },
+      assert: () => this.assertPublicationReady(item, signal),
+    });
+    if (await this.refusedInputFiles(item, repository, worktree, base, head)) return null;
+    const upstream = this.storedCandidates()
+      ? null
+      : await this.refreshMain(item, "orchestrator.draftChecks.fetchUpstreamMain");
     if (
-      !ci ||
-      published.repository !== repositoryIdOf(ci.repository) ||
-      published.branch !== ciBranch(item)
+      await draftConflicts(
+        worktree,
+        upstream,
+        this.storedCandidates() ? this.requiredSource(repository) : null,
+        base,
+        head,
+        signal,
+      )
+    ) {
+      if (!(await this.sendBackForConflict(item, head, "before opening the draft")))
+        throw new Error("Rebase onto main before running CI.");
+      return null;
+    }
+    const moved = await this.branchRead(item, signal);
+    const own = await this.ownPulls(item, moved, signal);
+    if (own instanceof ForeignPullError) throw own;
+    const lease = await this.lease(item, head, signal, moved);
+    if (!lease) return null;
+    const saved = await this.store.run((q) => getItemPullRequestSteps(q, item.id));
+    const member = saved || item.linkedPull ? null : await this.options.pullRequestMember?.(item);
+    // Why: The publication sandbox needs the named ref to import the runner commit from its mirror.
+    const source = await this.itemHead(item);
+    if (
+      !this.storedCandidates() &&
+      (await git(["-C", source.repo, "rev-parse", source.ref])).trim() !== head
     )
-      return;
-    await ci.github
-      .deleteBranch({
-        expected: published.head,
-        branch: published.branch,
-      })
-      .catch((error: unknown) =>
-        journalCaught(
-          error,
-          "orchestrator.deleteCiBranch",
-          item.id,
-          undefined,
-          this.options.journal,
-        ),
+      throw new Error("The candidate moved before draft publication.");
+    const result = await publishChange({
+      early: true,
+      host: guardCodeHost(host, guard),
+      repository: name,
+      itemId: item.id,
+      issue: item.key,
+      title: pullRequestTitleFor(item, item.title),
+      evidence: "",
+      head,
+      expected: lease.expected,
+      changed: diff.ok ? diff.paths : null,
+      push: () =>
+        github.guarded(guard).pushBranch({
+          worktree: source.repo,
+          ...(this.storedCandidates() ? { candidate: head } : { ref: source.ref }),
+          expected: lease.expected,
+          issue: item.key,
+          branchKey: taskBranchKey(item),
+          ...linkedBranch(item),
+        }),
+      ...(saved ? { recordedPull: saved.pullNumber } : {}),
+      ...(item.linkedPull ? { linkedPull: item.linkedPull.number } : {}),
+      ...(member ? { member } : {}),
+      ...own,
+    });
+    if (result.outcome !== "published" || result.head !== head)
+      throw new Error(`Could not publish the draft for CI: ${result.outcome}`);
+    const change = { repository: name, number: result.pull.number };
+    if (!saved && !item.linkedPull && result.draft === false)
+      await this.post(
+        item,
+        "thought",
+        "This repository does not support drafts. Paws opened a regular pull request and will wait for the ready setting before merging.",
+        `${item.id}:no-drafts:${change.number}`,
       );
+    await this.store.transaction((q) =>
+      recordItemPullRequestSteps(q, {
+        itemId: item.id,
+        pullNumber: change.number,
+        draft: item.linkedPull || result.draft === undefined ? 0 : result.draft ? 1 : -1,
+        pullUrl: result.pull.url,
+        openedAt: this.now(),
+        published: { head, line: "" },
+      }),
+    );
+    let pending: ReturnType<typeof waitForDraft> | undefined;
+    const read = () =>
+      (pending ??= this.withCiWake(item.id, head, () =>
+        waitForDraft({
+          host,
+          change,
+          head,
+          mappings,
+          call: { signal },
+          assertCurrent,
+          now: () => this.now(),
+          wait: (ms) => this.waitForCiDelivery(item.id, head, ms, signal),
+          ...this.options.ciRecheckWait,
+        }),
+      ));
+    return mappings.map(({ id }) => ({
+      id,
+      later: async () => {
+        const entry = (await read()).get(id);
+        if (!entry) throw new Error(`Missing CI check ${id}`);
+        return entry;
+      },
+    }));
   }
 
   private async upstreamMainRef(worktree: string, itemId: string): Promise<string> {
@@ -8782,7 +8721,6 @@ export class Orchestrator {
       }),
     );
     if (!merged) return;
-    await this.deleteCiBranch(item.id);
     await wakeMergesBehind(this.store, this.now());
     await (this.options.remoteExecution ? removeCandidateRef : removeWorktree)({
       owner: repository.owner,
@@ -9556,7 +9494,6 @@ export class Orchestrator {
     for (const itemId of affected)
       if ((await this.store.run((q) => getConversationSteps(q, itemId))).blocked)
         throw new Error("ACP process cleanup could not be verified");
-    for (const itemId of affected) await this.deleteCiBranch(itemId);
     const failure = joined.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") throw failure.reason;
   }
@@ -9578,7 +9515,6 @@ export class Orchestrator {
 
   private async forgetEndedItems(): Promise<void> {
     const remembered = new Set([
-      ...this.notedRunnerTests,
       ...this.runStartHeads.keys(),
       ...this.authRetries.keys(),
       ...this.activitySeqs.keys(),
@@ -9590,7 +9526,6 @@ export class Orchestrator {
       const state = states.get(itemId) as WorkItemState | undefined;
       if (state !== undefined && state !== "failed" && !isTerminalWorkItemState(state)) continue;
       if (this.jobContexts.has(itemId) || this.liveItem(itemId)) continue;
-      this.notedRunnerTests.delete(itemId);
       this.runStartHeads.delete(itemId);
       this.authRetries.delete(itemId);
       this.activitySeqs.delete(itemId);
@@ -10714,7 +10649,6 @@ export class Orchestrator {
         (await this.store.run((q) => runnerWorkHasResultSteps(q, current.currentRunId!)))
       )
         await this.store.run((q) => releaseRunCapacitySteps(q, current.currentRunId!, this.now()));
-      if (failed) await this.deleteCiBranch(current.id);
     } else {
       await this.post(current, "error", text, `fail:${current.id}:${current.version}:${reason}`);
     }
@@ -10985,6 +10919,26 @@ export class Orchestrator {
       {
         now: () => this.now(),
         readPullCi: (item, pull) => this.readItemPullCi(item, pull),
+        lastActivity: async (item, number, head) => {
+          const repository = await this.repositoryForItem(item);
+          const host = repository && this.codeHost(repository);
+          if (!host || !repository) return null;
+          const name = repositoryIdOf(repository);
+          const change = { repository: name, number };
+          const read = await host.state(change, head);
+          if (read.outcome !== "ready" || read.state.change.head.commit !== head) return this.now();
+          const settings = resolveRepositoryMergeSettings(
+            await this.readRepositoryFile(item.id, repository),
+          );
+          return lastReviewActivity(
+            host,
+            change,
+            {},
+            this.options.appLogin?.(name) ?? null,
+            settings,
+            Math.max(read.state.change.createdAt, read.state.headPushedAt ?? 0),
+          );
+        },
         readPull: (item, pullNumber) => this.readItemPull(item, pullNumber, undefined, 1),
       },
       itemId,
@@ -12701,6 +12655,7 @@ export class Orchestrator {
   ): Promise<
     Pick<
       RunAgentOptions,
+      | "fromCi"
       | "closeoutPolicy"
       | "closeoutStopLimits"
       | "closeoutCheckResults"
@@ -12768,6 +12723,12 @@ export class Orchestrator {
     const working =
       !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
     const file = input.readOnly ? undefined : await this.readRepositoryFile(item.id, repository);
+    const fromCi =
+      working && item.delivery !== "local_branch" && this.codeHost(repository)
+        ? (await ciMappings(repo, await this.rulesCommit(item.id)))
+            .filter((check) => check.runInCi)
+            .map((check) => check.id)
+        : [];
     const refusals = file?.limits?.stop_hook_refusals;
     const unavailable = file?.limits?.closeout_unavailable;
     const repositories = working
@@ -12814,6 +12775,7 @@ export class Orchestrator {
     const failed = input.readOnly ? [] : reviewFindingGroups(await this.failedReviewFindings(item));
     return {
       ...runtimes,
+      ...(fromCi.length ? { fromCi } : {}),
       ...(refusals !== undefined || unavailable !== undefined
         ? { closeoutStopLimits: { refusals, unavailable } }
         : {}),
@@ -13809,7 +13771,6 @@ const PUSH_CONFLICT_RESTARTED =
 const ACCEPTED_ON_REMOTE =
   "The branch on GitHub already has the work Closeout accepted, so Paws sent it to the merge queue. End your turn now without further changes.";
 const LINEAR_RATE_LIMITED = /Linear GraphQL: RATELIMITED/;
-const TEST_CHECK = "test";
 const FOREIGN_PULL_REASON = "foreign_pull";
 const FOLDER_LOOK_MS = 60_000;
 const RATE_LIMIT_RETRY_MS = 5_000;

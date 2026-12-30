@@ -81,6 +81,7 @@
           "additionalProperties": false,
           "required": ["run", "checks"],
           "properties": {
+            "log": { "type": "string", "maxLength": 4096 },
             "run": { "type": ["string", "null"], "minLength": 1, "maxLength": 2048 },
             "checks": {
               "type": "array",

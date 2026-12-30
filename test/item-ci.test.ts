@@ -70,10 +70,10 @@ function candidateRun(id: number, suiteId: number, head_sha: string) {
   return {
     id,
     head_sha,
-    head_branch: "paws-ci/eng-1",
+    head_branch: "paws/eng-1",
     head_repository: repository,
     check_suite_id: suiteId,
-    event: "push",
+    event: "pull_request",
     run_attempt: 1,
     status: "in_progress",
     conclusion: null as string | null,
@@ -90,7 +90,7 @@ async function drain(worker: JobLoop) {
   while (await worker.tick([JOB_KIND.ciHistory]));
 }
 
-test("GitHub deliveries expose candidate and PR CI before Closeout", async () => {
+test("GitHub deliveries expose draft PR CI before Closeout", async () => {
   const { db, close } = await tempStore();
   try {
     await seed(db);
@@ -198,7 +198,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     expect(jobReads).toBe(2);
     const tests = [{ name: "rejects invalid updates", location: "test/a.test.ts:124" }];
     expect(await read()).toMatchObject([
-      { kind: "candidate", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
+      { kind: "pull_request", attempt: 1, failedJobs: [{ name: "test (2/6)", tests }] },
     ]);
     expect(logReads).toBe(1);
     expect(await deliver("candidate", 17)).toBe(false);
@@ -215,6 +215,10 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
       updated_at: "2026-12-04T00:18:30Z",
     });
     await deliver("rerun", 17, "check_suite", "in_progress");
+    await drain(worker);
+    expect(await read()).toMatchObject([
+      { kind: "pull_request", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },
+    ]);
     const pull = {
       ...candidate,
       id: 8,
@@ -228,10 +232,7 @@ test("GitHub deliveries expose candidate and PR CI before Closeout", async () =>
     fake.runs.push(pull);
     await deliver("pull", 18, "check_suite", "requested");
     await drain(worker);
-    expect(await read()).toMatchObject([
-      { kind: "pull_request", runId: 8, attempt: 1 },
-      { kind: "candidate", runId: 7, attempt: 2, updatedAt: started, failedJobs: [] },
-    ]);
+    expect(await read()).toMatchObject([{ kind: "pull_request", runId: 8, attempt: 1 }]);
   } finally {
     await close();
   }
@@ -314,7 +315,7 @@ process.kill(process.pid, "SIGKILL");`,
     );
     await drain(worker);
     expect(await history(server.store)).toMatchObject([
-      { kind: "candidate", runId: 31, head: head_sha, status: "completed" },
+      { kind: "pull_request", runId: 31, head: head_sha, status: "completed" },
     ]);
     expect((await ciJobs(server.store)).map((job) => job.status)).toEqual(["done"]);
   } finally {

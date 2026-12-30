@@ -1,5 +1,11 @@
 export { anyPathMatches } from "./policy/paths";
-export { SPEC_COMMIT, SPEC_VERSION, STALE_POLICY_EVIDENCE } from "./types";
+export {
+  DraftCiTimeout,
+  DraftConflict,
+  SPEC_COMMIT,
+  SPEC_VERSION,
+  STALE_POLICY_EVIDENCE,
+} from "./types";
 
 export type {
   CandidateIdentity,
@@ -93,7 +99,6 @@ export { scrubText } from "./run/scrub";
 export {
   addReview,
   approvalRules,
-  broadTestCheck,
   ciMappings,
   decision,
   candidatePolicyDigests,

@@ -18,6 +18,7 @@ const check = z.object({
   executable: z.string().optional(),
   command: z.string().optional(),
   fast: z.boolean().optional(),
+  runInCi: z.literal(true).optional(),
   scope: z.string().optional(),
   failOn: z.string().optional(),
   independence: z.object({ differentSession: z.boolean(), differentModel: z.boolean() }).optional(),

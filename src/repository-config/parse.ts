@@ -25,7 +25,6 @@ export type RepositoryRulecheck = { mode?: "shadow" | "enforce" };
 export type RepositoryProbe = Record<string, unknown>;
 
 type RepositoryCloseout = {
-  test?: "runner" | "ci";
   check_results?: "poll" | "notify";
 };
 
@@ -42,6 +41,7 @@ type RepositoryLimits = {
 };
 
 export type RepositoryMerge = {
+  readyForReview?: NonNullable<z.infer<typeof repositoryMergeSchema>["ready_for_review"]>;
   packages?: string[];
   parallelFiles?: string[];
   highRiskPaths?: string[];
@@ -191,6 +191,17 @@ export function parseRepositoryConfig(
     return invalidRepositoryConfig(
       "replace pipeline with items in .agents/closeout.yaml, one for each plugin check.",
     );
+  if (
+    value &&
+    typeof value === "object" &&
+    "closeout" in value &&
+    value.closeout &&
+    typeof value.closeout === "object" &&
+    "test" in value.closeout
+  )
+    return invalidRepositoryConfig(
+      "Remove closeout.test. Set run_in: ci on the command in .agents/closeout.yaml to use pull request CI.",
+    );
   if (scope === "probes") {
     if (!value || typeof value !== "object" || !("probes" in value))
       return { vm: { packages: [] } };
@@ -260,6 +271,7 @@ export function parseRepositoryConfig(
 
 function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): RepositoryMerge {
   const keys = {
+    readyForReview: data.ready_for_review,
     packages: data.packages,
     parallelFiles: data.parallel_files,
     highRiskPaths: data.high_risk_paths,

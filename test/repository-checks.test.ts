@@ -278,6 +278,21 @@ test("refuses paths that aren't paths in the repository, and too many of them", 
     expect((await ask(`/acme/web/checks?${query}`)).status).toBe(400);
 });
 
+test("a CI mapping alone keeps the runner default and only run_in opts a command into PR CI", async () => {
+  const { view } = await opened({
+    ...FILES,
+    ".agents/closeout.yaml": POLICY.replace("exec: [test]", 'exec: [test], ci: "test (*)"').replace(
+      "exec: [types]",
+      "exec: [types], ci: typecheck, run_in: ci",
+    ),
+  });
+  const result = await view("?policy=1");
+  expect(result.policy?.groups.find((group) => group.title === "Execution")?.facts).toEqual([
+    { label: "Default command execution", value: "runner", source: "Default" },
+    { label: "Run in CI", value: "types", source: ".agents/closeout.yaml" },
+  ]);
+});
+
 test("effective policy exposes routing and retry facts but omits raw commands", async () => {
   const { view } = await opened({
     ...FILES,
