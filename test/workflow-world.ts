@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { and, eq, gt, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import {
   JOB_KIND,
@@ -27,7 +28,6 @@ import {
   pgSchema,
   prepareShutdownSteps,
   recoverOnStartupSteps,
-  requeueOrphanedWorkSteps,
   restartHold,
   saveCheckpoint,
   type Job,
@@ -373,8 +373,8 @@ export class World {
   async sweep(): Promise<void> {
     this.trace.push(`sweep@${this.now - T0}`);
     await reapFencedJobs(this.db, this.now);
-    await this.db.transaction((q) => closeExpiredRunnerLeasesSteps(q, this.now));
-    await this.db.run((q) => requeueOrphanedWorkSteps(q, this.now));
+    await this.db.run((q) => closeExpiredRunnerLeasesSteps(q, this.now));
+    await pickUpWork(this.db, this.now);
   }
 
   async settle(): Promise<void> {
@@ -567,13 +567,13 @@ export function injectedWriteFailure(error: unknown): boolean {
   return String((error as Error | undefined)?.cause ?? error).includes("injected write failure");
 }
 
-export async function failWrites(db: Db, point: string): Promise<void> {
+export async function failWrites(db: Db, point: string, when = ""): Promise<void> {
   await orm(db).execute(
     sql`CREATE OR REPLACE FUNCTION injected_write_failure() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected write failure'; END $$ LANGUAGE plpgsql`,
   );
   await orm(db).execute(
     sql.raw(
-      `CREATE TRIGGER injected_write_failure ${point} FOR EACH ROW EXECUTE FUNCTION injected_write_failure()`,
+      `CREATE TRIGGER injected_write_failure ${point} FOR EACH ROW ${when} EXECUTE FUNCTION injected_write_failure()`,
     ),
   );
 }

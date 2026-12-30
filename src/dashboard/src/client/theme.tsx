@@ -265,6 +265,12 @@ function replace(node: DOMNode): ReactElement | undefined {
   const has = (...names: string[]) => names.some((value) => classes.has(value));
   const props = attributesToProps(attribs);
   delete props.style;
+  if (name === "button" && "popovertarget" in attribs) {
+    props.popoverTarget = attribs.popovertarget;
+    if ("popovertargetaction" in attribs) props.popoverTargetAction = attribs.popovertargetaction;
+    delete props.popovertarget;
+    delete props.popovertargetaction;
+  }
   const children = () => domToReact(node.children as DOMNode[], options);
   const styled = (className: string) =>
     createElement(name, { ...props, className: cn(attribs.class, className) }, children());

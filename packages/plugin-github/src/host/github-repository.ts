@@ -10,7 +10,6 @@ import {
   adoptRunnerRebase,
   branchContains,
   canPushToRepository,
-  cancelSupersededCiRuns,
   classifyCiFailure,
   createAppTokenProvider,
   deleteHiddenRef,
@@ -173,8 +172,6 @@ function repositoryCalls(
       readPullCi({ ...at, ...input, prNumber: number }),
     headChecks: (input: Input<typeof readHeadCheckRuns>) => readHeadCheckRuns({ ...at, ...input }),
     rerunFailedCi: (input: Input<typeof rerunFailedCi>) => rerunFailedCi({ ...at, ...input }),
-    cancelSupersededCi: (input: Input<typeof cancelSupersededCiRuns>) =>
-      cancelSupersededCiRuns({ ...at, ...input }),
   };
 }
 
@@ -226,10 +223,10 @@ export function guardedGitHub(
     gitExec: guard.gitExec,
     tokenProvider: {
       mode: provider.mode,
-      async tokenFor(purpose) {
+      async tokenFor(purpose, signal) {
         await guard.check(purpose);
         await guard.current();
-        const token = await provider.tokenFor(purpose);
+        const token = await provider.tokenFor(purpose, guard.within(signal));
         await guard.check(purpose, false, true);
         await guard.current();
         return token;

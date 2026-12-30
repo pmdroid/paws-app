@@ -104,6 +104,28 @@ Workspace admins change settings under **Workspace** in the dashboard. Invalid s
 
 A setting without a control on its page is described by what it does and marked "set through the Settings API": an admin's `PUT` to the page's `/api/settings/…` endpoint saves it.
 
+### Pull requests
+
+Set the ready-for-review policy for a repository in `.agents/paws.yaml` on main. This example waits for Closeout to accept the work, CI to pass and 15 minutes without a new comment or push.
+
+```yaml
+version: 1
+merge:
+  ready_for_review:
+    mode: green_and_quiet
+    quiet_minutes: 15
+```
+
+| Mode              | When the draft becomes ready                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `green_and_quiet` | After CI passes and the quiet period ends. Set `quiet_minutes` from 1 to 120 or omit it to use 10 minutes. |
+| `checks_passed`   | As soon as Closeout accepts the work.                                                                      |
+| `never`           | Someone marks the pull request ready on the code host.                                                     |
+
+Only `green_and_quiet` accepts `quiet_minutes`. Omitting `merge.ready_for_review` selects `green_and_quiet` with a 10-minute quiet period. The policy applies to all contributors and scheduled work. Changes apply to drafts still waiting for review. Required checks and reviews still gate the merge.
+
+To run a command in pull request CI, set `run_in: ci` and `ci` on that command in [the Closeout policy](closeout-policy.md).
+
 ### Plugins
 
 A plugin that an admin [installed](plugins.md) runs at once, or [after a restart](plugins.md#which-plugins-need-a-restart) for some kinds. There is no switch to turn on first. A repository's `.agents/paws.yaml` can set a plugin's settings. If it names one of our own agents or providers that isn't installed, Paws installs that one. It can't install any other plugin or load code.
@@ -139,7 +161,7 @@ Paws merges after verification, required CI, reviews and branch protection permi
 
 Workspace › Queue and limits. Saves apply to the next scheduling pass.
 
-- **Start timeout**: how many hours an item may wait to start before Paws fails it, 1 to 720, default 24. Delegating the item again retries.
+- **Start timeout** sets how many hours Paws waits before asking whether to keep waiting or stop. Choose 1 to 720 hours. The default is 24. The clock starts when work enters the queue. A known usage reset starts the clock at the reset time. Work waiting for an unfinished dependency has no separate deadline. **Keep waiting** adds another full interval. If the item can start before you answer, Paws closes the question and starts it.
 - **Running at once per person or project**: 1 to 1000; empty (default) means no limit. Free runners take turns between the people and projects with queued work.
 
 #### Time limits
@@ -160,7 +182,7 @@ Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from
 
 ### Background helpers
 
-Background helpers choose the kind of work and the repository, describe repositories, group findings and suggest rules. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page lists every [provider](plugins.md) that is installed. One that can't run helpers yet says why, such as a missing key. Helpers need an API key of the workspace, which an admin saves under **Workspace › Agent accounts**. A plan login doesn't work for them. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
+Background helpers choose the kind of work and the repository, group findings and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page lists every [provider](plugins.md) that is installed. One that can't run helpers yet says why, such as a missing key. Helpers need an API key of the workspace, which an admin saves under **Workspace › Agent accounts**. A plan login doesn't work for them. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
 
 Until an admin chooses a provider and a model, helpers don't run, and a saved key alone doesn't start them. They also stop when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Work goes on without them: it starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
 
@@ -220,7 +242,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### Session search
 
-By default, implementers can search earlier work in the same repository, including work started by other members. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
+By default, implementers can search earlier work in the same repository, including work started by other members. Keyword search uses BM25 in Postgres and needs no provider key. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
 
 To turn search off for this repository, set `session_search: false` in `.agents/paws.yaml`. The tools disappear on the next work turn and Paws deletes the index within a day. Paws keeps hidden choices and encrypted transcripts. If the configuration is unreadable, search and indexing pause until the file is valid.
 

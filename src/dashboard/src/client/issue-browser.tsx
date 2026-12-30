@@ -281,16 +281,9 @@ function Menu({
     </div>
   );
 }
-const tabs = ["All", "Needs you", "Active", "Saved", "Finished", "Archived"] as const;
+const tabs = ["All", "Needs you", "Active", "Backlog", "Finished", "Archived"] as const;
 type Tab = (typeof tabs)[number];
-const categories = [
-  "Needs you",
-  "In flight",
-  "Merge queue",
-  "Queued",
-  "Saved for later",
-  "Finished",
-];
+const categories = ["Needs you", "In flight", "Merge queue", "Queued", "Backlog", "Finished"];
 const states: Record<Work["state"], [number, string]> = {
   awaiting_input: [0, "Input needed"],
   paused: [0, "Paused"],
@@ -300,7 +293,7 @@ const states: Record<Work["state"], [number, string]> = {
   merge_queue: [2, "Waiting for CI"],
   queued: [3, "Queued"],
   planning: [3, "Waiting"],
-  draft: [4, "Saved"],
+  draft: [4, "Backlog"],
   completed: [5, "Done"],
   stopped: [5, "Stopped"],
   merged: [5, "Merged"],
@@ -336,8 +329,8 @@ function initialFilters({ search, savedOwner, list }: Props) {
           ? "Archived"
           : parsed.state === "active"
             ? "Active"
-            : params.get("state") === "saved"
-              ? "Saved"
+            : ["backlog", "saved"].includes(params.get("state") ?? "")
+              ? "Backlog"
               : "All";
   return {
     ...defaults,
@@ -398,7 +391,7 @@ function Preview({
   const direct = w.primary
     ? "Open issue"
     : w.state === "draft"
-      ? "Edit proposal"
+      ? "Edit backlog item"
       : w.check
         ? "View checks"
         : w.result
@@ -536,7 +529,7 @@ export function IssueBrowser(props: Props) {
             next.project),
     });
     const params = new URLSearchParams(search);
-    if (next.tab === "Saved") params.set("state", "saved");
+    if (next.tab === "Backlog") params.set("state", "backlog");
     for (const k of ["repo", "status", "group", "sort"] as const) {
       if (next[k] === defaults[k]) params.delete(k);
       else params.set(k, next[k]);
@@ -571,10 +564,10 @@ export function IssueBrowser(props: Props) {
         w.title,
         w.key,
         w.detail,
-        w.repo,
+        w.proposal && !w.proposal.repository ? undefined : w.repo,
         w.project,
-        agent(w),
-        ownerLabel(w),
+        w.row?.agent ? agent(w) : undefined,
+        w.owner,
         status(w),
         w.runner,
         w.brief,
@@ -591,7 +584,7 @@ export function IssueBrowser(props: Props) {
       return (
         tab === "All" ||
         (tab === "Finished" && done) ||
-        (tab === "Saved" && w.state === "draft") ||
+        (tab === "Backlog" && w.state === "draft") ||
         (tab === "Needs you" && category(w) === 0) ||
         (tab === "Active" && [1, 2, 3].includes(category(w)))
       );
@@ -804,36 +797,7 @@ export function IssueBrowser(props: Props) {
   );
   return (
     <div className="issue-browser" aria-busy={busy}>
-      <div className="line ov-heading">
-        <h1>Issues</h1>
-        <div className="line">
-          {!small && (
-            <IconButton
-              label={preview ? "Hide preview" : "Show preview"}
-              onClick={() => show(!preview)}
-            >
-              {preview ? <PanelRightClose /> : <PanelRightOpen />}
-            </IconButton>
-          )}
-          <button
-            className="btn work-panel-open start-button"
-            popoverTarget={ISSUE_START_PANEL}
-            data-panel-open={ISSUE_START_PANEL}
-            hidden
-          >
-            Start from an issue
-          </button>
-          <button
-            className="btn primary work-panel-open new-button"
-            popoverTarget={NEW_WORK_PANEL}
-            data-panel-open={NEW_WORK_PANEL}
-            aria-keyshortcuts="c"
-            hidden
-          >
-            <Plus /> New work
-          </button>
-        </div>
-      </div>
+      <h1>Issues</h1>
       <div className="ov-top">
         <div className="line ov-tabs">
           {tabs.map((t) => (
@@ -858,7 +822,7 @@ export function IssueBrowser(props: Props) {
             <input
               type="search"
               aria-label="Search issues"
-              placeholder="Search issues…"
+              placeholder={small ? "Search…" : "Search issues…"}
               ref={search}
               value={f.query}
               onChange={(e) => {
@@ -971,6 +935,35 @@ export function IssueBrowser(props: Props) {
               </div>
             )}
           </Menu>
+        </div>
+        <div className="line ov-heading">
+          <div className="line">
+            {!small && (
+              <IconButton
+                label={preview ? "Hide preview" : "Show preview"}
+                onClick={() => show(!preview)}
+              >
+                {preview ? <PanelRightClose /> : <PanelRightOpen />}
+              </IconButton>
+            )}
+            <button
+              className="btn work-panel-open start-button"
+              popoverTarget={ISSUE_START_PANEL}
+              data-panel-open={ISSUE_START_PANEL}
+              hidden
+            >
+              Start from an issue
+            </button>
+            <button
+              className="btn primary work-panel-open new-button"
+              popoverTarget={NEW_WORK_PANEL}
+              data-panel-open={NEW_WORK_PANEL}
+              aria-keyshortcuts="c"
+              hidden
+            >
+              <Plus /> New work
+            </button>
+          </div>
         </div>
       </div>
       {count > 0 && (
@@ -1108,7 +1101,16 @@ export function IssueBrowser(props: Props) {
           {!filtered.length && (
             <div className="ov-empty">
               <FolderOpen />
-              <h2>{restore && !count && !f.query ? "No archived issues" : "No matching issues"}</h2>
+              <h2>
+                {f.tab === "Backlog" && !count && !f.query
+                  ? "No backlog items"
+                  : restore && !count && !f.query
+                    ? "No archived issues"
+                    : "No matching issues"}
+              </h2>
+              {f.tab === "Backlog" && !count && !f.query && (
+                <p>Choose New work and select Add to backlog.</p>
+              )}
               <Button variant="outline" onClick={reset}>
                 Show all issues
               </Button>

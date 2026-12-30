@@ -8,7 +8,6 @@ export function enrollingVmDriver(
   db: data.Db,
   driver: ReturnType<typeof createFakeIssueVmDriver>,
   owner: { workspaceId: string; userId: string },
-  repositories: readonly string[],
 ) {
   const { workspaceId, userId } = owner;
   const now = Date.now();
@@ -36,7 +35,6 @@ export function enrollingVmDriver(
           });
           yield* data.noteRunnerSeenSteps(q, runnerId, now);
           yield* q.exec(currentRunnerHost(q, runnerId, now));
-          yield* data.recordRunnerRepositoriesSteps(q, runnerId, [...repositories], now);
         });
         await reportFixtureBindings(db, workspaceId, runnerId, now);
       },

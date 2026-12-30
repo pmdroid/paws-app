@@ -76,15 +76,8 @@ const session = (role: string) => ({
 const host = (runnerId: string, vmHost: boolean) => ({
   runnerId,
   vmHost,
-  settings: {
-    vmVcpus: 2,
-    vmMemoryGb: 4,
-    vmDiskGb: 30,
-    reserveVcpus: 4,
-    reserveMemoryGb: 8,
-    slotCap: null,
-  },
-  slots: { slots: 4, reason: "cpu" },
+  cpuCount: 12,
+  memoryTotalBytes: 32 * 1024 ** 3,
 });
 const plugin = (id: string, label: string, status: object, canPlace = true) => ({
   id,
@@ -191,8 +184,7 @@ export default [
     api: admin,
     act: async (page) => {
       await page.locator("#issue-vm-grant-add > summary").click();
-      await page.locator(`#vm-host-edit-${HOST} > summary`).click();
-      await page.locator(`#vm-host-${HOST}-slotCap`).scrollIntoViewIfNeeded();
+      await page.locator(`[data-vm-host="${HOST}"]`).scrollIntoViewIfNeeded();
     },
   },
 ] satisfies Screen[];

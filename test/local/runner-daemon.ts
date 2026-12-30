@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { openDatabase } from "../../src/runner-journal";
 import { readSecretFile } from "../../src/credentials";
-import { openRunnerDaemon } from "../../src/runner-daemon";
+import { openRunnerDaemon, RunnerRequestError } from "../../src/runner-daemon";
 import {
   RunnerEventSchema,
   RunnerResultSchema,
@@ -32,6 +32,7 @@ export async function probeRunnerDaemon(
   const runGrant = randomBytes(32).toString("base64url");
   const repositoryToken = `ghs_${randomBytes(32).toString("base64url")}`;
   const generations = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+  let denyHeartbeat = false;
   let heartbeatResponse: unknown = { leases: [], fenced: [] };
   let grantResponse: unknown = { token: runGrant, expiresAt: Date.now() + 60_000 };
   let eventResponse: unknown;
@@ -74,14 +75,8 @@ export async function probeRunnerDaemon(
       }
       if (path === "/v1/commands") return deliver({ commands });
       if (path === "/v1/heartbeat") {
-        const body = await request.json();
-        heartbeatBodies.push(body);
-        if (
-          /"waiting"|"runtimes"|"agents"|"repositories"|"accounts"|"conversationConcurrency"/.test(
-            JSON.stringify(body),
-          )
-        )
-          return Response.json({}, { status: 403 });
+        heartbeatBodies.push(await request.json());
+        if (denyHeartbeat) return Response.json({}, { status: 403 });
         return deliver(heartbeatResponse);
       }
       if (path === "/v1/runs/run-one/grant") {
@@ -331,122 +326,74 @@ export async function probeRunnerDaemon(
     );
     const heartbeat = (await child("heartbeat")).result;
     assert.equal(heartbeat.runnerId, runnerId);
-    assert.deepEqual(heartbeatBodies.at(-1), {});
-    assert.deepEqual(heartbeatBodies.at(-2), { repositories: ["local/fixture"] });
-    let shift = 0;
-    const retryShapes = () => (shift += 10 * 60_000);
+    const accounts = { protocol: 1, bindings: [] };
+    const capabilities = { accounts };
+    assert.deepEqual(heartbeatBodies, [capabilities]);
+    const host = {
+      ...capabilities,
+      cpuPercent: 12.5,
+      osId: "debian",
+      runnerVersion: "1.4.0",
+    };
     const configured = openRunnerDaemon({
       ...config,
-      allowedRepositories: ["local/fixture"],
-      concurrency: 4,
       sampleHost: () => ({ cpuPercent: 12.5, osId: "debian", runnerVersion: "1.4.0" }),
-      now: () => Date.now() + shift,
     });
     try {
-      assert.equal(configured.capacity(), 4);
+      const start = heartbeatBodies.length;
       await configured.heartbeat();
-      assert.deepEqual(heartbeatBodies.at(-1), {
-        cpuPercent: 12.5,
-        osId: "debian",
-        runnerVersion: "1.4.0",
-        capacity: 4,
-        ceiling: 4,
-      });
-      heartbeatResponse = { leases: [], fenced: [], concurrency: 2 };
-      await configured.heartbeat();
-      assert.equal(configured.capacity(), 2);
-      heartbeatResponse = { leases: [], fenced: [], concurrency: 9 };
-      await configured.heartbeat();
-      assert.equal((heartbeatBodies.at(-1) as { capacity: number }).capacity, 2);
-      assert.equal(configured.capacity(), 4);
+      assert.deepEqual(heartbeatBodies.slice(start), [host]);
       assert.equal(configured.conversationCapacity(), 0);
-      const talking = openRunnerDaemon({ ...config, concurrency: 1, conversationConcurrency: 2 });
+      const talking = openRunnerDaemon({ ...config, conversationConcurrency: 2 });
       try {
         assert.equal(talking.conversationCapacity(), 2);
         const sent = heartbeatBodies.length;
         await talking.heartbeat();
-        const attempts = heartbeatBodies.slice(sent) as Record<string, unknown>[];
-        assert.equal(attempts[0]!.conversationConcurrency, 2);
-        assert.deepEqual(attempts.at(-1), { capacity: 1, ceiling: 1 });
+        assert.deepEqual(heartbeatBodies.slice(sent), [{ accounts, conversationConcurrency: 2 }]);
       } finally {
         talking.close();
       }
       assert.throws(() => openRunnerDaemon({ ...config, conversationConcurrency: 17 }));
-      const pending = {
+      const reported = {
         name: "impeccable",
         version: "2.5.0",
         sha256: "a".repeat(64),
         status: "pending" as const,
+        waiting: 2,
       };
-      const reported = { ...pending, waiting: 2 };
-      await configured.heartbeat([reported]);
-      assert.deepEqual((heartbeatBodies.at(-1) as { skills?: unknown }).skills, [pending]);
       const runtime = { tool: "node", version: "22", status: "installed" as const };
-      const sent = heartbeatBodies.length;
-      retryShapes();
-      await configured.heartbeat([reported], [runtime]);
-      const sentBodies = heartbeatBodies.slice(sent) as {
-        skills?: unknown;
-        runtimes?: unknown;
-        accounts?: unknown;
-      }[];
-      assert.deepEqual(sentBodies[0]?.accounts, { protocol: 1, bindings: [] });
-      const attempts = sentBodies.filter((body) => body.accounts === undefined);
-      assert.deepEqual(
-        attempts.map((body) => [body.skills, body.runtimes]),
-        [
-          [[reported], [runtime]],
-          [[reported], [runtime]],
-          [[reported], undefined],
-          [[pending], undefined],
-        ],
-      );
       const agent = { agent: "claude" as const, version: "2.0.0", status: "current" as const };
-      const agentStart = heartbeatBodies.length;
-      retryShapes();
+      const sent = heartbeatBodies.length;
+      await configured.heartbeat([reported]);
+      await configured.heartbeat([reported], [runtime]);
       await configured.heartbeat([reported], [runtime], [agent]);
-      const withAgents = (
-        heartbeatBodies.slice(agentStart) as {
-          skills?: unknown;
-          runtimes?: unknown;
-          agents?: unknown;
-          accounts?: unknown;
-        }[]
-      ).filter((body) => body.accounts === undefined);
-      assert.deepEqual(
-        withAgents.map((body) => [body.skills, body.runtimes, body.agents]),
-        [
-          [[reported], [runtime], [agent]],
-          [[reported], [runtime], [agent]],
-          [[reported], [runtime], undefined],
-          [[reported], undefined, undefined],
-          [[pending], undefined, undefined],
-        ],
+      const inventory = { ...host, skills: [reported], runtimes: [runtime], agents: [agent] };
+      assert.deepEqual(heartbeatBodies.slice(sent), [
+        { ...host, skills: [reported] },
+        { ...host, skills: [reported], runtimes: [runtime] },
+        inventory,
+      ]);
+      const refused = heartbeatBodies.length;
+      denyHeartbeat = true;
+      await assert.rejects(
+        configured.heartbeat([reported], [runtime], [agent]),
+        (error) => error instanceof RunnerRequestError && error.status === 403,
       );
+      denyHeartbeat = false;
+      assert.deepEqual(heartbeatBodies.slice(refused), [inventory]);
       const cursorStart = heartbeatBodies.length;
       heartbeatResponse = { leases: [], fenced: [], observedAt: 1234 };
-      retryShapes();
       await configured.heartbeat(undefined, undefined, undefined, []);
       heartbeatResponse = { leases: [], fenced: [] };
-      retryShapes();
       await configured.heartbeat(undefined, undefined, undefined, []);
-      const cursors = (
-        heartbeatBodies.slice(cursorStart) as { liveAfter?: number; accounts?: unknown }[]
-      )
-        .filter((body) => body.accounts === undefined)
-        .map((body) => body.liveAfter);
-      assert.equal(cursors[0], 0);
-      assert.equal(cursors.filter((cursor) => cursor !== undefined).length, 2);
-      assert.equal(
-        cursors.find((cursor, index) => index > 0 && cursor !== undefined),
-        1234,
-      );
+      assert.deepEqual(heartbeatBodies.slice(cursorStart), [
+        { ...host, live: [], liveAfter: 0 },
+        { ...host, live: [], liveAfter: 1234 },
+      ]);
     } finally {
       heartbeatResponse = { leases: [], fenced: [] };
       configured.close();
     }
-    assert.throws(() => openRunnerDaemon({ ...config, allowedRepositories: [], concurrency: 0 }));
-    assert.throws(() => openRunnerDaemon({ ...config, allowedRepositories: [], concurrency: 17 }));
     const unacknowledged = {
       ...command,
       id: "unacknowledged-before-expiry",
@@ -612,7 +559,7 @@ export async function probeRunnerDaemon(
       },
     );
     const previousToken = readSecretFile(tokenPath);
-    const daemon = openRunnerDaemon({ ...config, allowedRepositories: ["local/fixture"] });
+    const daemon = openRunnerDaemon(config);
     const heldPaths = ["/v1/commands", "/v1/heartbeat"];
     try {
       runnerId = "runner-repaired";

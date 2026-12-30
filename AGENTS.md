@@ -107,7 +107,6 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-checks`          | The checks a repository runs on main, for its dashboard page          |
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
-| `src/repository-summaries`       | Repository descriptions from GitHub and the workspace helper model    |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
 | `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
@@ -149,7 +148,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/storage-usage`              | Disk use per category under the Paws home, and stored snapshots       |
 | `src/network`                    | Direct networking, private addresses and preview URLs                 |
 | `src/telemetry`                  | OTLP export: what Paws sends and how the export goes                  |
-| `src/vm-hosts`                   | VM hosts: issue VM size and slots per machine                         |
+| `src/vm-hosts`                   | VM hosts: which issue VMs fit on a machine                            |
 | `src/vm-provider-checks`         | VM provider key checks: when they run and the latest result kept      |
 | `src/webhook-body`               | Bounded webhook request bodies and raw signature checks               |
 | `src/workspace`                  | Workspace membership, integrations, assignments and policies          |
@@ -198,6 +197,7 @@ Webhook handlers fail closed (HTTP 401) until the real HMAC check exists. Do not
 - Use `src/credentials` for encrypted database secrets and local secret files under `~/.paws/secrets` (directory mode `0700`). Never log them, never put them in the agent environment, and never commit them. No GitHub token goes to a runner: during a turn the agent's `gh` reads through Paws over a private socket that ends with the turn, and `hosts.yml` in its `GH_CONFIG_DIR` holds only the placeholder `paws` ([runner enrollment](docs/runner-enrollment.md#what-the-agent-can-read-on-github)).
 - A Claude account may pass its own long-lived OAuth token as `CLAUDE_CODE_OAUTH_TOKEN` to its agent process instead of a credentials file. API-key accounts may pass their own account file's key to that agent as `ANTHROPIC_API_KEY` (native Claude) or `OPENAI_API_KEY` (Codex). Native Claude prefers OAuth. A key for another provider goes only to the `https` address in the job's route, and only when the account's key file names that route's provider. Claude then gets it as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_API_KEY` empty and OAuth left out. OpenCode gets it in a private file that Paws removes after the turn, because its commands inherit its environment. Never log or store these environment values or pass them to tools, hooks or other processes.
 - The dashboard is static files under `src/dashboard` so it can ship on its own. The process serves them on localhost at `/dashboard`, and each page reads its own resource (`/api/overview`, `/api/issues`, `/api/questions`, `/api/merge-queue`, `/api/evidence`). A new HTTP route, dashboard page or HTML entrypoint adds its entry to its area's file under `test/dashboard-routes/` (`pages.ts` for dashboard pages and HTML entrypoints, the first path segment after `/api/` for API routes, `other.ts` for the rest) in the same change; `test/dashboard-route-coverage.test.ts` fails on an unmapped route or a stale entry. `bun run verify:ui <dir>` is the dashboard's browser proof.
+- Register every new `/api/` method and path in the owning module’s `http-contracts.ts` with a response schema and export it in `HTTP_CONTRACTS`. Use a full path literal so Rulecheck can compare it with the route inventory. Run `bun test test/http-contracts.test.ts` to check all methods, including generated entries. Keep secret-bearing and non-JSON responses out of the spec and document each exception by exact method and path in `test/http-contract-exceptions.ts`.
 - Documentation describes the code as it is now. Delete a page that no longer matches instead of keeping it for history; `bun run links` fails on an orphaned doc, a broken local link or an inline `src/...` path that no longer exists. `bun run knip` fails on an unused file, dependency or duplicate export.
 
 ## Parallel work

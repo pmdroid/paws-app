@@ -2,6 +2,9 @@
 @import "tw-animate-css";
 @import "video.js/dist/video-js.css";
 @import "./settings.css";
+@import "./onboarding.css";
+@import "./onboarding-delivery.css";
+@import "./plugin-setup.css";
 @source "./**/*.{ts,tsx}";
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -1789,14 +1792,36 @@ a.visual-review-frame:focus-visible {
   color: var(--g8);
   text-align: right;
 }
-[data-setup-screen] {
+[data-setup-screen="member"] {
   gap: var(--s-4);
 }
-[data-setup-screen="admin"] {
-  gap: 0;
-}
 :has(> #content [data-setup-screen="admin"]) {
-  max-width: 744px;
+  max-width: 1036px;
+  container-type: inline-size;
+}
+[data-setup-screen="admin"] .setup-step {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 2px 10px;
+  padding: 10px 8px;
+  border-bottom: 0;
+  border-radius: var(--radius-m);
+}
+[data-setup-screen="admin"] .setup-step-side {
+  grid-column: 2;
+  text-align: left;
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+[data-setup-screen="admin"] .setup-step[aria-current] {
+  color: var(--accent-fg);
+  background: var(--accent-bg);
+}
+[data-setup-screen="admin"] [data-setup-steps] {
+  grid-column: 1/-1;
+}
+[data-setup-screen="admin"] .ob-current {
+  overflow-wrap: anywhere;
 }
 [data-setup-screen] .settings-section {
   margin-top: var(--s-5);
@@ -1805,6 +1830,20 @@ a.visual-review-frame:focus-visible {
 }
 [data-setup-screen="admin"] [data-setup-signout] {
   margin-top: var(--s-4);
+}
+@container (max-width: 810px) {
+  [data-setup-screen="admin"] [data-setup-steps] {
+    grid-column: 1;
+  }
+  [data-setup-screen="admin"] .setup-step:not([aria-current]),
+  [data-setup-screen="admin"] .setup-step-hint {
+    display: none;
+  }
+  [data-setup-screen="admin"] [data-setup-signout] {
+    align-self: end;
+    margin: 0;
+    min-height: 40px;
+  }
 }
 [data-setup-feedback]:not(:has(.page-error)) {
   display: none;
@@ -3041,9 +3080,6 @@ a.visual-review-frame:focus-visible {
 .runner-detail .ds-setting .muted {
   color: var(--g7);
   font-size: var(--t-meta);
-  font-weight: 400;
-}
-.runner-detail .runner-consent {
   font-weight: 400;
 }
 .runner-detail .runner-history :is(th, td) {
@@ -6043,7 +6079,14 @@ div:has(> #content .costs-page) {
 @import "./work-shell.css";
 @import "./issue-browser.css";
 @import "./remaining-pages.css";
+@import "./personal-settings.css";
 @import "./work-pages.css";
 @import "./operations.css";
 @import "./repositories.css";
 @import "./workspace-settings.css";
+@import "./setup-checks.css";
+@import "./view-status.css";
+@import "./issue-tracker.css";
+@import "./issue-details.css";
+@import "./kanban.css";
+@import "./inbox.css";

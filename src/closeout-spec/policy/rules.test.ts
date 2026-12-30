@@ -399,9 +399,9 @@ describe("probes in repository config", () => {
     expect(await load(`${pawsProbes("failOn: P1")}vm:\n  packages: [bun]\n`, script)).toBe(
       original,
     );
-    expect(await load(`${pawsProbes("failOn: P1")}closeout: { test: local }\n`, script)).toBe(
-      original,
-    );
+    expect(
+      await load(`${pawsProbes("failOn: P1")}closeout: { check_results: notify }\n`, script),
+    ).toBe(original);
     expect(await load(pawsProbes("failOn: P2"), script)).not.toBe(original);
     expect(await load(pawsProbes("failOn: P1"), "process.exit(1);\n")).not.toBe(original);
   });
@@ -410,7 +410,7 @@ describe("probes in repository config", () => {
     expectBlocked(
       await origin({
         [PUBLIC_POLICY_PATH]: BARE_POLICY,
-        [PAWS]: "version: 1\ncloseout: { test: local }\nprobes: false\n",
+        [PAWS]: "version: 1\ncloseout: { check_results: notify }\nprobes: false\n",
       }),
       "`.agents/paws.yaml` is invalid: /probes must be array",
     );

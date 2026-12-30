@@ -44,6 +44,10 @@ export const sessionPassage = pgTable(
     embeddingProfile: text("embedding_profile"),
     embedAfter: bigint("embed_after", { mode: "number" }).default(0).notNull(),
     paths: jsonb().$type<string[]>().notNull(),
+    // Why: BM25 needs the total word count, including repeats. length(tsvector) counts distinct words.
+    wordCount: integer("word_count").generatedAlwaysAs(
+      sql`cardinality(array_remove(regexp_split_to_array(body, '[[:punct:][:space:]]+'), ''))`,
+    ),
     search: tsvector().generatedAlwaysAs(
       sql`to_tsvector('simple', regexp_replace(body, '[[:punct:]]+', ' ', 'g'))`,
     ),

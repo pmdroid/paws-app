@@ -1,3 +1,4 @@
+import { projectRoutesRequest, type ProjectDiscovery } from "./project-routes";
 import type { z } from "zod";
 import { ContractBodyError, readBody, send } from "../http-contract";
 import { workContracts as routes } from "./http-contracts";
@@ -50,6 +51,7 @@ import {
 } from "./schedules";
 
 /* Why: `GET /api/work`: whether the signed-in person may start work, and the repositories the New work form offers. `POST /api/work`: save and start one work item from the form, sent as JSON, or as a multipart form with the fields as JSON in `work` and the attached files in `file`. A form with files answers 429 as `POST /api/work/files` does: with `retry-after` in seconds and `{ error: "Too many uploads. Try again later." }` when its files would take the member past 120 in an hour, and with `retry-after: 5` and `{ error: "Too many uploads at once. Try again in a few seconds." }` while 4 uploads are being read. Neither saves or starts work. `/api/work/proposals` lists, saves, revises, starts and dismisses saved proposals. `/api/work/templates` lists and saves the caller's brief templates and `/api/work/templates/:id` updates and removes them. */
+export const PROJECT_ROUTES_PATH = routes.projects.path;
 export const WORK_API_PATH = "/api/work";
 export const WORK_PROPOSALS_PATH = "/api/work/proposals";
 export const WORK_TEMPLATES_PATH = "/api/work/templates";
@@ -79,7 +81,12 @@ export type WorkFormOptions = {
 
 export type WorkRunNeed = "agent" | "machine";
 
-export type StartedWork = { itemId: string; key: string; created: boolean };
+export type StartedWork = {
+  itemId: string;
+  key: string;
+  created: boolean;
+  admission?: "queued" | "accepted";
+};
 
 const MAX_BODY = 64 * 1024;
 const MAX_TEXT = 16_384;
@@ -110,6 +117,7 @@ export type WorkFormFiles = {
 };
 
 export type WorkRequestOptions = {
+  discoverProjects?: ProjectDiscovery;
   store: Db;
   principal: WorkspacePrincipal | undefined;
   session?: WorkspaceSession;
@@ -129,6 +137,8 @@ export async function handleWorkRequest(
   options: WorkRequestOptions,
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
+  if (path === PROJECT_ROUTES_PATH)
+    return projectRoutesRequest(request, options, csrfAllowed(request, options));
   if (path === WORK_PROPOSALS_PATH) return handleProposalsRequest(request, options);
   if (path === WORK_TEMPLATES_PATH || path.startsWith(`${WORK_TEMPLATES_PATH}/`))
     return handleTemplatesRequest(request, options);
@@ -554,7 +564,7 @@ async function startFromForm(
     });
   let form: Form;
   try {
-    form = await new Response(body as Buffer<ArrayBuffer>, {
+    form = await new Response(body, {
       headers: { "content-type": request.headers.get("content-type") ?? "" },
     }).formData();
   } catch (error) {
@@ -608,6 +618,7 @@ function startedResponse(result: Awaited<ReturnType<typeof startWork>>): Respons
     itemId: result.item.id,
     key: result.item.key,
     created: result.started,
+    admission: result.item.state === "queued" ? "queued" : "accepted",
   };
   return send(routes.start, result.started ? 201 : 200, started);
 }

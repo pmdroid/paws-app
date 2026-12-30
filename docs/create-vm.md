@@ -36,7 +36,7 @@ Paws asks Boat for a sandbox with `boat-only` inbound and an empty inbound allow
 
 ## Issue VMs
 
-Each item can run in its own issue VM. Paws tries a VM host with a free slot first. By default, it then tries exe.dev, Boat and Hetzner Cloud in order. It skips providers whose plugin isn't installed, disabled providers, providers without credentials and providers on hold.
+Each item can run in its own issue VM. Paws tries a VM host with room for the VM first. By default, it then tries exe.dev, Boat and Hetzner Cloud in order. It skips providers whose plugin isn't installed, disabled providers, providers without credentials and providers on hold.
 
 Under **Workspace › Virtual machines › Cloud providers**, admins can use **Move up** and **Move down** to change the placement order. Changes apply immediately to new issue VMs and appear in the audit history. Existing VMs keep their provider.
 

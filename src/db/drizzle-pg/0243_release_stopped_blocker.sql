@@ -1,0 +1,1 @@
+ALTER TABLE "work_dependency" ADD COLUMN "released_at" bigint;

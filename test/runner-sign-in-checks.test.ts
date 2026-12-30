@@ -8,7 +8,7 @@ import {
   putWorkspaceUser,
   recordLinearInstallation,
   recordAccountObservation,
-  recordRunnerCapacity,
+  recordRunnerConversationsSteps,
   recordRunnerAccountCapability,
   recordRunnerAgentUsage,
   runnerAgentUsage,
@@ -444,7 +444,7 @@ test("a pending legacy helper is not redelivered and its result has no effect", 
 test("a helper that expired unserved, or a conversation in its own lane, holds no check back", async () => {
   const f = await fixture();
   const runnerId = await f.runner();
-  await recordRunnerCapacity(f.db, runnerId, 1, 1, 2);
+  await f.db.run((q) => recordRunnerConversationsSteps(q, runnerId, 2));
   await f.health.refresh();
   await f.helper(runnerId, "conversation");
   expect((await f.delivered(runnerId)).map(({ type }) => type)).toEqual(["login_check"]);

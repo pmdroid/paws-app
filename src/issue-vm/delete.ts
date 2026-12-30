@@ -1,3 +1,5 @@
+import { untilAborted } from "../core";
+import type { IssueVmDriver } from "./lifecycle";
 import { configFromSections, issueVmSettings } from "../config";
 import {
   agentListSteps,
@@ -42,6 +44,23 @@ function* outdatedAgentSteps(q: Q, vm: IssueVm): Steps<Outdated> {
   return null;
 }
 
+export async function deleteWithDeadline(
+  driver: IssueVmDriver,
+  vm: IssueVm,
+  deleteMs = ISSUE_VM_DELETE_MS,
+) {
+  const signal = AbortSignal.timeout(deleteMs);
+  try {
+    await untilAborted(signal, () =>
+      driver.delete(vm.id, { generation: vm.generation, providerState: vm.providerState, signal }),
+    );
+  } catch (error) {
+    if (signal.aborted)
+      throw new Error("The VM was not deleted before its deadline", { cause: error });
+    throw error;
+  }
+}
+
 export function createIssueVmDeleter(
   store: Db,
   options: { drivers: IssueVmDrivers; now?: () => number; deleteMs?: number; retryMs?: number },
@@ -70,31 +89,14 @@ export function createIssueVmDeleter(
     }
     if (!(await move(vm, { deadlineAt: now() + deleteMs + retryMs }, now()))) return;
     const begun = { ...vm, generation: vm.generation + 1 };
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deleteMs);
-    const running = driver.delete(vm.id, {
-      generation: begun.generation,
-      providerState: vm.providerState,
-      signal: controller.signal,
-    });
-    running.catch(() => undefined);
     try {
-      await Promise.race([
-        running,
-        new Promise((_, reject) =>
-          controller.signal.addEventListener("abort", () =>
-            reject(new Error("The VM was not deleted before its deadline")),
-          ),
-        ),
-      ]);
+      await deleteWithDeadline(driver, begun, deleteMs);
     } catch (error) {
       const failure = errorText(error).slice(0, MAX_FAILURE);
       const at = now();
       if (await move(begun, { failure, deadlineAt: at + retryMs }, at))
         journal(`issue_vm_delete_failed vm=${vm.id} error=${JSON.stringify(failure)}`);
       return;
-    } finally {
-      clearTimeout(timer);
     }
     if (await move(begun, { state: "deleted", failure: null, deadlineAt: null }, now()))
       journal(`issue_vm_deleted vm=${vm.id} item=${vm.itemId}`);

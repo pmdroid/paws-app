@@ -129,9 +129,12 @@ prepare() {
   write_seed
   # Security: paws-runner owns the disk folder and could swap the file for a link, so chown never follows one.
   chown -h "$user" "$disk"
+  rm -f "$dir/disk"
+  (umask 022 && printf '%s\n' "$disk" >"$dir/disk")
 }
 
 run() {
+  [[ -n $disk ]] || disk=$(<"$dir/disk")
   exec "$lib/cloud-hypervisor" --kernel "$lib/firmware.fd" \
     --disk "path=$disk,image_type=qcow2,backing_files=on" "path=$seed.img,readonly=on,image_type=raw" \
     --cpus "boot=$cpus" --memory "size=${memory}G" \

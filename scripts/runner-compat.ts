@@ -311,8 +311,6 @@ export async function checkRunnerCompatibility(options: {
     root: join(options.root, "runner"),
     controlPlaneUrl: `https://127.0.0.1:${address.port}`,
     serverCa: tls.cert,
-    allowedRepositories: ["fixture/repository"],
-    concurrency: 1,
     conversationConcurrency: 1,
     sampleHost: () =>
       ({

@@ -2,6 +2,7 @@ import type { WorkBrief } from "../../../core";
 import {
   itemMirroredSteps,
   itemQuestionRowsSteps,
+  questionDeliverySteps,
   itemTrackerSessionSteps,
   sessionActivitySteps,
   trackerLabel,
@@ -20,6 +21,10 @@ const PERSON_ACTION = "paws-action:";
 const AGENT_UPDATE = "post:update:";
 const iso = (at: number) => new Date(at).toISOString();
 
+export function isPawsSession(item: Parameters<typeof sessionTimelineSteps>[1]) {
+  return item.linearIssueId === null && item.sessionKey === null;
+}
+
 export function* sessionTimelineSteps(
   q: Q,
   item: {
@@ -31,7 +36,7 @@ export function* sessionTimelineSteps(
     brief?: WorkBrief | null;
   },
 ): Steps<StatusSessionTimeline> {
-  const pawsOnly = item.linearIssueId === null && item.sessionKey === null;
+  const pawsOnly = isPawsSession(item);
   const issue = item.issue ?? null;
   // Why: Sibling items can share one Linear session, so the page reads only this item's own posts. History lists the Linear posts of other work; what people did from Paws shows here too.
   const own = yield* sessionActivitySteps(q, { itemId: item.id, sessionIds: [] });
@@ -50,6 +55,10 @@ export function* sessionTimelineSteps(
     (start === null || start.startedAt !== null) &&
     (item.state !== "merged" || issue === null);
   const questions = yield* itemQuestionRowsSteps(q, item.id);
+  const delivery = yield* questionDeliverySteps(
+    q,
+    questions.filter((question) => question.status === "open").map((question) => question.id),
+  );
   const members = questions.some((question) => question.answeredBy !== null)
     ? yield* workspaceMemberNamesSteps(q, null)
     : [];
@@ -62,7 +71,7 @@ export function* sessionTimelineSteps(
       : (members.find((member) =>
           answeredBy.startsWith("paws:")
             ? `paws:${member.id}` === answeredBy
-            : member.linearUserId === answeredBy,
+            : member.trackerId === answeredBy,
         )?.name ?? null);
   return {
     pawsOnly,
@@ -81,6 +90,9 @@ export function* sessionTimelineSteps(
     })),
     questions: questions.map((question) => ({
       id: question.id,
+      ...(delivery.has(question.id)
+        ? { undeliveredTo: delivery.get(question.id)!.undeliveredTo }
+        : {}),
       body: question.body,
       status:
         question.cancelledAt !== null || !QUESTION_STATUSES.has(question.status)

@@ -425,6 +425,21 @@ test("vm.sh cleaning a rejected second unit for a running VM keeps its socket an
   expect(calls()).not.toContain("chown -h root");
 });
 
+test.skipIf(process.getuid?.() === 0)(
+  "vm.sh runs the disk that prepare found when the VM's account can't list the disk folder",
+  () => {
+    const { run, calls, disks } = vmScript();
+    expect(run("prepare", `${A}-7-2-4`).exitCode).toBe(0);
+    chmodSync(disks, 0o311);
+    try {
+      expect(run("run", `${A}-7-2-4`).exitCode).toBe(0);
+    } finally {
+      chmodSync(disks, 0o755);
+    }
+    expect(calls()).toContain(`--disk path=${join(disks, `${A}-30-4.qcow2`)},image_type=qcow2`);
+  },
+);
+
 test("vm.sh takes only the one disk file named for the VM, and never a link", () => {
   const { run, calls, disks } = vmScript();
   writeFileSync(join(disks, `${B}-30-4.qcow2.part`), "");
@@ -478,12 +493,6 @@ test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a cr
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -494,7 +503,7 @@ test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a cr
   await vm(db, D, "creating");
   expect(await read()).toEqual({
     vmHost: true,
-    slots: 3,
+    slots: 254,
     size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
@@ -521,7 +530,7 @@ test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a cr
   expect((await report({ running: [A], extra: true }))!.status).toBe(400);
   expect(await (await report({ running: [A, E] }))!.json()).toEqual({
     vmHost: true,
-    slots: 3,
+    slots: 254,
     size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
@@ -744,12 +753,6 @@ test("a failed package install reaches Paws, which fails the creating VM, and th
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -913,12 +916,6 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -1052,12 +1049,6 @@ test("host create waits until the VM's runner enrolled with the token Paws gave 
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -1124,12 +1115,6 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),

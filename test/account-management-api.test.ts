@@ -23,6 +23,7 @@ import {
   setAgentAccountEnabled,
   readAgentAuthSteps,
   updateRunnerStatusSteps,
+  updateSettingSteps,
   writeAgentCredentialCiphertextSteps,
   postgresDb,
   type Db,
@@ -224,6 +225,17 @@ describePglite((connect) => {
       const api = createAccountManagement({ store });
       const path = "http://localhost/api/runners/agent-accounts";
       const list = async () => (await api(new Request(path), principal))?.json();
+      await store.run((q) =>
+        updateSettingSteps(q, "required-accounts:acme", () =>
+          JSON.stringify({ [id]: "either", removed: "api_key" }),
+        ),
+      );
+      const personal = await (await api(new Request(path), {
+        ...principal,
+        role: "member",
+      }))!.json();
+      expect(personal).toHaveProperty("requirements", { [id]: "either" });
+      expect(personal).not.toHaveProperty("members");
       expect(await list()).toMatchObject({
         plugins: [{ id, label: "Sample agent", installed: true }],
       });

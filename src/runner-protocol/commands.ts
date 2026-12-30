@@ -461,7 +461,6 @@ export const RunnerCommandSchema = z
         "select_repository",
         "finding_groups",
         "conversation",
-        "repository_summary",
         "probe_distill",
         "probe_write",
         "consult",
@@ -470,7 +469,6 @@ export const RunnerCommandSchema = z
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
-      summary: z.strictObject({ repository: ownerRepository }).optional(),
       probe: z
         .strictObject({ repository: ownerRepository, path: RunnerProbePathSchema })
         .optional(),
@@ -618,12 +616,6 @@ export const RunnerCommandSchema = z
   )
   .refine(
     (command) =>
-      command.type !== "helper" ||
-      (command.purpose === "repository_summary") === (command.summary !== undefined),
-    { path: ["summary"], message: "only repository_summary carries summary" },
-  )
-  .refine(
-    (command) =>
       command.type !== "helper" || !probeHelper(command.purpose) || command.account !== undefined,
     { path: ["account"], message: "probe helpers run under an agent account" },
   )
@@ -646,7 +638,6 @@ type HelperPurpose =
   | "select_repository"
   | "finding_groups"
   | "conversation"
-  | "repository_summary"
   | "probe_distill"
   | "probe_write"
   | "consult";
@@ -656,7 +647,6 @@ const probeHelper = (purpose: HelperPurpose) =>
 
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
-  if (purpose === "repository_summary") return 120_000;
   if (probeHelper(purpose) || purpose === "consult") return 900_000;
   return purpose === "finding_groups" ? 600_000 : 60_000;
 }

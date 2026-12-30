@@ -5,6 +5,10 @@ export const WORK_ROUTES: RouteEntry[] = [
   api("GET", "/api/work", "canonical", "PAS-4222", { sample: "/api/work" }),
   api("POST", "/api/work", "canonical", "PAS-4222", { sample: "/api/work" }),
   api("PUT", "/api/work/archive", "canonical", "PAS-4456", { sample: "/api/work/archive" }),
+  api("GET PUT", "/api/work/project-routes", "canonical", "PAS-5014", {
+    sample: "/api/work/project-routes",
+    member: 403,
+  }),
   api("GET POST", "/api/work/proposals", "canonical", "PAS-4450", {
     sample: "/api/work/proposals",
   }),
@@ -27,8 +31,16 @@ export const WORK_ROUTES: RouteEntry[] = [
     via: "/api/work/files",
     sample: "/api/work/files/01JWXRKF11E000000000000000",
   }),
+  api("GET", "/api/local-repositories", "canonical", "PAS-5011", {
+    sample: "/api/local-repositories",
+    member: 403,
+  }),
   api("POST", "/api/local-repositories", "canonical", "PAS-4652", {
     sample: "/api/local-repositories",
+  }),
+  api("POST PUT", "/api/local-repositories/inspect", "canonical", "PAS-5012", {
+    via: "/api/local-repositories",
+    sample: "/api/local-repositories/inspect",
   }),
   api("POST", "/api/local-repositories/browse", "canonical", "PAS-4652", {
     via: "/api/local-repositories",

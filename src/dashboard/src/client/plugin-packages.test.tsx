@@ -111,7 +111,10 @@ const type = (id: string, value: string) => {
 };
 async function open() {
   mountPluginPackages(root, "https://paws.example.test");
-  await waitFor(() => !/Loading|^$/.test(text()), { what: "the page" });
+  await waitFor(
+    () => !!text() && text() !== "Manage packages" && !text().includes("Loading plugins…"),
+    { what: "the page" },
+  );
 }
 const asPage = ({
   id,
@@ -428,6 +431,33 @@ test("someone who can't install sees the list without the form", async () => {
   expect(root.querySelectorAll("button")).toHaveLength(0);
 });
 
+test("the catalog connects agents with the providers offered by the workspace", async () => {
+  pages = [
+    {
+      id: "agent-provider:editor",
+      label: "Editor",
+      defaultProvider: {
+        current: "models",
+        choices: [
+          { id: "models", label: "Model service" },
+          { id: "alternative", label: "Alternative" },
+        ],
+      },
+    },
+    { id: "inference-provider:models", label: "Model service" },
+    { id: "inference-provider:alternative", label: "Alternative" },
+  ];
+  await open();
+  const hints = [...root.querySelectorAll("[data-plugin-group] .ds-hint")].map(
+    (el) => el.textContent,
+  );
+  expect(hints).toEqual([
+    "Inference provider · Editor",
+    "Coding agent · Model service",
+    "Inference provider · Editor",
+  ]);
+});
+
 test("every plugin shows once, under the job of its kind, and its name opens its page", async () => {
   const jobs: Record<(typeof PLUGIN_KINDS)[number], string> = {
     "issue-provider": "Trackers and code",
@@ -471,10 +501,19 @@ test("every plugin shows once, under the job of its kind, and its name opens its
   ]);
 });
 
-test("a group without a plugin doesn't show, and the forms stay below the list", async () => {
+test("the catalogue and package manager have separate views", async () => {
   listing.plugins = [tracker];
   pages = [asPage(tracker)];
   await open();
+  const catalog = root.querySelector<HTMLElement>("[data-catalog-list]")!;
+  const manager = root.querySelector<HTMLElement>("[data-package-manager]")!;
+  expect(catalog.hidden).toBe(false);
+  expect(manager.hidden).toBe(true);
+  button("Manage packages").click();
+  await waitFor(() => !manager.hidden, { what: "manager" });
+  expect(catalog.hidden).toBe(true);
+  button("Back to plugins").click();
+  await waitFor(() => !catalog.hidden, { what: "catalogue" });
   const headings = [...root.querySelectorAll("h2, h3")].map((h) => h.textContent);
   expect(headings.slice(0, 3)).toEqual([
     "Trackers and code",

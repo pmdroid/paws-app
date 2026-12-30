@@ -12,6 +12,8 @@ import {
   approveWork,
   handleWorkRequest,
   saveWork,
+  startWorkFromIssue,
+  PROJECT_ROUTES_PATH,
   WORK_API_PATH,
   WORK_PROPOSALS_PATH,
   WORK_SCHEDULES_PATH,
@@ -127,6 +129,7 @@ test("a member starts work from the form and gets the key of its session page", 
   expect(response.status).toBe(201);
   const started = (await response.json()) as { itemId: string; key: string; created: boolean };
   expect(started.created).toBe(true);
+  expect(started).toMatchObject({ admission: "queued" });
   expect(started.key).toMatch(/^PAWS-\d+$/);
   const [item] = await store.run((q) => q.all(q.orm.select().from(q.t.workItem)));
   expect(item).toMatchObject({ id: started.itemId, state: "queued", ownerUserId: "ada" });
@@ -682,4 +685,138 @@ test("templates scope to the caller, require CSRF, ignore execution fields and r
   );
   expect((await send(updatePath, "DELETE")).status).toBe(200);
   await missing("PUT");
+});
+
+test("routing uses project identity, current membership and a revisioned installation, separately from team access", async () => {
+  const store = await openStore();
+  const admin = principal("ada", "admin");
+  const source = "tracker";
+  const repo = "Acme/Gadgets";
+  const instance = "installed-source";
+  const installId = "installation";
+  await seed(
+    store,
+    (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ role: "admin" })
+        .where(eq(q.t.workspaceMember.userId, "ada")),
+    (q) =>
+      q.orm.insert(q.t.issueSourceInstall).values({
+        source,
+        workspaceId: "workspace",
+        createdAt: 1,
+        updatedAt: 1,
+        id: installId,
+        accountId: "org",
+        state: "connected",
+        instance,
+        connectedAt: 1,
+      }),
+  );
+  const discoverProjects = async () => ({
+    source,
+    label: "Tracker",
+    accountId: "org",
+    installId,
+    connectedAt: 1,
+    items: [{ id: "project", name: "Example" }],
+    next: "more",
+  });
+  const edit = {
+    source,
+    projectId: "project",
+    installId,
+    connectedAt: 1,
+    cursor: null,
+    repository: repo,
+    enabled: true,
+    expectedRevision: 0,
+  };
+  const routeRequest = async (actor: WorkspacePrincipal, body?: unknown) => {
+    const request = new Request(
+      "http://paws.test" + PROJECT_ROUTES_PATH,
+      body
+        ? {
+            method: "PUT",
+            body: JSON.stringify(body),
+            headers: { "content-type": "application/json" },
+          }
+        : {},
+    );
+    return (await handleWorkRequest(request, { store, principal: actor, discoverProjects }))!;
+  };
+  expect((await routeRequest(BEA)).status).toBe(403);
+  expect((await routeRequest(BEA, edit)).status).toBe(403);
+  expect((await routeRequest(admin, { ...edit, projectId: "team" })).status).toBe(409);
+  expect((await routeRequest(admin, { ...edit, repository: "unlisted/repo" })).status).toBe(403);
+  expect((await routeRequest(admin, edit)).status).toBe(200);
+  expect((await routeRequest(admin, edit)).status).toBe(409);
+  expect(await (await routeRequest(admin)).json()).toMatchObject({
+    revision: 1,
+    next: "more",
+    projects: [{ id: "project", name: "Example", repository: repo }],
+  });
+  const input = {
+    instance,
+    eventKey: "tick-one",
+    issue: { provider: source, externalId: "123", key: "X-1" },
+    brief: {
+      key: "X-1",
+      title: "Do work",
+      description: null,
+      team: { id: "team", name: "Team" },
+      project: { id: "project", name: "Renamed" },
+    },
+    owner: { workspaceId: "workspace", userId: "ada" },
+  };
+  expect(
+    (await startWorkFromIssue(store, { ...input, owner: { ...input.owner, userId: "bea" } })).kind,
+  ).toBe("refused");
+  expect((await startWorkFromIssue(store, input)).kind).toBe("started");
+  const rows = await store.run((q) => q.all(q.orm.select().from(q.t.workStart)));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.repository?.toLowerCase()).toBe(repo.toLowerCase());
+  const moved = {
+    ...input,
+    eventKey: "tick-two",
+    issue: { provider: source, externalId: "456", key: "X-2" },
+    brief: { ...input.brief, key: "X-2", project: { id: "unbound", name: "Renamed" } },
+  };
+  expect((await startWorkFromIssue(store, moved)).kind).toBe("started");
+  const movedItem = await store.run((q) =>
+    q.one(
+      q.orm
+        .select()
+        .from(q.t.workStart)
+        .where(eq(q.t.workStart.idempotencyKey, instance + ":tick-two")),
+    ),
+  );
+  expect(movedItem?.repository).toBeNull();
+  const remove = { ...edit, expectedRevision: 1, enabled: false };
+  const competing = await Promise.all([routeRequest(admin, remove), routeRequest(admin, remove)]);
+  expect(competing.map(({ status }) => status).sort()).toEqual([200, 409]);
+  const audit = await store.run((q) => q.all(q.orm.select().from(q.t.workspaceAccessAudit)));
+  expect(
+    audit
+      .map(({ action }) => action)
+      .filter((action) => action.startsWith("project."))
+      .sort(),
+  ).toEqual(["project.route_removed", "project.route_set"]);
+  expect((await routeRequest(admin, { ...edit, expectedRevision: 2 })).status).toBe(200);
+  await seed(store, (q) =>
+    q.orm.delete(q.t.workspaceRepository).where(eq(q.t.workspaceRepository.repository, repo)),
+  );
+  const removed = {
+    ...input,
+    eventKey: "tick-three",
+    issue: { provider: source, externalId: "789", key: "X-3" },
+    brief: { ...input.brief, key: "X-3" },
+  };
+  expect((await startWorkFromIssue(store, removed)).kind).toBe("refused");
+  await seed(store, (q) => q.orm.update(q.t.issueSourceInstall).set({ connectedAt: 2 }));
+  expect((await routeRequest(admin)).status).toBe(409);
+  expect((await routeRequest(admin, { ...edit, expectedRevision: 1, enabled: false })).status).toBe(
+    409,
+  );
 });

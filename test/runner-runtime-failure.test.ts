@@ -158,7 +158,7 @@ async function fixture(
         return { leases: [{ runId: "run", generation: 1, expiresAt: now + 60_000 }], fenced: [] };
       },
       async pollCommands() {
-        return { commands, rejected: [], deniedRepositories: [] };
+        return { commands, rejected: [] };
       },
       pendingCommands: () => commands,
       async acknowledgeCommand() {},

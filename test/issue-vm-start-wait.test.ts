@@ -23,7 +23,7 @@ test("a connected issue VM shows the scheduler's wait and announces the agent on
   const { db, close } = await tempStore();
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-    const vmRunner = await pair("own-vm", 1, null);
+    const vmRunner = await pair("own-vm");
     let rejection: string | null = modelsNotProbedReason("claude");
     const runners: Record<string, () => ItemRunnerVerdict[]> = {
       busy: () => [{ id: vmRunner, name: "own-vm", rejection: null, hostConfig: null }],
@@ -122,7 +122,7 @@ for (const result of [null, "model unavailable"])
     const { db, close } = await tempStore();
     try {
       const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-      const runnerId = await pair("own-vm", 1, null);
+      const runnerId = await pair("own-vm");
       await queue("work");
       await db.run(function* (q) {
         const id = yield* insertIssueVmSteps(q, {

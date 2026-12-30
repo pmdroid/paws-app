@@ -1,6 +1,10 @@
 import { api, type RouteEntry } from "./entry";
 
 export const SETTINGS_ROUTES: RouteEntry[] = [
+  api("GET PUT", "/api/settings/network-setup", "canonical", "PAS-4999", {
+    sample: "/api/settings/network-setup",
+    member: 403,
+  }),
   api("GET PUT", "/api/settings/helpers", "canonical", "src/helper-models", {
     view: "helpers",
     sample: "/api/settings/helpers",
@@ -8,6 +12,10 @@ export const SETTINGS_ROUTES: RouteEntry[] = [
   }),
   api("GET PUT", "/api/settings/required-accounts", "canonical", "src/settings", {
     sample: "/api/settings/required-accounts",
+    member: 403,
+  }),
+  api("GET PUT", "/api/settings/plugins/projects", "canonical", "src/settings", {
+    sample: "/api/settings/plugins/projects",
     member: 403,
   }),
   api("GET", "/api/settings/plugins", "canonical", "src/settings", {

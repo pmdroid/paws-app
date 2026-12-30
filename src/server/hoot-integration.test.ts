@@ -3,18 +3,20 @@ import { createHash } from "node:crypto";
 import { createHootApp } from "../../test/plugin-sources";
 import { tempStore } from "../../test/pglite";
 import { seed } from "../../test/pglite-fixtures";
-import { HOOT_WORK_PATH } from "./hoot-work";
+import { hootContracts } from "./hoot";
 import { issueWorkspaceSession, workspaceSessionCookie } from "../workspace";
-import {
-  createHootIntegration,
-  hootChecks,
-  HOOT_CONNECTION_PATH,
-  HOOT_LINK_CURRENT_PATH,
-  hootSetup,
-  loadHootIntegration,
-  routeHootIntegration,
-} from "./hoot-integration";
-import { LINK_APPROVE, LINK_EXCHANGE, LINK_REVOKE, LINK_START, USER_GRANT } from "./hoot-links";
+import { appChecks, configureApp, type AppEnvironment } from "./app-configuration";
+import { connectedAppRoutes, routeApp } from "./connected-app";
+import { USER_GRANT } from "./app-links";
+
+const LINK_REVOKE = hootContracts.revoke.path;
+
+const LINK_START = "/api/integrations/hoot/v1/links/start";
+const LINK_EXCHANGE = "/api/integrations/hoot/v1/links/exchange";
+const HOOT_WORK_PATH = hootContracts.start.path;
+const HOOT_CONNECTION_PATH = hootContracts.connection.path;
+const HOOT_LINK_CURRENT_PATH = hootContracts.current.path;
+const LINK_APPROVE = "/api/integrations/hoot/v1/links/authorize";
 
 const token = "a".repeat(64);
 const actor = { workspaceId: "workspace", userId: "member" };
@@ -31,7 +33,12 @@ const env = {
   PAWS_PUBLIC_URL: origin,
   PAWS_HOOT_CREATES: "paws_work",
 };
-const config = loadHootIntegration(env)!;
+const registration = (app = createHootApp()) => ({
+  app,
+  id: "hoot",
+  package: "@pmdroid/paws-plugin-hoot",
+  current: async () => true,
+});
 const state = "s".repeat(43);
 const proof = "p".repeat(43);
 const code_challenge = sha(proof, "base64url");
@@ -83,13 +90,9 @@ const write = (request_id = "1".repeat(64)) => ({
 });
 const cookie = (session: typeof browser) => workspaceSessionCookie(session.token).split(";")[0]!;
 
-function fixture(configOverride = config) {
-  const route = createHootIntegration({
-    config: configOverride,
-    app: { app: createHootApp(), current: async () => true },
-    store: store.db,
-  });
-  return { route };
+function fixture(settings: AppEnvironment = env, app = createHootApp()) {
+  const dispatch = connectedAppRoutes(store.db, [registration(app)], settings);
+  return { route: (request: Request) => dispatch(request)! };
 }
 
 async function start(route: ReturnType<typeof fixture>["route"]) {
@@ -135,12 +138,13 @@ async function exchange(
 }
 
 test("service credentials stay exact-scope and never authorize a user write on their own", async () => {
-  expect(loadHootIntegration({})).toBeNull();
-  expect(() =>
-    loadHootIntegration({ ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" }),
-  ).toThrow();
+  expect(configureApp(registration(), {}).config).toBeNull();
+  expect(
+    configureApp(registration(), { ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" })
+      .config,
+  ).toBeNull();
   const { route } = fixture();
-  expect((await routeHootIntegration(service(HOOT_CONNECTION_PATH), undefined))?.status).toBe(404);
+  expect((await routeApp(service(HOOT_CONNECTION_PATH), undefined))?.status).toBe(404);
   expect(
     (
       await route(
@@ -153,7 +157,7 @@ test("service credentials stay exact-scope and never authorize a user write on t
     { PAWS_HOOT_WORKSPACE_ID: "other" },
     { PAWS_HOOT_CALLBACK_URL: "https://other.test/auth/paws/callback" },
   ]) {
-    const moved = fixture(loadHootIntegration({ ...env, ...changes })!);
+    const moved = fixture({ ...env, ...changes });
     expect((await moved.route(service(HOOT_CONNECTION_PATH))).status).toBe(401);
   }
   const ok = await route(service(HOOT_CONNECTION_PATH));
@@ -190,7 +194,7 @@ test("browser consent requires sign-in and CSRF and a code is single-use", async
   expect(JSON.stringify(rows)).not.toContain(token);
   expect(JSON.stringify(rows)).not.toContain(user_grant);
   const current = await route(
-    new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
+    new Request(origin + HOOT_LINK_CURRENT_PATH, {
       headers: {
         authorization: `Bearer ${token}`,
         "x-paws-user-grant": user_grant,
@@ -201,7 +205,7 @@ test("browser consent requires sign-in and CSRF and a code is single-use", async
   expect(
     (
       await route(
-        new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
+        new Request(origin + HOOT_LINK_CURRENT_PATH, {
           headers: {
             authorization: `Bearer ${token}`,
           },
@@ -215,7 +219,7 @@ test("browser consent requires sign-in and CSRF and a code is single-use", async
   expect(
     (
       await route(
-        new Request(config.origin + HOOT_LINK_CURRENT_PATH, {
+        new Request(origin + HOOT_LINK_CURRENT_PATH, {
           headers: {
             authorization: `Bearer ${token}`,
             "x-paws-user-grant": user_grant,
@@ -224,6 +228,41 @@ test("browser consent requires sign-in and CSRF and a code is single-use", async
       )
     ).status,
   ).toBe(401);
+});
+
+test("a pending approval and grant survive package removal, upgrade and rollback", async () => {
+  const previous = { ...createHootApp(), setup: undefined };
+  const old = fixture(env, previous);
+  const url = await start(old.route);
+  const absent = connectedAppRoutes(store.db, [], env);
+  expect((await absent(authorize(url)))?.status).toBe(404);
+  const installed = fixture();
+  const code = await approve(installed.route, url);
+  const response = await exchange(installed.route, code);
+  const { user_grant } = (await response.json()) as { user_grant: string };
+  const check = () =>
+    new Request(origin + HOOT_LINK_CURRENT_PATH, {
+      headers: { authorization: `Bearer ${token}`, [USER_GRANT]: user_grant },
+    });
+  const rollback = fixture(env, previous);
+  expect((await rollback.route(check())).status).toBe(200);
+  expect((await rollback.route(service(LINK_REVOKE, undefined, user_grant))).status).toBe(200);
+  expect((await installed.route(check())).status).toBe(401);
+});
+
+test("a grant revoked during a request cannot authorize a later start", async () => {
+  const { route } = fixture();
+  const code = await approve(route, await start(route));
+  const { user_grant } = (await (await exchange(route, code)).json()) as { user_grant: string };
+  const pending = fixture(env, {
+    ...createHootApp(),
+    async handle({ body }, host) {
+      expect(await host.member()).toBe(true);
+      expect((await route(service(LINK_REVOKE, undefined, user_grant))).status).toBe(200);
+      return host.start(body);
+    },
+  });
+  expect((await pending.route(service(HOOT_WORK_PATH, write(), user_grant))).status).toBe(401);
 });
 
 test("members are rechecked on every write", async () => {
@@ -238,9 +277,9 @@ test("members are rechecked on every write", async () => {
 });
 
 test("Hoot refuses obsolete creation modes without opening a second connection", async () => {
-  const old = hootSetup({ ...env, PAWS_HOOT_CREATES: "linear_issue" }, true);
-  expect(old.config).toBeNull();
-  expect(await hootChecks(store.db, old)).toContainEqual(
+  const old = { ...env, PAWS_HOOT_CREATES: "linear_issue" };
+  expect(configureApp(registration(), old).config).toBeNull();
+  expect(await appChecks(store.db, [registration()], old)).toContainEqual(
     expect.objectContaining({
       ok: false,
       detail: expect.stringContaining("PAWS_HOOT_CREATES"),
@@ -248,39 +287,68 @@ test("Hoot refuses obsolete creation modes without opening a second connection",
   );
 });
 
-test("without a running plugin, or with settings it can't use, Hoot is off and Paws says why", async () => {
-  expect(hootSetup({}, false)).toEqual({ config: null, problem: null });
-  expect(hootSetup(env, true)).toEqual({ config, problem: null });
+test("missing or malformed setup says how to resume without echoing any credentials", async () => {
+  expect(await appChecks(store.db, [], {})).toEqual([]);
+  expect(await appChecks(store.db, [registration()], env)).toEqual([]);
   for (const settings of [env, { PAWS_HOOT_TOKEN_SHA256: "wrong" }]) {
-    const missing = hootSetup(settings, false);
-    expect(missing.config).toBeNull();
-    expect(await hootChecks(store.db, missing)).toContainEqual({
+    const missing = await appChecks(store.db, [], settings);
+    expect(missing).toContainEqual({
       name: "Hoot",
       ok: false,
       detail: expect.stringContaining("install @pmdroid/paws-plugin-hoot"),
     });
+    expect(JSON.stringify(missing)).not.toContain(settings.PAWS_HOOT_TOKEN_SHA256);
   }
-  const wrong = hootSetup({ ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" }, true);
-  expect(wrong).toEqual({ config: null, problem: expect.stringContaining("Hoot is off.") });
-  expect((await routeHootIntegration(service(HOOT_CONNECTION_PATH), undefined))!.status).toBe(404);
+  const wrong = { ...env, PAWS_HOOT_CALLBACK_URL: "https://hoot.test/other" };
+  const errors = await appChecks(store.db, [registration()], wrong);
+  expect(errors[0]?.detail).toContain("Hoot is off.");
+  expect(errors[0]?.detail).toContain("PAWS_HOOT_CALLBACK_URL");
+  expect(JSON.stringify(errors)).not.toContain(env.PAWS_HOOT_TOKEN_SHA256);
+  expect((await fixture(wrong).route(service(HOOT_CONNECTION_PATH))).status).toBe(404);
+});
+
+test("an ambiguous or unofficial registration never receives a request", async () => {
+  const entry = registration();
+  for (const apps of [[entry, registration()], [{ ...entry, package: "@example/other" }]]) {
+    const route = connectedAppRoutes(store.db, apps, env);
+    expect((await route(service(HOOT_CONNECTION_PATH)))?.status).toBe(404);
+  }
+});
+
+test("service credentials are verified before storage access and storage failures stay private", async () => {
+  let attempts = 0;
+  const route = connectedAppRoutes(
+    store.db,
+    [
+      {
+        ...registration(),
+        async current(): Promise<boolean> {
+          attempts++;
+          throw new Error(env.PAWS_HOOT_TOKEN_SHA256);
+        },
+      },
+    ],
+    env,
+  );
+  expect((await route(service(HOOT_CONNECTION_PATH, undefined, undefined, "wrong")))?.status).toBe(
+    401,
+  );
+  expect(attempts).toBe(0);
+  const unavailable = await route(service(HOOT_CONNECTION_PATH));
+  expect(unavailable?.status).toBe(503);
+  expect(await unavailable?.text()).not.toContain(env.PAWS_HOOT_TOKEN_SHA256);
+  expect(attempts).toBe(1);
 });
 
 test("the Hoot connection validates plugin output and drops undeclared fields", async () => {
   const plugin = createHootApp();
   const check = (body: unknown) =>
-    createHootIntegration({
-      config,
-      app: {
-        app: {
-          ...plugin,
-          async handle() {
-            return Response.json(body);
-          },
-        },
-        current: async () => true,
+    fixture(env, {
+      ...plugin,
+      async handle() {
+        return Response.json(body);
       },
-      store: store.db,
-    })(service(HOOT_CONNECTION_PATH));
+    }).route(service(HOOT_CONNECTION_PATH));
   const connection = { ok: true, creates: "paws_work" };
   expect(await (await check({ ...connection, extra: "private" })).json()).toEqual(connection);
   await expect(check({ ok: true })).rejects.toThrow("http_contract_mismatch");

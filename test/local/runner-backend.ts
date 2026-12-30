@@ -8,6 +8,7 @@ import {
   bindFixtureAccounts,
   CURRENT_RUNNER_RELEASE,
   offerFixtureModels,
+  shareIssueVmRunners,
 } from "../pglite-fixtures";
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import assert from "node:assert/strict";
@@ -20,6 +21,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   putWorkspaceUser,
   accrueAwake,
+  releaseTestPermit,
   runnerTestCapacitySteps,
   listAgentBindings,
   recordAccountObservation,
@@ -323,18 +325,9 @@ export async function probeRunnerBackend(
         ),
       )
     )[0]?.at;
-    await work.heartbeat(
-      selectedRunnerId,
-      1,
-      {},
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      [{ runId: command.runId, generation: command.generation, commandId: command.id }],
-    );
+    await work.heartbeat(selectedRunnerId, {}, undefined, undefined, undefined, undefined, [
+      { runId: command.runId, generation: command.generation, commandId: command.id },
+    ]);
     await setRunner(selectedRunnerId, { lastSeenAt: lastSeen ?? null });
   }
   async function drainCancels(selectedRunnerId: string) {
@@ -355,7 +348,6 @@ export async function probeRunnerBackend(
           runnerId: selectedRunnerId,
           workspaceId: workspace.id,
           now,
-          allowedRepositories: ["fixture/repository"],
           accountBindings: new Set(
             (await listAgentBindings(db, workspace.id))
               .filter((binding) => binding.runnerId === selectedRunnerId)
@@ -492,7 +484,7 @@ export async function probeRunnerBackend(
     const denied = await item();
     await assert.rejects(
       backend.forItem(denied.id)(input(denied)),
-      /No available paired runner .*outside the runner workspace repository access/,
+      /No available runner .*outside the runner workspace repository access/,
     );
     assert.equal((await work.commands(runnerId)).length, 0);
     await seed(db, (q) =>
@@ -507,12 +499,6 @@ export async function probeRunnerBackend(
     });
     if (testPermitsOnly) {
       await db.transaction(function* (q) {
-        yield* q.exec(
-          q.orm
-            .insert(q.t.runnerCapacity)
-            .values({ runnerId, capacity: 3 })
-            .onConflictDoUpdate({ target: q.t.runnerCapacity.runnerId, set: { capacity: 3 } }),
-        );
         yield* q.exec(
           q.orm.insert(q.t.runnerHostStatus).values({
             runnerId,
@@ -688,32 +674,44 @@ items:
           check.then(assert.fail),
         ]);
       try {
+        const earlier = await item();
+        await seed(db, (q) =>
+          q.orm.insert(q.t.runnerTestPermit).values({
+            runId: earlier.run.id,
+            runnerId,
+            requestedAt: now,
+            grantedAt: now,
+            expiresAt: now + 60 * 60_000,
+            cpus: 8,
+            memoryGb: 12,
+          }),
+        );
         const first = await start();
-        const second = await start();
         assert.equal(await first.session.run("plain"), "plain passed.");
         assert.equal(observations.length, 0);
         const firstCheck = first.session.run("sized");
         void firstCheck.catch(() => undefined);
-        await Promise.race([first.started.promise, firstCheck.then(assert.fail)]);
-        assert.equal((await lane()).capacity.cpus, 14);
-        assert.equal((await lane()).cpus, 8);
-        const secondCheck = second.session.run("sized");
-        void secondCheck.catch(() => undefined);
-        const nextAttempt = await retry(second, secondCheck);
+        const nextAttempt = await retry(first, firstCheck);
         assert(
           observations.some(
-            (event) =>
-              event.type === "progress" && event.text.includes(`held by ${first.record.id}`),
+            (event) => event.type === "progress" && event.text.includes(`held by ${earlier.id}`),
           ),
         );
+        assert.equal((await lane()).capacity.cpus, 14);
         assert.equal((await lane()).cpus, 8);
-        const before = (await getWorkItem(db, second.record.id))!;
+        const before = (await getWorkItem(db, first.record.id))!;
         mono += 5000;
         await advance(now + 5000);
-        const during = (await accrueAwake(db, second.record.id, mono, now)).item;
+        const during = (await accrueAwake(db, first.record.id, mono, now)).item;
         assert.equal(during.waitingMs - before.waitingMs, 5000);
         assert.equal(during.implementMs, before.implementMs);
-        const storedAnswer = () => results.answered(first.grant.runId, first.grant.generation, 2);
+        await releaseTestPermit(db, earlier.run.id, now, true);
+        nextAttempt();
+        await Promise.race([first.started.promise, firstCheck.then(assert.fail)]);
+        assert.equal((await lane()).cpus, 8);
+        const granted = observations.findLastIndex((event) => event.type === "test_permit") + 1;
+        const storedAnswer = () =>
+          results.answered(first.grant.runId, first.grant.generation, granted);
         assert.equal(await storedAnswer(), '{"granted":true}');
         const permitExpiry = () =>
           db.run(function* (q) {
@@ -731,14 +729,14 @@ items:
         await seed(db, (q) =>
           q.orm
             .update(q.t.runnerWork)
-            .set({ consumedSequence: 1 })
+            .set({ consumedSequence: granted - 1 })
             .where(eq(q.t.runnerWork.runId, first.grant.runId)),
         );
         const reattach = new AbortController();
         controllers.push(reattach);
-        first.turn(createRemoteAgentRunner(options), reattach);
+        const reattached = first.turn(createRemoteAgentRunner(options), reattach);
         await waitFor(
-          async () => ((await runnerWorkOf(first.grant.runId))?.consumedSequence ?? 0) >= 2,
+          async () => ((await runnerWorkOf(first.grant.runId))?.consumedSequence ?? 0) >= granted,
         );
         assert.equal(await permitExpiry(), expiresAt);
         assert.equal(await storedAnswer(), '{"granted":true}');
@@ -748,17 +746,22 @@ items:
         await waitFor(async () => (await lane()).cpus === 0, {
           what: "finished progress releases permit",
         });
-        nextAttempt();
+        await first.submit();
+        await reattached;
+        const second = await start();
+        const secondCheck = second.session.run("sized");
+        void secondCheck.catch(() => undefined);
         await Promise.race([second.started.promise, secondCheck.then(assert.fail)]);
-        const firstAgain = first.session.run("sized");
-        const resume = await retry(first, firstAgain);
+        assert.equal((await lane()).cpus, 8);
         await second.submit();
         await second.running;
         assert.equal((await lane()).cpus, 0);
-        resume();
         await assert.rejects(secondCheck, { name: "AbortError" });
-        assert.equal(await firstAgain, "sized passed.");
-        observe("in-turn checks share the test permit across runs and Paws restarts", true, null);
+        observe(
+          "an in-turn check waits for the test permit and keeps it across a Paws restart",
+          true,
+          null,
+        );
       } finally {
         for (const controller of controllers) controller.abort(new PawsShutdown());
         for (const resolve of gates) resolve();
@@ -1697,7 +1700,7 @@ items:
     const reviewCommandInput = (record: Awaited<ReturnType<typeof item>>) =>
       input(record, {
         role: "reviewer",
-        profile: { agent: "codex", model: "review-model" },
+        profile: { agent: "codex", model: "reviewer-v2" },
         readOnly: true,
         reviewCommand: { base: reviewBase },
       });
@@ -1754,7 +1757,8 @@ items:
         commandText === "[]" &&
         refusedReviews.length === 2 &&
         /read-only reviewer work/.test(refusedReviews[0]!) &&
-        /Claude or Codex model/.test(refusedReviews[1]!),
+        refusedReviews[1] ===
+          "A review command needs a reviewer with a model and a review command of its own",
       { reviewCommand: commandReview.reviewCommand, commandText, refusedReviews },
     );
     const transcriptObjects = createFakeRunnerTranscriptObjects();
@@ -2393,20 +2397,7 @@ items:
                 },
               );
               assert.equal(asked2.question.context, "Rows 1-16 are listed in report.md.");
-              const [elicitation] = await db.run((q) =>
-                q.all(
-                  q.orm
-                    .select({ payload: q.t.outbox.payload })
-                    .from(q.t.outbox)
-                    .where(
-                      and(
-                        eq(q.t.outbox.op, "elicitation"),
-                        eq(q.t.outbox.idempotencyKey, `question:${asked2.question.id}`),
-                      ),
-                    ),
-                ),
-              );
-              contextBody = (elicitation?.payload as { body?: string } | undefined)?.body;
+              contextBody = [asked2.question.body, asked2.question.context].join("\n");
               await answerQuestion(db, asked2.question.id, {
                 answer: "all",
                 answeredBy: "owner",
@@ -2529,11 +2520,9 @@ items:
       opened && answered,
       { opened, answered },
     );
-    observe(
-      "a remote question's context is stored and shown in the Linear elicitation body",
-      true,
-      { contextBody },
-    );
+    observe("a remote question's context is stored with the question in Paws", true, {
+      contextBody,
+    });
     const unpushed = await item();
     const pushQuestions: string[] = [];
     const pushing = backend.forItem(unpushed.id)(
@@ -2729,13 +2718,14 @@ items:
           .values({ runnerId: id, agent: "codex", virtualFinish: index * 10 }),
       );
     }
+    await shareIssueVmRunners(db);
     await bindFixtureAccounts(db);
     for (const id of hostIds)
       await offerFixtureModels(db, id, "codex", [
         "model",
         "new-model",
-        "review-model",
-        "independent-model",
+        "reviewer-v2",
+        "independent-v3",
       ]);
     const placement = createRunnerPlacement({
       store: db,
@@ -2811,7 +2801,7 @@ items:
           })
         )[0]!.id;
         const step = async (host: string, role: "implementer" | "reviewer") => {
-          const model = role === "reviewer" ? "review-model" : "model";
+          const model = role === "reviewer" ? "reviewer-v2" : "model";
           const affinityTurn = affinityBackend.forItem(record.id)(
             input(record, {
               role,
@@ -2865,7 +2855,7 @@ items:
         const replacement = (
           await placement.candidates({
             itemId: record.id,
-            profile: { agent: "codex", model: "review-model" },
+            profile: { agent: "codex", model: "reviewer-v2" },
             role: "reviewer",
             purpose: "work",
             previousRunnerId: firstHost,
@@ -3273,7 +3263,7 @@ items:
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
-          profile: { agent: "codex", model: "review-model" },
+          profile: { agent: "codex", model: "reviewer-v2" },
           signal: failoverAbort.signal,
           onEvent(event) {
             if (
@@ -3343,7 +3333,7 @@ items:
         token: independentGrant.token,
         result: {
           ...result(independent, "reviewer"),
-          identity: { ...result(independent, "reviewer").identity, model: "independent-model" },
+          identity: { ...result(independent, "reviewer").identity, model: "independent-v3" },
           reviewText: "Independent approval",
         },
       });
@@ -3376,7 +3366,7 @@ items:
         input(artifactItem, {
           role: "reviewer",
           readOnly: true,
-          profile: { agent: "codex" as const, model: "review-model" },
+          profile: { agent: "codex" as const, model: "reviewer-v2" },
           signal: failoverAbort.signal,
           onEvent(event) {
             if (event.type === "session_update") rejectedReviewEvents.push(JSON.stringify(event));
@@ -3484,7 +3474,7 @@ items:
       await delay(20);
       assert.equal(finished, false);
       assert.deepEqual(lines, [
-        usageLimitNotice("codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
+        usageLimitNotice("Codex", limitedPause!.resetsAt ?? limitedPause!.resumeAt),
       ]);
       await advance(now + 240_000);
       for (const hostId of hostIds) await work.heartbeat(hostId);
@@ -3721,7 +3711,7 @@ items:
       await next(placedWhenOnline!);
       await offlineRun.catch(() => undefined);
       await drain();
-      observe("placement waits for a paired runner to come online instead of failing", true, {
+      observe("placement waits for a runner to come online instead of failing", true, {
         placedWhenOnline,
       });
       const raced = await item();

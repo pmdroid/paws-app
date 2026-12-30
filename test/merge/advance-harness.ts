@@ -4,9 +4,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { blockingIssuesSteps } from "../../src/intake";
+import { mergeWaitActions } from "../../src/loop";
+import { parkMerge } from "../../src/merge";
 import { FakeClock } from "../../src/core";
 import {
   applyWorkItemEventSteps,
+  claimNextJob,
+  enqueueJob,
   beginImplementRun,
   enterMergeQueue,
   finishCloseoutProgressSteps,
@@ -697,7 +702,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       mergeLane: async (current) => state.lanes.get(current.id) ?? "",
       mergeParallel: () => state.parallel,
       dependencyHold: function* (q, itemId) {
-        const open: string[] = [];
+        const open = yield* blockingIssuesSteps(q, itemId);
         for (const blocker of state.blockedBy.get(itemId) ?? [])
           if ((yield* getConfirmedRemoteMergeSteps(q, blocker)) === null) open.push(blocker);
         return open.length ? open : null;
@@ -796,10 +801,15 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     jobId += 1;
     const payload = jobPayload ?? payloads.get(id)!;
     const step = await advanceMerge(store, { itemId: id, payload, jobId }, capabilities(id));
+    if (step.kind === "wait" && step.githubReview) {
+      const queue = "native-review-" + jobId;
+      await enqueueJob(store, { queue, payload, now: clock.now() });
+      const job = (await claimNextJob(store, { queues: [queue], now: clock.now() }))!;
+      await parkMerge(store, job, clock.now(), step, mergeWaitActions);
+    }
     if (step.kind === "wait")
       payloads.set(id, {
         ...payload,
-        mergeWait: { reason: step.reason },
         ...(step.base === undefined ? {} : { ciWaitBase: step.base }),
         ...(step.head === undefined ? {} : { ciWaitHead: step.head }),
         ...(step.summary === undefined ? {} : { ciWaitSummary: step.summary }),

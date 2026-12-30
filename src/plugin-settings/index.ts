@@ -14,4 +14,4 @@ export {
   readScopedPluginSettingsSteps,
   saveScopedPluginSettingsSteps,
 } from "./scoped";
-export { trackerSessionReader } from "./tracker-session";
+export { sessionOf, trackerSessionReader } from "./tracker-session";

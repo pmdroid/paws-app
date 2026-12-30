@@ -336,6 +336,11 @@ function* workspaceAttributionsSteps(q: Q, workspaceId: string, userId?: string)
   return identities;
 }
 
+export function* memberCreditSteps(q: Q, workspaceId: string, userId: string) {
+  const [identity] = yield* workspaceAttributionsSteps(q, workspaceId, userId);
+  return identity?.email ?? null;
+}
+
 export function* startedWorkCreditSteps(q: Q, itemId: string) {
   const started = yield* startedWorkOwnerSteps(q, itemId);
   if (!started) return null;

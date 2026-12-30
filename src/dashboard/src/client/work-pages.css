@@ -782,7 +782,8 @@ button.wp-finding[aria-pressed="true"] {
   .wp-finding code {
     display: none;
   }
-  .wp-view button {
+  .wp-view button,
+  .wp-view .extra-buttons button {
     min-height: 44px;
   }
   .wp-view .wp-filter {
@@ -810,4 +811,43 @@ button.wp-finding[aria-pressed="true"] {
     justify-content: center;
     max-width: 100%;
   }
+}
+
+#findings-page .ov-top {
+  min-height: 66px;
+}
+#findings-page .wp-tools {
+  padding-block: var(--s-4);
+}
+#findings-page .wp-tools [data-finding-work] {
+  min-height: 32px;
+  border-radius: var(--radius-m);
+}
+@container (max-width: 1120px) {
+  #findings-page .wp-view .ov-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding-top: var(--s-4);
+    gap: var(--s-2) var(--s-3);
+  }
+  #findings-page .wp-tools {
+    display: contents;
+  }
+  #findings-page .wp-filter {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+  #findings-page .ov-tabs {
+    grid-area: 2 / 1;
+    min-height: 56px;
+  }
+  #findings-page [data-finding-work] {
+    grid-area: 2 / 2;
+  }
+}
+
+.issue-content #page-content .empty:has(+ .entity-picker) {
+  font-size: var(--t-body);
+  padding: var(--s-2) 0;
+  line-height: 1.6;
 }

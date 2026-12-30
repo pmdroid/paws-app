@@ -77,7 +77,7 @@ describe("parseRepositoryConfig", () => {
     const limits = {
       ci_fix_attempts: 1,
       ci_reruns: 2,
-      closeout_stall_retries: 0,
+      closeout_quiet_minutes: 30,
       turn_recoveries: 5,
       stop_hook_refusals: 1,
       closeout_unavailable: 10,
@@ -104,8 +104,10 @@ describe("parseRepositoryConfig", () => {
     "ci_fix_attempts: 11",
     "ci_reruns: -1",
     "ci_reruns: 4",
-    "closeout_stall_retries: -1",
-    "closeout_stall_retries: 4",
+    "closeout_stall_retries: 1",
+    "closeout_quiet_minutes: 10",
+    "closeout_quiet_minutes: 721",
+    "closeout_quiet_minutes: 20.5",
     "turn_recoveries: -1",
     "turn_recoveries: 6",
     "turn_recoveries: 1.5",
@@ -134,24 +136,16 @@ describe("parseRepositoryConfig", () => {
     expect(invalid.error).toContain("/description");
   });
 
-  test.each(["runner", "ci"] as const)("accepts closeout.test %s", (mode) => {
-    const config = parseRepositoryConfig(`version: 1\ncloseout: { test: ${mode} }\n`);
-    expect(config.error).toBeUndefined();
-    expect(resolveRepositorySettings(config).closeoutTest.value).toBe(mode);
-  });
-
-  test("invalid closeout.test reports the schema error and falls back to the runner", () => {
-    const config = parseRepositoryConfig("version: 1\ncloseout: { test: local }\n");
-    expect(config.error).toContain("`.agents/paws.yaml` is invalid: /closeout/test");
-    expect(resolveRepositorySettings(config).closeoutTest.value).toBe("runner");
+  test.each(["runner", "ci"])("rejects obsolete closeout.test %s", (mode) => {
+    expect(parseRepositoryConfig(`version: 1\ncloseout: {test: ${mode}}`).error).toContain(
+      "run_in: ci",
+    );
   });
 
   test.each(["poll", "notify"] as const)("accepts closeout.check_results %s", (mode) => {
-    const config = parseRepositoryConfig(
-      `version: 1\ncloseout: { test: ci, check_results: ${mode} }\n`,
-    );
+    const config = parseRepositoryConfig(`version: 1\ncloseout: { check_results: ${mode} }\n`);
     expect(config.error).toBeUndefined();
-    expect(config.closeout).toEqual({ test: "ci", check_results: mode });
+    expect(config.closeout).toEqual({ check_results: mode });
   });
 
   test("invalid closeout.check_results reports the schema error", () => {

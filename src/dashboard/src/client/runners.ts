@@ -1,3 +1,4 @@
+import type { ViewStatus } from "./issue-tracker";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server.browser";
 import {
@@ -65,7 +66,6 @@ export type Runner = {
   skills?: RunnerSkill[];
   runtimes?: RunnerRuntime[];
   codingAgents?: RunnerCodingAgent[];
-  repositories?: { admin: string[] | null; host: string[] | null };
 };
 export type RunnerCodingAgent = {
   agent: string;
@@ -103,11 +103,6 @@ export type RunningSession = {
 type Session = { userId: string; role: string };
 const KVM =
   '<p class="muted">KVM: not known. Check that Linux exposes <code>/dev/kvm</code> before hosting microVMs. Without KVM, use a cloud provider for issue VMs.</p>';
-const VM_HOST_FIELDS = [
-  ["vmVcpus", "vCPUs per VM", 1, 32],
-  ["vmMemoryGb", "Memory per VM (GB)", 1, 128],
-  ["vmDiskGb", "Disk per VM (GB)", 10, 500],
-] as const;
 
 export type Usage = {
   commandId: string;
@@ -225,8 +220,8 @@ export type VmHost = {
   name: string;
   status: RunnerStatus;
   online: boolean;
-  slots: { used: number; total: number };
-  vm: { vcpus: number; memoryGb: number; diskGb: number };
+  vmsInUse: number;
+  hasRoom: boolean;
   addedBy: string | null;
 };
 
@@ -240,7 +235,6 @@ type RunnerLine = {
   state: RowTag[];
   facts: string[];
   notes: RowTag[];
-  capacity: { used: number; total: number; label: string } | null;
   current: string[];
 };
 
@@ -267,7 +261,6 @@ function runnerNotes(runner: Runner): RowTag[] {
 }
 
 function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
-  const slots = runner.status === "revoked" ? undefined : runner.slots;
   return {
     id: runner.id,
     name: runner.name,
@@ -281,7 +274,6 @@ function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
       runner.ownerName ?? "",
     ].filter(Boolean),
     notes: runnerNotes(runner),
-    capacity: slots ? { ...slots, label: runnerSlotsLabel(runner.running ?? [], slots) } : null,
     current: (runner.running ?? []).map((session) => session.identifier),
   };
 }
@@ -289,15 +281,17 @@ function runnerLine(runner: Runner, view: RunnerListView): RunnerLine {
 function hostState(host: VmHost, runner: Runner | undefined, now: number): [GlyphName, RowTag] {
   if (host.status === "revoked") return ["revoked", ["bad", "Revoked"]];
   if (host.status === "draining")
-    return host.slots.used ? ["draining", ["warn", "Draining"]] : ["drained", ["ok", "Drained"]];
+    return host.vmsInUse ? ["draining", ["warn", "Draining"]] : ["drained", ["ok", "Drained"]];
   if (!host.online) return ["offline", ["bad", "Offline"]];
   if (runner?.unhealthy || runner?.helpersUndelivered)
     return ["offline", availability(runner, now)];
   if (host.status === "paused") return ["paused", ["", "Paused"]];
-  return host.slots.used
-    ? ["running", ["running", `Running ${host.slots.used}`]]
+  return host.vmsInUse
+    ? ["running", ["running", `Running ${host.vmsInUse}`]]
     : ["idle", ["ok", "Idle"]];
 }
+
+const vmsInUse = (count: number) => `${count} ${count === 1 ? "VM" : "VMs"} in use`;
 
 function hostedIssues(host: VmHost, vms?: readonly IssueVmRow[] | null) {
   return (vms ?? []).filter((vm) => vm.hostRunnerName === host.name && vm.state !== "failed");
@@ -320,7 +314,6 @@ function hostLine(host: VmHost, runner: Runner | undefined, view: RunnerListView
     state: [state],
     facts: [os, owner ?? "", "VM host", ...facts].filter(Boolean),
     notes: line?.notes ?? [],
-    capacity: { ...host.slots, label: `${host.slots.used} of ${host.slots.total} VMs in use` },
     current: [...new Set([...(line?.current ?? []), ...vms])],
   };
 }
@@ -401,12 +394,7 @@ function queueMarkup(items: OverviewIssue[] | null) {
 }
 function matchesState(line: RunnerLine, filter: string) {
   if (filter === "All" || stateName(line) === filter) return true;
-  return (
-    filter === "Available" &&
-    line.glyph === "running" &&
-    line.capacity !== null &&
-    line.capacity.used < line.capacity.total
-  );
+  return filter === "Available" && line.glyph === "running" && line.host?.hasRoom === true;
 }
 function listFilters(lines: RunnerLine[], filter: string, query: string) {
   const groups = [
@@ -433,7 +421,7 @@ function listSummary(lines: RunnerLine[], queued: OverviewIssue[] | null, now: n
   const online = lines.filter(({ runner, host }) =>
     host ? host.online : runner && runnerOnline(runner, now),
   );
-  const busy = online.filter((l) => l.current.length || l.capacity?.used || l.glyph === "running");
+  const busy = online.filter((l) => l.current.length || l.host?.vmsInUse || l.glyph === "running");
   const available = online.filter((l) => matchesState(l, "Available"));
   return `<dl class="op-summary" aria-label="Machine activity">${[
     ["Online", online.length, "Connected machines"],
@@ -478,7 +466,7 @@ function lineMarkup(line: RunnerLine, view: RunnerListView): string {
   const title = line.current.length === 1 ? currentTitle(line, line.current[0]!, view) : null;
   const link = esc(routeHref({ view: "runners", id: line.id }));
   const more = `<details data-details="row:${id}"><summary aria-label="Machine information for ${esc(line.name)}" data-focus="info:${id}"></summary><div><span class="runner-facts">${facts}</span>
-  <span role="cell"${line.capacity ? ` title="${esc(line.capacity.label)}"` : ""}>${line.capacity ? `${line.capacity.used}/${line.capacity.total} slots` : BLANK}</span>
+  <span role="cell">${line.host ? vmsInUse(line.host.vmsInUse) : BLANK}</span>
   Seen <span class="runner-seen" role="cell">${seen}</span>
   Version <span class="runner-version" role="cell">${versionMarkup(line.runner, view)}</span></div></details>`;
   return `<div class="op-machine" role="row" data-runner-row="${id}"${line.host ? ` data-vm-host="${id}"` : ""}${chosen}>
@@ -496,13 +484,11 @@ export function vmHostRowMarkup(
   return lineMarkup(hostLine(host, runner, view), view);
 }
 
-export function runnerTallyMarkup(hosts: readonly VmHost[], view: RunnerListView): string {
-  const lines = hosts.map((host) => hostLine(host, undefined, view));
-  if (!lines.length) return "";
+export function runnerTallyMarkup(hosts: readonly VmHost[]): string {
+  if (!hosts.length) return "";
   const online = hosts.filter((host) => host.online).length;
-  const sum = (key: "used" | "total") =>
-    lines.reduce((total, line) => total + (line.capacity?.[key] ?? 0), 0);
-  return `<span class="runner-tally" role="group" aria-label="Runner summary"><span><b>${online}</b> online</span> <span><b>${sum("used")}</b>/${sum("total")} slots</span></span>`;
+  const used = hosts.reduce((total, host) => total + host.vmsInUse, 0);
+  return `<span class="runner-tally" role="group" aria-label="Runner summary"><span><b>${online}</b> online</span> <span><b>${used}</b> ${used === 1 ? "VM" : "VMs"} in use</span></span>`;
 }
 
 function columnHead() {
@@ -601,9 +587,6 @@ function lineRailMarkup(
           `<span class="runner-rail-issue"><a class="mono" href="${esc(routeHref({ view: "issues", id: issue }))}">${esc(issue)}</a></span>`,
       ),
   ].join("");
-  const size = host
-    ? `<span>${host.vm.vcpus} vCPUs · ${host.vm.memoryGb} GB</span><span>${host.vm.diskGb} GB disk</span>${view.manages ? `<a class="muted" href="${esc(routeHref({ view: "workspace", page: "virtual-machines" }))}" data-focus="vm-host-size:${id}">Set in Workspace › Virtual machines</a>` : ""}`
-    : "";
   const os = [runner?.os?.id, runner?.os?.version].filter(Boolean).join(" ");
   const notes = [
     ...(runner?.unhealthy ? [["bad", `Health check failed: ${runner.unhealthy}`] as RowTag] : []),
@@ -647,23 +630,20 @@ function lineRailMarkup(
         })
         .join("")
     : '<p class="op-note">Machine metrics have not been reported.</p>';
-  const slots = line.capacity ? `${line.capacity.used} of ${line.capacity.total} slots in use` : "";
+  const inUse = host ? vmsInUse(host.vmsInUse) : "";
   const facts = [
     os,
     host ? "VM host" : runner?.isolation === "issue_vm" ? "Issue VM" : "",
-    slots,
+    inUse,
   ].filter(Boolean);
-  const access = runner?.repositories
-    ? runnerRepositoriesMarkup(runner, { manages: false, busy: view.busy, workspace: [] })
-    : "";
   return `<aside class="op-inspect" aria-labelledby="runner-rail-name" data-runner-rail="${id}">
  <div class="line op-between"><h2 id="runner-rail-name">${esc(line.name)}</h2><div class="line">${statusDot(line)}<button data-runner-rail-close data-focus="rail-close" aria-label="Close ${esc(line.name)}">${icon("X")}</button></div></div>
  <small>${esc(facts.join(" · "))}</small>${notes.map(noteMarkup).join("")}
  ${controls}${sessionCards}
  <div class="line ov-tabs" role="group" aria-label="Machine details">${panels}</div>
  <div${active === "Resources" ? "" : " hidden"}>${usage}<p class="runner-rail-status">${status}</p></div>
- <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Capacity", slots)}${fact("Each VM", size)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${access}${advanced}</div>
- ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Settings, skills and history</a>` : ""}</aside>`;
+ <div${active === "Access" ? "" : " hidden"}><dl>${fact("Owner", esc(runner?.ownerName ?? ""))}${fact("Issue VMs", inUse)}${fact("Added by", host ? esc(host.addedBy ?? "a former member") : "")}${runner ? fact("Host", lines(hostFacts(metrics, os))) : ""}${fact("Current", current || (runner ? '<span class="muted">Nothing running</span>' : ""))}</dl>${advanced}</div>
+ ${runner ? `<a class="runner-rail-open" href="${esc(routeHref({ view: "runners", id: line.id }))}" data-focus="rail-open:${id}">Skills and history</a>` : ""}</aside>`;
 }
 
 export function vmHostRailMarkup(
@@ -900,41 +880,6 @@ function pauseMarkup(
   return `<button class="btn" data-runner-status="${next}" data-runner="${id}" data-focus="status:${id}:toggle"${state.busy ? " disabled" : ""}>${label}</button>`;
 }
 
-export function runnerRepositoriesMarkup(
-  runner: Runner,
-  state: {
-    manages: boolean;
-    busy: boolean;
-    workspace: readonly string[];
-    draft?: readonly string[] | null;
-  },
-): string {
-  const lists = runner.repositories;
-  if (!lists || runner.status === "revoked") return "";
-  const names = (list: readonly string[]) => (list.length ? list.join(", ") : "none");
-  const shown = `<p>Repositories: ${esc(lists.admin === null ? "All repositories" : names(lists.admin))}</p>${
-    lists.host === null
-      ? ""
-      : `<p class="muted">Host config limits it to: ${esc(names(lists.host))}</p>`
-  }`;
-  if (!state.manages) return shown;
-  const chosen = state.draft === undefined ? lists.admin : state.draft;
-  const picked = new Set((chosen ?? []).map((name) => name.toLowerCase()));
-  const options = new Map<string, string>();
-  for (const name of [...state.workspace, ...(lists.admin ?? [])])
-    if (!options.has(name.toLowerCase())) options.set(name.toLowerCase(), name);
-  const id = esc(runner.id);
-  const disabled = state.busy ? " disabled" : "";
-  const boxes = [...options.values()]
-    .sort((left, right) => left.localeCompare(right))
-    .map(
-      (name) =>
-        `<label class="runner-consent"><input type="checkbox" name="repository" value="${esc(name)}" data-focus="repositories:${id}:${esc(name)}"${picked.has(name.toLowerCase()) ? " checked" : ""}${chosen === null || state.busy ? " disabled" : ""}><span>${esc(name)}</span></label>`,
-    )
-    .join("");
-  return `${shown}<form data-runner-repositories="${id}"><label class="runner-consent"><input type="checkbox" name="all" data-focus="repositories:${id}:all"${chosen === null ? " checked" : ""}${disabled}><span>All repositories</span></label>${boxes}<div class="row"><button class="btn" type="submit" data-focus="repositories:${id}:save"${disabled}>Save</button></div></form>`;
-}
-
 export function updatedLabel(at: number, now: number): string {
   const seconds = Math.floor(Math.max(0, now - at) / 1000);
   if (seconds < 60) return `${seconds} s ago`;
@@ -1095,15 +1040,13 @@ export function runnerDetailMarkup(
     role: string | null;
     busy: boolean;
     open?: ReadonlySet<string>;
-    repositoryDraft?: readonly string[] | null;
-    workspaceRepositories?: readonly string[];
   },
 ): string {
   const host = view.host;
-  const hosted = host && runner.status === "draining" ? hostedIssues(host, view.issueVms) : [];
-  if (host && runner.status === "draining") {
-    runner = { ...runner, slots: host.slots, idle: host.slots.used === 0 && !hosted.length };
-  }
+  const draining = host && runner.status === "draining" ? host : null;
+  const hosted = draining ? hostedIssues(draining, view.issueVms) : [];
+  if (draining)
+    runner = { ...runner, slots: undefined, idle: draining.vmsInUse === 0 && !hosted.length };
   const id = esc(runner.id);
   const metrics = runner.metrics;
   const revoked = runner.status === "revoked";
@@ -1121,7 +1064,9 @@ export function runnerDetailMarkup(
   const slots = runner.slots;
   const capacity = slots
     ? `<span class="gauge-value${slots.total > 0 && slots.used >= slots.total ? " high" : ""}">${esc(runnerSlotsLabel(runner.running ?? [], slots))}</span>`
-    : "";
+    : draining
+      ? `<span class="gauge-value">${vmsInUse(draining.vmsInUse)}</span>`
+      : "";
   const controls = controlsMarkup(runner, {
     manages,
     pauses: manages || (owns && view.role !== null),
@@ -1157,7 +1102,7 @@ export function runnerDetailMarkup(
             : "",
           runnerRuntimesMarkup(runner.runtimes),
         );
-  const card = `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${
+  return `<section class="runner-detail-body" data-runner-card="${id}" aria-labelledby="runner-${id}-name">${head}${hostWarnings}${
     revoked
       ? ""
       : block(
@@ -1174,7 +1119,9 @@ export function runnerDetailMarkup(
                   })
                   .join("") +
                 "</ul>"
-              : runnerRunningMarkup(runner.running ?? [], view.now, slots)),
+              : draining?.vmsInUse
+                ? ""
+                : runnerRunningMarkup(runner.running ?? [], view.now, slots)),
         )
   }${
     revoked || host
@@ -1185,21 +1132,9 @@ export function runnerDetailMarkup(
       ? block("strays", "Stray processes", "", runnerStrayMarkup(metrics.strayProcesses))
       : ""
   }</section>`;
-  const repositories = runnerRepositoriesMarkup(runner, {
-    manages,
-    busy: view.busy,
-    workspace: view.workspaceRepositories ?? [],
-    ...(view.repositoryDraft === undefined ? {} : { draft: view.repositoryDraft }),
-  });
-  const settings = [
-    repositories
-      ? `<div class="ds-setting"><h3>Repositories</h3><div>${repositories}</div></div>`
-      : "",
-  ].join("");
-  return `${card}${settings ? block("settings", "Settings", "", settings) : ""}`;
 }
 
-export function createRunners() {
+export function createRunners(report?: (value: ViewStatus) => void) {
   let root: HTMLElement | null = null;
   let selected: string | null = null;
   let loaded = false;
@@ -1214,11 +1149,6 @@ export function createRunners() {
   let addingHost = false;
   let hostName = "";
   let enrollment: HostEnrollment | null = null;
-  const vmHostSize: Record<(typeof VM_HOST_FIELDS)[number][0], string> = {
-    vmVcpus: "2",
-    vmMemoryGb: "4",
-    vmDiskGb: "30",
-  };
   let vmHosts: VmHost[] = [];
   let issueVms: IssueVmRow[] | null = null;
   let issueVmsNeedSetup = false;
@@ -1232,8 +1162,6 @@ export function createRunners() {
   let available = false;
   let painted = "";
   let pendingFocus: string | null = null;
-  const repositoryDrafts = new Map<string, string[] | null>();
-  let workspaceRepositories: string[] = [];
   let stopPolling: (() => void) | null = null;
   let highlighted: string | null = null;
   let railOpen = true;
@@ -1259,8 +1187,6 @@ export function createRunners() {
     runners = [];
     serverVersion = null;
     latestRunnerVersion = null;
-    workspaceRepositories = [];
-    repositoryDrafts.clear();
     usage = [];
     usageRunner = null;
     addingHost = false;
@@ -1285,7 +1211,7 @@ export function createRunners() {
             : "";
     const name = `<label class="field"><span>Runner name</span><input name="host-name" data-focus="host-name" required maxlength="80" autocomplete="off" spellcheck="false" value="${esc(hostName)}"${disabled}></label>`;
     const submit = `<button class="btn primary" type="submit" data-focus="enroll"${disabled}>${enrollment ? "Create a new command" : "Create command"}</button>`;
-    const body = `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<div class="grid min-w-0 gap-3 sm:grid-cols-3">${VM_HOST_FIELDS.map(([key, label, min, max]) => `<label class="field"><span>${label}</span><input id="runner-add-${key}" name="${key}" type="number" inputmode="numeric" min="${min}" max="${max}" required data-runner-vm-host="${key}" data-focus="vm-host:${key}" value="${esc(vmHostSize[key])}"${disabled}></label>`).join("")}</div><p class="muted">Each issue VM on this host gets this size. Change it later in Workspace › Virtual machines.</p>${submit}</form>${command}`;
+    const body = `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<p class="muted">Each repository asks for the size of its issue VMs in <code>.agents/paws.yaml</code>.</p>${submit}</form>${command}`;
     return `<dialog id="runner-add-dialog" aria-labelledby="runner-add-heading"><div class="dialog-body"><div class="between"><h2 id="runner-add-heading">Add a machine</h2><button class="btn" data-runner-add-close data-focus="add-close">Close</button></div>${alert}${KVM}${body}</div></dialog>`;
   }
   async function api<T>(
@@ -1394,16 +1320,6 @@ export function createRunners() {
         providers !== null &&
         !providers.plugins?.some(({ canPlace, status }) => canPlace && status.set && !status.off);
       allowance = issueVmListing?.allowance?.limit ?? allowance;
-      if (identity.role === "admin")
-        workspaceRepositories = await api<{ repositories: { repository: string }[] }>(
-          "/api/workspaces/repositories",
-        ).then(
-          (answer) => answer.repositories.map((entry) => entry.repository),
-          (caughtError4) => {
-            journalCaught(caughtError4, "runners.load.repositories", null);
-            return workspaceRepositories;
-          },
-        );
       if (current !== generation) return;
       queued = queue;
       runners = listedRunners(list.runners);
@@ -1533,7 +1449,7 @@ export function createRunners() {
     const filters = lines.length ? listFilters(lines, filter, query) : "";
     const sections = !loaded ? "" : filters + groups + noMatch + queueMarkup(queued) + issueVmRows;
     const summary = loaded && lines.length ? listSummary(lines, queued, now) : "";
-    const tally = loaded ? runnerTallyMarkup(vmHosts, rows) : "";
+    const tally = loaded ? runnerTallyMarkup(vmHosts) : "";
     const host = vmHosts.find((entry) => entry.id === chosen);
     const runner = runners.find((entry) => entry.id === chosen);
     const target = runner ?? host;
@@ -1574,10 +1490,6 @@ export function createRunners() {
         userId: session?.userId ?? null,
         role: session?.role ?? null,
         busy,
-        ...(repositoryDrafts.has(runner.id)
-          ? { repositoryDraft: repositoryDrafts.get(runner.id)! }
-          : {}),
-        workspaceRepositories,
       },
     )}<section class="runner-block" aria-labelledby="runner-history-heading"><div class="runner-block-head"><h3 id="runner-history-heading">Execution history</h3></div>${usageRunner === id ? runnerHistoryMarkup(usage) : '<p class="muted">Loading execution history…</p>'}</section></div>`;
   }
@@ -1614,6 +1526,27 @@ export function createRunners() {
         .filter((details) => details.open)
         .map((details) => details.dataset.details!),
     );
+    if (report && loaded) {
+      const target =
+        runners.find((r) => r.id === selected) ?? vmHosts.find((h) => h.id === selected);
+      const active = runners.filter((r) => r.status === "active").length;
+      report(
+        selected
+          ? !target
+            ? { tone: "mute", label: "Unavailable" }
+            : {
+                tone:
+                  target.status === "active" ? "ok" : target.status === "revoked" ? "bad" : "warn",
+                label: target.status[0]!.toUpperCase() + target.status.slice(1),
+              }
+          : !runners.length
+            ? { tone: "mute", label: "No runners" }
+            : {
+                tone: active === runners.length ? "ok" : "warn",
+                label: active + " of " + runners.length + " active",
+              },
+      );
+    }
     const html = markup(open);
     if (html === painted) return;
     const active = document.activeElement;
@@ -1746,10 +1679,6 @@ export function createRunners() {
       });
     root!.querySelector("[data-runner-rail-close]")?.addEventListener("click", closeRail);
     root!.querySelector("[data-runners-setup]")?.addEventListener("click", () => void load());
-    for (const input of root!.querySelectorAll<HTMLInputElement>("[data-runner-vm-host]"))
-      input.addEventListener("input", () => {
-        vmHostSize[input.dataset.runnerVmHost as keyof typeof vmHostSize] = input.value;
-      });
     const openAddRunner = () => {
       addingHost = true;
       enrollment = null;
@@ -1793,7 +1722,6 @@ export function createRunners() {
         enrollment = await api<HostEnrollment>("/api/runners/enrollments", {
           name: hostName.trim(),
           kind: "vm_host",
-          vmHost: Object.fromEntries(VM_HOST_FIELDS.map(([key]) => [key, Number(vmHostSize[key])])),
         });
         refocus("enroll-copy");
       }, false);
@@ -1832,33 +1760,6 @@ export function createRunners() {
           )
           .finally(paint);
       });
-    for (const form of root!.querySelectorAll<HTMLFormElement>("form[data-runner-repositories]")) {
-      const runnerId = form.dataset.runnerRepositories!;
-      const all = form.querySelector<HTMLInputElement>('input[name="all"]')!;
-      const boxes = [...form.querySelectorAll<HTMLInputElement>('input[name="repository"]')];
-      const chosen = () =>
-        all.checked ? null : boxes.filter((box) => box.checked).map((box) => box.value);
-      form.addEventListener("change", () => {
-        repositoryDrafts.set(runnerId, chosen());
-        paint();
-      });
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        const repositories = chosen();
-        if (repositories !== null && repositories.length === 0) {
-          error = "Choose at least one repository, or All repositories.";
-          paint();
-          return;
-        }
-        void change(async () => {
-          await api(`/api/runners/${encodeURIComponent(runnerId)}/repositories`, {
-            repositories,
-          });
-          repositoryDrafts.delete(runnerId);
-          feedback = "Repositories saved. New work on this runner follows them.";
-        });
-      });
-    }
     const confirmation = root!.querySelector<HTMLDialogElement>("#machine-confirm");
     if (confirmation) {
       confirmation.showModal();

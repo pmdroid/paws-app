@@ -65,7 +65,7 @@ export async function probedVms() {
     options: { agents?: string[]; listed?: string[]; sharesWith?: string } = {},
   ) => {
     const { agents = ["claude"], listed, sharesWith } = options;
-    const runnerId = await pair(`vm-${itemId}`, 1, null);
+    const runnerId = await pair(`vm-${itemId}`);
     for (const agent of agents) await signInFixtureRunner(db, runnerId, agent);
     if (sharesWith) {
       for (const agent of agents) {
@@ -196,7 +196,7 @@ export async function probedVms() {
       });
       const agents = [{ agent, version: "2.0.0", status }];
       await work.heartbeat(
-        ...([runnerId, 1, {}, no, no, no, agents, no, no, no, no] as const),
+        ...([runnerId, {}, no, no, agents, no, no, no] as const),
         accounts as unknown as RunnerAccountCapability,
       );
     },

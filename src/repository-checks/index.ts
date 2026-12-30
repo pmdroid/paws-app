@@ -8,7 +8,15 @@ import {
   type PolicyCheck,
 } from "../closeout-spec";
 import type { CheckView, RepositoryChecksView } from "../dashboard";
-import { memberRepositoriesSteps, type Db } from "../db";
+import { effectivePolicy } from "./effective";
+import {
+  listLocalRepositoriesSteps,
+  storedWorkspaceModeSteps,
+  workspaceMemberSteps,
+  workspaceMemberUsable,
+  memberRepositoriesSteps,
+  type Db,
+} from "../db";
 import { journalCaught } from "../journal";
 import { closeoutRouteFor } from "../loop";
 import type { RepositoryConfig, RepositoryRoute } from "../repository-config";
@@ -37,12 +45,15 @@ export function createRepositoryChecksHandler(options: {
   store: Db;
   mirror(repository: string): string;
   readConfig(repository: string): Promise<RepositoryConfig>;
+  rulecheckProblem?(): string | undefined;
   plugin(check: { id: string; stage: NonNullable<PolicyCheck["stage"]> }): Promise<CheckPlugin>;
 }) {
   async function view(
     repository: string,
     paths: readonly string[],
     routeName: string | null,
+    detailed: boolean,
+    folder?: { name: string; branch: string },
   ): Promise<RepositoryChecksView | Response> {
     const config = await options.readConfig(repository);
     if (config.mainCommit === undefined) throw new PolicyReadUnavailable(config.error ?? "no main");
@@ -58,11 +69,26 @@ export function createRepositoryChecksHandler(options: {
       config.mainCommit,
       paths.length > 0 ? { paths, ...(route ? { route } : {}) } : undefined,
     );
-    const error = policy.error ?? (config.missing ? undefined : config.error);
+    const mode = config.rulecheck?.mode ?? "shadow";
+    const problem = rulecheck ? options.rulecheckProblem?.() : undefined;
+    const configError = config.missing
+      ? detailed
+        ? ".agents/paws.yaml is missing. Add it on the trusted branch before starting work."
+        : undefined
+      : config.error;
+    const error =
+      configError ??
+      policy.error ??
+      config.installProblem ??
+      (mode === "enforce" ? problem : undefined);
     return {
       repository,
       mainCommit: config.mainCommit,
       policyDigest: policy.digest,
+      ...(folder ? { folder: { name: folder.name, branch: folder.branch } } : {}),
+      ...(detailed && error === undefined
+        ? { policy: effectivePolicy(config, policy, !!folder) }
+        : {}),
       ...(error === undefined ? {} : { error }),
       checks: await Promise.all(
         policy.checks.map(async ({ stage, ...check }) =>
@@ -74,7 +100,7 @@ export function createRepositoryChecksHandler(options: {
               },
         ),
       ),
-      ...(rulecheck ? { rulecheck: config.rulecheck?.mode ?? "shadow" } : {}),
+      ...(rulecheck ? { rulecheck: mode } : {}),
       routes: routes.map(({ name, checks }) => ({ name, profile: checks ?? null })),
       ...(policy.preview ? { preview: policy.preview } : {}),
     };
@@ -85,13 +111,34 @@ export function createRepositoryChecksHandler(options: {
     const route = url.pathname === contracts.list.path ? contracts.list : contracts.checks;
     if (principal === undefined) return send(route, 401, { error: "Sign in to Paws." });
     if (request.method !== "GET") return send(route, 405, { error: "Method not allowed." });
-    const mine = await options.store.run((q) =>
-      memberRepositoriesSteps(q, principal.workspaceId, principal.userId),
-    );
-    if (route === contracts.list) return send(route, 200, { repositories: mine });
+    const { workspaceId, userId } = principal;
+    const { repositories: mine, folders } = await options.store.run(function* (q) {
+      if ((yield* storedWorkspaceModeSteps(q)) !== "local")
+        return {
+          repositories: yield* memberRepositoriesSteps(q, workspaceId, userId),
+          folders: undefined,
+        };
+      const member = yield* workspaceMemberSteps(q, workspaceId, userId);
+      const local =
+        principal.role === "admin" && workspaceMemberUsable(member) && member.role === "admin"
+          ? yield* listLocalRepositoriesSteps(q, workspaceId)
+          : [];
+      return {
+        repositories: [],
+        folders: local.map(({ id, name, branch }) => ({
+          id: id.replace("local:", "_local/"),
+          name,
+          branch,
+        })),
+      };
+    });
+    if (route === contracts.list)
+      return send(route, 200, { repositories: mine, ...(folders ? { folders } : {}) });
     const named = /^\/api\/repositories\/([\w.-]+)\/([\w.-]+)\/checks$/.exec(url.pathname);
     const name = named && `${named[1]}/${named[2]}`.toLowerCase();
-    const repository = mine.find((entry) => entry.toLowerCase() === name);
+    const folder = folders?.find((entry) => entry.id.toLowerCase() === name);
+    const repository =
+      folder?.id.replace("_local/", "local:") ?? mine.find((entry) => entry.toLowerCase() === name);
     // Security: Someone without access gets the answer of a repository that isn't there.
     if (repository === undefined) return failed(404, "Paws has no such repository for you.");
     if (url.search.length > QUERY_LENGTH) return failed(400, "Name fewer changed files.");
@@ -102,7 +149,13 @@ export function createRepositoryChecksHandler(options: {
         `Name up to ${PATHS} changed files, each as a path from the repository's root.`,
       );
     try {
-      const answer = await view(repository, paths, url.searchParams.get("route") || null);
+      const answer = await view(
+        repository,
+        paths,
+        url.searchParams.get("route") || null,
+        url.searchParams.get("policy") === "1",
+        folder,
+      );
       return answer instanceof Response ? answer : send(route, 200, answer);
     } catch (error) {
       if (!(error instanceof PolicyReadUnavailable)) throw error;

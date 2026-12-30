@@ -45,7 +45,7 @@ export default {
   },
   async run(proof) {
     const { workspace, pair, userId } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("test", 2, null);
+    runnerId = await pair("test");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     workspaceId = workspace.id;
     await offerFixtureModels(proof.store, runnerId, "codex", ["gpt-6.1-sol", "gpt-6.2-sol"]);

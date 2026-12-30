@@ -68,6 +68,7 @@ export default [
   {
     name: "workspace-vm-test-off",
     path,
+    ready: '#test-vm .ds-status:has-text("No connected tracker")',
     api: {
       ...api,
       [DEBUG]: {

@@ -806,9 +806,6 @@ form.settings-stack {
   max-width: 400px;
   margin-top: var(--s-3);
 }
-.settings-vm-pairs {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-}
 .settings-vm-list {
   width: 100%;
   min-width: 0;

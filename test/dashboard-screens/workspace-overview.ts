@@ -5,7 +5,6 @@ const api = {
   "/api/settings/experimental": {
     prLabelTool: true,
     pullRequestArtifacts: false,
-    notebookFlush: false,
   },
   "/api/settings/doctor": {
     checks: [
@@ -27,7 +26,7 @@ export default [
   {
     name: "workspace-overview-search",
     path: "/workspace/overview",
-    widths: [1440, 390],
+    widths: [1440],
     api: {
       ...api,
       "/api/settings/plugins": {
@@ -41,8 +40,8 @@ export default [
       },
     },
     async act(page) {
-      await page.locator("#workspace-query").fill("machine");
-      await page.locator("[data-overview-plugins]").waitFor();
+      await page.locator(".workspace-sections [data-settings-search]").fill("machine");
+      await page.locator(".workspace-sections a").filter({ hasText: "Harbor Cloud" }).waitFor();
     },
   },
   {
@@ -50,7 +49,7 @@ export default [
     path: "/workspace/overview",
     api,
     act: async (page) =>
-      await page.locator('[data-overview-link="experimental"]').scrollIntoViewIfNeeded(),
+      await page.locator('[data-overview-link="virtual-machines"]').scrollIntoViewIfNeeded(),
   },
   {
     name: "workspace-overview-checked",
@@ -58,7 +57,7 @@ export default [
     api,
     act: async (page) => {
       await page.locator('a[href="/dashboard/workspace/overview"]:visible').first().click();
-      await page.locator('[data-overview-link="health"]').waitFor();
+      await page.locator('[data-overview-link="onboarding"]').waitFor();
       await page.keyboard.press("j");
       await page.keyboard.press("j");
     },

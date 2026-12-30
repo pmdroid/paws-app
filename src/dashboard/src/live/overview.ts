@@ -1,8 +1,10 @@
+import { mergeWaitsSteps } from "../../../db";
 import {
   isNativeWorkItem,
   itemRepositoryNamesSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
+  latestSessionMessagesSteps,
   listCloseoutProgressStatesSteps,
   listConfirmedMergeShasSteps,
   listItemHoldsSteps,
@@ -34,6 +36,7 @@ import type {
   StatusCurrentPhase,
   StatusMergeQueue,
 } from "../contract";
+import { isPawsSession } from "./session";
 import { overviewQuestion } from "../contract";
 import { currentPhasesFor } from "./phases";
 import {
@@ -49,9 +52,7 @@ import {
   latestByDependencyRef,
   listedRecords,
   mergePlaces,
-  mergeJob,
   mergeStatusesSteps,
-  mergeWait,
   mergedTimesFor,
   publicId,
   pullRequest,
@@ -59,6 +60,8 @@ import {
   questionsFor,
   queueOf,
   outboxForRecords,
+  indexActivityRows,
+  recentAgentMessage,
   iso,
   readPushOutages,
   runState,
@@ -88,7 +91,7 @@ export async function readOverview(
   });
   const rows = await outboxForRecords(store, listed);
   const openQuestions = await store.run(listOpenQuestionsSteps);
-  const questions = (await questionsFor(store, listed, rows, () => null, openQuestions)).map(
+  const questions = (await questionsFor(store, listed, () => null, openQuestions)).map(
     overviewQuestion,
   );
   const asked = new Set(questions.map((question) => question.itemId));
@@ -129,6 +132,7 @@ export async function readOverview(
     generatedAt,
     facts,
     rows,
+    activityIndex: indexActivityRows(rows),
     changed,
     jobs,
     progress: await store.run(listCloseoutProgressStatesSteps),
@@ -193,9 +197,14 @@ function* overviewReadsSteps(
   );
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
+  const waits = yield* mergeWaitsSteps(
+    q,
+    records.map((row) => row.id),
+  );
   return {
     agentName: (agent: string) => agentName(q, agent),
-    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs),
+    waits,
+    mergeStatuses: yield* mergeStatusesSteps(q, records, jobs, waits),
     pauses: yield* usagePausesSteps(q, currents),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
@@ -205,6 +214,10 @@ function* overviewReadsSteps(
     events: yield* listWorkItemEventRowsForItemsSteps(q, ids, HISTORY_LIMIT),
     reruns: yield* listCiRerunsForItemsSteps(q, ids),
     activity: yield* itemActivityFactsForItemsSteps(q, records, now),
+    messages: yield* latestSessionMessagesSteps(
+      q,
+      records.map((record) => ({ id: record.id, pawsOnly: isPawsSession(record) })),
+    ),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
       records.flatMap((record) => (record.state === "running" ? (record.currentRunId ?? []) : [])),
@@ -219,6 +232,7 @@ type IssueContext = {
   generatedAt: string;
   facts: ReadonlyMap<string, WorkItemFact>;
   rows: readonly OutboxRow[];
+  activityIndex: ReturnType<typeof indexActivityRows>;
   changed: ReadonlyMap<string, number>;
   jobs: readonly Job[];
   progress: readonly CloseoutProgressState[];
@@ -245,9 +259,11 @@ function overviewIssue(
     record.state === "merge_queue" || record.state === "verifying"
       ? context.places.get(record.id)
       : undefined;
-  const mergeDetail =
-    record.state === "merge_queue" ? mergeWait(mergeJob(record.id, context.jobs))?.message : null;
+  const mergeDetail = record.state === "merge_queue" ? reads.waits.get(record.id)?.line : null;
   const blockers = blockersFrom(reads, record);
+  const message =
+    reads.messages.get(record.id) ??
+    recentAgentMessage(record, context.storedRuns.get(record.id) ?? [], context.activityIndex);
   const held = heldOf(record, context.holds);
   const history = historyFrom(
     record,
@@ -273,8 +289,9 @@ function overviewIssue(
   return {
     id,
     title: textOr(record.title, id),
+    ...(message ? { message } : {}),
     repository: reads.names.get(record.id) ?? place?.repository,
-    ...(record.state === "paused" ||
+    ...(["paused", "running", "queued", "verifying"].includes(record.state) ||
     (record.state === "failed" && isNativeWorkItem(record) && record.archivedAt === null)
       ? { workItemId: record.id, version: record.version }
       : {}),

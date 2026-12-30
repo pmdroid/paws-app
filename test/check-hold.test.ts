@@ -9,6 +9,7 @@ import {
   insertQueuedItem,
   listCheckHoldsSteps,
   listJobs,
+  listWaitsSteps,
   type Db,
 } from "../src/db";
 import { CHECK_HOLD_RECHECK_MS, liftCheckHoldsSteps } from "../src/intake";
@@ -139,6 +140,10 @@ test("one held item re-checks every 10 minutes; its pass lifts the hold and re-r
   expect(probe?.payload).toMatchObject({ itemId: "a3" });
   expect(await park("a3", due, probe!.id)).toBe(false);
   expect(await park("a4", due + MIN, 0)).toBe(true);
+  expect(await db.run((q) => listWaitsSteps(q))).toMatchObject([
+    { itemId: "a3", reason: "check_hold", line: LINE, deadlineAt: NOW + 122 * MIN },
+    { itemId: "a4", reason: "check_hold", line: LINE, deadlineAt: NOW + 124 * MIN },
+  ]);
   expect(await park("a4", due + CHECK_HOLD_RECHECK_MS, 0)).toBe(true);
   expect((await parked(db)).filter(([id]) => id === "a4").at(-1)).toEqual([
     "a4",

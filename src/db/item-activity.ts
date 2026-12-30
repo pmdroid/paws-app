@@ -1,9 +1,9 @@
-import { and, eq, inArray, like, or } from "drizzle-orm";
+import { and, eq, gt, isNull, inArray, like, or } from "drizzle-orm";
 import { JOB_KIND } from "../core";
 import { type Q } from "./db";
-import { runnerCapacityWait } from "./items";
+import { runnerCapacityWait, type WorkItemRecord } from "./items";
 import { jsonField } from "./json-text";
-import { runnerLeaseCutoff } from "./runner-lease";
+import { RUNNER_ONLINE_MS, runnerLeaseCutoff } from "./runner-lease";
 import { usagePausesSteps, type UsagePause } from "./usage-pause";
 
 export type ItemActivityFacts = {
@@ -11,14 +11,14 @@ export type ItemActivityFacts = {
   pinnedRunner: string | null;
   liveJob: boolean;
   ciWaitSince: number | null;
-  slotWait: { since: number | null; runners: string[] } | null;
+  slotWait: { since: number | null; runners: string[]; model?: boolean } | null;
   usagePause: UsagePause | null;
   heldSince: number | null;
 };
 
 export function* itemActivityFactsSteps(
   q: Q,
-  item: { id: string; currentRunId: string | null },
+  item: Pick<WorkItemRecord, "id" | "currentRunId" | "version">,
   now: number,
 ) {
   return (yield* itemActivityFactsForItemsSteps(q, [item], now)).get(item.id)!;
@@ -26,10 +26,10 @@ export function* itemActivityFactsSteps(
 
 export function* itemActivityFactsForItemsSteps(
   q: Q,
-  items: readonly { id: string; currentRunId: string | null }[],
+  items: readonly Pick<WorkItemRecord, "id" | "currentRunId" | "version">[],
   now: number,
 ) {
-  const { itemWait, job, runner, runnerWork } = q.t;
+  const { waitRecord, job, runner, runnerWork } = q.t;
   const itemIds = items.map((item) => item.id);
   const runIds = items.flatMap((item) => (item.currentRunId === null ? [] : [item.currentRunId]));
   const work = new Map(
@@ -51,6 +51,8 @@ export function* itemActivityFactsForItemsSteps(
       .select({
         itemId: jsonField(job.payload, "itemId"),
         status: job.status,
+        itemVersion: job.itemVersion,
+        queue: job.queue,
         lockedUntil: job.lockedUntil,
         lockedBy: job.lockedBy,
         attempts: job.attempts,
@@ -71,9 +73,9 @@ export function* itemActivityFactsForItemsSteps(
   const held = new Map(
     (yield* q.all(
       q.orm
-        .select({ itemId: itemWait.itemId, since: itemWait.since })
-        .from(itemWait)
-        .where(and(inArray(itemWait.itemId, itemIds), eq(itemWait.kind, "item"))),
+        .select({ itemId: waitRecord.itemId, since: waitRecord.since })
+        .from(waitRecord)
+        .where(and(inArray(waitRecord.itemId, itemIds), eq(waitRecord.reason, "item_clock"))),
     )).map((row) => [row.itemId, row.since]),
   );
   const pauses = yield* usagePausesSteps(q, runIds);
@@ -85,9 +87,21 @@ export function* itemActivityFactsForItemsSteps(
     for (const row of jobs) {
       if (row.itemId !== item.id) continue;
       const payload = row.payload as {
+        verificationWaitRunId?: string;
         awakeWait?: { kind?: string; worker?: string; attempt?: number; since?: number };
       };
       const claimed = row.status === "running" && (row.lockedUntil ?? 0) > now;
+      if (
+        !claimed &&
+        row.itemVersion !== item.version &&
+        !(row.itemVersion === null && row.queue !== JOB_KIND.reverify) &&
+        !(
+          row.queue === JOB_KIND.reverify &&
+          item.currentRunId &&
+          payload.verificationWaitRunId === item.currentRunId
+        )
+      )
+        continue;
       const wait = payload.awakeWait;
       const waits =
         claimed && wait?.worker === row.lockedBy && wait?.attempt === row.attempts
@@ -99,7 +113,10 @@ export function* itemActivityFactsForItemsSteps(
       if (capacity && !claimed)
         slotWait = {
           since: capacity.since,
-          runners: yield* runnerNamesSteps(q, capacity.runnerIds),
+          ...(!capacity.runnerFault && (capacity.modelProbe || capacity.reason)
+            ? { model: true }
+            : {}),
+          runners: yield* runnerNamesSteps(q, capacity.runnerIds, now),
         };
       else if (waits === "runner") slotWait ??= { since: null, runners: [] };
       else if (claimed && !waits) liveJob = true;
@@ -122,14 +139,21 @@ export function* itemActivityFactsForItemsSteps(
   return facts;
 }
 
-function* runnerNamesSteps(q: Q, ids: readonly string[]) {
+function* runnerNamesSteps(q: Q, ids: readonly string[], now: number) {
+  if (!ids.length) return [];
   const { runner } = q.t;
-  const names: string[] = [];
-  for (const id of ids) {
-    const row = yield* q.one(
-      q.orm.select({ name: runner.name }).from(runner).where(eq(runner.id, id)),
-    );
-    names.push(row?.name ?? id);
-  }
-  return names;
+  const rows = yield* q.all(
+    q.orm
+      .select({ name: runner.name })
+      .from(runner)
+      .where(
+        and(
+          inArray(runner.id, [...ids]),
+          eq(runner.status, "active"),
+          isNull(runner.revokedAt),
+          gt(runner.lastSeenAt, now - RUNNER_ONLINE_MS),
+        ),
+      ),
+  );
+  return rows.map((row) => row.name);
 }

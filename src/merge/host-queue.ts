@@ -12,7 +12,14 @@ export type QueueCache = {
 export type QueueMergeResult =
   | { outcome: "merged"; sha: string }
   | { outcome: "no_queue" | "review" | "conflict"; message: string }
-  | { outcome: "checks_pending"; message: string; checks?: WaitingCiCheck[]; recheckAt?: number }
+  | {
+      outcome: "checks_pending";
+      message: string;
+      checks?: WaitingCiCheck[];
+      missingChecks?: string[];
+      recheckAt?: number;
+      ask?: true;
+    }
   | { outcome: "queued"; position: number | null }
   | { outcome: "ci_failed"; message: string; failedChecks: FailedCheck[]; readiness: Readiness }
   | { outcome: "removed"; removal: Extract<QueueEntry, { state: "removed" }> }
@@ -76,8 +83,17 @@ export async function mergeThroughHostQueue(
       readiness: failed,
     };
   }
-  if (readiness.outcome === "pending")
-    return { outcome: "checks_pending", message: readiness.message, checks: readiness.checks };
+  if (readiness.outcome === "pending") {
+    const { message, checks, missingChecks, pullRunDueAt, recheckAt = pullRunDueAt } = readiness;
+    return {
+      outcome: "checks_pending",
+      message,
+      ...(checks ? { checks } : {}),
+      ...(missingChecks ? { missingChecks } : {}),
+      ...(recheckAt === undefined ? {} : { recheckAt }),
+      ...(readiness.pullRunMissing ? { ask: true } : {}),
+    };
+  }
   if (readiness.outcome !== "ready" || !state || !queue)
     return {
       outcome: readiness.message.startsWith("could not read") ? "unreadable" : "blocked",
@@ -92,7 +108,8 @@ async function enter(
   queue: HostMergeQueue,
   beforeEnqueue: () => Promise<void>,
 ): Promise<QueueMergeResult> {
-  const decision = decideMerge({ way: "queue", state, publishedAt: null, now: lane.now() });
+  const publishedAt = (await lane.publishedAt?.(state.change.head.commit)) ?? null;
+  const decision = decideMerge({ way: "queue", state, publishedAt, now: lane.now() });
   if (decision.outcome === "blocked") {
     const { why, message } = decision;
     if (why === "review" || why === "conflict" || why === "unreadable")

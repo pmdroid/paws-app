@@ -1,3 +1,4 @@
+import { visiblePage } from "./navigation";
 import { routePath, type Route } from "./route";
 
 export const PAGE_SHORTCUTS: { keys: string; label: string; route: Route }[] = [
@@ -21,7 +22,11 @@ const SEQUENCE_WINDOW_MS = 1000;
 
 export function shortcutFor(sequence: string): Route | "help" | null {
   if (sequence === "?") return "help";
-  return PAGE_SHORTCUTS.find((shortcut) => shortcut.keys === sequence)?.route ?? null;
+  return (
+    PAGE_SHORTCUTS.find(
+      (shortcut) => shortcut.keys === sequence && visiblePage(shortcut.route.view),
+    )?.route ?? null
+  );
 }
 
 export function typing(target: EventTarget | null): boolean {

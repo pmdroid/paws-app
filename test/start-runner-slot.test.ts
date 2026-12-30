@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { runAgent, type RunAgentResult } from "../src/acp";
-import { JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
+import { FakeClock, JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
 import {
   JobLoop,
   OutboxDispatcher,
@@ -25,7 +25,7 @@ import {
 } from "../src/db";
 import { createRunnerPlacement, PlacementRaceError } from "../src/runner-placement";
 import { createRunnerWork } from "../src/runner-work";
-import { createAdmission, dispatch } from "../src/scheduler";
+import { createAdmission, dispatch, registerRecoveryJobs } from "../src/scheduler";
 import { copySeededRepo } from "./e2e-harness";
 import { EMPTY_CLOSEOUT_POLICY, tempHome } from "./helpers";
 import { tempStore } from "./pglite";
@@ -38,13 +38,16 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(slots: number, count: number, beforeAssignment?: () => Promise<void>) {
+async function fixture(runners: number, count: number, beforeAssignment?: () => Promise<void>) {
   const pawsRoot = tempHome();
   const origin = join(tempHome(), "origin.git");
   await copySeededRepo({ ".agents/closeout.yaml": EMPTY_CLOSEOUT_POLICY }, origin);
   const { db, close } = await tempStore();
   const { pair, workspace } = await workspaceWithRunners(db);
-  const runnerId = await pair("agentbox", slots, null, "none");
+  const runnerIds: string[] = [];
+  for (let index = 0; index < runners; index++)
+    runnerIds.push(await pair(`agentbox-${index}`, "none"));
+  const runnerId = runnerIds[0]!;
   const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
   const [owner, repo] = REPOSITORY.split("/") as [string, string];
   const jobs = new JobLoop(db, clock, { concurrency: 4, pollMs: 5 });
@@ -55,9 +58,9 @@ async function fixture(slots: number, count: number, beforeAssignment?: () => Pr
     title: `Task ${index + 1}`,
     description: null,
   }));
-  const lease = (runId: string) => ({
+  const lease = (runId: string, onRunner = runnerId) => ({
     runId,
-    runnerId,
+    runnerId: onRunner,
     workspaceId: workspace.id,
     generation: 1,
     runnerFence: 0,
@@ -71,9 +74,11 @@ async function fixture(slots: number, count: number, beforeAssignment?: () => Pr
   const agent = async (options: { runId: string; itemId: string }): Promise<RunAgentResult> => {
     await beforeAssignment?.();
     await db.transaction(function* (q) {
-      if (!(yield* runnerHasCapacitySteps(q, runnerId, Date.now(), options.runId)))
-        throw new RunnerCapacityWait([runnerId]);
-      yield* q.exec(q.orm.insert(q.t.runnerWork).values(lease(options.runId)));
+      let free: string | undefined;
+      for (const id of runnerIds)
+        if (yield* runnerHasCapacitySteps(q, id, Date.now(), options.runId)) free ??= id;
+      if (free === undefined) throw new RunnerCapacityWait(runnerIds);
+      yield* q.exec(q.orm.insert(q.t.runnerWork).values(lease(options.runId, free)));
       yield* applyWorkItemEventSteps(q, options.itemId, "dispatched");
     });
     states.push((await listWorkItems(db)).filter((row) => row.state === "running").length);
@@ -171,7 +176,7 @@ test("a start that finds its runner full stays queued with the wait reason, then
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toContain("dispatched");
 }, 60_000);
 
-test("with two slots and four ready items at most two are ever running", async () => {
+test("with two runners and four ready items at most two are ever running", async () => {
   const { db, states, run, pass } = await fixture(2, 4);
   run();
   await waitFor(
@@ -210,10 +215,17 @@ test("a running item with no runner lease for over two minutes goes back to queu
     now,
   });
 
-  await dispatch(db, { now: now + 60_000 });
+  const clock = new FakeClock(now);
+  const jobs = new JobLoop(db, clock);
+  await registerRecoveryJobs(jobs, () => {});
+  clock.advance(60_000);
+  expect(await jobs.tick(["work.recovery"])).not.toBeNull();
+  await dispatch(db, { now: clock.now() });
   expect((await getWorkItem(db, item.id))?.state).toBe("running");
 
-  await dispatch(db, { now: now + 121_000 });
+  clock.advance(61_000);
+  expect(await jobs.tick(["work.recovery"])).not.toBeNull();
+  await dispatch(db, { now: clock.now() });
   expect((await getWorkItem(db, item.id))?.state).toBe("queued");
   expect((await dispatchedEvents(db, item.id)).map((row) => row.event)).toEqual([
     "dispatched",
@@ -226,7 +238,7 @@ test("queued assignment commits placement.startedSteps before dispatched without
   const { db, close } = await tempStore();
   cleanups.push(close);
   const { workspace, pair, queue } = await workspaceWithRunners(db);
-  const runnerId = await pair("agentbox", 1, [REPOSITORY]);
+  const runnerId = await pair("agentbox");
   await queue("a");
   const run = await insertRun(db, { itemId: "a", now: NOW, status: "active" });
   await seed(db, (q) =>
@@ -309,7 +321,7 @@ test("a placement race during queued assignment rolls back runner work and leave
   const { db, close } = await tempStore();
   cleanups.push(close);
   const { workspace, pair, queue } = await workspaceWithRunners(db);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   await queue("b");
   const run = await insertRun(db, { itemId: "b", now: NOW, status: "active" });
   await seed(db, (q) =>

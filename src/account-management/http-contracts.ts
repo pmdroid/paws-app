@@ -54,12 +54,14 @@ const list = z.object({
   canManage: z.literal(true),
   admin: flag,
   offAgents: z.array(text),
+  requirements: z.record(RunnerAgentIdSchema, z.enum(["subscription", "api_key", "either"])),
   accounts: z.array(account),
   providers: z.array(provider),
   plugins: z.array(plugin).optional(),
 });
 const payer = z.enum(["member", "workspace"]);
 const path = "/api/runners/agent-accounts";
+const payerPath = "/api/runners/agent-accounts/payer";
 const ok = z.object({ ok: z.literal(true) });
 const errors = {
   400: errorBody,
@@ -69,8 +71,8 @@ const errors = {
   500: errorBody,
   503: errorBody,
 };
-const personal = path + "/provider-keys/:provider";
-const workspace = path + "/workspace/provider-keys/:provider";
+const personal = "/api/runners/agent-accounts/provider-keys/:provider";
+const workspace = "/api/runners/agent-accounts/workspace/provider-keys/:provider";
 const pastedKey = z.strictObject({ key: text.trim().regex(/^\S{1,512}$/) });
 const keyErrors = { 400: errorBody, 503: errorBody };
 const save = { 200: ok, ...keyErrors, 404: errorBody, 409: errorBody };
@@ -97,7 +99,7 @@ export const accountContracts = {
   }),
   payer: route({
     method: "GET",
-    path: path + "/payer",
+    path: payerPath,
     summary: "Read who pays for work",
     responses: {
       200: z.object({ payer, machines: flag.optional(), keys: z.array(provider).optional() }),
@@ -107,7 +109,7 @@ export const accountContracts = {
   }),
   setPayer: route({
     method: "PUT",
-    path: path + "/payer",
+    path: payerPath,
     summary: "Choose who pays for work",
     request: z.strictObject({ payer, from: payer.optional() }),
     responses: {
@@ -120,27 +122,27 @@ export const accountContracts = {
   }),
   extraUsage: route({
     method: "PUT",
-    path: path + "/:id/extra-usage",
+    path: "/api/runners/agent-accounts/:id/extra-usage",
     summary: "Allow or disable extra usage",
     request: z.strictObject({ extraUsage: flag }),
     responses: { 200: ok, ...errors },
   }),
   enabled: route({
     method: "PUT",
-    path: path + "/:id/enabled",
+    path: "/api/runners/agent-accounts/:id/enabled",
     summary: "Enable or disable an account",
     request: z.strictObject({ enabled: flag }),
     responses: { 200: ok, ...errors },
   }),
   remove: route({
     method: "DELETE",
-    path: path + "/:id",
+    path: "/api/runners/agent-accounts/:id",
     summary: "Remove an agent account",
     responses: { 200: ok.extend({ revoked: z.literal(false).optional() }), ...errors },
   }),
   notice: route({
     method: "POST",
-    path: path + "/:id/notice",
+    path: "/api/runners/agent-accounts/:id/notice",
     summary: "Accept the sign-in notice",
     responses: {
       200: ok.extend({ acceptedBy: text, acceptedAt: timestamp }),
@@ -153,13 +155,13 @@ export const accountContracts = {
   }),
   signIn: route({
     method: "POST",
-    path: path + "/:id/sign-in",
+    path: "/api/runners/agent-accounts/:id/sign-in",
     summary: "Explain the sign-in method for an account",
     responses: errors,
   }),
   poll: route({
     method: "GET",
-    path: path + "/:id/device",
+    path: "/api/runners/agent-accounts/:id/device",
     summary: "Check device sign-in progress",
     responses: {
       200: z.object({ state: z.enum(["pending", "signed-in", "denied", "expired"]) }),
@@ -168,20 +170,20 @@ export const accountContracts = {
   }),
   signOut: route({
     method: "DELETE",
-    path: path + "/:id/credential",
+    path: "/api/runners/agent-accounts/:id/credential",
     summary: "Sign out an account",
     responses: { 200: ok.extend({ revoked: z.literal(false).optional() }), ...errors },
   }),
   token: route({
     method: "PUT",
-    path: path + "/:id/token",
+    path: "/api/runners/agent-accounts/:id/token",
     summary: "Complete sign-in with a pasted token",
     request: z.strictObject({ token: text.trim().min(1).max(512) }),
     responses: { 200: ok, ...errors },
   }),
   finish: route({
     method: "PUT",
-    path: path + "/:id/browser-sign-in",
+    path: "/api/runners/agent-accounts/:id/browser-sign-in",
     summary: "Complete browser sign-in",
     request: z.strictObject({ address: text.trim().min(1).max(4096) }),
     responses: { 200: ok, ...errors, 409: consent },

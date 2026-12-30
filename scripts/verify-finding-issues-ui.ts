@@ -141,7 +141,8 @@ try {
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/issues/ENG-100`);
       const openReview = async () => {
         await showIssueView(page, "detailed");
-        await page.locator(".issue-actions-menu summary").click();
+        if (await page.locator(".work-details-open").isVisible())
+          await page.locator(".work-details-open").click();
         await page.getByRole("button", { name: "Run history" }).click();
       };
       await openReview();

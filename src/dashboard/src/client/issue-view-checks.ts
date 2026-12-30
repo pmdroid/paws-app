@@ -21,7 +21,7 @@ import {
   type CloseoutView,
 } from "./closeout";
 import { liveCheckDetails } from "./closeout-activity";
-import { RULECHECK_RESULT_ID } from "../rulecheck-report";
+import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import { renderRecordedRulecheck } from "./rulecheck-result";
 import { evidencePageHref } from "./evidence";
 import {
@@ -36,13 +36,14 @@ import {
   type KeptDecision,
   type ProgressStep,
 } from "./issue-progress";
-import { ciRunsRail } from "./issue-ci";
+import { ciRunsRail, ciFailedWhilePending } from "./issue-ci";
 
 export interface IssueChecksContext {
   head: string | null;
   evidence: readonly StatusEvidence[];
   decisionHref: string;
   decisions?: readonly KeptDecision[];
+  ciRuns?: IssueDetailResponse["ciRuns"];
 }
 
 const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
@@ -58,7 +59,7 @@ const GLYPHS: Record<CheckProgressKind, Parameters<typeof detailGlyph>[0]> = {
 function label(check: StatusCheck) {
   if (check.kind === "verify") return check.command || check.id;
   if (check.id === "test") return "Tests";
-  if (check.id === RULECHECK_RESULT_ID) return "Rulecheck";
+  if (check.id === RULECHECK_RESULT_ID) return RULECHECK_RESULT_LABEL;
   if (check.id === "independent-review") return "Independent review";
   if (check.id === "security-review") return "Security review";
   return check.id;
@@ -166,11 +167,7 @@ export function issueViewChecks(
   const commit = attempt.headSha ? ` <code>${esc(attempt.headSha.slice(0, 7))}</code>` : "";
   const count = passCount(all.map(({ progress }) => progress.kind));
   const key = `closeout:${verdict.itemId}:${attempt.number}`;
-  const expanded = sectionOpen(
-    view,
-    key,
-    !context.decisionHref && (active.length > 0 || failed.length > 0 || Boolean(chosen)),
-  );
+  const expanded = sectionOpen(view, key, Boolean(view.linkedChecks || chosen));
   const state =
     !failed.length && active.some((check) => check.state === "running") ? "Running" : "";
   const heading = checkHeading(
@@ -181,11 +178,14 @@ export function issueViewChecks(
       ? `Attempt ${attempt.number} of ${verdict.maxAttempts}${commit ? " ·" + commit : ""}`
       : "",
   );
+  const warning = ciFailedWhilePending(context.ciRuns, attempt)
+    ? '<p class="issue-fold-note" role="status">CI failed for this commit while tests are pending.</p>'
+    : "";
   const list = rows ? `<div role="list" class="issue-folds">${rows}</div>` : "";
   const body = liveOutput
     ? `<div class="issue-check-stream">${list}<div id="issue-live-output">${liveOutput}</div></div>`
     : list;
-  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2><div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
+  return `<section id="issue-closeout" class="issue-checks-group" data-closeout-item="${esc(verdict.itemId)}" aria-labelledby="issue-closeout-heading"><h2 id="issue-closeout-heading">${heading}</h2>${warning}<div id="issue-closeout-body"${!expanded ? " hidden" : ""}>${attempts}${body}${keptDecisionsList(context.decisions ?? [])}</div></section>`;
 }
 
 function checkHeading(key: string, expanded: boolean, status: string, revision = ""): string {
@@ -288,14 +288,10 @@ export function issueChecks(input: ChecksInput): { main: string; rail: string; a
     ? agentChecksGroup(snapshot.agentChecks ?? [], snapshot.generatedAt, input.open)
     : "";
   const closeout = verdict
-    ? issueViewChecks(
-        verdict,
-        input.view,
-        input.engineUrl,
-        snapshot.generatedAt,
-        detailed,
-        input.context,
-      )
+    ? issueViewChecks(verdict, input.view, input.engineUrl, snapshot.generatedAt, detailed, {
+        ...input.context,
+        ciRuns: snapshot.ciRuns,
+      })
     : "";
   const group = (html: string) => (html ? `<div class="issue-checks">${html}</div>` : "");
   const settled = item.state === "merged" || item.state === "completed";

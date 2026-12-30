@@ -1,3 +1,4 @@
+import { pickUpWork } from "../../test/pickup";
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { JOB_KIND, MAX_TRANSIENT_RETRIES, type Checkpoint } from "../core";
@@ -15,10 +16,10 @@ import {
   listJobs,
   markRun,
   recoverOnStartup,
-  requeueOrphanedWork,
   restartHold,
   saveCheckpoint,
   setCurrentRun,
+  setJournalSink,
   type Db,
 } from "./index";
 import { seed, withoutForeignKeys } from "../../test/pglite-fixtures";
@@ -106,7 +107,7 @@ describe("follow-up after an expired runner lease", () => {
     });
     expect(job!.runAt).toBeGreaterThan(at);
     expect(job!.runAt - at).toBeLessThan(ORPHAN_GRACE_MS);
-    expect(await requeueOrphanedWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
+    expect(await pickUpWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
     expect(await closeExpiredRunnerLeases(db, at + 1)).toEqual([]);
     expect(await pending(db)).toHaveLength(1);
   });
@@ -280,7 +281,7 @@ describe("follow-up after an expired runner lease", () => {
     expect(await restartHold(db, held)).not.toBeNull();
     expect((await pending(db)).map((job) => job.queue)).toEqual(["item.ask"]);
     expect(await recoverOnStartup(db, at + 1)).toEqual([{ type: "ask_restart" }]);
-    expect(await requeueOrphanedWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
+    expect(await pickUpWork(db, at + ORPHAN_GRACE_MS + 1)).toEqual([]);
     expect((await pending(db)).map((job) => job.queue)).toEqual(["item.ask"]);
   });
 
@@ -302,9 +303,17 @@ describe("follow-up after an expired runner lease", () => {
     await exec(
       "CREATE TRIGGER fail_follow_up BEFORE INSERT ON job FOR EACH ROW EXECUTE FUNCTION fail_follow_up()",
     );
-    await expect(closeExpiredRunnerLeases(db, START + PAST)).rejects.toMatchObject({
-      cause: { message: "follow-up refused" },
-    });
+    const lines: string[] = [];
+    const restore = setJournalSink((line) => lines.push(line));
+    try {
+      expect(await closeExpiredRunnerLeases(db, START + PAST)).toEqual([]);
+    } finally {
+      restore();
+    }
+    expect(lines.filter((line) => line.includes("follow-up refused"))).toEqual([
+      expect.stringContaining("item=item operation=runner.leases"),
+    ]);
+    expect(await pending(db)).toEqual([]);
     expect((await getWorkItem(db, "item"))?.state).toBe("running");
     expect((await getRun(db, run.id))?.status).toBe("active");
     expect((await runnerWork(db, run.id))?.endedAt).toBeNull();

@@ -7,10 +7,9 @@ type SettingSource = "paws.yaml" | "default";
 
 export async function repositoryDescriptionLine(
   repository: string,
-  saved?: string,
   readConfig?: RepositoryConfigReader,
 ) {
-  const text = (await readConfig?.(repository))?.description ?? saved;
+  const text = (await readConfig?.(repository))?.description;
   return text ? `${repository}: ${text.replace(/\s*[\r\n]+\s*/g, " ")}` : repository;
 }
 
@@ -35,7 +34,7 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
   const config = file?.error === undefined ? file : undefined;
   return {
     ruleMode: resolve<RuleMode>(config?.rulecheck?.mode, "shadow"),
-    closeoutTest: resolve<"runner" | "ci">(config?.closeout?.test, "runner"),
+
     agents: { reviewer: config?.agents?.reviewer ?? null },
   };
 }
@@ -43,6 +42,7 @@ export function resolveRepositorySettings(file: RepositoryConfig | undefined) {
 export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefined) {
   const merge = file?.error === undefined ? file?.merge : undefined;
   return {
+    ...(merge?.readyForReview ? { readyForReview: merge.readyForReview } : {}),
     packages: merge?.packages ?? [],
     parallelFiles: merge?.parallelFiles ?? [],
     highRiskPaths: merge?.highRiskPaths ?? [],

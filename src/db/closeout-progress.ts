@@ -1,5 +1,20 @@
-import { and, desc, eq, inArray, isNotNull, isNull, max, min, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  max,
+  min,
+  ne,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { Q, Steps, Db } from "./db";
+import { getWorkItemSteps, recordCloseoutResultSteps } from "./items";
 import type * as pgSchema from "./schema-pg";
 
 export const CLOSEOUT_OUTPUT_CAP_BYTES = 64 * 1024;
@@ -94,7 +109,31 @@ export type CloseoutProgressRecord = CloseoutProgressIdentity & {
 type ProgressRow = typeof pgSchema.closeoutProgress.$inferSelect;
 type StepRow = typeof pgSchema.closeoutStep.$inferSelect;
 
+export function* stopRunningCloseoutSteps(
+  q: Q,
+  itemId: string,
+  now: number,
+  reason: string,
+  only?: SQL,
+) {
+  const { closeoutProgress: progress, closeoutStep: step } = q.t;
+  const rows = q.orm.select({ id: progress.id }).from(progress).where(eq(progress.itemId, itemId));
+  yield* q.exec(
+    q.orm
+      .update(step)
+      .set({
+        state: "blocked",
+        detail: `Stopped: ${reason}`,
+        finishedAt: now,
+        liveTail: null,
+        liveAt: null,
+      })
+      .where(and(inArray(step.progressId, rows), eq(step.state, "running"), only)),
+  );
+}
+
 export function* supersedeCloseoutProgressSteps(q: Q, itemId: string, now: number) {
+  yield* stopRunningCloseoutSteps(q, itemId, now, "Closeout was superseded.");
   const { closeoutProgress: progress } = q.t;
   yield* q.exec(
     q.orm
@@ -141,6 +180,14 @@ export function* ensureCloseoutProgressSteps(
 ) {
   const { closeoutProgress } = q.t;
   const id = progressKey(itemId, identity);
+  if (reset)
+    yield* stopRunningCloseoutSteps(
+      q,
+      itemId,
+      now,
+      "A new Closeout began.",
+      ne(q.t.closeoutStep.progressId, id),
+    );
   yield* q.exec(
     q.orm
       .insert(closeoutProgress)
@@ -189,6 +236,8 @@ export function* upsertCloseoutStepSteps(
   step: CloseoutStepWrite,
   now: number,
 ) {
+  const result = step.state === "passed" || step.state === "failed";
+  const item = result ? yield* getWorkItemSteps(q, itemId, true) : null;
   const { closeoutStep } = q.t;
   const progressId = yield* ensureCloseoutProgressSteps(q, itemId, identity, now, false);
   const key = and(eq(closeoutStep.progressId, progressId), eq(closeoutStep.stepId, step.id));
@@ -201,6 +250,7 @@ export function* upsertCloseoutStepSteps(
           attempt: closeoutStep.attempt,
           state: closeoutStep.state,
           startedAt: closeoutStep.startedAt,
+          finishedAt: closeoutStep.finishedAt,
           findings: closeoutStep.findings,
           truncated: closeoutStep.truncated,
           durationMs: closeoutStep.durationMs,
@@ -220,6 +270,14 @@ export function* upsertCloseoutStepSteps(
   const ordinal = step.ordinal >= 0 ? step.ordinal : (existing?.ordinal ?? 0);
   const startedAt = startedAtFor(existing, step);
   const attempt = step.attempt > 0 ? step.attempt : (existing?.attempt ?? step.attempt);
+  if (result && existing && attempt < existing.attempt) return null;
+  const replay =
+    result &&
+    existing?.attempt === attempt &&
+    (existing.state === "passed" || existing.state === "failed");
+  const finishedAt = replay ? existing.finishedAt : step.finishedAt;
+  if (item && !replay && finishedAt !== null)
+    yield* recordCloseoutResultSteps(q, item, identity.head, finishedAt);
   const findings = findingsFor(existing, step);
   const rerun = step.state === "running" || step.state === "pending";
   const durationMs = step.durationMs ?? (rerun ? null : (existing?.durationMs ?? null));
@@ -240,7 +298,7 @@ export function* upsertCloseoutStepSteps(
     attempt,
     timeoutSeconds: step.timeoutSeconds,
     startedAt,
-    finishedAt: step.finishedAt,
+    finishedAt,
     exitCode: step.exitCode,
     timedOut: step.timedOut ? 1 : 0,
     timeoutReason: step.timeoutReason,
@@ -948,7 +1006,6 @@ export function* applyRunnerCloseoutStepSteps(
   now: number,
 ) {
   if (step.kind !== "setup" && step.kind !== "command") return;
-  if (step.type === "finished" && step.state === "cancelled") return;
   const { closeoutProgress, closeoutStep } = q.t;
   const open = yield* q.one(
     q.orm
@@ -965,6 +1022,20 @@ export function* applyRunnerCloseoutStepSteps(
       .limit(1),
   );
   if (open === undefined) return;
+  if (step.type === "finished" && step.state === "cancelled") {
+    yield* stopRunningCloseoutSteps(
+      q,
+      itemId,
+      now,
+      "The runner cancelled the command.",
+      and(
+        eq(closeoutStep.progressId, open.id),
+        eq(closeoutStep.stepId, step.id),
+        eq(closeoutStep.attempt, step.attempt),
+      ),
+    );
+    return;
+  }
   if (step.type === "output") {
     yield* q.exec(
       q.orm
@@ -981,6 +1052,10 @@ export function* applyRunnerCloseoutStepSteps(
     );
     return;
   }
+  const item =
+    step.type === "finished" && (step.state === "passed" || step.state === "failed")
+      ? yield* getWorkItemSteps(q, itemId, true)
+      : null;
   const last = yield* q.one(
     q.orm
       .select({ ordinal: max(closeoutStep.ordinal) })
@@ -1010,7 +1085,7 @@ export function* applyRunnerCloseoutStepSteps(
           failedTests: step.failedTests ?? null,
           testSelection: step.testSelection ?? null,
         };
-  yield* q.exec(
+  const applied = yield* q.one(
     q.orm
       .insert(closeoutStep)
       .values({
@@ -1026,9 +1101,23 @@ export function* applyRunnerCloseoutStepSteps(
       .onConflictDoUpdate({
         target: [closeoutStep.progressId, closeoutStep.stepId],
         set: { ...values, liveTail: null, liveAt: null },
-      }),
+        setWhere: or(
+          lt(closeoutStep.attempt, step.attempt),
+          and(
+            eq(closeoutStep.attempt, step.attempt),
+            inArray(
+              closeoutStep.state,
+              step.type === "started" ? ["pending"] : ["pending", "running"],
+            ),
+          ),
+        ),
+      })
+      .returning({ id: closeoutStep.stepId }),
   );
+  if (!applied) return;
+  if (item) yield* recordCloseoutResultSteps(q, item, head, now);
   yield* q.exec(
     q.orm.update(closeoutProgress).set({ updatedAt: now }).where(eq(closeoutProgress.id, open.id)),
   );
+  return true;
 }

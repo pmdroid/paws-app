@@ -8,7 +8,7 @@ import type {
   StatusSessionTimeline,
   StatusRun,
 } from "../contract";
-import { clock24, esc } from "./format";
+import { clock24, esc, decisionNote } from "./format";
 import { feedDiff, feedEntry, feedFold, feedKind } from "./issue-feed";
 import type { IssueStatusKind } from "./issue-status";
 import {
@@ -93,6 +93,17 @@ function entryHtml(
   const time = Number.isNaN(Date.parse(entry.at))
     ? ""
     : `<time datetime="${esc(entry.at)}" title="${esc(entry.at)}">${esc(clock24(entry.at))}</time>`;
+  if (!body && key.startsWith("session:") && entry.kind === "thought") {
+    const note = decisionNote(entry.text);
+    if (note)
+      return feedEntry({
+        icon: "note",
+        title: "Note",
+        time,
+        body: `<p class="issue-feed-text">${note}</p>`,
+        kind: entry.kind,
+      });
+  }
   const title = esc(
     entry.kind === "thought" && input.run?.agent
       ? pastAgentName(input.run.agent)

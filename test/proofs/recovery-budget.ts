@@ -35,7 +35,7 @@ export default {
   },
   async run(proof) {
     const { pair, workspace, userId } = await workspaceWithRunners(proof.store);
-    runnerId = await pair("Fixture", 2, null);
+    runnerId = await pair("Fixture");
     await seed(proof.store, (q) => q.orm.delete(q.t.workspaceRepository));
     await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const waiting = await proof.waitFor(

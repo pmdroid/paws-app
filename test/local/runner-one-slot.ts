@@ -1,0 +1,171 @@
+import { acceptedBundles } from "../run-bundle-fake";
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openDatabase } from "../../src/runner-journal";
+import { readRunnerJob } from "../../src/runner-execution";
+import { openRunnerRuntime } from "../../src/runner-runtime";
+import type { RunnerCommand } from "../../src/runner-protocol";
+import { waitFor } from "../wait-for";
+import { sourceRepository } from "./source-repository";
+
+export async function probeOneSlot(root: string) {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const home = join(root, "runner");
+  mkdirSync(home, { mode: 0o700 });
+  const spool = {
+    root: join(home, "spool"),
+    runnerUid: process.getuid!(),
+  };
+  mkdirSync(spool.root, { mode: 0o700 });
+  chmodSync(spool.root, 0o700);
+  const source = sourceRepository(home);
+  const now = Date.now();
+  const paired = {
+    phase: "paired" as const,
+    runnerId: "runner",
+    workspaceId: "workspace",
+    fingerprint: "fixture",
+    expiresAt: now + 3_600_000,
+  };
+  const commands: RunnerCommand[] = Array.from({ length: 2 }, (_, i) => ({
+    id: `command-${i}`,
+    type: "run",
+    runId: `run-${i}`,
+    itemId: `item-${i}`,
+    generation: 1,
+    runnerId: "runner",
+    workspaceId: "workspace",
+    issuedAt: now,
+    expiresAt: now + 60_000,
+    repository: source.repository,
+    profile: { agent: "claude", model: null },
+    prompt: `Independent request ${i}`,
+  }));
+  let pending = [...commands];
+  const starts = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
+  const stopped: string[] = [];
+  const runtime = await openRunnerRuntime({
+    root: home,
+    repositoryRoot: join(home, "repositories"),
+    home,
+    spool,
+    networkGit: source.networkGit,
+    results: {
+      root: join(home, "results"),
+      runnerUid: process.getuid!(),
+    },
+    broker: {
+      async start(id) {
+        const barrier = Promise.withResolvers<void>();
+        starts.set(id, barrier);
+        await barrier.promise;
+        return { alreadyAdmitted: false };
+      },
+      async stop(id) {
+        stopped.push(id);
+      },
+    },
+    daemon: {
+      ...acceptedBundles(),
+      status: () => paired,
+      async heartbeat() {
+        return {
+          leases: commands.map((command) => ({
+            runId: "runId" in command ? command.runId : "",
+            generation: 1,
+            expiresAt: now + 60_000,
+          })),
+          fenced: [],
+        };
+      },
+      async pollCommands() {
+        return { commands: pending, rejected: [] };
+      },
+      pendingCommands: () => pending,
+      async acknowledgeCommand(id) {
+        pending = pending.filter((command) => command.id !== id);
+      },
+      async issueRunGrant() {
+        return { token: Buffer.alloc(32, 1).toString("base64url"), expiresAt: now + 60_000 };
+      },
+      async sendEvent({ event }) {
+        if (event.type === "preparation") return { duplicate: false };
+        throw new Error("A held worker cannot publish events");
+      },
+      async answers() {
+        return { answers: [] };
+      },
+      async postResult() {
+        throw new Error("A held worker cannot complete");
+      },
+      async uploadTranscript() {
+        throw new Error("A held worker has no transcript");
+      },
+      async finishTranscript() {
+        throw new Error("A held worker has no transcript");
+      },
+      async uploadArtifact() {
+        throw new Error("A held worker has no artifact");
+      },
+    },
+  });
+  let observations;
+  try {
+    await runtime.tick();
+    await waitFor(() => starts.size >= 1, { what: "the first job to start" });
+    assert.equal(starts.size, 1);
+    assert.equal(pending.length, 1);
+    const paths = readdirSync(spool.root);
+    assert.equal(paths.length, 1);
+    const [firstId, barrier] = [...starts.entries()][0]!;
+    const command = readRunnerJob(spool, firstId).command;
+    assert("runId" in command && "generation" in command);
+    pending.unshift({
+      ...command,
+      id: "cancel-first",
+      type: "cancel",
+      runId: command.runId,
+      generation: command.generation,
+    });
+    barrier.resolve();
+    await runtime.tick();
+    await waitFor(() => starts.size > 1, { what: "the freed slot to start" });
+    assert.equal(starts.size, 2);
+    assert.deepEqual(stopped, [firstId]);
+    const db = openDatabase(join(home, "executions.db"));
+    try {
+      assert.equal(
+        (
+          db.query("SELECT count(*) AS n FROM execution WHERE phase='interrupted'").get() as {
+            n: number;
+          }
+        ).n,
+        1,
+      );
+      assert.equal(
+        (
+          db.query("SELECT count(*) AS n FROM execution WHERE phase='preparing'").get() as {
+            n: number;
+          }
+        ).n,
+        1,
+      );
+    } finally {
+      db.close();
+    }
+    observations = { simultaneousAdmissions: paths.length, cancelledSlotReused: true };
+  } finally {
+    const stopping = runtime.stop();
+    for (const barrier of starts.values()) barrier.resolve();
+    await stopping;
+  }
+  writeFileSync(join(root, "observations.json"), JSON.stringify(observations, null, 2));
+  return observations;
+}
+
+if (import.meta.main) {
+  const root = process.argv[2];
+  if (!root) throw new Error("Pass a disposable evidence directory");
+  console.log(JSON.stringify(await probeOneSlot(root)));
+}

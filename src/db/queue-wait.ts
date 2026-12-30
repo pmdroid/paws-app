@@ -1,46 +1,6 @@
-import { and, asc, eq, ne, sql } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import type { Db, Q, Steps } from "./db";
 import type { QueueWaitingFor } from "./runner-verdicts";
-
-export function queueWaitSince(
-  db: Db,
-  itemId: string,
-  version: number,
-  now: number,
-): Promise<number> {
-  return db.run(function* (q) {
-    const { itemWait } = q.t;
-    yield* q.exec(
-      q.orm
-        .insert(itemWait)
-        .values({ itemId, kind: "queue", version, since: now })
-        .onConflictDoUpdate({
-          target: [itemWait.itemId, itemWait.kind],
-          set: { version, since: now },
-          setWhere: ne(itemWait.version, sql`excluded.version`),
-        }),
-    );
-    const row = yield* q.one(
-      q.orm
-        .select({ since: itemWait.since })
-        .from(itemWait)
-        .where(and(eq(itemWait.itemId, itemId), eq(itemWait.kind, "queue"))),
-    );
-    return row!.since;
-  });
-}
-
-/* Why: Forget when an item began waiting for a slot, so its start timeout counts from the next
- * wait.
- */
-export function clearQueueWait(db: Db, itemId: string): Promise<void> {
-  return db.run(function* (q) {
-    const { itemWait } = q.t;
-    yield* q.exec(
-      q.orm.delete(itemWait).where(and(eq(itemWait.itemId, itemId), eq(itemWait.kind, "queue"))),
-    );
-  });
-}
 
 export type QueuePosition = {
   itemId: string;

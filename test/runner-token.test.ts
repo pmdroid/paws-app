@@ -436,7 +436,6 @@ test("a daemon's journal, status and errors never hold its token", async () => {
     root: join(p.root, "daemon"),
     controlPlaneUrl: `https://localhost:${p.ports.runners}`,
     serverCa: SERVER_TLS.cert,
-    allowedRepositories: [],
   });
   cleanups.push(() => daemon.close());
   const status = await daemon.enroll("Daemon", code);

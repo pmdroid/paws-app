@@ -68,7 +68,6 @@ for (const failure of ["hung", "rejected"] as const)
       repositoryRoot: join(root, "repositories"),
       home: root,
       networkGit,
-      concurrency: 1,
       stopWaitMs: 2_000,
       cleanupAttemptMs: 40,
       cleanupRetryMs: 10,
@@ -106,7 +105,7 @@ for (const failure of ["hung", "rejected"] as const)
           };
         },
         async pollCommands() {
-          return { commands, rejected: [], deniedRepositories: [] };
+          return { commands, rejected: [] };
         },
         pendingCommands: () => commands,
         async acknowledgeCommand(id) {

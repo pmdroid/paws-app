@@ -23,17 +23,35 @@ const folderView = ({ id, name, branch }: LocalRepository) => ({ id, name, branc
 export async function handleLocalRepositoriesRequest(
   request: Request,
   options: {
-    folders: Pick<LocalRepositories, "browse" | "register" | "remove"> | undefined;
+    folders:
+      | (Pick<LocalRepositories, "browse" | "register" | "remove"> &
+          Partial<Pick<LocalRepositories, "list" | "inspect">>)
+      | undefined;
     principal: WorkspacePrincipal | undefined;
     session?: WorkspaceSession | undefined;
   },
 ): Promise<Response> {
   const { folders, principal, session } = options;
   const [, id] = new URL(request.url).pathname.split(`${LOCAL_REPOSITORIES_PATH}/`);
+  if (id === undefined && request.method === "GET") {
+    if (!principal) return send(routes.list, 401, { error: "Sign in to Paws." });
+    const listed = principal.role === "admin" ? await folders?.list?.(principal.workspaceId) : null;
+    return listed
+      ? send(routes.list, 200, { folders: listed })
+      : send(routes.list, 403, { error: "Only the owner of a local Paws can list its folders." });
+  }
+  const inspecting = request.method === "PUT" ? routes.apply : routes.inspect;
   const contract =
-    id === undefined ? routes.register : id === BROWSE ? routes.browse : routes.remove;
+    id === "inspect"
+      ? inspecting
+      : id === undefined
+        ? routes.register
+        : id === BROWSE
+          ? routes.browse
+          : routes.remove;
   if (principal === undefined) return send(contract, 401, { error: "Sign in to Paws." });
-  const allowed = id === undefined || id === BROWSE ? "POST" : "DELETE";
+  const allowed =
+    id === "inspect" ? inspecting.method : id === undefined || id === BROWSE ? "POST" : "DELETE";
   if (request.method !== allowed)
     return new Response(null, { status: 405, headers: { allow: allowed } });
   if (session !== undefined && !validWorkspaceCsrf(request, session))
@@ -42,6 +60,25 @@ export async function handleLocalRepositoriesRequest(
     return send(contract, 403, { error: "Only the owner of a local Paws can change its folders." });
   const { workspaceId, userId } = principal;
   const actor = { workspaceId, userId };
+  if (id === "inspect") {
+    if (!folders.inspect)
+      return send(inspecting, 403, { error: "Folder inspection is not available." });
+    const input =
+      request.method === "PUT"
+        ? await readBody(routes.apply, request, MAX_BODY).catch(() => null)
+        : await readBody(routes.inspect, request, MAX_BODY).catch(() => null);
+    if (!input) return send(inspecting, 400, { error: "Choose a local Git folder." });
+    try {
+      const result = await folders.inspect(input, request.signal);
+      return result.ok
+        ? send(inspecting, 200, result)
+        : send(inspecting, 400, { error: result.message });
+    } catch (error) {
+      if (error instanceof ContractResponseError) throw error;
+      journalCaught(error, "local-repositories.inspect", null);
+      return send(inspecting, 500, { error: "Paws couldn't inspect this folder. Try again." });
+    }
+  }
   if (id === BROWSE) {
     const body = await readBody(routes.browse, request, MAX_BODY).catch(() => null);
     if (body === null) return send(contract, 400, { error: "Send the folder's path as JSON." });

@@ -61,9 +61,12 @@ describe("transition", () => {
       ok: true,
       to: "failed",
     });
-    expect(transition("merge_queue", "work_failed")).toMatchObject({ ok: true, to: "failed" });
-    for (const state of WORK_ITEM_STATES.filter((candidate) => candidate !== "merge_queue"))
-      expect(transition(state, "work_failed").ok).toBe(false);
+    for (const state of WORK_ITEM_STATES) {
+      const failure = transition(state, "work_failed");
+      if (state === "queued" || state === "merge_queue")
+        expect(failure).toMatchObject({ ok: true, to: "failed" });
+      else expect(failure.ok).toBe(false);
+    }
   });
 
   test("rejects an edge the table does not list", () => {

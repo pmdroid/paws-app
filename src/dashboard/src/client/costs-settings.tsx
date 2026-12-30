@@ -1,4 +1,4 @@
-import { pluginHref } from "./route";
+import { pluginHref, routeHref } from "./route";
 import { useEffect, useState, type FormEvent } from "react";
 import { readCsrfToken } from "./csrf";
 import { Button } from "./ui/button";
@@ -93,7 +93,7 @@ export function ResourceFeedback({
 }
 
 type Budget = { monthlyUsd: number | null };
-const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
+export const loadBudget = (signal: AbortSignal) => request<Budget>(BUDGET, { signal });
 
 function BudgetForm({ initial }: { initial: Budget }) {
   const [budget, setBudget] = useState(initial.monthlyUsd?.toString() ?? "");
@@ -160,8 +160,19 @@ function MonthlyBudget() {
   );
 }
 
-const chatServices = { slack: "Slack", discord: "Discord", teams: "Microsoft Teams" };
-type ChatService = keyof typeof chatServices;
+type ChatAdapter = {
+  services: { id: string; label: string }[];
+  webhook: { label: string; hint: string };
+};
+type EmailAdapter = {
+  fields: {
+    name: keyof MailServer | "password";
+    label: string;
+    type: "text" | "number" | "email" | "password";
+    hint?: string | undefined;
+  }[];
+};
+type Destination = "chat" | "email";
 type LastAlert = { status: string; error: string | null; at: number } | null;
 type AlertState = { enabled: boolean; last: LastAlert };
 type MailServer = {
@@ -171,13 +182,14 @@ type MailServer = {
   sender: string;
   recipients: string[];
 };
-type Destinations = {
-  chat: (AlertState & { service: ChatService }) | null;
+export type Destinations = {
+  adapters: { chat: ChatAdapter | null; email: EmailAdapter | null };
+  chat: (AlertState & { service: string }) | null;
   email: (AlertState & MailServer) | null;
 };
 const loadDestinations = (signal: AbortSignal) => request<Destinations>(DESTINATIONS, { signal });
 
-function useDestination<K extends keyof Destinations>(kind: K, initial: Destinations) {
+function useDestination<K extends Destination>(kind: K, initial: Destinations) {
   const [saved, setSaved] = useState(initial[kind]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<Message | null>(null);
@@ -205,7 +217,7 @@ function AlertActions({
   onTest,
   onRemove,
 }: {
-  kind: keyof Destinations;
+  kind: Destination;
   saved: AlertState | null;
   changed: boolean;
   onTest: () => void;
@@ -241,9 +253,9 @@ function LastDelivery({ saved }: { saved: AlertState | null }) {
   );
 }
 
-function ChatAlertsForm({ initial }: { initial: Destinations }) {
+function ChatAlertsForm({ initial, adapter }: { initial: Destinations; adapter: ChatAdapter }) {
   const { saved: chat, busy, message, act } = useDestination("chat", initial);
-  const [service, setService] = useState<ChatService>(chat?.service ?? "slack");
+  const [service, setService] = useState(chat?.service ?? adapter.services[0]!.id);
   const [enabled, setEnabled] = useState(chat?.enabled ?? false);
   const [url, setUrl] = useState("");
   const stored = chat?.service === service;
@@ -276,9 +288,9 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
           <NativeSelect
             id="alert-chat-service"
             value={service}
-            onChange={(event) => setService(event.target.value as ChatService)}
+            onChange={(event) => setService(event.target.value)}
           >
-            {Object.entries(chatServices).map(([value, label]) => (
+            {adapter.services.map(({ id: value, label }) => (
               <option key={value} value={value}>
                 {label}
               </option>
@@ -286,8 +298,8 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
           </NativeSelect>
         </SettingsRow>
         <SettingsRow
-          label="Webhook address"
-          hint="Create an incoming webhook in the chat service. Paws never shows the address again."
+          label={adapter.webhook.label}
+          hint={adapter.webhook.hint}
           controlId="alert-chat-url"
         >
           <Input
@@ -315,16 +327,8 @@ function ChatAlertsForm({ initial }: { initial: Destinations }) {
   );
 }
 
-const mailFields = [
-  { name: "host", label: "Mail server", hint: "Paws only sends over TLS.", type: "text" },
-  { name: "port", label: "Port", hint: "Usually 587 or 465.", type: "number" },
-  { name: "user", label: "User name", type: "text" },
-  { name: "password", label: "Password", hint: "Paws never shows it again.", type: "password" },
-  { name: "sender", label: "Sender address", type: "email" },
-  { name: "recipients", label: "Send to", hint: "Separate addresses with commas.", type: "text" },
-] as const;
-
-function EmailAlertsForm({ initial }: { initial: Destinations }) {
+function EmailAlertsForm({ initial, adapter }: { initial: Destinations; adapter: EmailAdapter }) {
+  const mailFields = adapter.fields;
   const { saved: email, busy, message, act } = useDestination("email", initial);
   const [changed, setChanged] = useState(false);
   const [version, setVersion] = useState(0);
@@ -399,6 +403,43 @@ function EmailAlertsForm({ initial }: { initial: Destinations }) {
   );
 }
 
+function MissingAlerts({ kind, initial }: { kind: Destination; initial: Destinations }) {
+  const { saved, busy, message, act } = useDestination(kind, initial);
+  const label = kind === "chat" ? "Chat alerts" : "Email alerts";
+  return (
+    <div className="mb-3">
+      <SettingsRow
+        label={label}
+        hint={
+          saved?.enabled
+            ? "Delivery is paused. Queued alerts will resume when the plugin is available."
+            : "Install and enable this plugin to send budget warnings."
+        }
+      >
+        <a
+          className="text-[var(--accent)] underline"
+          href={routeHref({ view: "workspace", page: "plugins" })}
+        >
+          Open Plugins
+        </a>
+        {saved?.enabled && (
+          <Button
+            type="button"
+            variant="neutral"
+            size="sm"
+            disabled={busy}
+            onClick={() => act("Alerts turned off.", write("PUT", { disable: kind }))}
+          >
+            Turn off
+          </Button>
+        )}
+      </SettingsRow>
+      <Feedback message={message} />
+      <LastDelivery saved={saved} />
+    </div>
+  );
+}
+
 function BudgetAlerts() {
   const { data, message, retry } = useResource(loadDestinations);
   return (
@@ -410,8 +451,16 @@ function BudgetAlerts() {
       </p>
       {data ? (
         <>
-          <ChatAlertsForm initial={data} />
-          <EmailAlertsForm initial={data} />
+          {data.adapters.chat ? (
+            <ChatAlertsForm initial={data} adapter={data.adapters.chat} />
+          ) : (
+            <MissingAlerts kind="chat" initial={data} />
+          )}
+          {data.adapters.email ? (
+            <EmailAlertsForm initial={data} adapter={data.adapters.email} />
+          ) : (
+            <MissingAlerts kind="email" initial={data} />
+          )}
         </>
       ) : (
         <ResourceFeedback message={message} retry={retry} />

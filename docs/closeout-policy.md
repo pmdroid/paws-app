@@ -228,7 +228,27 @@ review_first:
 
 A check with `select` is a test check, and Paws admits test checks onto each runner by size. `resources: { cpus: 4, memory_gb: 8 }` on the check says how many CPUs and how many GB of memory one run of it needs. Both are positive numbers, at most 512 CPUs and 4096 GB, and a test check without `resources` counts as 4 CPUs and 8 GB. A runner's test capacity is its CPU count and memory less 2 CPUs and 4 GB kept for agent turns, or 4 CPUs and 8 GB before it reports them. A test check starts when it and the test checks already running fit that capacity. Otherwise it waits its turn, in the order the checks asked, without using an attempt. A test check larger than the whole capacity waits until no other test check runs on the runner, then runs alone, and its waiting step says so.
 
-Paws reads `closeout.test` from `.agents/paws.yaml` on `origin/main`. The default, `runner`, runs Closeout's `test` check on the runner using the policy's usual test selection. Set `closeout: { test: ci }` to let a broad test check use candidate CI. This requires a CI workflow that runs on pushes to `paws-ci/**`. The pull request's own CI must still pass before Paws can merge.
+### Run a check in pull request CI
+
+Commands run on the VM by default. To use an existing CI job, set `run_in: ci` and give the job's name in `ci`. For example, if your workflow runs **Unit tests** on every pull request, including drafts, add this command to `.agents/closeout.yaml` on main.
+
+```yaml
+specVersion: "0.1"
+items:
+  - id: test
+    kind: command
+    gate: beforePR
+    exec: ["bun", "test"]
+    timeoutSeconds: 600
+    run_in: ci
+    ci: "Unit tests"
+```
+
+The workflow must run on `pull_request` and include draft pull requests. The pattern matches the whole job name. Use `*` to match several jobs, for example `ci: "Unit tests (*)"`. All matching jobs must pass on the exact commit. A skipped, cancelled or missing job cannot pass the check. After 45 minutes you can keep waiting or run the command on the VM for this commit. Remove the old `closeout.test` key from `.agents/paws.yaml`.
+
+When a change needs a CI check, Paws pushes the branch and opens a draft after the agent finishes. The same CI results count for Closeout and the pull request. Fixes go to the same draft. Without a CI check, Paws opens the draft after Closeout. Repositories without draft support get a regular pull request.
+
+Set [`merge.ready_for_review`](configuration.md#pull-requests) in `.agents/paws.yaml` on main to choose when Paws marks drafts ready. By default, Paws waits for Closeout acceptance, green CI and 10 minutes without a comment or push. Drafts stay outside the merge queue. Required reviews and CI still apply after the draft becomes ready.
 
 With `rerun.ci.run: failed`, the fix after failed GitHub CI on a commit Closeout accepted runs only what the failure needs. Each command check whose `ci:` pattern matches a failed CI check runs its `since` command with `{since}` set to that commit, or its `exec` without `since`. The other command checks that passed there are carried when the fix changes none of the files in their `paths`; reviews, evidence and rules run as before. This applies only when Paws recorded the failed CI checks for that commit, every one of them matches a `ci:` pattern, main's policy is the one the commit was verified with, and the checks the turn ran used the same policy. Otherwise every check runs. GitHub CI must still pass on the fixed commit before the merge.
 
@@ -362,7 +382,7 @@ rulecheck:
 limits:
   ci_fix_attempts: 3
   ci_reruns: 1
-  closeout_stall_retries: 1
+  closeout_quiet_minutes: 90
   turn_recoveries: 2
   stop_hook_refusals: 3
   closeout_unavailable: 3
@@ -372,7 +392,7 @@ limits:
 - `description` is optional and accepts 1 to 2,000 characters after trimming. It takes precedence over saved and generated descriptions. To change it, edit the file on `main`.
 - `closeout.check_results` defaults to `poll`. Set it to `notify` to deliver finished checks to the implementer after all runners for the repository support notifications.
 - `vm` is optional. Omit it to use the default VM settings.
-- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev and 10 GB on VM hosts. VM hosts support up to 500 GB and use their configured default when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.
+- `vm.resources` is optional. Each resource is an optional positive number with its own maximum. `cpus` allows up to 64, `memory_gb` up to 256 and `disk_gb` up to 1000. On exe.dev and VM hosts, `disk_gb` sets the VM's disk size, rounded up to a whole GB. The minimum sizes are 25 GB on exe.dev and 10 GB on VM hosts. VM hosts support up to 500 GB and use 30 GB when `disk_gb` is omitted. Boat picks the smallest type that meets the resource request, with fixed disks of 51, 111 or 251 GB.
 - `vm.max` caps the requested issue VM size and `vm.pinned` sets the requested size before applying caps. Both accept optional `cpus` and `memory_gb` with the same ranges as `vm.resources`. A pin above the corresponding cap in the file invalidates the file. Omitted values leave the corresponding resource uncapped or unpinned. Workspace limits still apply.
 - `vm.packages` is optional and accepts up to 100 Debian or Ubuntu package names. Each name must match `^[a-z0-9][a-z0-9+.-]{0,99}$`. Paws installs these packages on issue VMs.
 
@@ -384,7 +404,7 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 | ------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ci_fix_attempts`        | 1–10     | Uses [`PAWS_DEFAULT_CI_FIX_ATTEMPTS`](configuration.md#deployment-defaults), which defaults to 3.                                                                                                                                                      |
 | `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                                                                                                                      |
-| `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                                                                                                                  |
+| `closeout_quiet_minutes` | 15–720   | After 90 minutes without a finished check, a new CI result or a state change, Paws stops Closeout and asks whether to retry or send the work back to the agent. A step still gets its own time limit.                                                  |
 | `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                                                                                                             |
 | `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                                                                                                                                                 |
 | `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                                                                                                                                                  |
@@ -481,3 +501,11 @@ For the implementer, a matching route comes first. Repository profiles take prec
 The first independent review answers up to 20 acceptance points and lists changes outside the request. Set `issueMatch: inform` on a different review to choose it instead. Only one review may enable issue match. Set `issueMatch: off` on the first review to skip the comparison.
 
 With the default `inform`, the answers appear on the work page. With `issueMatch: block`, a missing point sends the work back for changes within the usual review round limit. Unclear or unchecked points and extra changes never block. A member who can see the work can choose **Counts as met** or **Not needed** and undo the decision. A decision follows the exact text through later reviews, even if the points move.
+
+### Try the Rulecheck plugin
+
+Use `paws plugin pack packages/plugin-rulecheck` with the matching Paws source tree and [install the resulting file](plugins.md#install-a-plugin-from-a-file). By default, Paws compares the plugin's interpretation with the saved runner result. It logs disagreements and keeps the existing Closeout decision. It sends no extra scan command. Keep both `rulecheck` and `rulecheck-evaluator` on the runner.
+
+After verifying the application and runner together, set `PAWS_RULECHECK_ADAPTER=required` on the Paws service and restart it. Repositories with rules on the base now need the plugin for a judged result. In enforce mode, a missing or incompatible plugin holds Closeout. Install or update the plugin, enable plugins and retry. For a missing runner result, update the runner to match the Paws release. Shadow mode still reports an unevaluated check without gating on its findings.
+
+To roll back, let active runs finish, unset `PAWS_RULECHECK_ADAPTER`, remove the plugin and restore the previous matching Paws and runner releases. Leave repository modes and baselines in place. Older verdicts remain readable.

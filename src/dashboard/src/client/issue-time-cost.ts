@@ -325,5 +325,5 @@ export function issueTimeCost(
     : "";
   const scope = caption(model, settingUp ? 0 : (item?.intervalsOmitted ?? 0), settingUp);
   const { open, view, itemId } = options;
-  return `<details class="issue-time-cost issue-meter" data-time-scope="issue"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(timeCostToggleKey(itemId, view))}" data-attempt="1" data-open="${open}">${summaryMetrics(totals)}<span class="issue-meter-label">Time &amp; costs</span></summary>${table}<p class="issue-meter-billnote">${esc(billNote(model, totals))}</p>${scope ? `<p class="issue-meter-caption">${esc(scope)}</p>` : ""}</details>`;
+  return `<details class="issue-time-cost issue-meter" data-time-scope="issue"${open ? " open" : ""}><summary data-action="section-toggle" data-item="${esc(timeCostToggleKey(itemId, view))}" data-attempt="1" data-open="${open}">${summaryMetrics(totals)}<span class="issue-meter-label">Usage and costs</span></summary>${table}<p class="issue-meter-billnote">${esc(billNote(model, totals))}</p>${scope ? `<p class="issue-meter-caption">${esc(scope)}</p>` : ""}</details>`;
 }

@@ -1,3 +1,4 @@
+import { rulecheckRunner } from "../plugins";
 import { incrementCounter } from "../metrics";
 import { journalCaught } from "../journal";
 import { readFile } from "node:fs/promises";
@@ -51,6 +52,8 @@ import {
   approvalRules,
   type EvidenceApproval,
   type PublishedEvidence,
+  DraftCiTimeout,
+  DraftConflict,
   type CiSource,
   type CiProvenance,
   type EvidenceRecord,
@@ -315,7 +318,13 @@ async function evaluateUnsealed(input: EvaluateInput): Promise<Evaluation> {
       },
     });
   const runFailed = (error: unknown): Evaluation => {
-    if (input.signal?.aborted || isTransient(error)) throw error;
+    if (
+      input.signal?.aborted ||
+      error instanceof DraftCiTimeout ||
+      error instanceof DraftConflict ||
+      isTransient(error)
+    )
+      throw error;
     journalCaught(error, "run.evaluateUnsealed.run", input.taskId);
     const message = error instanceof Error ? error.message : String(error);
     return failure("blocked", null, message, input.head);
@@ -819,12 +828,7 @@ async function repairFeedback(
   }
   const check = evaluation.rulecheck;
   if (check?.outcome === "findings" && !rulecheckPasses(check, check.mode)) {
-    parts.push(
-      ...check.findings.map(
-        ({ path: file, line, column, ruleId, remediation }) =>
-          `${file}:${line}:${column} [${ruleId}] ${remediation}`,
-      ),
-    );
+    parts.push(...check.findings.map(rulecheckRunner.remediation));
     if (check.findingsOmitted) parts.push(`${check.findingsOmitted} more Rulecheck findings.`);
   }
   return parts.join("\n\n");

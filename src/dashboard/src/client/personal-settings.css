@@ -1,0 +1,411 @@
+.personal-settings #content {
+  max-width: 820px;
+  margin-inline: auto;
+  padding-block: var(--s-3) var(--s-6);
+}
+.personal-settings .adm-header .ov-top {
+  padding: 0;
+  min-height: 48px;
+}
+.personal-settings .adm-person {
+  gap: var(--s-4);
+  padding: var(--s-2) 0 var(--s-4);
+  border-bottom: var(--hair);
+}
+.personal-settings .account-role {
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
+@container (max-width: 600px) {
+  .personal-settings .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+@container (max-width: 490px) {
+  .personal-settings .adm-person {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--s-1) var(--s-3);
+  }
+  .personal-settings .adm-person button {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .personal-settings .account-role {
+    grid-column: 2;
+  }
+  .personal-settings .adm-header .ov-tabs {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--s-2);
+    font-size: var(--t-meta);
+  }
+}
+@container (max-width: 335px) {
+  .personal-settings .adm-header .ov-tabs:has(a:nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--s-3);
+  }
+  .personal-settings .ov-tabs a {
+    min-height: 40px;
+    justify-content: center;
+  }
+}
+
+.personal-settings .account-summary .adm-row {
+  padding-block: var(--s-3);
+}
+.personal-settings .account-summary {
+  border-bottom: var(--hair);
+}
+.personal-settings .appearance-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+  min-height: 30px;
+}
+.personal-settings .appearance-heading h2,
+.personal-settings .appearance-heading .muted-copy {
+  margin: 0;
+}
+.personal-settings .adm-themes {
+  max-width: none;
+}
+.personal-settings .adm-window {
+  height: clamp(80px, 13cqi, 108px);
+}
+
+.personal-settings #workspace-access:not([hidden]) {
+  margin: 0;
+}
+.personal-settings #vm-costs > div {
+  gap: 0;
+}
+.personal-settings #vm-costs .ds-settings-section,
+.personal-settings .account-identity h2 {
+  border: 0;
+  padding: 0;
+  margin: 22px 0 7px;
+  font-size: var(--t-head);
+  font-weight: 600;
+  line-height: 24px;
+  min-height: 28px;
+  letter-spacing: -0.016em;
+}
+.personal-settings .appearance-heading .muted-copy {
+  font-size: var(--t-body);
+  padding: 8px 0;
+  line-height: 1.6;
+}
+.personal-settings #account-settings .ds-setting {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 20px;
+  padding-block: 14px;
+  border-top: var(--hair);
+}
+.personal-settings #account-settings .ds-controls,
+.personal-settings #issue-view-mode,
+.personal-settings #account-settings [data-slot="native-select-wrapper"] {
+  width: 100%;
+  max-width: none;
+}
+.personal-settings #issue-view-mode {
+  height: 34px;
+}
+.personal-settings #vm-costs .ds-setting {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) clamp(175px, 16vw, 300px);
+  gap: 20px;
+  padding-block: 14px;
+  border: 0;
+}
+.personal-settings #vm-costs .ds-setting:where(:has(.ds-controls > div)) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings #vm-costs .ds-setting > :first-child {
+  max-width: 394px;
+}
+.personal-settings #vm-costs .ds-hint,
+.personal-settings #account-settings .ds-hint {
+  line-height: 1.45;
+  margin-top: 4px;
+}
+@container (max-width:600px) {
+  .personal-settings #vm-costs .ds-setting,
+  .personal-settings #account-settings .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+.account-summary .adm-copy {
+  min-width: 0;
+  flex: 1;
+}
+.personal-settings :is(.account-summary, .own-vms) .flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  font-size: var(--t-meta);
+  line-height: 1.4;
+}
+.personal-settings :is(.account-summary, .own-vms) .flag svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+.account-summary .ok {
+  color: var(--ok-text);
+}
+.account-summary .bad {
+  color: var(--bad-text);
+}
+.account-summary .warn {
+  color: var(--wait-text);
+}
+.account-summary .mute,
+.appearance-heading .muted-copy {
+  color: var(--g7);
+}
+.personal-settings .adm-person .adm-copy {
+  flex: 1;
+  min-width: 0;
+}
+.personal-settings .adm-person .adm-copy small {
+  overflow-wrap: anywhere;
+}
+@container (max-width:490px) {
+  .personal-settings .account-summary .adm-row {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) 16px;
+    gap: 4px 10px;
+  }
+  .account-summary .adm-row > svg:first-child {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
+    margin-top: 2px;
+  }
+  .account-summary .adm-copy {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .account-summary .adm-row > .flag {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .account-summary .adm-row > svg:last-child {
+    width: 16px;
+    height: 16px;
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+}
+
+.personal-settings #issue-view-mode-feedback:empty {
+  display: none;
+}
+.personal-settings #account-settings .adm-appearance {
+  padding-bottom: 0;
+}
+.personal-settings #account-settings .ds-controls {
+  align-items: stretch;
+}
+.personal-settings #account-settings select {
+  border-radius: var(--radius-m);
+  padding-right: 30px;
+}
+
+.personal-settings #account-settings .adm-copy b {
+  font-weight: 550;
+}
+.personal-settings #account-settings .appearance-heading h2 {
+  letter-spacing: -0.018em;
+}
+@media (max-width: 600px) {
+  .personal-settings #workspace-signout {
+    min-height: 34px;
+  }
+}
+
+.own-vms {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.own-vms li + li {
+  border-top: var(--hair);
+}
+.own-vms .adm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 16px;
+  color: inherit;
+}
+.own-vms .adm-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 4px;
+}
+.personal-settings #vm-costs .settings-usage strong,
+.own-vms .adm-copy b {
+  font-weight: 550;
+}
+.own-vms .adm-copy small {
+  color: var(--g7);
+}
+.own-vms .flag,
+.own-vms .adm-row > svg {
+  flex: none;
+}
+.own-vms .adm-row:hover b {
+  color: var(--accent-fg);
+}
+.own-vms .ok {
+  color: var(--ok-text);
+}
+.own-vms .bad {
+  color: var(--bad-text);
+}
+.own-vms .warn {
+  color: var(--wait-text);
+}
+.own-vms .accent {
+  color: var(--accent-fg);
+}
+.own-vms .mute {
+  color: var(--g7);
+}
+
+.personal-settings :is(.acct-group, #connections-settings) .ds-settings-section {
+  margin: 22px 0 7px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  font-size: var(--t-head);
+  line-height: 24px;
+  letter-spacing: -0.016em;
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-setting {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) clamp(175px, 16vw, 300px);
+  gap: 20px;
+  padding: 14px 0;
+  border-top: var(--hair);
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-setting > * {
+  min-width: 0;
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-hint {
+  margin-top: 4px;
+  line-height: 1.45;
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-controls {
+  max-width: none;
+  gap: var(--s-2);
+}
+.personal-settings
+  :is(.acct-group, #connections-settings)
+  :where(.acct-panel, form, [data-personal-plugin])
+  .ds-setting:where(:has(.ds-controls > div, .ds-controls > details.personal-token)) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings :is(.acct-group, #connections-settings) .ds-settings-section + .ds-setting,
+.personal-settings
+  :is(.acct-group, #connections-settings)
+  .ds-settings-section
+  + *
+  > .ds-setting:first-child {
+  border-top: 0;
+}
+.personal-settings .acct-group :is(.acct-panel, .acct-message, .acct-row) {
+  padding-inline: 0;
+}
+.personal-settings .acct-group > .acct-message {
+  margin: 0;
+  border: none;
+  padding-block: var(--s-2);
+  color: var(--g7);
+}
+.personal-settings .acct-group .ds-fold + .ds-fold > summary {
+  border-top: var(--hair);
+}
+.personal-settings .acct-group .ds-fold > summary h3 {
+  font-weight: 550;
+}
+.personal-settings #connections-settings .settings-panel-actions {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.personal-settings
+  #connections-settings
+  [data-personal-plugin]
+  .ds-setting:where(:has(input, select, textarea)) {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+}
+.personal-settings #connections-settings [data-personal-plugin] .ds-setting > :first-child {
+  max-width: 394px;
+}
+.personal-settings #connections-settings [data-personal-plugin] + [data-personal-plugin] > h2 {
+  margin-top: 0;
+}
+.personal-settings .acct-method-note {
+  color: var(--g7);
+  line-height: 1.6;
+  padding: var(--s-2) 0;
+}
+.personal-settings .acct-method-note a {
+  color: var(--accent-fg);
+}
+.personal-settings .personal-token {
+  margin: 0;
+  padding: 0;
+  max-width: 100%;
+}
+.personal-token summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding-inline: var(--s-3);
+  border-radius: var(--radius-m);
+  border: var(--hair);
+  cursor: pointer;
+}
+.personal-token summary::-webkit-details-marker,
+.personal-token:not([open]) summary span:last-child,
+.personal-token[open] summary span:first-child {
+  display: none;
+}
+.personal-token[open] summary {
+  margin-bottom: var(--s-2);
+}
+.personal-settings #mcp-connections details {
+  width: 100%;
+}
+.personal-settings #mcp-connections summary {
+  color: var(--g7);
+  font-size: var(--t-meta);
+  cursor: pointer;
+}
+.personal-settings #mcp-connections #mcp-add {
+  margin-top: var(--s-3);
+}
+@container (max-width:600px) {
+  .personal-settings #connections-settings [data-personal-plugin] .ds-setting,
+  .personal-settings :is(.acct-group, #connections-settings) .ds-setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .personal-settings .acct-group .ds-fold > summary {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    overflow-wrap: anywhere;
+  }
+}

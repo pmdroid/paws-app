@@ -110,12 +110,6 @@ async function hostSubject(store: Db): Promise<Subject> {
   await store.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),

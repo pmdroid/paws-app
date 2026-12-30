@@ -38,7 +38,7 @@ async function newRunner() {
   closers.push(close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
   let now = NOW;
-  const runnerId = await pair("issue-vm", 1, null);
+  const runnerId = await pair("issue-vm");
   await signInFixtureRunner(db, runnerId, "codex");
   const work = createRunnerWork({
     store: db,
@@ -231,7 +231,7 @@ test("a waiting item's changed agents replace the ones its VM was made for", asy
   const { db, close } = await tempStore();
   closers.push(close);
   const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
-  const runnerId = await pair("issue-vm", 1, null);
+  const runnerId = await pair("issue-vm");
   await queue("one");
   const vmId = await db.transaction(function* (q) {
     const id = yield* insertIssueVmSteps(q, {

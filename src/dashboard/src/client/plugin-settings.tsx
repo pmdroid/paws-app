@@ -1,8 +1,12 @@
+import { SetupEditor, guidedPlugin, type SetupAction } from "./plugin-setup";
+import { TrackerLinks } from "./registration-links";
+import { SETUP_PROVIDERS } from "../../../plugins/shipped";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { journalCaught } from "../journal";
 import { AgentDefaultProvider, type DefaultProvider } from "./agent-provider";
 import { CodeHostSetupPart } from "./code-host-page";
+import { ProbeCollections } from "./probe-collections";
 import { PluginLog, PluginRemoval } from "./plugin-log";
 import {
   PluginActionBar,
@@ -33,7 +37,7 @@ import { SettingsRow, SettingsSection, StatusGlyph } from "./ui/design";
 import { workspaceReader } from "./workspace-identity";
 import { Button } from "./ui/button";
 
-type Entry = PluginSummary &
+export type Entry = PluginSummary &
   FormPart & {
     version: string;
     schemaVersion?: number;
@@ -48,6 +52,7 @@ type Entry = PluginSummary &
     workspace: Values;
     bindings: SecretSlot[];
     canCheck: boolean;
+    probeFolders?: { id: string; label: string }[];
     status?: PluginConnection;
     actions?: PluginAction[];
     presets?: { id: string; label: string; help?: string; values: Values }[];
@@ -154,9 +159,10 @@ function PluginHead({ plugin, name }: { plugin: Entry | undefined; name: string 
     <header className="settings-head">
       <div>
         <a href={routeHref({ view: "workspace", page: "plugins" })}>Plugins</a>
-        <h1>{plugin?.label ?? name}</h1>
+        <h1 className="sr-only">{plugin?.label ?? name}</h1>
+        <span className="plugin-name">{plugin?.label ?? name}</span>
         {plugin && (
-          <p className="settings-lede">
+          <p className="ds-hint">
             {pluginKindLabel(plugin.id.split(":")[0]!)} · Version {plugin.version}
             {plugin.package && ` · ${plugin.package}`}
           </p>
@@ -261,7 +267,17 @@ function CopyRow({ label, value }: { label: string; value: string | null }) {
   );
 }
 
-function PluginAddresses({ links = [], copy = [] }: Pick<Entry, "links" | "copy">) {
+function PluginAddresses({
+  links = [],
+  copy = [],
+  id,
+  webhooks,
+}: Pick<Entry, "links" | "copy" | "id"> & { webhooks: boolean }) {
+  const callback =
+    id === SETUP_PROVIDERS.tracker.id
+      ? copy.find((item) => item.id === "callback-url")?.value
+      : null;
+  const webhook = webhooks ? (copy.find((item) => item.id === "webhook-url")?.value ?? null) : null;
   if (!links.length && !copy.length) return null;
   return (
     <section aria-label="Links and addresses">
@@ -269,16 +285,26 @@ function PluginAddresses({ links = [], copy = [] }: Pick<Entry, "links" | "copy"
       {links.length > 0 && (
         <SettingsRow label="Links">
           <div className="settings-links">
-            {links.map(({ label, url }) => (
-              <a key={url} href={url} target="_blank" rel="noopener noreferrer">
-                {label}
-              </a>
-            ))}
+            {links.map(({ label, url }, index) =>
+              callback && index === 0 ? (
+                <TrackerLinks
+                  base={url}
+                  key={url}
+                  label={label}
+                  callback={callback}
+                  webhook={webhook}
+                />
+              ) : (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                  {label}
+                </a>
+              ),
+            )}
           </div>
         </SettingsRow>
       )}
-      {copy.map(({ id, label, value }) => (
-        <CopyRow key={id} label={label} value={value} />
+      {copy.map(({ id: copyId, label, value }) => (
+        <CopyRow key={copyId} label={label} value={value} />
       ))}
     </section>
   );
@@ -444,17 +470,19 @@ function PluginSettings({
 }
 
 /* Invariant: Every plugin's page has the same order: head, status, buttons, addresses, secrets, settings, repositories, log and removal. */
-function PluginPage({
+export function PluginPage({
   engine,
   id,
   head,
   status,
   open,
+  onSetupAction,
 }: {
   engine: string;
   id: string;
-  head: HTMLElement;
-  status: HTMLElement;
+  head?: HTMLElement;
+  status?: HTMLElement;
+  onSetupAction?: (action: SetupAction) => void;
   open: (path: string) => void;
 }) {
   const [data, setData] = useState<Listing>();
@@ -466,7 +494,7 @@ function PluginPage({
   const [checked, setChecked] = useState<Health>();
   const pending = useRef(changes);
   pending.current = changes;
-  const health = usePluginHealth(engine, data);
+  const health = usePluginHealth(engine, head ? data : undefined);
   const [kind, name = id] = id.split(":");
   const plugin = data?.entries.find((entry) => entry.id === id);
   const request = (method: string, body?: unknown) => pluginSettingsRequest(engine, method, body);
@@ -564,12 +592,24 @@ function PluginPage({
       await load("form");
       setNote(secret ? "Credential saved." : "Credential removed.");
     });
+  if (!head && data && plugin && guidedPlugin(plugin)) {
+    return (
+      <SetupEditor
+        engine={engine}
+        plugin={plugin}
+        onSetupAction={onSetupAction}
+        load={() => load()}
+      />
+    );
+  }
   return (
     <div data-design-primitive="">
-      {createPortal(<PluginHead plugin={plugin} name={name} />, head)}
+      {head && createPortal(<PluginHead plugin={plugin} name={name} />, head)}
       {data &&
         plugin &&
-        createPortal(
+        (status
+          ? (body: React.ReactNode) => createPortal(body, status)
+          : (body: React.ReactNode) => body)(
           <div data-design-primitive="">
             <PluginStatus
               engine={engine}
@@ -603,7 +643,6 @@ function PluginPage({
               )}
             </PluginActionBar>
           </div>,
-          status,
         )}
       {error && (
         <p role="alert">
@@ -622,7 +661,12 @@ function PluginPage({
       {!data && busy && <p role="status">Loading the plugin’s settings…</p>}
       {data && plugin && (
         <div data-plugin-settings="">
-          <PluginAddresses links={plugin.links} copy={plugin.copy} />
+          <PluginAddresses
+            id={id}
+            links={plugin.links}
+            copy={plugin.copy}
+            webhooks={(changes?.webhooks ?? plugin.workspace.webhooks) === true}
+          />
           <PluginSecrets
             withSettings={withSettings}
             bindings={plugin.bindings}
@@ -645,8 +689,8 @@ function PluginPage({
               setSecrets(keys);
             }}
           />
-          <CodeHostSetupPart id={id} />
-          {plugin.repository && (
+          <CodeHostSetupPart id={id} setup={!head} />
+          {head && plugin.repository && (
             <RepositoryValues
               engine={engine}
               pluginId={id}
@@ -655,7 +699,7 @@ function PluginPage({
               reload={() => load("form")}
             />
           )}
-          {plugin.member && (
+          {head && plugin.member && (
             <p className="ds-hint">
               What each person sets for themselves is under{" "}
               <a href={routeHref({ view: "settings", page: "connections" })}>
@@ -664,15 +708,30 @@ function PluginPage({
               .
             </p>
           )}
-          {(kind === "agent-tool" || kind === "secrets-provider") && (
-            <RepositoryAccess
+          {head && plugin.probeFolders && pluginState(plugin, data.switches).works && (
+            <ProbeCollections
               key={plugin.revision}
               engine={engine}
-              repositories={data.repositories ?? []}
+              choices={[
+                ...(data.repositories ?? []).map((repositoryId) => ({
+                  id: repositoryId,
+                  label: repositoryId,
+                })),
+                ...plugin.probeFolders,
+              ]}
             />
           )}
-          <PluginLog engine={engine} id={id} revision={data} />
-          {plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
+          {head &&
+            !plugin.probeFolders &&
+            (kind === "agent-tool" || kind === "secrets-provider") && (
+              <RepositoryAccess
+                key={plugin.revision}
+                engine={engine}
+                repositories={data.repositories ?? []}
+              />
+            )}
+          {head && <PluginLog engine={engine} id={id} revision={data} />}
+          {head && plugin.package && <PluginRemoval engine={engine} plugin={plugin} open={open} />}
         </div>
       )}
     </div>

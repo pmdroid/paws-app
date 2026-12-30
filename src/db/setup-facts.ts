@@ -1,4 +1,5 @@
 import { and, eq, isNotNull } from "drizzle-orm";
+import { itemVisibleSql } from "./visible-items";
 import { holderSignInsSteps } from "./agent-accounts";
 import type { Q, Steps } from "./db";
 import { workAccountPolicySteps } from "./work-account-policy";
@@ -20,13 +21,18 @@ function* codeHostSetupSteps(q: Q, workspaceId?: string): Steps<boolean> {
   return connections.some((row) => listsRepository(row.repositories));
 }
 
-function* delegatedSetupSteps(q: Q, userId?: string): Steps<boolean> {
+function* delegatedSetupSteps(q: Q, userId?: string, visible?: readonly string[]): Steps<boolean> {
   const w = q.t.workItem;
   const item = yield* q.one(
     q.orm
       .select({ id: w.id })
       .from(w)
-      .where(userId === undefined ? undefined : eq(w.ownerUserId, userId))
+      .where(
+        and(
+          userId === undefined ? undefined : eq(w.ownerUserId, userId),
+          visible ? itemVisibleSql(w, visible) : undefined,
+        ),
+      )
       .limit(1),
   );
   return item !== undefined;
@@ -42,12 +48,18 @@ function* payerSignedInSteps(q: Q, workspaceId: string, requesterId: string) {
   return (yield* holderSignInsSteps(q, payer)).length > 0;
 }
 
-export function* viewerSetupFactsSteps(q: Q, workspaceId: string, userId: string, admin: boolean) {
+export function* viewerSetupFactsSteps(
+  q: Q,
+  workspaceId: string,
+  userId: string,
+  admin: boolean,
+  visible?: readonly string[],
+) {
   const signedIn = yield* payerSignedInSteps(q, workspaceId, userId);
   return {
     codeHost: yield* codeHostSetupSteps(q, workspaceId),
     agent: signedIn,
-    delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId),
+    delegated: yield* delegatedSetupSteps(q, admin ? undefined : userId, visible),
   };
 }
 

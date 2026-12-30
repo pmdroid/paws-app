@@ -36,7 +36,6 @@ const total = z.object({ agent, runner: infra, vm: infra });
 const entry = total.extend({
   key: text.nullable(),
   label: text.nullable(),
-  scope: z.literal("project").optional(),
 });
 const costs = z.object({
   from: text,
@@ -52,7 +51,7 @@ export const costContracts = {
   costs: route({
     method: "GET",
     path: "/api/costs",
-    summary: "Read visible costs by group",
+    summary: "Read workspace costs as an admin or your own paid usage as a member",
     responses: { 200: costs, 400: errorBody, 401: errorBody, 403: errorBody, 405: errorBody },
   }),
   budget: route({ method: "GET", path, summary: "Read the monthly budget", responses }),

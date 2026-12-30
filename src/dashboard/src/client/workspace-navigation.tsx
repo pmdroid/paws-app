@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import {
   Activity,
+  Briefcase,
   ArrowLeft,
   Bell,
   Bot,
-  Box,
+  Boxes,
   ChevronRight,
   CircleUserRound,
   Clock3,
@@ -16,7 +17,8 @@ import {
   GitMerge,
   KeyRound,
   Link2,
-  ListOrdered,
+  ListChecks,
+  ClipboardList,
   PanelLeftClose,
   PanelLeftOpen,
   Plug,
@@ -37,9 +39,11 @@ import {
 import { usePluginMatches } from "./plugin-search";
 import { routePath } from "./route";
 import { typing } from "./shortcuts";
-import { workspaceGroups } from "./workspace-groups";
+import { visiblePage } from "./navigation";
+import { workspaceGroups, workspaceSection, workspaceLabel } from "./workspace-groups";
 
 export const workspaceIcons = {
+  onboarding: ListChecks,
   webhooks: Webhook,
   members: Users,
   "required-accounts": KeyRound,
@@ -47,13 +51,13 @@ export const workspaceIcons = {
   helpers: Bot,
   brief: FileText,
   merging: GitMerge,
-  limits: ListOrdered,
+  limits: ClipboardList,
   "item-limits": Timer,
   "virtual-machines": Cpu,
   storage: Database,
   alerts: Bell,
   health: Activity,
-  plugins: Box,
+  plugins: Boxes,
   experimental: FlaskConical,
 };
 const ownIcons = {
@@ -62,18 +66,34 @@ const ownIcons = {
   connections: Link2,
   "vm-costs": Cpu,
 };
-const path = (page: WorkspacePage) => routePath({ view: "workspace", page });
-const nameOf = (id: WorkspacePage) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
-function groups(query: string) {
+type Section = WorkspacePage | "projects";
+const path = (page: Section) =>
+  page === "projects"
+    ? routePath({ view: "projects", id: null })
+    : routePath({ view: "workspace", page });
+const originalName = (id: WorkspacePage) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
+const nameOf = (id: Section) =>
+  id === "projects" ? "Projects" : workspaceLabel(id, originalName(id));
+const activeSection = (id: Section) => (id === "projects" ? "projects" : workspaceSection(id));
+function groups(query: string): { name: string; ids: Exclude<Section, "overview">[] }[] {
   const pages = new Set(
     (query.trim() ? searchSettings(query) : openableSettingsPages()).map((p) => p.id),
   );
-  return workspaceGroups
-    .map(([name, ids]) => ({ name, ids: ids.filter((id) => pages.has(id)) }))
+  const list: { name: string; ids: Exclude<Section, "overview">[] }[] = workspaceGroups
+    .map(([name, ids]) => ({
+      name,
+      ids: ids.filter((id) => pages.has(id) && (query.trim() || workspaceSection(id) === id)),
+    }))
     .filter((g) => g.ids.length);
+  if (
+    visiblePage("projects") &&
+    "projects timing quiet session limit".includes(query.trim().toLowerCase())
+  )
+    list.push({ name: "Projects", ids: ["projects"] });
+  return list;
 }
 
-export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
+export function WorkspaceNavigation({ page }: { page: Section }) {
   const location = useLocation();
   const initial = new URLSearchParams(location.search).get("q") ?? "";
   const [query, setQuery] = useState(initial);
@@ -127,7 +147,7 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
       <nav aria-label="Workspace settings">
         <Link className="ws-back" to={path("overview")}>
           <ArrowLeft />
-          Workspace overview
+          Workspace settings
         </Link>
         <label className="ws-search">
           <Search />
@@ -145,12 +165,12 @@ export function WorkspaceNavigation({ page }: { page: WorkspacePage }) {
           <section key={name}>
             <h3>{name}</h3>
             {ids.map((id) => {
-              const Icon = workspaceIcons[id];
+              const Icon = id === "projects" ? Briefcase : workspaceIcons[id];
               return (
                 <Link
                   key={id}
                   to={path(id) + (query ? "?q=" + encodeURIComponent(query) : "")}
-                  aria-current={page === id ? "page" : undefined}
+                  aria-current={(query ? page : activeSection(page)) === id ? "page" : undefined}
                 >
                   <Icon />
                   {nameOf(id)}
@@ -203,39 +223,61 @@ export function WorkspaceTrail({
   folded,
   toggle,
 }: {
-  page: WorkspacePage;
+  page: Section;
   folded: boolean;
   toggle: () => void;
 }) {
   const navigate = useNavigate();
+  const section = activeSection(page);
+  const tabs = WORKSPACE_PAGES.filter(
+    (p) =>
+      workspaceSection(p.id) === section &&
+      openableSettingsPages().some((allowed) => allowed.id === p.id),
+  );
   return (
-    <div className="workspace-trail">
-      <button
-        type="button"
-        aria-expanded={!folded}
-        aria-label={folded ? "Show settings menu" : "Hide settings menu"}
-        onClick={toggle}
-      >
-        {folded ? <PanelLeftOpen /> : <PanelLeftClose />}
-      </button>
-      <Link to={path("overview")}>Workspace</Link>
-      <ChevronRight />
-      <span>{nameOf(page)}</span>
-      <select
-        aria-label="Choose workspace section"
-        value={page}
-        onChange={(e) => void navigate(path(e.target.value as WorkspacePage))}
-      >
-        {groups("").map(({ name, ids }) => (
-          <optgroup key={name} label={name}>
-            {ids.map((id) => (
-              <option key={id} value={id}>
-                {nameOf(id)}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
-    </div>
+    <>
+      <div className="workspace-trail">
+        <button
+          type="button"
+          aria-expanded={!folded}
+          aria-label={folded ? "Show settings menu" : "Hide settings menu"}
+          onClick={toggle}
+        >
+          {folded ? <PanelLeftOpen /> : <PanelLeftClose />}
+        </button>
+        <Link to={path("overview")}>Workspace</Link>
+        <ChevronRight />
+        <span>{nameOf(section)}</span>
+        <select
+          aria-label="Choose workspace section"
+          value={section}
+          onChange={(e) => void navigate(path(e.target.value as Section))}
+        >
+          <option value="overview">Workspace settings</option>
+          {groups("").map(({ name, ids }) => (
+            <optgroup key={name} label={name}>
+              {ids.map((id) => (
+                <option key={id} value={id}>
+                  {nameOf(id)}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+      {tabs.length > 1 && (
+        <nav aria-label={nameOf(section)} className="inner-tabs workspace-tabs">
+          {tabs.map((tab) => (
+            <Link
+              key={tab.id}
+              to={path(tab.id)}
+              aria-current={tab.id === page ? "page" : undefined}
+            >
+              {tab.name}
+            </Link>
+          ))}
+        </nav>
+      )}
+    </>
   );
 }

@@ -48,6 +48,13 @@ test("an admin sets up the GitHub App and can replace just its client secret or 
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const field = (name: string) =>
       root.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name="${name}"]`)!;
+    const upload = (value: string) => {
+      const input = field("privateKeyPem") as HTMLInputElement;
+      Object.defineProperty(input, "files", {
+        configurable: true,
+        value: value ? [new window.File([value], "app.pem")] : [],
+      });
+    };
     const submit = async () => {
       root
         .querySelector("form")!
@@ -63,9 +70,10 @@ test("an admin sets up the GitHub App and can replace just its client secret or 
     };
     for (const [name, value] of Object.entries(credentials)) {
       expect(field(name).required).toBe(true);
-      field(name).value = value;
+      if (name === "privateKeyPem") upload(value);
+      else field(name).value = value;
     }
-    expect(field("keyFile")).not.toBeNull();
+    expect(field("privateKeyPem").type).toBe("file");
     await submit();
     expect(JSON.parse(posts[0]!)).toEqual(credentials);
     expect(assign).toHaveBeenCalledWith(redirect);
@@ -83,7 +91,8 @@ test("an admin sets up the GitHub App and can replace just its client secret or 
     for (const name of ["clientSecret", "privateKeyPem"]) {
       expect(field(name).required).toBe(false);
       expect(field(name).value).toBe("");
-      field(name).value = "replacement";
+      if (name === "privateKeyPem") upload("replacement");
+      else field(name).value = "replacement";
       await submit();
       expect(JSON.parse(posts.at(-1)!)).toEqual({
         appId: "123",
@@ -92,6 +101,7 @@ test("an admin sets up the GitHub App and can replace just its client secret or 
       });
       expect(field(name).value).toBe("");
     }
+    upload("");
     field("appId").value = "456";
     await submit();
     expect(JSON.parse(posts.at(-1)!)).toEqual({ appId: "456", clientId: "synthetic-client" });
@@ -101,7 +111,7 @@ test("an admin sets up the GitHub App and can replace just its client secret or 
     expect(root.textContent).toContain("invalid connection link");
     expect(assign).toHaveBeenCalledTimes(4);
     expect(field("clientSecret").value).toBe("");
-    field("privateKeyPem").value = "unsaved";
+    upload("unsaved");
     edit.click();
     expect(field("privateKeyPem").value).toBe("");
 

@@ -219,10 +219,10 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
     workspaceId: scope.workspaceId,
     requesterId: scope.userId,
   });
-  const usable = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
-    (runner) => policy.runnerRefusal(runner) === null,
+  const vms = (yield* eligibleRunnerRowsSteps(q, scope.workspaceId, "", false)).filter(
+    (runner) => runner.isolation === "issue_vm",
   );
-  const online = usable.filter(
+  const online = vms.filter(
     (runner) => runner.status === "active" && (runner.lastSeenAt ?? 0) > at - RUNNER_ONLINE_MS,
   );
   const fleet = yield* runnerFleetOccupancySteps(
@@ -257,7 +257,7 @@ function* capacitySteps(q: Q, scope: RuntimeReadScope, at: number): Steps<Capaci
   return {
     observedAt: new Date(newestSeen > 0 ? newestSeen : at).toISOString(),
     slots: { used, total },
-    runners: { online: online.length, total: usable.length },
+    runners: { online: online.length, total: vms.length },
     accounts,
   };
 }

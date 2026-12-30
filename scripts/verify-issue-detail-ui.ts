@@ -79,9 +79,7 @@ try {
       return route.fulfill({ json: { ok: true, queued: true }, status: 202 });
     });
     const base = "http://127.0.0.1:" + server.port + "/dashboard";
-    await page.goto(base);
-    const answer = page.locator('a[href$="/issues/ENG-103#issue-questions"]').first();
-    await answer.click();
+    await page.goto(base + "/issues/ENG-103#issue-questions");
     const chat = page.locator(".issue-chat");
     const card = chat.locator("#issue-questions");
     await expect(card.getByText(question.title)).toBeVisible();
@@ -94,10 +92,9 @@ try {
         page.getByRole("navigation", { name: "Main navigation" }).getByText("Questions"),
       ).toHaveCount(0);
       await click("Collapse menu");
-      await click("Hide details");
-      await expect(page.locator("#issue-details")).toBeHidden();
+      await expect(page.locator("#issue-rail-toggle")).toHaveCount(0);
     }
-    await click("Show details");
+    if (width <= 1050) await click("Details");
     await expect(page.locator("#issue-details")).toBeVisible();
     if (width <= 1050) {
       await expect(page.getByRole("dialog", { name: "Issue details" })).toBeVisible();
@@ -105,11 +102,11 @@ try {
       await expect(page.locator("#issue-details")).toBeHidden();
     }
     await expect(page.locator("#issue-description")).toBeHidden();
-    await click("Issue description");
+    await page.locator("#issue-request-toggle").click();
     await expect(page.locator("#issue-description")).toContainText(
       "The export must include a header.",
     );
-    await click("Issue description");
+    await page.locator("#issue-request-toggle").click();
     await click("Filter transcript");
     const messagesFilter = page.getByLabel("Messages", { exact: true });
     await messagesFilter.click();
@@ -159,10 +156,10 @@ try {
     const mode = page.locator("#issue-view-toggle");
     await mode.waitFor();
     if ((await mode.getAttribute("data-mode")) === "simple") await mode.click();
-    const logs = page.locator(".issue-conversation #issue-closeout");
+    const logs = page.locator(".work-evidence #issue-closeout");
     await expect(logs).toContainText("Running");
     await expect(page.locator("#issue-details #issue-closeout")).toHaveCount(0);
-    await logs.locator("#issue-closeout-toggle").click();
+    await expect(page.locator(".issue-conversation #issue-closeout")).toHaveCount(0);
     await expect(logs.locator("#issue-closeout-body")).toBeHidden();
     await logs.locator("#issue-closeout-toggle").click();
     await expect(logs.locator("#issue-closeout-body")).toBeVisible();

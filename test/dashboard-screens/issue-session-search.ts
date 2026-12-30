@@ -11,7 +11,9 @@ export default [
     widths: [1440, 390],
     api,
     async act(page) {
-      await page.locator('summary[aria-label="Issue actions"]').click();
+      const details = page.locator(".work-details-open");
+      if (await details.isVisible()) await details.click();
+      await page.getByRole("button", { name: "Hide from search" }).waitFor();
     },
   },
 ] satisfies Screen[];

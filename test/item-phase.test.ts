@@ -138,9 +138,33 @@ test("work held by a refused provider key asks for a new key and not for a sign-
   expect((await phase("sign-in"))?.text).toBe("Sign in again");
 });
 
+test.each([{ revokedAt: NOW }, { status: "revoked" }])(
+  "a setup hold stops naming a runner as soon as it is removed (%j)",
+  async (change) => {
+    const { db, queue, pair, phase } = await world();
+    const runnerId = await pair("Old VM");
+    await queue("waiting");
+    await holdForRunnerSetup(db, {
+      itemId: "waiting",
+      ownerUserId: null,
+      reason: "agent-not-signed-in",
+      agent: "claude",
+      runnerId,
+      now: NOW,
+    });
+    expect((await phase("waiting"))?.text).toBe("Sign in on Old VM");
+    await seed(db, (q) => q.orm.update(q.t.runner).set(change).where(eq(q.t.runner.id, runnerId)));
+    expect(await phase("waiting")).toMatchObject({
+      code: "setup_agent-not-signed-in",
+      text: "Sign in on your runner",
+      since: iso(NOW),
+    });
+  },
+);
+
 test("a capacity wait keeps its start time across reads and admit passes", async () => {
   const { db, queue, pair, phase, linear } = await world();
-  const runnerId = await pair("hetzner-02", 1, [REPOSITORY]);
+  const runnerId = await pair("hetzner-02");
   await queue("resuming");
   const pass = (now: number) =>
     dispatch(db, {
@@ -210,13 +234,13 @@ test("a missing verdict through admit stores a placement observation", async () 
   await admit(NOW + 2_000);
   await admit(NOW + 3_000);
   expect(await rows()).toMatchObject([{ code: "access_pending", startedAt: NOW + 2_000 }]);
-  await pair("agentbox", 1, [REPOSITORY]);
+  await pair("agentbox");
   await pass();
   expect(await rows()).toEqual([]);
 });
 
 test("the queue position counts the items ahead", async () => {
-  const { db, queue, phase } = await world();
+  const { db, queue, phase, linear } = await world();
   await queue("third");
   await seed(db, (q) =>
     q.orm
@@ -224,6 +248,20 @@ test("the queue position counts the items ahead", async () => {
       .values({ itemId: "third", position: 3, busySlots: 1, totalSlots: 1, updatedAt: NOW }),
   );
   expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
+  await saveItemHolds(
+    db,
+    [{ itemId: "third", reason: "slot", blockers: ["Waiting for a free runner"] }],
+    NOW,
+  );
+  expect((await phase("third"))?.text).toBe("Waiting for a runner (2 items ahead)");
+  for (const reason of [
+    "Waiting for its issue VM to start.",
+    "Its issue VM goldbox can't take it: agent not signed in",
+  ]) {
+    await saveItemHolds(db, [{ itemId: "third", reason: "slot", blockers: [reason] }], NOW);
+    expect((await phase("third"))?.text).toBe(reason);
+    expect((await phase("third", linear))?.text).toBe("Waiting for a runner");
+  }
 });
 
 test("reads skip other workspaces and use the same queries for 1 or 20 items", async () => {
@@ -262,7 +300,7 @@ async function runningItem() {
   const { db, queue, pair } = context;
   await queue("item");
   const { run } = await beginImplementRun(db, "item", NOW);
-  const runnerId = await pair("box", 1, [REPOSITORY]);
+  const runnerId = await pair("box");
   await setState(db, "item", "running");
   await seed(
     db,

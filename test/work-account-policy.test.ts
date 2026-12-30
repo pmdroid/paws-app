@@ -32,7 +32,6 @@ const PEOPLE = ["requester", "colleague", "removed"] as const;
 type Row = {
   name: string;
   owner: (typeof PEOPLE)[number];
-  isolation: "issue_vm" | "none";
   requesterSignedIn?: false;
   result: { payer: string } | { refused: string };
   setup: "no-runner" | "no-agent-account" | null;
@@ -42,35 +41,18 @@ const TABLE: Row[] = [
   {
     name: "the requester's VM",
     owner: "requester",
-    isolation: "issue_vm",
     result: { payer: "requester" },
     setup: null,
   },
   {
-    name: "the requester's personal runner",
-    owner: "requester",
-    isolation: "none",
-    result: { refused: "personal" },
-    setup: "no-runner",
-  },
-  {
-    name: "another member's personal runner",
-    owner: "colleague",
-    isolation: "none",
-    result: { refused: "not-yours" },
-    setup: "no-runner",
-  },
-  {
     name: "another member's VM, which that member's account pays for",
     owner: "colleague",
-    isolation: "issue_vm",
     result: { payer: "colleague" },
     setup: null,
   },
   {
     name: "another member's VM when the requester has no account",
     owner: "colleague",
-    isolation: "issue_vm",
     requesterSignedIn: false,
     result: { payer: "colleague" },
     setup: "no-agent-account",
@@ -78,7 +60,6 @@ const TABLE: Row[] = [
   {
     name: "a removed member's VM",
     owner: "removed",
-    isolation: "issue_vm",
     result: { refused: "owner-inactive" },
     setup: "no-runner",
   },
@@ -129,7 +110,7 @@ beforeAll(async () => {
           ownerUserId,
           name: ownerUserId,
           status: "active",
-          isolation: "none",
+          isolation: "issue_vm",
           createdAt: NOW,
           lastSeenAt: NOW,
         })),
@@ -171,7 +152,7 @@ for (const row of TABLE)
           (q) =>
             q.orm
               .update(q.t.runner)
-              .set({ status: "active", revokedAt: null, isolation: row.isolation })
+              .set({ status: "active", revokedAt: null })
               .where(eq(q.t.runner.id, runnerId)),
           (q) =>
             q.orm
@@ -307,6 +288,23 @@ test("work needs its implementer and its reviewer signed in", async () => {
     forReviews: true,
   });
   expect(await missingFor(["claude", "codex"])).toBeNull();
+});
+
+test("a reviewer using the same agent with a different provider needs its own sign-in", async () => {
+  await onlyRequesterVm("api_key");
+  await requireTypes({});
+  const need = await db.run((q) =>
+    missingAgentAccountSteps(q, itemId, {
+      implementer: KEYS.opencode,
+      reviewer: { ...KEYS.opencode, provider: "south" },
+    }),
+  );
+  expect(need).toEqual({
+    reason: "no-agent-account",
+    agent: "opencode",
+    provider: "south",
+    forReviews: true,
+  });
 });
 
 test("a rule for one agent leaves the others alone", async () => {

@@ -116,7 +116,12 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
     const own = (vms: object[]) => vms.map((vm) => (vm as { own: boolean }).own);
     expect(own(admin)).toEqual([false, true, true]);
     const seen = await list(fixture.cookie);
-    expect(seen).toEqual(admin.slice(1).map((vm) => ({ ...vm, own: false })));
+    expect(seen).toEqual([]);
+    const personal = await fetch(url + "?own=1", { headers: { cookie: fixture.adminCookie } });
+    const mine = (await personal.json()) as Listing;
+    expect(own(mine.vms)).toEqual([true, true]);
+    for (const key of ["spec", "runnerId", "runnerName", "hostRunnerName", "memberName", "failure"])
+      expect(mine.vms[0]).not.toHaveProperty(key);
     expect(JSON.stringify(seen)).not.toContain("memberUserId");
     await seed(fixture.db, (q) =>
       q.orm
@@ -131,10 +136,18 @@ test("the issue VM route lists recent workspace VMs within the viewer's session 
       providerVmId: "remote-1",
     });
     const member = missing(await list(fixture.cookie));
-    expect(member).toMatchObject({ installed: false });
-    expect(member).not.toHaveProperty("providerVmId");
+    expect(member).toBeUndefined();
     await fixture.revoke();
-    expect(await list(fixture.cookie)).toEqual([{ ...admin[0], own: true }]);
+    const personalRows = await list(fixture.cookie);
+    expect(personalRows).toMatchObject([{ own: true, state: "creating", phase: "booting" }]);
+    expect(Object.keys(personalRows[0]!).sort()).toEqual([
+      "identifier",
+      "own",
+      "phase",
+      "state",
+      "stateSince",
+      "title",
+    ]);
   } finally {
     await fixture.close();
   }

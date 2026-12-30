@@ -2,6 +2,12 @@ export function offerWorkPanel(id: string, offered: boolean): void {
   for (const button of document.querySelectorAll<HTMLElement>(`[data-panel-open="${id}"]`))
     button.hidden = !offered;
   if (!offered) closeWorkPanel(id);
+  else if (location.hash === "#" + id) {
+    const panel = document.getElementById(id);
+    if (!panel?.showPopover || !panel.isConnected) return;
+    history.replaceState(history.state, "", location.pathname + location.search);
+    panel.showPopover();
+  }
 }
 
 export function closeWorkPanel(id: string): void {

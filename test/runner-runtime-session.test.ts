@@ -185,7 +185,7 @@ async function fixture(options: { claudeVersion?: string; codexVersion?: string 
           };
         },
         async pollCommands() {
-          return { commands: pending, rejected: [], deniedRepositories: [] };
+          return { commands: pending, rejected: [] };
         },
         pendingCommands: () => pending,
         async acknowledgeCommand(id) {

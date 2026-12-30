@@ -8,7 +8,9 @@ import {
   WORKSPACE_PAGES,
 } from "./settings-pages";
 import { workspaceGroups } from "./workspace-groups";
-import { NAVIGATION, PAGES } from "./navigation";
+import { shortcutFor } from "./shortcuts";
+import { paletteItems } from "./command-palette";
+import { NAVIGATION, PAGES, pageTitle, visiblePage } from "./navigation";
 import { matchRoute, parseRoute, routeHref, routeResource, routerBase, type Route } from "./route";
 import { render } from "./render";
 
@@ -24,7 +26,7 @@ const model = {
 test("sidebar exposes every page exactly once and all page links round-trip", () => {
   const views = NAVIGATION.flatMap((group) => [...group.views]);
   const linked = Object.keys(PAGES).filter(
-    (view) => !["settings", "workspace", "evidence", "question"].includes(view),
+    (view) => !["settings", "workspace", "evidence", "question", "onboarding"].includes(view),
   );
   expect(views).not.toContain("questions");
   expect(new Set(views).size).toBe(linked.length);
@@ -37,12 +39,8 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
     const route = settingsPageRoute(page.id);
     expect(parseRoute(routeHref(route))).toEqual(route);
     const result = render({ ...model, route });
-    expect(result.content.match(/<h1(?: [^>]*)?>([^<]+)<\/h1>/)?.[1]).toBe(
-      route.view === "settings" && page.id !== "agent-accounts"
-        ? "Settings"
-        : page.id === "overview"
-          ? "Workspace"
-          : page.name,
+    expect(result.content).toContain(
+      '<h1 class="sr-only">' + page.name.replaceAll("&", "&amp;") + "</h1>",
     );
     expect(result.content).not.toContain("settings-navigation");
     expect(result.title).toContain(page.name);
@@ -52,22 +50,23 @@ test("sidebar exposes every page exactly once and all page links round-trip", ()
 test("the workspace menu groups its pages by person, work and machines", () => {
   const names = (id: string) => WORKSPACE_PAGES.find((page) => page.id === id)!.name;
   expect(workspaceGroups.map(([group, ids]) => [group, ids.map(names)])).toEqual([
-    ["People", ["Members", "Agent accounts", "Audit history"]],
-    ["Plugins", ["Plugins"]],
+    [
+      "Services and access",
+      ["Onboarding", "Webhooks", "Members", "Accounts & payment", "Audit history"],
+    ],
     [
       "Work",
-      ["Agent instructions", "Merging", "Queue and limits", "Item limits", "Background helpers"],
+      ["Queue and limits", "Item limits", "Merging", "Agent instructions", "Background helpers"],
     ],
-    ["Machines", ["Virtual machines"]],
-    ["System", ["Health", "Storage", "Alerts", "Webhooks", "Experimental"]],
+    ["System", ["Virtual machines", "Plugins", "Storage", "Health", "Alerts", "Experimental"]],
   ]);
   expect(workspaceGroups.flatMap(([, ids]) => ids).length).toBe(WORKSPACE_PAGES.length - 1);
 });
 
-test("the settings have 20 pages, and a plugin has none of its own there", () => {
+test("the settings have 21 pages, and a plugin has none of its own there", () => {
   expect(SETTINGS_PAGES.map((page) => page.name).sort()).toEqual([
     "Account",
-    "Agent accounts",
+    "Accounts & payment",
     "Agent accounts",
     "Agent instructions",
     "Alerts",
@@ -79,6 +78,7 @@ test("the settings have 20 pages, and a plugin has none of its own there", () =>
     "Item limits",
     "Members",
     "Merging",
+    "Onboarding",
     "Overview",
     "Plugins",
     "Queue and limits",
@@ -91,7 +91,7 @@ test("the settings have 20 pages, and a plugin has none of its own there", () =>
 
 test("Health shows the prerequisites above the measurements", () => {
   const html = renderSettingsPage("health");
-  expect(html).toContain("<h1>Health</h1>");
+  expect(html).toContain('<h1 class="sr-only">Health</h1>');
   expect(html.indexOf("doctor-checks")).toBeLessThan(html.indexOf("performance-settings"));
   expect(renderSettingsPage("plugins")).not.toContain("doctor-checks");
 });
@@ -185,4 +185,16 @@ test("every work page reads its own resource", () => {
   expect(routeResource({ view: "findings" })).toBeNull();
   expect(routeResource({ view: "runners", id: null })).toBeNull();
   expect(routeResource({ view: "question", id: "Q-1" })).toBeNull();
+});
+
+test("changing roles updates fleet navigation, keyboard shortcuts and cost labels", () => {
+  const runners = () => paletteItems("Runners").some((item) => item.path === "/runners");
+  expect(runners()).toBe(true);
+  expect(shortcutFor("g r")).toEqual({ view: "runners", id: null });
+  expect(pageTitle("costs")).toBe("Workspace costs");
+  setSettingsAdmin(false);
+  expect(runners()).toBe(false);
+  expect(visiblePage("runners")).toBe(false);
+  expect(shortcutFor("g r")).toBeNull();
+  expect(pageTitle("costs")).toBe("My costs");
 });

@@ -1,5 +1,10 @@
+import { showsBoard } from "./board-view";
 import { WorkspaceNavigation, WorkspaceTrail } from "./workspace-navigation";
 import { AGENT_ACCOUNT_SHORTCUTS, agentAccountShortcut } from "./agent-account-shortcuts";
+import type { ViewStatus } from "./issue-tracker";
+import { loadBudget } from "./costs-settings";
+import { costSums, fetchCosts, money } from "./costs";
+import { journalCaught } from "../journal";
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -12,10 +17,15 @@ import {
 } from "react-router";
 import {
   ChevronsLeft,
+  ChevronRight,
   Copy,
   Layers,
-  LayoutDashboard,
+  Inbox,
+  Info,
+  CircleAlert,
   CircleCheck,
+  Lightbulb,
+  CircleCheckBig,
   Server,
   Menu,
   GitMerge,
@@ -23,15 +33,19 @@ import {
   Settings,
   Building2,
   Book,
-  ChartColumn,
+  CircleDollarSign,
+  Columns3,
+  List,
   FolderGit2,
+  Briefcase,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
-import { NAVIGATION, PAGES } from "./navigation";
+import { NAVIGATION, pageTitle, visiblePage } from "./navigation";
 import {
   isWorkspacePage,
   userSettingsPages,
   settingsAreEditable,
+  SIGN_IN_SERVICE,
   SETTINGS_PAGES,
   settingsPagesVersion,
   shownSettingsPage,
@@ -61,20 +75,146 @@ import {
   SidebarMenu,
   SidebarMenuLink,
 } from "./ui/sidebar";
-import { standaloneWorkspace } from "./workspace-identity";
+import { localWorkspace, workspaceReader, hasProjects } from "./workspace-identity";
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
 const ICONS = {
-  overview: LayoutDashboard,
-  issues: CircleCheck,
+  overview: Inbox,
+  issues: CircleCheckBig,
   mergeQueue: GitMerge,
-  findings: TriangleAlert,
+  findings: Lightbulb,
   runners: Server,
   notebooks: Book,
-  costs: ChartColumn,
+  costs: CircleDollarSign,
   repositories: FolderGit2,
+  projects: Briefcase,
 };
+function WorkspaceEditStatus({ section }: { section: string }) {
+  const [state, show] = useState("idle");
+  useEffect(() => {
+    const root = document.querySelector("#page-content");
+    if (!root) return;
+    const read = () => {
+      const problem = [...root.querySelectorAll<HTMLElement>('[role="alert"]')].some(
+        (e) => e.getClientRects().length && e.textContent?.trim(),
+      );
+      show(
+        problem
+          ? "error"
+          : root.querySelector("[data-unsaved]")
+            ? "dirty"
+            : root.querySelector("#workspace-save [data-save-bar]")
+              ? "saved"
+              : "idle",
+      );
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-unsaved", "hidden"],
+    });
+    return () => observer.disconnect();
+  }, [section]);
+  if (state === "error") return <PageStatus tone="warn" label="Needs attention" detail={section} />;
+  if (state === "dirty") return <PageStatus tone="warn" label="Unsaved changes" detail={section} />;
+  if (state === "saved") return <PageStatus tone="ok" label="All changes saved" detail={section} />;
+  return (
+    <PageStatus tone="mute" label={localWorkspace() ? "Local owner" : "Admin"} detail={section} />
+  );
+}
+
+function PageStatus({ tone, label, detail, href }: ViewStatus) {
+  const Icon =
+    tone === "ok"
+      ? CircleCheck
+      : tone === "warn"
+        ? TriangleAlert
+        : tone === "bad"
+          ? CircleAlert
+          : Info;
+  return (
+    <div className="view-status" role="status" aria-atomic="true">
+      <span className={"flag " + tone}>
+        <Icon size={14} aria-hidden="true" />
+        {label}
+      </span>
+      {detail &&
+        (href ? (
+          <a className="status-detail" href={href}>
+            <span>{detail}</span>
+            <ChevronRight size={13} />
+          </a>
+        ) : (
+          <span className="status-detail">{detail}</span>
+        ))}
+    </div>
+  );
+}
+function MonthlySpend() {
+  const [label, setLabel] = useState("Loading costs…");
+  const admin = settingsAreEditable();
+  const [budget, setBudget] = useState<number | null>();
+  const [spent, setSpent] = useState(0);
+  const today = new Date().toISOString().slice(0, 10);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    if (admin)
+      void loadBudget(signal)
+        .then(({ monthlyUsd }) => {
+          if (!signal.aborted) setBudget(monthlyUsd);
+        })
+        .catch((error: unknown) => {
+          if (!signal.aborted) journalCaught(error, "costs.budget", null);
+        });
+    void fetchCosts(
+      new URLSearchParams({
+        group: "day",
+        from: today.slice(0, 8) + "01",
+        to: today,
+        billing: "paid",
+      }),
+      signal,
+    )
+      .then(({ total }) => {
+        if (signal.aborted) return;
+        const sums = costSums(total);
+        setSpent((sums["USD"] ?? 0) / 1_000_000);
+        setLabel(
+          Object.entries(sums)
+            .map(([currency, value]) => money(value, currency))
+            .join(" / ") + " paid this month",
+        );
+      })
+      .catch((error: unknown) => {
+        if (signal.aborted) return;
+        journalCaught(error, "costs.monthly", null);
+        setLabel("Monthly spend unavailable");
+      });
+    return () => controller.abort();
+  }, [today, admin]);
+  const over = admin && budget != null && spent >= budget;
+  return (
+    <PageStatus
+      label={label}
+      tone={over ? "warn" : "accent"}
+      detail={
+        !admin
+          ? "Your usage"
+          : budget === undefined
+            ? ""
+            : budget === null
+              ? "No budget set"
+              : "$" + budget.toLocaleString("en-US") + " monthly budget"
+      }
+    />
+  );
+}
+
 const ControllerRegions = memo(function ControllerRegions() {
   return (
     <>
@@ -129,7 +269,10 @@ function ShortcutsHelp({
     ...(issues ? ISSUE_LIST_SHORTCUTS.slice(0, 4) : []),
     ...(agentAccounts ? AGENT_ACCOUNT_SHORTCUTS : []),
     ...(settingsOverview ? SETTINGS_OVERVIEW_SHORTCUTS.slice(0, 2) : []),
-    ...PAGE_SHORTCUTS.map((shortcut) => [shortcut.keys, shortcut.label]),
+    ...PAGE_SHORTCUTS.filter((s) => visiblePage(s.route.view)).map((shortcut) => [
+      shortcut.keys,
+      shortcut.label,
+    ]),
     [shortcutLabel(), "Jump to…"],
     ...(settings ? SETTINGS_SHORTCUTS : []),
     ["?", "Keyboard shortcuts"],
@@ -206,18 +349,25 @@ export function Navigation({
           <h2 className="ds-nav-heading">{group.label}</h2>
           <SidebarMenu>
             {group.views.map((view) => {
+              if (!visiblePage(view)) return null;
               const Icon = ICONS[view];
               const count = counts[view] ?? 0;
               return (
-                <li key={view}>
+                <li
+                  key={view}
+                  data-secondary={
+                    ((view === "notebooks" || view === "mergeQueue") && route.view !== view) ||
+                    undefined
+                  }
+                >
                   <SidebarMenuLink
-                    title={PAGES[view].title}
+                    title={pageTitle(view)}
                     to={routePath({ view, id: null } as Route)}
                     active={route.view === view}
                     onClick={onNavigate}
                   >
                     <Icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span>{PAGES[view].title}</span>
+                    <span>{pageTitle(view)}</span>
                     {count > 0 && (
                       <span
                         className="ds-nav-count"
@@ -231,55 +381,57 @@ export function Navigation({
                 </li>
               );
             })}
-            {group.label === "Manage" && settingsAreEditable() && (
-              <SidebarFlyoutItem
-                to={routePath({ view: "workspace", page: "overview" })}
-                active={route.view === "workspace"}
-                flyout={flyout}
-                label="Workspace pages"
-                pages={pages}
-                onNavigate={onNavigate}
-                submenu={
-                  flyout ? null : (
-                    <SettingsSubmenu
-                      label="Workspace pages"
-                      pages={pages}
-                      route={route}
-                      onNavigate={onNavigate}
-                    />
-                  )
-                }
-              >
-                <Building2 className="size-4 shrink-0" aria-hidden="true" />
-                <span>{PAGES.workspace.title}</span>
-              </SidebarFlyoutItem>
-            )}
           </SidebarMenu>
         </SidebarGroup>
       ))}
-      <SidebarMenu>
-        <SidebarFlyoutItem
-          to={routePath({ view: "settings" })}
-          active={route.view === "settings"}
-          flyout={flyout}
-          label="Settings pages"
-          pages={userSettingsPages()}
-          onNavigate={onNavigate}
-          submenu={
-            flyout ? null : (
-              <SettingsSubmenu
-                label="Settings pages"
-                pages={userSettingsPages()}
-                route={route}
-                onNavigate={onNavigate}
-              />
-            )
-          }
-        >
-          <Settings className="size-4 shrink-0" aria-hidden="true" />
-          <span>Settings</span>
-        </SidebarFlyoutItem>
-      </SidebarMenu>
+      <SidebarGroup aria-label="Settings">
+        <SidebarMenu>
+          {settingsAreEditable() && (
+            <SidebarFlyoutItem
+              to={routePath({ view: "workspace", page: "overview" })}
+              active={route.view === "workspace"}
+              flyout={flyout}
+              label="Workspace pages"
+              pages={pages}
+              onNavigate={onNavigate}
+              submenu={
+                flyout ? null : (
+                  <SettingsSubmenu
+                    label="Workspace pages"
+                    pages={pages}
+                    route={route}
+                    onNavigate={onNavigate}
+                  />
+                )
+              }
+            >
+              <Building2 className="size-4 shrink-0" aria-hidden="true" />
+              <span>{pageTitle("workspace")}</span>
+            </SidebarFlyoutItem>
+          )}
+          <SidebarFlyoutItem
+            to={routePath({ view: "settings" })}
+            active={route.view === "settings"}
+            flyout={flyout}
+            label="Settings pages"
+            pages={userSettingsPages()}
+            onNavigate={onNavigate}
+            submenu={
+              flyout ? null : (
+                <SettingsSubmenu
+                  label="Settings pages"
+                  pages={userSettingsPages()}
+                  route={route}
+                  onNavigate={onNavigate}
+                />
+              )
+            }
+          >
+            <Settings className="size-4 shrink-0" aria-hidden="true" />
+            <span>My settings</span>
+          </SidebarFlyoutItem>
+        </SidebarMenu>
+      </SidebarGroup>
     </nav>
   );
 }
@@ -288,6 +440,7 @@ interface PageDetail {
   issueId: string | null;
   entityId: string;
   view?: IssueViewToggle;
+  status?: ViewStatus;
 }
 
 function IssueViewButton({ view }: { view: IssueViewToggle }) {
@@ -305,7 +458,7 @@ function IssueViewButton({ view }: { view: IssueViewToggle }) {
         ? { "data-mode": view.value }
         : { "data-full": view.value })}
     >
-      <Layers className="size-4" aria-hidden="true" />
+      <Layers size={14} aria-hidden="true" />
       <span>{view.label}</span>
     </Button>
   );
@@ -331,7 +484,12 @@ export function Breadcrumb({
       /
     </span>
   );
-  const title = PAGES[route.view].title;
+  const title =
+    settingsPage === "onboarding"
+      ? "Onboarding"
+      : route.view === "workspace"
+        ? "Workspace"
+        : pageTitle(route.view);
   if (authenticated && route.view !== "question")
     return (
       <nav
@@ -347,7 +505,17 @@ export function Breadcrumb({
         <span aria-hidden="true" className="ds-crumb-sep">
           /
         </span>
-        {detail && route.view === "issues" ? (
+        {route.view === "repositories" && route.id ? (
+          <>
+            <Link to={routePath({ view: "repositories", id: null })}>Repositories</Link>
+            <span aria-hidden="true" className="ds-crumb-sep">
+              /
+            </span>
+            <code className="truncate" aria-current="page">
+              {route.id.startsWith("_local/") ? "Local folder" : route.id}
+            </code>
+          </>
+        ) : detail && route.view === "issues" ? (
           <>
             <Link to={routePath({ view: "issues", id: null })} className="ds-crumb shrink-0">
               {title}
@@ -355,17 +523,15 @@ export function Breadcrumb({
             <span aria-hidden="true" className="ds-crumb-sep">
               /
             </span>
-            <code className="truncate" aria-current="page">
-              {detail.entityId}
-            </code>
             <button
               type="button"
-              className="copy-key"
-              aria-label="Copy issue ID"
+              className="issue-key truncate"
+              aria-label={"Copy issue ID " + detail.entityId}
               title="Copy issue ID"
               data-copy-issue={detail.entityId}
             >
-              <Copy aria-hidden="true" />
+              <code aria-current="page">{detail.entityId}</code>
+              <Copy aria-hidden="true" size={13} />
             </button>
           </>
         ) : (
@@ -381,7 +547,17 @@ export function Breadcrumb({
       {!authenticated && <span className={current}>Paws</span>}
       {authenticated && (
         <>
-          {detail && route.view === "issues" ? (
+          {route.view === "repositories" && route.id ? (
+            <>
+              <Link to={routePath({ view: "repositories", id: null })}>Repositories</Link>
+              <span aria-hidden="true" className="ds-crumb-sep">
+                /
+              </span>
+              <code className="truncate" aria-current="page">
+                {route.id.startsWith("_local/") ? "Local folder" : route.id}
+              </code>
+            </>
+          ) : detail && route.view === "issues" ? (
             <Link to={routePath({ view: route.view, id: null })} className={ancestor}>
               {title}
             </Link>
@@ -424,6 +600,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   setRunners(value: RunnerPresence | null): void;
   setBreadcrumb(value: PageDetail | null): void;
   setCounts(value: NavigationCounts): void;
+  setSummary(value: ViewStatus | null): void;
 } {
   initializeAppearance();
   const root = document.querySelector<HTMLElement>("#app");
@@ -431,19 +608,31 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
   let authenticate = (_value: boolean, _workspace: string | null) => {};
   let runnersSeen = (_value: RunnerPresence | null) => {};
   let breadcrumb = (_value: PageDetail | null) => {};
+  let updateSummary = (_summary: ViewStatus | null) => {};
   let counted = (_value: NavigationCounts) => {};
   function Shell() {
-    const { pathname } = useLocation();
+    const { pathname, search: routeSearch } = useLocation();
     const route = parseRoute(pathname);
     const issueDetail = route.view === "issues" && route.id !== null;
     const settingsPage = shownSettingsPage(route);
-    const settings = settingsPage !== null;
+    const onboarding = route.view === "onboarding" || settingsPage === "onboarding";
+    const projects =
+      route.view === "projects" &&
+      settingsAreEditable() &&
+      hasProjects() &&
+      new URLSearchParams(routeSearch).get("view") !== "setup";
+    const settings = settingsPage !== null || projects;
     const settingsOverview = settingsPage === "overview";
     const agentAccounts = route.view === "settings" && route.page === "agent-accounts";
     const [compact, setCompact] = useState(() => route.view !== "notebooks");
     const workView = route.view !== "question";
-    const nested =
-      isWorkspacePage(settingsPage) && settingsPage !== "overview" ? settingsPage : null;
+    const nested = onboarding
+      ? null
+      : projects
+        ? "projects"
+        : isWorkspacePage(settingsPage)
+          ? settingsPage
+          : null;
     const [folded, fold] = useState(false);
     const collapsed = workView && compact;
     const [authenticated, setAuthenticated] = useState(false);
@@ -453,6 +642,8 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     const overview = authenticated && route.view === "overview";
     const [detail, setDetail] = useState<PageDetail | null>(null);
     breadcrumb = (value) => setDetail(value);
+    const [summary, setSummary] = useState<ViewStatus | null>(null);
+    updateSummary = setSummary;
     const [counts, setCounts] = useState<NavigationCounts>({});
     counted = (value) =>
       setCounts((current) =>
@@ -523,6 +714,18 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
       navigating.current = true;
       setOpen(false);
     }, [pathname]);
+    const board = authenticated && showsBoard(route, routeSearch);
+    const changeLayout = (toBoard: boolean) => {
+      const params = new URLSearchParams(routeSearch);
+      if (toBoard) {
+        params.delete("view");
+        params.delete("state");
+        params.delete("archive");
+      } else params.set("view", "list");
+      void router.navigate(
+        routePath({ view: "issues", id: null }) + (params.size ? "?" + params.toString() : ""),
+      );
+    };
     const issueList = authenticated && route.view === "issues" && !route.id;
     return (
       <div
@@ -540,7 +743,7 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
         >
           Skip to content
         </a>
-        {authenticated && (
+        {authenticated && !onboarding && (
           <Sidebar
             id="desktop-navigation"
             className="ds-sidebar hidden shrink-0 md:block"
@@ -574,16 +777,16 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               <SidebarContent>
                 <Navigation route={route} counts={counts} flyout />
               </SidebarContent>
-              {!workView && <SidebarRunners runners={runners} />}
+              {!workView && settingsAreEditable() && <SidebarRunners runners={runners} />}
             </div>
           </Sidebar>
         )}
         <div
-          className={`flex min-w-0 flex-1 flex-col${issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
+          className={`flex min-w-0 flex-1 flex-col${board ? " h-dvh" : issueList ? " issue-shell" : authenticated && settings ? " settings-shell" : overview ? " h-dvh" : ""}`}
         >
           <header className="ds-topbar sticky top-0 z-20 shrink-0 justify-between">
             <div className="flex min-w-0 items-center gap-3">
-              {authenticated && (
+              {authenticated && !onboarding && (
                 <Sheet
                   open={open}
                   onOpenChange={(next) => {
@@ -640,28 +843,96 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
               )}
               <Breadcrumb authenticated={authenticated} route={route} detail={detail} />
             </div>
-            <div className="flex shrink-0 items-center gap-2">
+            {authenticated &&
+              (board ||
+                overview ||
+                route.view === "settings" ||
+                route.view === "findings" ||
+                route.view === "runners" ||
+                route.view === "repositories" ||
+                route.view === "projects" ||
+                onboarding ||
+                route.view === "workspace") &&
+              summary && <PageStatus {...summary} />}
+            {authenticated &&
+              route.view === "workspace" &&
+              !onboarding &&
+              settingsAreEditable() &&
+              !summary &&
+              settingsPage && (
+                <WorkspaceEditStatus
+                  key={settingsPage}
+                  section={SETTINGS_PAGES.find((p) => p.id === settingsPage)!.name}
+                />
+              )}
+            {issueList && (
+              <div className="kb-switch issue-views" role="group" aria-label="Issues layout">
+                <button
+                  aria-label="Board"
+                  title="Board"
+                  type="button"
+                  aria-pressed={board}
+                  onClick={() => changeLayout(true)}
+                >
+                  <Columns3 size={15} />
+                  <span>Board</span>
+                </button>
+                <button
+                  aria-label="List"
+                  title="List"
+                  type="button"
+                  aria-pressed={!board}
+                  onClick={() => changeLayout(false)}
+                >
+                  <List size={16} />
+                  <span>List</span>
+                </button>
+              </div>
+            )}
+            {authenticated && issueDetail && detail?.status && <PageStatus {...detail.status} />}
+            {authenticated && route.view === "settings" && !summary && (
+              <PageStatus
+                tone="ok"
+                label={localWorkspace() ? "Local owner" : "Signed in"}
+                detail={
+                  localWorkspace()
+                    ? "This computer"
+                    : SIGN_IN_SERVICE + " · " + (settingsAreEditable() ? "Admin" : "Member")
+                }
+              />
+            )}
+            {authenticated && route.view === "costs" && <MonthlySpend key={workspaceReader()} />}
+            <div className="flex shrink-0 items-center gap-2 workspace-actions">
               {authenticated && issueDetail && detail?.view && (
                 <IssueViewButton view={detail.view} />
               )}
               {authenticated && (
                 <CommandPalette onNavigate={(path) => void router.navigate(path)} />
               )}
-              {(overview ||
-                (authenticated && workView && !issueDetail && standaloneWorkspace())) && (
+              {authenticated && onboarding && settingsAreEditable() && (
                 <Link
-                  className="workspace-badge"
-                  title={workspace ?? "Workspace"}
-                  to={routePath(
-                    settingsAreEditable()
-                      ? { view: "workspace", page: "overview" }
-                      : { view: "settings" },
-                  )}
+                  className="work-settings"
+                  aria-label="Workspace settings"
+                  title="Workspace settings"
+                  to={routePath({ view: "workspace", page: "overview" })}
                 >
-                  <span />
-                  {standaloneWorkspace() ? "Standalone" : workspace || "Workspace"}
+                  <Briefcase size={14} />
+                  <span>Workspace settings</span>
                 </Link>
               )}
+              {authenticated &&
+                (!onboarding || !settingsAreEditable()) &&
+                workView &&
+                route.view !== "settings" && (
+                  <Link
+                    className="work-settings"
+                    aria-label="My settings"
+                    title="My settings"
+                    to={routePath({ view: "settings" })}
+                  >
+                    <Settings size={14} aria-hidden="true" /> <span>My settings</span>
+                  </Link>
+                )}
               {authenticated && workView && (
                 <span className="workspace-divider" aria-hidden="true" />
               )}
@@ -676,21 +947,23 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
             <div
               data-workspace-page={(authenticated && nested) || undefined}
               className={
-                overview
-                  ? "overview-scroll min-h-0 flex-1 overflow-auto"
-                  : issueList
-                    ? "issue-scroll"
-                    : authenticated
-                      ? issueDetail
-                        ? "issue-content flex w-full flex-1 flex-col"
-                        : settings
-                          ? nested
-                            ? "settings-scroll settings-page workspace-detail workspace-pane"
-                            : settingsOverview
-                              ? "settings-scroll settings-page workspace-directory"
-                              : "settings-scroll settings-page personal-settings"
-                          : "ds-page extra-page"
-                      : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
+                onboarding
+                  ? "ob-scroll"
+                  : overview
+                    ? "inbox-scroll"
+                    : board
+                      ? "overview-scroll min-h-0 flex-1 overflow-auto"
+                      : issueList
+                        ? "issue-scroll"
+                        : authenticated
+                          ? issueDetail
+                            ? "issue-content flex w-full flex-1 flex-col"
+                            : settings
+                              ? nested
+                                ? "settings-scroll settings-page workspace-detail workspace-pane"
+                                : "settings-scroll settings-page personal-settings"
+                              : "ds-page extra-page"
+                          : "mx-auto flex w-full max-w-xl flex-col gap-6 p-6"
               }
             >
               {authenticated && nested && (
@@ -753,6 +1026,9 @@ export function mountShell(onPageKey?: (key: string) => boolean): {
     router,
     setBreadcrumb(value) {
       flushSync(() => breadcrumb(value));
+    },
+    setSummary(value) {
+      updateSummary(value);
     },
     setCounts(value) {
       flushSync(() => counted(value));

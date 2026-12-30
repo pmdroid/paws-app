@@ -24,7 +24,7 @@ export type StartupItemRow = {
   runs: { createdAt: number; commandAt: number | null; firstEventAt: number | null }[];
 };
 
-const STARTUP_EVENTS = ["dispatched", "cancel", "start_timed_out", "run_failed"];
+const STARTUP_EVENTS = ["dispatched", "cancel", "work_failed", "run_failed"];
 
 const latest = <K>(rows: { key: K; at: number | string | null }[]) =>
   new Map(rows.flatMap(({ key, at }) => (at === null ? [] : [[key, Number(at)] as const])));

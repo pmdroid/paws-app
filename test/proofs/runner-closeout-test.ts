@@ -31,7 +31,9 @@ export default {
   ],
   summary:
     "Closeout accepts a checks command that takes longer than one lease before pull request CI.",
-  policy: candidateCi.policy.replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
+  policy: candidateCi.policy
+    .replace("    run_in: ci\n", "")
+    .replace('full_on: ["widgets.txt"]', 'always: ["widgets.test.ts"]'),
   agent: candidateCi.agent,
   remoteExecution(db) {
     const remote = candidateCi.remoteExecution(db);
@@ -96,9 +98,7 @@ export default {
                 now += RUNNER_LEASE_MS;
                 const reply = await work.heartbeat(
                   paired.runnerId,
-                  1,
                   {},
-                  undefined,
                   undefined,
                   undefined,
                   undefined,
@@ -143,7 +143,7 @@ export default {
   },
   async run(proof) {
     const { workspace, userId, pair } = await workspaceWithRunners(proof.store, ACME.repository);
-    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof", 1, null) };
+    paired = { workspaceId: workspace.id, runnerId: await pair("checks-proof") };
     await proof.start(ACME, { actor: { workspaceId: workspace.id, userId } });
     const opened = await proof.waitFor(
       "Closeout accepts the candidate and opens the pull request while CI is pending",

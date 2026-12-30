@@ -387,6 +387,7 @@ export interface StatusUsagePause {
 }
 
 export interface StatusQuestion {
+  undeliveredTo?: string;
   id: string;
   itemId: string;
   runId: string | null;
@@ -970,6 +971,7 @@ export interface StatusSessionTimeline {
   questions: {
     id: string;
     body: string;
+    undeliveredTo?: string;
     status: (typeof SESSION_QUESTION_STATUSES)[number];
     answer: string | null;
     answeredByName: string | null;
@@ -1338,6 +1340,9 @@ export function parseSetupResponse(input: unknown) {
       return {
         role: oneOf(string(body, "role", path), ["admin", "member"], `${path}.role`),
         ...(body["local"] === undefined ? {} : { local: boolean(body, "local", path) }),
+        ...(body["dataFolder"] === undefined
+          ? {}
+          : { dataFolder: string(body, "dataFolder", path) }),
         codeHost: boolean(body, "codeHost", path),
         ...(body.accountNeeds === undefined
           ? {}
@@ -1396,6 +1401,7 @@ export interface OverviewIssue extends Pick<
   | "activeMs"
   | "currentPhase"
 > {
+  message?: { id: number; at: string; preview: string };
   repository?: string;
   workState?: "paused" | "failed";
   visualReviews?: Pick<StatusVisualReview, "round" | "state">[];
@@ -1409,7 +1415,9 @@ export interface OverviewIssue extends Pick<
 }
 
 export interface OverviewQuestion {
+  undeliveredTo?: string;
   id: string;
+  askedAt?: string;
   itemId: string;
   title: string;
   linkAsk:
@@ -1419,12 +1427,21 @@ export interface OverviewQuestion {
     | null;
 }
 
-export function overviewQuestion({ id, itemId, title, linkAsk }: StatusQuestion): OverviewQuestion {
+export function overviewQuestion({
+  id,
+  itemId,
+  title,
+  askedAt,
+  linkAsk,
+  undeliveredTo,
+}: StatusQuestion): OverviewQuestion {
   const rounds = linkAsk?.kind === "rounds" ? linkAsk.rounds : undefined;
   return {
     id,
     itemId,
     title,
+    askedAt,
+    ...(undeliveredTo ? { undeliveredTo } : {}),
     linkAsk: linkAsk
       ? {
           kind: linkAsk.kind,
@@ -1550,6 +1567,14 @@ function readOverviewIssue(input: unknown, path: string): OverviewIssue {
     pr: readPr(body.pr, `${path}.pr`),
     ...(body.workItemId === undefined ? {} : { workItemId: text(body, "workItemId", path) }),
     ...(body.version === undefined ? {} : { version: count(body, "version", path) }),
+    ...optional("message", (inputMessage, at) => {
+      const message = object(inputMessage, at);
+      return {
+        id: count(message, "id", at),
+        at: dateString(message, "at", at),
+        preview: text(message, "preview", at),
+      };
+    }),
     ...listContext(body, path),
     ...optional("queue", readQueue),
     ...optional("held", readHeld),
@@ -1624,7 +1649,11 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
   return {
     id: text(body, "id", path),
     itemId: text(body, "itemId", path),
+    ...(body.undeliveredTo === undefined
+      ? {}
+      : { undeliveredTo: text(body, "undeliveredTo", path) }),
     title: string(body, "title", path),
+    ...(body.askedAt === undefined ? {} : { askedAt: dateString(body, "askedAt", path) }),
     linkAsk:
       ask === null
         ? null
@@ -1672,6 +1701,9 @@ export function parseNeedsInputResponse(input: unknown) {
         const at = `${path}.items[${index}]`;
         const item = object(entry, at);
         return {
+          ...(item.undeliveredTo === undefined
+            ? {}
+            : { undeliveredTo: text(item, "undeliveredTo", at) }),
           questionId: nullableText(item, "questionId", at),
           itemId: text(item, "itemId", at),
           itemKey: text(item, "itemKey", at),
@@ -2302,6 +2334,9 @@ function readSessionTimeline(input: unknown, path: string): StatusSessionTimelin
       const at = `${path}.questions.${index}`;
       const question = object(entry, at);
       return {
+        ...(question.undeliveredTo === undefined
+          ? {}
+          : { undeliveredTo: text(question, "undeliveredTo", at) }),
         id: text(question, "id", at),
         body: string(question, "body", at),
         status: oneOf(string(question, "status", at), SESSION_QUESTION_STATUSES, `${at}.status`),
@@ -2815,6 +2850,9 @@ function readQuestion(input: unknown, index: number): StatusQuestion {
     kind: oneOf(string(body, "kind", path), QUESTION_KINDS, `${path}.kind`),
     urgency: oneOf(string(body, "urgency", path), URGENCIES, `${path}.urgency`),
     options,
+    ...(body.undeliveredTo === undefined
+      ? {}
+      : { undeliveredTo: text(body, "undeliveredTo", path) }),
     recommendedOption: recommended,
     askedAt: dateString(body, "askedAt", path),
     claimedBy,

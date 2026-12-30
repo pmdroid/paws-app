@@ -12,6 +12,7 @@ import {
   enqueueJob,
   getWorkItem,
   insertQueuedItem,
+  recordWaitSteps,
   listJobs,
   listOutbox,
   mergeCallInFlight,
@@ -39,14 +40,17 @@ const command = {
 for (const exit of ["cancel", "ask", "fail"] as const) {
   test(`${exit} wakes parked followers immediately`, async () => {
     const { db, close } = await setup();
-    for (const reason of ["ahead", "dependencies", "ci"])
+    for (const reason of ["ahead", "dependencies", "ci"] as const) {
+      await insertQueuedItem(db, { id: reason, now: 1 });
+      await db.transaction((q) => recordWaitSteps(q, { itemId: reason, reason }, 1));
       await enqueueJob(db, {
         queue: JOB_KIND.merge,
         jobKey: reason,
-        payload: { itemId: reason, mergeWait: { reason } },
+        payload: { itemId: reason },
         now: 1,
         runAt: 300_000,
       });
+    }
     if (exit === "cancel") await applyWorkCommand(db, command, 10);
     if (exit === "ask")
       await db.transaction((q) =>

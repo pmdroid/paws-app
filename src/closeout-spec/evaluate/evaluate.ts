@@ -592,7 +592,7 @@ export function turnMessage(at: number): string {
 
 export function ciMessage(ci: CiProvenance): string {
   const checks = ci.checks.map((check) => `\`${check.name}\` ${check.conclusion}`).join(", ");
-  return `from CI run ${ci.run ?? "(no link)"}: ${checks}`;
+  return `from CI run ${ci.run ?? "(no link)"}: ${checks}${ci.log ? "\n" + ci.log : ""}`;
 }
 
 function judgeRule(

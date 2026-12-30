@@ -29,10 +29,14 @@ type Host = {
 };
 export type HelperHost = Host;
 
-export async function helperReady(store: data.Db, workspaceId: string) {
+export async function helperStatus(store: data.Db, workspaceId: string) {
   return store.transaction(function* (q) {
-    return (yield* read(q, workspaceId)).status === "ready";
+    return (yield* read(q, workspaceId)).status;
   });
+}
+
+export async function helperReady(store: data.Db, workspaceId: string) {
+  return (await helperStatus(store, workspaceId)) === "ready";
 }
 
 const name = (id: string) => "helper-" + id;
@@ -133,12 +137,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
   }
 }
 
-type Purpose =
-  | "classify"
-  | "select_repository"
-  | "repository_summary"
-  | "finding_groups"
-  | "probe_distill";
+type Purpose = "classify" | "select_repository" | "finding_groups" | "probe_distill";
 type Input = { workspaceId: string; purpose: Purpose; prompt: string; signal: AbortSignal };
 type Result<T> =
   | { answer: T }

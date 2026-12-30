@@ -126,7 +126,7 @@ export default {
         now,
       }),
     );
-    const enrolling = enrollingVmDriver(db, driver, { workspaceId, userId }, [repository]);
+    const enrolling = enrollingVmDriver(db, driver, { workspaceId, userId });
     const sweep = createIssueVmSweep(db, {
       drivers: { "exe-dev": enrolling.driver },
       now: Date.now,

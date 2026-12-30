@@ -12,7 +12,7 @@ import {
   itemOwnerScopeSteps,
   itemRunnerVerdictsSteps,
 } from "../../src/runner-placement";
-import { NOW, REPOSITORY, workspaceWithRunners } from "../runner-slot-fixture";
+import { NOW, workspaceWithRunners } from "../runner-slot-fixture";
 import { seedSettings } from "../saved-settings";
 import type { Proof } from "./harness";
 
@@ -50,7 +50,7 @@ export default {
     store = proof.store;
     const { workspace, userId, queue, pair } = await workspaceWithRunners(store);
     await seedSettings(store, "[issue_vm]\nper_member = 2\n");
-    const runnerId = await pair("owner-runner", 1, [REPOSITORY]);
+    const runnerId = await pair("owner-runner");
     await queue("lost-item");
     await proof.dispatch();
     const claimed = await claimNextJob(store, { leaseMs: 30_000, now: clock.now() });

@@ -341,6 +341,10 @@ function walk(
       if (scoped.paths !== undefined) item.paths = scoped.paths;
       if (scoped.except !== undefined) item.except = scoped.except;
       if (raw.ci !== undefined) item.ci = raw.ci;
+      if (raw.run_in === "ci") {
+        if (!raw.ci?.trim()) return `Check ${id} needs a ci job pattern for run_in: ci.`;
+        item.run_in = "ci";
+      }
       if (raw.recheck === true) item.recheck = true;
       if (raw.since !== undefined) item.since = raw.since;
       if (raw.parallel !== undefined) item.parallel = raw.parallel;

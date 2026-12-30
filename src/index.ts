@@ -30,8 +30,8 @@ import { refreshModelPricesSoon, registerModelPrices } from "./model-prices";
 import { revokeTokensInText } from "./mcp-oauth";
 import { assetPath, buildVersion, compiled } from "./assets";
 import { createAccountUsage, createAgentAuth, createSignInFacts } from "./agent-auth";
+import { browserSetup, deploymentSettings, pendingLink, seedPreset } from "./first-run";
 import { forgetSetupToken, SETUP_TOKEN_FILE, setupLink, setupToken } from "./onboarding";
-import { createRepositorySummaries } from "./repository-summaries";
 import {
   createFindingGrouping,
   registerFindingGrouping,
@@ -202,6 +202,7 @@ import {
   anyWorkspace,
   ISSUE_SOURCE_TARGET,
   pluginAtWorkSteps,
+  usedAlertDestinationsSteps,
   pluginPackagesSteps,
 } from "./db";
 import {
@@ -331,8 +332,11 @@ import {
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
   verifyStageInfo,
+  installedRulecheck,
+  RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
+import { registerLiveness } from "./liveness";
 import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
@@ -377,7 +381,7 @@ import {
   type IssueVmBootstrapSource,
   type IssueVmDrivers,
 } from "./issue-vm";
-import { createAdmission, registerScheduler } from "./scheduler";
+import { createAdmission, registerRecoveryJobs, registerScheduler } from "./scheduler";
 import {
   createRunnerPlacement,
   createRunnerPlacementBrowser,
@@ -388,8 +392,6 @@ import {
   createRunnerHostRefusals,
   itemOwnerRunnerSetupNeedSteps,
   itemOwnerScopeSteps,
-  itemRepositoryAllowedOnSteps,
-  itemRepositoryRefusalsSteps,
   itemRepositoryRunnerSteps,
 } from "./runner-placement";
 import { releaseVersionFromPath } from "./runner-protocol";
@@ -397,10 +399,8 @@ import {
   codeHostChecks,
   createGitHubSetupPages,
   connectedAppRoutes,
-  createHootIntegration,
-  hootChecks,
+  appChecks,
   createIssueVmDebug,
-  hootSetup,
   parseIssueVmDebugScope,
   startServer,
   startWebhookServer,
@@ -408,6 +408,7 @@ import {
   type WebhookServer,
   type TlsServer,
   startHostAddresses,
+  createNetworkSetup,
 } from "./server";
 import { createStorageUsage } from "./storage-usage";
 import {
@@ -652,6 +653,7 @@ async function modeAtStart(
   paths: PawsPaths,
   input: { signIn: SignInSetting | null; publicDashboard: boolean },
 ): Promise<{ local: boolean; closed: string | null }> {
+  await seedPreset(store, paths.home);
   const start = await decideWorkspaceMode({
     store,
     local: input.signIn === "local",
@@ -689,14 +691,13 @@ async function loadSecretRuntime(envSource: EnvSource, paths: PawsPaths) {
 }
 
 export async function startPaws(source?: EnvSource, options?: StartOptions): Promise<PawsProcess> {
-  const envSource = source ?? process.env;
+  const deploymentSource = deploymentSettings(source ?? process.env);
+  let envSource = deploymentSource;
   const issueVmDebugScope = parseIssueVmDebugScope(envSource.PAWS_ISSUE_VM_DEBUG);
   const execution = envSource.PAWS_EXECUTION;
   if (execution !== undefined && execution !== "remote")
     throw new Error("PAWS_EXECUTION must be remote.");
-  const startup = checkStartup(envSource, execution);
-  const { publicDashboard, proxy, tls, enrollmentTls } = startup;
-  const { runnerAddress, runnerCa } = startup;
+  let startup = checkStartup(envSource, execution);
   const { databaseUrl } = startup.settings;
   const components = roleComponents(startup.settings.role);
   const storageMode = storageModeOf(envSource);
@@ -716,6 +717,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     paths.secretsDir,
     storageMode === "shared" ? () => verifySharedKey(paths.secretsDir) : undefined,
   );
+  const networkSetup = await createNetworkSetup({
+    store: database.store,
+    deployment: deploymentSource,
+    shared: storageMode === "shared" || startup.settings.role !== "all",
+    run: options?.networkAddress?.run,
+    validate: (candidate) => {
+      checkStartup(candidate, execution);
+    },
+  }).catch(async (error: unknown) => {
+    await database.close().catch(() => undefined);
+    throw error;
+  });
+  if (networkSetup.source !== deploymentSource) {
+    envSource = networkSetup.source;
+    startup = checkStartup(envSource, execution);
+  }
+  const { publicDashboard, proxy, tls, enrollmentTls } = startup;
+  const { runnerAddress, runnerCa } = startup;
   let runtime = await loadSecretRuntime(envSource, paths).catch(async (error: unknown) => {
     await database.close().catch(() => undefined);
     throw error;
@@ -735,6 +754,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   }
   // Why: Where services send webhooks. A local dashboard's own address is never one.
   const webhookOrigin = webhookAddress?.url ?? (local ? null : runtime.publicUrl);
+  const hostWebhookOrigin =
+    networkSetup.policy && !networkSetup.policy.permits("/webhooks/github") ? null : webhookOrigin;
   const githubSignIn = publicDashboard;
   const env = { ...runtime.env, host: publicDashboard || local ? runtime.env.host : LOOPBACK };
   const recordDbCall = observeDbCalls({ log: journal });
@@ -794,12 +815,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     }),
   };
-  const hootApp = installedPlugins.connectedApps?.find(
-    (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
-  );
-  const hoot = hootSetup(envSource, hootApp !== undefined);
-  if (hoot.problem !== null) journal(hoot.problem);
-  const { config: hootConfig } = hoot;
+  const connectedApps = installedPlugins.connectedApps ?? [];
   const costExport = () => costExporter(installedPlugins);
   const monitoringPlugin = () => monitoringExporter(installedPlugins);
   const ownVmPlugins = [...imageVms, ...preparedVms, ...setupVms];
@@ -979,7 +995,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         if (!workspace) throw new Error("Paws has no workspace to connect.");
         return workspace.access;
       },
-      ...(webhookAddress !== null || local ? { webhookOrigin } : {}),
+      ...(webhookAddress !== null || local || networkSetup.policy
+        ? { webhookOrigin: hostWebhookOrigin }
+        : {}),
     });
   const codeHost = activeCodeHost(
     codeHostEngine ? [codeHostEngine.plugin({ setup: setupPages?.connect })] : [],
@@ -1102,17 +1120,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
-  const repositorySummaries = createRepositorySummaries({
-    store,
-    codeHost: repositoryHost,
-    readConfig: readRepositoryConfig,
-    secretsDir: paths.secretsDir,
-  });
   const probeCollection = createProbeCollection({
     store,
+    plugin: () => extensions.suggestions,
+    clientId: async () => (await workspace?.access)?.clientId() ?? "",
     pawsRoot: paths.home,
     secretsDir: paths.secretsDir,
     locate: (name) => {
+      if (isLocalRepository(name))
+        return {
+          repository: { owner: name, repo: "", remoteUrl: "" },
+          local: { path: mirrorPath(paths.home, name, ""), ref: "refs/heads/main" },
+        };
       const binding = repositoryBinding(name);
       const host = repositoryHost(name);
       if (!binding || !host) return null;
@@ -1134,10 +1153,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       queue: "repository.catalog.refresh",
       everyMs: 600_000,
       atStartup: true,
-      run: async (signal) => {
+      run: async () => {
         // Why: Without a code host there is nothing to read, and the saved repositories must stay.
         if (codeHost) await refreshRepositoryCatalog(store, listCatalog);
-        await repositorySummaries.pass(AbortSignal.any([signal, abort.signal]));
       },
     });
   const pluginPackages = createPluginPackages({
@@ -1154,6 +1172,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         (await costExportEnabled(store, exporter))
       )
         used.push("parquet");
+      for (const kind of await store.run(usedAlertDestinationsSteps)) used.push(`alert-${kind}`);
       return used;
     },
   });
@@ -1829,7 +1848,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     paths,
     // Why: A webhook address is of no use while the sources only poll, so it turns their webhooks on.
-    env: webhookAddress === null ? envSource : { PAWS_WEBHOOKS: "1", ...envSource },
+    env:
+      networkSetup.policy && !networkSetup.policy.tracker
+        ? { ...envSource, PAWS_WEBHOOKS: "0" }
+        : webhookAddress === null
+          ? envSource
+          : { PAWS_WEBHOOKS: "1", ...envSource },
     publicUrl: runtime.publicUrl,
     webhookUrl: webhookAddress?.url ?? null,
     ...(local
@@ -1873,6 +1897,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           githubIssueCredentials(store, paths.home, resolveApp),
           codeHostEngine.issues(),
           issueTracker,
+          networkSetup.verifyHostDelivery,
         )
       : undefined;
   await githubIssues?.start();
@@ -1940,6 +1965,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   ];
   // Invariant: Whoever holds these lists sees the plugins that run now.
   const verifyStages = stagesNow();
+  const requireRulecheckAdapter = envSource.PAWS_RULECHECK_ADAPTER === "required";
   const runPluginsNow = () => {
     const allowed = new Set(
       agents
@@ -1988,30 +2014,22 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }),
           }
         : {}),
-      connectedApp: connectedAppRoutes(
-        store,
-        installedPlugins.connectedApps ?? [],
-        envSource,
-        paths.secretsDir,
-      ),
-      hootInstalled: hootApp !== undefined,
-      ...(hootConfig && hootApp
-        ? {
-            hootIntegration: createHootIntegration({
-              config: hootConfig,
-              secretsDir: paths.secretsDir,
-              app: hootApp,
-              store,
-            }),
-          }
-        : {}),
+      connectedApp: connectedAppRoutes(store, connectedApps, envSource, paths.secretsDir),
+      receiverHints: () => connectedApps.flatMap(({ app }) => app.setup?.webhook ?? []),
       role: runtime.role,
       storageUsage,
       deployLag,
       costs: createCostsHandler(store),
       repositoryChecks: createRepositoryChecksHandler({
         store,
-        mirror: (name) => mirrorPath(paths.home, ...(name.split("/", 2) as [string, string])),
+        rulecheckProblem: () =>
+          requireRulecheckAdapter && !installedRulecheck(verifyStages)
+            ? RULECHECK_INSTALL
+            : undefined,
+        mirror: (name) => {
+          const [owner, repo = ""] = name.split("/", 2);
+          return mirrorPath(paths.home, owner ?? "", repo);
+        },
         readConfig: readRepositoryConfig,
         plugin: async (check) => {
           const start = [...installedPlugins.starts.values()]
@@ -2024,6 +2042,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         },
       }),
       issueVmProviders,
+      networkSetup: (request, workspaceId, personal) =>
+        networkSetup.handler(request, workspaceId, personal, networkAddress?.state().url ?? null),
       pluginSetup: async () => {
         const stored = await pluginPackages.list();
         return {
@@ -2172,7 +2192,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ok: false,
             detail,
           })),
-          ...(await hootChecks(store, hoot)),
+          ...(await appChecks(store, connectedApps, envSource)),
           ...(await vmAllocationChecks(
             store,
             Object.keys(issueVmDrivers),
@@ -2282,6 +2302,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
         return entries;
       },
+      alertAdapter: installedPlugins.alertAdapter,
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
@@ -2327,7 +2348,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           }),
       port: env.port,
       linearWebhookReady: async () => (await linearSource?.webhookReady?.()) ?? false,
-      ...webhookReceivers,
+      ...networkSetup.watch(webhookReceivers, "dashboard"),
       db: store,
       store,
       jobLoop: roleRunsJobs(runtime.role) ? () => jobLoop?.liveness() ?? null : undefined,
@@ -2431,6 +2452,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           repositoryRows: new Map([
             ["issue-provider:github-issues", githubIssues?.rows ?? stoppedGitHubIssues],
           ]),
+          get probeProvider() {
+            const plugin = extensions.suggestions;
+            return plugin ? "agent-tool:" + plugin.definition.name : undefined;
+          },
           get inspectRepository() {
             if (!installedPlugins.extensions?.length) return;
             return async (workspaceId: string, repository: string) =>
@@ -2488,13 +2513,27 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ),
           addresses: async (workspaceId, id, dashboard) => {
             const [kind, name] = id.split(":");
-            if (kind === "issue-provider")
-              return issueSources.addresses(workspaceId, name!, dashboard);
+            if (kind === "issue-provider") {
+              const endpoints = await issueSources.addresses(workspaceId, name!, dashboard);
+              const hook = endpoints["webhook-url"];
+              return networkSetup.policy &&
+                hook &&
+                !networkSetup.policy.permits(new URL(hook).pathname)
+                ? { ...endpoints, "webhook-url": null }
+                : endpoints;
+            }
             if (kind === "code-host")
               return {
-                "webhook-url": webhookOrigin && new URL("/webhooks/github", webhookOrigin).href,
+                "webhook-url":
+                  hostWebhookOrigin &&
+                  (!networkSetup.policy || networkSetup.policy.permits("/webhooks/github"))
+                    ? new URL("/webhooks/github", hostWebhookOrigin).href
+                    : null,
               };
-            return kind === "event-source" && webhookOrigin && webhookReceivers.webhooks()
+            return !networkSetup.policy &&
+              kind === "event-source" &&
+              webhookOrigin &&
+              webhookReceivers.webhooks()
               ? {
                   "webhook-url": new URL(`/webhooks/events/${workspaceId}/${name}`, webhookOrigin)
                     .href,
@@ -2534,9 +2573,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   // Why: Only a started source knows its webhook secret, so an earlier delivery would be refused.
   if (webhookAddress?.port != null && components.web)
     try {
-      webhookServer = startWebhookServer(webhookAddress.port, webhookReceivers);
+      webhookServer = startWebhookServer(
+        webhookAddress.port,
+        networkSetup.watch(webhookReceivers, "dedicated"),
+        networkSetup.policy,
+      );
     } catch (error) {
-      return startFailed(error, startedServer);
+      if (!networkSetup.policy) return startFailed(error, startedServer);
+      networkSetup.policy.failed();
+      journalCaught(error, "networkSetup.listener", null);
     }
   issueIntake.start();
   if (roleRunsJobs(runtime.role)) blockerHolds.start();
@@ -2587,6 +2632,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       created.outbox.setTargetHandler(
         "alert",
         alertDeliverer({
+          alertAdapter: installedPlugins.alertAdapter,
           store,
           secretsDir: paths.secretsDir,
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -2600,19 +2646,23 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role, only }),
         }),
       );
-      created.jobs.register(PUBLISH_BUNDLE_JOB, async (job, context) => {
-        const authority = await runnerReady;
-        const bundles = authority?.runBundles;
-        if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
-        const publish: PublishReceipt = async (stored, target) => {
-          const receipt = await bundles.receipt(stored.id, stored.workspaceId);
-          if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
-          await publishBundle(receipt, { bundles, ...target });
-        };
-        await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
-          authority.work.scopeSteps(q, runId, workspaceId),
-        )(job, context);
-      });
+      created.jobs.register(
+        PUBLISH_BUNDLE_JOB,
+        async (job, context) => {
+          const authority = await runnerReady;
+          const bundles = authority?.runBundles;
+          if (!authority || !bundles) throw new Error("The stored bundles are unavailable.");
+          const publish: PublishReceipt = async (stored, target) => {
+            const receipt = await bundles.receipt(stored.id, stored.workspaceId);
+            if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
+            await publishBundle(receipt, { bundles, ...target });
+          };
+          await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
+            authority.work.scopeSteps(q, runId, workspaceId),
+          )(job, context);
+        },
+        60 * 60_000,
+      );
       created.jobs.register(RUN_TAKEOVER_JOB, async () => {
         await takeOverGoneRuns(store, instance.id, Date.now(), { role: runtime.role });
       });
@@ -2638,9 +2688,11 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return codeHost && selected && hostFor(selected, "read");
         }),
       );
-      created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep());
-      created.jobs.register(JOB_KIND.vmSnapshots, (_job, context) =>
-        whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
+      created.jobs.register(ISSUE_VM_SWEEP_JOB, () => issueVmSweep(), 60 * 60_000);
+      created.jobs.register(
+        JOB_KIND.vmSnapshots,
+        (_job, context) => whileJobSlotReleased(() => runVmSnapshots(snapshotJobs, context.signal)),
+        90 * 60_000,
       );
       await enqueueJobOnce(store, {
         queue: JOB_KIND.vmSnapshots,
@@ -2648,10 +2700,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: VM_SNAPSHOT_EVERY_MS,
         now: Date.now(),
       });
-      created.jobs.register(ISSUE_VM_ADVANCE_JOB, async (job) => {
-        const vmId = issueVmAdvanceJobVm(job.payload);
-        if (vmId !== null) await issueVmSweep.start(vmId);
-      });
+      created.jobs.register(
+        ISSUE_VM_ADVANCE_JOB,
+        async (job) => {
+          const vmId = issueVmAdvanceJobVm(job.payload);
+          if (vmId !== null) await issueVmSweep.start(vmId);
+        },
+        60 * 60_000,
+      );
       await enqueueJobOnce(store, {
         queue: ISSUE_VM_SWEEP_JOB,
         jobKey: ISSUE_VM_SWEEP_JOB,
@@ -2660,6 +2716,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const attached = attachOrchestrator({
         verifyStages,
+        requireRulecheckAdapter,
         missingStage: whyStageMissing,
         extensions,
         pluginHost: {
@@ -2678,8 +2735,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         appLogin: (repository) => commentFilter.appLogin(repository),
         commentFilter,
         remoteExecution,
-        readRepositoryConfig: (mirror, commit) =>
-          readMirrorRepositoryConfig(mirror, repositoryReader, commit),
+        readRepositoryConfig: (mirror, commit, signal) =>
+          readMirrorRepositoryConfig(mirror, repositoryReader, commit, signal),
         installNamedPlugins: createNamedPluginInstall({
           packages: pluginPackages,
           installed: installedPlugins,
@@ -2759,14 +2816,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                   ...(opts?.create === undefined ? {} : { create: opts.create }),
                 });
               },
+              canCreateIssueVm: (itemId: string, at: number) =>
+                store.run(function* (q) {
+                  const scope = yield* itemOwnerScopeSteps(q, itemId);
+                  return (
+                    scope !== null &&
+                    (yield* canCreateIssueVmSteps(q, {
+                      workspaceId: scope.workspaceId,
+                      memberUserId: scope.ownerUserId,
+                      providers: issueVmProviders(),
+                      at,
+                      requireSlot: true,
+                    }))
+                  );
+                }),
               runnerSetupNeed: (itemId: string, use: AgentUse, now: number) =>
                 store.run((q) => itemOwnerRunnerSetupNeedSteps(q, { itemId, ...use, now })),
               eligibleRunner: (itemId: string, use: AgentUse, now: number) =>
                 store.run((q) => itemOwnerEligibleRunnerSteps(q, { itemId, ...use, now })),
-              repositoryRefusals: (itemId: string, now: number) =>
-                store.run((q) => itemRepositoryRefusalsSteps(q, { itemId, now })),
-              repositoryAllowedOn: (itemId: string, runnerId: string, now: number) =>
-                store.run((q) => itemRepositoryAllowedOnSteps(q, { itemId, runnerId, now })),
               runnerSignIn: async (runId: string, agent: string, signal: AbortSignal) => {
                 const [placed, coordinator] = await Promise.all([
                   runRunnerAvailability(store, runId),
@@ -2817,7 +2884,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           : {}),
         admission,
         journal,
-        runnersUrl: dashboardUrl(runtime.publicUrl ?? "http://127.0.0.1:8787", "/runners"),
         publicUrl: runtime.publicUrl,
         scheduling: async () => ({ ownerCap: ownerCap(paths.home) }),
         commitPolicyForItem,
@@ -2903,7 +2969,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         run: (workspaceId, signal) =>
           findingGrouping.run(workspaceId, AbortSignal.any([signal, abort.signal])),
       });
-      await registerScheduler(created.jobs, () => attached.reconcileExecution());
+      await registerRecoveryJobs(created.jobs, () => attached.requestExecution());
+      await registerScheduler(created.jobs, (signal) => attached.reconcileExecution(signal));
       await enqueueRunnerSetupChecks(store, Date.now());
       created.jobs.register("runner_setup.recheck", () => attached.recheckRunnerSetup());
       await enqueueJobOnce(store, {
@@ -3006,16 +3073,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
       });
       await enqueueCloseoutPolicyRefresh(store, Date.now());
-      created.jobs.register("closeout.stall", () => attached.recoverStalledCloseout());
-      await enqueueJobOnce(store, {
-        queue: "closeout.stall",
-        jobKey: "closeout.stall",
-        recurringEveryMs: 60_000,
-        now: Date.now(),
+      await registerLiveness(created.jobs, () => attached.requestExecution(), {
+        codeHostMissing: codeHost === null,
+        closeout: attached.closeoutMonitor(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
-      created.jobs.register("worktree.sweep", (_job, context) =>
-        attached.sweepWorktrees(context.signal),
+      created.jobs.register(
+        "worktree.sweep",
+        (_job, context) => attached.sweepWorktrees(context.signal),
+        60 * 60_000,
       );
       await enqueueJobOnce(store, {
         queue: "worktree.sweep",
@@ -3054,49 +3120,59 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           run: (signal) => refreshSessions(sessionSearch(signal)),
         },
       );
-      created.jobs.register(RUNNER_TRANSCRIPT_ENCRYPT_JOB, (_job, context) =>
-        encryptRunnerTranscripts({
-          store,
-          stores: (transcriptStorage ?? loadRunnerTranscriptStores(runtime.env.home)).stores,
-          key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
-          signal: AbortSignal.any([context.signal, abort.signal]),
-        }).then(({ converted, skipped }) =>
-          journal(
-            `runner transcripts encrypted: ${converted} chunks sealed, ${skipped} unreadable`,
-          ),
-        ),
-      );
-      created.jobs.register(RUNNER_EVENT_ENCRYPT_JOB, (_job, context) =>
-        encryptRunnerEvents({
-          db: store,
-          key: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
-          signal: AbortSignal.any([context.signal, abort.signal]),
-        }).then(({ sealed }) => journal(`runner events encrypted: ${sealed} events sealed`)),
-      );
-      created.jobs.register(RUNNER_EVENT_PRUNE_JOB, async (_job, context) => {
-        const signal = AbortSignal.any([context.signal, abort.signal]);
-        const { deleted } = await pruneRunnerEvents({ store, signal });
-        if (deleted) journal(`runner events pruned: ${deleted} events deleted`);
-        const logs = await pruneCloseoutLogs({
-          store,
-          storage: closeoutLogs,
-          signal,
-          remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
-        });
-        if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
-        for (const [label, prune] of [
-          ["loop queues", pruneLoopQueues],
-          ["runner tables", pruneRunnerTables],
-        ] as const) {
-          const pruned = Object.entries(await prune({ store, signal })).filter(
-            ([, rows]) => rows > 0,
-          );
-          if (pruned.length)
+      created.jobs.register(
+        RUNNER_TRANSCRIPT_ENCRYPT_JOB,
+        (_job, context) =>
+          encryptRunnerTranscripts({
+            store,
+            stores: (transcriptStorage ?? loadRunnerTranscriptStores(runtime.env.home)).stores,
+            key: loadRunnerTranscriptKey(join(paths.secretsDir, RUNNER_TRANSCRIPT_KEY_FILE)),
+            signal: AbortSignal.any([context.signal, abort.signal]),
+          }).then(({ converted, skipped }) =>
             journal(
-              `${label} pruned: ${pruned.map(([table, rows]) => `${rows} ${table}`).join(", ")}`,
+              `runner transcripts encrypted: ${converted} chunks sealed, ${skipped} unreadable`,
+            ),
+          ),
+        60 * 60_000,
+      );
+      created.jobs.register(
+        RUNNER_EVENT_ENCRYPT_JOB,
+        (_job, context) =>
+          encryptRunnerEvents({
+            db: store,
+            key: loadRunnerEventKey(join(paths.secretsDir, RUNNER_EVENT_KEY_FILE)),
+            signal: AbortSignal.any([context.signal, abort.signal]),
+          }).then(({ sealed }) => journal(`runner events encrypted: ${sealed} events sealed`)),
+        60 * 60_000,
+      );
+      created.jobs.register(
+        RUNNER_EVENT_PRUNE_JOB,
+        async (_job, context) => {
+          const signal = AbortSignal.any([context.signal, abort.signal]);
+          const { deleted } = await pruneRunnerEvents({ store, signal });
+          if (deleted) journal(`runner events pruned: ${deleted} events deleted`);
+          const logs = await pruneCloseoutLogs({
+            store,
+            storage: closeoutLogs,
+            signal,
+            remove: (key) => removeEvidenceFile(store, closeoutLogs, key),
+          });
+          if (logs) journal(`Closeout logs pruned: ${logs} outputs deleted`);
+          for (const [label, prune] of [
+            ["loop queues", pruneLoopQueues],
+            ["runner tables", pruneRunnerTables],
+          ] as const) {
+            const pruned = Object.entries(await prune({ store, signal })).filter(
+              ([, rows]) => rows > 0,
             );
-        }
-      });
+            if (pruned.length)
+              journal(
+                `${label} pruned: ${pruned.map(([table, rows]) => `${rows} ${table}`).join(", ")}`,
+              );
+          }
+        },
+        60 * 60_000,
+      );
       await enqueueJobOnce(store, {
         queue: RUNNER_EVENT_PRUNE_JOB,
         jobKey: RUNNER_EVENT_PRUNE_JOB,
@@ -3111,7 +3187,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await registerCostExport(store, created.jobs, s3, costExport);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
-        await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
+        await probeCollection.run(
+          job.payload,
+          AbortSignal.any([context.signal, abort.signal]),
+          job.id,
+        );
+      });
+      created.jobs.register("probes.review", async (job) => {
+        await probeCollection.review(job.payload as Parameters<typeof probeCollection.review>[0]);
       });
       const alone = !(await store.run((q) =>
         jobInstanceElsewhereSteps(q, instance.id, Date.now()),
@@ -3353,6 +3436,7 @@ const CLI_HELP = `usage: paws
 
 Commands:
   paws                          start Paws on 127.0.0.1:8787
+  paws setup                    guide a fresh installation on loopback
   paws install secrets          print the public URL and the browser setup link
   paws setup-link               print the browser setup link
   paws admin-link [email]       print a link that signs in an admin once
@@ -3375,8 +3459,12 @@ export async function setupLinkMain(
   }
   try {
     const paths = pawsPaths(loadEnv(source).home);
-    const publicUrl = loadEnv(source).publicUrl;
-    print(await withSecretStore(source, async () => setupLink(paths.secretsDir, publicUrl), null));
+    const privateLink = pendingLink(paths.home);
+    const publicUrl = loadEnv(deploymentSettings(source)).publicUrl;
+    print(
+      privateLink ??
+        (await withSecretStore(source, async () => setupLink(paths.secretsDir, publicUrl), null)),
+    );
     return 0;
   } catch (error) {
     journalCaught(error, "paws setup-link failed.", null);
@@ -3539,7 +3627,8 @@ if (import.meta.main || compiled()) {
     );
   if (command === "admin-link") process.exit(await adminLinkMain(argv.slice(1), process.env));
   if (command === "setup-link") process.exit(await setupLinkMain(argv.slice(1), process.env));
-  const unknown = argv.find((arg) => arg !== "--no-tunnel");
+  const setupRequested = command === "setup" && argv.length === 1;
+  const unknown = setupRequested ? undefined : argv.find((arg) => arg !== "--no-tunnel");
   if (unknown) {
     console.error(`Unknown option ${unknown}.\n\n${CLI_HELP}`);
     process.exit(1);
@@ -3550,6 +3639,7 @@ if (import.meta.main || compiled()) {
       exit: (code) => process.exit(code),
     }),
   );
+  const firstRun = await browserSetup(process.env, setupRequested);
   const starting = startPaws(process.env, {
     refreshRepositories: true,
     restart: canStartAgain() ? () => shutdown(0, true) : undefined,
@@ -3604,6 +3694,15 @@ if (import.meta.main || compiled()) {
     await new Promise<never>(() => {});
   }
   const origin = `${paws.server.protocol}://${paws.server.hostname}:${paws.server.port}`;
+  if (firstRun) {
+    const { settings } = firstRun.selected;
+    const target =
+      settings.access === "team"
+        ? setupLink(pawsPaths(loadEnv().home).secretsDir, settings.origin)
+        : dashboardUrl(origin);
+    if (target.startsWith("http")) firstRun.listener.ready(target);
+    else firstRun.listener.failed();
+  }
   /* Why: One write so a piped reader cannot observe the ready line before the dashboard line
    * exists.
    */

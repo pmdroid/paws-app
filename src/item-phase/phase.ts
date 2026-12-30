@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { WorkItemState } from "../core";
+import { OWNER_CAP_WAIT, WAIT_REASONS, type WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,
@@ -29,7 +29,7 @@ export type ItemPhase = { currentPhase: CurrentPhase; occurrence: string };
 export type PhaseAudience =
   | {
       kind: "dashboard";
-      workspaceId: string;
+      workspaceId: string | null;
       runnerNames: "all" | ReadonlySet<string>;
       issues: "all" | ReadonlySet<string>;
       accessDetail: boolean;
@@ -66,7 +66,7 @@ const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">,
   project: "Waiting for its project to release it",
   workspace: "Waiting for its workspace to be ready",
   paused: "New starts in its repository are paused",
-  cap: "Waiting: its owner already runs the most tasks at once",
+  cap: OWNER_CAP_WAIT,
 };
 
 function seesRunner(audience: PhaseAudience, name: string | null): name is string {
@@ -102,6 +102,11 @@ function holdPhase(audience: PhaseAudience, hold: ItemPhaseHold): Selected | nul
     since: hold.since,
     subject: hold.blockers,
   });
+  if (hold.queueLine !== undefined)
+    return waiting(
+      hold.reason,
+      fullDetail(audience) ? hold.queueLine : WAIT_REASONS[hold.reason].line,
+    );
   if (hold.reason === "blocked")
     return waiting("blocked", `Blocked by ${issueList(audience, hold.blockers)}`);
   if (hold.reason === "overlap")
@@ -297,7 +302,9 @@ function queuedPhase(
   const settingUp = vmSetupPhase(hold, vm);
   if (settingUp) return settingUp;
   const held = hold && holdPhase(audience, hold);
-  if (held) return held;
+  const position = sources.positions.get(item.id);
+  if (held && !(held.code === "slot" && position && position > 1 && fullDetail(audience)))
+    return held;
   const observed = sources.observations.find(
     (row) =>
       row.itemId === item.id && row.source === "placement" && row.itemVersion === item.version,
@@ -316,11 +323,10 @@ function queuedPhase(
         subject: rest,
       };
   }
-  const position = sources.positions.get(item.id);
-  if (position !== undefined)
+  if (position !== undefined && (!hold || held?.code === "slot"))
     return {
       code: "runner_queue",
-      text: `Waiting for a runner (${position - 1} items ahead)`,
+      text: `Waiting for a runner (${position - 1} item${position === 2 ? "" : "s"} ahead)`,
       kind: "waiting",
       since: hold?.since ?? null,
     };
@@ -348,6 +354,14 @@ function statePhase(
   now: number,
   vm: ItemVmPhase | null,
 ): Selected {
+  const wait = sources.closeoutWaits.get(item.id);
+  if (wait && (item.state === "verifying" || item.state === "merge_queue"))
+    return {
+      code: wait.reason,
+      text: fullDetail(audience) ? wait.line : WAIT_REASONS[wait.reason].line,
+      kind: "waiting",
+      since: wait.since,
+    };
   const turn =
     item.state === "running" || item.state === "recovering"
       ? turnPhase(audience, item, sources, now)
@@ -402,13 +416,19 @@ function iso(at: number | null | undefined): string | null {
 
 export function* currentPhasesForItemsSteps(
   q: Q,
-  items: readonly string[] | readonly { id: string }[],
+  items: readonly string[] | readonly { id: string }[] | ItemPhaseSources,
   now: number,
   audience: PhaseAudience,
   issueVm?: (q: Q, itemId: string, now: number) => Steps<ItemVmPhase | null>,
 ): Steps<Map<string, ItemPhase>> {
-  const ids = items.map((item) => (typeof item === "string" ? item : item.id));
-  const sources = yield* itemPhaseSourcesSteps(q, ids, now);
+  const sources =
+    "items" in items
+      ? items
+      : yield* itemPhaseSourcesSteps(
+          q,
+          items.map((item) => (typeof item === "string" ? item : item.id)),
+          now,
+        );
   const phases = new Map<string, ItemPhase>();
   for (const item of sources.items) {
     if (item.workspaceId !== audience.workspaceId) continue;

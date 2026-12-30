@@ -1,6 +1,6 @@
 export default [
   "acp",
-  "closeout-spec",
+  "plugin-settings",
   "core",
   "db",
   "git",

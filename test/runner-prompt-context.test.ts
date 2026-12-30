@@ -82,7 +82,6 @@ test("the prompt context digest reaches the runner with the command", () => {
     runnerId: "runner",
     workspaceId: "workspace",
     now: 2,
-    allowedRepositories: ["fixture/repo"],
     claimCommand: () => true,
   };
   expect(checkRunnerCommand(envelope, verifier)).toEqual({ ok: true, command });

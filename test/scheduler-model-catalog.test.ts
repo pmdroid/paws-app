@@ -32,10 +32,10 @@ test("scheduler ticks read one model catalog per owner without retaining it acro
   try {
     const { pair, queue, workspace, userId } = await workspaceWithRunners(db);
     for (let index = 0; index < 3; index++) {
-      const runner = await pair(`runner-${index}`, 1, null);
+      const runner = await pair(`runner-${index}`);
       await offerFixtureModels(db, runner, "claude", ["opus", "sonnet", "haiku"], NOW);
     }
-    const revoked = await pair("revoked-host", 1, null);
+    const revoked = await pair("revoked-host");
     await seed(
       db,
       (q) =>

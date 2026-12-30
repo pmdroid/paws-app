@@ -23,6 +23,7 @@ type SetupResponse = {
 type Catalog = {
   signedIn: boolean;
   setupId?: string;
+  generation?: number;
   login?: string;
   installations?: { id: string; account: string }[];
   installationId?: string | null;
@@ -306,7 +307,7 @@ export function initializeCodeHostRepositories(
         `<form>${permissions}${account}${settingsRow(
           {
             label: "Repositories",
-            hint: accessHint + " Background helpers write a summary of each repository.",
+            hint: accessHint,
           },
           `${choices}<div data-unavailable role="status" hidden></div><div class="settings-buttons"><button class="btn primary" type="submit">Save repository access</button><span class="settings-unit" data-selection role="status"></span></div><div data-save-result role="status" hidden></div>`,
         )}</form>`,
@@ -539,11 +540,18 @@ export function initializeCodeHostRepositories(
       return;
     const installationId = catalog.installationId;
     const setupId = catalog.setupId;
+    const expectedGeneration = catalog.generation;
     const mappings = structuredClone(selection);
+    const previous = new Set(catalog.mappings.map(({ repository }) => repository));
+    const added = [
+      ...new Set(
+        mappings.map(({ repository }) => repository).filter((name) => !previous.has(name)),
+      ),
+    ];
     pending = true;
     showSaveResult(null, "Saving repository access…");
     setControls(true);
-    void request(SETUP, "PUT", { installationId, mappings, setupId })
+    void request(SETUP, "PUT", { installationId, mappings, setupId, expectedGeneration })
       .then(async (data) => {
         if (await recoverInstallation(data)) {
           return;
@@ -551,7 +559,11 @@ export function initializeCodeHostRepositories(
         pending = false;
         await load(installationId);
         showSaveResult("ok", "Repository access saved.");
-        document.dispatchEvent(new Event("paws:repositories-changed"));
+        document.dispatchEvent(
+          new CustomEvent("paws:repositories-changed", {
+            detail: { repository: added.length === 1 ? added[0] : undefined },
+          }),
+        );
       })
       .catch((error: unknown) => {
         journalCaught(error, "code-host-repositories.initializeCodeHostRepositories.then", null);
@@ -565,12 +577,14 @@ export function initializeCodeHostRepositories(
         setControls(false);
       });
   });
-  window.addEventListener("focus", () => {
+  const onFocus = () => {
     if (waitingForInstall && section.isConnected && !section.hidden && !root.hidden) {
       waitingForInstall = false;
       void load();
     }
-  });
+  };
+  window.addEventListener("focus", onFocus);
   showStatus(null, `Checking ${label}…`);
   void load();
+  return () => window.removeEventListener("focus", onFocus);
 }

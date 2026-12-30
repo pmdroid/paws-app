@@ -34,7 +34,7 @@ beforeEach(() => {
   own = { vms: [], allowance: { inUse: 0, limit: 2, grantEndsAt: null } };
   globalThis.fetch = (async (path: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? "GET"} ${path}`);
-    return Response.json(path === "/api/runners/issue-vms" ? own : spend);
+    return Response.json(path === "/api/runners/issue-vms?own=1" ? own : spend);
   }) as unknown as typeof fetch;
 });
 
@@ -60,7 +60,7 @@ test("a member sees what they spent this month and can change nothing", async ()
   expect(root.textContent).toContain("December 2026$12.40 of $50.00");
   expect(root.querySelector("form, input, select, textarea, button")).toBeNull();
   expect(calls.toSorted()).toEqual([
-    "GET /api/runners/issue-vms",
+    "GET /api/runners/issue-vms?own=1",
     "GET /api/settings/issue-vm/own-spend",
   ]);
 });
@@ -100,9 +100,10 @@ test("a member sees their own VMs and how many they can have, and nobody else's"
   own.vms = [vm("ACME-1"), vm("ACME-2", { own: false })];
   own.allowance = { inUse: 1, limit: 2, grantEndsAt: null };
   await open();
-  await waitFor(() => vmSection().querySelector("table"), { what: "the VM list" });
+  await waitFor(() => vmSection().querySelector('[data-own-vm="ACME-1"]'), { what: "the VM list" });
   expect(vmSection().querySelector("[data-vm-allowance]")?.textContent).toBe("1 of 2 in use");
   expect(vmSection().textContent).toContain("ACME-1");
+  expect(vmSection().querySelector("[data-own-vm]")?.getAttribute("href")).toBe("/issues/ACME-1");
   expect(vmSection().textContent).not.toContain("ACME-2");
   expect(vmSection().textContent).not.toContain("A workspace admin");
 });

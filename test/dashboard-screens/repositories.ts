@@ -67,8 +67,9 @@ const previewed: RepositoryChecksView = {
 const api = {
   ...statusApi(),
   "/api/repositories": { repositories: ["acme/billing", "acme/web"] },
-  [checks]: view,
-  [`${checks}?paths=docs%2Fguide.md&route=small-docs`]: previewed,
+  [checks + "?policy=1"]: view,
+  ["/api/repositories/acme/billing/checks?policy=1"]: { ...view, repository: "acme/billing" },
+  [`${checks}?paths=docs%2Fguide.md&route=small-docs&policy=1`]: previewed,
 };
 const widths = [1440, 390];
 
@@ -81,7 +82,11 @@ export default [
     api,
     widths,
     async act(page) {
-      await page.getByLabel("Changed files").fill("docs/guide.md");
+      await page.getByLabel("Preview changed files").selectOption("custom");
+      await page
+        .getByLabel("Changed files", { exact: false })
+        .and(page.locator("textarea"))
+        .fill("docs/guide.md");
       await page.getByLabel("Routing rule").selectOption("small-docs");
       await page.getByRole("button", { name: "Show checks" }).click();
       await page.getByText("skipped by profile docs").waitFor();
@@ -92,7 +97,7 @@ export default [
     path,
     api: {
       ...api,
-      [checks]: {
+      [checks + "?policy=1"]: {
         ...view,
         checks: [],
         policyDigest: null,

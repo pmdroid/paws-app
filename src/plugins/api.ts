@@ -495,6 +495,14 @@ export interface IssueProvider {
   /* Invariant: Whether an issue that loads could still ask Paws for work, by the rule its own starts follow. Without it, every issue that loads could. */
   accepts?(issue: IssueProviderBrief, options?: IssueRequestOptions): Promise<boolean>;
   canReadTeam?(teamId: string, options?: IssueRequestOptions): Promise<boolean>;
+  /* Invariant: A project can be shared across teams. Its id belongs to this installation. */
+  projects?(
+    cursor: string | null,
+    options?: IssueRequestOptions,
+  ): Promise<{
+    items: { id: string; name: string }[];
+    next: string | null;
+  }>;
   dependencies?(
     externalId: string,
     options?: IssueRequestOptions,
@@ -852,6 +860,7 @@ export { credentialJson, usageHttpError, usageTokenExpired } from "./usage-respo
 export type * from "./vm-api";
 
 export type * from "./stage-api";
+export type * from "./rulecheck-api";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";

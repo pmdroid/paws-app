@@ -207,7 +207,6 @@ import {
   assertQuestionOwner,
   RunnerSetupRequired,
   RunnerUnavailableError,
-  RunnerRepositoryRefused,
   RunnerSlotsBusyError,
   repositoryIdOf,
   SavedWorkNotOnBranch,
@@ -402,7 +401,7 @@ export function createRemoteAgentRunner(options: {
     return store.run((q) => usageLimitResetSteps(q, agent, sessionId, now()));
   }
   async function runnerName(runnerId: string) {
-    return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? runnerId;
+    return (await store.run((q) => runnerNameSteps(q, runnerId))) ?? "the runner";
   }
   async function runHooks(agent: string): Promise<{ hooks?: WorkspaceHook[] }> {
     const hooks = (await listHooks(store)).filter((hook) =>
@@ -424,17 +423,21 @@ export function createRemoteAgentRunner(options: {
       return { ...selected, offered };
     }
     const details: string[] = [];
+    const names = new Map<string, string>();
     for (const runnerId of new Set(rejected.map((refusal) => refusal.runnerId))) {
       const reasons = rejected.filter((refusal) => refusal.runnerId === runnerId);
-      const line = `${await runnerName(runnerId)}: ${reasons.map(({ detail }) => detail).join(", ")}`;
+      const name = await store.run((q) => runnerNameSteps(q, runnerId));
+      if (!name) continue;
+      names.set(runnerId, name);
+      const line = `${name}: ${reasons.map(({ detail }) => detail).join(", ")}`;
       details.push(line);
     }
-    if (!details.length) details.push("no paired runners in the task workspace");
+    if (!details.length) details.push("no runners in the task workspace");
     console.warn("Runner placement failed", {
       itemId,
       role: placement.role,
       purpose: placement.purpose,
-      rejected: details,
+      rejected: rejected.map(({ runnerId, detail }) => ({ runnerId, detail })),
     });
     const busy = [
       ...new Set([
@@ -444,6 +447,7 @@ export function createRemoteAgentRunner(options: {
           .map(({ runnerId }) => runnerId),
       ]),
     ];
+    const busyRunnersForWait = { ids: busy, names: busy.flatMap((id) => names.get(id) ?? []) };
     const agent = placement.profile?.agent;
     const model = placement.profile?.model;
     const alternatives = offered.length ? null : missingModelOptions(rejected);
@@ -467,11 +471,6 @@ export function createRemoteAgentRunner(options: {
       throw new RunnerCapacityWait([], undefined, placementReasons);
     if (!busy.length && !offered.length && rejected.some(({ code }) => code === "runner_fault"))
       throw new RunnerCapacityWait([], undefined, placementReasons, false, [], undefined, true);
-    const refused =
-      offered.length === 0 && placement.role === "implementer"
-        ? ((await options.placement?.repositoryRefusals?.(placement)) ?? null)
-        : null;
-    if (refused) throw new RunnerRepositoryRefused(refused.repository, refused.refusals);
     if (need && !(await startedWork(itemId))) {
       // Why: Setup is complete when Paws can make a VM. A setup hold would wait for a runner that nobody starts.
       if (need.reason === "no-runner" && (await options.placement?.canCreateIssueVm?.(placement)))
@@ -500,7 +499,7 @@ export function createRemoteAgentRunner(options: {
         (offered.length === 0 && (await store.run((q) => anyActiveRunnerSteps(q)))))
     )
       throw new RunnerCapacityWait(
-        busy,
+        busyRunnersForWait,
         resetsAt === null
           ? heldForSession
             ? SESSION_GRACE_MS
@@ -547,10 +546,11 @@ export function createRemoteAgentRunner(options: {
         limit.runnerId,
         readyRunners,
       );
-    if (placement.checks) throw new RunnerCapacityWait(busy, undefined, placementReasons);
+    if (placement.checks)
+      throw new RunnerCapacityWait(busyRunnersForWait, undefined, placementReasons);
     if (!agent || resetsAt === null)
       throw new RunnerUnavailableError(
-        `No available paired runner can access this task's repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
+        `No available runner can access this task's repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
       );
     throw new UsageLimitPause(
       agent,
@@ -2262,7 +2262,7 @@ export function createRemoteAgentRunner(options: {
                     yield* onDispatch(
                       q,
                       selected.runId,
-                      (yield* runnerNameSteps(q, selected.id)) ?? selected.id,
+                      (yield* runnerNameSteps(q, selected.id)) ?? "the runner",
                     );
                 });
               } catch (error) {
@@ -3217,7 +3217,12 @@ export function createRemoteAgentRunner(options: {
                     `item ${itemId} run ${assigned.runId} generation ${assigned.generation} hung on runner ${selected.id} after ${minutes} minutes: ${hangs.count} consecutive hangs, asking the team`,
                   );
                   await cancelItem(itemId, signal, ownedStore);
-                  throw new AgentHungError(selected.id, hangs.runIds, hangs.count, minutes);
+                  throw new AgentHungError(
+                    await runnerName(selected.id),
+                    hangs.runIds,
+                    hangs.count,
+                    minutes,
+                  );
                 }
                 if (preparingSince !== null) {
                   const reason = "Preparing the repository did not finish within 45 minutes.";

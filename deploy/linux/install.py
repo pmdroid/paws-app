@@ -9,11 +9,13 @@ import re
 import grp
 import hashlib
 import shutil
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 
 
 spec = importlib.util.spec_from_file_location("paws_release", pathlib.Path(__file__).with_name("release.py"))
@@ -695,8 +697,18 @@ def normalize_modes(root):
                 os.chmod(path, 0o755 if path.stat().st_mode & 0o111 else 0o644)
 
 
+def check_registry_reachable(registry):
+    address = urllib.parse.urlsplit(registry)
+    host, port = address.hostname or "", address.port or (443 if address.scheme == "https" else 80)
+    try:
+        socket.create_connection((host, port), timeout=10).close()
+    except OSError as error:
+        raise AgentInstallError(f"The VM can't reach the package registry {host}:{port} ({error.strerror or error}). Check the VM host's DNS, forwarding and NAT", final=False) from error
+
+
 def install_packages(target, staging, home, bun, registry):
     """Install the agent's lockfile, and nothing else, without running a script of any package."""
+    check_registry_reachable(registry)
     try:
         lockfile = release.parse_lockfile(target["lockfile"])
         locked = release.locked_packages(lockfile)
