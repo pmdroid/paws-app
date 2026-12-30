@@ -14,6 +14,7 @@ import { runAgent, type RunAgentOptions, type RunAgentResult } from "../src/acp"
 import { createCloseoutSession, workspacePolicyFiles } from "../src/closeout-spec";
 import { JOB_KIND, systemClock } from "../src/core";
 import {
+  applyWorkItemEvent,
   createAgentAccount,
   enqueueJob,
   getRunProfileSteps,
@@ -432,6 +433,35 @@ test("a reverify job parked for an old head or policy ends without a recheck", a
   const old = await f.enqueueReverify({ reverifyTarget: { head: "1".repeat(40), policy: "old" } });
   expect([(await f.tickReverify())?.id, await f.rechecks()]).toEqual([old, before]);
 });
+
+for (const stale of ["version", "target", "version with successor"]) {
+  test(`discarding a stale reverify (${stale}) leaves one current check`, async () => {
+    await using f = await verified();
+    const { id } = await f.state();
+    const before = await f.rechecks();
+    if (stale === "target") await applyWorkItemEvent(f.db, id, "reverify_requested");
+    const old = await f.enqueueReverify(
+      stale === "target" ? { reverifyTarget: { head: "1".repeat(40), policy: "old" } } : {},
+    );
+    if (stale !== "target") await applyWorkItemEvent(f.db, id, "reverify_requested");
+    const current = await f.state();
+    const successor = stale === "version with successor" ? await f.enqueueReverify() : null;
+    expect((await f.tickReverify())?.id).toBe(old);
+    const pending = (await f.reverifyJobs()).filter((j) => j.status === "pending");
+    expect(pending).toHaveLength(1);
+    if (successor) expect(pending[0]?.id).toBe(successor);
+    else
+      expect(pending[0]?.payload).toMatchObject({
+        itemId: id,
+        runId: current.currentRunId,
+        recheckHead: true,
+        failClosed: true,
+      });
+    expect(await f.rechecks()).toBe(before);
+    await f.drainReverify();
+    expect(await f.rechecks()).toBe(before + 1);
+  });
+}
 
 test("two queued reverify jobs for the same head run once", async () => {
   await using f = await verified();

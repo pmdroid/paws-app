@@ -1,5 +1,6 @@
 import type { StatusCheck } from "./contract";
 
+export const RULECHECK_RESULT_LABEL = "Rulecheck";
 export const RULECHECK_RESULT_ID = "paws:rulecheck";
 
 type RulecheckResult = {

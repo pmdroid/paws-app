@@ -63,6 +63,7 @@ type Page = typeof harbor & {
   state?: State;
   reason?: string;
   runningVersion?: string | null;
+  probeFolders?: { id: string; label: string }[];
   ownSettings?: boolean;
   repository?: object;
 };
@@ -96,6 +97,8 @@ beforeEach(() => {
     calls.push({ method, path: pathname + search, body });
     if (pathname === "/api/settings/plugin-packages")
       return Response.json({ canInstall: true, stops: "at_restart" });
+    if (pathname === "/api/settings/probes/collect")
+      return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname === "/api/settings/plugins/values")
       return Response.json(rowAnswer.body, { status: rowAnswer.status });
     if (pathname !== "/api/settings/plugins") return Response.json({});
@@ -497,3 +500,69 @@ test("a repository's row says what is wrong, checks again and has a plain switch
   expect(row.querySelector("[role=alert]")!.textContent).toBe(error);
   expect(puts().at(-1)).toMatchObject({ repository: "acme/docs", values: { take: true } });
 });
+
+for (const width of [1440, 390])
+  test(`repository collection and selection at ${width}px clears private details when access changes`, async () => {
+    window.happyDOM.setWindowSize({ width, height: 900 });
+    const entry = {
+      ...harbor,
+      id: "agent-tool:rules",
+      probeFolders: [{ id: "local:demo", label: "Demo folder" }],
+    };
+    entries = [entry];
+    await open(entry.id);
+    expect(button("Collect")!.disabled).toBeTrue();
+    rowAnswer = { status: 200, body: { message: "No saved suggestions." } };
+    await change("Rules repository", "local:demo");
+    await shows("No saved suggestions.");
+    rowAnswer = { status: 202, body: { message: "Collecting rules." } };
+    button("Collect")!.click();
+    await shows("Collecting rules.");
+    expect(button("Collect")!.disabled).toBeTrue();
+    const collection = {
+      id: "saved",
+      revision: 2,
+      main: "0123456789abcdef",
+      included: 4,
+      omitted: 2,
+      candidates: ["one", "two"].map((id) => ({
+        id,
+        summary: "Check " + id,
+        decidable: true,
+        sources: [{ source: "S1", url: "AGENTS.md", quote: "Private quote" }],
+      })),
+    };
+    rowAnswer = { status: 200, body: { message: "Failed. Saved result follows.", collection } };
+    button("Refresh")!.click();
+    await shows("Private quote");
+    expect(text()).toContain("0123456789ab");
+    expect(text()).toContain("4 sources included");
+    expect(button("Keep selected rules")!.disabled).toBeTrue();
+    for (const box of document.querySelectorAll<HTMLInputElement>(
+      "#plugin-page .settings-stack label input[type=checkbox]",
+    )) {
+      box.click();
+      await settleReactWork();
+    }
+    rowAnswer = {
+      status: 200,
+      body: {
+        message: "Started work",
+        collection: { ...collection, itemId: "work", kept: ["one", "two"] },
+      },
+    };
+    button("Keep selected rules")!.click();
+    await shows("Work item work");
+    expect(calls.at(-1)?.body).toEqual({
+      action: "keep",
+      repository: "local:demo",
+      id: "saved",
+      revision: 2,
+      keep: ["one", "two"],
+    });
+    rowAnswer = { status: 403, body: { error: "Access changed." } };
+    button("Refresh")!.click();
+    await shows("Access changed.");
+    expect(text()).not.toContain("Private quote");
+    expect(text()).not.toContain("Work item work");
+  });

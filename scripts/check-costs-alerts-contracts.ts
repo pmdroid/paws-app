@@ -10,15 +10,7 @@ type Fits<View, Response extends View> = Response;
 type Costs = typeof costContracts;
 type Alerts = typeof destinationContracts;
 type Webhooks = typeof webhookContracts;
-type State = {
-  enabled: boolean;
-  last: { status: string; at: number; error: string | null } | null;
-};
-type Email = { host: string; port: number; sender: string; user: string; recipients: string[] };
-type Destinations = {
-  chat: (State & { service: "slack" | "teams" | "discord" }) | null;
-  email: (Email & State) | null;
-};
+import type { Destinations } from "../src/dashboard/src/client/costs-settings";
 type Subscription = {
   id: string;
   url: string;
@@ -32,7 +24,7 @@ type Listing = {
   setup: WebhookSetupInvite | null;
   eventTypes: string[];
   projects: { id: string; name: string }[];
-  hoot: boolean;
+  receiverHints: { invite: string; issued: string }[];
 };
 export type Responses = [
   Fits<{ total: CostTotals; entries: CostRow[] }, Reply<Costs["costs"]>>,

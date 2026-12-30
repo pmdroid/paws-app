@@ -202,6 +202,7 @@ import {
   anyWorkspace,
   ISSUE_SOURCE_TARGET,
   pluginAtWorkSteps,
+  usedAlertDestinationsSteps,
   pluginPackagesSteps,
 } from "./db";
 import {
@@ -331,6 +332,8 @@ import {
   repositoryCommentFilter,
   BUILTIN_VERIFY_STAGES,
   verifyStageInfo,
+  installedRulecheck,
+  RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
 import {
@@ -397,10 +400,8 @@ import {
   codeHostChecks,
   createGitHubSetupPages,
   connectedAppRoutes,
-  createHootIntegration,
-  hootChecks,
+  appChecks,
   createIssueVmDebug,
-  hootSetup,
   parseIssueVmDebugScope,
   startServer,
   startWebhookServer,
@@ -794,12 +795,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       },
     }),
   };
-  const hootApp = installedPlugins.connectedApps?.find(
-    (entry) => entry.id === "hoot" && entry.package === "@pmdroid/paws-plugin-hoot",
-  );
-  const hoot = hootSetup(envSource, hootApp !== undefined);
-  if (hoot.problem !== null) journal(hoot.problem);
-  const { config: hootConfig } = hoot;
+  const connectedApps = installedPlugins.connectedApps ?? [];
   const costExport = () => costExporter(installedPlugins);
   const monitoringPlugin = () => monitoringExporter(installedPlugins);
   const ownVmPlugins = [...imageVms, ...preparedVms, ...setupVms];
@@ -1110,9 +1106,16 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const probeCollection = createProbeCollection({
     store,
+    plugin: () => extensions.suggestions,
+    clientId: async () => (await workspace?.access)?.clientId() ?? "",
     pawsRoot: paths.home,
     secretsDir: paths.secretsDir,
     locate: (name) => {
+      if (isLocalRepository(name))
+        return {
+          repository: { owner: name, repo: "", remoteUrl: "" },
+          local: { path: mirrorPath(paths.home, name, ""), ref: "refs/heads/main" },
+        };
       const binding = repositoryBinding(name);
       const host = repositoryHost(name);
       if (!binding || !host) return null;
@@ -1154,6 +1157,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         (await costExportEnabled(store, exporter))
       )
         used.push("parquet");
+      for (const kind of await store.run(usedAlertDestinationsSteps)) used.push(`alert-${kind}`);
       return used;
     },
   });
@@ -1940,6 +1944,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   ];
   // Invariant: Whoever holds these lists sees the plugins that run now.
   const verifyStages = stagesNow();
+  const requireRulecheckAdapter = envSource.PAWS_RULECHECK_ADAPTER === "required";
   const runPluginsNow = () => {
     const allowed = new Set(
       agents
@@ -1988,29 +1993,18 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             }),
           }
         : {}),
-      connectedApp: connectedAppRoutes(
-        store,
-        installedPlugins.connectedApps ?? [],
-        envSource,
-        paths.secretsDir,
-      ),
-      hootInstalled: hootApp !== undefined,
-      ...(hootConfig && hootApp
-        ? {
-            hootIntegration: createHootIntegration({
-              config: hootConfig,
-              secretsDir: paths.secretsDir,
-              app: hootApp,
-              store,
-            }),
-          }
-        : {}),
+      connectedApp: connectedAppRoutes(store, connectedApps, envSource, paths.secretsDir),
+      receiverHints: () => connectedApps.flatMap(({ app }) => app.setup?.webhook ?? []),
       role: runtime.role,
       storageUsage,
       deployLag,
       costs: createCostsHandler(store),
       repositoryChecks: createRepositoryChecksHandler({
         store,
+        rulecheckProblem: () =>
+          requireRulecheckAdapter && !installedRulecheck(verifyStages)
+            ? RULECHECK_INSTALL
+            : undefined,
         mirror: (name) => {
           const [owner, repo = ""] = name.split("/", 2);
           return mirrorPath(paths.home, owner ?? "", repo);
@@ -2175,7 +2169,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ok: false,
             detail,
           })),
-          ...(await hootChecks(store, hoot)),
+          ...(await appChecks(store, connectedApps, envSource)),
           ...(await vmAllocationChecks(
             store,
             Object.keys(issueVmDrivers),
@@ -2285,6 +2279,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         }
         return entries;
       },
+      alertAdapter: installedPlugins.alertAdapter,
       probeCollection: (request, context) =>
         handleProbeCollectionRequest(request, { ...context, collection: probeCollection }),
       server: options?.server,
@@ -2434,6 +2429,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           repositoryRows: new Map([
             ["issue-provider:github-issues", githubIssues?.rows ?? stoppedGitHubIssues],
           ]),
+          get probeProvider() {
+            const plugin = extensions.suggestions;
+            return plugin ? "agent-tool:" + plugin.definition.name : undefined;
+          },
           get inspectRepository() {
             if (!installedPlugins.extensions?.length) return;
             return async (workspaceId: string, repository: string) =>
@@ -2590,6 +2589,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       created.outbox.setTargetHandler(
         "alert",
         alertDeliverer({
+          alertAdapter: installedPlugins.alertAdapter,
           store,
           secretsDir: paths.secretsDir,
           origin: runtime.publicUrl ?? "http://127.0.0.1:8787",
@@ -2663,6 +2663,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       const attached = attachOrchestrator({
         verifyStages,
+        requireRulecheckAdapter,
         missingStage: whyStageMissing,
         extensions,
         pluginHost: {
@@ -3114,7 +3115,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       });
       await registerCostExport(store, created.jobs, s3, costExport);
       created.jobs.register(PROBE_COLLECT_JOB, async (job, context) => {
-        await probeCollection.run(job.payload, AbortSignal.any([context.signal, abort.signal]));
+        await probeCollection.run(
+          job.payload,
+          AbortSignal.any([context.signal, abort.signal]),
+          job.id,
+        );
+      });
+      created.jobs.register("probes.review", async (job) => {
+        await probeCollection.review(job.payload as Parameters<typeof probeCollection.review>[0]);
       });
       const alone = !(await store.run((q) =>
         jobInstanceElsewhereSteps(q, instance.id, Date.now()),

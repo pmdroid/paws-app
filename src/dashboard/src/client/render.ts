@@ -1,7 +1,7 @@
 import { localWorkspace } from "./workspace-identity";
 import { historyButton, issueTimestamp, originalRequest } from "./issue-details";
 import { issueProgress, hasConversation, progressHeader } from "./issue-tracker";
-import { RULECHECK_RESULT_ID } from "../rulecheck-report";
+import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import {
   ISSUE_GROUPS,
   issueSearchText,
@@ -634,7 +634,7 @@ function issuePage(
   const blocking = decisionCard
     ? ""
     : closeoutBlocked
-      ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Closeout needs a decision</strong><p>${failed?.id === RULECHECK_RESULT_ID ? `Rulecheck: ${esc(failed.detail ?? "")}` : failed ? `<code>${esc(failed.id)}</code> failed${failed.detail ? `: ${esc(failed.detail)}` : "."}` : esc(plainTask(verdict.summary))}</p><a href="${decisionHref || "#issue-closeout"}">${decisionHref ? "Review decision" : "Review Closeout"}</a></div></aside>`
+      ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Closeout needs a decision</strong><p>${failed?.id === RULECHECK_RESULT_ID ? `${RULECHECK_RESULT_LABEL}: ${esc(failed.detail ?? "")}` : failed ? `<code>${esc(failed.id)}</code> failed${failed.detail ? `: ${esc(failed.detail)}` : "."}` : esc(plainTask(verdict.summary))}</p><a href="${decisionHref || "#issue-closeout"}">${decisionHref ? "Review decision" : "Review Closeout"}</a></div></aside>`
       : openQuestion || waitingReview
         ? `<aside class="issue-blocking">${detailGlyph("needs_human")}<div><strong>Waiting for your input</strong><p>${esc(plainTask(openQuestion?.title ?? now.reason))}</p><a href="${action}">Review request</a></div></aside>`
         : "";

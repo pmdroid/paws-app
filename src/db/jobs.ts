@@ -167,7 +167,7 @@ function executionSql(alias: string): string {
   return `(${alias}.queue IN (${EXCLUSIVE_QUEUES.map(sqlLiteral).join(", ")}))`;
 }
 
-function claimWhere(
+export function claimWhere(
   q: Q,
   now: number,
   queues?: readonly string[],
@@ -832,6 +832,29 @@ export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
       .update(q.t.job)
       .set({ lastError: errorSummary(error) })
       .where(eq(q.t.job.id, id)),
+  );
+}
+
+export function* cancelLostStartSteps(q: Q, itemId: string, owner: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({
+        status: "cancelled",
+        lastError: "owner_gone",
+        lockedBy: null,
+        lockedUntil: null,
+        finishedAt: now,
+      })
+      .where(
+        and(
+          eq(job.queue, JOB_KIND.start),
+          eq(job.status, "running"),
+          eq(jobItemId(q), itemId),
+          drizzleSql`split_part(${job.lockedBy}, ':', 1) = ${owner}`,
+        ),
+      ),
   );
 }
 

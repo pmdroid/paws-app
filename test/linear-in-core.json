@@ -172,7 +172,6 @@
   "src/runner-work/prune.ts": 4,
   "src/server/health-server.ts": 2,
   "src/server/health.ts": 4,
-  "src/server/hoot-integration.ts": 1,
   "src/server/issue-vm-debug.ts": 21,
   "src/server/request-metrics.ts": 3,
   "src/server/request-routes/linear.ts": 3,

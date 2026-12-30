@@ -427,6 +427,7 @@ const entry = identity.extend({
   defaults: values,
   bindings: binding.array(),
   canCheck: flag,
+  probeFolders: identity.array().optional(),
   defaultProvider: z.object({ current: text.nullable(), choices: identity.array() }).optional(),
   status,
   actions: action.array().optional(),
@@ -483,7 +484,7 @@ const listing = z
   ])
   .meta({ $id: "urn:paws:plugin-settings-listing" });
 
-const projectPath = pluginPath + "/projects";
+const projectPath = "/api/settings/plugins/projects";
 const projectView = z
   .object({
     tracker: text,
