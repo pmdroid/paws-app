@@ -23,6 +23,7 @@ export type ItemWait = {
       kind: "runner";
       position: number | null;
       noRunner?: string;
+      capped?: true;
       reminderKey?: string;
       restart: Exclude<RestartReason, "follow_up" | "answer"> | null;
     }
@@ -115,14 +116,12 @@ export function* itemWaitsSteps(
       }
       const position = positions.get(item.id);
       const noRunner = hold?.reason === "slot" ? hold.blockers[0] : undefined;
-      if (
-        noRunner ||
-        ((hold?.reason === "slot" || hold?.reason === "cap") && position !== undefined)
-      )
+      if (hold?.reason === "cap" || noRunner || (hold?.reason === "slot" && position !== undefined))
         faces.push({
           ...base,
           kind: "runner",
           position: position ?? null,
+          ...(hold?.reason === "cap" ? { capped: true } : {}),
           ...(noRunner ? { noRunner } : {}),
           restart: yield* restartReasonSteps(q, item.id),
         });

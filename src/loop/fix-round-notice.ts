@@ -1,6 +1,6 @@
 import { JOB_KIND } from "../core";
 import {
-  currentItemSlotWaitSteps,
+  currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
   getItemPullRequestSteps,
   getWorkItemSteps,
@@ -70,7 +70,8 @@ function* waitLineSteps(q: Q, itemId: string): Steps<string> {
   if (item?.state === "queued") {
     const blockers = yield* blockingIssuesSteps(q, itemId);
     if (blockers.length > 0) return `Waiting for ${list(blockers)} to merge first.`;
-    const wait = yield* currentItemSlotWaitSteps(q, itemId);
+    const wait = yield* currentItemQueueWaitSteps(q, itemId);
+    if (wait?.capped) return wait.line + ".";
     if (wait && wait.line !== "Waiting for a free runner") return "Waiting for a runner.";
     const ahead = ((yield* queuePositionSteps(q, itemId))?.position ?? 1) - 1;
     return ahead === 0

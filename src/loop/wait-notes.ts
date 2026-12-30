@@ -1,6 +1,13 @@
-import { JOB_KIND, ordinal, OUTBOX_ACTIVITY, queueLine, RunnerModelUnavailable } from "../core";
 import {
-  currentItemSlotWaitSteps,
+  JOB_KIND,
+  ordinal,
+  OUTBOX_ACTIVITY,
+  OWNER_CAP_WAIT,
+  queueLine,
+  RunnerModelUnavailable,
+} from "../core";
+import {
+  currentItemQueueWaitSteps,
   enqueueOutboxOnceSteps,
   failWorkItemSteps,
   fixRoundsSteps,
@@ -96,12 +103,13 @@ function* noteWaitSteps(
       true,
     );
   } else if (wait.kind === "runner" && wait.restart) {
+    const reason = wait.capped ? OWNER_CAP_WAIT : wait.noRunner;
     const limit = yield* state.fixAttemptLimitSteps(q, item, wait.restart);
     const restarted = yield* latestRestartEventSteps(q, item.id);
     if (restarted) yield* progress.restart(q, wait.restart, round, restarted.version, limit);
     yield* progress.restartWait(
       q,
-      `${name}: waiting for a runner to ${
+      `${name}: waiting${wait.capped ? "" : " for a runner"} to ${
         wait.restart === "ci"
           ? `fix CI (${round} of ${limit})`
           : wait.restart === "review"
@@ -109,9 +117,15 @@ function* noteWaitSteps(
             : wait.restart === "conflict"
               ? "resolve a merge conflict"
               : `fix Closeout findings (${round} of ${limit})`
-      }${wait.noRunner ? ". " + wait.noRunner : ""}`,
+      }${reason ? ". " + reason : ""}`,
     );
-  } else if (wait.kind === "runner")
+  } else if (wait.kind === "runner" && wait.capped)
+    yield* progress.wait(
+      q,
+      "Wait for the owner to finish another task",
+      `${name}: ${OWNER_CAP_WAIT}`,
+    );
+  else if (wait.kind === "runner")
     yield* progress.wait(
       q,
       "Wait for a runner",
@@ -137,7 +151,7 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
     if (!item || item.state !== "queued" || item.cancelRequested) continue;
     if (await state.store.run((q) => hasOpenItemJobSteps(q, JOB_KIND.start, item.id))) continue;
     const name = item.key;
-    const wait = await state.store.run((q) => currentItemSlotWaitSteps(q, id));
+    const wait = await state.store.run((q) => currentItemQueueWaitSteps(q, id));
     const position = await getQueuePosition(state.store, item.id);
     const queued = position?.waitingFor;
     const reason =
@@ -178,11 +192,13 @@ export async function noteQueued(state: WaitNoteState, itemIds: readonly string[
           sessionId,
           itemId: item.id,
           kind: "thought",
-          body: reason
-            ? reason.kind === "quota"
-              ? `Queued. ${line}. Paws starts ${name} when the quota is back or a runner can take it.`
-              : `Queued. ${line}. Paws starts ${name} once a runner can take it.`
-            : `${position ? queueLine(position) : "Queued. Waiting for a free runner."} Paws starts ${name} when a slot frees.`,
+          body: wait?.capped
+            ? `Queued. ${line}.`
+            : reason
+              ? reason.kind === "quota"
+                ? `Queued. ${line}. Paws starts ${name} when the quota is back or a runner can take it.`
+                : `Queued. ${line}. Paws starts ${name} once a runner can take it.`
+              : `${position ? queueLine(position) : "Queued. Waiting for a free runner."} Paws starts ${name} when a slot frees.`,
         },
         now,
       }),

@@ -1,8 +1,8 @@
 import { itemKeySql } from "./item-key";
-import { and, asc, desc, eq, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, sql } from "drizzle-orm";
 import { type Q, type Db, type Steps } from "./db";
 import { jsonField, jsonText } from "./json-text";
-import { JOB_KIND, ulid } from "../core";
+import { JOB_KIND, OWNER_CAP_WAIT, ulid } from "../core";
 
 export type ItemHoldReason =
   | "blocked"
@@ -237,19 +237,25 @@ function* openHoldIntervalSteps(q: Q, hold: ItemHold, now: number): Steps<void> 
   );
 }
 
-export function* currentItemSlotWaitSteps(q: Q, itemId: string) {
+export function* currentItemQueueWaitSteps(q: Q, itemId: string) {
   const { itemHoldInterval: i, workItem: w } = q.t;
   const row = yield* q.one(
     q.orm
-      .select({ blockers: i.blockers, since: i.startedAt })
+      .select({ reason: i.reason, blockers: i.blockers, since: i.startedAt })
       .from(i)
       .innerJoin(w, eq(w.id, i.itemId))
       .where(
-        and(eq(i.itemId, itemId), isNull(i.endedAt), eq(i.reason, "slot"), eq(w.state, "queued")),
+        and(
+          eq(i.itemId, itemId),
+          isNull(i.endedAt),
+          inArray(i.reason, ["slot", "cap"]),
+          eq(w.state, "queued"),
+        ),
       ),
   );
+  if (row?.reason === "cap") return { line: OWNER_CAP_WAIT, since: row.since, capped: true };
   const line = (row?.blockers as string[] | undefined)?.[0];
-  return row && line ? { line, since: row.since } : null;
+  return row && line ? { line, since: row.since, capped: false } : null;
 }
 
 export function* itemStartWaitSteps(

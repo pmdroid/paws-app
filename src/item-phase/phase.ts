@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { WorkItemState } from "../core";
+import { OWNER_CAP_WAIT, type WorkItemState } from "../core";
 import {
   itemPhaseSourcesSteps,
   runnerVerdictsMissingLine,
@@ -66,7 +66,7 @@ const HOLD_TEXT: Record<Exclude<ItemHoldReason, "blocked" | "overlap" | "slot">,
   project: "Waiting for its project to release it",
   workspace: "Waiting for its workspace to be ready",
   paused: "New starts in its repository are paused",
-  cap: "Waiting: its owner already runs the most tasks at once",
+  cap: OWNER_CAP_WAIT,
 };
 
 function seesRunner(audience: PhaseAudience, name: string | null): name is string {

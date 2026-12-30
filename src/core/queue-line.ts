@@ -1,3 +1,5 @@
+export const OWNER_CAP_WAIT = "Waiting for its owner to finish another task";
+
 export function queueLine(entry: {
   position: number;
   busySlots: number;
