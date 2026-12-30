@@ -264,14 +264,7 @@ export * from "./issue-source-updates";
 export * from "./issue-sources";
 export * from "./provider-launch";
 export type { AgentFacts } from "./db";
-export {
-  agentFacts,
-  agentLabel,
-  agentLabels,
-  isAgentId,
-  ownAgent,
-  ownAgents,
-} from "./agent-id";
+export { agentFacts, agentLabel, agentLabels, isAgentId, ownAgent, ownAgents } from "./agent-id";
 
 export * from "./workspace-plugin-switches";
 

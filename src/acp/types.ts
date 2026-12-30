@@ -1,9 +1,5 @@
 import type { AccountRedaction } from "./account-redaction";
-import type {
-  AcceptanceSnapshot,
-  GitCommitIdentity,
-  GitCommitPolicy,
-} from "../core";
+import type { AcceptanceSnapshot, GitCommitIdentity, GitCommitPolicy } from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
