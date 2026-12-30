@@ -13,6 +13,7 @@ export type CheckView = {
   executable?: string;
   command?: string;
   fast?: boolean;
+  runInCi?: true;
   scope?: string;
   failOn?: string;
   independence?: { differentSession: boolean; differentModel: boolean };
