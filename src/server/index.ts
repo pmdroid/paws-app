@@ -13,6 +13,7 @@ export { codeHostChecks } from "./code-host-health";
 export { startHostAddresses } from "./host-addresses";
 export { createGitHubSetupPages, gitHubUserSignIn } from "./github-setup-pages";
 export { createHostedGitHubConnect } from "./github-connect";
+export { agentsContract } from "./http-contracts";
 export { createGitHubStatusCache, type GitHubStatusCache } from "./github-status-cache";
 export {
   createInstallationRepositoryCache,

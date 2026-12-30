@@ -93,4 +93,41 @@ export const gitHubContracts = {
     responses: { 200: z.object({ rotated: z.literal(true) }), 502: errorBody, ...failures },
   }),
 };
-export const HTTP_CONTRACTS: readonly RouteContract[] = Object.values(gitHubContracts);
+
+const signIn = z.object({
+  id: z.string(),
+  provider: z.string(),
+  kind: z.enum(["browser", "device", "token"]),
+  label: z.string(),
+  description: z.string(),
+  link: z.object({ label: z.string(), url: z.string() }),
+  notice: z.object({ text: z.string(), url: z.string() }).optional(),
+});
+const installedAgent = z.object({
+  id: z.string(),
+  label: z.string(),
+  signIns: z.array(signIn),
+  models: z
+    .array(z.object({ id: z.string(), label: z.string(), efforts: z.array(z.string()) }))
+    .optional(),
+  supports: z.object({
+    accountRules: z.boolean(),
+    extraUsage: z.boolean(),
+    skills: z.boolean(),
+    hooks: z.boolean(),
+    review: z.boolean(),
+  }),
+});
+export const agentsContract = route({
+  method: "GET",
+  path: "/api/agents",
+  summary: "List installed agents and their capabilities",
+  responses: {
+    200: z.object({ admin: z.boolean(), agents: z.array(installedAgent) }),
+    405: errorBody,
+  },
+});
+export const HTTP_CONTRACTS: readonly RouteContract[] = [
+  ...Object.values(gitHubContracts),
+  agentsContract,
+];

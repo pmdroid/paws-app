@@ -48,8 +48,6 @@ import { filesystemAlmostFull } from "../runner-protocol";
 import { deployLagAlerts, type DeployLagCheck } from "./deploy-lag";
 import { closeoutLatencyAlerts } from "./closeout-latency";
 
-export const ALERTS_PATH = "/api/alerts";
-
 const MINUTE_MS = 60_000;
 const QUESTION_BURST_WINDOW_MS = 15 * MINUTE_MS;
 const QUESTION_INFRA_REASONS = ["out_of_memory", "setup_fault", "closeout_stalled"];

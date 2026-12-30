@@ -12,6 +12,7 @@ export default [
   "journal",
   "local-repositories",
   "runner-placement",
+  "runner-control",
   "runner-protocol",
   "evidence",
   "config",
