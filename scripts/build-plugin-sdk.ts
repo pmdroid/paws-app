@@ -33,6 +33,7 @@ const TYPES = [
   "merge-api",
   "repository-tracker",
   "exporter-api",
+  "rulecheck-api",
   "settings",
   "settings-schema",
   "usage-response",

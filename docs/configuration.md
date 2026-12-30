@@ -160,7 +160,7 @@ Work takes its agents from [paws.yaml](#choose-the-agents-in-pawsyaml), not from
 
 ### Background helpers
 
-Background helpers choose the kind of work and the repository, describe repositories, group findings and suggest rules. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page lists every [provider](plugins.md) that is installed. One that can't run helpers yet says why, such as a missing key. Helpers need an API key of the workspace, which an admin saves under **Workspace › Agent accounts**. A plan login doesn't work for them. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
+Background helpers choose the kind of work and the repository, describe repositories, group findings and [suggest rules](plugins.md#suggest-closeout-rules) when the plugin is enabled. An admin sets them up under **Workspace › Background helpers**: choose a provider, one of its models and a monthly token limit. The page lists every [provider](plugins.md) that is installed. One that can't run helpers yet says why, such as a missing key. Helpers need an API key of the workspace, which an admin saves under **Workspace › Agent accounts**. A plan login doesn't work for them. That key pays for the helpers, also when each member pays for their own work. Helpers never use a member's key.
 
 Until an admin chooses a provider and a model, helpers don't run, and a saved key alone doesn't start them. They also stop when the provider is off or removed, or when its key is missing, refused or used up. The page then says why. Work goes on without them: it starts as a code task and Paws asks which repository to use. A provider that refuses the key from a helper marks it as refused for coding work too, and Paws checks it again every 10 minutes.
 
@@ -220,7 +220,7 @@ Each workspace spends at most one helper turn per UTC day, including **Run now**
 
 ### Session search
 
-By default, implementers can search earlier work in the same repository, including work started by other members. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
+By default, implementers can search earlier work in the same repository, including work started by other members. Keyword search uses BM25 in Postgres and needs no provider key. Paws removes known credentials and patterns from the passages it indexes. It cannot recognise every secret, such as a password written in ordinary words. The starter or an admin can choose **Hide from search** on the work page to delete the passages immediately. **Restore to search** queues a fresh index.
 
 To turn search off for this repository, set `session_search: false` in `.agents/paws.yaml`. The tools disappear on the next work turn and Paws deletes the index within a day. Paws keeps hidden choices and encrypted transcripts. If the configuration is unreadable, search and indexing pause until the file is valid.
 

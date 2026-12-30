@@ -9,6 +9,7 @@ const work = { itemId: text, itemKey: text, title: text };
 const item = z.object({
   ...work,
   questionId: text.nullable(),
+  undeliveredTo: text.optional(),
   wait: z.enum(["question", "rounds", "closeout", "start", "risk"]),
   askedAt: z.number(),
 });

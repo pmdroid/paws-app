@@ -77,7 +77,9 @@ export function conversations(overview: OverviewResponse) {
                     : item.state === "verifying"
                       ? (["Checking", ListChecks, "active"] as const)
                       : (["Message", MessageSquare, "active"] as const);
-      const preview = request?.title || item.currentPhase?.text || message?.preview || item.title;
+      const preview = request?.undeliveredTo
+        ? "Not delivered to " + request.undeliveredTo + " · " + request.title
+        : request?.title || item.currentPhase?.text || message?.preview || item.title;
       const last = item.timeline?.at(-1)?.at;
       const updated =
         request?.askedAt ||

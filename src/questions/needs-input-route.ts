@@ -4,6 +4,7 @@ import {
   recentResultsSteps,
   seeResultSteps,
   needsInputSteps,
+  questionDeliverySteps,
   RISK_WAIT_REASON,
   START_WAIT_KIND,
   type Db,
@@ -14,6 +15,7 @@ export const NEEDS_INPUT_PATH = "/api/needs-input";
 
 export type NeedsInputItem = {
   questionId: string | null;
+  undeliveredTo?: string;
   itemId: string;
   itemKey: string;
   title: string;
@@ -70,12 +72,21 @@ export async function handleNeedsInput(
   if (request.method !== "GET")
     return new Response(null, { status: 405, headers: { allow: "GET" } });
   const rows = await store.run((q) => needsInputSteps(q, reader));
+  const failed = await store.run((q) =>
+    questionDeliverySteps(
+      q,
+      rows.flatMap((row) => (row.questionId ? [row.questionId] : [])),
+    ),
+  );
   const results = await store.run((q) => recentResultsSteps(q, reader, Date.now()));
   const body: NeedsInputList = {
     count: rows.length,
     ...(results.length ? { results } : {}),
     items: rows.map((row) => ({
       questionId: row.questionId,
+      ...(row.questionId && failed.has(row.questionId)
+        ? { undeliveredTo: failed.get(row.questionId)!.undeliveredTo }
+        : {}),
       itemId: row.itemId,
       itemKey: row.itemKey,
       title: row.title,

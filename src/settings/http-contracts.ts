@@ -427,6 +427,7 @@ const entry = identity.extend({
   defaults: values,
   bindings: binding.array(),
   canCheck: flag,
+  probeFolders: identity.array().optional(),
   defaultProvider: z.object({ current: text.nullable(), choices: identity.array() }).optional(),
   status,
   actions: action.array().optional(),
@@ -483,7 +484,7 @@ const listing = z
   ])
   .meta({ $id: "urn:paws:plugin-settings-listing" });
 
-const projectPath = pluginPath + "/projects";
+const projectPath = "/api/settings/plugins/projects";
 const projectView = z
   .object({
     tracker: text,
@@ -551,7 +552,7 @@ export const pluginContracts = {
   }),
   actions: route({
     method: "POST",
-    path: pluginPath + "/actions",
+    path: "/api/settings/plugins/actions",
     summary: "Run a plugin action",
     request: Press,
     responses: {
@@ -563,7 +564,7 @@ export const pluginContracts = {
   }),
   values: route({
     method: "PUT",
-    path: pluginPath + "/values",
+    path: "/api/settings/plugins/values",
     summary: "Save member or repository plugin values",
     request: SaveValues,
     responses: { 200: scoped, ...pluginErrors },

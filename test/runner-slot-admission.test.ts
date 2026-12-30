@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
+  beginImplementRun,
   enqueueJob,
   getJob,
   holdForRunnerSetup,
@@ -709,8 +710,7 @@ test("two sessions on a full runner both take free slots once grace ends", async
   const holder = await pair("holder", 1, [REPOSITORY]);
   const others = [await pair("other", 1, [REPOSITORY]), await pair("another", 1, [REPOSITORY])];
   await queue("busy");
-  await applyWorkItemEvent(db, "busy", "dispatched");
-  const occupant = await insertRun(db, { itemId: "busy", now: NOW, status: "active" });
+  const { run: occupant } = await beginImplementRun(db, "busy", NOW);
   await insertRunnerWork(db, {
     runId: occupant.id,
     runnerId: holder,
@@ -735,6 +735,10 @@ test("two sessions on a full runner both take free slots once grace ends", async
     expect(await pass(NOW + waited)).toEqual([]);
 
   expect((await pass(NOW + SESSION_GRACE_MS)).sort()).toEqual(["first", "second"]);
+  expect(await getWorkItem(db, "busy")).toMatchObject({
+    state: "running",
+    currentRunId: occupant.id,
+  });
   expect(
     (await schedulerRunnerSlots(db, NOW + SESSION_GRACE_MS)).map((row) => row.runnerId),
   ).toEqual(expect.arrayContaining(others));
@@ -796,10 +800,7 @@ async function pinnedBehindFullRunner(pinnedWaits: boolean) {
   const agentbox = await pair("agentbox", 1, [REPOSITORY]);
   const occupy = async (itemId: string, runnerId: string) => {
     await queue(itemId);
-    await seed(db, (q) =>
-      q.orm.update(q.t.workItem).set({ state: "running" }).where(eq(q.t.workItem.id, itemId)),
-    );
-    const run = await insertRun(db, { itemId, now: NOW, status: "active" });
+    const { run } = await beginImplementRun(db, itemId, NOW);
     await insertRunnerWork(db, {
       runId: run.id,
       runnerId,
@@ -881,8 +882,7 @@ test("a resume takes a freed slot and newer work goes elsewhere", async () => {
   const agentbox = await pair("agentbox", 1, [REPOSITORY]);
   const occupy = async (itemId: string, runnerId: string) => {
     await queue(itemId);
-    await applyWorkItemEvent(db, itemId, "dispatched");
-    const run = await insertRun(db, { itemId, now: NOW, status: "active" });
+    const { run } = await beginImplementRun(db, itemId, NOW);
     await insertRunnerWork(db, {
       runId: run.id,
       runnerId,
@@ -985,12 +985,8 @@ async function lastSessionOnAgentbox(lastAgent: string, agentboxFull: boolean) {
     });
   if (agentboxFull) {
     await queue("busy");
-    await applyWorkItemEvent(db, "busy", "dispatched");
-    await work(
-      (await insertRun(db, { itemId: "busy", now: NOW, status: "active" })).id,
-      "busy",
-      false,
-    );
+    const { run } = await beginImplementRun(db, "busy", NOW);
+    await work(run.id, "busy", false);
   }
   await queue("switched");
   const earlier = await insertRun(db, { itemId: "switched", now: NOW, status: "ended" });
