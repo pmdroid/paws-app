@@ -13,7 +13,7 @@ import {
   TRACKER_BUTTONS,
   type AgentProvider,
   type AgentToolPlugin,
-  type CheckExtension,
+  type Extension,
   type EventSource,
   type SecretsProvider,
   type InferenceProvider,
@@ -31,6 +31,7 @@ import {
   type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
+import { extensionShapeProblem, partsOfExtension } from "./extension-parts";
 import { PluginPackageError, type PluginManifest, type PluginPackage } from "./manifest";
 
 /* Why: Building and checking a package needs no key. */
@@ -52,7 +53,7 @@ export type LoadedPlugin =
   | ConnectedApp
   | CodeHostPlugin
   | StagePlugin<StageNeed>
-  | CheckExtension
+  | Extension
   | Exporter;
 
 type PluginSummary = Pick<
@@ -90,7 +91,7 @@ const FIELDS: Readonly<Record<PluginDefinition["kind"], readonly string[]>> = {
   "inference-provider": ["label"],
   "event-source": [],
   network: [],
-  extension: ["check"],
+  extension: [],
 };
 
 /* Security: Only a whole scheme. A shorter start would make Paws hand ordinary keys to the plugin. */
@@ -109,29 +110,6 @@ const appSetup = z.strictObject({
   webhook: z.strictObject({ invite: setupHelp, issued: setupHelp }).optional(),
   revocationHelp: setupHelp.optional(),
 });
-
-const checkDefinition = z.strictObject({
-  kind: z.literal("extension"),
-  name: z.string(),
-  apiVersion: z.literal(PLUGIN_API_VERSION),
-  implementationVersion: z.string(),
-  needs: z.array(z.string()),
-  configSchema: z.union([z.boolean(), z.record(z.string(), z.unknown())]),
-});
-
-/* Security: A part that Paws doesn't run must be refused. Otherwise an admin would think that it runs. */
-function extensionProblem(plugin: Readonly<Record<string, unknown>>): string | null {
-  const definition = checkDefinition.safeParse(plugin.definition);
-  if (!definition.success)
-    return "An extension's definition holds its name, both versions, its needs and its configSchema, and nothing else.";
-  const extra = Object.keys(plugin).filter((name) => name !== "definition" && name !== "check");
-  if (extra.length) return `An extension can only hold a check. Remove: ${extra.join(", ")}.`;
-  const { check } = plugin as { check?: Record<string, unknown> | null };
-  if (typeof check !== "object" || check === null || typeof check.run !== "function")
-    return "An extension needs a check with a function run.";
-  const parts = Object.keys(check).filter((name) => name !== "run");
-  return parts.length ? `A check only has run. Remove: ${parts.join(", ")}.` : null;
-}
 
 export async function startPlugin(
   path: string,
@@ -289,7 +267,7 @@ export async function startPlugin(
   )
     missing.push("Rulecheck receipt v1 with readCheckResults");
   if (definition.kind === "extension") {
-    const problem = extensionProblem(members);
+    const problem = extensionShapeProblem(members);
     if (problem) throw new PluginPackageError(problem);
   }
   if (missing.length)
@@ -335,6 +313,15 @@ export function definitionProblem(
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
 }
 
+/* Security: An admin approved the parts in the manifest, so the code holds exactly these. */
+function partsProblem(plugin: Extension, manifest: PluginManifest) {
+  const parts = partsOfExtension(plugin);
+  const wrong = (["events", "agent", "data", "page"] as const).filter(
+    (part) => !Bun.deepEquals(parts[part], manifest[part]),
+  );
+  return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;
+}
+
 /* Security: Runs the checked bytes, not whatever is in the package folder by now. `folder` must be private to Paws. */
 export async function loadPluginPackage(
   { manifest, code }: PluginPackage,
@@ -349,7 +336,9 @@ export async function loadPluginPackage(
     manifest.kind === "vm-provider" ? vm : null,
     manifest.kind === "network" ? network : undefined,
   );
-  const problem = definitionProblem(plugin.definition, manifest);
+  const problem =
+    definitionProblem(plugin.definition, manifest) ??
+    (manifest.kind === "extension" ? partsProblem(plugin as Extension, manifest) : null);
   if (problem) throw new PluginPackageError(problem);
   return plugin;
 }

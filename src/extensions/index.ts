@@ -27,7 +27,11 @@ import {
 import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema, redactAgentText } from "../runner-protocol";
 import { bindingName, type PluginAdministration } from "../settings";
+import type { InstalledExtension } from "../plugin-packages";
 import { createEvents } from "./events";
+import { createOwnExtensions, type CreateIssue } from "./own";
+
+export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
 
 type Extension = AgentToolPlugin | SecretsProvider | EventSource;
 /* Why: One entry of the list that has a secret per entry, such as one MCP server. */
@@ -445,9 +449,17 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[]) {
 
 type Running = ReturnType<typeof extensionsOf>;
 /* Invariant: A run keeps the plugins that it started with. `refresh` takes over the plugins that run now. */
-export function createExtensions(store: Db, dir: string, plugins: readonly Extension[]) {
+export function createExtensions(
+  store: Db,
+  dir: string,
+  plugins: readonly Extension[],
+  installed: () => readonly InstalledExtension[] = () => [],
+  createIssue?: CreateIssue,
+) {
+  const own = createOwnExtensions(store, dir, installed, createIssue);
   let current = extensionsOf(store, dir, plugins);
   return {
+    own,
     get checks() {
       return current.checks;
     },

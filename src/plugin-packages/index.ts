@@ -23,5 +23,6 @@ export {
   pluginState,
   startInstalledPlugins,
   takeInstalledVms,
+  type InstalledExtension,
 } from "./startup";
 export { HTTP_CONTRACTS, packageContracts } from "./http-contracts";

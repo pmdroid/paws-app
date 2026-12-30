@@ -14,10 +14,10 @@ import {
   validSettings,
   SHIPPED_PLUGIN_IDS,
   isPluginHost,
-  type CheckNeed,
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from "../plugins";
+import { ExtensionManifest, extensionPartsProblem } from "./extension-parts";
 
 export const PLUGIN_MANIFEST = "paws-plugin.json";
 export const MAX_PLUGIN_BYTES = 10 * 1024 * 1024;
@@ -106,6 +106,7 @@ const Manifest = z.strictObject({
       configSchema: z.union([z.boolean(), z.record(z.string(), z.json())]),
     })
     .optional(),
+  ...ExtensionManifest,
   tools: StageTools.optional(),
   /* Why: A plugin that is off or can't start still has a settings page, and its code doesn't run to say what is on it. */
   settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
@@ -174,22 +175,18 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   return parsed.data;
 }
 
-const CHECK_NEEDS: ReadonlySet<string> = new Set<CheckNeed>(["browser", "evidence"]);
-
 /* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
-function requireExtensionParts({ kind, check, needs, settings, hosts }: PluginManifest) {
+function requireExtensionParts(manifest: PluginManifest) {
+  const { kind, id, needs, check, events, agent, data, page } = manifest;
   if (kind !== "extension") {
-    if (check) throw new PluginPackageError("Only an extension can declare a check.");
+    if (check || events || agent || data || page)
+      throw new PluginPackageError("Only an extension can declare a check, events or other parts.");
     return;
   }
-  if (!check) throw new PluginPackageError("An extension needs a check.");
-  if (settings || hosts)
-    throw new PluginPackageError("An extension can't declare settings or hosts yet.");
-  const unknown = needs.filter((need) => !CHECK_NEEDS.has(need));
-  if (unknown.length || new Set(needs).size !== needs.length)
-    throw new PluginPackageError(
-      `An extension can only need ${[...CHECK_NEEDS].join(" and ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`,
-    );
+  const problem = extensionPartsProblem(id, needs, check !== undefined, {
+    ...{ events, agent, data, page },
+  });
+  if (problem) throw new PluginPackageError(problem);
 }
 
 /* Why: Without this the check would block every Closeout that needs it. */

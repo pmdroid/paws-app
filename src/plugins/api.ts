@@ -863,6 +863,25 @@ export type * from "./vm-api";
 export type * from "./stage-api";
 export type * from "./rulecheck-api";
 export type * from "./extension-api";
+export type * from "./extension-parts";
+export { extension } from "./extension";
+export {
+  button,
+  page,
+  type ExtensionPage,
+  type PageButton,
+  type PageIcon,
+  type Press,
+  type Pressed,
+} from "./page";
+export {
+  collection,
+  type Collection,
+  type DataPart,
+  type Removed,
+  type Row,
+  type Saved,
+} from "./store";
 
 export type * from "./exporter-api";
 export type * from "./repository-tracker";

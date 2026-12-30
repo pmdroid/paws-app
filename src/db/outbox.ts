@@ -35,7 +35,14 @@ import { jsonField } from "./json-text";
 import { journal } from "./journal";
 import type * as pgSchema from "./schema-pg";
 
-const OUTBOX_TARGETS = ["linear", "github", "webhook", "issue_source", "alert"] as const;
+const OUTBOX_TARGETS = [
+  "linear",
+  "github",
+  "webhook",
+  "issue_source",
+  "alert",
+  "extension",
+] as const;
 export type OutboxTarget = (typeof OUTBOX_TARGETS)[number];
 
 const OUTBOX_STATUSES = ["pending", "sent", "dead", "dropped"] as const;

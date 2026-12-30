@@ -10,6 +10,8 @@ const key = (workspaceId: string) => PREFIX + workspaceId;
 const saved = z.strictObject({
   revision: z.number().int().nonnegative(),
   off: z.array(z.string()),
+  /* Security: The plugins whose tools may change something here. Empty until an admin adds one. */
+  changes: z.array(z.string()).default([]),
 });
 export const PluginSwitch = z.strictObject({
   id: z
@@ -23,7 +25,9 @@ export const PluginSwitch = z.strictObject({
 
 export function* workspacePluginSwitchesSteps(q: Q, workspaceId: string) {
   const value = yield* readSettingSteps(q, key(workspaceId));
-  return value === null ? { revision: 0, off: [] as string[] } : saved.parse(JSON.parse(value));
+  return value === null
+    ? { revision: 0, off: [] as string[], changes: [] as string[] }
+    : saved.parse(JSON.parse(value));
 }
 
 export function* workspacePluginOffSteps(q: Q, workspaceId: string, id: string) {
@@ -68,7 +72,7 @@ export function* setWorkspacePluginSwitchSteps(
   const off = new Set(current.off);
   if (input.enabled) off.delete(input.id);
   else off.add(input.id);
-  const next = { revision: current.revision + 1, off: [...off].sort() };
+  const next = { ...current, revision: current.revision + 1, off: [...off].sort() };
   yield* updateSettingSteps(q, key(workspaceId), () => JSON.stringify(next), now);
   yield* auditWorkspaceAccessSteps(q, {
     workspaceId,
@@ -92,9 +96,13 @@ export function* renameWorkspacePluginSwitchSteps(
   now: number,
 ) {
   yield* lockWorkspacePluginSwitchesSteps(q, workspaceId);
-  const { revision, off } = yield* workspacePluginSwitchesSteps(q, workspaceId);
+  const { revision, off, changes } = yield* workspacePluginSwitchesSteps(q, workspaceId);
   if (!off.includes(from)) return;
-  const next = { revision: revision + 1, off: off.map((id) => (id === from ? to : id)).sort() };
+  const next = {
+    revision: revision + 1,
+    off: off.map((id) => (id === from ? to : id)).sort(),
+    changes,
+  };
   yield* updateSettingSteps(q, key(workspaceId), () => JSON.stringify(next), now);
 }
 

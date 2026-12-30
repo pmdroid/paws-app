@@ -1,0 +1,11 @@
+{
+  "name": "@acme/paws-notes",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An extension that tests every part",
+  "type": "module",
+  "paws": {
+    "label": "Notes",
+    "entry": "src/index.ts"
+  }
+}

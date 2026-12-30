@@ -915,6 +915,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ),
       ...ownAgents.flatMap(({ definition }) => (runSettingsOf(definition) ? [{ definition }] : [])),
       ...(installedPlugins.extensions ?? []).map(({ definition }) => ({ definition })),
+      ...(installedPlugins.ownExtensions ?? []).flatMap(({ extension: { definition } }) =>
+        definition.settings ? [{ definition }] : [],
+      ),
       ...(installedPlugins.networks ?? []).map(({ definition }) => ({ definition })),
       ...installedPlugins.vmProviders.map(({ definition }) => ({ definition })),
       ...inferenceProviders.map(({ definition }) => ({ definition })),
@@ -1841,7 +1844,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     repositoryTracker: issueTracker,
     linearWebhooks: true,
   });
-  const extensions = createExtensions(store, paths.secretsDir, installedPlugins.extensions ?? []);
+  const extensions = createExtensions(
+    store,
+    paths.secretsDir,
+    installedPlugins.extensions ?? [],
+    () => installedPlugins.ownExtensions ?? [],
+  );
   periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {

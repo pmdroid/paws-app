@@ -1,0 +1,102 @@
+import { openSecret } from "../credentials";
+import { readSecretSteps, workspacePluginSwitchesSteps, type Db } from "../db";
+import type { InstalledExtension } from "../plugin-packages";
+import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
+import {
+  createPluginRegistry,
+  type IssueAnswer,
+  type JsonValue,
+  type NewIssue,
+  type Paws,
+  type WorkParts,
+} from "../plugins";
+import { bindingName } from "../settings";
+import { dataPart } from "./data";
+
+/* Security: Whose rows and issues these are. Paws fills it in, and a plugin never does. */
+export type Owner = Readonly<{ workspaceId: string; package: string; plugin: string }>;
+/* Security: What one call is about. A plugin reaches only data of this repository. */
+export type Place = Readonly<{ repository: string | null; itemId?: string }>;
+export type CreateIssue = (
+  owner: Owner,
+  place: Place,
+  issue: NewIssue,
+  signal: AbortSignal,
+) => Promise<IssueAnswer>;
+type Values = Readonly<Record<string, JsonValue>>;
+/* Invariant: What an extension runs with now. A saved change of its settings raises the revision. */
+export type Ready = Readonly<{ values: Values; revision: number }>;
+export type NotReady = "off" | "settings_missing";
+
+export const ownerOf = (
+  workspaceId: string,
+  { package: name, extension }: InstalledExtension,
+): Owner => ({ workspaceId, package: name, plugin: extension.definition.name });
+
+/* Invariant: The one place that gives an extension its parts, so each part has the same limits for events, tools and pages. */
+export function createOwnExtensions(
+  store: Db,
+  dir: string,
+  running: () => readonly InstalledExtension[],
+  createIssue?: CreateIssue,
+) {
+  async function ready(
+    workspaceId: string,
+    { extension: { definition } }: InstalledExtension,
+  ): Promise<Ready | NotReady> {
+    const id = pluginIdOf(definition);
+    const state = await store.run(function* (q) {
+      const { off } = yield* workspacePluginSwitchesSteps(q, workspaceId);
+      if (off.includes(id)) return null;
+      return yield* readPluginSettingsSteps(q, { workspaceId, definition });
+    });
+    if (!state) return "off";
+    const values = { ...definition.settings?.defaults, ...state.values };
+    const fits = createPluginRegistry([{ definition }]).validateConfig(id, values);
+    // Why: An extension without required settings runs right after the install.
+    return !definition.settings || fits ? { values, revision: state.revision } : "settings_missing";
+  }
+
+  /* Security: `secrets` collects each secret that the plugin read, so its answer can be cleaned of them. */
+  function pawsOf(
+    installed: InstalledExtension,
+    call: { workspaceId: string; place: Place; values: Values; signal: AbortSignal },
+    secrets: string[],
+  ): Paws {
+    const { definition, data = [] } = installed.extension;
+    const { workspaceId, place, values, signal } = call;
+    const owner = ownerOf(workspaceId, installed);
+    const parts: { [K in keyof WorkParts]: () => WorkParts[K] } = {
+      data: () => dataPart(store, owner, place, data),
+      issues: () => ({
+        create: async (issue) =>
+          (await createIssue?.(owner, place, issue, signal)) ?? {
+            kind: "refused",
+            why: "no_tracker",
+            reason: "No issue tracker is connected.",
+          },
+      }),
+    };
+    const needs = definition.needs.filter((need): need is keyof WorkParts =>
+      Object.hasOwn(parts, need),
+    );
+    return Object.freeze({
+      settings: async () => values,
+      now: Date.now,
+      signal,
+      async secret(slot: string) {
+        const claim = definition.settings?.secrets?.find(({ id }) => id === slot);
+        if (!claim) return null;
+        const name = bindingName(workspaceId, pluginIdOf(definition), slot, claim.credentialKind);
+        const row = await store.run((q) => readSecretSteps(q, name));
+        if (!row?.value) return null;
+        const value = openSecret(dir, name, row.value);
+        secrets.push(value);
+        return value;
+      },
+      ...Object.fromEntries(needs.map((need) => [need, Object.freeze(parts[need]())])),
+    }) as Paws;
+  }
+  return { list: running, ready, pawsOf };
+}
+export type OwnExtensions = ReturnType<typeof createOwnExtensions>;
