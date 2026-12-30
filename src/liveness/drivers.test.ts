@@ -346,20 +346,30 @@ test("queued work shows its scheduler hold or the setup phase of an incoming VM"
   });
 });
 
-test("a stale pending reverify drives only the run it is still waiting for", async () => {
-  const { db, add, read } = await fixture();
-  for (const itemId of ["stale", "current"]) {
-    await add(itemId);
-    const { run } = await beginImplementRun(db, itemId, NOW);
-    await enqueueJob(db, {
-      queue: JOB_KIND.reverify,
-      now: NOW,
-      payload: { itemId, verificationWaitRunId: itemId === "current" ? run.id : "previous" },
-    });
-    await applyWorkItemEvent(db, itemId, "turn_ended");
-  }
-  expect((await read()).items).toMatchObject([
-    { itemId: "stale", driver: "none" },
-    { itemId: "current", driver: "job", jobKind: JOB_KIND.reverify },
-  ]);
-});
+test.each(["pending", "running"] as const)(
+  "a stale %s reverify drives only the run it is still waiting for",
+  async (status) => {
+    const { db, add, read } = await fixture();
+    for (const itemId of ["stale", "current"]) {
+      await add(itemId);
+      const { run } = await beginImplementRun(db, itemId, NOW);
+      const job = await enqueueJob(db, {
+        queue: JOB_KIND.reverify,
+        now: NOW,
+        payload: { itemId, verificationWaitRunId: itemId === "current" ? run.id : "previous" },
+      });
+      if (status === "running")
+        await seed(db, (q) =>
+          q.orm
+            .update(q.t.job)
+            .set({ status, lockedBy: "worker", lockedUntil: NOW + 60000 })
+            .where(eq(q.t.job.id, job)),
+        );
+      await applyWorkItemEvent(db, itemId, "turn_ended");
+    }
+    expect((await read()).items).toMatchObject([
+      { itemId: "stale", driver: "none" },
+      { itemId: "current", driver: "job", jobKind: JOB_KIND.reverify },
+    ]);
+  },
+);

@@ -131,7 +131,6 @@ import {
   type GitCommitPolicy,
   type Clock,
   JOB_KIND,
-  WAIT_INTERVAL,
   type IssueClosedEvent,
   repositoryIdOf,
   hostedRepository,
@@ -337,7 +336,7 @@ import {
   RULECHECK_INSTALL,
   verifyRegistrations,
 } from "./loop";
-import { sweepLiveness } from "./liveness";
+import { registerLiveness } from "./liveness";
 import {
   PROBE_COLLECT_JOB,
   createProbeCollection,
@@ -3074,18 +3073,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
       });
       await enqueueCloseoutPolicyRefresh(store, Date.now());
-      created.jobs.register(JOB_KIND.workLiveness, async () => {
-        await sweepLiveness(store, Date.now(), {
-          codeHostMissing: codeHost === null,
-          pickup: ["queued", "verifying", "merge_queue"],
-          closeout: attached.closeoutMonitor(),
-        });
-      });
-      await enqueueJobOnce(store, {
-        queue: JOB_KIND.workLiveness,
-        jobKey: JOB_KIND.workLiveness,
-        recurringEveryMs: WAIT_INTERVAL,
-        now: Date.now(),
+      await registerLiveness(created.jobs, () => attached.requestExecution(), {
+        codeHostMissing: codeHost === null,
+        closeout: attached.closeoutMonitor(),
       });
       created.jobs.register(JOB_KIND.workSchedule, workScheduleJobHandler(store));
       created.jobs.register(

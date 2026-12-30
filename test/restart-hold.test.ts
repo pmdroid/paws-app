@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { fixtureRepositoryConfig } from "./fixture-agents";
 import { afterEach, describe, expect, test } from "bun:test";
 import { and, eq, inArray } from "drizzle-orm";
@@ -17,7 +18,6 @@ import {
   listRuns,
   listWorkItemEventRows,
   recoverOnStartup,
-  requeueOrphanedWork,
   restartHold,
   saveCheckpoint,
   type Db,
@@ -150,7 +150,7 @@ describe("restart hold", () => {
       const db = await fixture();
       await recoverOnStartup(db, 100);
       if (delivery !== "pending") await loseDelivery(db, delivery, 150);
-      expect(await requeueOrphanedWork(db, ORPHAN_LATER)).toEqual([]);
+      expect(await pickUpWork(db, ORPHAN_LATER)).toEqual([]);
       expect(await executions(db)).toEqual([]);
       expect(await liveAsks(db)).toHaveLength(1);
       if (delivery !== "pending") await loseDelivery(db, delivery, ORPHAN_LATER + 1);
@@ -178,7 +178,7 @@ describe("restart hold", () => {
       expect((await getWorkItem(db, "item"))?.state).toBe("awaiting_input");
       for (const now of [300, LATER, LATER * 2]) {
         await recoverOnStartup(db, now);
-        expect(await requeueOrphanedWork(db, now + ORPHAN_LATER)).toEqual([]);
+        expect(await pickUpWork(db, now + ORPHAN_LATER)).toEqual([]);
       }
       expect(await liveAsks(db)).toEqual([]);
       expect(await actionableQuestions(db)).toHaveLength(1);

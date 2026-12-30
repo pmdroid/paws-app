@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { workspaceWithRunners } from "./runner-slot-fixture";
 import { registerRecoveryJobs, registerScheduler } from "../src/scheduler";
 import { deadlineClock } from "./deadline-clock";
@@ -19,7 +20,6 @@ import {
   listWaitsSteps,
   pgSchema,
   releaseStrandedQueuedRunsSteps,
-  requeueOrphanedWork,
   requeueUnplacedRunsSteps,
   setCurrentRun,
   setJournalSink,
@@ -64,12 +64,7 @@ async function candidate(db: Db, kind: string, id: string) {
 
 test.each([
   ["lease", "AFTER UPDATE ON run", "NEW.item_id", (db: Db) => closeExpiredRunnerLeases(db, now)],
-  [
-    "orphan",
-    "AFTER INSERT ON job",
-    "NEW.payload->>'itemId'",
-    (db: Db) => requeueOrphanedWork(db, now),
-  ],
+  ["orphan", "AFTER INSERT ON job", "NEW.payload->>'itemId'", (db: Db) => pickUpWork(db, now)],
   [
     "unplaced",
     "AFTER INSERT ON work_item_event",
@@ -213,8 +208,8 @@ test.each([
   };
   const jobs = new JobLoop(wrapper, timer.clock, { concurrency: 2 });
   try {
-    const recovered = await candidate(db, leases ? "lease" : "orphan", "stalled");
-    const healthy = await candidate(db, leases ? "orphan" : "lease", "healthy");
+    const recovered = await candidate(db, leases ? "lease" : "unplaced", "stalled");
+    const healthy = await candidate(db, leases ? "stranded" : "lease", "healthy");
     await insertQueuedItem(db, { id: "queued", now: 2 });
     const admitted: string[] = [];
     await registerRecoveryJobs(jobs, () => {});

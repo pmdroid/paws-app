@@ -1,3 +1,4 @@
+import { pickUpWork } from "./pickup";
 import { describe, expect, test } from "bun:test";
 import { and, asc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { FakeClock, JOB_KIND, type Checkpoint } from "../src/core";
@@ -13,7 +14,6 @@ import {
   listOutbox,
   markCloseoutAccepted,
   recoverOnStartup,
-  requeueOrphanedWork,
   saveCheckpoint,
   type Db,
 } from "../src/db";
@@ -208,7 +208,7 @@ describe("clock gaps preserve human holds", () => {
               expect(await findOpenQuestion(db, "session")).not.toBeNull();
 
             await recoverOnStartup(db, clock.now());
-            expect(await requeueOrphanedWork(db, clock.now() + TWO_HOURS)).toEqual([]);
+            expect(await pickUpWork(db, clock.now() + TWO_HOURS)).toEqual([]);
             expect(await getWorkItem(db, "item")).toMatchObject(before.item);
             expect(await executions(db)).toEqual([]);
             expect(await actionableQuestions(db)).toHaveLength(kind === "awaiting_input" ? 1 : 0);

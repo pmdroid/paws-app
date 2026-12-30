@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { JobLoop, enqueueJob, ensureLinearSession, insertQueuedItem, listJobs } from "../src/db";
-import { registerRecoveryJobs } from "../src/scheduler";
+import { registerLiveness } from "../src/liveness";
 import { workspaceDispatchPg } from "./fake-workspace";
 import { seed } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
@@ -10,7 +10,7 @@ import { postedTexts } from "./start-work";
 
 const GRACE_MS = 10 * 60_000;
 
-test("work recovery requeues an orphan and immediately requests admission of its resume", async () => {
+test("the liveness job requeues lost work and immediately requests admission of its resume", async () => {
   const { db, close } = await tempStore();
   const clock = new FakeClock(1_000_000);
   try {
@@ -37,11 +37,11 @@ test("work recovery requeues an orphan and immediately requests admission of its
     await insertQueuedItem(db, { id: "next", now: 2 });
     const jobs = new JobLoop(db, clock);
     const ticks: Promise<string[]>[] = [];
-    await registerRecoveryJobs(jobs, () => {
+    await registerLiveness(jobs, () => {
       ticks.push(workspaceDispatchPg(db, { now: clock.now() }));
     });
-    const tick = await jobs.tick(["work.recovery"]);
-    expect(tick?.queue).toBe("work.recovery");
+    const tick = await jobs.tick([JOB_KIND.workLiveness]);
+    expect(tick?.queue).toBe(JOB_KIND.workLiveness);
     expect(await Promise.all(ticks)).toEqual([["next"]]);
     const resume = (await listJobs(db)).filter(
       (job) => job.queue === JOB_KIND.resume && job.status === "pending",
