@@ -217,7 +217,7 @@ Workspace › Agent instructions.
 
 - **Agent brief** › **Template** replaces the built-in agent brief for every repository; clearing it uses the built-in default.
 - Skills come from the repository the agent works in: commit them where that agent looks for them, such as `.claude/skills` for Claude and `.agents/skills` for Codex.
-- Hooks come from the repository too. Claude runs the ones in `.claude/settings.json` when it works with its own sign-in. Codex runs none of the repository's hooks. A turn that uses a provider's key doesn't start when the repository has settings for that agent, such as `.claude/settings.json` or `.codex/hooks.json`.
+- Hooks come from the repository too. The agent that writes the code runs them, and the reviewer runs none. Claude runs the ones in `.claude/settings.json`. Codex runs the command hooks in `.codex/hooks.json` and under `[hooks]` in `.codex/config.toml`, and Paws takes no other setting from those files. Paws runs Closeout after the turn, whatever a hook answers. A turn that uses a provider's key doesn't start when the repository has settings for that agent, such as `.claude/settings.json` or `.codex/hooks.json`.
 
 ### GitHub access
 

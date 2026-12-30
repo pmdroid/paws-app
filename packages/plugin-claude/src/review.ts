@@ -26,6 +26,8 @@ function answerArgs(input: { model: string; schema: string; instructions?: strin
     "--verbose",
     "--json-schema",
     input.schema,
+    "--settings",
+    JSON.stringify({ disableAllHooks: true }),
     ...(instructions ? ["--append-system-prompt", instructions] : []),
   ];
 }

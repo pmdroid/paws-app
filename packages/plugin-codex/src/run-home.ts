@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   chmod,
   lstat,
@@ -14,22 +14,15 @@ import {
 import { join, resolve } from "node:path";
 import { parse, stringify, type TomlTable } from "smol-toml";
 import type { AgentRoute, AgentTurnInput, AgentTurnStart } from "../../../src/plugins/api";
+import { codexHookTrust, readRepositoryHooks } from "./repository-hooks";
 
 export function codexStopCommand(bunPath: string, scriptPath: string): string {
   return `${shellQuote(bunPath)} ${shellQuote(scriptPath)}`;
 }
 
-export function codexStopHookTrustHash(command: string, timeoutSeconds: number): string {
-  const body = {
-    event_name: "stop",
-    hooks: [{ async: false, command, timeout: timeoutSeconds, type: "command" }],
-  };
-  return `sha256:${createHash("sha256").update(canonicalJson(body)).digest("hex")}`;
-}
-
-export function codexConfigWithTrustedHook(
+export function codexConfigWithTrustedHooks(
   source: string,
-  { key, hash }: Readonly<{ key: string; hash: string }>,
+  hooks: readonly Readonly<{ key: string; hash: string }>[],
 ): string {
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   if (lines.at(-1) === "") lines.pop();
@@ -78,13 +71,15 @@ export function codexConfigWithTrustedHook(
     if (lines.length > 0) lines.push("");
     lines.push("[features]", "hooks = true");
   }
-  const quoted = key.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
-  lines.push(
-    "",
-    `[hooks.state."${quoted}"]`,
-    `trusted_hash = ${JSON.stringify(hash)}`,
-    "enabled = true",
-  );
+  for (const { key, hash } of hooks) {
+    const quoted = key.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    lines.push(
+      "",
+      `[hooks.state."${quoted}"]`,
+      `trusted_hash = ${JSON.stringify(hash)}`,
+      "enabled = true",
+    );
+  }
   return `${lines.join("\n")}\n`;
 }
 
@@ -125,14 +120,17 @@ function codexRouteConfig({ baseUrl, model, provider }: AgentRoute) {
 }
 
 export async function startCodexTurn(input: AgentTurnInput): Promise<AgentTurnStart> {
-  const { stop, route } = input;
+  const { stop, route, hooksFrom } = input;
+  const hooks = hooksFrom && !route ? await readRepositoryHooks(hooksFrom) : {};
   const handler = stop && {
-    type: "command",
+    type: "command" as const,
     command: route
       ? `unset OPENAI_API_KEY && exec ${shellQuote(stop.bunPath)} --no-env-file ${shellQuote(stop.scriptPath)}`
       : codexStopCommand(stop.bunPath, stop.scriptPath),
     timeout: stop.timeout,
   };
+  if (handler) hooks.Stop = [{ hooks: [handler] }, ...(hooks.Stop ?? [])];
+  const hasHooks = Object.keys(hooks).length > 0;
   await mkdir(input.runDirectory, { recursive: true, mode: 0o700 });
   const overlay = input.turnHome ?? join(input.runDirectory, "codex-home");
   let config: string;
@@ -146,19 +144,13 @@ export async function startCodexTurn(input: AgentTurnInput): Promise<AgentTurnSt
       (await linkCodexHome(
         codexSourceHome(input.sourceEnv),
         overlay,
-        handler ? undefined : ["config.toml"],
+        hasHooks ? undefined : ["config.toml"],
       )) ?? "";
   }
-  if (handler) {
+  if (hasHooks) {
     const hooksPath = join(overlay, "hooks.json");
-    await replaceCodexFile(
-      hooksPath,
-      JSON.stringify({ hooks: { Stop: [{ hooks: [handler] }] } }) + "\n",
-    );
-    config = codexConfigWithTrustedHook(config, {
-      key: `${hooksPath}:stop:0:0`,
-      hash: codexStopHookTrustHash(handler.command, handler.timeout),
-    });
+    await replaceCodexFile(hooksPath, JSON.stringify({ hooks }) + "\n");
+    config = codexConfigWithTrustedHooks(config, codexHookTrust(hooksPath, hooks));
   }
   await writeCodexRunConfig(overlay, config, input.networkAccess);
   await chmod(overlay, 0o700);
@@ -234,21 +226,6 @@ function errorCode(error: unknown): string | undefined {
     return typeof code === "string" ? code : undefined;
   }
   return undefined;
-}
-
-function canonicalJson(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
-}
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => canonicalize(item));
-  if (value !== null && typeof value === "object") {
-    const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) sorted[key] = canonicalize(source[key]);
-    return sorted;
-  }
-  return value;
 }
 
 function shellQuote(value: string): string {
