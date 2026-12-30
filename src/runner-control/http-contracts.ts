@@ -5,7 +5,6 @@ import { runnerList, runnerState } from "./runner-list";
 const enrollmentRequest = z.strictObject({
   name: z.string().max(80),
   kind: z.literal("vm_host"),
-  vmHost: z.unknown().optional(),
 });
 const runnerStatus = z.strictObject({ status: runnerState });
 const repository =

@@ -109,12 +109,6 @@ async function workspace(runners: Record<string, Runner>) {
       await seed(db, (q) =>
         q.orm.insert(q.t.vmHost).values({
           runnerId: id,
-          vmVcpus: 4,
-          vmMemoryGb: 8,
-          vmDiskGb: 40,
-          reserveVcpus: 2,
-          reserveMemoryGb: 4,
-          slotCap: null,
           updatedAt: now,
           updatedBy: users[runner.owner]!,
         }),

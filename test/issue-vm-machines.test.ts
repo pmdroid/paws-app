@@ -493,12 +493,6 @@ test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a cr
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -509,7 +503,7 @@ test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a cr
   await vm(db, D, "creating");
   expect(await read()).toEqual({
     vmHost: true,
-    slots: 3,
+    slots: 254,
     size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
@@ -536,7 +530,7 @@ test("Paws gives a VM host its slots, VM size and live issue VMs, and holds a cr
   expect((await report({ running: [A], extra: true }))!.status).toBe(400);
   expect(await (await report({ running: [A, E] }))!.json()).toEqual({
     vmHost: true,
-    slots: 3,
+    slots: 254,
     size: { vcpus: 2, memoryGb: 4, diskGb: 30 },
     vms: [
       { id: A, state: "awake", want: "awake" },
@@ -759,12 +753,6 @@ test("a failed package install reaches Paws, which fails the creating VM, and th
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -928,12 +916,6 @@ test("Paws mints one live bootstrap token for a creating host VM whose unit isn'
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -1067,12 +1049,6 @@ test("host create waits until the VM's runner enrolled with the token Paws gave 
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),
@@ -1139,12 +1115,6 @@ test("the host sends the disks it still holds, and Paws keeps the newest list wi
   await db.run((q) =>
     saveVmHostSteps(q, {
       runnerId: HOST,
-      vmVcpus: 2,
-      vmMemoryGb: 4,
-      vmDiskGb: 30,
-      reserveVcpus: 4,
-      reserveMemoryGb: 8,
-      slotCap: 3,
       updatedAt: 1,
       updatedBy: "ada",
     }),

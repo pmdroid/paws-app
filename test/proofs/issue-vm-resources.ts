@@ -52,12 +52,6 @@ export default {
     await db.run((q) =>
       saveVmHostSteps(q, {
         runnerId: host,
-        vmVcpus: 2,
-        vmMemoryGb: 4,
-        vmDiskGb: 30,
-        reserveVcpus: 4,
-        reserveMemoryGb: 8,
-        slotCap: null,
         updatedAt: NOW,
         updatedBy: userId,
       }),

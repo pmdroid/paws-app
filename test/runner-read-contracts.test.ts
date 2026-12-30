@@ -35,7 +35,7 @@ test("usage retains account, placement and work labels", async () => {
   };
   expect(await send(runnerUsageContract, 200, body).json()).toEqual(body);
 });
-test("VM host lists retain hardware, slot counts and ownership", async () => {
+test("VM host lists retain VMs in use, room and ownership", async () => {
   const body = {
     hosts: [
       {
@@ -43,8 +43,8 @@ test("VM host lists retain hardware, slot counts and ownership", async () => {
         name: "Spare",
         status: "active",
         online: true,
-        slots: { used: 1, total: 2 },
-        vm: { vcpus: 2, memoryGb: 8, diskGb: 40 },
+        vmsInUse: 1,
+        hasRoom: true,
         addedBy: "Ada",
       },
     ],

@@ -15,7 +15,7 @@ import { issueVmTable } from "./issue-vm-table";
 import type { IssueVmRow } from "./issue-vms";
 import { pluginLink } from "./plugin-requests";
 import { RestartPaws } from "./restart-paws";
-import { settingsFacts, settingsNumber, settingsStatus, settingsTable } from "./settings-markup";
+import { settingsFacts, settingsStatus, settingsTable } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
 import { settingsChoice, settingsFold, settingsRow, settingsSection } from "./ui/design-markup";
@@ -33,12 +33,11 @@ type Member = {
   grant: Grant | null;
 };
 type FailingDelete = { id: string; itemId: string; memberUserId: string; failure: string | null };
-type HostSize = Record<string, number | null>;
 type Host = {
   runnerId: string;
   vmHost: boolean;
-  settings: HostSize;
-  slots: { slots: number; reason: string };
+  cpuCount: number | null;
+  memoryTotalBytes: number | null;
 };
 const PROVIDERS_PATH = "/api/settings/vm-providers";
 const ORDER_PATH = "/api/settings/issue-vm/provider-order";
@@ -95,33 +94,6 @@ const LIMITS: LimitField[] = [
     fallback: `Default ${asleep(ISSUE_VM_DEFAULTS.deleteAfterHours)}`,
   },
 ];
-const SIZE = [
-  { key: "vmVcpus", label: "CPUs per VM", unit: "vCPU", min: 1, max: 32 },
-  { key: "vmMemoryGb", label: "Memory per VM", unit: "GB", min: 1, max: 128 },
-  { key: "vmDiskGb", label: "Disk per VM", unit: "GB", min: 10, max: 500 },
-  { key: "reserveVcpus", label: "CPUs kept for the host", unit: "vCPU", min: 0, max: 64 },
-  { key: "reserveMemoryGb", label: "Memory kept for the host", unit: "GB", min: 0, max: 256 },
-  { key: "slotCap", label: "Most VMs at once", unit: "optional", min: 1, max: 64 },
-] as const;
-const HOST_SIZES = [
-  "2/4/30",
-  "2/8/30",
-  "4/8/30",
-  "4/8/60",
-  "4/16/60",
-  "8/16/60",
-  "8/16/100",
-  "8/32/100",
-  "16/32/100",
-  "16/64/200",
-];
-const REASON: Record<string, string> = {
-  cpu: "limited by vCPU",
-  memory: "limited by memory",
-  disk: "limited by disk",
-  cap: "limited by the most VMs at once",
-  unknown: "the runner has not reported its CPUs and memory yet",
-};
 const GRANT_FORM = "issue-vm-grant-form";
 const HOST_FORM = "vm-host-add-form";
 const SPEND_LIMITS = [
@@ -161,13 +133,8 @@ const hourlyUsd = new Intl.NumberFormat("en-US", {
 });
 const perHour = (value: number) => `<strong>${hourlyUsd.format(value)}/hr</strong>`;
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const machine = (size: string) => {
-  const [vcpus, memory, disk] = size.split("/");
-  return `${vcpus} vCPU / ${memory} GB / ${disk} GB disk`;
-};
 const catalogSize = ({ vcpus, memoryGb, diskGb }: CatalogSize) =>
-  machine(`${vcpus}/${memoryGb}/${diskGb}`);
-const hostField = (id: string, key: string) => `vm-host-${id}-${key}`;
+  `${vcpus} vCPU / ${memoryGb} GB / ${diskGb} GB disk`;
 const list = (items: string) => `<div class="settings-lines">${items}</div>`;
 const networkName = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
@@ -453,53 +420,26 @@ export function createIssueVmSettings() {
     )}`;
   };
 
-  const hostValue = (host: Host, key: string) => {
-    const value = host.settings[key];
-    return value === null || value === undefined ? "" : String(value);
-  };
-  const vmSize = (value: (key: string) => string) =>
-    [value("vmVcpus"), value("vmMemoryGb"), value("vmDiskGb")].join("/");
-  const hostRow = (host: Host) => {
-    const id = host.runnerId;
-    const size = host.settings;
-    const current = vmSize((key) => hostValue(host, key));
-    const chosen = vmSize((key) => shown(hostField(id, key), hostValue(host, key)));
-    const sizes = [...new Set([current, ...HOST_SIZES])].sort((a, b) => {
-      const [x, y] = [a.split("/").map(Number), b.split("/").map(Number)];
-      return x[0]! - y[0]! || x[1]! - y[1]! || x[2]! - y[2]!;
-    });
-    const known = sizes.includes(chosen);
-    const options = sizes
-      .map(
-        (value) =>
-          `<option value="${value}"${value === chosen ? " selected" : ""}>${machine(value)}</option>`,
-      )
-      .join("");
-    const fields = SIZE.map(({ key, label, unit, min, max }) => {
-      const field = hostField(id, key);
-      return `<div data-saved-field="${esc(hostValue(host, key))}"><label for="${field}">${label}</label>${settingsNumber(
-        {
-          id: field,
-          name: field,
-          value: shown(field, hostValue(host, key)),
-          unit,
-          min,
-          max,
-          step: 1,
-          required: key !== "slotCap",
-        },
-      )}</div>`;
-    }).join("");
+  const hostRow = ({ runnerId: id, cpuCount, memoryTotalBytes }: Host) => {
+    const facts: [string, string][] = [
+      [
+        "Machine",
+        cpuCount === null || memoryTotalBytes === null
+          ? "The runner has not reported its CPUs and memory yet"
+          : `${cpuCount} vCPU / ${Math.round(memoryTotalBytes / 1024 ** 3)} GB memory`,
+      ],
+    ];
+    if (vms)
+      facts.push([
+        "Issue VMs",
+        `${vms.filter((vm) => vm.hostRunnerName === hostName(id) && vm.state !== "failed").length} in use`,
+      ]);
     return settingsRow(
       {
         label: hostName(id),
-        controlId: `vm-host-size-${id}`,
-        hint: "A Linux runner shared as a workspace host. This size sets its slots, and the disk of VMs whose repository asks for none. Reserves stay free for the host itself.",
+        hint: "A Linux runner shared as a workspace host. Each repository asks for the size of its VMs in .agents/paws.yaml. Paws keeps 4 vCPU and 8 GB of the machine free for the host itself.",
       },
-      `<div class="settings-lines"><p data-slots="${id}">${plural(host.slots.slots, "slot")}, ${REASON[host.slots.reason] ?? esc(host.slots.reason)} · each VM ${machine(current)}</p></div>
-      <p class="settings-unit">Keeps ${plural(size.reserveVcpus ?? 0, "vCPU")} and ${size.reserveMemoryGb} GB for the host${size.slotCap ? `, at most ${plural(size.slotCap, "VM")}` : ""}.</p>
-      <select id="vm-host-size-${id}" data-host-size="${id}">${options}<option value="custom"${known ? "" : " selected"}>Custom size</option></select>
-      <details id="vm-host-edit-${id}"><summary>Custom size, reserves and most VMs</summary><div class="settings-vm-fields settings-vm-pairs">${fields}</div></details>`,
+      `<div data-vm-host="${esc(id)}">${settingsFacts(facts)}</div>`,
     );
   };
   const hostsSection = () => {
@@ -660,17 +600,11 @@ export function createIssueVmSettings() {
     return `<section id="vm-sizes" class="scroll-mt-28">${settingsSection("Cloud providers")}${orderRow()}${rows.join("")}${notes.plugins ? settingsRow({ label: "Providers" }, note("plugins")) : ""}</section>`;
   };
 
-  const editable = () =>
-    limits !== null || spend !== null || hosts.size > 0 || providers?.network !== undefined;
+  const editable = () => limits !== null || spend !== null || providers?.network !== undefined;
   const fields = () =>
-    [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])]
-      .map((field) => [field, field.dataset.saved!] as const)
-      .concat(
-        [...(root?.querySelectorAll<HTMLElement>("[data-saved-field]") ?? [])].map((wrap) => [
-          wrap.querySelector("input")!,
-          wrap.dataset.savedField!,
-        ]),
-      );
+    [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-saved]") ?? [])].map(
+      (field) => [field, field.dataset.saved!] as const,
+    );
   const collect = () => {
     for (const [field, value] of fields())
       if (field.value === value) draft.delete(field.id);
@@ -855,28 +789,6 @@ export function createIssueVmSettings() {
         },
       });
     }
-    for (const { runnerId: id, vmHost } of hosts.values()) {
-      const ids = SIZE.map(({ key }) => hostField(id, key));
-      if (!vmHost || !changed(ids)) continue;
-      const body: Record<string, number> = {};
-      for (const { key, label, min, max } of SIZE) {
-        const text = value(hostField(id, key)).trim();
-        if (key === "slotCap" && text === "") continue;
-        const number = Number(text);
-        if (text === "" || !Number.isInteger(number) || number < min || number > max)
-          throw new Error(
-            `${label} on ${hostName(id)} must be a whole number from ${min} to ${max}.`,
-          );
-        body[key] = number;
-      }
-      found.push({
-        fields: ids,
-        done: `${hostName(id)} saved.`,
-        save: async () => {
-          hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", body));
-        },
-      });
-    }
     return found;
   };
   const save = async () => {
@@ -935,7 +847,7 @@ export function createIssueVmSettings() {
     } else if (form.matches("[data-add-host]")) {
       const id = input("vm-host-add").value;
       void run("hosts", "Runner now hosts microVMs.", async () => {
-        hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT", {}));
+        hosts.set(id, await request<Host>(engine!, `/api/runners/${id}/vm-host`, "PUT"));
       });
     }
   };
@@ -978,26 +890,6 @@ export function createIssueVmSettings() {
     if (target.id === "issue-vm-grant-member") recipient = target.value;
     const provider = target.dataset.providerOn;
     if (provider) return switchProvider(target as unknown as HTMLInputElement, provider);
-    const id = target.dataset.hostSize;
-    if (!id) return;
-    if (target.value === "custom") {
-      root!.querySelector(`#vm-host-edit-${id}`)?.setAttribute("open", "");
-      root!.querySelector<HTMLElement>(`#${hostField(id, "vmVcpus")}`)?.focus();
-      return;
-    }
-    const size = target.value.split("/");
-    for (const [index, key] of ["vmVcpus", "vmMemoryGb", "vmDiskGb"].entries())
-      root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value = size[index]!;
-  };
-  /* Invariant: Keeps a host's size list in step with its number fields without a repaint while typing. */
-  const input = (event: Event) => {
-    const id = /^vm-host-(.+)-vm(?:Vcpus|MemoryGb|DiskGb)$/.exec((event.target as Element).id)?.[1];
-    if (!id) return;
-    const select = root!.querySelector<HTMLSelectElement>(`#vm-host-size-${id}`)!;
-    const size = vmSize(
-      (key) => root!.querySelector<HTMLInputElement>(`#${hostField(id, key)}`)!.value,
-    );
-    select.value = [...select.options].some(({ value }) => value === size) ? size : "custom";
   };
   const clearGrant = () => {
     recipient = "";
@@ -1041,7 +933,7 @@ export function createIssueVmSettings() {
       await refreshMembers("Grant revoked.");
     });
   };
-  const listeners = { submit, reset, click, change, input };
+  const listeners = { submit, reset, click, change };
   return {
     mount(next: HTMLElement, nextEngine: string | null) {
       if (root === next && engine === nextEngine) return;

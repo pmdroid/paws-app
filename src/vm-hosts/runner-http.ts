@@ -14,7 +14,7 @@ import {
 import { journalCaught } from "../journal";
 import { readWebhookBody } from "../webhook-body";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
-import { hostIssueVmSize } from "./slots";
+import { hostIssueVmSize, UNREQUESTED_VM_SIZE, VM_HOST_MAX_VMS } from "./slots";
 
 type HostVm = {
   id: string;
@@ -64,15 +64,14 @@ function* viewSteps(q: Q, runnerId: string, report: UnitReport, now: number) {
   });
   if (report.disks)
     yield* recordVmHostDisksSteps(q, { runnerId, disks: report.disks, reportedAt: now });
-  const { host } = machine;
   const tokens = yield* enrollmentTokensSteps(q, runnerId, running, now);
   return {
     vmHost: true,
-    slots: host.slotCap ?? 254,
-    size: { vcpus: host.vmVcpus, memoryGb: host.vmMemoryGb, diskGb: host.vmDiskGb },
+    slots: VM_HOST_MAX_VMS,
+    size: UNREQUESTED_VM_SIZE,
     vms: (yield* liveHostIssueVmsSteps(q, runnerId)).map(
       ({ id, state, want, spec, agentsSha256 }): HostVm => {
-        const size = spec ? hostIssueVmSize(spec, host) : null;
+        const size = spec ? hostIssueVmSize(spec) : null;
         const vm: HostVm = {
           id,
           state,

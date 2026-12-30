@@ -1539,11 +1539,11 @@ async function verifyDashboard() {
     const vmRunner = "01JRRNNER0000000000000000A";
     let issueVmLimits = { perMember: 2, workspaceMax: 10, deleteAfterHours: 1 };
     let vmGrant: Record<string, unknown> | null = null;
-    let vmHost = {
+    const vmHost = {
       runnerId: vmRunner,
       vmHost: true,
-      settings: { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 },
-      slots: { slots: 6, reason: "cpu" },
+      cpuCount: 16,
+      memoryTotalBytes: 64 * 1024 ** 3,
     };
     const vmRunners = (route: Route) =>
       route.fulfill({ json: { runners: [{ id: vmRunner, name: "goldbox" }] } });
@@ -1570,14 +1570,9 @@ async function verifyDashboard() {
       vmGrant = body && { id: "01GRANT", ...body, endsAt: Date.parse(body.endsAt) };
       await route.fulfill({ status: body ? 201 : 200, json: { grant: vmGrant } });
     });
-    await admin.route(`**/api/runners/${vmRunner}/vm-host`, async (route) => {
-      if (route.request().method() === "PUT") {
-        const settings = route.request().postDataJSON();
-        const slots = { slots: Math.floor(12 / settings.vmVcpus), reason: "cpu" };
-        vmHost = { ...vmHost, settings, slots };
-      }
-      await route.fulfill({ json: vmHost });
-    });
+    await admin.route(`**/api/runners/${vmRunner}/vm-host`, (route) =>
+      route.fulfill({ json: vmHost }),
+    );
     await visit(
       admin,
       width,
@@ -1608,11 +1603,8 @@ async function verifyDashboard() {
       .fill(new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10));
     await admin.getByRole("button", { name: "Give grant", exact: true }).click();
     await expect(admin.locator("#content")).toContainText("Grant added.");
-    await admin.locator(`#vm-host-edit-${vmRunner} > summary`).click();
-    await admin.locator(`#vm-host-${vmRunner}-vmVcpus`).fill("4");
-    await saveVms();
-    await expect(admin.locator(`[data-slots="${vmRunner}"]`)).toContainText(
-      "3 slots, limited by vCPU",
+    await expect(admin.locator(`[data-vm-host="${vmRunner}"]`)).toContainText(
+      "16 vCPU / 64 GB memory",
     );
     await expect(admin.locator("#vm-sizes :is(select, input)")).toHaveCount(0);
     await admin.getByRole("button", { name: "Move boat up" }).click();

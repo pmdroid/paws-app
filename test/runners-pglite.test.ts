@@ -488,7 +488,6 @@ describePglite((connect) => {
       issueVmId: null,
       issueVmGeneration: null,
       kind: "personal",
-      vmHostSettings: null,
     };
     expect(await db.run((q) => findRunnerEnrollmentSteps(q, "token", NOW))).toEqual(enrollment);
     expect(await db.run((q) => findRunnerEnrollmentSteps(q, "token", NOW + 100))).toBeNull();

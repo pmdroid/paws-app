@@ -107,7 +107,6 @@ async function world() {
 }
 
 function vmHost(db: Db, cpuCount = 16) {
-  const size = { vmVcpus: 2, vmMemoryGb: 4, vmDiskGb: 30, reserveVcpus: 4, reserveMemoryGb: 8 };
   return seed(
     db,
     runner("host"),
@@ -115,10 +114,7 @@ function vmHost(db: Db, cpuCount = 16) {
       q.orm
         .insert(q.t.runnerHostStatus)
         .values({ runnerId: "host", cpuCount, memoryTotalBytes: 64 * GIB, reportedAt: 0 }),
-    (q) =>
-      q.orm
-        .insert(q.t.vmHost)
-        .values({ runnerId: "host", ...size, slotCap: null, updatedAt: 0, updatedBy: "owner" }),
+    (q) => q.orm.insert(q.t.vmHost).values({ runnerId: "host", updatedAt: 0, updatedBy: "owner" }),
   );
 }
 
@@ -965,7 +961,6 @@ test("an empty host's fit separates oversize from a full host", async () => {
   await tick(db, drivers, repository(24, 32));
   expect(await oversize(db)).toHaveLength(1);
   expect(await vms(db)).toEqual([]);
-  await seed(db, (q) => q.orm.update(q.t.vmHost).set({ slotCap: 1 }));
   await db.run((q) =>
     recordIssueVmSteps(q, {
       workspaceId: "ws",
@@ -973,11 +968,12 @@ test("an empty host's fit separates oversize from a full host", async () => {
       memberUserId: "owner",
       provider: "host",
       hostRunnerId: "host",
+      spec: { vcpus: 8, memoryGb: 16, diskGb: null, packages: [] },
       now: Date.now(),
     }),
   );
   await tick(db, drivers, repository(8, 16));
-  expect(await listItemHolds(db)).toEqual(hold("Waiting for a free slot on a VM host"));
+  expect(await listItemHolds(db)).toEqual(hold("Waiting for room on a VM host"));
   await tick(db, drivers, repository(24, 32));
   await tick(db, { ...drivers, boat: createFakeIssueVmDriver() }, repository(8, 16));
   expect((await vms(db)).find((vm) => vm.itemId === "PAS-1")?.provider).toBe("boat");
