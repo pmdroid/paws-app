@@ -5697,7 +5697,10 @@ export class Orchestrator {
     }
   }
 
-  private readonly checksActivity = new Map<string, { since: number; commands: Set<string> }>();
+  private readonly checksActivity = new Map<
+    string,
+    { since: number; commands: Set<string>; resultAt?: number }
+  >();
 
   private async runRunnerCloseout(
     item: WorkItemRecord,
@@ -9487,10 +9490,17 @@ export class Orchestrator {
     await recoverStalledCloseout(this.store, {
       now: this.now(),
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
-      retryLimit: async (item) => (await this.repositoryLimits(item.id))?.closeout_stall_retries,
+      limits: (item) => this.repositoryLimits(item.id),
       checksActivity: (id) => {
         const activity = this.checksActivity.get(id);
-        return activity && { since: activity.since, running: activity.commands.size > 0 };
+        return (
+          activity && {
+            since: activity.since,
+            running: activity.commands.size > 0,
+            resultAt: activity.resultAt,
+            busy: activity.commands.has(TEST_LANE_ACTIVITY),
+          }
+        );
       },
       waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
@@ -10662,7 +10672,11 @@ export class Orchestrator {
         if (activity && progress.type !== "output") {
           activity.since = this.now();
           if (progress.type === "started") activity.commands.add(progress.id);
-          if (progress.type === "finished") activity.commands.delete(progress.id);
+          if (progress.type === "finished") {
+            activity.commands.delete(progress.id);
+            if (progress.state === "passed" || progress.state === "failed")
+              activity.resultAt = activity.since;
+          }
         }
         if (progress.type === "report") return;
         await this.store.transaction((q) =>

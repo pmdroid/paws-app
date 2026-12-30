@@ -363,6 +363,7 @@ limits:
   ci_fix_attempts: 3
   ci_reruns: 1
   closeout_stall_retries: 1
+  closeout_quiet_minutes: 90
   turn_recoveries: 2
   stop_hook_refusals: 3
   closeout_unavailable: 3
@@ -385,6 +386,7 @@ Every key in `limits` is optional and accepts a whole number, except `item_spend
 | `ci_fix_attempts`        | 1–10     | Uses [`PAWS_DEFAULT_CI_FIX_ATTEMPTS`](configuration.md#deployment-defaults), which defaults to 3.                                                                                                                                                      |
 | `ci_reruns`              | 0–3      | Paws and the agent can each re-run failed or cancelled CI once per commit. Setting this key gives them a shared limit per commit.                                                                                                                      |
 | `closeout_stall_retries` | 0–3      | Automatically retries a stalled Closeout once per head before asking.                                                                                                                                                                                  |
+| `closeout_quiet_minutes` | 15–720   | After 90 minutes without a finished check, a new CI result or a state change, Paws stops Closeout and asks whether to retry or send the work back to the agent. A step still gets its own time limit.                                                  |
 | `turn_recoveries`        | 0–5      | Allows two recoveries per turn before asking. The existing repeated-failure check can stop a turn earlier.                                                                                                                                             |
 | `stop_hook_refusals`     | 1–10     | Refuses to finish three times for the same pending checks, then lets the turn end on the next attempt.                                                                                                                                                 |
 | `closeout_unavailable`   | 1–10     | Lets the turn end on the third unavailable answer at the same commit.                                                                                                                                                                                  |

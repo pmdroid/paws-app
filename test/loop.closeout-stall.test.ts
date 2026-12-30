@@ -29,6 +29,7 @@ import {
   getRun,
   getWorkItem,
   listCloseoutRecoveries,
+  listLastWorkItemEventTimesSteps,
   listJobs,
   listWorkItems,
   prepareShutdown,
@@ -52,6 +53,8 @@ import { seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { seedRunnerLease } from "./runner-lease-seed";
+import { waitFor } from "./wait-for";
+import { fixtureRepositoryConfig } from "./fixture-agents";
 import { forGitHub } from "./github-repository";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -1270,7 +1273,13 @@ async function deliverRunnerResult(db: Db, runId: string): Promise<void> {
 }
 
 async function verifyingWithHeldGate(
-  options: { publicUrl?: string; remote?: boolean; instanceId?: string } = {},
+  options: {
+    publicUrl?: string;
+    remote?: boolean;
+    instanceId?: string;
+    clock?: Clock;
+    quietMinutes?: number;
+  } = {},
 ) {
   const layout = await repoLayout();
   const issues: TestIssue[] = [
@@ -1281,7 +1290,7 @@ async function verifyingWithHeldGate(
       description: null,
     },
   ];
-  const clock: Clock = { now: () => Date.now(), mono: () => performance.now() };
+  const clock: Clock = options.clock ?? { now: () => Date.now(), mono: () => performance.now() };
   const { db, close: closeDb } = await tempStore();
   const jobs = new JobLoop(db, clock);
   const outbox = new OutboxDispatcher(db, clock);
@@ -1340,6 +1349,14 @@ async function verifyingWithHeldGate(
         ? { remoteExecution: { agentForItem: () => runAgent, agentForSession: () => runAgent } }
         : {}),
       closeoutGate: () => gate,
+      ...(options.quietMinutes
+        ? {
+            readRepositoryConfig: async (mirror: string, commit?: string) => ({
+              ...(await fixtureRepositoryConfig(mirror, commit)),
+              limits: { closeout_quiet_minutes: options.quietMinutes },
+            }),
+          }
+        : {}),
       journal: (line) => lines.push(line),
       ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
       ...(options.instanceId ? { instanceId: options.instanceId } : {}),
@@ -1507,6 +1524,39 @@ async function runnerEvent(db: Db, runId: string, receivedAt: number): Promise<v
   );
 }
 
+test("a repository quiet limit stops the live verification and asks once", async () => {
+  const clock = new FakeClock(Date.now() + 1000);
+  const f = await verifyingWithHeldGate({ clock, quietMinutes: 30 });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    await setRunnerWork(f.db, item.currentRunId!, {
+      endedAt: null,
+      leaseUntil: clock.now() + 60 * 60_000,
+    });
+    const since = (await f.db.run((q) => listLastWorkItemEventTimesSteps(q, [item.id]))).get(
+      item.id,
+    )!;
+    clock.advance(since + 30 * 60_000 - 1 - clock.now());
+    await f.orchestrator.recoverStalledCloseout();
+    expect((await getJob(f.db, f.jobId))?.status).toBe("running");
+    clock.advance(1);
+    const sweep = f.orchestrator.recoverStalledCloseout();
+    await waitFor(async () => (await getJob(f.db, f.jobId))?.status === "cancelled");
+    f.throwFromRun(new PawsShutdown());
+    f.release();
+    await f.turn;
+    await sweep;
+    await f.orchestrator.recoverStalledCloseout();
+    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+    expect((await f.openQuestion())?.reason).toBe("closeout_quiet");
+    expect(await listCloseoutRecoveries(f.db, item.id)).toHaveLength(1);
+  } finally {
+    f.release();
+    await f.turn;
+    await f.close();
+  }
+}, 90_000);
+
 test("PAS-2017 live runner still asks after twenty minutes", async () => {
   const f = await verifyingWithHeldGate({ remote: true });
   try {
@@ -1566,6 +1616,7 @@ test.each([
       const recover = () =>
         recoverStalledCloseout(db, {
           now: clock.now(),
+          limits: async () => ({ closeout_quiet_minutes: 15 }),
           candidateCiMaxWaitMs: maxWaitMinutes === undefined ? undefined : maxWaitMinutes * 60_000,
           async cancel(id) {
             cancelled.push(id);

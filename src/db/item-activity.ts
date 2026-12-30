@@ -11,7 +11,7 @@ export type ItemActivityFacts = {
   pinnedRunner: string | null;
   liveJob: boolean;
   ciWaitSince: number | null;
-  slotWait: { since: number | null; runners: string[] } | null;
+  slotWait: { since: number | null; runners: string[]; model?: boolean } | null;
   usagePause: UsagePause | null;
   heldSince: number | null;
 };
@@ -99,6 +99,9 @@ export function* itemActivityFactsForItemsSteps(
       if (capacity && !claimed)
         slotWait = {
           since: capacity.since,
+          ...(!capacity.runnerFault && (capacity.modelProbe || capacity.reason)
+            ? { model: true }
+            : {}),
           runners: yield* runnerNamesSteps(q, capacity.runnerIds),
         };
       else if (waits === "runner") slotWait ??= { since: null, runners: [] };
