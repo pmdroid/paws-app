@@ -242,10 +242,10 @@ async function turnWithRepositoryHooks(
   return {
     hooksPath,
     hooks: existsSync(hooksPath) ? JSON.parse(readFileSync(hooksPath, "utf8")).hooks : undefined,
-    config: parse(readFileSync(join(home, "config.toml"), "utf8")) as Record<
-      string,
-      Record<string, object>
-    >,
+    config: parse(readFileSync(join(home, "config.toml"), "utf8")) as {
+      [key: string]: unknown;
+      hooks?: { state: Record<string, object> };
+    },
   };
 }
 
