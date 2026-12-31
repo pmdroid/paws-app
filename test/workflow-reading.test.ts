@@ -51,6 +51,18 @@ test("a broken file keeps its last right version and shows the problem", async (
   expect((await w.files())[0]).toMatchObject({ problem: null, commit: "c3" });
 });
 
+test.each([
+  ["a null character", (text: string) => `${text}# \0\n`],
+  ["half an emoji", (text: string) => text.replace("title: Newer", 'title: "Newer \\ud83d"')],
+])("%s in one file doesn't hold up the others", async (_name, odd) => {
+  const w = await world();
+  await w.commit({ [ID]: newer, "support/more": odd(newer) }, "c2");
+  const files = await w.files();
+  expect(files.map(({ workflow }) => workflow)).toEqual(["support/more", ID]);
+  expect(files.map(({ commit }) => commit)).toEqual(["c2", "c2"]);
+  expect(titleOf(files[1]!.definition)).toBe("Newer");
+});
+
 test("a changed file, and one that is gone, don't touch a run", async () => {
   const w = await world();
   await w.start("pylon", "ticket", ticket());

@@ -1,5 +1,6 @@
 import type { MainFolder } from "../closeout-spec";
 import { takeFiles, type Read, type Taken } from "../configuration";
+import { storable, storableJson } from "../core";
 import {
   lockWorkflowSourceSteps,
   saveWorkflowFilesSteps,
@@ -28,7 +29,9 @@ const rowsOf = (
   before: readonly WorkflowFileRow[],
   files: readonly (Read & { commit: string })[],
 ) =>
-  files.flatMap(({ commit, ...file }) => {
+  files.flatMap(({ commit, ...read }) => {
+    /* Why: One text that the database can't keep would hold up every file of the workspace. */
+    const file = storableJson(read);
     const [taken] = takeFiles(FOLDER, takenOf(before), [file], (text, id) =>
       readDefinition(kit, text, id),
     );
@@ -37,8 +40,8 @@ const rowsOf = (
     const held = before.find((one) => one.workflow === id);
     return [
       {
-        ...{ workflow: id, team, ...file, problem },
-        definition: good?.value ?? null,
+        ...{ workflow: id, team, ...file, problem: problem && storable(problem) },
+        definition: storableJson(good?.value ?? null),
         goodObject: good?.version ?? null,
         /* Why: A run names the commit of the version that it follows, which can be older than the newest one. */
         commit: good && good.version !== file.object ? (held?.commit ?? commit) : commit,
