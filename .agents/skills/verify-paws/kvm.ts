@@ -157,7 +157,7 @@ export async function kvmMachine(
   const machines = (paws: PawsAddresses) => {
     const units: IssueVmUnits = {
       active: async () => (active ? [active] : []),
-      sleepCheck: async () => null,
+      serialTail: async () => "",
       async start(unit) {
         try {
           assert(!vm);

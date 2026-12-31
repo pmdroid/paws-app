@@ -7,6 +7,11 @@ import { join } from "node:path";
 import {
   changeWorkspaceRevocation,
   beginImplementRun,
+  createMcpGrantSteps,
+  insertMcpTokenSteps,
+  mcpGrantSteps,
+  mcpTokenSteps,
+  upsertMcpClientSteps,
   insertQueuedItem,
   recordLinearInstallation,
   delegatedLinearUserId,
@@ -221,6 +226,67 @@ test("revocation ends sessions, runners and work atomically and blocks promotion
       fence: 1,
       tokenHash: null,
     });
+  });
+});
+
+function connectApp(db: Db, id: string, userId: string, now: number) {
+  return db.run(function* (q) {
+    yield* upsertMcpClientSteps(q, {
+      workspaceId: "workspace",
+      clientId: "client",
+      kind: "registered",
+      name: "Client",
+      redirectUris: ["http://127.0.0.1/callback"],
+      createdAt: now,
+      metadataFetchedAt: null,
+    });
+    yield* createMcpGrantSteps(q, {
+      id,
+      workspaceId: "workspace",
+      userId,
+      clientId: "client",
+      address: "/mcp",
+      label: id,
+      scopes: ["paws:read"],
+      repositories: null,
+      expiresAt: now + 86_400_000,
+      now,
+    });
+    yield* insertMcpTokenSteps(q, {
+      tokenHash: `${id}-token`,
+      grantId: id,
+      kind: "refresh",
+      expiresAt: now + 86_400_000,
+      now,
+    });
+  });
+}
+
+test("revoking a member ends their MCP connections and restoring doesn't bring them back", async () => {
+  await fixtureTest(async ({ db }) => {
+    const now = Date.now();
+    const change = (revoked: boolean, at: number) =>
+      changeWorkspaceRevocation(db, {
+        workspaceId: "workspace",
+        actorId: "admin",
+        userId: "member",
+        revoked,
+        now: at,
+      });
+    const ended = async (id: string) => ({
+      grant: (await db.run((q) => mcpGrantSteps(q, id)))?.revokedAt,
+      token: (await db.run((q) => mcpTokenSteps(q, `${id}-token`)))?.revokedAt,
+    });
+    await connectApp(db, "before", "member", now);
+    await connectApp(db, "admin-app", "admin", now);
+    await change(true, now + 1);
+    expect(await ended("before")).toEqual({ grant: now + 1, token: now + 1 });
+    /* Invariant: A consent sent just before the removal can be stored just after it. */
+    await connectApp(db, "during", "member", now + 1);
+    await change(false, now + 2);
+    expect(await ended("before")).toEqual({ grant: now + 1, token: now + 1 });
+    expect(await ended("during")).toEqual({ grant: now + 2, token: now + 2 });
+    expect(await ended("admin-app")).toEqual({ grant: null, token: null });
   });
 });
 
