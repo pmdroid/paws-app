@@ -60,6 +60,7 @@ import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
 import { routePath, matchRoute, parseRoute, routerBase, routeResource, type Route } from "./route";
 import { livePoll, PAGE_POLL_MS } from "./poll";
+import { syncRunTranscript } from "./run-transcript";
 import { createPageLoader, errorText } from "./page-loader";
 import {
   settingsAreEditable,
@@ -415,6 +416,7 @@ async function refresh(): Promise<boolean> {
     phase = "error";
   }
   paint();
+  void syncRunTranscript(paint);
   schedule();
   return loaded === "applied";
 }
