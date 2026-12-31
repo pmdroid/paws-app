@@ -117,6 +117,7 @@ test("a /paws bypass reply is guidance: it restarts the agent and bypasses nothi
   expect(await recoveryOptions(db, asker.itemId)).toEqual({
     retryBaseline: ["test:1"],
     bypasses: [],
+    rulesAllowedAt: [],
   });
 });
 

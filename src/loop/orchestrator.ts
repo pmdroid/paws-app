@@ -5259,7 +5259,10 @@ export class Orchestrator {
         ...baseline.filter((key) => JSON.parse(key)[4] === heldCheck),
       ];
     }
-    let rulesFirst = !recovery.bypasses.some((bypass) => bypass.head === head);
+    /* Why: Only a rule that a person let pass may break without ending the run. Runner 0.1.156 takes no checks without
+     * rules first, so letting an ordinary check pass must not ask for that.
+     */
+    let rulesFirst = !recovery.rulesAllowedAt.includes(head);
     let stoppedOnRule: string | undefined;
     const rulecheckScheduled =
       head !== base && mirror && (await hasRulecheckRules(mirror.path, base));
