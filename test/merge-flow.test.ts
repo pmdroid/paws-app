@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { JOB_KIND } from "../src/core";
 import {
   claimNextJob,
@@ -7,10 +7,11 @@ import {
   listJobs,
   listMergeQueues,
   mergeWaitsSteps,
+  pendingPullCiFailures,
 } from "../src/db";
 import { flowStays, parkMerge } from "../src/merge";
 import { BEFORE_MERGE, BEFORE_PULL, withFlow } from "./flow-run";
-import { createFakeMergeQueue, mergeHarnessPg } from "./merge/advance-harness";
+import { createFakeMergeQueue, failingTest, mergeHarnessPg } from "./merge/advance-harness";
 import { serverPostgres, tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 
@@ -65,6 +66,32 @@ test("a pull request that waits for a person doesn't hold up the others", async 
   expect(await h.pass("ENG-2")).toEqual({ kind: "merged" });
   expect(h.github.merged.map((merge) => merge.expectedHeadSha)).toEqual([second.accepted]);
   expect((await getWorkItem(h.db, "ENG-1"))!.state).toBe("merge_queue");
+});
+
+describe("while a person thinks about an open pull request", () => {
+  async function thinks() {
+    const h = await open();
+    const { accepted } = await h.addItem("ENG-1");
+    const flow = await withFlow(h, "ENG-1", BEFORE_MERGE);
+    await flow.publish(accepted);
+    expect(await flow.states()).toMatchObject({ land: "asking" });
+    return { h, accepted, flow };
+  }
+
+  test("a red CI goes to the agent", async () => {
+    const { h, accepted } = await thinks();
+    h.state.ci = () => failingTest();
+    expect(await h.pass("ENG-1")).toMatchObject({ kind: "wait", reason: "flow" });
+    expect(await pendingPullCiFailures(h.db, "ENG-1")).toMatchObject([{ head: accepted }]);
+  });
+
+  test("a conflict goes to the agent and closes the question", async () => {
+    const { h, flow } = await thinks();
+    h.state.mergeState = "dirty";
+    expect(await h.pass("ENG-1")).toEqual({ kind: "returned" });
+    expect(await flow.states()).toMatchObject({ land: "open", merge: "open" });
+    expect(h.github.merged).toEqual([]);
+  });
 });
 
 test("a rebase that Closeout has to look at asks again", async () => {
