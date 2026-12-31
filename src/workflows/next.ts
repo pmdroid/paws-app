@@ -1,4 +1,4 @@
-import { after, before, FAILED, list, ways, type Definition } from "./definition";
+import { before, FAILED, list, ways, type Definition } from "./definition";
 
 export type StepState =
   | "open" /* Invariant: waits for steps before it */
@@ -49,12 +49,4 @@ export function stateOf(definition: Definition, now: Now): RunState {
   if (all.some(([, { state }]) => state === "ready" || state === "running")) return "running";
   if (all.some(([, { state }]) => state === "asking")) return "waiting";
   return all.every(([id]) => over(definition, now, id)) ? "done" : "stopped";
-}
-
-/* Why: Closeout, the pull request or the merge sends the change back: the agent works again, and every step that rested on
- * the old commit starts over. Steps before the agent stay, and so does a person's yes to the plan. */
-export function sendBack(definition: Definition, was: Now, maker: string): Now {
-  const now: Record<string, StepNow> = { ...was, [maker]: { state: "ready" } };
-  for (const id of after(definition, maker)) now[id] = { state: "open" };
-  return now;
 }

@@ -101,7 +101,6 @@ import {
   type ReviewRecord,
   type ReviewRequest,
   type ReviewResult,
-  type Reviewer,
   type Severity,
   type TestResources,
   type TestSelect,
@@ -192,8 +191,6 @@ export type RunRequest = {
   onPluginCheck?: (id: string) => void;
   onWithheld?: (id: string) => void;
 };
-
-export type ReviewIntake = Reviewer;
 
 export type PrepareReviewInput = {
   checkoutExclusions?: readonly string[];
@@ -1322,14 +1319,6 @@ export async function preExistingFindings<T extends Finding>(
   return findings.filter((finding) => isPreExisting(finding, changed));
 }
 
-export async function addReview(
-  input: PrepareReviewInput & { reviewer: ReviewIntake },
-): Promise<AddReviewResult> {
-  const prepared = await prepareReview(input);
-  if (!prepared.ok) return prepared;
-  return prepared.record(await input.reviewer.review(prepared.request));
-}
-
 export async function prepareReview(input: PrepareReviewInput): Promise<PreparedReview> {
   const loaded = await loadOrigin(
     input.repo,
@@ -1415,7 +1404,7 @@ export async function prepareReview(input: PrepareReviewInput): Promise<Prepared
     try {
       await evidence.add(record);
     } catch (error) {
-      journalCaught(error, "facade.addReview.add", input.itemId);
+      journalCaught(error, "facade.prepareReview.save", input.itemId);
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, message };
     }

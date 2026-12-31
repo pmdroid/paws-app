@@ -64,8 +64,8 @@ export type {
 } from "./run/progress";
 export { scrubText } from "./run/scrub";
 export {
-  addReview,
   prepareReview,
+  type PrepareReviewInput,
   type AddReviewResult,
   approvalRules,
   ciMappings,

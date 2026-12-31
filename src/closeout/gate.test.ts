@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ZodError } from "zod";
+import { addReview } from "../../test/add-review";
 import { memoryReceipts } from "../../test/verify-receipts";
 import { RunnerCommandRejectedError } from "../core";
 import { createCloseoutGate } from "./gate";
@@ -16,7 +17,6 @@ import {
 } from "./run";
 import type { Reviewer, ReviewRequest } from "./reviewer";
 import {
-  addReview,
   reviewRecordsSince,
   reviewRequirements,
   type CloseoutProgressStep,
