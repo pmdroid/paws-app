@@ -52,6 +52,7 @@ import {
   endAgentWait,
   releasePrioritySlotSteps,
   endTurnSteps,
+  itemWorkRunSteps,
   lockOpenTurnSteps,
   runnerCancelSentSteps,
   turnAtLimitSteps,
@@ -431,7 +432,10 @@ export function createRemoteAgentRunner(options: {
     closeoutPrompt?: string,
     readPrompt?: string,
   ) {
-    const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
+    const runId = await store.run(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId);
+      return item && (yield* itemWorkRunSteps(q, item));
+    });
     if (!runId) return undefined;
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
