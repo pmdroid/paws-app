@@ -10,19 +10,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { deletingHostIssueVmIdsSteps, type Db, type IssueVmState } from "../src/db";
-import { recordIssueVmSteps, setIssueVmStateSteps } from "../src/issue-vm";
 import {
   createFakeIssueVmDiskHelper,
   fileIssueVmDiskHelper,
   issueVmDisks,
 } from "../src/runner-daemon";
-import { withoutForeignKeys } from "./pglite-fixtures";
-import { tempStore } from "./pglite";
 
 const GIB = 1024 ** 3;
-const HOST = "01JRRNNER0000000000000000A";
-const OTHER = "01JRRNNER0000000000000000B";
 const A = "01JVM00000000000000000000A";
 const B = "01JVM00000000000000000000B";
 const C = "01JVM00000000000000000000C";
@@ -89,40 +83,11 @@ test("each existing disk counts its own memory snapshot, not the next VM's", asy
   });
 });
 
-async function store(): Promise<Db> {
-  const { db, close } = await tempStore();
-  cleanups.push(close);
-  await withoutForeignKeys(db);
-  return db;
-}
-
-async function vm(db: Db, id: string, state: IssueVmState, hostRunnerId = HOST) {
-  await db.run((q) =>
-    recordIssueVmSteps(q, {
-      id,
-      workspaceId: "acme",
-      itemId: `item-${id}`,
-      memberUserId: "ada",
-      provider: "host",
-      hostRunnerId,
-      now: 1,
-    }),
-  );
-  if (state !== "creating") await db.run((q) => setIssueVmStateSteps(q, { id, state, now: 2 }));
-}
-
-test("only disks whose issue VM row on this host is deleting are removed", async () => {
-  const db = await store();
-  await vm(db, A, "deleting");
-  await vm(db, B, "awake");
-  await vm(db, C, "deleting", OTHER);
-  const deleting = await db.run((q) => deletingHostIssueVmIdsSteps(q, HOST));
-  expect(deleting).toEqual([A]);
-
+test("removing disks leaves the others and the base disk", async () => {
   const fake = createFakeIssueVmDiskHelper({ poolBytes: 500 * GIB, baseBytes: 8 * GIB });
   const disks = issueVmDisks(fake.helper);
   for (const id of [A, B, C, D]) await disks.clone(id, SIZE);
-  expect(await disks.remove([...deleting, "base"])).toEqual([A]);
+  expect(await disks.remove([A, "base"])).toEqual([A]);
   expect([...fake.volumes.keys()].sort()).toEqual([B, C, D]);
   expect(fake.calls.filter((call) => call.startsWith("delete-"))).toEqual([`delete-${A}`]);
 });

@@ -28,8 +28,8 @@ export * from "./health";
 export * from "./loop";
 export * from "./instances";
 export * from "./loops";
-export { createRunWaker, idleBackstopMs, listenForNotify, wakeRunWatches } from "./notify";
-export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
+export { createRunWaker, wakeRunWatches } from "./notify";
+export { PG_MIGRATIONS_FOLDER } from "./migrate";
 export * from "./repositories";
 export * from "./local-repositories";
 export * from "./local-acceptance";
@@ -59,7 +59,6 @@ export {
   observeDb,
   postgresDb,
   type Db,
-  type PgOrm,
   type Q,
   syncSteps,
   type Steps,
@@ -129,7 +128,6 @@ export * from "./workspace-scope";
 export * from "./visible-items";
 export * from "./item-workspace";
 export * from "./github-attribution";
-export * from "./browser-installation";
 export * from "./queue-wait";
 export * from "./item-hold";
 export * from "./item-phase-observations";
@@ -155,7 +153,6 @@ export * from "./halt";
 export * from "./restart";
 export * from "./restart-hold";
 export * from "./workspace-revocation";
-export * from "./workspace-assignments";
 export * from "./review-finding-issues";
 export * from "./repository-commands";
 export * from "./agent-accounts";
@@ -173,7 +170,6 @@ export * from "./agent-account-name";
 export * from "./run-fallback";
 export * from "./intake";
 export * from "./paws-keys";
-export * from "./item-reconciliation";
 export * from "./item-dependencies";
 export * from "./work-groups";
 export * from "./runner-work";

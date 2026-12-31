@@ -67,25 +67,7 @@ export const AREAS: Record<string, readonly string[]> = {
   "standalone-slow": ["native-work-*"],
 };
 
-const PLUGIN_TEST =
-  /^(agent-provider|issue-(provider|source)|linear-plugin|plugin-|vm-provider).*\.test\.ts$/;
-
 const matches = (pattern: string, file: string) => new Bun.Glob(`${pattern}.test.ts`).match(file);
 
 export const filesOf = (patterns: readonly string[], files: readonly string[]) =>
   files.filter((file) => patterns.some((pattern) => matches(pattern, file)));
-
-export function areaProblems(
-  areas: Readonly<Record<string, readonly string[]>>,
-  files: readonly string[],
-): string[] {
-  const patterns = Object.values(areas).flat();
-  return [
-    ...files
-      .filter((file) => PLUGIN_TEST.test(file) && !patterns.some((p) => matches(p, file)))
-      .map((file) => `${file} belongs to no area`),
-    ...patterns
-      .filter((pattern) => !files.some((file) => matches(pattern, file)))
-      .map((pattern) => `${pattern} matches no test file`),
-  ];
-}

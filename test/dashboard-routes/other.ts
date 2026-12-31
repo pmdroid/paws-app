@@ -32,24 +32,6 @@ export const OTHER_ROUTES: RouteEntry[] = [
     anonymous: 307,
     publicReason: "redirects to the dashboard shell",
   }),
-  api("GET", "/status", "removed", "PAS-895", {
-    via: null,
-    sample: "/status",
-    anonymous: 404,
-    publicReason: "removed route answers 404",
-  }),
-  api("GET", "/status/:page", "removed", "PAS-895", {
-    via: null,
-    sample: "/status/issues/PAS-1?from=linear",
-    anonymous: 404,
-    publicReason: "removed route answers 404",
-  }),
-  api("POST", "/status/:page", "removed", "PAS-895", {
-    via: null,
-    sample: "/status/issues/PAS-1",
-    anonymous: 404,
-    publicReason: "removed route answers 404",
-  }),
   api("GET", "/evidence/:id", "alias", "PAS-906", {
     sample: "/evidence/01JEV1DENCE0000000000000AB",
     anonymous: 307,

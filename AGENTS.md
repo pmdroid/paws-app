@@ -104,7 +104,6 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/provisioning`               | Remote VM bootstrap, releases, mise and network setup                 |
 | `src/public-address`             | Check that an address is on the public internet                       |
 | `src/questions`                  | Elicitations, answer authorization, lifecycle and visual review       |
-| `src/rulecheck-shadow`           | Rulecheck CI and Closeout receipt comparison, shadow only             |
 | `src/run-files`                  | Encrypted, chunked run files: transcripts and session snapshots       |
 | `src/repository-checks`          | The checks a repository runs on main, for its dashboard page          |
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |

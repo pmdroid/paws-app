@@ -33,14 +33,6 @@ export function childItemId(child: StatusSplitChild): string | null {
   return decodeURIComponent(child.path.split("/").pop() ?? "") || null;
 }
 
-export function childLink(child: StatusSplitChild): string {
-  const label = `<span class="lin-id">${esc(child.identifier)}</span>`;
-  const target = childHref(child);
-  if (!target) return label;
-  const external = target.external ? ' target="_blank" rel="noopener noreferrer"' : "";
-  return `<a href="${esc(target.href)}"${external}>${label}</a>`;
-}
-
 export type ChildProgressKind =
   | "merged"
   | "question"

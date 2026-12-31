@@ -277,11 +277,6 @@ export function setSettingsAdmin(admin: boolean): void {
   pagesChanged();
 }
 
-export function onSettingsRoleChange(listener: () => void, signal: AbortSignal): void {
-  settingsRoleListeners.add(listener);
-  signal.addEventListener("abort", () => settingsRoleListeners.delete(listener), { once: true });
-}
-
 export function subscribeSettingsPages(listener: () => void): () => void {
   settingsRoleListeners.add(listener);
   return () => settingsRoleListeners.delete(listener);

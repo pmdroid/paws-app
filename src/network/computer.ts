@@ -144,8 +144,6 @@ export function createNetworkAddress(options: {
   };
 }
 
-export type NetworkAddress = ReturnType<typeof createNetworkAddress>;
-
 // Security: A wildcard address would serve plain HTTP to every network this computer is on.
 function isBindable(address: string): boolean {
   if (!isIP(address)) return false;

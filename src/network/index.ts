@@ -8,12 +8,7 @@ export type DirectNetworkSettings = Readonly<{
   preview_host: string | null;
 }>;
 export { chooseNetwork, type NetworkChoice } from "./choice";
-export {
-  runNetworkCommand,
-  createNetworkAddress,
-  type NetworkAddress,
-  type NetworkAddressState,
-} from "./computer";
+export { runNetworkCommand, createNetworkAddress, type NetworkAddressState } from "./computer";
 
 const domain =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;

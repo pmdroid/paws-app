@@ -1,4 +1,3 @@
-export { runnerCredentialProfile } from "./credential-profiles";
 export { listExecutionProcesses, startTime } from "./processes";
 export { ExecutionIdSchema, RunnerJobSchema, type RunnerJob } from "./jobs";
 export {

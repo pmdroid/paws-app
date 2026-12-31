@@ -4,14 +4,10 @@ import {
   budgetFromHeaders,
   createLinearLedger,
   currentLinearCaller,
-  linearCaller,
-  linearDefaultCaller,
-  linearLedger,
   rateLimitFrom,
   resetRetryMs,
   useLinearLedger,
   type LinearLedger,
-  type LinearPriority,
 } from "./budget";
 import type { FetchLike, LinearAuth } from "./oauth";
 
@@ -149,28 +145,6 @@ export function createLinearClient(options: {
   };
   useLinearLedger(client, ledger);
   return client;
-}
-
-export function defaultCallerClient(client: LinearClient, caller: string): LinearClient {
-  const labelled: LinearClient = {
-    query: (...args) => linearDefaultCaller(caller, () => client.query(...args)),
-  };
-  const ledger = linearLedger(client);
-  if (ledger !== null) useLinearLedger(labelled, ledger);
-  return labelled;
-}
-
-export function callerClient(
-  client: LinearClient,
-  caller: string,
-  priority?: LinearPriority,
-): LinearClient {
-  const labelled: LinearClient = {
-    query: (...args) => linearCaller(caller, () => client.query(...args), priority),
-  };
-  const ledger = linearLedger(client);
-  if (ledger !== null) useLinearLedger(labelled, ledger);
-  return labelled;
 }
 
 async function readBody(response: Response, signal?: AbortSignal): Promise<unknown> {

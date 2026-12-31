@@ -653,7 +653,7 @@ export function isLeasedRunnerCommand(
   return ["run", "review", "checks"].includes(command.type);
 }
 export type RunnerProfile = z.infer<typeof RunnerProfileSchema>;
-export type RunnerRuntime = z.infer<typeof RunnerRuntimeSchema>;
+
 export type RunnerInstalledRuntime = z.infer<typeof RunnerInstalledRuntimeSchema>;
 export type RunnerRepositoryCommand = Extract<RunnerCommand, { type: "rebase" }>;
 export type RunnerRepositoryCommandResult = z.infer<typeof RunnerRepositoryCommandResultSchema>;

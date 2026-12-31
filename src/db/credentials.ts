@@ -1,8 +1,6 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { type Q } from "./db";
 
-export type SecretRow = { name: string; ciphertext: string };
-
 export function* secretRowsSteps(q: Q) {
   const { secret } = q.t;
   return yield* q.all(

@@ -45,7 +45,7 @@ export {
   type ExporterLoaders,
   type ExporterSet,
 } from "../packages/plugin-opentelemetry/src/plugin";
-export { checkClaudeToken } from "../packages/plugin-anthropic/src/claude-plan";
+
 export { GOOGLE_AI_PLAN_MODELS } from "../packages/plugin-google-ai-plan/src/google-ai-plan";
 export { createGoogleAiPlanProvider, googleAiPlan as createGoogleAiPlanPlugin };
 

@@ -5,7 +5,7 @@ import { HostSupervisor, restartDelayMs } from "./supervisor";
 import { WakeDetector } from "./wake";
 
 export { HostSupervisor } from "./supervisor";
-export { WakeDetector, type WakeSample } from "./wake";
+export { WakeDetector } from "./wake";
 
 export function startHost(input: {
   store: Db;
@@ -46,4 +46,4 @@ export function startHost(input: {
 }
 
 export { createLagWatchdog } from "./lag";
-export { createProcessMetrics, type HostMetrics, type ProcessSample } from "./process-metrics";
+export { createProcessMetrics } from "./process-metrics";

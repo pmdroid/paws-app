@@ -9,8 +9,6 @@ export {
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
-  ISSUES_API_PATH,
-  issuePath,
   parseIssueDetailResponse,
   parseIssueListResponse,
 } from "./src/contract";
@@ -44,5 +42,4 @@ export type {
   PluginPressRequest,
   PluginPressResponse,
   PluginPressResult,
-  PluginWork,
 } from "./src/plugin-pages";

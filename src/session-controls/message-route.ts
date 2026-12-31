@@ -81,7 +81,7 @@ const ELIGIBLE_MESSAGE_STATES: readonly string[] = [
 ];
 
 export const SESSION_MESSAGE_REFUSED = "You cannot send messages to this work.";
-export const SESSION_MESSAGE_NOT_RUNNING = "A message reaches this work only while its agent runs.";
+
 export const START_FRESH_NOT_FINISHED =
   "Start fresh begins again on finished or stopped work. Stop this work first.";
 const START_FRESH_SUPERSEDED =

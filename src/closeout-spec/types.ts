@@ -217,8 +217,6 @@ export type PolicyFile = {
   sha256: string;
 };
 
-export type PolicySource = "repo" | "none";
-
 export type RerunCiMode = "all" | "failed";
 
 export type RerunPolicy = {
@@ -380,19 +378,6 @@ export type ResolvedPolicyAbsent = {
 };
 
 export type ResolvedPolicy = ResolvedPolicyPresent | ResolvedPolicyAbsent;
-
-export type PolicyIdentity = {
-  specVersion: SpecVersion;
-  files: PolicyFile[];
-  items: ResolvedRequirement[];
-  setup?: ResolvedSetup[];
-  // Why: Omitted when there are no rules, so a policy without rules keeps its digest.
-  rules?: ResolvedRule[];
-  retry?: RetryPolicy;
-  rerun?: RerunPolicy;
-  review_first?: ReviewFirstPolicy;
-  profiles?: PolicyProfiles;
-};
 
 export type PolicyLoadResult =
   | { ok: true; policy: ResolvedPolicy }

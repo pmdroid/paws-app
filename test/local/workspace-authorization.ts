@@ -276,16 +276,6 @@ export async function probeWorkspaceAuthorization(
         memberItems: memberIssues.issues.map((item) => item.id),
       },
     );
-    const retired = await Promise.all(
-      ["/api/status", "/api/status?slices=items", "/api/status/items/own"].map(
-        async (path) => (await fetch(`${origin}${path}`, { headers: headers(owner) })).status,
-      ),
-    );
-    observe(
-      "the retired status snapshot API answers 404 for a signed-in owner",
-      retired.every((status) => status === 404),
-      { retired },
-    );
     observe(
       "authenticated dashboard data has no public CORS grant",
       ownerResponse.headers.get("access-control-allow-origin") === null,

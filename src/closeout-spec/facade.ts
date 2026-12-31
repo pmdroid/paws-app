@@ -36,7 +36,6 @@ import {
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
-  loadTreePolicy,
   treeFiles,
   type PolicyFilesLoad,
   type RootFilesLoad,
@@ -609,12 +608,6 @@ export async function trustedMainFile(
 
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
-}
-
-export function validateTree(root: string): ValidateResult {
-  const loaded = loadTreePolicy(root);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
-  return presentValidate(loaded.policy, loaded.warnings);
 }
 
 export async function validate(repo: string): Promise<ValidateResult> {

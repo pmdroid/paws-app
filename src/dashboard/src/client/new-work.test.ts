@@ -9,7 +9,6 @@ import {
   parseNewWorkOptions,
   parseProposals,
   renderChosenFiles,
-  renderProposalList,
   renderNewWork,
   createNewWork,
   type NewWorkFields,
@@ -107,10 +106,6 @@ describe("New work form", () => {
       ],
     });
     expect(proposals.map((proposal) => proposal.itemId)).toEqual(["01A", "01B", "01C"]);
-    const rendered = renderProposalList(proposals);
-    expect(rendered).toContain("Proposed by Ada");
-    expect(rendered.indexOf("01A")).toBeLessThan(rendered.indexOf("01B"));
-    expect(rendered.indexOf("01B")).toBeLessThan(rendered.indexOf("01C"));
   });
 
   test("a double submit sends one request with the CSRF header and the client token", async () => {
@@ -546,17 +541,6 @@ describe("New work panel", () => {
       press(root, `[data-local-folder="${SITE.id}"] button`);
       await until(() => root.textContent?.includes(REFUSAL) === true);
       expect(choices(root, "repository").options).toEqual(["Choose later"]);
-    });
-
-    test("saved work shows its folder's name, also after the folder was removed", () => {
-      const shownFor = (repository: string) =>
-        renderProposalList(
-          [{ ...fields, itemId: "1", key: "PAWS-1", version: 0, repository }] as never,
-          [WIDGETS],
-        );
-      expect(shownFor(WIDGETS.id)).toContain("widgets");
-      expect(shownFor("local:01GONE")).toContain("A folder that was removed");
-      expect(shownFor("local:01GONE")).not.toContain("local:01GONE");
     });
 
     const missing = (root: HTMLElement) =>

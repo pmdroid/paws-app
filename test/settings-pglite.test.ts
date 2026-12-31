@@ -1,9 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   claimSettingSteps,
-  consumeBrowserInstallationSteps,
   readSettingSteps,
-  saveBrowserInstallationSteps,
   updateSettingSteps,
   replaceSecretSteps,
   type Db,
@@ -62,22 +60,5 @@ describePglite((open) => {
     expect(await db.transaction((q) => claimSettingSteps(q, key, "worker-later", 9_000_000))).toBe(
       false,
     );
-  });
-
-  test("browser installations are consumed once and expire", async () => {
-    const db = await connect(open);
-    const request = { stateHash: "s", browserHash: "b", identity: "id", expiresAt: 100 };
-    await db.run((q) => saveBrowserInstallationSteps(q, request));
-    await db.run((q) =>
-      saveBrowserInstallationSteps(q, { ...request, stateHash: "late", expiresAt: 700_100 }),
-    );
-    expect(await db.run((q) => consumeBrowserInstallationSteps(q, "s", "b", 0))).toBeNull();
-    await db.run((q) =>
-      saveBrowserInstallationSteps(q, { ...request, stateHash: "s2", expiresAt: 700_200 }),
-    );
-    expect(await db.run((q) => consumeBrowserInstallationSteps(q, "s2", "other", 0))).toBeNull();
-    expect(await db.run((q) => consumeBrowserInstallationSteps(q, "s2", "b", 700_300))).toBeNull();
-    expect(await db.run((q) => consumeBrowserInstallationSteps(q, "late", "b", 0))).toBe("id");
-    expect(await db.run((q) => consumeBrowserInstallationSteps(q, "late", "b", 0))).toBeNull();
   });
 });

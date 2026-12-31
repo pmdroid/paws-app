@@ -54,12 +54,6 @@ export class LinearReconnectError extends Error {
   override name = "LinearReconnectError";
 }
 
-export function linearNeedsReconnect(error: unknown): boolean {
-  for (let current = error; current instanceof Error; current = current.cause)
-    if (current instanceof LinearReconnectError) return true;
-  return false;
-}
-
 export async function exchangeLinearCode(input: {
   clientId: string;
   clientSecret: string;

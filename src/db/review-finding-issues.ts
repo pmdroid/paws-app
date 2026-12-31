@@ -113,8 +113,6 @@ export function* claimReviewFindingIssueSteps(
   );
 }
 
-export type ReviewFindingIssueClaim = { findingKey: string; issue: ReviewFindingIssue | null };
-
 // Invariant: A claim alone does not mean a filing finished.
 export function* alreadyFiledFindingSteps(
   q: Q,
