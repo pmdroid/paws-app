@@ -84,6 +84,7 @@ export function* askDeliverySteps(
   const { itemId } = input;
   yield* getWorkItemSteps(q, itemId, true);
   const last = yield* newestSteps(q, itemId, kind);
+  if (last && isOpenExecution(last.state)) return last.id;
   if (last) return yield* retryExecutionSteps(q, last.id, null, now, input);
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
   if (!scope?.workspaceId) throw new Error("This work belongs to no workspace.");

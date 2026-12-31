@@ -168,13 +168,14 @@ export function* newestExecutionSteps(
 
 type Sent = { dispatchId: string; until: number };
 
+/* Invariant: Null when somebody else used this number of the key first. The caller has to look at what they asked for. */
 function* addExecutionSteps(
   q: Q,
   input: NewExecution,
   number: number,
   now: number,
   sent?: Sent,
-): Steps<string> {
+): Steps<string | null> {
   const id = ulid(now);
   const state = sent
     ? { state: "away" as const, starts: 1, dispatchId: sent.dispatchId, deadlineAt: sent.until }
@@ -186,11 +187,7 @@ function* addExecutionSteps(
       .onConflictDoNothing()
       .returning({ id: q.t.execution.id }),
   );
-  if (!made) {
-    const other = yield* newestExecutionSteps(q, input.workspaceId, input.key);
-    if (!other) throw new Error("The execution that has this key is not readable");
-    return other.id;
-  }
+  if (!made) return null;
   yield* enqueueJobOnceSteps(q, {
     queue: EXECUTION_QUEUE,
     jobKey: executionJobKey(id),
@@ -213,8 +210,7 @@ export function* sendExecutionSteps(
   const last = yield* newestExecutionSteps(q, input.workspaceId, input.key);
   if (last && isOpenExecution(last.state)) throw new Error("The execution before is still open");
   const id = yield* addExecutionSteps(q, input, (last?.number ?? 0) + 1, now, sent);
-  if ((yield* executionSteps(q, id))?.dispatchId !== sent.dispatchId)
-    throw new Error("Another control plane sent this execution");
+  if (id === null) throw new Error("Another control plane sent this execution");
   return id;
 }
 
@@ -222,16 +218,44 @@ function sameJson(a: unknown, b: unknown): boolean {
   return Bun.deepEquals(JSON.parse(JSON.stringify(a ?? {})), JSON.parse(JSON.stringify(b ?? {})));
 }
 
-/* Invariant: A key that exists gives its newest execution, ended or not, and starts nothing. */
-export function* startExecutionSteps(q: Q, input: NewExecution, now: number): Steps<string> {
+type Ask = Pick<NewExecution, "kind" | "team" | "changes" | "input">;
+const sameAsk = (a: Ask, b: Ask) =>
+  a.kind === b.kind && a.team === b.team && a.changes === b.changes && sameJson(a.input, b.input);
+
+/* Invariant: A key stands for what its first number asked for. Every ordinary start with it has to ask the same, whatever
+ * a retry changed since, and gets the newest number. Who allowed it and its limit stay those of the first start.
+ */
+function* startedExecutionSteps(q: Q, input: NewExecution): Steps<string | null> {
   const last = yield* newestExecutionSteps(q, input.workspaceId, input.key);
-  if (!last) return yield* addExecutionSteps(q, input, 1, now);
-  if (last.kind !== input.kind || (last.number === 1 && !sameJson(last.input, input.input)))
+  if (!last) return null;
+  const { execution: e } = q.t;
+  const first = yield* q.one(
+    q.orm
+      .select()
+      .from(e)
+      .where(and(eq(e.workspaceId, input.workspaceId), eq(e.key, input.key), eq(e.number, 1))),
+  );
+  if (!first || !sameAsk(first, input))
     throw new Error(`Execution key ${input.key} was already used for something else`);
   return last.id;
 }
 
-/* Why: Names the execution that the person saw, so a second press can't start a third one. */
+/* Invariant: A key that exists gives its newest execution, ended or not, and starts nothing. Whoever starts it at the same
+ * moment and comes second is checked like everybody who comes later.
+ */
+export function* startExecutionSteps(q: Q, input: NewExecution, now: number): Steps<string> {
+  const id =
+    (yield* startedExecutionSteps(q, input)) ??
+    (yield* addExecutionSteps(q, input, 1, now)) ??
+    (yield* startedExecutionSteps(q, input));
+  if (id === null) throw new Error("The execution that has this key is not readable");
+  return id;
+}
+
+/* Why: Names the execution that the person saw, so a second press can't start a third one.
+ * Invariant: When there is a newer number, or this one is still open, it gives that one. It throws when the caller
+ * brought an input and that one works on another, so nobody takes somebody else's work for its own.
+ */
 export function* retryExecutionSteps(
   q: Q,
   seen: string,
@@ -242,18 +266,46 @@ export function* retryExecutionSteps(
   const row = yield* lockExecutionSteps(q, seen);
   if (!row) throw new Error("The execution to retry does not exist");
   const newest = (yield* newestExecutionSteps(q, row.workspaceId, row.key))!;
-  if (newest.id !== row.id || isOpenExecution(row.state)) return newest.id;
+  if (newest.id !== row.id || isOpenExecution(row.state)) return retriedAs(newest, input);
   const { workspaceId, team, kind, key, changes, limitMs } = row;
   const next = { workspaceId, team, kind, key, changes, limitMs, allowedBy: by };
-  return yield* addExecutionSteps(
+  const id = yield* addExecutionSteps(
     q,
     { ...next, input: input === undefined ? row.input : input },
     row.number + 1,
     now,
   );
+  return id ?? retriedAs((yield* newestExecutionSteps(q, workspaceId, key))!, input);
+}
+
+function retriedAs(newest: Execution, input: unknown): string {
+  if (input !== undefined && !sameJson(newest.input, input))
+    throw new Error(`Execution key ${newest.key} already goes on with something else`);
+  return newest.id;
 }
 
 type Ending = Exclude<ExecutionState, Open>;
+
+const TOO_LONG = "It took too long.";
+const looksOf = ({ kind }: Pick<Execution, "kind">) => executionHooks[kind]?.looks === true;
+
+/* Invariant: The limit of an attempt here. Another control plane that goes on with it gets no more time. The deadline of
+ * a kind that looks belongs to the change outside, so it ends no look, and what a look finds counts whenever it comes.
+ */
+const isLate = (row: Execution, now: number) => !looksOf(row) && row.deadlineAt! <= now;
+
+/* Invariant: How long whoever began it may work on it now. */
+export const executionTimeLeft = (row: Execution, now: number) =>
+  looksOf(row) ? row.limitMs : Math.max(0, row.deadlineAt! - now);
+
+/* Invariant: The end of one that has no result. What it changes outside may have happened once somebody worked on it, sent
+ * a command or began before it only looked. Nobody may take that for failed or stopped.
+ */
+function endingOf(row: Execution, otherwise: "failed" | "cancelled"): Ending {
+  const acted =
+    row.state === "working" || isSent(row.state) || (looksOf(row) && row.starts > 0);
+  return row.changes && acted ? "unclear" : otherwise;
+}
 
 /* Invariant: The only place that ends an execution. The caller has locked it. The end, the closed job and the
  * wake-up for the one who asked are one transaction.
@@ -316,12 +368,16 @@ function* lockClaimedSteps(q: Q, claim: ExecutionClaim, now?: number): Steps<Exe
   return (yield* isJobCurrentSteps(q, claim.job, now)) ? row : null;
 }
 
-/* Invariant: False when this control plane may not act for the execution any more. True keeps it locked, so nobody can end it before the caller's transaction does. */
+/* Invariant: False when this control plane may not act for the execution any more: somebody else has it, its lease ran out
+ * or its time is over. True keeps it locked, so nobody can end it before the caller's transaction does.
+ */
 export function* holdExecutionSteps(q: Q, claim: ExecutionClaim, now: number): Steps<boolean> {
-  return (yield* lockClaimedSteps(q, claim, now))?.state === "working";
+  const row = yield* lockClaimedSteps(q, claim, now);
+  return row?.state === "working" && !isLate(row, now);
 }
 
-/* Invariant: Before one more change outside. A kind that looks has to wait until this deadline before it may say that the
+/* Invariant: Before one more change outside, and only for a kind that looks. It renews the lease and the deadline in one
+ * transaction, so it may also begin after both ran out, as long as nobody took the job. A look has to wait until this deadline before it may say that the
  * change didn't happen.
  */
 export function* renewExecutionSteps(q: Q, claim: ExecutionClaim, now: number): Steps<boolean> {
@@ -375,17 +431,23 @@ export function* answerExecutionSteps(
   if (!row || row.dispatchId !== dispatchId) return "refused";
   if (row.state === "done" || row.state === "failed") return "duplicate";
   if (!isSent(row.state)) return "refused";
-  if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
+  /* Why: Somebody stopped it too late when the answer says what it changed outside. */
+  if (row.state === "stopping" && !(row.changes && "result" in came))
+    yield* endStoppedSteps(q, row, now);
   else yield* endByAnswerSteps(q, row, came, now);
   return "saved";
 }
 
-function* endStoppedSteps(q: Q, row: Execution, now: number) {
-  yield* endExecutionSteps(q, row, "cancelled", now, { reason: row.reason });
+function* endStoppedSteps(q: Q, row: Execution, now: number): Steps<Ending> {
+  const state = endingOf(row, "cancelled");
+  yield* endExecutionSteps(q, row, state, now, { reason: row.reason });
+  return state;
 }
 
+/* Invariant: An answer counts whenever it comes, also after the deadline, until something else ended the execution. */
 function* endByAnswerSteps(q: Q, row: Execution, came: ExecutionAnswer, now: number) {
-  if ("failed" in came) yield* endExecutionSteps(q, row, "failed", now, { reason: came.failed });
+  if ("failed" in came)
+    yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: came.failed });
   else yield* endExecutionSteps(q, row, "done", now, came);
 }
 
@@ -411,8 +473,7 @@ export function* cancelExecutionSteps(
 ): Steps<Ending | null> {
   const row = yield* lockExecutionSteps(q, id);
   if (!row || !isOpenExecution(row.state)) return null;
-  const sent = row.state === "working" || (executionHooks[row.kind]?.looks && row.starts > 0);
-  const state = row.changes && sent ? "unclear" : "cancelled";
+  const state = endingOf(row, "cancelled");
   yield* endExecutionSteps(q, row, state, now, { reason });
   return state;
 }
@@ -426,9 +487,10 @@ export function* failExecutionSteps(
 ): Steps<Ending | null> {
   const row = yield* lockExecutionSteps(q, id);
   if (!row || !isOpenExecution(row.state)) return null;
-  if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
-  else yield* endExecutionSteps(q, row, "failed", now, { reason });
-  return row.state === "stopping" ? "cancelled" : "failed";
+  if (row.state === "stopping") return yield* endStoppedSteps(q, row, now);
+  const state = endingOf(row, "failed");
+  yield* endExecutionSteps(q, row, state, now, { reason });
+  return state;
 }
 
 /* Invariant: A command that is out can save its work first. Until then the execution is still open and keeps the first
@@ -504,8 +566,7 @@ export function* beginExecutionSteps(
     return null;
   }
   const lost = row.lost + Number(row.state === "working");
-  const looks = executionHooks[row.kind]?.looks;
-  if (lost > row.lost && row.changes && !looks) {
+  if (lost > row.lost && row.changes && !looksOf(row)) {
     yield* endExecutionSteps(q, row, "unclear", now, {
       lost,
       reason: "Paws stopped while this was running.",
@@ -517,8 +578,12 @@ export function* beginExecutionSteps(
     yield* endExecutionSteps(q, row, state, now, { lost, reason: "It never came to an end." });
     return null;
   }
+  if (lost > row.lost && isLate(row, now)) {
+    yield* endExecutionSteps(q, row, "failed", now, { lost, reason: TOO_LONG });
+    return null;
+  }
   const starts = row.starts + 1;
-  const deadlineAt = (looks && row.deadlineAt) || now + row.limitMs;
+  const deadlineAt = row.deadlineAt ?? now + row.limitMs;
   const begun = { state: "working" as const, lost, starts, deadlineAt };
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set(begun).where(eq(e.id, id)));
@@ -529,8 +594,7 @@ function* dueSteps(q: Q, job: Job, row: Execution, now: number): Steps<void> {
   const due = executionHooks[row.kind]?.due;
   const came = due ? yield* due(q, row, now) : null;
   if (!came) {
-    const state = row.changes ? "unclear" : "failed";
-    return yield* endExecutionSteps(q, row, state, now, { reason: "It took too long." });
+    return yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG });
   }
   if ("stop" in came) {
     const until = yield* stopExecutionSteps(q, row.id, came.stop, now);
@@ -553,7 +617,10 @@ function* parkSteps(q: Q, job: Job, id: string, runAt: number) {
   });
 }
 
-/* Invariant: False when somebody else has the job by now, or the execution was cancelled. That outcome is dropped. */
+/* Invariant: False when somebody else has the job by now, or the execution was cancelled. That outcome is dropped. A lease
+ * that ran out before anybody took the job drops nothing, since Paws would only do the work twice. A result after the
+ * deadline doesn't count.
+ */
 export function* saveExecutionSteps(
   q: Q,
   claim: ExecutionClaim,
@@ -569,7 +636,10 @@ export function* saveExecutionSteps(
     return true;
   }
   if ("result" in came) {
-    yield* endExecutionSteps(q, row, "done", now, came);
+    const { usage } = came;
+    if (isLate(row, now))
+      yield* endExecutionSteps(q, row, endingOf(row, "failed"), now, { reason: TOO_LONG, usage });
+    else yield* endExecutionSteps(q, row, "done", now, came);
     return true;
   }
   if ("unclear" in came) {
@@ -584,7 +654,7 @@ export function* saveExecutionSteps(
         .update(e)
         .set({
           state: "waiting",
-          ...looksAt(row),
+          ...nextDeadline(row),
           reason: storable(came.reason),
           /* Why: Only trouble with nothing good in between is a loop. A long wait outlives many restarts. */
           errors: 0,
@@ -597,7 +667,7 @@ export function* saveExecutionSteps(
   const reason = came.failed;
   const errors = row.errors + 1;
   if (!came.again) yield* endExecutionSteps(q, row, "failed", now, { reason });
-  else if (row.changes && (!executionHooks[row.kind]?.looks || errors >= ERRORS))
+  else if (row.changes && (!looksOf(row) || errors >= ERRORS))
     yield* endExecutionSteps(q, row, "unclear", now, { errors, reason });
   else if (errors >= ERRORS) yield* endExecutionSteps(q, row, "failed", now, { errors, reason });
   else {
@@ -605,15 +675,15 @@ export function* saveExecutionSteps(
     yield* q.exec(
       q.orm
         .update(e)
-        .set({ state: "waiting", ...looksAt(row), errors, reason: storable(reason) })
+        .set({ state: "waiting", ...nextDeadline(row), errors, reason: storable(reason) })
         .where(eq(e.id, id)),
     );
   }
   return true;
 }
 
-/* Invariant: The deadline of a kind that looks belongs to the change outside, so it outlives each look. */
-const looksAt = ({ kind }: Execution) => (executionHooks[kind]?.looks ? {} : { deadlineAt: null });
+/* Invariant: The next attempt gets a time of its own, and only a kind that looks keeps its deadline. */
+const nextDeadline = (row: Execution) => (looksOf(row) ? {} : { deadlineAt: null });
 
 /* Why: The queue gives a job up after too many failures, and a person or an update can remove one. An open execution
  * without a job would wait for ever, and so would whoever asked for one that ended without a wake-up.

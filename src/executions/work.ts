@@ -1,5 +1,5 @@
 import type { Clock } from "../core";
-import { errorSummary } from "../core";
+import { errorSummary, untilAborted } from "../core";
 import {
   awayExecutionSteps,
   beginExecutionSteps,
@@ -8,6 +8,7 @@ import {
   EXECUTION_ENDED_QUEUE,
   EXECUTION_QUEUE,
   executionSteps,
+  executionTimeLeft,
   holdExecutionSteps,
   repairExecutionsSteps,
   saveExecutionSteps,
@@ -25,7 +26,7 @@ import { journalCaught } from "../journal";
 export class Refused extends Error {}
 
 /* Invariant: Marks the execution as sent, in the transaction that saves the command. It throws when another control plane
- * took the execution over, so the command is rolled back with it.
+ * took the execution over or its time is up, so the command is rolled back with it.
  */
 export type SendExecution = (q: Q, sent: { dispatchId: string; until: number }) => Steps<void>;
 
@@ -48,7 +49,7 @@ export type ExecutionKind = {
 
 export type ExecutionKinds = Readonly<Record<string, ExecutionKind>>;
 
-const TAKEN = "Another control plane has this execution now.";
+const MAY_NOT = "This control plane may not act for the execution any more.";
 const REPAIR_JOB = "execution.repair";
 const REPAIR_EVERY_MS = 60_000;
 /* Why: This control plane may still take jobs for a moment while it stops. */
@@ -75,24 +76,30 @@ export async function workOnExecution(
   if (!execution) return emitJobReady(store);
   const claim = { job, id, starts: execution.starts };
   const send: SendExecution = function* (q, sent) {
-    if (!(yield* awayExecutionSteps(q, claim, sent, clock.now()))) throw new Error(TAKEN);
+    if (!(yield* awayExecutionSteps(q, claim, sent, clock.now()))) throw new Error(MAY_NOT);
   };
   const hold: HoldExecution = function* (q) {
-    if (!(yield* holdExecutionSteps(q, claim, clock.now()))) throw new Error(TAKEN);
+    if (!(yield* holdExecutionSteps(q, claim, clock.now()))) throw new Error(MAY_NOT);
   };
   const kind = kinds[execution.kind];
+  const limit = AbortSignal.timeout(executionTimeLeft(execution, clock.now()));
   let came: Parameters<typeof saveExecutionSteps>[2];
   try {
     if (!kind) throw new Refused(`Nothing here can do ${execution.kind}.`);
-    const limit = AbortSignal.timeout(execution.limitMs);
-    came = await kind.run(execution, AbortSignal.any([signal, limit]), send, hold);
+    /* Why: One that doesn't listen to the signal would keep the lease for ever. What it still does is dropped. */
+    came = await untilAborted(limit, () =>
+      kind.run(execution, AbortSignal.any([signal, limit]), send, hold),
+    );
   } catch (error) {
     const refused = error instanceof Refused;
     if (signal.aborted && !refused && !execution.changes)
       came = { later: clock.now() + AFTER_STOP_MS, reason: "Paws was stopped meanwhile." };
     else {
       if (!refused) journalCaught(error, "executions.run", null, id);
-      came = { failed: errorSummary(error), again: !refused };
+      came = {
+        failed: limit.aborted && !refused ? "It took too long." : errorSummary(error),
+        again: !refused,
+      };
     }
   }
   await store.transaction((q) => saveExecutionSteps(q, claim, came, clock.now()));

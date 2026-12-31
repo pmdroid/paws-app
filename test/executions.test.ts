@@ -6,17 +6,21 @@ import {
   awayExecutionSteps,
   beginExecutionSteps,
   cancelExecutionSteps,
+  cancelTeamExecutionsSteps,
   claimNextJobSteps,
   executionJobKey,
   executionSteps,
   EXECUTION_QUEUE,
+  holdExecutionSteps,
   isJobCurrentSteps,
   isOpenExecution,
   JobLoop,
   repairExecutionsSteps,
   retryExecutionSteps,
   saveExecutionSteps,
+  sendExecutionSteps,
   startExecutionSteps,
+  stopExecutionSteps,
   type Db,
   type Execution,
   type ExecutionClaim,
@@ -34,6 +38,7 @@ import { serverPostgres, tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
 
 const LEASE = 30_000;
+const never = new AbortController().signal;
 const stores: { close(): Promise<void> }[] = [];
 
 afterEach(async () => {
@@ -93,7 +98,7 @@ function bench(db: Db, clock = new FakeClock(1_000)) {
   const pass = async (run: ExecutionKind["run"]) => {
     const job = await claim();
     if (!job) return false;
-    await workOnExecution(db, clock, { step: { run } }, job, new AbortController().signal);
+    await workOnExecution(db, clock, { step: { run }, merge: { run } }, job, never);
     return true;
   };
   const send = (sending: SendExecution, dispatchId: string, ms = 60_000) =>
@@ -113,6 +118,8 @@ function bench(db: Db, clock = new FakeClock(1_000)) {
     db.transaction((q) => cancelExecutionSteps(q, id, "Stopped.", clock.now()));
   const answer = (id: string, dispatchId: string, result: unknown) =>
     db.transaction((q) => answerExecutionSteps(q, id, dispatchId, { result }, clock.now()));
+  const answerFailed = (id: string, dispatchId: string, failed: string) =>
+    db.transaction((q) => answerExecutionSteps(q, id, dispatchId, { failed }, clock.now()));
   const retry = (id: string, input?: unknown) =>
     db.transaction((q) => retryExecutionSteps(q, id, "u", clock.now(), input));
   return {
@@ -129,6 +136,7 @@ function bench(db: Db, clock = new FakeClock(1_000)) {
     away,
     stop,
     answer,
+    answerFailed,
     retry,
   };
 }
@@ -152,12 +160,77 @@ describe("execution", () => {
     expect(await at.retry(ids[0]!)).toBe(again[0]!);
   });
 
-  test("the same key with other input is a mistake", async () => {
+  test.each([{ input: { a: 2 } }, { kind: "look" }, { changes: true }, { team: "other" }])(
+    "the same key with %j is a mistake",
+    async (more) => {
+      const at = bench(await open());
+      const id = await at.start("a");
+      expect(await at.start("a", { input: { a: 1, b: 2 }, limitMs: 5, allowedBy: "u" })).toBe(id);
+      await expect(at.start("a", more)).rejects.toThrow("already used");
+      expect(await at.read(id)).toMatchObject({ allowedBy: null, limitMs: 60_000 });
+    },
+  );
+
+  test("of eight starts with other input at once, only those that asked for what runs succeed", async () => {
+    const at = bench(await open(10));
+    for (let n = 0; n < 25; n++) {
+      const asked = Array.from({ length: 8 }, (_, one) => ({ one: one % 4 }));
+      const came = await Promise.allSettled(asked.map((input) => at.start(`a${n}`, { input })));
+      const ids = came.flatMap((one) => (one.status === "fulfilled" ? [one.value] : []));
+      expect(ids).toHaveLength(2);
+      expect(new Set(ids).size).toBe(1);
+      const { input } = await at.read(ids[0]!);
+      expect(came.map(({ status }) => status === "fulfilled")).toEqual(
+        asked.map((one) => Bun.deepEquals(one, input)),
+      );
+      for (const one of came)
+        if (one.status === "rejected") expect(String(one.reason)).toContain("already used");
+    }
+  }, 60_000);
+
+  test("a key stands for its first input, also after a retry changed it", async () => {
     const at = bench(await open());
-    const id = await at.start("a");
-    expect(await at.start("a", { input: { a: 1, b: 2 } })).toBe(id);
-    await expect(at.start("a", { input: { a: 2 } })).rejects.toThrow("already used");
+    const first = await at.start("a", { input: { a: 1 } });
+    await at.stop(first);
+    const second = await at.retry(first, { a: 2 });
+    expect(await at.start("a", { input: { a: 1 } })).toBe(second);
+    for (const a of [2, 3])
+      await expect(at.start("a", { input: { a } })).rejects.toThrow("already used");
   });
+
+  test("a retry never gives an execution with somebody else's input", async () => {
+    const at = bench(await open(10));
+    const first = await at.start("a");
+    await at.stop(first);
+    const second = await at.retry(first, { a: 2 });
+    expect(await at.retry(first, { a: 2 })).toBe(second);
+    expect(await at.retry(first)).toBe(second);
+    await expect(at.retry(first, { a: 3 })).rejects.toThrow("already goes on");
+    await expect(at.retry(second, { a: 3 })).rejects.toThrow("already goes on");
+    for (let n = 0; n < 25; n++) {
+      const seen = await at.start(`b${n}`);
+      await at.stop(seen);
+      const command = { dispatchId: `one${n}`, until: at.clock.now() + 60_000 };
+      const [retried, sent] = await Promise.allSettled([
+        at.retry(seen, { from: "retry" }),
+        at.db.transaction((q) =>
+          sendExecutionSteps(
+            q,
+            wanted(`b${n}`, { input: { from: "send" } }),
+            command,
+            at.clock.now(),
+          ),
+        ),
+      ]);
+      for (const [came, from] of [
+        [retried, "retry"],
+        [sent, "send"],
+      ] as const)
+        if (came.status === "fulfilled")
+          expect(await at.read(came.value)).toMatchObject({ number: 2, input: { from } });
+      expect([retried.status, sent.status].toSorted()).toEqual(["fulfilled", "rejected"]);
+    }
+  }, 60_000);
 
   test("a result ends it once, with its usage and one wake-up", async () => {
     const at = bench(await open());
@@ -346,9 +419,86 @@ describe("execution", () => {
     }
   }, 60_000);
 
-  test("the fifth start that never came back ends it", async () => {
+  test("a take-over gives no more time, and the next attempt gets a time of its own", async () => {
     const at = bench(await open());
     const id = await at.start("a");
+    await at.begin(id);
+    expect(await at.read(id)).toMatchObject({ deadlineAt: 61_000 });
+    at.clock.advance(LEASE + 1);
+    const held = await at.begin(id);
+    expect(await at.read(id)).toMatchObject({ lost: 1, deadlineAt: 61_000 });
+    await at.save(held, { failed: "No answer.", again: true });
+    at.clock.advance(10_000);
+    await at.save(await at.begin(id), { later: at.clock.now(), reason: "Full." });
+    await at.begin(id);
+    expect(await at.read(id)).toMatchObject({ deadlineAt: at.clock.now() + 60_000 });
+  });
+
+  test("one whose time was over when another control plane took it ends", async () => {
+    const at = bench(await open());
+    const id = await at.start("a", { limitMs: LEASE });
+    await at.begin(id);
+    at.clock.advance(LEASE);
+    await at.pass(async () => ({ result: "too late" }));
+    expect(await at.read(id)).toMatchObject({
+      ...{ state: "failed", reason: "It took too long.", lost: 1, starts: 1 },
+    });
+    expect(await at.jobs(executionJobKey(id))).toMatchObject([{ status: "done" }]);
+  });
+
+  test.each([
+    { kind: "step", changes: false, state: "failed" },
+    { kind: "step", changes: true, state: "unclear" },
+    { kind: "merge", changes: true, state: "done" },
+  ])("a result of $kind at its deadline ends as $state", async ({ kind, changes, state }) => {
+    const at = bench(await open());
+    const usage = { questions: 1, tokens: 9 };
+    const come = async (key: string, ms: number) => {
+      const id = await at.start(key, { kind, changes, limitMs: 100 });
+      await at.pass(async () => {
+        at.clock.advance(ms);
+        return { result: "came", usage };
+      });
+      return at.read(id);
+    };
+    expect(await come("in time", 99)).toMatchObject({ state: "done", result: "came", usage });
+    expect(await come("late", 100)).toMatchObject({
+      ...{ state, usage, result: state === "done" ? "came" : null },
+      reason: state === "done" ? null : "It took too long.",
+    });
+  });
+
+  test("one whose time is over saves and sends nothing more", async () => {
+    const at = bench(await open());
+    const id = await at.start("a", { limitMs: 100 });
+    const held = await at.begin(id);
+    const hold = () => at.db.transaction((q) => holdExecutionSteps(q, held, at.clock.now()));
+    at.clock.advance(99);
+    expect(await hold()).toBe(true);
+    at.clock.advance(1);
+    expect(await hold()).toBe(false);
+    expect(await at.away(held, "late")).toBe(false);
+  });
+
+  test("the time that is left ends a handler, also one that doesn't listen", async () => {
+    const at = bench(await open());
+    const id = await at.start("a", { limitMs: LEASE + 50 });
+    await at.begin(id);
+    at.clock.advance(LEASE + 1);
+    let heard: AbortSignal | undefined;
+    await at.pass((_execution, signal) => {
+      heard = signal;
+      return new Promise(() => {});
+    });
+    expect(heard?.aborted).toBe(true);
+    expect(await at.read(id)).toMatchObject({
+      ...{ state: "waiting", errors: 1, reason: "It took too long." },
+    });
+  });
+
+  test("the fifth start that never came back ends it", async () => {
+    const at = bench(await open());
+    const id = await at.start("a", { limitMs: 10 * LEASE });
     for (let n = 0; n < 5; n++) {
       const job = await at.claim();
       expect(
@@ -388,6 +538,55 @@ describe("execution", () => {
     at.clock.advance(200_000);
     await at.begin(id);
     expect(await at.read(id)).toMatchObject({ state: "working", lost: 0, starts: 2 });
+  });
+
+  test.each([
+    ["a result", { result: "good" }, { state: "done", result: "good" }],
+    ["an unclear end", { unclear: "Nobody knows." }, { state: "unclear" }],
+    ["a refusal", { failed: "Not allowed.", again: false }, { state: "failed" }],
+  ])("%s right after its lease ran out counts until somebody takes the job", async (_, came, end) => {
+    const at = bench(await open());
+    const alone = await at.start("a");
+    const held = await at.begin(alone, "a");
+    at.clock.advance(LEASE + 1);
+    expect(await at.save(held, came)).toBe(true);
+    expect(await at.read(alone)).toMatchObject({ ...end, lost: 0, starts: 1 });
+    expect(await at.jobs(`ended:${alone}`)).toHaveLength(1);
+
+    const taken = await at.start("b");
+    const old = await at.begin(taken, "a");
+    at.clock.advance(LEASE + 1);
+    const job = (await at.claim("b"))!;
+    expect(await at.save(old, came)).toBe(false);
+    expect(await at.read(taken)).toMatchObject({ state: "working", starts: 1 });
+    await workOnExecution(
+      at.db,
+      at.clock,
+      { step: { run: async () => ({ result: "second" }) } },
+      job,
+      never,
+    );
+    expect(await at.read(taken)).toMatchObject({ state: "done", result: "second", lost: 1 });
+  });
+
+  test("the answer of a command counts after its deadline, until that ended the execution", async () => {
+    const at = bench(await open());
+    const send = async (key: string) => {
+      const id = await at.start(key);
+      await at.pass(async (_execution, _signal, sending) => {
+        await at.send(sending, "one");
+        return "away";
+      });
+      at.clock.advance(60_001);
+      return id;
+    };
+    const late = await send("a");
+    expect(await at.answer(late, "one", "sealed")).toBe("saved");
+    expect(await at.read(late)).toMatchObject({ state: "done", result: "sealed" });
+    const over = await send("b");
+    await at.pass(async () => ({ result: "never" }));
+    expect(await at.answer(over, "one", "sealed")).toBe("duplicate");
+    expect(await at.read(over)).toMatchObject({ state: "failed", result: null });
   });
 
   test("an answer has to name the command, and the same one twice counts once", async () => {
@@ -431,6 +630,52 @@ describe("execution", () => {
     at.clock.advance(60_000);
     await at.pass(async () => ({ result: "never" }));
     expect(await at.read(id)).toMatchObject({ state, reason: "It took too long." });
+  });
+
+  test("Stop never says that a command that is out changed nothing", async () => {
+    const at = bench(await open());
+    const reason = "Not any more.";
+    const send = async (key: string, more: Partial<NewExecution> = {}, stopping = false) => {
+      const id = await at.start(key, { changes: true, ...more });
+      const held = await at.begin(id);
+      expect(await at.away(held, "one", 1_000)).toBe(true);
+      await at.save(held, "away");
+      if (stopping)
+        await at.db.run(({ exec, orm, t: { execution: e } }) =>
+          exec(orm.update(e).set({ state: "stopping", reason }).where(eq(e.id, id))),
+        );
+      return id;
+    };
+    const ends = async (id: string, state: string, more = {}) =>
+      expect(await at.read(id)).toMatchObject({ state, ...more });
+
+    const stopped = await send("stopped");
+    expect(await at.stop(stopped)).toBe("unclear");
+    const asked = await send("asked");
+    await at.db.transaction((q) => stopExecutionSteps(q, asked, reason, at.clock.now()));
+    await ends(asked, "unclear", { reason });
+    const ofTeam = await send("team", { team: "t" });
+    const of = { workspaceId: "w", team: "t", kind: "step" };
+    await at.db.transaction((q) => cancelTeamExecutionsSteps(q, of, reason, at.clock.now()));
+    await ends(ofTeam, "unclear", { reason });
+
+    const failed = await send("failed");
+    expect(await at.answerFailed(failed, "one", "It broke.")).toBe("saved");
+    await ends(failed, "unclear", { reason: "It broke." });
+    const saidNo = await send("said no", {}, true);
+    expect(await at.answerFailed(saidNo, "one", "It broke.")).toBe("saved");
+    await ends(saidNo, "unclear", { reason });
+    const did = await send("did", {}, true);
+    expect(await at.answer(did, "one", "changed")).toBe("saved");
+    await ends(did, "done", { result: "changed", reason: null });
+    const silent = await send("silent", {}, true);
+    at.clock.advance(1_001);
+    await at.pass(async () => ({ result: "never" }));
+    await ends(silent, "unclear", { reason });
+
+    const harmless = await send("harmless", { changes: false }, true);
+    expect(await at.answer(harmless, "one", "x")).toBe("saved");
+    await ends(harmless, "cancelled", { reason });
   });
 
   test("Stop, an answer and the time limit at the same moment: one of them counts", async () => {

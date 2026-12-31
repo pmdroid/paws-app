@@ -169,7 +169,7 @@ export function* saveWorkflowRunSteps(
   const { workflowRun: r, workflowStep: s } = q.t;
   let changed = before.closed !== after.closed || before.state !== after.state;
   for (const [name, row] of Object.entries(after.steps)) {
-    if (JSON.stringify(row) === JSON.stringify(before.steps[name])) continue;
+    if (Bun.deepEquals(row, before.steps[name])) continue;
     changed = true;
     yield* q.exec(
       q.orm

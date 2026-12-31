@@ -17,6 +17,7 @@ import {
 } from "../db";
 import { errorSummary, storable, storableJson } from "../core";
 import { Thing, type Event, type Step } from "../plugins";
+import { canonicalJson } from "../runner-protocol";
 import { personRefusalSteps } from "./access";
 import { askStepSteps } from "./ask";
 import {
@@ -50,9 +51,10 @@ export const fits = (settings: Readonly<Record<string, unknown>>, { about }: Eve
     Array.isArray(value) ? value.includes(about[name]) : about[name] === value,
   );
 
+/* Invariant: The order of the fields says nothing, so the same content in another order is the same event. */
 export const contentOf = (gives: unknown) =>
   createHash("sha256")
-    .update(JSON.stringify(gives) ?? "")
+    .update(canonicalJson(gives) ?? "")
     .digest("hex");
 
 export const runState = (run: Pick<Run, "closed" | "definition" | "steps">): RunState =>
