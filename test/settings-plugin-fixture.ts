@@ -74,6 +74,22 @@ export async function settingsPluginFixture(actionTimeoutMs?: number) {
       addresses: async (workspace) => ({
         "webhook-url": `https://paws.example/webhooks/events/${workspace}/sample`,
       }),
+      packages: async () => ({
+        plugins: [
+          {
+            id,
+            package: "@acme/paws-plugin-sample",
+            label: fake.definition.name,
+            version: "1.0.0",
+            state: "running",
+            problem: null,
+            runningVersion: "1.0.0",
+            definition: fake.definition,
+            ownSettings: true,
+          },
+        ],
+        removed: [],
+      }),
       actionTimeoutMs,
     }),
   });
