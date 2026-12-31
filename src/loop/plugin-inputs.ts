@@ -4,6 +4,7 @@ import {
   readPluginSettingsSteps,
   savePluginSettingsSteps,
   type PluginValues,
+  bindingName,
 } from "../plugin-settings";
 import {
   checkPluginInputs,
@@ -20,7 +21,6 @@ import {
   pluginInputOutdated,
 } from "../plugins";
 import { trustedPluginOverrides, type RepositoryConfig } from "../repository-config";
-import { bindingName } from "../settings";
 import { isWorkspaceAdmin } from "../workspace";
 
 export type PluginHost = {

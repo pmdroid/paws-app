@@ -47,4 +47,5 @@ export default [
   "outside-requests",
   "mcp-oauth",
   "mcp-writes",
+  "plugin-settings",
 ];

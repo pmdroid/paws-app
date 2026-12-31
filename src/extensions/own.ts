@@ -13,7 +13,7 @@ import {
   type Steps,
 } from "../db";
 import type { InstalledExtension } from "../plugin-packages";
-import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
+import { pluginIdOf, readPluginSettingsSteps, bindingName } from "../plugin-settings";
 import {
   createPluginRegistry,
   entrySlot,
@@ -31,7 +31,6 @@ import {
   type WorkParts,
 } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
-import { bindingName } from "../settings";
 import { dataPart } from "./data";
 import { signalsPart } from "./signals";
 

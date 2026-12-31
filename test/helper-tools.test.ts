@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, test } from "bun:test";
 import mcp from "../packages/plugin-mcp/src/plugin";
 import { sealSecret } from "../src/credentials";
@@ -9,7 +10,6 @@ import {
   PLUGIN_API_VERSION,
   type SecretsProvider,
 } from "../src/plugins";
-import { bindingName } from "../src/settings";
 import { extensionSite, repositoryFile } from "./extension-site";
 import { savePluginValues, workspaceSettings } from "./plugin-values";
 

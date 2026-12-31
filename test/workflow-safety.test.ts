@@ -1,8 +1,8 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, test } from "bun:test";
 import { sealSecret } from "../src/credentials";
 import { replaceSecretSteps, setWorkspacePluginSwitchSteps, syncWorkspaceMember } from "../src/db";
 import { Evidence, one, Report, step } from "../src/plugins/api";
-import { bindingName } from "../src/settings";
 import { example, plan, ticket, workflowWorld, type WorldOptions } from "./workflow-files-world";
 
 const closers: (() => unknown)[] = [];

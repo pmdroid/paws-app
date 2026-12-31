@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,7 +15,6 @@ import {
 import { setJournalSink } from "../src/journal";
 import type { PluginPageResponse, PluginRowResponse } from "../src/dashboard/src/plugin-pages";
 import { button, pluginSettings } from "../src/plugins/api";
-import { bindingName } from "../src/settings";
 import { seed } from "./pglite-fixtures";
 import {
   incidents,

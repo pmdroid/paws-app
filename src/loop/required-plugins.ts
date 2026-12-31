@@ -2,7 +2,7 @@ import type { NeededStage } from "../closeout-spec";
 import { RunnerCapacityWait } from "../core";
 import { agentLabel, workspacePluginSwitchesSteps, type Q, type Steps } from "../db";
 import { runSettingsOf, type PluginInstallation } from "../plugins";
-import { pluginSetUpSteps } from "../settings";
+import { pluginSetUpSteps } from "../plugin-settings";
 import { checkStage } from "./check-extension";
 import { holdText, STAGE_OFF, type VerifyRegistration } from "./verify-stages";
 

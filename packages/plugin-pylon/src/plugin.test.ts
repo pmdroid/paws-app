@@ -16,7 +16,7 @@ import { createExtensions } from "../../../src/extensions";
 import type { InstalledExtension } from "../../../src/plugin-packages";
 import { partsOfExtension } from "../../../src/plugin-packages/extension-parts";
 import type { Event } from "../../../src/plugins/api";
-import { bindingName } from "../../../src/settings";
+import { bindingName } from "../../../src/plugin-settings";
 import { createWorkflows } from "../../../src/workflows";
 import { storePlugin } from "../../../test/packaged-plugin";
 import { tempStore } from "../../../test/pglite";

@@ -1,7 +1,15 @@
+import { createHash } from "node:crypto";
 import { readSecretSteps, type Q, type Steps } from "../db";
-import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import { createPluginRegistry, runSettingsOf, type PluginInstallation } from "../plugins";
-import { bindingName } from "./plugin-administration";
+import { pluginIdOf, readPluginSettingsSteps } from "./rows";
+
+/* Invariant: Null for a plugin whose settings count for the whole installation. Its secrets do too. */
+export function bindingName(workspace: string | null, id: string, slot: string, kind: string) {
+  const hash = createHash("sha256")
+    .update(JSON.stringify([id.startsWith("network:") ? null : workspace, id, slot, kind]))
+    .digest("hex");
+  return "plugin-binding-" + hash;
+}
 
 type PluginSetUp = Readonly<{
   /* Invariant: Null when what is saved, together with the defaults, isn't what the plugin asks for. */

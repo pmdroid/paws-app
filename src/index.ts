@@ -5,7 +5,6 @@ import {
   opensPullRequestsAsMember,
   pluginButtonsOf,
   readInstallationPlugin,
-  pluginSetUpSteps,
 } from "./settings";
 import { createExtensions, createPluginIssues } from "./extensions";
 import { helperReady } from "./helper-models";
@@ -247,7 +246,12 @@ import {
   type PluginInstallation,
 } from "./plugins";
 import { createNetworkAddress, networkLabel } from "./network";
-import { pluginIdOf, startupPluginSettingsSteps, trackerSessionReader } from "./plugin-settings";
+import {
+  pluginIdOf,
+  startupPluginSettingsSteps,
+  trackerSessionReader,
+  pluginSetUpSteps,
+} from "./plugin-settings";
 import {
   costExporter,
   monitoringExporter,

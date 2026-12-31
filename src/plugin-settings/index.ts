@@ -15,4 +15,5 @@ export {
   readScopedPluginSettingsSteps,
   saveScopedPluginSettingsSteps,
 } from "./scoped";
+export { bindingName, pluginSetUpSteps } from "./set-up";
 export { sessionOf, trackerSessionReader } from "./tracker-session";

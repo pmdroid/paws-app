@@ -1,7 +1,7 @@
+import { bindingName } from "../src/plugin-settings";
 import { DAY, reminders, subscribeToReminders, sweepLiveness } from "./input-reminders";
 import { rmSync } from "node:fs";
 import { scratchDirectory } from "./local/scratch";
-import { bindingName } from "../src/settings";
 import { sealSecret } from "../src/credentials";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
 import { createExtensions } from "../src/extensions";

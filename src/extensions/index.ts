@@ -2,7 +2,12 @@ import type { HostTools, RunAgentOptions, SentSkill } from "../acp";
 import { openSecret } from "../credentials";
 import { workspacePluginSwitchesSteps, readSecretSteps, type Db, type Q, type Steps } from "../db";
 import { journal } from "../journal";
-import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
+import {
+  pluginIdOf,
+  readPluginSettingsSteps,
+  bindingName,
+  pluginSetUpSteps,
+} from "../plugin-settings";
 import {
   createPluginRegistry,
   runSettingsOf,
@@ -16,7 +21,7 @@ import {
 } from "../plugins";
 import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema } from "../runner-protocol";
-import { bindingName, pluginSetUpSteps, type PluginCheckRun } from "../settings";
+import type { PluginCheckRun } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
 import { bounded } from "./bounded";
 import {

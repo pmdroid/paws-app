@@ -1,8 +1,8 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { dying } from "./stopping-store";
 import { example, report, workflowWorld, type WorkflowWorld } from "./workflow-files-world";
 import { sealSecret } from "../src/credentials";
-import { bindingName } from "../src/settings";
 import { replaceSecretSteps } from "../src/db";
 
 const real = globalThis.fetch;

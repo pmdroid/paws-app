@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +22,6 @@ import { workOnExecution } from "../src/executions";
 import { createOwnExtensions } from "../src/extensions/own";
 import type { InstalledExtension } from "../src/plugin-packages";
 import type { Extension } from "../src/plugins/api";
-import { bindingName } from "../src/settings";
 import { createWorkflows, type WorkflowOptions } from "../src/workflows";
 import type { Definition } from "../src/workflows/definition";
 import { decide, personSteps, type Run } from "../src/workflows/runner";

@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { TEST_AGENTS } from "./agent-facts";
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
@@ -27,7 +28,6 @@ import {
   type SecretsProvider,
 } from "../src/plugins";
 import { readMirrorRepositoryConfig } from "../src/repository-config";
-import { bindingName } from "../src/settings";
 import { agentsYaml } from "./fixture-agents";
 import { tempHome } from "./helpers";
 import { tempStore } from "./pglite";
