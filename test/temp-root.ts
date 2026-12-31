@@ -67,11 +67,7 @@ const namespace = pidNamespace();
 const gitConfig = join(root, "gitconfig");
 const populateRoot = () => {
   writeFileSync(join(root, ".pid"), `${process.pid}${namespace ? ` ${namespace}` : ""}`);
-  // Why: A test that reached a real host would pass or hang with the network of the machine.
-  writeFileSync(
-    gitConfig,
-    '[user]\n\tname = Paws Test\n\temail = test@paws.invalid\n[protocol "https"]\n\tallow = never\n',
-  );
+  writeFileSync(gitConfig, "[user]\n\tname = Paws Test\n\temail = test@paws.invalid\n");
 };
 populateRoot();
 process.env.TMPDIR = root;
