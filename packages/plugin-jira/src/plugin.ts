@@ -753,7 +753,7 @@ export function createJiraIssueSource(options: JiraIssueSourceOptions = {}): Iss
         async postSessionLink(externalId, link) {
           const jira = client();
           const comments = `/rest/api/3/issue/${encodeURIComponent(externalId)}/comment`;
-          const body = adfParagraph("Paws is working on this: ", link);
+          const body = adfParagraph("Paws: ", link);
           const key = `comment:${externalId}:${createHash("sha256").update(link.url).digest("hex").slice(0, 32)}`;
           const saved = text(await context.state.get(key));
           if (saved !== null) {

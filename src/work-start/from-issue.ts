@@ -74,7 +74,8 @@ export type IssueStartResult =
   | { kind: "started" }
   /* Invariant: The work waits for a yes in Paws, and `url` is where to give it. */
   | { kind: "waits"; url: string | null }
-  | { kind: "refused"; reason: string };
+  /* Invariant: `url` is there when the issue itself has to say the reason. */
+  | { kind: "refused"; reason: string; url?: string | null };
 
 const MAX_BLOCKERS = 100;
 
@@ -200,7 +201,14 @@ export async function refreshWorkBlockers(
 }
 
 /* Invariant: Thrown, so that nothing of a refused start is saved. */
-export class IssueStartRefused extends Error {}
+export class IssueStartRefused extends Error {
+  constructor(
+    message: string,
+    readonly flow = false,
+  ) {
+    super(message);
+  }
+}
 
 /* Invariant: Finds the open work of this issue or saves it. `ready` says that it has not started yet. */
 function* saveOne(
@@ -273,7 +281,8 @@ function* startOne(q: Q, actor: StartActor, itemId: string, now: number): Steps<
   const waits = yield* handedAgainSteps(q, itemId, actor.userId, usable, now);
   if (waits !== null) return waits;
   const started = yield* startWorkSteps(q, { actor, itemId, now });
-  if (!started.ok) throw new IssueStartRefused(started.refusal.message);
+  if (!started.ok)
+    throw new IssueStartRefused(started.refusal.message, started.refusal.reason === "flow");
   return started.waits?.run ?? null;
 }
 
@@ -338,7 +347,11 @@ function* saveChildrenSteps(
 export async function startWorkFromIssue(
   store: Db,
   request: IssueStart,
-  options: { now?: () => number; workUrl?: (key: string) => string | null } = {},
+  options: {
+    now?: () => number;
+    workUrl?: (key: string) => string | null;
+    flowsUrl?: () => string | null;
+  } = {},
 ): Promise<IssueStartResult> {
   const now = (options.now ?? Date.now)();
   try {
@@ -351,7 +364,8 @@ export async function startWorkFromIssue(
       ? { kind: "started" }
       : { kind: "waits", url: options.workUrl?.(key) ?? null };
   } catch (error) {
-    if (error instanceof IssueStartRefused) return { kind: "refused", reason: error.message };
-    throw error;
+    if (!(error instanceof IssueStartRefused)) throw error;
+    const url = error.flow ? (options.flowsUrl?.() ?? null) : null;
+    return { kind: "refused", reason: error.message, url };
   }
 }

@@ -125,6 +125,7 @@ export async function createSourceWiring(options: SourceWiringOptions) {
           workUrl: (key) =>
             options.publicUrl &&
             `${options.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(key)}`,
+          flowsUrl: () => options.publicUrl && dashboardUrl(options.publicUrl, "/workflows"),
         }),
       changed: (changed) => refreshWorkFromIssue(store, changed),
       closed: async ({ instance, issue, install, outcome, closedAtMs }) => {

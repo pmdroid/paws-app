@@ -195,6 +195,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
       startWorkFromIssue(db, issue(key, { owner: actor(by), ...more }), {
         now: () => clock.now(),
         workUrl: (item) => `https://paws.test/issues/${item}`,
+        flowsUrl: () => "https://paws.test/workflows",
       }),
     decide: (key: string, choice: string, by = "bo", value?: unknown, seen?: number) =>
       press(

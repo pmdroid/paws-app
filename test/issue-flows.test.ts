@@ -133,6 +133,7 @@ describe("which flow an issue takes", () => {
       kind: "refused",
       reason:
         "Two flows fit the labels of this issue: ask-first, careful. Take one label off and hand it over again.",
+      url: "https://paws.test/workflows",
     });
     expect(await world.items()).toEqual([]);
     expect(await world.runs()).toEqual([]);
@@ -219,7 +220,7 @@ describe("an issue that waits for a yes", () => {
         ok: false,
         refusal: { reason: "flow", message: "This work waits for its flow." },
       });
-    expect(await world.hand("A-1", ASKED, "nobody")).toMatchObject({ kind: "refused" });
+    expect(await world.hand("A-1", ASKED, "nobody")).toMatchObject({ kind: "refused", url: null });
     expect(await world.hand("A-1", ASKED, "cy")).toMatchObject({ kind: "waits" });
     await world.settle();
     expect((await world.itemOf("A-1")).state).toBe("proposed");

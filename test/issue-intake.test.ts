@@ -839,6 +839,32 @@ describe("issue intake authorisation", () => {
     expect(provider.sessionLinks).toEqual([link]);
     expect(calls.start).toHaveLength(2);
   });
+
+  test("a refusal that the issue has to say goes there once for each reason, and stays a refusal when that fails", async () => {
+    await seedWorkspace();
+    provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
+    const url = "https://paws.example/dashboard/workflows";
+    let reason = "Two flows fit.";
+    const { intake } = await makeIntake({ start: async () => ({ kind: "refused", reason, url }) });
+    const hand = async () => {
+      const event = provider.record({
+        ...{ externalId: "iss-1", event: "start_requested", actorId: "actor-1" },
+      });
+      await intake.handleWebhook("fake", provider.deliver([event]).request);
+      await intake.drain();
+      return refusal(event.eventId);
+    };
+    expect(await hand()).toBe(reason);
+    reason = "A flow is wrong.";
+    expect(await hand()).toBe(reason);
+    expect(provider.sessionLinks.map(({ title }) => title)).toEqual(["Two flows fit.", reason]);
+    expect(new Set(provider.sessionLinks.map((link) => link.url)).size).toBe(2);
+    expect(provider.sessionLinks.every((link) => link.url.startsWith(`${url}#`))).toBe(true);
+    provider.failures.set("postSessionLink", [new Error("The tracker is down.")]);
+    expect(await hand()).toBe(reason);
+    expect(provider.sessionLinks).toHaveLength(2);
+    expect(provider.statuses).toEqual([]);
+  });
 });
 
 describe("issue intake outcomes", () => {
