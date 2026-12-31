@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { StatusActivity } from "../contract";
+import type { StatusActivity, StatusRun, StatusSessionTimeline } from "../contract";
 import type { TranscriptGroup } from "./transcript-filter";
 import { transcriptPreview } from "./issue-transcript";
 
@@ -67,4 +67,77 @@ test("the issue transcript shows a line once when the session already has it", (
     },
   });
   expect(html.split("Starting on paws-vm-1").length - 1).toBe(1);
+});
+
+type Post = StatusSessionTimeline["activities"][number];
+
+const shownRows = (
+  rows: StatusActivity[],
+  posts: Post[] = [],
+  activity: StatusActivity[] = [],
+  filters: TranscriptGroup[] = ["messages", "tools"],
+) =>
+  [
+    ...transcriptPreview({
+      run: activity.length ? ({ id: "run-1", agent: "claude", activity } as StatusRun) : undefined,
+      disconnected: false,
+      transcriptHref: null,
+      open: () => false,
+      plain: (text) => text,
+      filters,
+      transcript: rows,
+      session: { pawsOnly: true, mirrorQuestions: false, questions: [], activities: posts },
+    }).matchAll(/data-feed-kind="(\w+)".*?datetime="[^"]*T20:(\d\d):/g),
+  ].map(([, kind, minute]) => `${kind} ${Number(minute)}`);
+
+const call = (minute: number, text = "git status"): StatusActivity => ({
+  ...{ at: at(minute), kind: "tool", text },
+});
+const post = (minute: number, kind: Post["kind"], more: Partial<Post> = {}): Post => ({
+  ...{ at: at(minute), kind, body: "git status" },
+  ...more,
+});
+
+test("a tool call stays when a message, an error or a person's words have its text", () => {
+  expect(shownRows([call(1)], [post(1, "thought")])).toEqual(["tool 1", "thought 1"]);
+  expect(shownRows([call(1)], [post(1, "error")])).toEqual(["tool 1"]);
+  expect(shownRows([call(1)], [post(1, "action", { personMessage: true })])).toEqual([
+    "tool 1",
+    "prompt 1",
+  ]);
+  expect(shownRows([call(1)], [], [{ ...call(1), kind: "thought" }])).toEqual([
+    "thought 1",
+    "tool 1",
+  ]);
+});
+
+test("a tool call that Paws also posted shows once", () => {
+  const seconds = "2026-12-31T20:01:02.000Z";
+  expect(shownRows([call(1)], [post(1, "action", { at: seconds })])).toEqual(["action 1"]);
+  expect(shownRows([call(1)], [], [{ ...call(1), at: seconds }])).toEqual(["tool 1"]);
+});
+
+test("one posted call hides one row, the nearest, and none of a call long before", () => {
+  const activity: StatusActivity = { ...call(3), kind: "action" };
+  const rows = [call(1), call(2, "git diff"), call(3), call(3)];
+  expect(shownRows(rows, [post(3, "action")], [activity])).toEqual([
+    "tool 1",
+    "tool 2",
+    "action 3",
+    "tool 3",
+  ]);
+  expect(shownRows([call(5)], [post(1, "action")])).toEqual(["action 1", "tool 5"]);
+});
+
+test("equal tool calls with another between them stay, in the order they ran", () => {
+  expect(shownRows([call(3), call(2, "git diff"), call(1)])).toEqual([
+    "tool 1",
+    "tool 2",
+    "tool 3",
+  ]);
+});
+
+test("a message that Paws also posted shows once, whatever kind the post has", () => {
+  for (const kind of ["thought", "action"] as const)
+    expect(shownRows([{ ...call(1), kind: "system" }], [post(4, kind)])).toEqual([`${kind} 4`]);
 });
