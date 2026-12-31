@@ -148,7 +148,7 @@ async function runScenario(commandFailure?: "lost" | "empty") {
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   defaultRecorder.drain(Number.POSITIVE_INFINITY);
   try {

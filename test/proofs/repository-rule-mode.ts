@@ -43,7 +43,6 @@ export default {
     ".rulecheck/rules/test.rule.ts": "export {};\n",
   },
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: () => cloneRunnerPg({ owner: "acme", repo: "widgets" }, runner, db),
   }),
   agent(input) {

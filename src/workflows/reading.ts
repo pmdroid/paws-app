@@ -1,5 +1,5 @@
 import type { MainFolder } from "../closeout-spec";
-import { takeFiles, type Read, type Taken } from "../configuration";
+import { findFile, takeFiles, type Read, type Taken } from "../configuration";
 import { storable, storableJson } from "../core";
 import {
   lockWorkflowSourceSteps,
@@ -9,13 +9,14 @@ import {
   workflowSourceSteps,
   type Db,
   type WorkflowFileRow,
+  type WorkflowTeam,
 } from "../db";
 import type { Definition, Kit } from "./definition";
 import { FOLDER, readDefinition } from "./files";
 
 export const PLACE = `.paws/${FOLDER}`;
 
-export const takenOf = (rows: readonly WorkflowFileRow[]): Taken[] =>
+const takenOf = (rows: readonly WorkflowFileRow[]): Taken[] =>
   rows.map(({ workflow, team, definition, goodObject, problem }) => ({
     ...{ id: workflow, team, problem },
     good:
@@ -23,6 +24,15 @@ export const takenOf = (rows: readonly WorkflowFileRow[]): Taken[] =>
         ? null
         : { value: definition as Definition, version: goodObject },
   }));
+
+/* Invariant: What each file is worth now, together with the teams of the workspace. */
+export function foundFiles(rows: readonly WorkflowFileRow[], teams: readonly WorkflowTeam[]) {
+  const taken = takenOf(rows);
+  const byName = Object.fromEntries(teams.map((team) => [team.name, team]));
+  return rows.map((row) => ({ row, found: findFile(FOLDER, taken, byName, row.workflow) }));
+}
+
+export type FoundFile = ReturnType<typeof foundFiles>[number];
 
 const rowsOf = (
   kit: Kit,

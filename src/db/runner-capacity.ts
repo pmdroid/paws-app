@@ -43,7 +43,7 @@ const workPurposeSql = (helper: string) =>
 export const workHelperSql = (q: Q, helper: string): SQL => sql.raw(workPurposeSql(helper));
 
 const helperIssuedSql = (helper: string) =>
-  `${helper}.expires_at - CASE WHEN ${helper}.purpose IN ('probe_distill','probe_write') THEN ${runnerHelperLifetime("probe_distill")} ELSE ${runnerHelperLifetime("classify")} END`;
+  `${helper}.expires_at - CASE WHEN ${helper}.purpose = 'probe_distill' THEN ${runnerHelperLifetime("probe_distill")} ELSE ${runnerHelperLifetime("classify")} END`;
 
 export const laneHelperSql = (q: Q, helper: string, now: number): SQL =>
   sql.raw(

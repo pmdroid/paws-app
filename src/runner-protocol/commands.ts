@@ -6,7 +6,6 @@ import { RUN_SECRET_MIME, RunnerInputFilesSchema, RunnerPromptContextSchema } fr
 import { HostToolDefinitionsSchema } from "./host-tools";
 import { RunnerLivePreviewSchema } from "./preview";
 import { RunnerBrowserSchema } from "./browser";
-import { RunnerProbePathSchema } from "./probes";
 import { RunnerStorageCleanupFields } from "./storage";
 
 export const RUNNER_LEASE_MS = 60_000;
@@ -463,27 +462,11 @@ export const RunnerCommandSchema = z
       type: z.literal("helper"),
       sessionId: id.optional(),
       sessionGeneration: generation.optional(),
-      purpose: z.enum([
-        "classify",
-        "select_repository",
-        "conversation",
-        "probe_distill",
-        "probe_write",
-        "consult",
-        "look",
-      ]),
+      purpose: z.enum(["classify", "select_repository", "conversation", "probe_distill", "look"]),
       profile: RunnerProfileSchema,
       prompt: z.string().min(1).max(393_216),
       account: agentWork.account,
       conversation: z.strictObject({ itemId: id, runId: id, resumeSessionId: id }).optional(),
-      probe: z
-        .strictObject({ repository: ownerRepository, path: RunnerProbePathSchema })
-        .optional(),
-      repositories: z
-        .array(ownerRepository)
-        .max(RUNNER_HELPER_REPOSITORIES)
-        .refine((names) => new Set(names).size === names.length)
-        .optional(),
       look: RunnerLookSchema.optional(),
     }),
     z.strictObject({
@@ -614,7 +597,7 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      (command.purpose === "consult" || isLook(command) || probeHelper(command.purpose)
+      (isLook(command) || command.purpose === "probe_distill"
         ? Buffer.byteLength(command.prompt) <= RUNNER_LONG_HELPER_PROMPT_BYTES
         : command.prompt.length <= 65_536),
     { path: ["prompt"], message: "prompt is too long" },
@@ -627,7 +610,7 @@ export const RunnerCommandSchema = z
   .refine(
     (command) =>
       command.type !== "helper" ||
-      !(isLook(command) || probeHelper(command.purpose)) ||
+      !(isLook(command) || command.purpose === "probe_distill") ||
       command.account !== undefined,
     { path: ["account"], message: "probe and look helpers run under an agent account" },
   )
@@ -642,40 +625,17 @@ export const RunnerCommandSchema = z
         (value) => (value === undefined) === isLook(command),
       ),
     { path: ["sessionId"], message: "every helper but look belongs to a session" },
-  )
-  .refine(
-    (command) =>
-      command.type !== "helper" ||
-      (command.purpose === "probe_write") === (command.probe !== undefined),
-    { path: ["probe"], message: "only probe_write carries probe" },
-  )
-  .refine(
-    (command) =>
-      command.type !== "helper" ||
-      command.purpose === "consult" ||
-      command.repositories === undefined,
-    { path: ["repositories"], message: "only consult carries repositories" },
   );
 
-type HelperPurpose =
-  | "classify"
-  | "select_repository"
-  | "conversation"
-  | "probe_distill"
-  | "probe_write"
-  | "consult"
-  | "look";
+type HelperPurpose = "classify" | "select_repository" | "conversation" | "probe_distill" | "look";
 
 const isLook = (command: { type: string; purpose?: string }) =>
   command.type === "helper" && command.purpose === "look";
 
-const probeHelper = (purpose: HelperPurpose) =>
-  purpose === "probe_distill" || purpose === "probe_write";
-
 export function runnerHelperLifetime(purpose: HelperPurpose): number {
   if (purpose === "conversation") return RUNNER_CONVERSATION_MS;
   if (purpose === "look") return runnerLookLifetime(LOOK_MINUTES.most);
-  if (probeHelper(purpose) || purpose === "consult") return 900_000;
+  if (purpose === "probe_distill") return 900_000;
   return 60_000;
 }
 

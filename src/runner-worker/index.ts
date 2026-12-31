@@ -179,9 +179,7 @@ import {
   parseRecallRequest,
   parseRememberOperations,
   RunnerHelperResultSchema,
-  RUNNER_PROBE_DIRECTORY,
   type RunnerLookResult,
-  type RunnerProbeResult,
   AGENT_SIGNED_OUT,
   agentNotReadyMessage,
   HOST_TOOL_LIMITS,
@@ -200,7 +198,7 @@ import {
   type RunnerRememberOperation,
 } from "../runner-protocol";
 import { lookTurn } from "./look";
-import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
+import { checkoutLookWorktree } from "./look-checkout";
 
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
@@ -514,81 +512,65 @@ function withoutWriteBits(path: string): void {
   chmodSync(path, info.mode & 0o7555);
 }
 
-export function commandRepositories(
+export function runRepositories(
   command: RunnerCommand,
   emit: (event: { type: "repository"; requestId: string; repository: string }) => void,
   answer: Parameters<typeof remoteTools>[2] | undefined,
   signal: AbortSignal | undefined,
-  worktree: string,
+  root: string,
   published: (() => readonly HelperRepository[]) | undefined,
-): { addRepository?: NonNullable<RunAgentOptions["addRepository"]>; preload(): void } {
+): NonNullable<RunAgentOptions["addRepository"]> | undefined {
   const copied = new Map<string, string>();
-  const run = command.type === "run";
   const copy = (added: HelperRepository) => {
-    const target = join(worktree, "repositories", added.repository);
+    const target = join(root, "repositories", added.repository);
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     cpSync(added.path, target, { recursive: true, force: false, errorOnExist: true });
-    if (run) withoutWriteBits(target);
+    withoutWriteBits(target);
     copied.set(added.repository, added.commit);
   };
   const done = (repository: string) => ({
-    text: `Added at ${run ? join(worktree, "repositories", repository) : `repositories/${repository}`} (commit ${copied.get(repository)}).`,
+    text: `Added at ${join(root, "repositories", repository)} (commit ${copied.get(repository)}).`,
   });
-  const consult = command.type === "helper" && command.purpose === "consult";
-  const preloaded = consult ? command.repositories : [];
-  if (
-    (command.type === "run" ? !command.addRepositories : !preloaded) ||
-    (!answer && !consult) ||
-    !published
-  )
-    return { preload() {} };
-  const preload = () => {
-    for (const added of published())
-      if (preloaded?.includes(added.repository) && !copied.has(added.repository)) copy(added);
-  };
-  if (consult || !answer) return { preload };
+  if (command.type !== "run" || !command.addRepositories || !answer || !published) return undefined;
   const asked = new Set<string>();
-  return {
-    preload,
-    async addRepository(input) {
-      const parsed = RunnerRepositoryNameSchema.safeParse(input);
-      if (!parsed.success) return { text: "Pass repository as owner/name.", isError: true };
-      const repository = parsed.data;
-      const refused = { text: `Paws could not add ${repository}.`, isError: true };
-      if (copied.has(repository)) return done(repository);
-      if (
-        !asked.has(repository) &&
-        new Set([...asked, ...copied.keys()]).size >= RUNNER_HELPER_REPOSITORIES
-      )
-        return refused;
-      asked.add(repository);
-      const requestId = randomUUID();
-      emit({ type: "repository", requestId, repository });
-      let decoded: { path?: unknown; commit?: unknown; error?: unknown };
-      try {
-        decoded = JSON.parse(
-          (await answer(requestId, signal ?? new AbortController().signal)).answer,
-        );
-      } catch (error) {
-        journalCaught(error, "runner-worker.addRepository.answer", null);
-        return refused;
-      }
-      if (typeof decoded.error === "string") return { text: decoded.error, isError: true };
-      const added = published().find(
-        (entry) =>
-          entry.repository === repository &&
-          entry.commit === decoded.commit &&
-          entry.path === decoded.path,
+  return async (input) => {
+    const parsed = RunnerRepositoryNameSchema.safeParse(input);
+    if (!parsed.success) return { text: "Pass repository as owner/name.", isError: true };
+    const repository = parsed.data;
+    const refused = { text: `Paws could not add ${repository}.`, isError: true };
+    if (copied.has(repository)) return done(repository);
+    if (
+      !asked.has(repository) &&
+      new Set([...asked, ...copied.keys()]).size >= RUNNER_HELPER_REPOSITORIES
+    )
+      return refused;
+    asked.add(repository);
+    const requestId = randomUUID();
+    emit({ type: "repository", requestId, repository });
+    let decoded: { path?: unknown; commit?: unknown; error?: unknown };
+    try {
+      decoded = JSON.parse(
+        (await answer(requestId, signal ?? new AbortController().signal)).answer,
       );
-      if (!added) return refused;
-      try {
-        copy(added);
-      } catch (error) {
-        journalCaught(error, "runner-worker.addRepository.copy", null);
-        return refused;
-      }
-      return done(repository);
-    },
+    } catch (error) {
+      journalCaught(error, "runner-worker.addRepository.answer", null);
+      return refused;
+    }
+    if (typeof decoded.error === "string") return { text: decoded.error, isError: true };
+    const added = published().find(
+      (entry) =>
+        entry.repository === repository &&
+        entry.commit === decoded.commit &&
+        entry.path === decoded.path,
+    );
+    if (!added) return refused;
+    try {
+      copy(added);
+    } catch (error) {
+      journalCaught(error, "runner-worker.addRepository.copy", null);
+      return refused;
+    }
+    return done(repository);
   };
 }
 
@@ -703,7 +685,6 @@ export interface RunnerWorkerResult {
   text?: string;
   replies?: string[];
   startWork?: string;
-  probe?: RunnerProbeResult;
   look?: RunnerLookResult;
   login?: {
     agent: string;
@@ -1176,9 +1157,7 @@ async function executeParsedCommand(
   }
   const repository = command.type === "run" || command.type === "review" || checks;
   const talk = command.type === "helper" ? command.conversation : undefined;
-  const probeWrite = command.type === "helper" ? command.probe : undefined;
   const look = command.type === "helper" ? command.look : undefined;
-  let probeMain: string | undefined;
   const phase =
     repository && options.resume !== true
       ? startPhaseClock({
@@ -1199,7 +1178,7 @@ async function executeParsedCommand(
   };
   if (
     ![options.outputDirectory, options.workRoot, options.home].every(isAbsolute) ||
-    (repository || !!probeWrite || !!look) !== (options.repositoryBundle !== undefined) ||
+    (repository || !!look) !== (options.repositoryBundle !== undefined) ||
     (options.repositoryBlobs !== undefined && !repository)
   )
     throw new Error("Invalid runner worker configuration");
@@ -1581,11 +1560,9 @@ async function executeParsedCommand(
           .split("\n")
           .filter(Boolean))
           await invokeGit(["-C", worktree, "update-ref", "-d", ref]);
-    } else if (probeWrite) {
-      probeMain = await checkoutProbeWorktree(options.repositoryBundle!, worktree, invokeGit);
     } else if (look) {
       const { repositoryBundle } = options;
-      await checkoutProbeWorktree(repositoryBundle!, worktree, invokeGit, look.commit);
+      await checkoutLookWorktree(repositoryBundle!, worktree, invokeGit, look.commit);
     } else if (talk) {
       let info;
       try {
@@ -1599,19 +1576,14 @@ async function executeParsedCommand(
       mkdirSync(worktree, { mode: 0o700 });
     }
     if (repository) await excludeInputs(worktree, INPUT_DIRECTORY);
-    const repositories = commandRepositories(
+    const addRepository = runRepositories(
       command,
       emit,
       options.answer,
       options.signal,
-      command.type === "run" ? addedRepositoriesRoot(options.workRoot, job.executionId) : worktree,
+      addedRepositoriesRoot(options.workRoot, job.executionId),
       options.helperRepositories,
     );
-    try {
-      repositories.preload();
-    } catch (error) {
-      journalCaught(error, "runner-worker.preload", null);
-    }
     let inputFiles = options.inputs?.inputFiles ?? [];
     if (command.type === "run" || command.type === "review") {
       const descriptors = command.inputFiles ?? [];
@@ -2101,14 +2073,8 @@ async function executeParsedCommand(
             },
           }
         : {}),
-      hostAccess:
-        !provider &&
-        !(
-          command.type === "helper" &&
-          ["probe_distill", "probe_write", "consult"].includes(command.purpose)
-        ),
+      hostAccess: !provider && !(command.type === "helper" && command.purpose === "probe_distill"),
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
-      ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
       env: agentEnv,
       agentSecretEnv: envByTarget.agent,
@@ -2138,7 +2104,7 @@ async function executeParsedCommand(
               ...(databaseTurn ? { model: databaseTurn.model(command.profile.model) } : {}),
             },
       role: command.type === "review" ? "reviewer" : "implementer",
-      readOnly: command.type !== "run" && !probeWrite && !look,
+      readOnly: command.type !== "run" && !look,
       ...(look
         ? {
             timeoutMs: Math.max(
@@ -2201,7 +2167,7 @@ async function executeParsedCommand(
         : {}),
       ...commandTools(command, emit, options.answer, options.signal),
       ...(looking ? { hostTools: looking.tools } : {}),
-      ...(repositories.addRepository ? { addRepository: repositories.addRepository } : {}),
+      ...(addRepository ? { addRepository } : {}),
       captureReply: command.type === "review" || (command.type === "helper" && !look),
       prepareOnly: !repository && command.type !== "helper",
       itemId: repository ? command.itemId : (talk?.itemId ?? job.executionId),
@@ -3053,26 +3019,6 @@ async function executeParsedCommand(
     };
     if (command.type === "helper") result.text = reviewText;
     if (looked) result.look = looked;
-    if (probeWrite && !run.errorMessage)
-      try {
-        probeMain ??= (
-          await invokeGit(["-C", worktree, "rev-parse", "--verify", "refs/remotes/origin/main"])
-        ).trim();
-        result.probe = await probeOutcome({
-          worktree,
-          fetched: probeMain,
-          path: probeWrite.path,
-          text: reviewText,
-          git: invokeGit,
-        });
-      } catch (error) {
-        run.errorMessage = workerFailure(
-          "verify",
-          error,
-          undefined,
-          agentKeys(agentEnv.HOME ?? home),
-        );
-      }
     if (sentReplies.length) result.replies = sentReplies.map((text) => redaction.text(text));
     if (startWorkPlan) result.startWork = redaction.text(startWorkPlan);
     if (command.type === "login_check") {
@@ -3314,7 +3260,6 @@ async function executeParsedCommand(
               text: true,
               replies: true,
               startWork: true,
-              probe: true,
               look: true,
             })
               .strip()
@@ -3575,11 +3520,9 @@ export async function runRunnerWorker(options: {
             ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
             : {}),
         }
-      : job.command.type === "helper" && job.command.repositories
-        ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
-        : job.command.type === "helper" && (job.command.probe || job.command.look)
-          ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
-          : {}),
+      : job.command.type === "helper" && job.command.look
+        ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
+        : {}),
     outputDirectory,
     workRoot: options.workRoot,
     home: options.home,

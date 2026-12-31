@@ -344,8 +344,7 @@ export function createRunnerHelpers(options: {
         if (!runnerAccountEchoed(command, parsed))
           throw new Error("Runner helper result account does not match its command");
         if (command.purpose !== "conversation") return { duplicate: row.result !== null };
-        if (parsed.probe || parsed.look)
-          throw new Error("Runner helper result probe does not match its command");
+        if (parsed.look) throw new Error("Runner helper result does not match its command");
         const payload = JSON.stringify(parsed);
         if (
           row.result !== null ||

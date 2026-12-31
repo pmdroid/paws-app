@@ -20,6 +20,7 @@ import {
 import { finishRunnerExecutionUsageSteps, runnerExecutionReceiptSteps } from "./runners";
 import { markRunSteps } from "./runs";
 import { stopTurnSteps, TURN_TIME_LIMIT } from "./turn-executions";
+import { workExecutionSteps } from "./work-executions";
 
 export const RUNNER_EXECUTION = "runner";
 
@@ -88,20 +89,9 @@ export function runnerAnswer(at: RunnerExecutionResult, result: RunnerResult): E
 const savedAnswer = (at: RunnerExecutionResult, saved: string) =>
   runnerAnswer(at, RunnerResultSchema.parse(JSON.parse(saved)));
 
-function* purposeSteps(q: Q, executionId: string) {
-  const { workExecution: w } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ itemId: w.itemId, purpose: w.purpose })
-      .from(w)
-      .where(eq(w.executionId, executionId)),
-  );
-  return row ?? null;
-}
-
 /* Invariant: Only a turn has work to save. A check or a review ends at once. */
 export function* runnerExecutionStopSteps(q: Q, row: Execution, now: number): Steps<number | null> {
-  if ((yield* purposeSteps(q, row.id))?.purpose !== "implement") return null;
+  if ((yield* workExecutionSteps(q, row.id))?.purpose !== "implement") return null;
   const work = yield* executionRunnerWorkSteps(q, row.id);
   return work && work.expiresAt > now ? yield* stopTurnSteps(q, work.runId, now) : null;
 }
@@ -118,7 +108,8 @@ export function* runnerExecutionDueSteps(
   if (!work) return null;
   const saved = yield* runnerResultForCommandSteps(q, work, work.commandId);
   if (saved !== null) return savedAnswer(work, saved);
-  if ((yield* purposeSteps(q, row.id))?.purpose === "implement") return { stop: TURN_TIME_LIMIT };
+  if ((yield* workExecutionSteps(q, row.id))?.purpose === "implement")
+    return { stop: TURN_TIME_LIMIT };
   const without = yield* timeWithoutPawsSteps(q, work.sentAt, now);
   const later = Math.min(work.sentAt + row.limitMs + without, work.expiresAt);
   return later > now ? { later } : null;
@@ -129,7 +120,7 @@ export function* runnerExecutionDueSteps(
  */
 export function* runnerExecutionOverSteps(q: Q, row: Execution, now: number): Steps<void> {
   const work = yield* executionRunnerWorkSteps(q, row.id);
-  const own = yield* purposeSteps(q, row.id);
+  const own = yield* workExecutionSteps(q, row.id);
   if (work) {
     const { runId, generation, runnerId } = work;
     const saved = yield* runnerResultForCommandSteps(q, work, work.commandId);

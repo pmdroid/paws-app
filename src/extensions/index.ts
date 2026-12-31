@@ -41,7 +41,7 @@ import { createServers, failure, type AgentScope, type Used } from "./servers";
 export { bounded } from "./bounded";
 export { cutAnswer } from "./own-tools";
 export { createPluginIssues } from "./issues";
-export type { CreateIssue, OwnExtensions, Owner, Place, StartWorkflows } from "./own";
+export type { CreateIssue, OwnExtensions, Owner, StartWorkflows } from "./own";
 export type { RequestPlugin, SignedInRequests } from "./signed-in";
 export type { OwnEvent } from "./own-events";
 

@@ -131,4 +131,3 @@ export function createWorkflows(options: WorkflowOptions) {
     },
   };
 }
-export type Workflows = ReturnType<typeof createWorkflows>;

@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { runAgent, type RunAgentResult } from "../src/acp";
+import type { RunAgentResult } from "../src/acp";
 import { FakeClock, JOB_KIND, repositoryIdOf, RunnerCapacityWait, type Clock } from "../src/core";
 import {
   JobLoop,
@@ -99,7 +99,6 @@ async function fixture(runners: number, count: number, beforeAssignment?: () => 
     remoteExecution: {
       dispatchOnAssignment: true,
       agentForItem: (itemId) => (input) => agent({ ...input, itemId }),
-      agentForSession: () => runAgent,
     },
   });
   const controller = new AbortController();

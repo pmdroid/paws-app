@@ -46,7 +46,6 @@ test("without a key, new work starts without sending a command to the runner hel
     },
     remoteExecution: {
       slotFree: async () => !intake,
-      agentForSession: (_sessionId, purpose) => failing(purpose),
       agentForItem: () => failing("work"),
     },
   });

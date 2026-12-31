@@ -1,17 +1,14 @@
-import { findFile } from "../configuration";
 import {
   emitJobReady,
   lockNewestWorkflowRunSteps,
   workflowFilesSteps,
   workflowTeamsSteps,
   type Db,
-  type WorkflowFileRow,
 } from "../db";
 import { journalCaught } from "../journal";
 import type { Event } from "../plugins";
 import { problems, type Definition, type Kit } from "./definition";
-import { FOLDER } from "./files";
-import { takenOf } from "./reading";
+import { foundFiles } from "./reading";
 import { checkedGives } from "./results";
 import { beginSteps, fits, type With } from "./runner";
 import { due, type Schedule } from "./schedule";
@@ -28,14 +25,11 @@ type Ready = Readonly<{
 
 /* Invariant: The files that may start a run now: right once, allowed for their team, and with every part installed. */
 async function readyFiles(store: Db, workspaceId: string, kit: Kit): Promise<Ready[]> {
-  const { rows, teams } = await store.run(function* (q) {
-    const held: WorkflowFileRow[] = yield* workflowFilesSteps(q, workspaceId);
-    return { rows: held, teams: yield* workflowTeamsSteps(q, workspaceId) };
+  const files = await store.run(function* (q) {
+    const rows = yield* workflowFilesSteps(q, workspaceId);
+    return foundFiles(rows, yield* workflowTeamsSteps(q, workspaceId));
   });
-  const taken = takenOf(rows);
-  const byName = Object.fromEntries(teams.map(({ name, ...team }) => [name, team]));
-  return rows.flatMap(({ workflow, commit, createdAt }) => {
-    const found = findFile(FOLDER, taken, byName, workflow);
+  return files.flatMap(({ row: { commit, createdAt }, found }) => {
     if (found.kind === "none") return [];
     const { id, team, value } = found.file;
     const definition = value as Definition;

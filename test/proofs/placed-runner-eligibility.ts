@@ -175,7 +175,7 @@ export default {
           runnerId: full,
           runnerFence: 0,
           sessionGeneration: 0,
-          purpose: "probe_write",
+          purpose: "probe_distill",
           envelope: {},
           expiresAt: NOW + 900_000,
         }),

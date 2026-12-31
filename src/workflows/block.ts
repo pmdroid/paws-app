@@ -10,8 +10,6 @@ import {
   mergeExecutionSteps,
   openFlowSteps,
   pullExecutionSteps,
-  retryExecutionSteps,
-  startExecutionSteps,
   workStartSteps,
   type Q,
   type Steps,
@@ -23,6 +21,7 @@ import type { Merged, Work } from "../plugins";
 import { reviseWorkSteps, startWorkSteps, type StartRefusal } from "../work-start";
 import type { z } from "zod";
 import { decidersOf, personRefusalSteps } from "./access";
+import { askStepSteps } from "./ask";
 import { list } from "./definition";
 import type { Run } from "./runner";
 
@@ -149,19 +148,10 @@ export function* followItemSteps(q: Q, run: Run, now: number): Steps<Run> {
 
 /* Why: Paws can know that a pull request is merged without the commit. The code host is asked only when a step needs it. */
 export function* askMergedSteps(q: Q, run: Run, id: string, now: number): Steps<Run> {
-  const row = run.steps[id]!;
   const input: MergedInput = { run: run.id, step: id, itemId: run.itemId! };
-  const execution = row.execution
-    ? yield* retryExecutionSteps(q, row.execution, row.by ?? null, now, input)
-    : yield* startExecutionSteps(
-        q,
-        {
-          ...{ workspaceId: run.workspaceId, team: run.team, kind: MERGED, input },
-          ...{ key: `workflow:${run.id}:${id}`, changes: false, allowedBy: null },
-          limitMs: LIMIT_MS,
-        },
-        now,
-      );
+  const allowedBy = run.steps[id]!.by ?? null;
+  const ask = { kind: MERGED, input, changes: false, allowedBy, limitMs: LIMIT_MS };
+  const execution = yield* askStepSteps(q, run, id, ask, now);
   return withRows(run, { [id]: { state: "running", execution } });
 }
 

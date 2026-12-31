@@ -121,7 +121,6 @@ function orchestrator(db: Db, clock: FakeClock) {
     remoteExecution: {
       dispatchOnAssignment: true,
       agentForItem: () => unexpectedAgent,
-      agentForSession: () => unexpectedAgent,
     },
     ownerHasRunner: (q, itemId, use, now) =>
       itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),

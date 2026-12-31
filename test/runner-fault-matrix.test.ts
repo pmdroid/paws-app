@@ -673,9 +673,6 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
         return { command: "/forbidden-local-agent", args: [] };
       },
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture does not request a routing helper");
-        },
         agentForItem(itemId) {
           return async (options: RunAgentOptions): Promise<RunAgentResult> => {
             if (options.role === "implementer")

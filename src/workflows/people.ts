@@ -14,7 +14,7 @@ import {
   type WorkflowRunLine as StoredLine,
 } from "../db";
 import { canStartWork } from "../workspace";
-import { personRefusalSteps, seenRunsSteps, seesRunSteps, waitingForSteps } from "./access";
+import { seenRunsSteps, seesRunSteps, waitingForSteps } from "./access";
 import type { Definition } from "./definition";
 import {
   askedOf,
@@ -35,6 +35,7 @@ import {
   personSteps,
   retry,
   write,
+  type How,
   type Run,
   type With,
 } from "./runner";
@@ -49,8 +50,6 @@ export type RunsAsked = Readonly<{
   after?: Pick<StoredLine, "id" | "waits"> | undefined;
 }>;
 
-type How = Parameters<typeof personSteps>[4];
-/* Invariant: A string is why Paws can't do it. */
 function* howSteps(
   q: Q,
   context: With,
@@ -157,13 +156,11 @@ export function createPeople(options: PeopleOptions) {
         const run = yield* lockWorkflowRunSteps<Definition>(q, runId);
         if (run?.workspaceId !== workspaceId || !(yield* seesRunSteps(q, run, userId))) return null;
         if (run.revision !== press.seen) return { kind: "changed" as const };
-        const refusal = (tx: Q, held: Run) => personRefusalSteps(tx, held, userId);
-        const no = yield* refusal(q, run);
-        if (no) return { kind: "refused" as const, reason: no };
-        const how = yield* howSteps(q, context, viewer, run, own, press);
-        if (typeof how === "string") return { kind: "refused" as const, reason: how };
         const who = { workspaceId, runId, by: userId, seen: press.seen };
-        return yield* personSteps(q, context, who, refusal, how);
+        return yield* personSteps(q, context, who, function* (tx, held) {
+          const how = yield* howSteps(tx, context, viewer, held, own, press);
+          return typeof how === "string" ? how : yield* how(tx, held);
+        });
       });
       if (!did || did.kind === "refused") return did;
       if (did.kind === "saved") emitJobReady(store);
@@ -172,4 +169,3 @@ export function createPeople(options: PeopleOptions) {
     },
   };
 }
-export type People = ReturnType<typeof createPeople>;

@@ -109,9 +109,6 @@ function orchestratorFor(db: Db, extra: Partial<Parameters<typeof attachOrchestr
 }
 
 const remoteExecution: NonNullable<Parameters<typeof attachOrchestrator>[0]["remoteExecution"]> = {
-  agentForSession: () => async () => {
-    throw new Error("unused");
-  },
   agentForItem: () => async () => {
     throw new Error("unused");
   },

@@ -130,7 +130,6 @@ async function fixture(kind?: (asked: Execution[]) => Kind, found: () => string 
       verifyStages: [{ plugin: { ...scan, definition: { ...scan.definition, tools: [scanner] } } }],
       remoteExecution: {
         agentForItem: () => cloneRunnerPg(repository, runAgent, db),
-        agentForSession: () => runAgent,
         async readCommand(result) {
           expect(result).toEqual(at);
           const said = found();

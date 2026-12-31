@@ -23,7 +23,6 @@ import { setJournalSink } from "../src/journal";
 import type { InstalledExtension } from "../src/plugin-packages";
 import type { Event } from "../src/plugins";
 import { createWorkflows, WORKFLOWS_FOLDER, type WorkflowOptions } from "../src/workflows";
-import { personRefusalSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
 import {
   again,
@@ -245,7 +244,7 @@ export async function workflowWorld(
     const steps = Object.fromEntries(Object.entries(rows).map(([one, row]) => [one, row.state]));
     return { state, steps, rows };
   };
-  type How = (context: With, by: string) => Parameters<typeof personSteps>[4];
+  type How = (context: With, by: string) => Parameters<typeof personSteps>[3];
   const press = async (
     how: How,
     { by = "member", id, seen }: { by?: string; id?: string; seen?: number } = {},
@@ -253,15 +252,7 @@ export async function workflowWorld(
     const { id: runId, workspaceId, revision } = await run(id);
     const context = await first.service.contextOf(workspaceId);
     const who = { workspaceId, runId, by, seen: seen ?? revision };
-    const came = await db.transaction((q) =>
-      personSteps(
-        q,
-        context,
-        who,
-        (tx, held) => personRefusalSteps(tx, held, by),
-        how(context, by),
-      ),
-    );
+    const came = await db.transaction((q) => personSteps(q, context, who, how(context, by)));
     return came.kind === "saved" ? "saved" : came.reason;
   };
   type Who = Parameters<typeof press>[1];

@@ -22,9 +22,6 @@ export async function probeExecutionChanges(
   let portJoined = false;
   let cancelReceipts = 0;
   const remote = {
-    agentForSession: () => {
-      throw new Error("Unexpected helper call");
-    },
     agentForItem:
       () =>
       async (options: RunAgentOptions): Promise<RunAgentResult> => {

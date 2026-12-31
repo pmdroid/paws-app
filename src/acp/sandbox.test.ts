@@ -269,7 +269,7 @@ test("a helper unit's cleanup stops the unit without blocking the event loop", a
 });
 
 test.skipIf(!sandbox)(
-  "a probe_write unit can write only under .agents/probes",
+  "a sandboxed unit can write only under .agents/probes",
   async () => {
     const { output, paths } = await inUnit(
       ({ worktree }) =>
@@ -307,7 +307,7 @@ function probeTree() {
   return { root, worktree, outside };
 }
 
-test("a probe_write sandbox refuses a writable path through a repository symlink", () => {
+test("a sandbox refuses a writable path through a repository symlink", () => {
   const { root, worktree, outside } = probeTree();
   symlinkSync(outside, join(worktree, ".agents"));
   expect(() =>

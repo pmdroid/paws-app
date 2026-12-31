@@ -14,7 +14,6 @@ import {
 import { registerExecutions } from "../src/executions";
 import { contract, Merged, one, step, Work, type WorkflowKit } from "../src/plugins";
 import { createWorkflows, type WorkflowOptions } from "../src/workflows";
-import { personRefusalSteps } from "../src/workflows/access";
 import type { Definition } from "../src/workflows/definition";
 import { close, decide, personSteps, retry, type Run } from "../src/workflows/runner";
 import { startWorkFromIssue } from "../src/work-start";
@@ -175,7 +174,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     how: (
       run: Run,
       context: Awaited<ReturnType<typeof main.workflows.contextOf>>,
-    ) => Parameters<typeof personSteps>[4],
+    ) => Parameters<typeof personSteps>[3],
     seen?: number,
   ) => {
     const run = await runOf(key);
@@ -185,7 +184,6 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         q,
         context,
         { workspaceId: "workspace", runId: run.id, by, seen: seen ?? run.revision },
-        (tx, current) => personRefusalSteps(tx, current, by),
         how(run, context),
       ),
     );

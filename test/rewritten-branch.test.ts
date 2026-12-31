@@ -54,9 +54,6 @@ for (const [answer, restartFrom, kind] of [
       repositories: [{ owner: "acme", repo: "widgets", remoteUrl: layout.bare }],
       retryBaseMs: 10,
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture does not request a routing helper");
-        },
         agentForItem: (itemId) => async (options: RunAgentOptions) => {
           if (options.prepareOnly) return runAgent(options);
           const checkpoint = (await getWorkItem(db, itemId))?.checkpoint;

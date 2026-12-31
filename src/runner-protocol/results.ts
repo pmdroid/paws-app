@@ -3,7 +3,6 @@ import { RunnerAccountSchema } from "./accounts";
 import { RunnerArtifactSchema } from "./artifacts";
 import { RUNNER_HANDOVER_FAILURES } from "./commands";
 import { HostToolArgumentsSchema } from "./host-tools";
-import { RunnerProbeResultSchema } from "./probes";
 
 export const RUNNER_RESULT_BODY_LIMIT = 1_048_576;
 const resultMetadataBudget = 131_072;
@@ -158,7 +157,6 @@ export const RunnerHelperResultSchema = RunnerResultSchema.omit({
     ),
   replies: z.array(z.string().min(1).max(4000)).min(1).max(5).optional(),
   startWork: z.string().min(1).max(4000).optional(),
-  probe: RunnerProbeResultSchema.optional(),
   look: RunnerLookResultSchema.optional(),
 });
 

@@ -21,7 +21,6 @@ export default {
   summary: "A 200-minute in-turn check leaves the implementation budget available for agent work.",
   clock: { now: () => wallTime, mono: () => mono },
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: (itemId) =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },
