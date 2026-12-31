@@ -1,0 +1,46 @@
+title: Incident
+trigger:
+  - use: sentry/issue
+    with: { project: checkout }
+steps:
+  size:
+    use: workflows/route
+    takes: { report: trigger }
+    with:
+      ways: { urgent: [high] }
+  open:
+    use: incidents/open
+    when: size.urgent
+    takes: { report: size }
+    with: { about: checkout }
+  update:
+    use: workflows/answer
+    takes: { report: size, notes: [open] }
+    with: { instructions: Write an update for our customers. Two sentences. }
+  check:
+    use: paws/decision
+    takes: { show: update }
+    with:
+      choices: { post: Post it, nothing: Don't post }
+  post:
+    use: incidents/post
+    when: check.post
+    takes: { message: check }
+  plan:
+    use: workflows/plan
+    when: size.other
+    takes: { report: size }
+  decide:
+    use: paws/decision
+    takes: { show: plan }
+    with:
+      choices: { go: Start work, save: Save for later, nothing: Nothing to do }
+  start:
+    use: paws/start-work
+    when: decide.go
+    takes: { proposal: decide }
+  save:
+    use: paws/save-work
+    when: decide.save
+    takes: { proposal: decide }
+repositories: [acme/commerce]
