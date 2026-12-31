@@ -46,6 +46,7 @@ import {
   runnerAccountEchoed,
   withRejectedFields,
   type RunnerCommand,
+  type RunnerProfile,
   type RunnerResult,
 } from "../runner-protocol";
 import { RunnerWorkFencedError, runnerFailureStatus, type RunnerWork } from "../runner-work";
@@ -68,6 +69,18 @@ function followUpsSupported(version: string | null): boolean {
   return major > 0 || minor > 1 || (minor === 1 && patch >= 12);
 }
 
+/* Invariant: Settles the account, the model and the usage of an agent's turn, in the transaction that saves its answer. */
+export type SettleTurnSteps = (
+  q: Q,
+  ended: {
+    commandId: string;
+    runnerId: string;
+    profile: RunnerProfile;
+    result: RunnerResult;
+    finishedAt: number;
+  },
+) => Steps<unknown>;
+
 const QUESTION_TYPES = RUNNER_QUESTION_EVENT_TYPES;
 
 type ResultCommand = Extract<RunnerCommand, { type: "run" | "checks" | "review" }>;
@@ -83,6 +96,7 @@ export function* recordRunnerResultSteps(
     payload: string;
     at: number;
     incrementUsage?: MetricsRecorder["incrementCounter"];
+    settleTurnSteps?: SettleTurnSteps;
   },
 ) {
   const { command, result, at } = input;
@@ -132,6 +146,11 @@ export function* recordRunnerResultSteps(
   }
   const executionId = yield* runExecutionSteps(q, input.runId);
   if (executionId === null) return { woke, drained };
+  if (command.type !== "checks" && input.settleTurnSteps)
+    yield* input.settleTurnSteps(q, {
+      ...{ commandId: command.id, runnerId: input.runnerId, profile: command.profile, result },
+      finishedAt: at,
+    });
   const sent = { runId: input.runId, generation: input.generation, commandId: command.id };
   yield* answerExecutionSteps(q, executionId, command.id, runnerAnswer(sent, result), at);
   return { woke: true, drained };
@@ -142,6 +161,7 @@ export function createRunnerResults(options: {
   work: RunnerWork;
   now?: () => number;
   incrementUsage?: MetricsRecorder["incrementCounter"];
+  settleTurnSteps?: SettleTurnSteps;
 }) {
   const { store, work } = options;
   const now = options.now ?? Date.now;
@@ -233,6 +253,7 @@ export function createRunnerResults(options: {
         ({ woke, drained } = yield* recordRunnerResultSteps(q, {
           ...{ runnerId: input.runnerId, runId: input.runId, generation: input.generation },
           ...{ command, result, payload, at: now(), incrementUsage: options.incrementUsage },
+          settleTurnSteps: options.settleTurnSteps,
         }));
         return { duplicate: false };
       });

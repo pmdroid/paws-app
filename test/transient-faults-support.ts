@@ -39,7 +39,7 @@ import { LinearRateLimitError } from "../packages/plugin-linear/src/linear";
 
 import { createFakeGitHub, type GitHubClient } from "../packages/plugin-github/src/github";
 
-import { UsageLimitPause } from "../src/runner-backend";
+import { UsageLimitPause } from "../src/executions";
 
 import { and, eq, inArray } from "drizzle-orm";
 

@@ -42,7 +42,7 @@ import {
   savedRunnerCommand,
 } from "../runner-protocol";
 import { currentRepositoryCommandSteps } from "../runner-repository-commands";
-import { recordRunnerResultSteps } from "../runner-results";
+import { recordRunnerResultSteps, type SettleTurnSteps } from "../runner-results";
 
 export type RunScope = (q: Q, runId: string, workspaceId: string) => Steps<unknown>;
 export type PublishReceipt = (
@@ -197,6 +197,7 @@ export function publishBundleHandler(
   publish: PublishReceipt,
   scope: RunScope,
   now: () => number = Date.now,
+  settleTurnSteps?: SettleTurnSteps,
 ) {
   return async (job: Job, context: JobContext): Promise<void> => {
     const { receiptId } = (job.payload ?? {}) as Partial<PublishBundlePayload>;
@@ -251,7 +252,8 @@ export function publishBundleHandler(
         const outcome = candidate.outcome as object;
         const result = RunnerResultSchema.parse({ ...outcome, candidateSha: published });
         const { runId, generation } = candidate;
-        const input = { runId, generation, runnerId: still.runnerId, command: still.command };
+        const { runnerId, command } = still;
+        const input = { runId, generation, runnerId, command, settleTurnSteps };
         const payload = JSON.stringify(result);
         return {
           ...(yield* recordRunnerResultSteps(q, { ...input, result, payload, at: now() })),

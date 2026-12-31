@@ -29,11 +29,12 @@ import { createRunnerArtifactStore } from "../src/runner-artifacts";
 import { createCheckPlacement } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
+import { createRunnerPlacement } from "../src/runner-placement";
 import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
 import { serverPostgres, tempStore } from "./pglite";
-import { seed } from "./pglite-fixtures";
+import { bindFixtureAccounts, offerFixtureModels, seed } from "./pglite-fixtures";
 
 export const HEAD = "b".repeat(40);
 export const NEXT_HEAD = "c".repeat(40);
@@ -139,9 +140,23 @@ export async function workExecutionFixture(
   const runnerId = await addRunner("vm");
   const { item, run } = await addItem("item", runnerId);
 
+  /* Why: A turn of an agent needs a runner that has the agent and an account that is signed in on it. */
+  async function addAgent(agent: string, to = runnerId) {
+    await seed(db, (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: to, agent }));
+    await seed(db, (q) =>
+      q.orm.update(q.t.runner).set({ lastSeenAt: now() }).where(eq(q.t.runner.id, to)),
+    );
+    await bindFixtureAccounts(db, to, agent);
+    await offerFixtureModels(db, to, agent, ["model"]);
+  }
+
   function plane(name: string) {
     const work = createRunnerWork({ store: db, eventKey: Buffer.alloc(32, 7), now });
-    const results = createRunnerResults({ store: db, work, now });
+    const placement = createRunnerPlacement({ store: db, now });
+    const results = createRunnerResults({
+      ...{ store: db, work, now },
+      settleTurnSteps: (q, ended) => placement.finishedSteps(q, ended),
+    });
     const artifacts = createRunnerArtifactStore({ root: join(root, "files"), work });
     const repositoryChecks = {
       place: createCheckPlacement({ store: db, now }),
@@ -149,7 +164,9 @@ export async function workExecutionFixture(
       ...checks,
     };
     const kinds = {
-      runner: createRunnerKind({ store: db, work: async () => work, repositoryChecks, now }),
+      runner: createRunnerKind({
+        ...{ store: db, work: async () => work, placement, repositoryChecks, now },
+      }),
     };
     return {
       ...{ work, results, artifacts },
@@ -177,7 +194,7 @@ export async function workExecutionFixture(
 
   return {
     ...{ db, clock, root, workspaceId: workspace.id, userId, repository },
-    ...{ item, run, runnerId, main, plane, addRunner, addItem, read, workOf, commands },
+    ...{ item, run, runnerId, main, plane, addRunner, addAgent, addItem, read, workOf, commands },
     ask(position: number | string, more: Partial<WorkAsk> = {}, itemId = item.id) {
       const input: RunnerAsk = { command: scan };
       return db.transaction((q) =>

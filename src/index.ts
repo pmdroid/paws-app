@@ -84,6 +84,7 @@ import {
   readRunnerCommand,
   Refused,
   registerExecutions,
+  restoreForRun,
 } from "./executions";
 import { parseRuntimeFiles, RUNTIME_FILES } from "./runtimes";
 import { createWorkflows, createWorkflowsRoute, WORKFLOWS_FOLDER } from "./workflows";
@@ -539,7 +540,6 @@ import {
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
-  restoreForRun,
   stageCheckSecrets,
 } from "./runner-backend";
 
@@ -1413,6 +1413,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
   });
   const runnerServiceOptions = (root: string): RunnerServiceOptions => ({
     renewSignIn: (id: string) => agentAuth.renew(id),
+    settleTurnSteps: (q, ended) => placement.finishedSteps(q, ended),
     providerPilot: {
       ...agentPrograms,
       credentials: { refresh: (id: string) => agentAuth.refresh(id) },
@@ -2781,8 +2782,12 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             if (!receipt) throw new RunBundleCorruptError("The stored bundle is unavailable.");
             await publishBundle(receipt, { bundles, ...target });
           };
-          await publishBundleHandler(store, publish, (q, runId, workspaceId) =>
-            authority.work.scopeSteps(q, runId, workspaceId),
+          await publishBundleHandler(
+            store,
+            publish,
+            (q, runId, workspaceId) => authority.work.scopeSteps(q, runId, workspaceId),
+            Date.now,
+            (q, ended) => placement.finishedSteps(q, ended),
           )(job, context);
         },
         60 * 60_000,
@@ -3319,6 +3324,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const runnerKind = createRunnerKind({
         store,
         work: async () => (await runnerReady)?.work,
+        placement,
         repositoryChecks: {
           place: createCheckPlacement({ store, placement }),
           inputs: async (itemId, to, signal) => {

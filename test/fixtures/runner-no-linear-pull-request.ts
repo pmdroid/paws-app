@@ -170,7 +170,6 @@ spyOn(loop, "attachOrchestrator").mockImplementation((options) => {
         throw new Error("Unexpected routing helper");
       },
       cancelItem: (id) => backend.cancelItem(id),
-      runInProgress: async (id) => backend.runInProgress(id),
     },
     launch() {
       return { command: "/forbidden-local-agent", args: [] };

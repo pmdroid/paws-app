@@ -55,7 +55,7 @@ function closeoutRunner(options: {
       .agent(itemId)({
         ...{ role: "reviewer", itemId: itemPathId(item), runId: `review-${id}`, prompt, pawsRoot },
         worktreePath: join(pawsRoot, "worktrees", itemPathId(item)),
-        profile: { agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}) },
+        profile: { agent, model, effort } as RunAgentOptions["profile"],
         ...{ checkpoint: false, readOnly: true, timeoutMs: limitMs },
         ...(reviewCommand ? { reviewCommand } : {}),
         mainSha: repository.mainSha ?? repository.baseSha,

@@ -3,6 +3,7 @@ import { DEFAULT_RUN_TIMEOUT_MS } from "../acp";
 import type { ReviewRequest } from "../closeout";
 import {
   agentFacts,
+  commandAccountSteps,
   dropWorkResultsSteps,
   emitJobReady,
   executionRunnerWorkSteps,
@@ -54,16 +55,33 @@ export function reviewTurns(
   async function again(last: Execution, ask: RunnerAsk): Promise<RunnerAsk | null> {
     // Why: The errors before a runner had the command are counted by the execution itself.
     if (last.dispatchId === null || last.number >= MOST_NUMBERS) return null;
-    const outcome = await store.run(function* (q) {
+    const receipt = await store.run(function* (q) {
       const at = yield* executionRunnerWorkSteps(q, last.id);
-      return at && (yield* runnerExecutionReceiptSteps(q, at.commandId, at.runnerId))?.outcome;
+      if (!at) return null;
+      const account = yield* commandAccountSteps(q, at.commandId);
+      return {
+        outcome: (yield* runnerExecutionReceiptSteps(q, at.commandId, at.runnerId))?.outcome,
+        place: account?.named ? account.bindingId : at.runnerId,
+      };
     });
-    const limited = outcome === "quota_exhausted";
-    const tries = (ask.after?.tries ?? 0) + (limited ? 0 : 1);
+    const limited = receipt?.outcome === "quota_exhausted";
+    const { exclude = [], after, ...turn } = ask.turn ?? {};
+    const tries = (after?.tries ?? 0) + (limited ? 0 : 1);
     if (tries >= TRIES) return null;
-    const reason = last.reason ?? NOT_FINISHED;
-    const startAt = last.endedAt! + (limited ? 0 : RETRY_MS[tries - 1]!);
-    return { ...ask, after: { number: last.number, reason, tries, startAt } };
+    const signedOut = receipt?.outcome === "auth_required" ? receipt.place : null;
+    return {
+      ...ask,
+      turn: {
+        ...turn,
+        exclude: [...exclude, ...(signedOut ? [signedOut] : [])],
+        after: {
+          execution: last.id,
+          reason: last.reason ?? NOT_FINISHED,
+          tries,
+          startAt: last.endedAt! + (limited ? 0 : RETRY_MS[tries - 1]!),
+        },
+      },
+    };
   }
 
   return {
@@ -131,7 +149,7 @@ export function reviewTurns(
         ...(base === head ? {} : { mainSha: base }),
       },
     };
-    return { command, ...(provider ? { provider } : {}), kept };
+    return { command, ...(provider ? { turn: { provider } } : {}), kept };
   }
 }
 
@@ -158,7 +176,8 @@ function contextOf(
   };
 }
 
-function questionOf({ command, provider, kept }: RunnerAsk): ReviewQuestion {
+function questionOf({ command, turn, kept }: RunnerAsk): ReviewQuestion {
+  const provider = turn?.provider;
   const { prompt, profile, reviewCommand } = command as ReviewCommand;
   return {
     prompt,
