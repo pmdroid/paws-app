@@ -90,10 +90,11 @@ export function browserSandboxArgs(
 function failureIn(output: string): { failed: "app" | "browser"; message: string } | undefined {
   try {
     const { failed, message } = JSON.parse(output) as Record<string, unknown>;
-    if ((failed === "app" || failed === "browser") && typeof message === "string")
-      return { failed, message };
+    const known = failed === "app" || failed === "browser";
+    return known && typeof message === "string" ? { failed, message } : undefined;
   } catch {
     // Why: Without a report from inside, the sandbox itself stopped.
+    return undefined;
   }
 }
 
