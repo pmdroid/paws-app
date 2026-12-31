@@ -1,29 +1,152 @@
 import {
+  getItemPullRequestSteps,
+  getWorkItemRepositorySteps,
   getWorkItemSteps,
+  inHostQueue,
+  leftHostQueueSteps,
   mergeExecutionSteps,
+  parkLeasedJob,
   type Db,
   type Job,
   type JobContext,
   type LeaveQueue,
 } from "../db";
-import type { ChangeRef, QueueEntry } from "../plugins";
+import { repositoryIdOf } from "../core";
+import { journalCaught } from "../journal";
+import type { QueueEntry } from "../plugins";
 import { acceptedCommitSteps } from "./accepted";
-import type { HostOf } from "./call";
+import { LOOK_MS, type HostOf } from "./call";
+import type { MergeContext } from "./orders";
+import type { MergeStep } from "./step";
+import { githubQueueWatch, retryDelay, type GitHubQueueWatch } from "./wait";
 
-/* Invariant: Asking twice changes nothing. Throws while the code host doesn't say that the pull request is out. */
-export async function leaveHostQueue(
+const STILL_IN =
+  "GitHub still has the pull request in its merge queue. Paws takes it out before it goes on.";
+const NO_ANSWER =
+  "GitHub doesn't say whether the pull request left its merge queue. Paws asks again before it goes on.";
+
+/* Invariant: `queued` means that the code host may still merge it, also when it gave no answer. */
+export type LeftQueue =
+  | Exclude<QueueEntry, { state: "queued" }>
+  | { state: "queued"; message: string };
+
+async function askQueue(
+  what: "read" | "leave",
   hostOf: HostOf,
-  { repository, number }: ChangeRef,
-  signal: AbortSignal,
-): Promise<QueueEntry["state"]> {
-  const left = await hostOf(repository)?.mergeQueue?.leave({ repository, number }, { signal });
-  if (left?.known === false) throw new Error(left.reason);
-  return left?.value.state ?? "not_queued";
+  { work, repository, number }: LeaveQueue,
+  signal?: AbortSignal,
+): Promise<LeftQueue> {
+  const limit = AbortSignal.timeout(LOOK_MS);
+  try {
+    const host = hostOf(repository);
+    if (host && !host.mergeQueue) return { state: "not_queued" };
+    const call = { signal: signal ? AbortSignal.any([signal, limit]) : limit };
+    const answer = await host?.mergeQueue?.[what]({ repository, number }, call);
+    if (answer?.known)
+      return answer.value.state === "queued"
+        ? { state: "queued", message: STILL_IN }
+        : answer.value;
+  } catch (error) {
+    signal?.throwIfAborted();
+    journalCaught(error, "merge.askQueue", work);
+  }
+  return { state: "queued", message: NO_ANSWER };
 }
 
-export function leaveQueueHandler(store: Db, hostOf: HostOf) {
+/* Security: The only way out of the code host's merge queue. The work may go on only after an answer other than `queued`.
+ * Asking twice changes nothing.
+ */
+export async function leaveHostQueue(
+  store: Db,
+  hostOf: HostOf,
+  { work, repository, number }: LeaveQueue,
+  signal?: AbortSignal,
+): Promise<LeftQueue> {
+  const call = await store.run((q) => mergeExecutionSteps(q, work));
+  const left = await askQueue("leave", hostOf, { work, repository, number }, signal);
+  if (left.state !== "queued" && inHostQueue(call) && call.input.number === number)
+    await store.run((q) => leftHostQueueSteps(q, call));
+  return left;
+}
+
+type PullPlace = Readonly<{ repository: string; number: number; url: string | null }>;
+export type MergedPull = PullPlace & { commit: string };
+
+export type HostPlace = {
+  /* Invariant: Whether the code host may merge the pull request by itself now. */
+  readonly entered: boolean;
+  /* Invariant: The commit that Paws put in. Null when a person did. */
+  readonly head: string | null;
+  readonly payload: Record<string, unknown>;
+  /* Invariant: `entered` names a pull request that went in since. Null once it is surely out. Until then nothing may tell or do anything that needs it out. */
+  leave(entered?: PullPlace): Promise<MergeStep | null>;
+};
+
+export async function hostPlace(
+  { store, item, caps }: MergeContext,
+  given: unknown,
+  merged: (pull: MergedPull) => Promise<MergeStep>,
+): Promise<HostPlace | MergeStep> {
+  const { githubQueue: _, ...rest } = given as Record<string, unknown>;
+  const { call, pull, bound } = await store.run(function* (q) {
+    return {
+      call: yield* mergeExecutionSteps(q, item.id),
+      pull: yield* getItemPullRequestSteps(q, item.id),
+      bound: yield* getWorkItemRepositorySteps(q, item.id),
+    };
+  });
+  const sent = inHostQueue(call) ? call : null;
+  let at: PullPlace | null = sent
+    ? sent.input
+    : pull && bound
+      ? { repository: repositoryIdOf(bound), number: pull.pullNumber, url: pull.pullUrl }
+      : null;
+  let watch: GitHubQueueWatch | undefined = githubQueueWatch(given);
+  /* Why: The job may come from another turn than the one that put the pull request in or took it out. */
+  const unsure = watch?.queued ? call?.result && "left" in call.result : sent;
+  if (unsure && at) {
+    const { repository, number } = at;
+    const found = await askQueue("read", caps.hostOf, { work: item.id, repository, number });
+    if (found.state !== "queued" && sent) await store.run((q) => leftHostQueueSteps(q, sent));
+    if (found.state === "merged") return merged({ ...at, commit: found.commit });
+    if (found.state !== "queued") watch = undefined;
+    else if (!watch?.queued) watch = { queued: true };
+  }
+  return {
+    get entered() {
+      return watch?.queued === true;
+    },
+    head: sent?.input.head ?? null,
+    get payload() {
+      return watch ? { ...rest, githubQueue: watch } : rest;
+    },
+    async leave(entered) {
+      if (entered) {
+        at = entered;
+        watch ??= { queued: true };
+      }
+      if (!watch?.queued) return null;
+      if (!at) throw new Error("Paws doesn't know which pull request is in the merge queue.");
+      const { repository, number } = at;
+      const left = await leaveHostQueue(store, caps.hostOf, { work: item.id, repository, number });
+      if (left.state === "queued") {
+        const { message } = left;
+        return {
+          ...{ kind: "wait", reason: "leaving_queue", waitReason: "leaving_queue", message },
+          githubQueue: { ...watch, line: message },
+        };
+      }
+      watch = undefined;
+      return left.state === "merged" ? merged({ ...at, commit: left.commit }) : null;
+    },
+  };
+}
+
+/* Invariant: Never gives up, since nobody else takes the pull request out. */
+export function leaveQueueHandler(store: Db, hostOf: HostOf, now: () => number) {
   return async (job: Job, { signal }: Pick<JobContext, "signal">): Promise<void> => {
-    const { work, ...change } = job.payload as LeaveQueue;
+    const { tries = 0, ...change } = job.payload as LeaveQueue & { tries?: number };
+    const { work } = change;
     /* Why: Work that is back in the merge lane with the commit that it handed over decides there whether its pull request stays.
      * With another commit it may wait for a person, while the code host merges the old one. */
     const stays = await store.run(function* (q) {
@@ -31,6 +154,11 @@ export function leaveQueueHandler(store: Db, hostOf: HostOf) {
       const head = (yield* mergeExecutionSteps(q, work))?.input.head;
       return head !== undefined && (yield* acceptedCommitSteps(q, work, head));
     });
-    if (!stays) await leaveHostQueue(hostOf, change, signal);
+    if (stays || (await leaveHostQueue(store, hostOf, change, signal)).state !== "queued") return;
+    const at = now();
+    const payload = { ...change, tries: tries + 1 };
+    await parkLeasedJob(store, job, {
+      ...{ runAt: at + retryDelay(tries), payload, attempts: 0, now: at },
+    });
   };
 }

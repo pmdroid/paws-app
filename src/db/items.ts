@@ -75,7 +75,7 @@ import {
   type SubIssueDraft,
 } from "../core";
 import { cancelOpenJobsSteps, emitJobReady, enqueueJobOnceSteps, type Job } from "./jobs";
-import { endMergeExecutionSteps } from "./delivery-executions";
+import { endMergeExecutionSteps, leaveHostQueueSteps } from "./delivery-executions";
 import { cancelItemExecutionsSteps } from "./work-executions";
 import { cancelExecutionSteps, isOpenExecution } from "./executions";
 import { itemTurnSteps, TURN_TAKEN_OVER, turnRunId } from "./turn-executions";
@@ -340,6 +340,8 @@ export function* applyWorkItemEventSteps(
       (current.state === "merge_queue" && result.to === "verifying") ||
       (current.state === "verifying" && result.to === "merge_queue");
     if (rechecking) yield* pauseCiSteps(q, id, now);
+    if (current.state === "merge_queue" && !(yield* getConfirmedRemoteMergeSteps(q, id)))
+      yield* leaveHostQueueSteps(q, id, now);
     const cleared = yield* clearWaitSteps(q, id, null, now, rechecking);
     if (current.state === "queued" && cleared.length) yield* closeHoldIntervalSteps(q, id, now);
     yield* wakeMergesBehindSteps(q, now);

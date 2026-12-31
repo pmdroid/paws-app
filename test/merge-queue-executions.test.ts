@@ -276,7 +276,10 @@ describe("the call to GitHub's merge queue", () => {
     const { h, queue, item } = await open();
     expect(await h.pass(item.id)).toMatchObject(queued);
     const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
-    loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id)));
+    loop.register(
+      JOB_KIND.leaveMergeQueue,
+      leaveQueueHandler(h.db, h.hostOf(item.id), () => h.clock.now()),
+    );
     const requestedAt = h.clock.now();
     const stop = { type: "stop", source, itemId: item.id, requestedAt } as const;
     expect(await applyWorkCommand(h.db, stop, requestedAt)).toMatchObject({ applied: true });
@@ -296,7 +299,10 @@ describe("the call to GitHub's merge queue", () => {
     expect(await restart(h.db, work, { reason: "review", body: "Fix it", now })).not.toBeNull();
     await h.requeue(item.id, fix);
     const loop = new JobLoop(h.db, h.clock, { workerId: "other" });
-    loop.register(JOB_KIND.leaveMergeQueue, leaveQueueHandler(h.db, h.hostOf(item.id)));
+    loop.register(
+      JOB_KIND.leaveMergeQueue,
+      leaveQueueHandler(h.db, h.hostOf(item.id), () => h.clock.now()),
+    );
     while (await loop.tick());
     expect(queue.isQueued(item.pull)).toBe(stays);
   });

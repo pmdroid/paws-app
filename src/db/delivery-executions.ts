@@ -38,7 +38,8 @@ export type MergeInput = Readonly<{
 export type MergeCame = Readonly<
   { looked?: true; seen?: true } & (
     | { merged: true; commit: string | null }
-    | { merged: false; outcome: string }
+    /* Invariant: `left` means that the code host said that the pull request is no longer in its merge queue. */
+    | { merged: false; outcome: string; left?: true }
   )
 >;
 export type MergeExecution = Omit<Execution, "input" | "result"> & {
@@ -129,13 +130,16 @@ export function* giveMergeUpSteps(q: Q, itemId: string, now: number): Steps<stri
 
 /* Why: How a lost merge call ended is dealt with once: Closeout checks the commit again, or a person is asked. */
 export function* seeMergeSteps(q: Q, merge: Pick<MergeExecution, "id" | "result">): Steps<void> {
+  yield* saveResultSteps(q, merge.id, { ...merge.result, seen: true });
+}
+
+function* saveResultSteps(q: Q, id: string, value: object): Steps<void> {
   const { execution: e } = q.t;
-  const value = { ...merge.result, seen: true };
   yield* q.exec(
     q.orm
       .update(e)
       .set({ result: jsonFromText(JSON.stringify({ value })) })
-      .where(eq(e.id, merge.id)),
+      .where(eq(e.id, id)),
   );
 }
 
@@ -153,13 +157,24 @@ export function* endMergeExecutionSteps(
 
 export type LeaveQueue = Readonly<{ work: string; repository: string; number: number }>;
 
-/* Why: The code host would still merge the pull request of work that was stopped or starts over.
+/* Invariant: True from when the code host's merge queue took the pull request until the host says that it is out. */
+export function inHostQueue(
+  merge: MergeExecution | null,
+): merge is MergeExecution & { result: MergeCame & { merged: false } } {
+  if (merge?.state !== "done" || !merge.result || merge.result.merged) return false;
+  return merge.result.outcome === "queued" && !merge.result.left;
+}
+
+export const leftHostQueueSteps = (q: Q, { id, result }: Pick<MergeExecution, "id" | "result">) =>
+  saveResultSteps(q, id, { ...result, left: true });
+
+/* Why: The code host would still merge the pull request of work that leaves the merge lane, such as after a stop.
  * Invariant: The payload names no `itemId`, since nothing that ends the jobs of the work may end this one.
  */
 export function* leaveHostQueueSteps(q: Q, itemId: string, now: number): Steps<void> {
   const merge = yield* mergeExecutionSteps(q, itemId);
-  if (merge?.state !== "done" || !merge.result || merge.result.merged) return;
-  if (merge.result.outcome !== "queued") return;
+  const lost = merge?.state === "cancelled" && merge.input.queue === true;
+  if (!merge || !(lost || inHostQueue(merge))) return;
   const { repository, number } = merge.input;
   const payload: LeaveQueue = { work: itemId, repository, number };
   yield* enqueueJobSteps(q, { queue: JOB_KIND.leaveMergeQueue, payload, now });

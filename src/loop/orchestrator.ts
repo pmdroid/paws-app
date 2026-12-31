@@ -795,6 +795,7 @@ import {
   type RunnerRebase,
   type PullCi,
   type PullMergeable,
+  leaveHostQueue,
   leaveQueueHandler,
 } from "../merge";
 import { createAcpActivityReporter, LIVE_LINE_MS, publicToolText } from "./activity";
@@ -1701,7 +1702,11 @@ export class Orchestrator {
     });
     jobs.register(
       JOB_KIND.leaveMergeQueue,
-      leaveQueueHandler(this.store, (repository) => this.hostOf(repository)),
+      leaveQueueHandler(
+        this.store,
+        (repository) => this.hostOf(repository),
+        () => this.now(),
+      ),
     );
     jobs.register(JOB_KIND.pullReview, async (job, context) => {
       const reviewId = (job.payload as { reviewId?: unknown }).reviewId;
@@ -1843,12 +1848,11 @@ export class Orchestrator {
       },
       leaveMergeQueue: async (item, pullNumber) => {
         const repository = await this.repositoryForItem(item);
-        const github = repository ? this.githubForRepository(repository) : null;
-        if (!repository || !github) return "not_queued";
-        return github.leaveMergeQueue({
-          number: pullNumber,
-          ...(signal ? { signal } : {}),
-        });
+        if (!repository || !this.codeHost(repository)) return "not_queued";
+        const change = { repository: repositoryIdOf(repository), number: pullNumber };
+        const hostOf = (name: string) => this.hostOf(name);
+        return (await leaveHostQueue(this.store, hostOf, { work: item.id, ...change }, signal))
+          .state;
       },
       fixRoundLimit: (q, item, ci) => this.fixAttemptLimitSteps(q, item, ci ? "ci" : "review"),
       closeoutFindings: async (item) => {

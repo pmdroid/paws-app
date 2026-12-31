@@ -122,14 +122,16 @@ async function setup(
         tokenProvider,
       }),
     pullHead: async () => null,
-    leaveMergeQueue: (_, pullNumber) =>
-      leaveGitHubMergeQueue({
+    leaveMergeQueue: async (_, pullNumber) => {
+      const left = await leaveGitHubMergeQueue({
         client,
         owner: "acme",
         repo: "one",
         prNumber: pullNumber,
         tokenProvider,
-      }),
+      });
+      return left === "left" ? "removed" : left;
+    },
     fixRoundLimit: () => syncSteps(() => limit),
     closeoutFindings: async () => findings,
     session: (item) => item.sessionKey,

@@ -54,6 +54,7 @@ export const MERGE_WAITS = {
   review_unreadable: wait("Could not read reviews", false, hour),
   github_review: wait("Waiting for GitHub review", false, 24 * hour),
   merge_outcome: wait("Waiting for confirmation of the merge", false, hour),
+  leaving_queue: wait("Waiting until GitHub takes the pull request out of its merge queue"),
   dependencies: wait("Waiting for dependencies", false, 24 * hour),
   stopped_dependency: wait("A blocker stopped", false, 0),
   repository_config: wait("Cannot read pull request settings", false, 0),

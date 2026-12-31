@@ -3,6 +3,7 @@ import {
   leaveMergeQueueSteps,
   mergeQueuePositionSteps,
   wakeMergesBehindSteps,
+  type Db,
   type Q,
   type Steps,
 } from "../db";
@@ -28,6 +29,11 @@ export const flowStays = (itemId: string, gate: FlowGate) =>
     const hold = yield* flowHoldSteps(q, itemId, gate.at, gate.head);
     if (hold) throw new FlowHolds(gate, hold.message);
   };
+
+export const flowHolds = (store: Db, itemId: string, head: string | null) =>
+  store.transaction(function* (q) {
+    return head !== null && (yield* flowHoldSteps(q, itemId, "pull", head)) !== null;
+  });
 
 /* Invariant: Null when the workflow lets this commit go on. Work that it holds must not keep the others of its repository
  * waiting.

@@ -1,6 +1,5 @@
 import { eq, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
-import { leaveHostQueueSteps } from "./delivery-executions";
 import { cancelOpenJobsSteps } from "./jobs";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
 import { releaseMergeQueuePlaceSteps } from "./merge-queue";
@@ -27,7 +26,6 @@ export function* haltSteps(q: Q, item: WorkItemRecord, now: number) {
   }
   yield* q.exec(q.orm.delete(schedulerAdmission).where(eq(schedulerAdmission.itemId, item.id)));
   yield* releaseMergeQueuePlaceSteps(q, item.id);
-  yield* leaveHostQueueSteps(q, item.id, now);
   return yield* getWorkItemSteps(q, item.id);
 }
 

@@ -61,6 +61,7 @@ import {
   type MergeRestart,
   type MergeReturnReason,
 } from "./returns";
+import type { HostPlace } from "./leave-queue";
 import type { MergeStep } from "./step";
 import { UNREADABLE_REVIEW, ciWaitVerification, githubQueueWatch, type MergeWait } from "./wait";
 
@@ -490,6 +491,7 @@ export async function reviewBeforeGit(
   merge: MergeContext,
   open: MergePull,
   enqueues: () => Promise<boolean>,
+  leave: () => Promise<MergeStep | null>,
 ): Promise<MergeStep | null> {
   const { repository, pull, head } = open;
   const review = await readReview(open, head);
@@ -503,6 +505,8 @@ export async function reviewBeforeGit(
       reason: "review",
     };
   if (review !== "required" && review !== "changes_requested") return null;
+  const still = await leave();
+  if (still) return still;
   const name = `${repository.owner}/${repository.repo}`;
   const wait = await reviewWait(merge, review, name, { ...pull, head });
   if (wait === undefined) return { kind: "obsolete" };
@@ -600,6 +604,7 @@ export async function mergeThroughGitHubQueue(
   published: MergePull,
   /* Security: Throws in the transaction that starts the call when the pull request may not go in any more. */
   mayEnter: (q: Q) => Steps<void>,
+  leave: HostPlace["leave"],
   cache?: QueueCache,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
@@ -687,7 +692,11 @@ export async function mergeThroughGitHubQueue(
    */
   if (result.outcome !== "merged") {
     const held = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
-    if (held) return held;
+    if (held) {
+      const { number, url } = pull;
+      const now = result.outcome === "queued" ? { repository: name, number, url } : undefined;
+      return (await leave(now)) ?? held;
+    }
   }
   switch (result.outcome) {
     case "no_queue":

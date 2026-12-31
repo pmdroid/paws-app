@@ -157,8 +157,16 @@ async function setup() {
     threads: (_, prNumber) =>
       readReviewThreads({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
     pullHead: async () => null,
-    leaveMergeQueue: (_, prNumber) =>
-      leaveGitHubMergeQueue({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
+    leaveMergeQueue: async (_, prNumber) => {
+      const left = await leaveGitHubMergeQueue({
+        client,
+        owner: "acme",
+        repo: "one",
+        prNumber,
+        tokenProvider,
+      });
+      return left === "left" ? "removed" : left;
+    },
     fixRoundLimit: () => syncSteps(() => 3),
     closeoutFindings: async () => [],
     session: (item) => item.sessionKey,
