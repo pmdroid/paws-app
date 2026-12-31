@@ -114,6 +114,7 @@ export function problems(kit: Kit, definition: Definition): string[] {
   }
   if (gives.size > 1) found.push(`The triggers give different things: ${[...gives].join(", ")}.`);
 
+  if (Object.hasOwn(steps, "trigger")) return [...found, "trigger: this name is taken."];
   /* Why: A circle never ends, so look for it before anything follows the lines. */
   const left = new Map(Object.entries(steps).map(([id, one]) => [id, before(one)]));
   for (let moved = true; moved;) {
@@ -126,7 +127,6 @@ export function problems(kit: Kit, definition: Definition): string[] {
 
   for (const [id, own] of Object.entries(steps)) {
     const say = (text: string) => found.push(`${id}: ${text}`);
-    if (id === "trigger") say("this name is taken.");
     const part = kit.steps.get(own.use);
     if (!part) {
       say(`No installed plugin has the step ${own.use}.`);
