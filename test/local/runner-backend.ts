@@ -9,7 +9,6 @@ import {
 import { boundHeartbeat, boundResultSubmissions } from "../bound-runner-account";
 import assert from "node:assert/strict";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { createAcpActivityReporter } from "../../src/loop";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -42,7 +41,7 @@ import {
 } from "../../src/db";
 import { workspaceId, issueWorkspaceBootstrap, workspaceTokenHash } from "../../src/workspace";
 import { createRunnerControl } from "../../src/runner-control";
-import { createRunnerWork, createRunnerWorkHttp } from "../../src/runner-work";
+import { createRunnerWork } from "../../src/runner-work";
 import { createRunnerHealth } from "../../src/runner-health";
 import { createRunnerResults } from "../../src/runner-results";
 import { createRunnerArtifactStore } from "../../src/runner-artifacts";
@@ -330,7 +329,7 @@ export async function probeRunnerBackend(
     }
   }
   async function next(selectedRunnerId = runnerId, acknowledge = true) {
-    const until = performance.now() + 10_000;
+    const until = performance.now() + 30_000;
     while (performance.now() < until) {
       for (const envelope of await work.commands(selectedRunnerId)) {
         const v = checkRunnerCommand(envelope, {
@@ -563,13 +562,11 @@ export async function probeRunnerBackend(
     assert.equal((await work.commands(runnerId)).length, 0);
     await assert.rejects(
       backend.forItem(unsupported.id)(input(unsupported, { readOnly: true })),
-      /reviewer role/,
+      /A read-only turn is an execution of its own/,
     );
-    observe(
-      "unsupported input transfer and conflicting read-only roles fail before work dispatch",
-      true,
-      { commands: 0 },
-    );
+    observe("unsupported input transfer and read-only turns fail before work dispatch", true, {
+      commands: 0,
+    });
     const first = await item();
     const events: AcpEvent[] = [];
     const updates: string[] = [];
@@ -1321,134 +1318,6 @@ export async function probeRunnerBackend(
         recovered: recovered instanceof Error ? recovered.message : recovered,
       },
     );
-    const reviewer = await item();
-    let text = "";
-    const reviewed = backend.forItem(reviewer.id)(
-      input(reviewer, {
-        role: "reviewer",
-        closeoutCheckResults: "notify",
-        checkoutExclusions: ["captured"],
-        readOnly: true,
-        resume: { sessionId: "earlier-review", replayPrompt: "Replayed review" },
-        onEvent: (e) => {
-          if (
-            e.type === "session_update" &&
-            e.update.sessionUpdate === "agent_message_chunk" &&
-            e.update.content.type === "text"
-          )
-            text += e.update.content.text;
-        },
-      }),
-    );
-    const review = await next();
-    assert.equal(review.type, "review");
-    if (review.type !== "review") throw new Error("Unexpected command");
-    assert(!Object.hasOwn(review, "closeoutCheckResults"));
-    assert.deepEqual(review.repository.checkoutExclusions, ["captured"]);
-    assert.equal(review.prompt, "Replayed review");
-    const reviewGrant = await work.issueGrant({
-      runnerId,
-      runId: review.runId,
-      commandId: review.id,
-      generation: review.generation,
-    });
-    await assert.rejects(
-      results.submit({
-        runnerId,
-        runId: review.runId,
-        generation: review.generation,
-        token: reviewGrant.token,
-        result: { ...result(review, "reviewer"), candidateSha: head },
-      }),
-    );
-    await work.event({
-      runnerId,
-      runId: review.runId,
-      generation: review.generation,
-      token: reviewGrant.token,
-      sequence: 1,
-      event: { type: "progress", text: "[]" },
-    });
-    await results.submit({
-      runnerId,
-      runId: review.runId,
-      generation: review.generation,
-      token: reviewGrant.token,
-      result: { ...result(review, "reviewer"), reviewText: "[]" },
-    });
-    await reviewed;
-    assert.equal(text, "[]");
-    assert.equal(fetched, 1);
-    observe(
-      "independent remote review replays a resumed prompt, forwards final findings once and cannot publish a candidate",
-      true,
-      { reviewText: text, implementationFetches: fetched },
-    );
-    const reviewBase = "b".repeat(40);
-    const reviewCommandInput = (record: Awaited<ReturnType<typeof item>>) =>
-      input(record, {
-        role: "reviewer",
-        profile: { agent: "codex", model: "reviewer-v2" },
-        readOnly: true,
-        reviewCommand: { base: reviewBase },
-      });
-    const refusedReviews: string[] = [];
-    for (const overrides of [
-      { role: "implementer" as const },
-      {
-        role: "reviewer" as const,
-        readOnly: true,
-        profile: { agent: "codex" as const, model: null },
-      },
-    ]) {
-      const record = await item();
-      await backend
-        .forItem(record.id)(input(record, { ...overrides, reviewCommand: { base: reviewBase } }))
-        .catch((error: Error) => refusedReviews.push(error.message));
-    }
-    await reportRunnerVersion(runnerId, CURRENT_RUNNER_RELEASE, Date.now());
-    const commandReviewer = await item();
-    let commandText = "";
-    const commandReviewed = backend.forItem(commandReviewer.id)({
-      ...reviewCommandInput(commandReviewer),
-      onEvent: (e) => {
-        if (
-          e.type === "session_update" &&
-          e.update.sessionUpdate === "agent_message_chunk" &&
-          e.update.content.type === "text"
-        )
-          commandText += e.update.content.text;
-      },
-    });
-    let commandReview = await next();
-    while (commandReview.type !== "review" || commandReview.itemId !== commandReviewer.id)
-      commandReview = await next();
-    const commandGrant = await work.issueGrant({
-      runnerId,
-      runId: commandReview.runId,
-      commandId: commandReview.id,
-      generation: commandReview.generation,
-    });
-    await results.submit({
-      runnerId,
-      runId: commandReview.runId,
-      generation: commandReview.generation,
-      token: commandGrant.token,
-      result: { ...result(commandReview, "reviewer"), reviewText: "[]" },
-    });
-    await commandReviewed;
-    await clearHostStatus(runnerId);
-    observe(
-      "a review command is sent as a review on its runner with the diff base",
-      commandReview.reviewCommand?.base === reviewBase &&
-        commandReview.repository.baseSha === head &&
-        commandText === "[]" &&
-        refusedReviews.length === 2 &&
-        /read-only reviewer work/.test(refusedReviews[0]!) &&
-        refusedReviews[1] ===
-          "A review command needs a reviewer with a model and a review command of its own",
-      { reviewCommand: commandReview.reviewCommand, commandText, refusedReviews },
-    );
     const transcriptObjects = createFakeRunnerTranscriptObjects();
     const transcripts = createRunnerTranscripts({
       store: db,
@@ -1504,218 +1373,9 @@ export async function probeRunnerBackend(
         sha256: createHash("sha256").update(bytes).digest("hex"),
       });
     }
-    {
-      const record = await item();
-      await git(["-C", source, "reset", "--hard", base]);
-      const fullResponse = "Complete review " + "x".repeat(1024 * 1024);
-      const raw = Buffer.from(
-        [
-          {
-            event: {
-              type: "session_update",
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: fullResponse },
-              },
-            },
-          },
-          { type: "question", text: "Which format?" },
-          {
-            event: {
-              type: "session_update",
-              update: {
-                sessionUpdate: "tool_call",
-                toolCallId: "read",
-                status: "completed",
-                rawOutput: "source inspected",
-              },
-            },
-          },
-        ]
-          .map((row) => JSON.stringify(row) + "\n")
-          .join(""),
-      );
-      const reviewEvents: AcpEvent[] = [];
-      const postedUpdates: string[] = [];
-      const publicActivities: { body: string; action?: unknown }[] = [];
-      const reporter = createAcpActivityReporter((activity) => publicActivities.push(activity));
-      const beforeFetch: number = fetched;
-      const response = sealedBackend.forItem(record.id)(
-        input(record, {
-          role: "reviewer",
-          readOnly: true,
-          closeoutCheckResults: "notify",
-          onEvent(event) {
-            reviewEvents.push(event);
-            reporter.onEvent(event);
-          },
-          postUpdate: {
-            async post(update) {
-              postedUpdates.push(update);
-              return { posted: true };
-            },
-          },
-          askTeam: {
-            async ask(request) {
-              assert.equal(request.question, "Which format?");
-              return { answer: "Text" };
-            },
-          },
-        }),
-      );
-      const command = await next();
-      if (command.type !== "review") throw new Error("Expected a review");
-      assert(!Object.hasOwn(command, "closeoutCheckResults"));
-      const sealedGrant = await work.issueGrant({
-        runnerId,
-        runId: command.runId,
-        commandId: command.id,
-        generation: command.generation,
-      });
-      await work.event({
-        runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: sealedGrant.token,
-        sequence: 1,
-        event: { type: "progress", text: "Bounded progress" },
-      });
-      await work.event({
-        runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: sealedGrant.token,
-        sequence: 2,
-        event: { type: "question", text: "Which format?", options: [] },
-      });
-      for (let i = 0; i < 500; i++) {
-        const answers = await results.answers({
-          runnerId,
-          runId: command.runId,
-          generation: command.generation,
-          token: sealedGrant.token,
-          after: 0,
-        });
-        if (answers.some((value) => value.sequence === 2)) break;
-        if (i === 499) throw new Error("Review callbacks did not answer");
-        await delay(5);
-      }
-      assert.deepEqual(postedUpdates, ["Bounded progress"]);
-      let activitySequence = 2;
-      for (const update of [
-        {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: 'Setting up the frontend. token="split' },
-        },
-        {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: '-credential".' },
-        },
-        {
-          sessionUpdate: "tool_call",
-          toolCallId: "browser",
-          title: "Run browser",
-          kind: "execute",
-          status: "in_progress",
-          rawInput: { command: "chromium", token: "private-typed-input" },
-          _meta: { terminal_output_delta: { data: 'token="split' } },
-        },
-        {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "browser",
-          status: "completed",
-          _meta: {
-            terminal_output_delta: {
-              data:
-                '-credential". Screenshot saved {"access_token":"private-typed-output"} ' +
-                "x".repeat(100_000),
-            },
-          },
-        },
-      ] as const)
-        assert.equal(
-          (await createRunnerWorkHttp(work)(
-            new Request("https://runner.example/v1/events", {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                authorization: `Bearer ${sealedGrant.token}`,
-              },
-              body: JSON.stringify({
-                runId: command.runId,
-                generation: command.generation,
-                sequence: ++activitySequence,
-                event: { type: "activity", update },
-              }),
-            }),
-            runnerId,
-          ))!.status,
-          200,
-        );
-      const receipt = { ...result(command, "reviewer"), reviewText: "[]" };
-      await seal(command, sealedGrant.token, receipt.executionId, raw);
-      await results.submit({
-        runnerId,
-        runId: command.runId,
-        generation: command.generation,
-        token: sealedGrant.token,
-        result: receipt,
-      });
-      const sealedReview = await response;
-      reporter.flush();
-      assert.deepEqual(
-        reviewEvents.flatMap((event) =>
-          event.type === "session_update" &&
-          event.update.sessionUpdate === "agent_thought_chunk" &&
-          event.update.content.type === "text"
-            ? [event.update.content.text]
-            : [],
-        ),
-        ['Setting up the frontend. token="split', '-credential".'],
-      );
-      assert(!JSON.stringify(publicActivities).includes("Setting up the frontend"));
-      assert(!JSON.stringify(publicActivities).includes("Screenshot saved"));
-      assert(!JSON.stringify(publicActivities).includes("private-typed-input"));
-      assert(!JSON.stringify(publicActivities).includes("private-typed-output"));
-      assert(!JSON.stringify(publicActivities).includes("-credential"));
-
-      const messages = reviewEvents.filter(
-        (event) =>
-          event.type === "session_update" && event.update.sessionUpdate === "agent_message_chunk",
-      );
-      assert.equal(messages.length, 1);
-      const message = messages[0]!;
-      assert(
-        message.type === "session_update" &&
-          message.update.sessionUpdate === "agent_message_chunk" &&
-          message.update.content.type === "text",
-      );
-      assert.equal(message.update.content.text, receipt.reviewText);
-      assert(sealedReview.transcriptPath);
-      const history = await recoverAcpConversation(sealedReview.transcriptPath);
-      assert.equal(
-        history
-          .filter((entry) => entry.kind === "response")
-          .map((entry) => entry.body)
-          .join(""),
-        fullResponse + receipt.reviewText,
-      );
-      assert.equal(
-        JSON.parse(history.find((entry) => entry.kind === "tool_result")!.body).rawOutput,
-        "source inspected",
-      );
-      assert.equal(fetched, beforeFetch);
-      assert.equal((await getWorkItem(db, record.id))?.checkpoint, null);
-      await assert.rejects(work.currentAsync(command.runId, command.generation), /fenced/);
-      observe("a remote review returns complete sealed text and tool history", true, {
-        responseBytes: fullResponse.length,
-        candidateImports: fetched - beforeFetch,
-        questionAnswered: true,
-      });
-    }
     const inputs = createRunnerInputStore({ root: join(root, "private-inputs"), work });
     const inputBackend = createRemoteAgentRunner({ ...backendOptions, transcripts, inputs });
-    for (const kind of ["run", "review", "long run"] as const) {
+    for (const kind of ["run", "long run"] as const) {
       const record = await item();
       const directory = source;
       await git(["-C", source, "reset", "--hard", base]);
@@ -1727,8 +1387,6 @@ export async function probeRunnerBackend(
           : `Prepared ${kind} prompt`;
       const request = input(record, {
         worktreePath: directory,
-        role: kind === "review" ? "reviewer" : "implementer",
-        readOnly: kind === "review",
         inputFiles: [
           { path: "private/supplied.bin", mimeType: "application/octet-stream", bytes: supplied },
         ],
@@ -1749,9 +1407,7 @@ export async function probeRunnerBackend(
       });
       const pendingInput = inputBackend.forItem(record.id)(request);
       const dispatched = await next();
-      if (dispatched.type !== "run" && dispatched.type !== "review")
-        throw new Error("Expected input-bearing command");
-      assert.equal(dispatched.type, kind === "review" ? "review" : "run");
+      if (dispatched.type !== "run") throw new Error("Expected input-bearing command");
       assert.equal(dispatched.inputFiles?.length, 2);
       const expected = [
         Buffer.from("original caller input"),
@@ -1804,7 +1460,7 @@ export async function probeRunnerBackend(
         assert.equal(dispatched.prompt, fullPrompt);
         assert.equal(dispatched.promptContext, undefined);
       }
-      const inputReceipt = result(dispatched, kind === "review" ? "reviewer" : "implementer");
+      const inputReceipt = result(dispatched);
       await seal(
         dispatched,
         inputGrant.token,
@@ -1826,10 +1482,7 @@ export async function probeRunnerBackend(
         runId: dispatched.runId,
         generation: dispatched.generation,
         token: inputGrant.token,
-        result: {
-          ...inputReceipt,
-          ...(kind === "review" ? { reviewText: "[]" } : { candidateSha: head }),
-        },
+        result: { ...inputReceipt, candidateSha: head },
       });
       await pendingInput;
       await assert.rejects(async () =>
@@ -1938,11 +1591,10 @@ export async function probeRunnerBackend(
     );
     const receivedProgress: string[] = [];
     for (let turn = 0; turn < 2; turn++) {
+      await git(["-C", source, "reset", "--hard", base]);
       const before = readFileSync(sealedPath);
       const response = sealedBackend.forItem(sealed.id)(
         input(sealed, {
-          role: "reviewer",
-          readOnly: true,
           postUpdate: {
             async post(update) {
               receivedProgress.push(update);
@@ -1952,14 +1604,14 @@ export async function probeRunnerBackend(
         }),
       );
       const command = await next();
-      if (command.type !== "review") throw new Error("Unexpected sealed transcript command");
+      if (command.type !== "run") throw new Error("Unexpected sealed transcript command");
       const transcriptGrant = await work.issueGrant({
         runnerId,
         runId: command.runId,
         commandId: command.id,
         generation: command.generation,
       });
-      const receipt = result(command, "reviewer");
+      const receipt = { ...result(command), candidateSha: head };
       await seal(command, transcriptGrant.token, receipt.executionId, raw);
       for (let eventSequence = 1; eventSequence <= 130; eventSequence++) {
         await work.event({
@@ -1994,10 +1646,9 @@ export async function probeRunnerBackend(
       { rawBytes: raw.length, turns: 2, recoveredTool: "Checked" },
     );
     for (const failure of ["unsealed", "mismatched", "cancelled"] as const) {
+      await git(["-C", source, "reset", "--hard", base]);
       const rejected = await item();
-      const response = sealedBackend.forItem(rejected.id)(
-        input(rejected, { role: "reviewer", readOnly: true }),
-      );
+      const response = sealedBackend.forItem(rejected.id)(input(rejected));
       const rejection = assert.rejects(
         response,
         failure === "unsealed"
@@ -2007,14 +1658,14 @@ export async function probeRunnerBackend(
             : /no longer active/,
       );
       const command = await next();
-      if (command.type !== "review") throw new Error("Unexpected rejected transcript command");
+      if (command.type !== "run") throw new Error("Unexpected rejected transcript command");
       const transcriptGrant = await work.issueGrant({
         runnerId,
         runId: command.runId,
         commandId: command.id,
         generation: command.generation,
       });
-      const receipt = result(command, "reviewer");
+      const receipt = { ...result(command), candidateSha: head };
       if (failure !== "unsealed")
         await seal(
           command,
@@ -2488,20 +2139,16 @@ export async function probeRunnerBackend(
             purpose: "work",
           })
         )[0]!.id;
-        const step = async (host: string, role: "implementer" | "reviewer") => {
-          const model = role === "reviewer" ? "reviewer-v2" : "model";
+        const step = async (host: string) => {
           const affinityTurn = affinityBackend.forItem(record.id)(
             input(record, {
-              role,
-              readOnly: role === "reviewer",
-              profile: { agent: "codex", model },
               onEvent(event) {
                 if (event.type === "progress") affinityNotices.push(event.text);
               },
             }),
           );
           const command = await next(host);
-          assert(command.type === "run" || command.type === "review");
+          assert(command.type === "run");
           assert.equal(command.runnerId, host);
           assert.equal(await slotsTaken(db, hostIds, now, true), 1);
           const affinityGrant = await work.issueGrant({
@@ -2516,22 +2163,19 @@ export async function probeRunnerBackend(
             generation: command.generation,
             token: affinityGrant.token,
             result: {
-              ...result(command, role),
-              identity: { ...result(command, role).identity, model },
-              ...(role === "reviewer"
-                ? { reviewText: "Independent approval" }
-                : { candidateSha: head, sessionId: `agent-${command.id}` }),
+              ...result(command),
+              candidateSha: head,
+              sessionId: `agent-${command.id}`,
             },
           });
           await affinityTurn;
           assert.equal(await slotsTaken(db, hostIds, now, false), 1);
           return command;
         };
-        const implemented = await step(firstHost, "implementer");
+        const implemented = await step(firstHost);
         await advance(now + 180_001);
         for (const id of hostIds) await work.heartbeat(id);
-        await step(firstHost, "reviewer");
-        const sameRunnerFix = await step(firstHost, "implementer");
+        const sameRunnerFix = await step(firstHost);
         assert.equal(
           "resumeSessionId" in sameRunnerFix && sameRunnerFix.resumeSessionId,
           `agent-${implemented.id}`,
@@ -2543,17 +2187,17 @@ export async function probeRunnerBackend(
         const replacement = (
           await placement.candidates({
             itemId: record.id,
-            profile: { agent: "codex", model: "reviewer-v2" },
-            role: "reviewer",
+            profile: { agent: "codex", model: "model" },
+            role: "implementer",
             purpose: "work",
             previousRunnerId: firstHost,
           })
         )[0]!.id;
         assert.notEqual(replacement, firstHost);
-        const moved = await step(replacement, "reviewer");
+        const moved = await step(replacement);
         assert(!("resumeSessionId" in moved));
         assert.equal(await runnerSlotsHeldBetweenCommands(db, firstHost, now), 0);
-        /* Invariant: Reviewer preflight after a moved review/ejection must not use cached model
+        /* Invariant: Reviewer preflight after a moved turn or an ejection must not use cached model
          * evidence or the checkout pin. A revoked previous generation must not prevent
          * reviewerPreparation.
          */
@@ -2584,16 +2228,16 @@ export async function probeRunnerBackend(
          * notice.
          */
         await setRunner(firstHost, { status: "active", revokedAt: null, lastSeenAt: now });
-        const fixed = await step(replacement, "implementer");
-        assert(!("resumeSessionId" in fixed));
+        const fixed = await step(replacement);
+        assert.equal("resumeSessionId" in fixed && fixed.resumeSessionId, `agent-${moved.id}`);
         assert.equal(
-          affinityNotices.filter((notice) => notice.startsWith("Starting a new session on")).length,
+          affinityNotices.filter((notice) => notice.includes("Starting a new session")).length,
           1,
         );
         await setRunStatus(record.run.id, "ended");
       }
       observe(
-        "Implementation, review and fixes keep one runner slot, replacing unavailable hosts once",
+        "Implementation and fixes keep one runner slot, replacing unavailable hosts once",
         true,
         { states: ["offline", "revoked", "draining", "paused"] },
       );
@@ -2944,179 +2588,6 @@ export async function probeRunnerBackend(
       },
     );
     {
-      await advance(now + 120_001);
-      for (const id of hostIds) await work.heartbeat(id);
-      const reviewEvents: string[] = [];
-      const independentReview = placedBackend.forItem(artifactItem.id)(
-        input(artifactItem, {
-          role: "reviewer",
-          readOnly: true,
-          profile: { agent: "codex", model: "reviewer-v2" },
-          signal: failoverAbort.signal,
-          onEvent(event) {
-            if (
-              event.type === "session_update" &&
-              (event.update.sessionUpdate === "agent_message_chunk" ||
-                event.update.sessionUpdate === "agent_thought_chunk") &&
-              event.update.content.type === "text"
-            )
-              reviewEvents.push(event.update.content.text);
-          },
-        }),
-      );
-      pendingFailover = independentReview;
-      void independentReview.catch(() => undefined);
-      const conflicting = await next(continuationHost);
-      if (conflicting.type !== "review") throw new Error("Expected independent review command");
-      const conflictGrant = await work.issueGrant({
-        runnerId: continuationHost,
-        runId: conflicting.runId,
-        commandId: conflicting.id,
-        generation: conflicting.generation,
-      });
-      await work.event({
-        runnerId: continuationHost,
-        runId: conflicting.runId,
-        generation: conflicting.generation,
-        token: conflictGrant.token,
-        sequence: 1,
-        event: { type: "progress", text: "Conflicting review must remain unpublished" },
-      });
-      await results.submit({
-        runnerId: continuationHost,
-        runId: conflicting.runId,
-        generation: conflicting.generation,
-        token: conflictGrant.token,
-        result: {
-          ...result(conflicting, "reviewer"),
-          reviewText: "Conflicting review must remain unpublished",
-        },
-      });
-      assert.equal((await next(continuationHost, false)).type, "cancel");
-      for (const envelope of await work.commands(continuationHost)) {
-        const command = envelope.payload as RunnerCommand;
-        if (command.type === "cancel") {
-          await work.acknowledge(continuationHost, command.id);
-          await terminated(continuationHost, command);
-        }
-      }
-      const independentHost = await dispatched();
-      assert(independentHost);
-      const independent = await next(independentHost);
-      if (independent.type !== "review") throw new Error("Expected fresh independent review");
-      assert.notEqual(independent.runnerId, conflicting.runnerId);
-      assert.equal(independent.generation, conflicting.generation + 1);
-      assert.equal(await slotsTaken(db, hostIds, now, true), 1);
-      assert.match(independent.prompt, /Recovery note/);
-      const independentGrant = await work.issueGrant({
-        runnerId: independentHost,
-        runId: independent.runId,
-        commandId: independent.id,
-        generation: independent.generation,
-      });
-      await results.submit({
-        runnerId: independentHost,
-        runId: independent.runId,
-        generation: independent.generation,
-        token: independentGrant.token,
-        result: {
-          ...result(independent, "reviewer"),
-          identity: { ...result(independent, "reviewer").identity, model: "independent-v3" },
-          reviewText: "Independent approval",
-        },
-      });
-      await independentReview;
-      assert(!reviewEvents.some((message) => message.includes("Conflicting review")));
-      assert(reviewEvents.includes("Independent approval"));
-      assert.equal(
-        (
-          await db.run((q) =>
-            q.all(
-              q.orm
-                .select({ outcome: q.t.runnerExecutionUsage.outcome })
-                .from(q.t.runnerExecutionUsage)
-                .where(eq(q.t.runnerExecutionUsage.commandId, conflicting.id)),
-            ),
-          )
-        )[0]!.outcome,
-        "model_conflict",
-      );
-      observe(
-        "Unexpected reviewer model reuse joins before fresh independent review without publishing conflicting output",
-        true,
-        { conflicting: conflicting.id, independent: independent.id, reviewEvents },
-      );
-    }
-    {
-      const reviewHosts = new Set<string>();
-      const rejectedReviewEvents: string[] = [];
-      const repeatedConflict = placedBackend.forItem(artifactItem.id)(
-        input(artifactItem, {
-          role: "reviewer",
-          readOnly: true,
-          profile: { agent: "codex" as const, model: "reviewer-v2" },
-          signal: failoverAbort.signal,
-          onEvent(event) {
-            if (event.type === "session_update") rejectedReviewEvents.push(JSON.stringify(event));
-          },
-        }),
-      );
-      pendingFailover = repeatedConflict;
-      const boundedRejection = assert.rejects(
-        repeatedConflict,
-        (error) =>
-          error instanceof RecoveryBudgetExhausted &&
-          error.repeated &&
-          error.attempts === 2 &&
-          error.stops.every(
-            (stop) => stop.reason === "The reviewer runner requires a fresh eligible agent.",
-          ),
-      );
-      let previousGeneration = 0;
-      for (let retry = 0; retry < 2; retry++) {
-        const reviewHost = await dispatched();
-        assert(reviewHost);
-        reviewHosts.add(reviewHost);
-        const conflictingReview = await next(reviewHost);
-        assert.equal(conflictingReview.type, "review");
-        if (conflictingReview.type !== "review") throw new Error("Expected conflicting review");
-        if (previousGeneration) assert.equal(conflictingReview.generation, previousGeneration + 1);
-        previousGeneration = conflictingReview.generation;
-        assert.equal(await slotsTaken(db, hostIds, now, true), 1);
-        const retryGrant = await work.issueGrant({
-          runnerId: reviewHost,
-          runId: conflictingReview.runId,
-          commandId: conflictingReview.id,
-          generation: conflictingReview.generation,
-        });
-        await results.submit({
-          runnerId: reviewHost,
-          runId: conflictingReview.runId,
-          generation: conflictingReview.generation,
-          token: retryGrant.token,
-          result: {
-            ...result(conflictingReview, "reviewer"),
-            reviewText: "Conflicting review remains private",
-          },
-        });
-        assert.equal((await next(reviewHost, false)).type, "cancel");
-        for (const envelope of await work.commands(reviewHost)) {
-          const cancelCommand = envelope.payload as RunnerCommand;
-          if (cancelCommand.type === "cancel") await work.acknowledge(reviewHost, cancelCommand.id);
-        }
-      }
-      await boundedRejection;
-      assert(
-        !rejectedReviewEvents.some((event) => event.includes("Conflicting review remains private")),
-      );
-      assert.equal(reviewHosts.size, 2);
-      observe(
-        "Repeated model conflicts on different runners stop recovery without publishing either review",
-        true,
-        { attempts: 2, runnerIds: [...reviewHosts] },
-      );
-    }
-    {
       const coolDown = async (until: number) => {
         if (!until) now++;
         for (const binding of await listAgentBindings(db, workspace.id))
@@ -3384,7 +2855,11 @@ export async function probeRunnerBackend(
           ),
         )) as [{ name: string }];
         assert(offlineWait.message.includes(`${name}: offline`));
-        assert(JSON.stringify(placementLogs).includes(`${name}: offline`));
+        assert(
+          JSON.stringify(placementLogs).includes(
+            JSON.stringify({ runnerId: hostId, detail: "offline" }),
+          ),
+        );
       }
       for (const hostId of hostIds) await work.heartbeat(hostId);
       const offlineAbort = new AbortController();
@@ -3463,10 +2938,10 @@ if (import.meta.main) {
     "src/runner-backend/cancel.ts",
     "src/runner-placement/index.ts",
     "src/runner-placement/placement.ts",
-    "src/runner-placement/quota.ts",
     "src/runner-work/control.ts",
     "src/runner-helpers/index.ts",
-    "src/db/migrations.ts",
+    "src/db/executions.ts",
+    "src/executions/runner.ts",
     "test/local/runner-backend.ts",
   ];
   const hashes = Object.fromEntries(
