@@ -204,7 +204,7 @@ import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
 import { agentWaitTracker } from "./agent-wait";
 import { runTool, type ToolTransport } from "./tool";
-import { runBrowser } from "./browser";
+import { BrowserCheckFailure, runBrowser } from "./browser";
 import { assertIsolatedCheckGuest } from "./isolated-guest";
 import { compactAcpEvent } from "./compact";
 import { fillMissingObjects, MissingObjectsError } from "./missing-objects";
@@ -1744,8 +1744,7 @@ async function executeParsedCommand(
     phase("checkout");
     enterPhase("mise");
     const installed =
-      options.preserveStalled ||
-      (checks && (command.tool !== undefined || command.browser !== undefined))
+      options.preserveStalled || (checks && command.tool !== undefined)
         ? { binPaths: [] }
         : await installCommandRuntimes(command, job.executionId, options, emit);
     phase("mise");
@@ -1766,7 +1765,18 @@ async function executeParsedCommand(
       }
       const ran = command.browser
         ? {
-            bytes: await runBrowser(command.browser, worktree, options.signal!),
+            bytes: await runBrowser(command.browser, {
+              cwd: worktree,
+              store: join(options.home, ".paws-tools"),
+              runtimes: {
+                binPaths: installed.binPaths,
+                ...(installed.binPaths.length
+                  ? { folder: join(runnerMiseDirectories(options.home).dataDir, "installs") }
+                  : {}),
+              },
+              signal: options.signal!,
+              ...options.toolTransport,
+            }),
             exitCode: 0,
             durationMs: Date.now() - started,
             stderrTail: "",
@@ -3296,11 +3306,12 @@ async function executeParsedCommand(
       (storageFull(error) ||
         (error instanceof Error && error.message === fullMessage(side!.label)) ||
         temporary?.hasRoom() === false);
-    const installFailure = error instanceof RuntimeInstallFailure;
+    const shownAsIs =
+      error instanceof RuntimeInstallFailure || error instanceof BrowserCheckFailure;
     if (
       !checks &&
       !full &&
-      !installFailure &&
+      !shownAsIs &&
       (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
@@ -3312,7 +3323,7 @@ async function executeParsedCommand(
         stopReason: "error",
         errorMessage: full
           ? fullMessage(side!.label)
-          : installFailure
+          : shownAsIs
             ? error.message
             : workerFailure(failurePhase, error, undefined, checks ? [] : agentKeys(home)),
         ...(error instanceof MissingObjectsError

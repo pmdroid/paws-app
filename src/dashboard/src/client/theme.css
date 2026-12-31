@@ -600,6 +600,14 @@ html.dark
   margin-bottom: var(--s-1);
   background: var(--g1);
 }
+.evidence-report {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  color: var(--g7);
+  font-size: var(--t-meta);
+}
 .evidence-thumb:hover {
   border-color: var(--g5);
 }

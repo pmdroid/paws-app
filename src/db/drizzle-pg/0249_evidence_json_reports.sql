@@ -1,0 +1,2 @@
+ALTER TABLE "evidence" DROP CONSTRAINT "evidence_check_2";--> statement-breakpoint
+ALTER TABLE "evidence" ADD CONSTRAINT "evidence_check_2" CHECK (media_type IN ('video/webm','video/mp4','image/png','image/jpeg','image/webp','application/json'));

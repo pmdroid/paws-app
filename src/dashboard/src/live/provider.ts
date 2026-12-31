@@ -140,6 +140,7 @@ import {
   VERIFY_STAGE_PREFIX,
   type ApprovalItem,
 } from "../../../core";
+import { mediaKind } from "../../../evidence";
 import { linkAnswererId } from "../../../questions";
 import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
@@ -1764,7 +1765,7 @@ async function evidenceFor(
       runId: row.runId,
       checkId: row.checkId,
       attempt: row.attempt,
-      kind: row.mediaType.startsWith("video/") ? "video" : "image",
+      kind: mediaKind(row.mediaType),
       mediaType: row.mediaType,
       displayName: row.displayName,
       sizeBytes: row.sizeBytes,

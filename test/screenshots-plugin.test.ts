@@ -50,6 +50,7 @@ function fixture(head: Blob, setup: Setup = {}) {
               status: statuses[side === "base" ? 0 : 1],
               screenshot: side === "base" ? base : head,
               result: null,
+              browser: "Google Chrome 156.0.8078.4",
             }));
       },
     },

@@ -17,12 +17,15 @@ import {
   beginImplementRun,
   deletePluginPackageSteps,
   insertQueuedItem,
+  listEvidence,
   pluginPackagesSteps,
   saveEvidence,
   setWorkspacePluginSwitchSteps,
   workspacePluginSwitchesSteps,
   type Db,
 } from "../src/db";
+import { ULID_PATTERN } from "../src/core";
+import { createEvidenceStore } from "../src/evidence";
 import { publishedEvidence } from "../src/loop/artifacts";
 import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
@@ -139,6 +142,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
   const { item } = await beginImplementRun(db, row.id, 1);
   const visits: NonNullable<NonNullable<RunAgentOptions["checksCommand"]>["browser"]>[] = [];
   const saved: { displayName: string; source: Blob }[] = [];
+  const reports = createEvidenceStore({ store: db, root: join(at, "evidence") });
   const signal = new AbortController();
 
   type Page = [status: number, result: unknown, picture?: Uint8Array];
@@ -168,8 +172,8 @@ async function closeout(kind: string, config: object, evidence?: string) {
           : undefined,
       evidence: {
         async save({ source, ...metadata }) {
-          // Why: The evidence store of a real Paws takes pictures and videos only, so this one keeps the report itself.
           saved.push({ displayName: metadata.displayName, source });
+          if (metadata.json) return reports.save({ source, ...metadata });
           const id = `file-${saved.length}`;
           await saveEvidence(db, {
             ...metadata,
@@ -200,7 +204,13 @@ async function closeout(kind: string, config: object, evidence?: string) {
                 browser.colorScheme,
               );
               const screenshotBase64 = picture ? Buffer.from(picture).toString("base64") : PNG;
-              rows.push({ path, status, result, screenshotBase64 });
+              rows.push({
+                path,
+                status,
+                result,
+                screenshotBase64,
+                browser: "Google Chrome 156.0.8078.4",
+              });
             }
             return browserReport(rows);
           },
@@ -589,7 +599,7 @@ test("the packed Accessibility check runs in a Closeout, and says why it can't w
     stage: {
       displayName: "Accessibility",
       findings: [{ severity: "P1", location: "/page-7" }],
-      evidence: [{ id: "file-1" }, { id: "file-2" }],
+      evidence: [{ id: "file-1" }, { id: expect.stringMatching(ULID_PATTERN) }],
     },
   });
   expect(work.visits.flatMap(({ paths }) => paths)).toHaveLength(160);
@@ -604,6 +614,10 @@ test("the packed Accessibility check runs in a Closeout, and says why it can't w
       ),
     ),
   );
+  expect((await listEvidence(db, "item")).map(({ mediaType }) => mediaType)).toContain(
+    "application/json",
+  );
+  expect((await publishedEvidence(db, "item")).map(({ id }) => id)).toEqual(["file-1"]);
   expect(work.saved.map(({ displayName }) => displayName)).toEqual([
     "accessibility-1.png",
     "accessibility-report.json",

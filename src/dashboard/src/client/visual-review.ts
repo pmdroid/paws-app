@@ -207,11 +207,9 @@ function reviewItems(data: ReviewFiles, review: StatusVisualReview): StatusAppro
   const files = review.evidenceIds.flatMap((id) =>
     carried.has(id) ? [] : (data.evidence?.find((entry) => entry.id === id) ?? []),
   );
-  return evidenceVersions(files).map(({ latest }) => ({
-    kind: latest.kind,
-    title: latest.displayName,
-    evidenceId: latest.id,
-  }));
+  return evidenceVersions(files).flatMap(({ latest: { kind, displayName, id } }) =>
+    kind === "report" ? [] : [{ kind, title: displayName, evidenceId: id }],
+  );
 }
 
 /* Security: Titles and texts come from a plugin, so they are only ever shown as escaped text. */

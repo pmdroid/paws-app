@@ -2059,7 +2059,7 @@ export interface StatusTrackerAlert {
   lastOkAt: string | null;
 }
 
-export const EVIDENCE_KINDS = ["video", "image"] as const;
+export const EVIDENCE_KINDS = ["video", "image", "report"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
 export const EVIDENCE_UPLOAD_STATES = [
