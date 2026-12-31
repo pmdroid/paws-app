@@ -152,8 +152,8 @@ async function closeout(
   git("commit", "-qm", "policy");
   git("push", "-q", "origin", "HEAD:main");
   const base = git("rev-parse", "HEAD");
-  const next = (files: Record<string, string> = {}) => {
-    write(repo, files);
+  const next = (added: Record<string, string> = {}) => {
+    write(repo, added);
     git("add", ".");
     git("commit", "--allow-empty", "-qm", "work");
     git("push", "-q", "origin", "HEAD:main");
@@ -287,7 +287,7 @@ async function closeout(
   }
   return {
     ...{ db, check, receipts, visits, saved, signal, turn, record },
-    next: (files?: Record<string, string>) => (head = next(files)),
+    next: (added?: Record<string, string>) => (head = next(added)),
   };
 }
 

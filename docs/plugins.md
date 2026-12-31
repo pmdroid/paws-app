@@ -486,7 +486,7 @@ return {
 - Questions, titles and texts are shown as plain text. Add `once: true` to a text that only explains this commit, such as how a review ended.
 - `draw: true` lets the person draw on the pictures. The note and the drawings go to the agent when they ask for changes.
 - An approval counts for one commit and for exactly this request. Paws asks again after a new commit or rebase, a change of the policy, the check's options or its installed code, and when the check shows something else.
-- A check that needs `changes` and shows only texts keeps its approval for later commits while the files that match its `paths` stay the same and it asks in the same words. A text with `once: true` doesn't count for that.
+- A check that needs `changes` keeps its approval for later commits while the files that match its `paths` stay the same and it asks and shows the same. A text with `once: true` doesn't count for that, and a request with a `preview` never carries over.
 - If Paws can't show the request, the check blocks and says why.
 
 ### React to events

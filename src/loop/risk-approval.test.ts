@@ -41,6 +41,7 @@ import {
   askRiskApproval,
   outsideRiskAskDetail,
   riskApprovalFor,
+  riskAskDetail,
   type HumanApproval,
 } from "./risk-approval";
 
@@ -270,6 +271,26 @@ test("the risk ask says when the head's .agents/paws.yaml doesn't parse", async 
   const { db, question } = await asked(heads.s, async (base) => (base === heads.base ? error : ""));
   expect((await getLinkAsk(db, question.id))?.detail).toBe(
     `High-risk paths changed: \`session.ts\`.\n\nThis file doesn't parse: ${error}`,
+  );
+});
+
+test("the risk ask names a change to who approves rule files", () => {
+  const config = ".agents/paws.yaml";
+  const risk = {
+    itemId: "ENG-106",
+    head: heads.s,
+    base: heads.base,
+    tier: "high" as const,
+    paths: [config],
+    classifiedAt: NOW,
+  };
+  expect(
+    riskAskDetail({ ...risk, matches: [{ path: config, lists: ["built-in", "rule-files"] }] }),
+  ).toBe(
+    `High-risk paths changed: \`${config}\`.\n\n${config} changes who approves Paws' rule files.`,
+  );
+  expect(riskAskDetail({ ...risk, matches: [{ path: config, lists: ["built-in"] }] })).toBe(
+    `High-risk paths changed: \`${config}\`.`,
   );
 });
 
