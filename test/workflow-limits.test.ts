@@ -103,7 +103,7 @@ test("at most four steps of a run work at once", async () => {
   );
   await send(w, 0);
   const count = async (state: string) =>
-    Object.values((await w.look()).steps).filter((one) => one === state).length;
+    Object.values((await w.look()).steps).filter((is) => is === state).length;
   expect([await count("running"), await count("ready")]).toEqual([4, 5]);
   while (await w.first.work()) expect(await count("running")).toBeLessThanOrEqual(4);
   expect((await w.look()).state).toBe("done");

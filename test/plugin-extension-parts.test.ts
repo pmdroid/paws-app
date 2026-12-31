@@ -273,17 +273,18 @@ test("a part that Paws doesn't run is refused", () => {
 });
 
 test("only Paws gives what a person approved or what passed Closeout", () => {
-  const problem = (name: string, where: "steps" | "triggers" = "steps") => {
+  const refused = (name: string, where: "steps" | "triggers" = "steps") => {
     const gives = contract(name as `${string}@1`, z.unknown());
-    const one = where === "steps" ? step([], { ...giving, gives }) : trigger({ title: "T", gives });
-    const parts = partsOfExtension(examplePlugin("odd", { [where]: { it: one } }));
+    const made =
+      where === "steps" ? step([], { ...giving, gives }) : trigger({ title: "T", gives });
+    const given = partsOfExtension(examplePlugin("odd", { [where]: { it: made } }));
     return extensionPartsProblem(
       "odd",
       where === "steps" ? [] : ["workflows"],
       false,
       0,
       undefined,
-      parts,
+      given,
     );
   };
   const giving = { title: "T", takes: {}, run: async () => ({ gives: 1 }) };
@@ -295,9 +296,9 @@ test("only Paws gives what a person approved or what passed Closeout", () => {
     "merged@1",
   ])
     for (const where of ["steps", "triggers"] as const)
-      expect(problem(name, where)).toBe(`Only Paws itself can give ${name}, not "it".`);
+      expect(refused(name, where)).toBe(`Only Paws itself can give ${name}, not "it".`);
   for (const name of ["evidence@1", "unmerged@1"])
-    expect([problem(name), problem(name, "triggers")]).toEqual([null, null]);
+    expect([refused(name), refused(name, "triggers")]).toEqual([null, null]);
 });
 
 test("a step that changes something outside takes something approved", () => {

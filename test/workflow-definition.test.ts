@@ -267,7 +267,7 @@ describe("what can start", () => {
     Object.keys(flow.steps).map((id) => [id, { state: "open" }]),
   ) as Now;
   const states = (now: Now) =>
-    Object.fromEntries(Object.entries(now).map(([id, one]) => [id, one.state]));
+    Object.fromEntries(Object.entries(now).map(([id, row]) => [id, row.state]));
 
   test("steps without needs start at once, and the others wait for all that they need", () => {
     const now = settle(flow, open);
