@@ -58,8 +58,8 @@ import { createRunnerWork, RUNNER_LIVE_GRACE_MS } from "../src/runner-work";
 import { CHECKPOINT_COMMIT_MESSAGE } from "../src/runner-worker";
 import { restoredCheckpointNote } from "../src/runner-backend";
 import { workspaceId } from "../src/workspace";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
-import { unownedGitExec } from "./e2e-harness";
 import { advanceRunnerFixtureInstance, runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
@@ -101,6 +101,7 @@ const HUNG_RUN_MS = 900;
 const RUN_HUNG = "The agent sent nothing for ";
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
+const readLocally = localGitRemotes();
 test.each([
   ["no runner", "unpaired", "No available runner can access this task's repository", 1],
 ] as const)(
@@ -354,6 +355,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
   await git(["-C", source, "push", origin, "HEAD:refs/heads/candidate"]);
   await git(["clone", "--bare", origin, mirror]);
   await git(["--git-dir", mirror, "update-ref", "refs/remotes/origin/main", main]);
+  const localGitExec = readLocally(GITHUB_URL, origin);
   const gitRef = (name: string) =>
     git(["--git-dir", origin, "rev-parse", "--verify", "--quiet", name]).catch(() => null);
   const github: GitHubClient = {
@@ -380,6 +382,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
     privateKeyPem: "unused",
     client: github,
     tokenProvider: { mode: "app" as const, tokenFor: async () => "ghs_fixture" },
+    gitExec: localGitExec,
   };
 
   const { db, close } = await tempStore();
@@ -663,7 +666,7 @@ async function runRemoteFault(fault: Fault, probe?: HandoffProbe) {
       home: root,
       issues,
       repositories: [REPOSITORY],
-      publicationGitExec: unownedGitExec,
+      publicationGitExec: localGitExec,
       githubMirrors: sealed,
       githubForRepository: forGitHub(() => binding),
       codeHostForRepository: () => boundGitHubHost(binding, remote),
