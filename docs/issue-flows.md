@@ -89,7 +89,7 @@ steps:
 
 To ask for every issue, call the file `default.yaml` and leave out `with: { label: ask first }`.
 
-While the issue waits, Paws puts a link to its page on the issue in your tracker. Everybody who can see the work and may start work in Paws can decide. They can also change the text that the agent gets.
+While the issue waits, Paws puts a link to its page on the issue in your tracker. Everybody who can see the work and may start work in Paws can decide. With a file from the folder of a team, the people of the team and admins decide. They can also change the text that the agent gets.
 
 - **Start work** starts the agent. The costs stay with the person who handed the issue over.
 - **Not now** closes the work in Paws. Hand the issue over again when you want it after all.

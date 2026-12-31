@@ -138,6 +138,25 @@ describe("which flow an issue takes", () => {
     expect(await world.runs()).toEqual([]);
   });
 
+  test("a team's own default.yaml takes the issues of its repositories, and its people decide", async () => {
+    const files = { "default.yaml": DEFAULT, "payments/default.yaml": ALWAYS_ASK };
+    const world = await open(files);
+    await seed(world.db, (q) =>
+      q.orm.insert(q.t.workflowTeam).values({
+        ...{ workspaceId: "workspace", name: "payments", repositories: [REPOSITORY] },
+        ...{ people: ["cy"] },
+      }),
+    );
+    await world.write(files);
+    expect(await world.hand("A-1")).toMatchObject({ kind: "waits" });
+    expect(await world.hand("A-2", { repository: "acme/api" })).toEqual({ kind: "started" });
+    expect(await world.runOf("A-1")).toMatchObject({ team: "payments", why: "team default" });
+    await world.settle();
+    expect(await world.decide("A-1", "go", "bo")).toMatchObject({ kind: "refused" });
+    expect(await world.decide("A-1", "go", "cy")).toEqual({ kind: "saved" });
+    expect(await world.startOf("A-1")).toMatchObject({ startedBy: "bo" });
+  });
+
   test("a default.yaml that never was right starts nothing and says so", async () => {
     const world = await open({ "default.yaml": DEFAULT.replace("paws/closeout", "paws/nothing") });
     const answer = await world.hand("A-1");
