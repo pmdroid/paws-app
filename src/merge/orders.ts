@@ -1,7 +1,9 @@
 import { mergeWaitsSteps, clearWaitSteps } from "../db";
 import { journal, journalCaught } from "../journal";
-import { hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
+import { errorSummary, hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
 import {
+  askDeliverySteps,
+  MERGE_EXECUTION,
   clearPullCiFailuresSteps,
   emitJobReady,
   getItemPullRequestSteps,
@@ -34,14 +36,16 @@ import {
   type CiRound,
   type CiRoundCheck,
   type Db,
+  type MergeCame,
   type MergeWaitMarkKind,
   type PullFeedbackWait,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { actHere } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
-import type { HostOf } from "./call";
+import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
 import { githubQueueLine, mergeThroughHostQueue, type QueueCache } from "./host-queue";
 import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
@@ -617,11 +621,26 @@ export async function mergeThroughGitHubQueue(
     now: caps.now,
     signal,
   };
+  let sent = false;
+  const act = actHere(store, caps, (q) =>
+    askDeliverySteps(
+      q,
+      MERGE_EXECUTION,
+      {
+        ...{ itemId: item.id, repository: name, number: pull.number },
+        url: pull.url,
+        head,
+        queue: true,
+      },
+      caps.now(),
+    ),
+  );
+  const unknown = (reason: string) => act.end({ later: caps.now() + LOOK_MS, reason });
   const result = await mergeThroughHostQueue(lane, head, {
     queued: watch.queued,
     ...(cache ? { cache } : {}),
-    beforeEnqueue: () =>
-      store.transaction((q) =>
+    beforeEnqueue: async () => {
+      await act.begin((q) =>
         enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
@@ -630,9 +649,23 @@ export async function mergeThroughGitHubQueue(
           head,
           now: caps.now(),
         }),
-      ),
+      );
+      sent = true;
+    },
+  }).catch(async (error: unknown) => {
+    await unknown(errorSummary(error));
+    throw error;
   });
+  const lost = sent && result.outcome === "unreadable";
+  if (lost) await unknown(PENDING_MERGE);
+  else {
+    const { outcome } = result;
+    const merged = outcome === "merged";
+    const came: MergeCame = merged ? { merged, commit: result.sha } : { merged, outcome };
+    await act.end({ result: came });
+  }
   if (await caps.stopped()) return { kind: "obsolete" };
+  if (lost) return pendingMergeOutcome();
   if (
     (result.outcome === "queued" || result.outcome === "merged") &&
     (await store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id)?.reason === "github_review"
@@ -640,7 +673,9 @@ export async function mergeThroughGitHubQueue(
     await markMergeWait(store, item.id, head, "review_ended", caps.now());
     await store.transaction((q) => clearWaitSteps(q, item.id, "github_review", caps.now()));
   }
-  if (result.outcome === "queued" && !watch.queued)
+  /* Why: Paws can also learn from a look that the pull request is in the queue. */
+  const joined = watch.position === undefined;
+  if (result.outcome === "queued" && joined)
     await markMergeWait(store, item.id, head, "enqueued", caps.now());
   /* Invariant: The review job may take the pull request out of GitHub's queue meanwhile; that
    * removal is the review's, not a person's or a failed check's.
@@ -667,7 +702,7 @@ export async function mergeThroughGitHubQueue(
     }
     case "queued": {
       const line = githubQueueLine(name, result.position);
-      if (!watch.queued)
+      if (joined)
         await store.run((q) =>
           caps.voice.status(
             q,

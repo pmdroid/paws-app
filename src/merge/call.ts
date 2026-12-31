@@ -1,12 +1,21 @@
 import type { Execution, MergeCame, MergeInput } from "../db";
 import type { ExecutionKind } from "../executions";
 import type { CodeHost } from "../plugins";
+import type { MergeStep } from "./step";
 
 const LOOK_AGAIN_MS = 60_000;
+export const LOOK_MS = 30_000;
+export const PENDING_MERGE = "Waiting for GitHub to confirm the previous merge outcome.";
 
-export type HostOf = (repository: string) => Pick<CodeHost, "changes"> | null;
+export function pendingMergeOutcome(): MergeStep {
+  return { kind: "wait", reason: "merge_outcome", message: PENDING_MERGE };
+}
 
-/* Invariant: Never merges. It sees what came of a merge call whose answer got lost, also when a person merged by hand. */
+export type HostOf = (repository: string) => Pick<CodeHost, "changes" | "mergeQueue"> | null;
+
+/* Invariant: Never merges. It sees what came of a merge call whose answer got lost, also when a person merged by hand.
+ * After a call to the code host's merge queue, it also sees whether the pull request is in there.
+ */
 export function mergeKind(options: {
   hostOf: HostOf;
   now(): number;
@@ -16,18 +25,25 @@ export function mergeKind(options: {
   return {
     ...(ended ? { ended } : {}),
     async run({ input }, signal) {
-      const { repository, number, head } = input as MergeInput;
-      const read = await hostOf(repository)?.changes.read({ repository, number }, { signal });
-      if (read?.state !== "ready")
-        return {
-          later: now() + LOOK_AGAIN_MS,
-          reason: "Waiting for the code host to show whether it merged.",
-        };
+      const { repository, number, head, queue } = input as MergeInput;
+      const host = hostOf(repository);
+      const read = await host?.changes.read({ repository, number }, { signal });
+      const unread = {
+        later: now() + LOOK_AGAIN_MS,
+        reason: "Waiting for the code host to show whether it merged.",
+      };
+      if (read?.state !== "ready") return unread;
       const change = read.value;
       const saw = (result: MergeCame) => ({ result: { ...result, looked: true } });
       if (change?.state === "merged") return saw({ merged: true, commit: change.mergeCommit });
-      if (change?.state === "open" && change.head.commit === head)
-        return saw({ merged: false, outcome: "not_merged" });
+      if (change?.state === "open" && change.head.commit === head) {
+        const entry = queue && (await host?.mergeQueue?.read({ repository, number }, { signal }));
+        if (entry?.known === false) return unread;
+        if (entry?.value.state === "merged")
+          return saw({ merged: true, commit: entry.value.commit });
+        const queued = entry?.value.state === "queued";
+        return saw({ merged: false, outcome: queued ? "queued" : "not_merged" });
+      }
       const how = change?.state === "open" ? "has another commit now" : "is closed";
       return {
         unclear: `Pull request #${number} ${change ? how : "is gone"}, and it isn't merged.`,

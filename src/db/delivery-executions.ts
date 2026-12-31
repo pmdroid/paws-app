@@ -25,7 +25,9 @@ export type MergeInput = Readonly<{
   url: string | null;
   /* Security: The exact commit that passed Closeout. Nothing else may be merged under this execution. */
   head: string;
-  base: string;
+  base?: string;
+  /* Why: The code host's own merge queue merges it, so the call only adds it there. */
+  queue?: true;
 }>;
 /* Invariant: `looked` means that Paws only saw afterwards how it ended. */
 export type MergeCame = Readonly<
@@ -104,7 +106,7 @@ export async function mergeCallInFlight(store: Db, itemId: string): Promise<bool
 }
 
 /* Why: How a lost merge call ended is dealt with once: Closeout checks the commit again, or a person is asked. */
-export function* seeMergeSteps(q: Q, merge: MergeExecution): Steps<void> {
+export function* seeMergeSteps(q: Q, merge: Pick<MergeExecution, "id" | "result">): Steps<void> {
   const { execution: e } = q.t;
   const value = { ...merge.result, seen: true };
   yield* q.exec(
