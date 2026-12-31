@@ -517,6 +517,8 @@ export interface StatusCheck {
   lastActivityAt?: string | null;
   waiting?: StatusCheckWait | null;
   lastAction?: string | null;
+  /* Invariant: The newest run of a review, for its transcript. */
+  runId?: string;
   id: string;
   kind: CheckKind;
   state: CheckState;

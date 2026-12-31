@@ -27,6 +27,7 @@ import {
   enqueueWorkspaceWebhookSteps,
   getJobSteps,
   getWorkItemSteps,
+  itemWorkRunSteps,
   listWaitsSteps,
   openQuestionRowSteps,
   questionRowByIdSteps,
@@ -61,16 +62,17 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
   const visual = item.state === "verifying" ? yield* pendingVisualReviewSteps(q, item) : null;
   if (visual) yield* cancelVisualReviewQuestionSteps(q, visual.question.id, "cancelled", now);
   if (yield* openQuestionRowSteps(q, item.sessionId)) return;
-  if (wait.reason === "task_runner" && item.currentRunId) {
+  const runId = yield* itemWorkRunSteps(q, item);
+  if (wait.reason === "task_runner" && runId) {
     const { version, body, options } = yield* runnerWaitQuestionSteps(
       q,
       item.id,
-      item.currentRunId,
       Math.round(Number(wait.detail.durationMs) / 60_000),
+      now,
     );
     yield* askSteps(
       q,
-      { itemId: item.id, runId: item.currentRunId, sessionId: item.sessionId, version },
+      { itemId: item.id, runId, sessionId: item.sessionId, version },
       "runner-wait",
       body,
       { options, context: wait.line, now },
@@ -86,7 +88,7 @@ function* askDeadlineSteps(q: Q, item: WorkItemRecord, wait: WaitRecord, now: nu
       itemId: item.id,
       sessionId: item.sessionId,
       version: item.version,
-      runId: item.currentRunId,
+      runId,
       workspace: true,
     },
     "clarification",
@@ -127,7 +129,7 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
   const item = yield* getWorkItemSteps(q, driver.itemId, true);
   if (!item || item.state !== driver.state || item.cancelRequested) return false;
   const waits = yield* listWaitsSteps(q, [item.id]);
-  if (waitingForRetry(waits, item.currentRunId, now)) return false;
+  if (waitingForRetry(waits, yield* itemWorkRunSteps(q, item), now)) return false;
   let drive =
     (driver.driver === "none" || (driver.driver === "question" && item.state === "verifying")) &&
     !waits.some((w) => w.detail.pausedAt === undefined && w.reason !== "item_clock");

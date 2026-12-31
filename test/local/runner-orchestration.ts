@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
@@ -7,8 +7,6 @@ import { JOB_KIND, systemClock, FakeClock } from "../../src/core";
 import {
   JobLoop,
   getJob,
-  setIssueVmRunnerSteps,
-  latestItemIssueVmSteps,
   beginImplementRun,
   dropWorkResultsSteps,
   OutboxDispatcher,
@@ -29,12 +27,6 @@ import {
   getRunProfileSteps,
   saveRunProfileSteps,
 } from "../../src/db";
-import {
-  createIssueVmSweep,
-  createFakeIssueVmDriver,
-  recordIssueVmSteps,
-  markIssueVmAwakeSteps,
-} from "../../src/issue-vm";
 import { findOpenQuestion } from "../../src/questions";
 import {
   fakeMergeReadiness,
@@ -48,23 +40,13 @@ import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { forGitHub } from "../github-repository";
 import { saveSchedulingContext } from "../scheduling-context";
-import {
-  askedQuestions,
-  attachTestWork,
-  postedTexts,
-  startTestWork,
-  TEST_STARTER,
-  TEST_WORKSPACE,
-  testIssue,
-} from "../start-work";
+import { attachTestWork, startTestWork, testIssue } from "../start-work";
 import { checksOf } from "../closeout-runner";
 
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
   "error",
   "cancelled",
-  "runner-wait",
-  "runner-replacement",
   "merge",
   "unavailable",
   "crashed-implementation",
@@ -160,10 +142,8 @@ export async function probeRunnerOrchestration(
     const repository = { owner: "acme", repo: "fixture", remoteUrl: origin };
     const leaseScenario = scenario.endsWith("-lease");
     const initialLease = scenario === "start-lease" || scenario === "resume-lease";
-    const replaceVm = scenario === "runner-replacement";
-    const runnerWait = scenario === "runner-wait" || replaceVm;
     const clock =
-      leaseScenario || mergeDependencyYield || runnerWait || scenario === "error"
+      leaseScenario || mergeDependencyYield || scenario === "error"
         ? new FakeClock(Date.now())
         : systemClock;
     const jobs = new JobLoop(db, clock, leaseScenario ? { leaseMs: 300 } : {});
@@ -250,158 +230,6 @@ export async function probeRunnerOrchestration(
       leaseAborted = signal.aborted;
       assert(leaseAborted);
     }
-    const waitReason = replaceVm
-      ? "Waiting: the issue VM's runner is paused."
-      : "Waiting: runner goldbox is paused. Resume it on the Runners page.";
-    const vm = (itemId: string) => db.run((q) => latestItemIssueVmSteps(q, itemId));
-    const attachVm = (itemId: string, runnerId: string) =>
-      db.transaction(function* (q) {
-        const now = clock.now();
-        const id = yield* recordIssueVmSteps(q, {
-          itemId,
-          workspaceId: TEST_WORKSPACE,
-          memberUserId: TEST_STARTER,
-          provider: "boat",
-          spec: { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] },
-          now,
-        });
-        yield* setIssueVmRunnerSteps(q, { id, runnerId });
-        yield* markIssueVmAwakeSteps(q, { id, now });
-      });
-    let runnerResumed = false;
-    let runnerWatch: Promise<void> | undefined;
-    async function pauseTaskRunner(runId: string) {
-      const now = clock.now();
-      await seed(
-        db,
-        (q) =>
-          q.orm.insert(q.t.runner).values({
-            id: "runner-1",
-            workspaceId: TEST_WORKSPACE,
-            ownerUserId: TEST_STARTER,
-            name: "goldbox",
-            status: "paused",
-            createdAt: now,
-            lastSeenAt: now,
-          }),
-        (q) =>
-          q.orm.insert(q.t.runnerWork).values({
-            runId,
-            runnerId: "runner-1",
-            workspaceId: TEST_WORKSPACE,
-            generation: 1,
-            runnerFence: 0,
-            commandId: `cmd-${runId}`,
-            leaseUntil: now + 600_000,
-            lastSequence: 0,
-            ...(replaceVm ? { endedAt: now, teardownConfirmedAt: now } : {}),
-          }),
-      );
-    }
-    let parked: { resolve(): void; reject(error: unknown): void } | undefined;
-    let onPark: (() => void) | undefined;
-    let watchFailed: { error: unknown } | undefined;
-    function runnerWaitSleep(ms: number) {
-      if (watchFailed) return Promise.reject(watchFailed.error);
-      if (runnerResumed) return Promise.resolve();
-      assert(clock instanceof FakeClock);
-      clock.advance(ms);
-      return new Promise<void>((resolve, reject) => {
-        parked = { resolve, reject };
-        onPark?.();
-        onPark = undefined;
-      });
-    }
-    async function poll() {
-      if (!parked) await new Promise<void>((resolve) => (onPark = resolve));
-    }
-    function release() {
-      const current = parked!;
-      parked = undefined;
-      current.resolve();
-    }
-    async function until(label: string, check: () => boolean | Promise<boolean>) {
-      for (let polls = 0; polls < 1_000; polls++) {
-        await poll();
-        if (await check()) return;
-        release();
-      }
-      throw new Error(`The runner wait polled 1000 times before ${label}`);
-    }
-    const closeoutSteps = (itemId: string, running: boolean) =>
-      db.run((q) =>
-        q.all(
-          q.orm
-            .select({
-              id: q.t.closeoutStep.stepId,
-              attempt: q.t.closeoutStep.attempt,
-              detail: q.t.closeoutStep.detail,
-            })
-            .from(q.t.closeoutStep)
-            .innerJoin(
-              q.t.closeoutProgress,
-              eq(q.t.closeoutProgress.id, q.t.closeoutStep.progressId),
-            )
-            .where(
-              and(
-                eq(q.t.closeoutProgress.itemId, itemId),
-                running ? eq(q.t.closeoutStep.state, "running") : undefined,
-              ),
-            ),
-        ),
-      );
-    async function watchRunnerWait(itemId: string) {
-      const waiting = () => closeoutSteps(itemId, true);
-      const thoughts = async () =>
-        (await postedTexts(db)).filter(({ body }) => body === waitReason).length;
-      await until("the waiting step shows its reason", async () =>
-        (await waiting()).some((step) => step.detail === waitReason),
-      );
-      assert.equal(
-        calls.filter((call) => call.checks).length,
-        0,
-        "no checks are sent to a paused runner",
-      );
-      await until("the team is asked about the unavailable runner", async () =>
-        Boolean(await findOpenQuestion(db, sessionId)),
-      );
-      const question = (await findOpenQuestion(db, sessionId))!;
-      if (replaceVm) {
-        const head = (await getWorkItem(db, itemId))?.checkpoint?.wipCommit;
-        assert(head);
-        assert(question.body.includes(head.slice(0, 8)), question.body);
-        assert.deepEqual(question.options, ["Retry in a new VM", "Keep waiting"]);
-        assert.equal(await orchestrator.answerQuestion("Retry in a new VM", sessionId), "answered");
-        assert.equal((await vm(itemId))?.state, "deleting");
-        release();
-        return;
-      }
-      assert(question.body.includes("Runner goldbox has been unavailable"), question.body);
-      assert.deepEqual(question.options, ["Keep waiting"]);
-      assert((await askedQuestions(db)).some(({ id }) => id === question.id));
-      assert.equal(await orchestrator.answerQuestion("Keep waiting", sessionId), "answered");
-      await until("the answer is recorded", async () => !(await findOpenQuestion(db, sessionId)));
-      assert.equal((await getWorkItem(db, itemId))?.state, "verifying");
-      await until("the next unanswered reminder", async () =>
-        Boolean(await findOpenQuestion(db, sessionId)),
-      );
-      const held = await waiting();
-      assert(held.some((step) => step.detail === waitReason && step.attempt <= 1));
-      assert.equal(calls.filter((call) => call.checks).length, 0);
-      assert.equal(await thoughts(), 1, "one thought for the wait");
-      runnerResumed = true;
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.runner)
-          .set({ status: "active", lastSeenAt: clock.now() })
-          .where(eq(q.t.runner.id, "runner-1")),
-      );
-      release();
-      observe("Closeout waits for a paused runner and asks after the wait limit", true, {
-        steps: held,
-        question: question.body,
-      });
-    }
     let laterDispatches = 0;
     let pull = { title: "", body: "", head: "", base: "main" };
     const tipOf = (branch: string) =>
@@ -434,9 +262,6 @@ export async function probeRunnerOrchestration(
           }
         : {}),
       ...(mergeDependencyYield ? { scheduling: async () => ({}) } : {}),
-      ...(runnerWait
-        ? { runnerWait: { pollMs: 20, askAfterMs: 300, sleep: runnerWaitSleep } }
-        : {}),
       ...(merging
         ? {
             githubForRepository: forGitHub(() => ({
@@ -545,7 +370,6 @@ export async function probeRunnerOrchestration(
               if (unavailable) throw new Error("fixture remote transport unavailable");
               if (checks) {
                 assert.equal(options.role, "implementer");
-                if (runnerWait) assert(runnerResumed, "checks wait until the runner resumes");
                 if (scenario === "rebase-unreachable" && reverifying)
                   throw new Error("fixture runner is offline");
                 const head = await git(["-C", options.worktreePath, "rev-parse", "HEAD"]);
@@ -650,15 +474,6 @@ export async function probeRunnerOrchestration(
               const reviewer = options.role === "reviewer";
               const answer = mergeDependencyYield && itemId === blockerId;
               if (!reviewer && !options.prepareOnly) implementationCount++;
-              if (runnerWait && !reviewer && !options.prepareOnly && implementationCount === 1) {
-                await pauseTaskRunner(item.currentRunId!);
-                if (replaceVm) await attachVm(item.id, "runner-1");
-                runnerWatch = watchRunnerWait(item.id).catch((error: unknown) => {
-                  watchFailed = { error };
-                  parked?.reject(error);
-                  throw error;
-                });
-              }
               if (reverifying && reviewing) {
                 assert.equal(item.state, "verifying");
                 reviewedRunId = item.currentRunId!;
@@ -778,53 +593,6 @@ export async function probeRunnerOrchestration(
         });
       }
       await jobs.tick();
-      if (runnerWait) await runnerWatch;
-      if (replaceVm) {
-        assert(clock instanceof FakeClock);
-        const waiting = (await getWorkItem(db, startedId))!;
-        const head = waiting.checkpoint?.wipCommit;
-        assert(head);
-        const pending = (await listJobs(db)).filter((job) => job.status === "pending");
-        assert.equal(waiting.state, "verifying");
-        assert.equal(await findOpenQuestion(db, sessionId), null);
-        const retry = pending.find((j) => j.queue === JOB_KIND.reverify);
-        assert(retry, JSON.stringify(pending));
-        await createIssueVmSweep(db, {
-          drivers: { boat: createFakeIssueVmDriver() },
-          now: () => clock.now(),
-        })();
-        assert.equal((await vm(startedId))?.state, "deleted");
-        await seed(db, (q) =>
-          q.orm.insert(q.t.runner).values({
-            id: "runner-2",
-            workspaceId: TEST_WORKSPACE,
-            ownerUserId: TEST_STARTER,
-            name: "Replacement",
-            status: "active",
-            createdAt: clock.now(),
-            lastSeenAt: clock.now(),
-          }),
-        );
-        await attachVm(startedId, "runner-2");
-        clock.advance(Math.max(0, retry.runAt - clock.now()));
-        originalRunId = waiting.currentRunId!;
-        runnerResumed = true;
-        reverifying = true;
-        assert.equal((await jobs.tick([retry.queue]))?.id, retry.id);
-        assert.deepEqual(checkedHeads, [head]);
-        assert.equal((await vm(startedId))?.runnerId, "runner-2");
-        assert.equal((await getWorkItem(db, startedId))?.state, "merge_queue");
-        assert.equal(await findOpenQuestion(db, sessionId), null);
-        observe("Closeout checks the saved commit again after VM replacement", true, { head });
-        continue;
-      }
-      if (runnerWait)
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.runnerWork)
-            .set({ endedAt: clock.now(), teardownConfirmedAt: clock.now() })
-            .where(isNull(q.t.runnerWork.teardownConfirmedAt)),
-        );
       if (!initialLease && (await listWorkItems(db))[0]?.state === "queued") {
         await orchestrator.reconcileExecution();
         await jobs.tick([JOB_KIND.resume]);
@@ -872,17 +640,6 @@ export async function probeRunnerOrchestration(
       }
       assert.equal((await getRun(db, item.currentRunId!))?.status, "ended");
       assert.equal(existsSync(join(home, "local-agent")), false);
-      if (runnerWait) {
-        await runnerWatch;
-        assert.equal(await findOpenQuestion(db, sessionId), null);
-        const steps = await closeoutSteps(item.id, false);
-        assert(steps.every((step) => step.detail !== waitReason));
-        observe("resuming the runner continues Closeout without using an attempt", true, {
-          state: item.state,
-          checks: calls.filter((call) => call.checks).length,
-        });
-        continue;
-      }
       if (!unavailable) {
         originalRunId = item.currentRunId!;
         originalProfile = await storedProfile(originalRunId);

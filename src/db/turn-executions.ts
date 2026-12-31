@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { OUTBOX_ACTIVITY, ulid } from "../core";
 import {
   RUNNER_CHECKPOINT_LIMIT_MS,
@@ -18,7 +18,7 @@ import {
   type Execution,
 } from "./executions";
 import { getWorkItemSteps, saveCheckpointSteps, type WorkItemRecord } from "./items";
-import { jsonText } from "./json-text";
+import { jsonField, jsonText } from "./json-text";
 import { enqueueOutboxOnceSteps } from "./outbox";
 import { RUNNER_ONLINE_MS } from "./runner-lease";
 import {
@@ -116,13 +116,31 @@ export function* turnStoppedSteps(q: Q, id: string): Steps<string | null> {
     : null;
 }
 
+type Worked = Pick<WorkItemRecord, "id" | "currentRunId">;
+
 /* Invariant: Who works on the item now. An open turn says it itself. Between two turns it is the run of the last one. */
-export function* itemWorkRunSteps(
+export function* itemWorkRunSteps(q: Q, item: Worked): Steps<string | null> {
+  return (yield* itemWorkRunsSteps(q, [item])).get(item.id)!;
+}
+
+export function* itemWorkRunsSteps(
   q: Q,
-  item: Pick<WorkItemRecord, "id" | "currentRunId">,
-): Steps<string | null> {
-  const turn = yield* itemTurnSteps(q, item.id);
-  return turn && isOpenExecution(turn.state) ? turnRunId(turn) : item.currentRunId;
+  items: readonly Worked[],
+): Steps<Map<string, string | null>> {
+  const runs = new Map(items.map((item) => [item.id, item.currentRunId]));
+  if (!items.length) return runs;
+  const { execution: e, workExecution: w } = q.t;
+  const open = yield* q.all(
+    q.orm
+      .select({ itemId: w.itemId, runId: jsonField(e.input, "runId") })
+      .from(w)
+      .innerJoin(e, eq(e.id, w.executionId))
+      .where(
+        and(inArray(w.itemId, [...runs.keys()]), eq(w.purpose, "implement"), isNull(e.endedAt)),
+      ),
+  );
+  for (const { itemId, runId } of open) runs.set(itemId, runId);
+  return runs;
 }
 
 export const itemTurnOpen = (itemId: SQL) => sql`EXISTS (SELECT 1 FROM work_execution own

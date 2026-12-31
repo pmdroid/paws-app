@@ -4,6 +4,7 @@ import { type Q } from "./db";
 import { runnerCapacityWait, type WorkItemRecord } from "./items";
 import { jsonField } from "./json-text";
 import { RUNNER_ONLINE_MS, runnerLeaseCutoff } from "./runner-lease";
+import { itemWorkRunsSteps } from "./turn-executions";
 import { usagePausesSteps, type UsagePause } from "./usage-pause";
 
 export type ItemActivityFacts = {
@@ -31,7 +32,8 @@ export function* itemActivityFactsForItemsSteps(
 ) {
   const { waitRecord, job, runner, runnerWork, workExecution } = q.t;
   const itemIds = items.map((item) => item.id);
-  const runIds = items.flatMap((item) => (item.currentRunId === null ? [] : [item.currentRunId]));
+  const works = yield* itemWorkRunsSteps(q, items);
+  const runIds = [...works.values()].filter((runId) => runId !== null);
   const work = new Map(
     (yield* q.all(
       q.orm
@@ -136,7 +138,8 @@ export function* itemActivityFactsForItemsSteps(
       else if (waits === "runner") slotWait ??= { since: null, runners: [] };
       else if (claimed && !waits) liveJob = true;
     }
-    const current = item.currentRunId === null ? undefined : work.get(item.currentRunId);
+    const runId = works.get(item.id)!;
+    const current = runId === null ? undefined : work.get(runId);
     const execution = executions.get(item.id);
     const live = [current, execution].find(
       (row) => row && row.endedAt === null && row.leaseUntil > runnerLeaseCutoff(now),
@@ -147,7 +150,7 @@ export function* itemActivityFactsForItemsSteps(
       liveJob,
       ciWaitSince,
       slotWait,
-      usagePause: item.currentRunId === null ? null : (pauses.get(item.currentRunId) ?? null),
+      usagePause: runId === null ? null : (pauses.get(runId) ?? null),
       heldSince: held.get(item.id) ?? null,
     });
   }

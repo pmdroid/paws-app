@@ -18,6 +18,12 @@ export {
   type RunnerCommandResult,
   type TurnInputs,
 } from "./runner";
+export {
+  machineWaitLine,
+  RUNNER_OFFLINE_MS,
+  workMachineSteps,
+  type WorkMachine,
+} from "./machine-wait";
 export { commandAccount, commandProfile } from "./agent-command";
 export { createAgentPlaces, heardNothing, type HeardRunners } from "./agent-places";
 export { EXCLUDED_AFTER_FAILURE } from "./model-wait";

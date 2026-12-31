@@ -177,7 +177,7 @@ describe("a command of an execution", () => {
     const f = await fixture();
     const id = await f.ask(0);
     await seed(f.db, (q) =>
-      q.orm.update(q.t.runner).set({ status: "paused" }).where(eq(q.t.runner.id, f.runnerId)),
+      q.orm.update(q.t.runner).set({ status: "draining" }).where(eq(q.t.runner.id, f.runnerId)),
     );
     await f.main.pass();
     expect(await f.read(id)).toMatchObject({ dispatchId: null, state: "waiting", errors: 1 });

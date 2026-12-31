@@ -17,7 +17,7 @@ import {
 } from "../src/issue-vm";
 import { askSteps } from "../src/loop/operations";
 import { questionEffects } from "../src/loop/question-effects";
-import { runnerWaitQuestionSteps } from "../src/loop/runner-wait";
+import { runnerWaitQuestionSteps } from "../src/loop/closeout-runner-wait";
 import { vmRetryQuestionSteps } from "../src/loop/vm-retry";
 import { answerSteps } from "../src/questions";
 import { seedWork } from "./runner-rows";
@@ -46,7 +46,7 @@ export async function vmRetry(db: Db, legacy = false, closeout = false) {
     yield* markIssueVmAwakeSteps(q, { id, now: NOW });
     if (closeout) {
       yield* applyWorkItemEventSteps(q, itemId, "turn_ended", { now });
-      const { body, options } = yield* runnerWaitQuestionSteps(q, itemId, runId, 30);
+      const { body, options } = yield* runnerWaitQuestionSteps(q, itemId, 30, now + 120_000);
       return (yield* askSteps(q, { itemId, sessionId, runId }, "runner-wait", body, {
         options,
         now,

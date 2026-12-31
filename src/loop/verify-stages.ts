@@ -11,7 +11,8 @@ import {
   acceptanceSnapshotSteps,
   fixRounds,
   getEvidence,
-  getWorkItem,
+  getWorkItemSteps,
+  itemWorkRunSteps,
   keepVerifyReceiptSteps,
   keptEvidence,
   listEvidence,
@@ -255,15 +256,12 @@ export function closeoutStages(
       if (!repository) throw new Error("Missing verifier repository");
       if (signal.aborted) return hold("which can't run because this work was stopped.");
       await host.assertCurrent();
-      const item = await getWorkItem(host.store, host.item.id);
-      if (
-        !item ||
-        item.cancelRequested ||
-        !item.currentRunId ||
-        item.currentRunId !== host.item.currentRunId
-      )
-        throw new Error("Obsolete verification run");
-      const attemptId = item.currentRunId;
+      const attemptId = host.item.currentRunId;
+      const item = await host.store.run(function* (q) {
+        const row = yield* getWorkItemSteps(q, host.item.id);
+        return row && (yield* itemWorkRunSteps(q, row)) === attemptId ? row : null;
+      });
+      if (!item || item.cancelRequested || !attemptId) throw new Error("Obsolete verification run");
       const branch = item.branchName || worktreeBranch(item);
       const brief = item.brief?.issue ?? {
         source: item.issue?.provider ?? null,

@@ -27,6 +27,8 @@ import {
   recordLocalTestSteps,
   getWorkItemSteps,
   hasLiveJobSteps,
+  pendingItemJobSteps,
+  runPendingJobNowSteps,
   heldHandoffsSteps,
   listCloseoutRecoveriesSteps,
   listWorkItemEventRowsSteps,
@@ -109,7 +111,11 @@ export function* verifyAgainSteps(q: Q, question: StoredQuestion, input: VerifyI
       phase: "verifying",
       ...(retry ? { localTestHead: undefined } : {}),
     });
-  if (input.key === "runner-wait" && (yield* hasLiveJobSteps(q, item.id, input.now))) return;
+  if (input.key === "runner-wait") {
+    if (yield* hasLiveJobSteps(q, item.id, input.now)) return;
+    const parked = yield* pendingItemJobSteps(q, JOB_KIND.reverify, item.id);
+    if (parked) return yield* runPendingJobNowSteps(q, parked.id, input.now);
+  }
   yield* enqueueJobOnceSteps(q, {
     queue: JOB_KIND.reverify,
     jobKey: `${input.key ?? "time-limit"}:${question.id}`,

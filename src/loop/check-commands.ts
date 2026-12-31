@@ -36,7 +36,7 @@ export type AskOptions = {
   store: Db;
   now: () => number;
   assertCurrent(): Promise<void>;
-  /* Why: Only a command that wasn't sent yet needs a runner that is online. */
+  /* Why: Only a command that wasn't sent yet needs its commit where a runner can fetch it. */
   ready(): Promise<void>;
   read(at: RunnerExecutionResult): Promise<RunnerCommandResult>;
 };

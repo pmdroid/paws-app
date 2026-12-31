@@ -46,6 +46,7 @@ import type { RunnerResults } from "../runner-results";
 import { RunnerTeardownPending, type RunnerWork } from "../runner-work";
 import { commandAccount, commandProfile } from "./agent-command";
 import { createAgentPlaces } from "./agent-places";
+import { machineWaitLine, workMachineSteps } from "./machine-wait";
 import { UsageLimitPause } from "./usage-limit";
 import { Refused, type ExecutionKind, type SendExecution } from "./work";
 
@@ -134,11 +135,23 @@ export function createRunnerKind(options: {
   ): Promise<TurnInputs>;
   /* Why: The turn is over, and the control plane that followed it can be gone. */
   takeOver?(runId: string): Promise<unknown>;
+  /* Invariant: Called in the transaction that saves why a command waits, and with null in the one that sends it. */
+  waits?(q: Q, itemId: string, line: string | null, now: number): Steps<void>;
   now?: () => number;
 }): ExecutionKind {
   const now = options.now ?? Date.now;
   const places = createAgentPlaces({ store: options.store, placement: options.placement, now });
   const later = (reason: string) => ({ later: now() + BUSY_MS, reason });
+  function* waitSteps(q: Q, itemId: string, line: string | null, resetsAt: number | null = null) {
+    yield* options.waits?.(q, itemId, line, now()) ?? [];
+    const wait =
+      line === null
+        ? null
+        : resetsAt === null
+          ? { reason: "task_runner" as const, line }
+          : { reason: "quota_cooldown" as const, line, deadlineAt: resetsAt };
+    yield* closeoutWaitSteps(q, itemId, wait, now(), "task");
+  }
   return {
     async ended(execution) {
       if (await options.store.run((q) => wakeWaitingJobSteps(q, execution.id, now()))) {
@@ -194,11 +207,12 @@ export function createRunnerKind(options: {
       if (!(error instanceof RunnerCapacityWait)) throw error;
       wait = error;
     }
-    const line = wait!.message;
-    await store.transaction((q) =>
-      closeoutWaitSteps(q, itemId, { reason: "task_runner", line }, now(), "task"),
-    );
-    return later(line);
+    const { message } = wait!;
+    return store.transaction(function* (q) {
+      const line = machineWaitLine(yield* workMachineSteps(q, itemId), now()) ?? message;
+      yield* waitSteps(q, itemId, line);
+      return later(line);
+    });
   }
 
   async function sendTurn(
@@ -245,12 +259,7 @@ export function createRunnerKind(options: {
         };
       else throw error;
     }
-    const line = wait!.reason;
-    const waits =
-      resetsAt === null
-        ? { reason: "task_runner" as const, line }
-        : { reason: "quota_cooldown" as const, line, deadlineAt: resetsAt };
-    await store.transaction((q) => closeoutWaitSteps(q, itemId, waits, now(), "task"));
+    await store.transaction((q) => waitSteps(q, itemId, wait!.reason, resetsAt));
     return wait!;
   }
 
@@ -271,6 +280,14 @@ export function createRunnerKind(options: {
     const runnerId = chosen ?? (yield* latestItemIssueVmSteps(q, itemId))?.runnerId ?? null;
     const own = runnerId !== null && (yield* dedicatedCheckRunnerSteps(q, itemId, runnerId));
     const profile = "profile" in ask.command ? ask.command.profile : null;
+    if (!ask.room && !profile) {
+      const machine = yield* workMachineSteps(q, itemId);
+      const line = machine?.id === runnerId ? machineWaitLine(machine, at) : null;
+      if (line !== null) {
+        yield* waitSteps(q, itemId, line);
+        return later(line);
+      }
+    }
     if (runnerId === null || (!own && !ask.room && !profile))
       throw new Refused(DEDICATED_CHECK_RUNNER_REQUIRED);
     if (!own && inputs.secrets) throw new Refused("Run secrets require an isolated issue VM.");
@@ -332,7 +349,7 @@ export function createRunnerKind(options: {
         startedAt: at,
         placementReason: null,
       });
-    yield* closeoutWaitSteps(q, itemId, null, at, "task");
+    yield* waitSteps(q, itemId, null);
     return "away" as const;
   }
 }

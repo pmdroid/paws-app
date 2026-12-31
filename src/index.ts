@@ -337,6 +337,7 @@ import {
   repositoryAtPath,
   closeClosedIssueTasks,
   closeOldVisualReviews,
+  closeoutRunnerWaitSteps,
   type Orchestrator,
   type OrchestratorOptions,
   type RepositoryBinding,
@@ -3319,6 +3320,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         store,
         work: async () => (await runnerReady)?.work,
         placement,
+        waits: closeoutRunnerWaitSteps,
         repositoryChecks: {
           place: createCheckPlacement({ store, placement }),
           inputs: async (itemId, to, signal) => {

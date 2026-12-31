@@ -21,7 +21,7 @@ import {
   repairExecutionsSteps,
   runnerWorkAssignmentSteps,
   setCurrentRunSteps,
-  wakeCloseoutSteps,
+  wakeWaitingJobSteps,
 } from "../src/db";
 import { actHere } from "../src/executions";
 import type { RunnerCommand, RunnerEvent } from "../src/runner-protocol";
@@ -209,7 +209,8 @@ test("two control planes start, stop, answer and merge many items at once", asyn
       const job = yield* claimNextJobSteps(q, {
         ...{ now: now(), queues: [EXECUTION_ENDED_QUEUE], leaseMs: 30_000, workerId: "wake" },
       });
-      if (job) yield* wakeCloseoutSteps(q, (job.payload as { execution: string }).execution, now());
+      if (job)
+        yield* wakeWaitingJobSteps(q, (job.payload as { execution: string }).execution, now());
     });
   }
 

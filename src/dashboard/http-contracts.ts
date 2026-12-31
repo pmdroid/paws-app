@@ -514,6 +514,7 @@ const closeoutCheck = z.object({
   lastActivityAt: text.nullish(),
   waiting: checkWait.nullish(),
   lastAction: text.nullish(),
+  runId: text.optional(),
   id: text,
   kind: z.enum(view.CHECK_KINDS),
   state: checkState,
