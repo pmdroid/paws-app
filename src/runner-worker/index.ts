@@ -3306,7 +3306,8 @@ async function executeParsedCommand(
       (storageFull(error) ||
         (error instanceof Error && error.message === fullMessage(side!.label)) ||
         temporary?.hasRoom() === false);
-    const shownAsIs = error instanceof RuntimeInstallFailure || error instanceof BrowserCheckFailure;
+    const shownAsIs =
+      error instanceof RuntimeInstallFailure || error instanceof BrowserCheckFailure;
     if (
       !checks &&
       !full &&

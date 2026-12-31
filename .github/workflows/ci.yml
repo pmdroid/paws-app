@@ -382,6 +382,41 @@ jobs:
         if: steps.changed.outputs.run == 'true'
         run: bun scripts/replay-test-selection.ts --main=origin/${{ github.base_ref }}
 
+  page-check-sandbox:
+    name: page checks in the real sandbox
+    needs: select-changed-tests
+    if: *server-changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      # As on a runner: root owns the code and Bun, and the kernel lets a user start the sandbox.
+      - name: Install the code as a runner has it
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo mkdir /opt/paws-page-check
+          sudo cp -r src packages node_modules package.json tsconfig.json /opt/paws-page-check/
+          sudo install -m 0755 "$(command -v bun)" /opt/paws-page-check/bun
+          sudo chown -R root:root /opt/paws-page-check
+          sudo chmod -R go-w /opt/paws-page-check
+      - name: Check a page in the machine's own Chrome
+        working-directory: /opt/paws-page-check
+        env: &page-check-sandbox
+          PAWS_VERIFY_BROWSER_SANDBOX: "1"
+        run: ./bun test src/runner-worker/browser/browser.test.ts
+      - name: Check a page in the browser that a runner downloads
+        working-directory: /opt/paws-page-check
+        env: *page-check-sandbox
+        run: |
+          sudo mv /opt/google/chrome /opt/google/chrome-unused
+          ./bun test src/runner-worker/browser/browser.test.ts
+
   binary:
     needs: select-changed-tests
     if: *server-changed
@@ -441,6 +476,7 @@ jobs:
       - runner-compatibility
       - replay-test-selection
       - binary
+      - page-check-sandbox
       - apt-repository
       - control-plane-rpm
     if: always()

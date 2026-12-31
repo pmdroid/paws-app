@@ -5,6 +5,7 @@ export default [
   "runner-transcripts",
   "core",
   "dashboard-links",
+  "evidence",
   "http-contract",
   "server-status",
   "questions",

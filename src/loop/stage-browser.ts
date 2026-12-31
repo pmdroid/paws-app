@@ -124,7 +124,10 @@ export function stageBrowserPages(
         const rows = await browserResult(result, requested);
         /* Why: Two browsers can draw or measure the same page differently, which would look like a
          * change in the app. */
-        const used = new Set([...(browser ? [browser] : []), ...rows.map((entry) => entry.browser)]);
+        const used = new Set([
+          ...(browser ? [browser] : []),
+          ...rows.map((entry) => entry.browser),
+        ]);
         if (used.size > 1)
           throw new StageToolBlocked(
             `The browser changed during the check, from ${[...used].join(" to ")}.`,

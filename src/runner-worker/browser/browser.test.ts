@@ -107,8 +107,8 @@ test("a failure keeps the end of the output, without secrets", () => {
   expect(new BrowserCheckFailure("It failed.").message).toBe("It failed.");
 });
 
-/* Why: Ordinary CI cannot reliably start the namespace. The release rehearsal explicitly
- * selects this test on the target Linux worker. */
+/* Why: It needs root's copy of the code and a kernel that lets a user start the namespaces. The
+ * `page-check-sandbox` CI job has both, and a release is checked on a real runner the same way. */
 test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
   "a real app is installed with a network, starts without one, and its page is measured",
   async () => {
