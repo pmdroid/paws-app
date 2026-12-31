@@ -217,13 +217,59 @@ test("a run goes on after the package of a tracker with settings is gone or upda
     });
   try {
     const inputs = await settings([tracker("1")]).prepare();
-    expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([id, "issue-provider:tracker"]);
+    expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([id]);
+    const earlier = [...inputs!, ...resolvePluginInputs(createPluginRegistry([tracker("1")]), {})];
+    expect(earlier).toHaveLength(2);
     for (const trackers of [[], [tracker("2")]])
-      expect(await settings(trackers).launch("task", inputs)).toEqual(inputs);
+      expect(await settings(trackers).launch("task", earlier)).toEqual(earlier);
   } finally {
     await close();
   }
 });
+
+test.each(["extension", "exporter", "issue-provider"] as const)(
+  "work starts with an installed %s, never set up or with saved settings and a secret",
+  async (kind) => {
+    const { db, close } = await tempStore();
+    const other = {
+      definition: definePlugin({
+        ...{ kind, name: "other", apiVersion: 1, implementationVersion: "1", needs: [] },
+        settings: {
+          schemaVersion: 1,
+          scope: "workspace",
+          schema: {
+            type: "object",
+            properties: { team: { type: "string" } },
+            required: ["team"],
+          },
+          repoOverrideKeys: ["team"],
+          secrets: [{ id: "login", credentialKind: "service", label: "Login" }],
+        },
+      } as Parameters<typeof definePlugin>[0]),
+    };
+    // Why: Paws itself passes no `granted`, so a secret of a plugin that a run counts always refuses the run.
+    const settings = pluginSettings(db, async () => "team", {
+      installations: [{ definition: agent }, other],
+    });
+    try {
+      const starts = async () => {
+        const inputs = await settings.prepare(undefined, "sample");
+        expect(inputs?.map(({ pluginId }) => pluginId)).toEqual([agentId]);
+        expect(await settings.launch("task", inputs, "sample")).toEqual(inputs);
+      };
+      await settings.update("admin", agentId, 0, { mode: "saved" });
+      await starts();
+      await settings.update("admin", `${kind}:other`, 0, { team: "blue" });
+      await starts();
+      const earlier = resolvePluginInputs(createPluginRegistry([other]), {
+        [`${kind}:other`]: { team: "blue" },
+      });
+      expect(await settings.launch("task", earlier, "sample")).toEqual(earlier);
+    } finally {
+      await close();
+    }
+  },
+);
 
 test("each plugin's settings have a revision of their own, also with an installed agent", async () => {
   const { db, close } = await tempStore();

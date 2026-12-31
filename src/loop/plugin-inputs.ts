@@ -54,6 +54,9 @@ export function pluginSettings(
   }
   const isAgent = (id: string) => id.startsWith("agent-provider:");
   const isProvider = (id: string) => id.startsWith("inference-provider:");
+  /* Invariant: These plugins read their own settings when they are called, never a run's copy. So they can't hold up a run, set up or not. */
+  const readsItsOwn = (id: string) =>
+    ["extension:", "exporter:", "issue-provider:"].some((kind) => id.startsWith(kind));
   const installations = host?.installations ?? [];
   function admin(role: string) {
     if (!isWorkspaceAdmin(role)) throw new PluginConfigError("Plugin settings unavailable");
@@ -177,6 +180,7 @@ export function pluginSettings(
       // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
       const selected = (id: string) =>
         !isProvider(id) &&
+        !readsItsOwn(id) &&
         (!isAgent(id) || agent === undefined || id === "agent-provider:" + agent);
       const required = (id: string) => selected(id) || Object.hasOwn(trusted?.values ?? {}, id);
       const wanted = installations.filter(({ definition }) => required(pluginIdOf(definition)));
@@ -206,8 +210,8 @@ export function pluginSettings(
       // Why: Another agent's settings stay saved for a switch back to it, but they can't hold up this run.
       const own = inputs.filter(
         ({ pluginId }) =>
-          // Why: A run never reads a tracker's settings, so a tracker without its package can't stop it.
-          !pluginId.startsWith("issue-provider:") &&
+          // Why: A run that started before its settings were left out still has them saved.
+          !readsItsOwn(pluginId) &&
           !isProvider(pluginId) &&
           (agent === undefined || !isAgent(pluginId) || pluginId === id),
       );
