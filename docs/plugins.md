@@ -867,7 +867,7 @@ After upgrading, opening a repository imports its previously saved collection an
 
 ## Connect a read-only MCP server
 
-In **Workspace › Plugins › MCP servers**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them. Save, then save the server's own API key under **Secrets**. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an address that a secrets plugin reads, such as an `op://` reference, and set `test_repository` to a repository allowed to use its vault.
+In **Workspace › Plugins › MCP servers**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them: the implementer, the reviewer or a helper. Save, then save the server's own API key under **Secrets**. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an address that a secrets plugin reads, such as an `op://` reference, and set `test_repository` to a repository allowed to use its vault.
 
 Select **Test and refresh tools**. Paws accepts tools marked read-only. For tools without annotations, an admin can record the reviewed names in `read_only_confirmed`. A write or destructive annotation always excludes the tool. A failed connection keeps the server out of later turns until a successful refresh. Remove the key before deleting a server or changing its address.
 
@@ -878,6 +878,8 @@ plugins: [mcp/sentry]
 ```
 
 The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.
+
+The role `helper` lets the background helper models that plugins use call the server's tools, without an agent or a VM. It is the whole choice: every plugin with a helper model can use every server that has this role, and `.agents/paws.yaml` has no say in it. A server with only this role never reaches an agent. The same limits apply, and an answer is cut at 8 KiB. A helper can't use a server whose key is an address in a vault, because it works for no repository. Paste the key itself there.
 
 ## Export costs to S3
 

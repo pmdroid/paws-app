@@ -48,18 +48,17 @@ export type AgentToolDefinition = Readonly<{
   inputSchema: Readonly<Record<string, JsonValue>>;
   access: "read" | "write";
 }>;
-export type AgentToolCall = Readonly<{
-  tool: string;
-  args: Readonly<Record<string, JsonValue>>;
-  itemId: string;
-  repository: string;
-  role: "implementer" | "reviewer";
-}>;
+/* Why: An agent calls for one piece of work. A helper model calls for a plugin and has no work. */
+export type AgentToolCaller =
+  | Readonly<{ role: "implementer" | "reviewer"; itemId: string; repository: string }>
+  | Readonly<{ role: "helper"; runId: string; plugin: string }>;
+export type AgentToolCall = AgentToolCaller &
+  Readonly<{ tool: string; args: Readonly<Record<string, JsonValue>> }>;
 export interface AgentToolPlugin extends Partial<PluginActions> {
   readonly definition: PluginDefinition & { kind: "agent-tool" };
   tools(
     context: ExtensionContext,
-    scope: Pick<AgentToolCall, "repository" | "role">,
+    scope: Readonly<{ role: "implementer" | "reviewer"; repository: string } | { role: "helper" }>,
   ): Promise<readonly AgentToolDefinition[]>;
   call(
     context: ExtensionContext,
