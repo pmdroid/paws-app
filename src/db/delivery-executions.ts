@@ -47,6 +47,10 @@ export type PullInput = Readonly<{
   repository: string;
   branch: string;
   head: string;
+  /* Why: The pull request that already belonged to the work before the call. */
+  number?: number;
+  /* Security: The person that Paws may open it as. Paws' own bot is the other one. */
+  member?: string;
 }>;
 export type PullCame = Readonly<{ outcome: string; number?: number; url?: string }>;
 export type PullExecution = Omit<Execution, "input" | "result"> & {

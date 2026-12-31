@@ -11,8 +11,7 @@ import {
 } from "../db";
 import { actHere, canLand, ExecutionTaken, lookHere, type ExecutionKind } from "../executions";
 import { RepositoryUnavailableError } from "../git";
-import type { HostOf } from "../merge";
-import type { Change } from "../plugins";
+import type { Change, CodeHost } from "../plugins";
 import { publishChange, type PublishChangeInput, type PublishChangeResult } from "./publish-change";
 
 const LOOK_AGAIN_MS = 60_000;
@@ -20,20 +19,29 @@ const LOOK_MS = 30_000;
 
 const OUTCOMES = { open: "published", merged: "merged", closed: "closed" } as const;
 
-/* Invariant: Never opens or updates a pull request. It sees whether the branch has the one that Paws asked for. */
-export function pullKind(options: { hostOf: HostOf; now(): number }): ExecutionKind {
+export type PullHostOf = (repository: string) => Pick<CodeHost, "changes" | "bot"> | null;
+
+/* Security: Never opens or updates a pull request. It sees whether the branch has the one that Paws asked for. One that
+ * somebody else opened isn't that one, also when it has the same commit.
+ */
+export function pullKind(options: { hostOf: PullHostOf; now(): number }): ExecutionKind {
   const { hostOf, now } = options;
   return {
     async run({ input, createdAt, deadlineAt }, signal) {
-      const { repository, branch, head } = input as PullInput;
-      const found = await hostOf(repository)?.changes.find(repository, branch, { signal });
-      if (found?.state !== "ready")
+      const { repository, branch, head, number, member } = input as PullInput;
+      const host = hostOf(repository);
+      const found = await host?.changes.find(repository, branch, { signal });
+      const bot = await host?.bot(repository, { signal });
+      if (found?.state !== "ready" || bot?.state !== "ready")
         return {
           later: now() + LOOK_AGAIN_MS,
           reason: "Waiting for the code host to show the pull request.",
         };
-      const ours = (change: Change) =>
-        change.head.commit === head || (change.state === "open" && change.createdAt >= createdAt);
+      const openers = [bot.value.login, member].map((login) => login?.toLowerCase());
+      const ours = ({ ref, author, state, ...change }: Change) =>
+        ref.number === number ||
+        (openers.includes(author?.login.toLowerCase()) &&
+          (change.head.commit === head || (state === "open" && change.createdAt >= createdAt)));
       const own = found.value.filter(ours);
       const change = own.find(({ state }) => state === "open") ?? own[0];
       const opened = change && change.createdAt >= createdAt;
@@ -47,7 +55,7 @@ export function pullKind(options: { hostOf: HostOf; now(): number }): ExecutionK
   };
 }
 
-type Around = { store: Db; clock: Pick<Clock, "now">; hostOf: HostOf };
+type Around = { store: Db; clock: Pick<Clock, "now">; hostOf: PullHostOf };
 
 /* Invariant: How the last opening or update ended. While one is open, this only looks at what came of it. */
 export async function lastPullCall(
@@ -88,7 +96,12 @@ export async function publishOnce(
   const { store, clock } = around;
   const { itemId, repository, head } = input;
   await lastPullCall(around, itemId);
-  const ask = { itemId, repository, branch, head };
+  const number = input.recordedPull ?? input.linkedPull;
+  const ask: PullInput = {
+    ...{ itemId, repository, branch, head },
+    ...(number === undefined ? {} : { number }),
+    ...(input.member ? { member: input.member.login } : {}),
+  };
   const act = actHere(store, clock, (q) => askDeliverySteps(q, PULL_EXECUTION, ask, clock.now()));
   let signal: AbortSignal | undefined;
   const begin = async () => (signal = await act.begin());
