@@ -2,6 +2,7 @@ import { startOnboardingSteps } from "./onboarding";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
+import { revokeMemberMcpGrantsSteps } from "./mcp-connections";
 import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
@@ -228,6 +229,7 @@ export function* syncWorkspaceMemberSteps(q: Q, input: WorkspaceMemberSync) {
   if (!input.active) {
     yield* endRevokedRunnerAuthoritySteps(q, input.now);
     yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
+    yield* revokeMemberMcpGrantsSteps(q, { ...input, reason: "member_removed" });
   }
   const memberTeams = and(
     eq(workspaceUserTeam.workspaceId, input.workspaceId),

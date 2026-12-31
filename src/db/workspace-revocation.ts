@@ -6,6 +6,7 @@ import { commandInstance } from "./command-delivery";
 import { emitJobReady } from "./jobs";
 import type { Q, Steps, Db } from "./db";
 import { delegatedLinearUserIdSql } from "./linear-sessions";
+import { revokeMemberMcpGrantsSteps } from "./mcp-connections";
 import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import {
   auditWorkspaceAccessSteps,
@@ -95,6 +96,10 @@ export function* recordWorkspaceRevocationSteps(q: Q, input: RevocationChange): 
       })
       .where(and(eq(m.workspaceId, input.workspaceId), eq(m.userId, input.userId))),
   );
+  /* Security: Restoring ends them too: a connection approved while the member was being removed, or
+   * left over from an earlier removal, must not come back.
+   */
+  yield* revokeMemberMcpGrantsSteps(q, { ...input, reason: "member_removed" });
   if (!input.revoked) return;
   yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
   const owned = and(

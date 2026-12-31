@@ -13,7 +13,6 @@ import {
 import {
   createIssueVmDrivers,
   createIssueVmSweep,
-  ISSUE_VM_SLEEP_CHECK,
   type IssueVmDrivers,
 } from "../../../src/issue-vm";
 import { issueVmByIdSteps, runnerStandingSteps, issueVmAwakeIntervalsSteps } from "../../../src/db";
@@ -38,7 +37,6 @@ export async function boatArchive(root: string) {
   mkdirSync(stage);
   for (const [source, dest] of [
     [join(import.meta.dir, "kvm-runner.ts"), "runner.js"],
-    [join(import.meta.dir, "boat-sleep.ts"), "sleep.js"],
     ["src/acp/ask-team-mcp.ts", "ask-team-mcp.ts"],
     ["src/process/process-anchor.ts", "process-anchor.ts"],
   ] as const) {
@@ -295,15 +293,11 @@ export async function boatFlow({
       .map((s) => JSON.parse(s.slice(9)));
   };
   let proof: Awaited<ReturnType<typeof events>> = [];
-  const sleep = plugin.adapter.exec;
-  plugin.adapter.exec = async (wanted, cmd, opts) => {
-    if (cmd !== ISSUE_VM_SLEEP_CHECK) return sleep(wanted, cmd, opts);
+  const { sleep } = plugin.adapter;
+  // Why: The proof reads what the guest wrote while it still runs. A stopped sandbox answers no command.
+  plugin.adapter.sleep = async (wanted, reporter) => {
     proof = await events();
-    return sleep(
-      wanted,
-      "sudo -u nobody /opt/verification/bun --no-env-file /opt/verification/sleep.js",
-      opts,
-    );
+    return sleep(wanted, reporter);
   };
   const impossible = async (): Promise<never> => {
     throw Error("Unexpected bootstrap operation");

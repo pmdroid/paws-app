@@ -5,7 +5,15 @@ import { accountHomeEnv, runAgent, type RunAgentOptions } from "../../../src/acp
 import { model } from "./router";
 
 export function relayImplementation(account: string, accountId: string) {
-  const route = { accountId, agent: "claude", method: "openrouter", revision: 1, model } as const;
+  const route = {
+    accountId,
+    agent: "claude",
+    provider: "openrouter",
+    protocol: "anthropic-messages",
+    baseUrl: "https://openrouter.ai/api",
+    model,
+    revision: 1,
+  } as const;
   return async (options: RunAgentOptions) => {
     assert(options.profile?.agent === "claude" && !options.route);
     const home = mkdtempSync(join(account, "proof-"));
@@ -16,8 +24,8 @@ export function relayImplementation(account: string, accountId: string) {
         JSON.stringify({
           kind: "api_key",
           agent: route.agent,
+          provider: route.provider,
           key: "synthetic-proof-credential",
-          route,
         }),
         { mode: 0o600, flag: "wx" },
       );

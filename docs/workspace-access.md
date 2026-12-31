@@ -73,7 +73,7 @@ When a proxy in front of Paws terminates HTTPS, such as a Render web service, se
 
 An admin [invites a GitHub login](setup-without-an-issue-source.md#invites) as `member` or `admin`. The invited person opens the dashboard and selects **Sign in with GitHub**. Their first sign-in uses the invitation. Paws recognizes their account even if they change their GitHub login.
 
-In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners. You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
+In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners or [MCP connections](#mcp-connections). You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
 
 Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or remove the link in [Settings › Connections](github-app.md#credit-link). Paws never needs your private email address.
 
