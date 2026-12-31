@@ -253,6 +253,20 @@ describe("a step between them that isn't a question", () => {
     expect(await work.states()).toMatchObject({ ok: "done", pr: "running" });
     expect(world.looked).toEqual([FIRST, FIXED]);
   });
+
+  test("what it says about a commit that changed meanwhile doesn't count", async () => {
+    const world = await open(CHECKED);
+    const other = await world.plane("two");
+    const work = await asked(world);
+    const { id } = await world.runOf("A-1");
+    world.whileLooking(async () => {
+      await work.pass(FIXED);
+      await other.workflows.follow(id);
+    });
+    expect(await work.states()).toMatchObject({ ok: "done", pr: "running" });
+    expect(world.looked).toEqual([FIRST, FIXED]);
+    expect((await world.runOf("A-1")).steps.ok!.gives).toEqual({ commit: FIXED });
+  });
 });
 
 test("a wake that got lost after Closeout, and one after a new commit, are repaired", async () => {

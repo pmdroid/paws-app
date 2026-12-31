@@ -89,6 +89,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
   const told: string[] = [];
   const looked: string[] = [];
   let lookFails = false;
+  let whileLooking: (() => Promise<unknown>) | null = null;
   let folder: Files = files ?? {};
   let merged: string | null = null;
   const parts = {
@@ -110,6 +111,9 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         run: async (_, { takes: { change } }) => {
           if (lookFails) throw new Refused("The look failed.");
           looked.push(change.commit);
+          const meanwhile = whileLooking;
+          whileLooking = null;
+          await meanwhile?.();
           return { gives: { commit: change.commit }, choice: "go" };
         },
       }),
@@ -217,6 +221,10 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     );
   };
   return {
+    /* Invariant: Happens once, while the next look runs. */
+    whileLooking(happens: () => Promise<unknown>) {
+      whileLooking = happens;
+    },
     lookFails(fails: boolean) {
       lookFails = fails;
     },
