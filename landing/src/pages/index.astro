@@ -1,9 +1,11 @@
 ---
+import "@fontsource/anton/latin-400.css";
 import "@fontsource/baloo-2/latin-800.css";
 import { siLinear, siGithub, siJira } from "simple-icons";
 import { agentLogos } from "../agent-logos";
 import Brand from "../components/Brand.astro";
-import Landscape from "../components/Landscape.astro";
+import Prints from "../components/Prints.astro";
+import AgentPair from "../components/AgentPair.astro";
 import Plugins from "../components/Plugins.astro";
 import Copy from "../components/Copy.astro";
 import "../styles/global.css";
@@ -14,10 +16,12 @@ const title = "Paws — Less babysitting. More shipping.";
 const description =
   "Paws runs your coding agents in isolated VMs, verifies their changes and opens pull requests. Choose plugins for your issue tracker, agents, checks and infrastructure.";
 const tools = [
-  ...Object.entries(agentLogos),
-  ["GitHub", siGithub.path],
-  ["Linear", siLinear.path],
-  ["Jira", siJira.path],
+  ["Claude Code", agentLogos["Claude Code"], "claude"],
+  ["Codex", agentLogos.Codex, "codex"],
+  ["OpenCode", agentLogos.OpenCode, "opencode"],
+  ["GitHub", siGithub.path, "github"],
+  ["Linear", siLinear.path, "linear"],
+  ["Jira", siJira.path, "jira"],
 ];
 const stages = [
   [
@@ -52,16 +56,19 @@ const stages = [
     <meta name="description" content={description} />
     <link rel="canonical" href="https://paws.boo/" />
     <link rel="icon" href="/favicon.png" type="image/png" />
-    <meta name="theme-color" content="#090817" />
+    <meta name="theme-color" content="#100e18" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://paws.boo/" />
     <meta property="og:image" content="https://paws.boo/images/paws-boo.webp" />
-    <link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/images/more-shipping.webp" as="image" />
   </head>
   <body>
     <svg class="definitions" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <filter id="brush-ink" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 .11  0 0 0 0 .51  1 0 0 0 0" />
+      </filter>
       <symbol id="github" viewBox="0 0 24 24">
         <path d={siGithub.path} />
       </symbol>
@@ -90,9 +97,6 @@ const stages = [
       <symbol id="copy" viewBox="0 0 24 24">
         <rect x="8" y="8" width="13" height="13" rx="2" />
         <path d="M15 5V4q0-2-2-2H4Q2 2 2 4v9q0 2 2 2h1" />
-      </symbol>
-      <symbol id="puzzle" viewBox="0 0 24 24">
-        <path d="M4 4h5a2.7 2.7 0 1 1 5 0h5v5a2.7 2.7 0 1 1 0 5v6h-5a2.7 2.7 0 1 0-5 0H3v-6a2.7 2.7 0 1 0 0-5V5q0-1 1-1Z" />
       </symbol>
       <symbol id="server" viewBox="0 0 24 24">
         <rect x="2" y="3" width="20" height="7" rx="2" />
@@ -144,23 +148,21 @@ const stages = [
     </header>
     <main id="main">
       <section class="hero" aria-labelledby="headline">
-        <Landscape />
         <div class="container hero-body">
           <div class="copy-area">
-            <div class="eyebrow">
-              <svg aria-hidden="true">
-                <use href="#terminal" />
-              </svg>
-              Self-hosted coding agents
-            </div>
             <h1 id="headline">
-              Less babysitting.
-              <br />
-              <em>More shipping.</em>
+              <span>Less babysitting.</span>
+              <img
+                src="/images/more-shipping.webp"
+                width="2172"
+                height="724"
+                alt="More shipping."
+                fetchpriority="high"
+              />
             </h1>
             <p>
-              Paws turns issues into pull requests. Choose your coding agent, run it in an isolated
-              VM, and let Paws verify the changes before review.
+              Give Paws an issue. It runs your coding agent in an isolated VM, checks the changes,
+              and opens a pull request on GitHub.
             </p>
             <div class="actions">
               <a class="button primary" href="#start">
@@ -170,56 +172,37 @@ const stages = [
                 </svg>
               </a>
               <a class="button" href="#plugins">
-                <svg aria-hidden="true">
-                  <use href="#puzzle" />
-                </svg>
                 Explore plugins
               </a>
             </div>
-            <div class="install">
-              <span aria-hidden="true">$</span>
-              <code id="command">curl -fsSL https://get.paws.boo | sudo sh</code>
-              <Copy label="Copy Linux install command" target="command" />
-            </div>
           </div>
-          <div class="mascot">
-            <img
-              src="/images/mascot.webp"
-              width="1100"
-              height="1100"
-              fetchpriority="high"
-              alt="Paws, a golden retriever wearing a rainbow visor and coding headphones"
-            />
-            <i></i>
-            <i></i>
-            <i></i>
-            <i></i>
-            <i></i>
-            <i></i>
-          </div>
+          <Prints />
         </div>
       </section>
-      <div class="tools">
+      <div class="tools" role="group" aria-label="Works with">
         <div class="container logos">
-          <span class="mono">Works with</span>
-          {tools.map(([name, path]) => (
+          {tools.map(([name, path, slug]) => (
             <span>
-              <svg aria-hidden="true" class="filled" viewBox="0 0 24 24">
-                <path d={path} fill-rule="evenodd" />
-              </svg>
-              {name}
+              <a href={`#plugin-${slug}`} aria-label={`Find the ${name} plugin`}>
+                <svg aria-hidden="true" class="filled" viewBox="0 0 24 24">
+                  <path d={path} fill-rule="evenodd" />
+                </svg>
+                {name}
+              </a>
             </span>
           ))}
         </div>
       </div>
       <section id="how-it-works" class="container block" aria-labelledby="how">
-        <div class="eyebrow">
-          <svg aria-hidden="true">
-            <use href="#pull" />
-          </svg>
-          How it works
+        <div class="chapter">
+          <h2 id="how">How it works</h2>
+          <a class="text-link" href={docs + "closeout.md"}>
+            Inside Closeout{" "}
+            <svg aria-hidden="true">
+              <use href="#external" />
+            </svg>
+          </a>
         </div>
-        <h2 id="how">From issue to pull request.</h2>
         <ol>
           {stages.map(([icon, name, summary]) => (
             <li>
@@ -233,28 +216,18 @@ const stages = [
             </li>
           ))}
         </ol>
-        <a class="text-link" href={docs + "closeout.md"}>
-          How Closeout verifies work{" "}
-          <svg aria-hidden="true">
-            <use href="#arrow" />
-          </svg>
-        </a>
       </section>
       <Plugins repo={repo} />
       <section id="extend" class="container block split" aria-labelledby="extend-title">
         <div>
-          <div class="eyebrow">
-            <svg aria-hidden="true">
-              <use href="#terminal" />
-            </svg>
-            Extend Paws
-          </div>
-          <h2 id="extend-title">Make it your own.</h2>
+          <h2 id="extend-title">Extend Paws</h2>
           <p>
-            Set the agents and plugins for each repository in{" "}
+            Choose one agent to write the code and another to review it. Copy the example into
             <a href={docs + "configuration.md#choose-the-agents-in-pawsyaml"}>
-              <code>.agents/paws.yaml</code></a>. In this example, Claude writes the code and Codex reviews it. The two plugins save
-            review findings and suggest new checks based on recurring problems.
+              <code>.agents/paws.yaml</code>
+            </a>
+            to use that pairing. The two plugins in the example save review findings and suggest
+            checks for recurring problems.
           </p>
           <h3>Build a plugin</h3>
           <p>
@@ -269,29 +242,20 @@ const stages = [
             </svg>
           </a>
         </div>
-        <div class="editor">
-          <div>
-            <span>.agents/paws.yaml</span>
-            <Copy label="Copy repository configuration" target="config" />
-          </div>
-          <pre><code id="config"><b>version:</b> 1
-<b>agents:</b>
-  <b>implementer:</b>
-    <b>agent:</b> claude
-  <b>reviewer:</b>
-    <b>agent:</b> codex
-<b>plugins:</b>
-  - findings
-  - rule-suggestions</code></pre>
-        </div>
+        <AgentPair />
       </section>
       <section class="container block split" id="start" aria-labelledby="start-title">
         <div>
-          <h2 id="start-title">Get started.</h2>
+          <h2 id="start-title">Get started</h2>
           <p>
-            Run Paws on one Linux machine and accept changes on a local branch, or connect GitHub so
-            your team can review pull requests together.
+            Paws is self-hosted. Run it on one Linux machine and accept changes on a local branch,
+            or connect GitHub for team review.
           </p>
+          <div class="install">
+            <span aria-hidden="true">$</span>
+            <code id="command">curl -fsSL https://get.paws.boo | sudo sh</code>
+            <Copy label="Copy Linux install command" target="command" />
+          </div>
           <div class="actions">
             <a class="button primary" href={docs + "standalone.md"}>
               Run locally{" "}
@@ -322,6 +286,16 @@ const stages = [
       </a>
     </footer>
     <script>
+      if ("IntersectionObserver" in window) {
+        const observer = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            entry.target.classList.add("reveal");
+            observer.unobserve(entry.target);
+          }
+        });
+        document.querySelectorAll(".block").forEach((block) => observer.observe(block));
+      }
       const menu = document.querySelector<HTMLButtonElement>("#menu")!;
       const nav = document.querySelector("nav")!;
       menu.hidden = false;

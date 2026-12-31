@@ -190,13 +190,7 @@ const groups = [
 ---
 
 <section id="plugins" class="block container" aria-labelledby="plugins-title">
-  <div class="eyebrow">
-    <svg aria-hidden="true">
-      <use href="#puzzle" />
-    </svg>
-    Plugin library
-  </div>
-  <h2 id="plugins-title">Pick your tools.</h2>
+  <h2 id="plugins-title">Plugin library</h2>
   <p class="lead">
     Install plugins under <strong>Workspace › Plugins</strong>. Set defaults for your team, then
     choose which tools each repository uses.
@@ -214,6 +208,7 @@ const groups = [
       <div class="entries">
         {entries.map(([title, summary, icon, slug]) => (
           <a
+            id={`plugin-${slug}`}
             href={`${repo}/tree/main/packages/plugin-${slug}`}
             title={`View ${title} plugin source on GitHub`}
           >
@@ -222,7 +217,11 @@ const groups = [
               aria-hidden="true"
               viewBox="0 0 24 24"
             >
-              {icon.startsWith("#") ? <use href={icon} /> : <path d={icon} fill-rule={slug === "codex" ? "evenodd" : undefined} />}
+              {icon.startsWith("#") ? (
+                <use href={icon} />
+              ) : (
+                <path d={icon} fill-rule={slug === "codex" ? "evenodd" : undefined} />
+              )}
             </svg>
             <div>
               <h4>{title}</h4>
@@ -252,16 +251,32 @@ const groups = [
       document.getElementById(button.getAttribute("aria-controls")!)!.hidden = button !== current;
     }
   }
-  for (const button of categories) button.addEventListener("click", () => selectCategory(button));
+  for (const button of categories) {
+    button.addEventListener("click", () => {
+      if (location.hash.startsWith("#plugin-")) history.replaceState(null, "", "#plugins");
+      selectCategory(button);
+    });
+  }
+  function showLinkedPlugin() {
+    const plugin = document.getElementById(location.hash.slice(1));
+    const group = plugin?.closest(".group");
+    if (!plugin || !group) return;
+    const category = filters.querySelector<HTMLButtonElement>(`[aria-controls="${group.id}"]`)!;
+    selectCategory(category);
+    plugin.focus({ preventScroll: true });
+    plugin.scrollIntoView({ block: "center" });
+  }
   selectCategory(categories[0]);
   filters.hidden = false;
+  window.addEventListener("hashchange", showLinkedPlugin);
+  showLinkedPlugin();
 </script>
 <style>
   .filters {
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
-    margin: 36px 0 22px;
+    margin: 36px 0 32px;
   }
   .filters:not([hidden]) ~ .group h3 {
     position: absolute;
@@ -271,42 +286,80 @@ const groups = [
     margin: 36px 0 20px;
   }
   button {
-    font-weight: 550;
-    border: 1px solid var(--line);
-    padding: 10px 17px;
-    border-radius: 8px;
-    color: #dbd9ee;
+    position: relative;
+    isolation: isolate;
+    font-weight: 650;
+    padding: 10px 16px;
+  }
+  button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--cyan);
+    clip-path: polygon(1% 5%, 100% 0, 97% 96%, 0 100%);
+    transform: scaleX(0);
+    transform-origin: left;
   }
   button:hover {
-    border-color: #85809f;
-  }
-  [aria-pressed="true"] {
-    background: #0d2b39;
     color: var(--cyan);
-    border-color: var(--cyan);
+  }
+  [aria-pressed="true"],
+  [aria-pressed="true"]:hover {
+    color: var(--ink);
+  }
+  [aria-pressed="true"]::before {
+    transform: rotate(-1deg);
   }
   .entries {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 14px;
+    gap: 0 5%;
   }
   .entries a {
     display: flex;
     align-items: start;
     gap: 20px;
-    border-radius: 14px;
-    padding: 28px;
-    background: #121126;
-    border: 1px solid var(--line);
+    padding: 28px 4px;
+    border-top: 1px solid var(--line);
   }
-  .entries a:hover {
-    border-color: #9670e8;
-    background: #171430;
+  .entries a:target {
+    background: #27202b;
+    box-shadow: -5px 0 var(--pink);
+    padding-inline: 16px;
+  }
+  .entries a:hover,
+  .entries a:focus-visible {
+    color: var(--yellow);
+    border-color: currentColor;
   }
   .entries a > svg:last-child {
-    color: #918bad;
-    width: 17px;
+    width: 18px;
     margin-left: auto;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    button::before,
+    .entries a > svg {
+      transition: transform 0.18s ease-out;
+    }
+    .entries a:hover .mark {
+      transform: rotate(-10deg) scale(1.16);
+    }
+    .entries a:hover > svg:last-child {
+      transform: translate(3px, -3px);
+    }
+    .filters:not([hidden]) ~ .group a {
+      animation: enter 0.32s ease-out backwards;
+    }
+    .entries a:nth-child(even) {
+      animation-delay: 50ms;
+    }
+    @keyframes enter {
+      from {
+        opacity: 0;
+        transform: translateY(14px);
+      }
+    }
   }
   h4 {
     font: 700 22px/1.2 var(--display);
@@ -338,7 +391,7 @@ const groups = [
       grid-template-columns: 1fr;
     }
     .entries a {
-      padding: 20px;
+      padding: 20px 2px;
       gap: 14px;
     }
     .filters {
