@@ -126,12 +126,14 @@ export function flushPosts(state: ProgressPostState): Promise<void> {
   return state.posting.get() ?? Promise.resolve();
 }
 
+type SessionProgress = LinearSessionProgress | null;
+
 /* Invariant: The sign of life for a turn that no control plane sits beside. True when one was due. */
 export async function postDueKeepalive(
   state: ProgressPostState,
   item: WorkItemRecord,
   live: KeepaliveOperation,
-  sessionProgress: LinearSessionProgress | null,
+  sessionProgress: SessionProgress,
   key: string,
   keptAt: number,
 ): Promise<boolean> {
@@ -156,7 +158,7 @@ export function startKeepalive(
   state: ProgressPostState,
   item: WorkItemRecord,
   live: KeepaliveOperation,
-  sessionProgress: LinearSessionProgress | null,
+  sessionProgress: SessionProgress,
   key: string,
 ): () => void {
   let timer: ReturnType<typeof setInterval>;
