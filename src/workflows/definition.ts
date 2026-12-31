@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { BLOCK, ISSUE } from "../issue-flows";
+import { after, before, BLOCK, FAILED, ISSUE, list, ways } from "../issue-flows";
 import { Changed, handed, Merged, type Contract, type Step, type Trigger } from "../plugins";
 
+export { after, before, FAILED, list, ways };
 export const DECISION = "paws/decision";
 
 /* Invariant: One file in the configuration repository. */
@@ -48,36 +49,7 @@ export type Kit = Readonly<{
   steps: ReadonlyMap<string, Step>;
 }>;
 
-export const list = (ref: string | readonly string[]) =>
-  typeof ref === "string" ? [ref] : [...ref];
-/* Invariant: The way of an optional step that failed. Every other way is a choice of the step. */
-export const FAILED = "failed";
-export const ways = (when: string | readonly string[] = []) =>
-  list(when).map((one) => {
-    const [name = "", choice = ""] = one.split(".");
-    return { step: name, choice };
-  });
-/* Invariant: The steps that have to end before this one can start. */
-export const before = (step: Definition["steps"][string]) => [
-  ...new Set([
-    ...Object.values(step.takes).flatMap(list),
-    ...ways(step.when).map((way) => way.step),
-  ]),
-];
-
 const OWN = /^paws\//;
-
-/* Invariant: Every step that rests on this one, directly or through others. */
-export function after(definition: Definition, id: string): string[] {
-  const found = new Set([id]);
-  for (let moved = true; moved;) {
-    moved = false;
-    for (const [one, step] of Object.entries(definition.steps))
-      if (!found.has(one) && before(step).some((need) => found.has(need))) moved = !!found.add(one);
-  }
-  found.delete(id);
-  return [...found];
-}
 
 export const words = (error: z.ZodError, whole = "with") =>
   error.issues.map(({ path, message }) => `${path.join(".") || whole}: ${message}`).join(" ");
@@ -188,7 +160,9 @@ export function problems(kit: Kit, definition: Definition): string[] {
   }
   return found;
 }
-/* Invariant: The four steps of an issue stand in a flow for issues, once each and in this order, and nowhere else. */
+/* Invariant: The four steps of an issue stand in a flow for issues, once each and in this order, and nowhere else. A step of
+ * another kind can hold up the pull request or the merge, and nothing can stand in for one of the four.
+ */
 export function outOfBlock({ steps, trigger }: Definition): string[] {
   const ids = BLOCK.map((use) => Object.keys(steps).filter((id) => steps[id]!.use === use));
   if (ids.every((one) => !one.length) && !trigger.some(({ use }) => use === ISSUE)) return [];
@@ -200,11 +174,19 @@ export function outOfBlock({ steps, trigger }: Definition): string[] {
     .map((id) => `${id}: a flow for issues can't go on without it, so it can't be optional.`);
   if (trigger.some(({ use }) => use !== ISSUE))
     found.push(`${line[0]}: it works on an issue, so the trigger has to be ${ISSUE}.`);
-  for (const [id, step] of Object.entries(steps)) {
-    const place = line.indexOf(id);
-    for (const need of before(step).filter((one) => line.slice(0, 3).includes(one)))
-      if (line.indexOf(need) !== place - 1)
-        found.push(`${id}: for now it can only follow the merge, not ${need}.`);
+  for (const [place, id] of line.entries()) {
+    const { takes, when } = steps[id]!;
+    const last = line[place - 1];
+    if (
+      last &&
+      Object.values(takes)
+        .flatMap(list)
+        .some((from) => from !== last)
+    )
+      found.push(`${id}: it takes what ${last} gives, and nothing else.`);
+    /* Why: Closeout starts in the same moment in which the agent ends, and a commit that nobody checked is no use to anybody. */
+    if (place === 1 && when !== undefined)
+      found.push(`${id}: Closeout always starts right after the agent. Ask after ${id} instead.`);
   }
   return found;
 }

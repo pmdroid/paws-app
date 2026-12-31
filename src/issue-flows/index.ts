@@ -1,5 +1,26 @@
 export { DEFAULT, FLOW_WHYS, issueProblems, pickFlow, type Flow } from "./pick";
-export { BLOCK, blockOf, ISSUE, SHIPPED, SHIPPED_FLOW } from "./shape";
+export {
+  after,
+  before,
+  BLOCK,
+  blockOf,
+  FAILED,
+  ISSUE,
+  list,
+  SHIPPED,
+  SHIPPED_FLOW,
+  ways,
+} from "./shape";
+export {
+  begunWork,
+  commitOf,
+  flowHoldSteps,
+  hasHold,
+  holdFlowSteps,
+  sameWorkSteps,
+  type FlowHold,
+  type HeldStep,
+} from "./gate";
 export {
   beginFlowSteps,
   flowElsewhereSteps,

@@ -1,6 +1,7 @@
 export { wakeMergesBehind } from "../db";
 import { MERGE_WAITS, type MergeReason } from "../core";
 import {
+  emitJobReady,
   getWorkItemSteps,
   recordSessionActivitySteps,
   recordMergeWaitMarkSteps,
@@ -17,6 +18,7 @@ import {
   type Job,
 } from "../db";
 
+import { flowHoldSteps, type HeldStep } from "../issue-flows";
 import type { WaitingCiCheck } from "./readiness";
 
 const MISSING_CI_NOTE_MS = 30 * 60_000;
@@ -46,7 +48,10 @@ export type MergeWaitReason =
   | "branch_update"
   | "dependencies"
   | "merge_outcome"
-  | "policy";
+  | "policy"
+  | "flow";
+/* Invariant: What the workflow of the issue was asked: may this step run for exactly this commit. */
+export type FlowGate = Readonly<{ at: HeldStep; head: string }>;
 export type MergeWait = {
   message: string;
   base?: string;
@@ -63,6 +68,7 @@ export type MergeWait = {
   ask?: true;
   recheckAt?: number;
   debounceUntil?: number;
+  flow?: FlowGate;
   manualReview?: { pullNumber: number; url: string | null; head: string };
 };
 
@@ -122,7 +128,8 @@ export async function parkMerge(
     delay = Math.min(MERGE_RETRY_POLL_MS * 2 ** retries, MERGE_OUTCOME_MAX_POLL_MS);
     payload.mergeOutcomeRetries = retries + 1;
   } else delete payload.mergeOutcomeRetries;
-  return store.transaction(function* (q) {
+  let letGo = false;
+  const parked = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId, true);
     if (!item || item.cancelRequested || !(yield* isJobCurrentSteps(q, job, now))) return "lost";
     const dependencies =
@@ -133,21 +140,25 @@ export async function parkMerge(
     if (reason === "github_queue" && now >= since + GITHUB_QUEUE_WAIT_MS) return "expired";
     const duration = MERGE_WAITS[reason].deadlineAfter;
     const missing = reason === "ci" && wait.missingChecks?.length ? wait.missingChecks : null;
+    /* Why: The answer may have come after the last look and before this job waits, and then nobody else wakes it. */
+    const { flow } = wait;
+    const hold = flow ? yield* flowHoldSteps(q, itemId, flow.at, flow.head) : null;
+    letGo = flow !== undefined && hold === null;
     const runAt = Math.min(
+      letGo ? now : Infinity,
       missing && since + MISSING_CI_NOTE_MS > now ? since + MISSING_CI_NOTE_MS : Infinity,
       now + delay,
       wait.recheckAt ?? Infinity,
       duration !== null && since + duration > now ? since + duration : Infinity,
     );
     payload.ciWaitNextReadAt = runAt;
-    const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
-    if (!parked) return "lost";
+    if (!(yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now }))) return "lost";
     const review = wait.manualReview;
     const record = yield* saveMergeWaitSteps(
       q,
       itemId,
       reason,
-      dependencies?.line ?? wait.message ?? MERGE_WAITS[reason].line,
+      dependencies?.line ?? hold?.message ?? wait.message ?? MERGE_WAITS[reason].line,
       now,
       runAt,
       {
@@ -188,6 +199,8 @@ export async function parkMerge(
       });
     return "parked";
   });
+  if (letGo) emitJobReady(store);
+  return parked;
 }
 
 export function ciWaitVerification(payload: unknown): CiWaitVerification | undefined {

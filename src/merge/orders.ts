@@ -512,7 +512,7 @@ export async function reviewBeforeGit(
 export async function waitConflict(
   merge: MergeContext,
   prNumber: number,
-  waiting: { for: "a review" | "CI"; main?: string },
+  waiting: { for: "a review" | "CI" | "its workflow"; main?: string },
 ): Promise<Extract<MergeStep, { kind: "returned" | "asked" }> | null> {
   const { store, item, caps } = merge;
   const read = await caps.readPull(item, prNumber);

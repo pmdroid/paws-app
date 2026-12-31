@@ -29,7 +29,7 @@ import { Evidence, type Contract, type Step, type Thing } from "../plugins";
 import { LOOK_MINUTES } from "../runner-protocol";
 import { personRefusalSteps, seesRunSteps } from "./access";
 import { after, before, ways, type Definition, type Kit } from "./definition";
-import { MOST_TEXT, SHIPPED } from "../issue-flows";
+import { BLOCK, MOST_TEXT, SHIPPED } from "../issue-flows";
 import { PLACE } from "./reading";
 import { callOf, DECISION, mayWrite, type Run, type With } from "./runner";
 import { changesOf, formOf, shownOf, workIn, type Sight } from "./shown";
@@ -65,15 +65,15 @@ function inOrder({ steps }: Definition): string[] {
     .map(({ id }) => id);
 }
 
-const STARTS_WORK = new Set(["paws/start-work", "paws/implement"]);
-/* Why: The database sorts the choices too. The one that starts work comes first, and one that ends the run comes last. */
+const GOES_ON_WITH = new Set<string>(["paws/start-work", ...BLOCK]);
+/* Why: The database sorts the choices too. The one that work goes on with comes first, and one that ends the run comes last. */
 function buttonsOf({ definition: { steps } }: Run, id: string): WorkflowAsk["buttons"] {
   const { choices = {} } = steps[id]!.with as { choices?: Readonly<Record<string, string>> };
   const rank = (choice: string) => {
     const next = Object.values(steps).filter(({ when }) =>
       ways(when).some((way) => way.step === id && way.choice === choice),
     );
-    return next.some(({ use }) => STARTS_WORK.has(use)) ? 0 : next.length ? 1 : 2;
+    return next.some(({ use }) => GOES_ON_WITH.has(use)) ? 0 : next.length ? 1 : 2;
   };
   return Object.entries(choices)
     .map(([choice, label]) => ({ choice, label }))

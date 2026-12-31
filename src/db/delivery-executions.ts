@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { JOB_KIND, isTerminalWorkItemState } from "../core";
 import type { Db, Q, Steps } from "./db";
 import {
@@ -150,13 +150,13 @@ export function* endMergeExecutionSteps(
   if (merge) yield* settleExecutionSteps(q, merge.id, came, now);
 }
 
-/* Why: The merge job waits for the outcome of a lost call, and the job loop may see it first. */
+/* Why: The merge job waits for a lost call or for its workflow. Both end once, so it reads the pull request again at once. */
 export function* wakeMergeCallSteps(q: Q, itemId: string, now: number): Steps<void> {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
-      .set({ runAt: now })
+      .set({ runAt: now, payload: sql`${job.payload} - 'ciWaitReadHead'` })
       .where(
         and(
           eq(job.queue, JOB_KIND.merge),

@@ -1,4 +1,20 @@
-import { and, asc, desc, eq, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  ne,
+  notExists,
+  notInArray,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import { TERMINAL_WORK_ITEM_STATES } from "../core";
 import type { Q, Steps } from "./db";
 import { enqueueJobOnceSteps } from "./jobs";
@@ -58,8 +74,17 @@ export function* wakeFlowSteps(q: Q, itemId: string, because: string, now: numbe
   if (run !== null) yield* wakeRunSteps(q, run, because, now);
 }
 
-/* Why: A wake can get lost with its job. These are open runs that didn't take in how their work ended, or whose first look or
- * whose hand-over nobody took up. `before` leaves those alone that began just now. */
+/* Why: Work from outside asks its flow for a rebased commit itself. */
+const carried = (q: Q, itemId: AnyColumn, commit: SQL) => {
+  const { mergeCarriedAccept: c } = q.t;
+  return q.orm
+    .select({ one: sql`1` })
+    .from(c)
+    .where(and(eq(c.itemId, itemId), eq(c.head, commit)));
+};
+
+/* Why: A wake can get lost with its job. These are open runs that didn't take in how their work ended, that it passed Closeout
+ * with a commit or that it went back, or whose first look or whose hand-over nobody took up. `before` leaves those alone that began just now. */
 export function* overlookedFlowsSteps(
   q: Q,
   before: number,
@@ -67,6 +92,7 @@ export function* overlookedFlowsSteps(
 ): Steps<{ id: string; workspaceId: string }[]> {
   const { workflowRun: r, workflowStep: s, workItem: w } = q.t;
   const use = sql<string>`${r.definition}->'steps'->${s.name}->>'use'`;
+  const commit = sql<string>`${s.gives}->'value'->>'commit'`;
   return yield* q.all(
     q.orm
       .select({ id: r.id, workspaceId: r.workspaceId })
@@ -83,6 +109,19 @@ export function* overlookedFlowsSteps(
               inArray(w.state, [...TERMINAL_WORK_ITEM_STATES]),
               inArray(s.state, ["open", "running"]),
               isNull(s.executionId),
+            ),
+            and(
+              eq(use, "paws/closeout"),
+              isNotNull(w.acceptedHead),
+              or(
+                and(eq(w.state, "merge_queue"), ne(s.state, "done")),
+                and(
+                  eq(w.state, "merge_queue"),
+                  sql`${commit} is distinct from ${w.acceptedHead}`,
+                  notExists(carried(q, r.itemId, commit)),
+                ),
+                and(inArray(w.state, ["queued", "running", "verifying"]), eq(s.state, "done")),
+              ),
             ),
             and(
               eq(use, "paws/implement"),

@@ -31,6 +31,7 @@ import {
   REPOSITORY,
   type Files,
   type IssueWorld,
+  workOn,
 } from "./issue-flow-world";
 import { seed } from "./pglite-fixtures";
 
@@ -45,6 +46,7 @@ async function open(files: Files | null, connections = 1): Promise<IssueWorld> {
 }
 
 const DEFAULT = flowFile("default");
+const HEAD = "a".repeat(40);
 const ASK = flowFile("ask-first");
 const FLAGGED = flowFile("flagged");
 const ALWAYS_ASK = ASK.replace("with: { label: ask first }", "with: {}");
@@ -639,7 +641,7 @@ describe("how the work ends its flow", () => {
     await world.hand("A-1");
     expect(await world.stop("A-1")).toEqual({
       ...{ kind: "refused" },
-      reason: "The agent works on this issue. Stop it on the page of the work.",
+      reason: "Paws works on this issue. Stop it on the page of the work.",
     });
   });
 
@@ -675,13 +677,14 @@ describe("how the work ends its flow", () => {
     expect((await world.runs()).map(({ itemId }) => itemId)).toHaveLength(2);
   });
 
-  test("the four steps stand in a flow all once, in order and with nothing between", async () => {
+  test("the four steps stand in a flow all once and in order", async () => {
     const world = await open(null);
     const kit = await world.workflows.kitOf("workspace");
     const missing = DEFAULT.replace(/ {2}merge:[\s\S]*$/, "");
     expect(() => readDefinition(kit, missing, "default")).toThrow(BLOCK.join(", "));
     const between = TELLS.replace("takes: { merged: merge }", "takes: { merged: pr }");
-    expect(() => readDefinition(kit, between, "default")).toThrow("it can only follow the merge");
+    expect(() => readDefinition(kit, between, "default")).toThrow("merged needs merged@1");
+    expect(() => readDefinition(kit, flowFile("ask-after"), "ask-after")).not.toThrow();
   });
 });
 
@@ -690,8 +693,11 @@ describe("the guide", () => {
   const examples = [...guide.matchAll(/```yaml\n([\s\S]*?)```/g)].map(([, text]) => text!);
 
   test("its examples are files that Paws takes, and do what it says", async () => {
-    expect(examples).toHaveLength(2);
-    const world = await open({ "default.yaml": examples[0]!, "ask-first.yaml": examples[1]! });
+    expect(examples).toHaveLength(3);
+    const world = await open({
+      ...{ "default.yaml": examples[0]!, "ask-first.yaml": examples[1]! },
+      "ask-after.yaml": examples[2]!,
+    });
     const kit = await world.workflows.kitOf("workspace");
     const { title: _, ...normal } = readDefinition(kit, examples[0]!, "default");
     const { title: __, ...shipped } = SHIPPED_FLOW;
@@ -701,6 +707,20 @@ describe("the guide", () => {
     await world.settle();
     await world.decide("A-1", "go");
     expect((await world.itemOf("A-1")).state).toBe("queued");
+    await world.hand("A-3", labelled("A-3", "ask after"));
+    await world.settle();
+    const work = await workOn(world, "A-3");
+    await work.begin();
+    await work.commit(HEAD);
+    await work.event("turn_ended");
+    await work.pass(HEAD);
+    expect(await work.states()).toMatchObject({ closeout: "done", ok: "asking", pr: "open" });
+    expect(await work.hold("pull", HEAD)).not.toBeNull();
+    await world.answer("A-3", "ok", "go");
+    expect(await work.hold("pull", HEAD)).toBeNull();
+    await work.publish(HEAD);
+    expect(await work.states()).toMatchObject({ pr: "done", merge: "running" });
+    expect(await work.hold("merge", HEAD)).toBeNull();
   });
 
   test("it names every part that an issue brings", async () => {

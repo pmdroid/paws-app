@@ -59,7 +59,7 @@ steps:
 | `paws/pull-request` | Opens the pull request and follows CI and comments                                           |
 | `paws/merge`        | Merges exactly the commit that passed, by your [rules for merging](configuration.md#merging) |
 
-A flow for issues has all four, once each and in this order, with nothing between them. The run shows which of them the issue is at. A commit that goes back to the agent or to Closeout opens the steps behind it again. Other steps can stand before `paws/implement` or after `paws/merge`. A step after the merge runs only when something was merged. Which agent works on an issue, and who reviews it, stays in [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
+A flow for issues has all four, once each and in this order. Each takes what the one before it gives, so nothing can stand in for Closeout. The run shows which of them the issue is at. A new commit opens the steps behind it again. Other steps can stand before `paws/implement`, after `paws/closeout`, after `paws/pull-request` and after `paws/merge`. A step after the merge runs only when something was merged. A step that changes something outside Paws has to come after the merge. Which agent works on an issue, and who reviews it, stays in [`paws.yaml`](configuration.md#choose-the-agents-in-pawsyaml).
 
 ## Ask a person first
 
@@ -102,6 +102,48 @@ While the issue waits, Paws puts a link to its page on the issue in your tracker
 - Sub-issues wait with their parent and start together with it.
 
 **Start** in the dashboard and a request from a connected app can't go around the question. If the person who handed the issue over can't start work any more, the page says so, and somebody else hands it over again.
+
+## Ask a person after Closeout
+
+This file, such as `ask-after.yaml`, takes the issues with the label `ask after`. The agent works and Closeout checks the change. Paws opens the pull request only after somebody pressed **Open the pull request**.
+
+```yaml
+title: Ask before the pull request
+trigger:
+  - use: paws/issue
+    with: { label: ask after }
+steps:
+  implement:
+    use: paws/implement
+    takes: { plan: trigger }
+  closeout:
+    use: paws/closeout
+    takes: { change: implement }
+  ok:
+    use: paws/decision
+    with:
+      choices: { go: Open the pull request, stop: Stop the work }
+    takes: { show: closeout }
+  pr:
+    use: paws/pull-request
+    when: ok.go
+    takes: { passed: closeout }
+  merge:
+    use: paws/merge
+    takes: { pull: pr }
+```
+
+To ask before the merge instead, let the decision show `pr` and give `merge` the `when`. A flow can ask at both places. A step that no `when` names, such as one that only reads, runs beside the work and holds nothing up.
+
+- A yes counts for exactly the commit that the page shows. After a fix, a new push or a conflict, Paws asks again once Closeout passed the new commit. A yes stays when Paws only rebases the same change onto a newer main, unless the work came from outside or your [rules for merging](configuration.md#merging) send it back to Closeout.
+- A no stops the work, like **Stop** on its page. Nothing is merged.
+- A yes replaces nothing. The checks, the reviews and the approvals that a merge needs stay as they are.
+- While the pull request waits for a person, other pull requests merge. A red CI or a conflict still goes to the agent.
+- When a step in between fails, the work waits and the page says why. Somebody can try the step again there.
+- When somebody merges the pull request on GitHub, the question goes away and the run goes on after the merge.
+- A draft that Paws opens early for [checks that run in CI](closeout-policy.md) doesn't wait. It stays a draft until the yes.
+- Closeout always starts right after the agent, so nothing can hold it up.
+- The question is only about the issue itself. Its sub-issues go on without it.
 
 ## Change a flow
 

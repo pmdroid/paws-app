@@ -3,18 +3,32 @@ import { join } from "node:path";
 import { z } from "zod";
 import { FakeClock } from "../src/core";
 import {
+  applyWorkItemEvent,
+  applyWorkItemEventSteps,
+  askDeliverySteps,
+  beginImplementRun,
   FLOW_QUEUE,
+  getWorkItemSteps,
   JobLoop,
   listWorkItems,
+  markCloseoutAcceptedSteps,
   newestFlowSteps,
+  PULL_EXECUTION,
+  recordItemCandidateSteps,
+  recordItemPullRequestSteps,
+  settleExecutionSteps,
+  wakeFlowSteps,
   workStartSteps,
   type Db,
   type WorkflowRunRow,
 } from "../src/db";
-import { registerExecutions } from "../src/executions";
-import { contract, Merged, one, step, Work, type WorkflowKit } from "../src/plugins";
+import { Refused, registerExecutions } from "../src/executions";
+import type { WorkflowRunPage } from "../src/dashboard";
+import { flowHoldSteps } from "../src/issue-flows";
+import { contract, Merged, one, Passed, step, Work, type WorkflowKit } from "../src/plugins";
 import { createWorkflows, type WorkflowOptions } from "../src/workflows";
 import type { Definition } from "../src/workflows/definition";
+import { createPeople } from "../src/workflows/people";
 import { close, decide, personSteps, retry, type Run } from "../src/workflows/runner";
 import { startWorkFromIssue } from "../src/work-start";
 import type { IssueStart } from "../src/work-start/from-issue";
@@ -63,6 +77,7 @@ export async function issueStore(connections = 1): Promise<{ db: Db; close(): Pr
   return { db, close: () => opened.close() };
 }
 
+const Looked = contract("looked@1", z.strictObject({ commit: z.string() }));
 const Told = contract("told@1", z.strictObject({ merged: z.string() }));
 
 export type Files = Readonly<Record<string, string>>;
@@ -72,6 +87,8 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
   const { db, close: end } = await issueStore(connections);
   const clock = new FakeClock(START);
   const told: string[] = [];
+  const looked: string[] = [];
+  let lookFails = false;
   let folder: Files = files ?? {};
   let merged: string | null = null;
   const parts = {
@@ -83,6 +100,17 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         run: async (_, { takes }) => {
           told.push(takes.merged.merged);
           return { gives: { merged: takes.merged.merged } };
+        },
+      }),
+      look: step([], {
+        title: "Look at the change",
+        takes: { change: one(Passed) },
+        gives: Looked,
+        choices: () => ["go"],
+        run: async (_, { takes: { change } }) => {
+          if (lookFails) throw new Refused("The look failed.");
+          looked.push(change.commit);
+          return { gives: { commit: change.commit }, choice: "go" };
         },
       }),
       plan: step([], {
@@ -189,11 +217,22 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     );
   };
   return {
-    ...{ db, clock, end, told, plane, write, runs, items, itemOf, runOf },
+    lookFails(fails: boolean) {
+      lookFails = fails;
+    },
+    ...{ db, clock, end, told, looked, plane, write, runs, items, itemOf, runOf },
     workflows: main.workflows,
     settle: () => main.settle(),
     mergedAt(sha: string | null) {
       merged = sha;
+    },
+    /* Invariant: The page of the run as ada, an admin, sees it. */
+    page: async (key: string) => {
+      const { id } = await runOf(key);
+      const contextOf = () => main.workflows.contextOf("workspace");
+      const people = createPeople({ store: db, own, contextOf });
+      const viewer = { workspaceId: "workspace", userId: "ada", keys: [] };
+      return (await people.read(viewer, id)) as WorkflowRunPage;
     },
     startOf: async (key: string) => {
       const { id } = await itemOf(key);
@@ -205,6 +244,18 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         workUrl: (item) => `https://paws.test/issues/${item}`,
         flowsUrl: () => "https://paws.test/workflows",
       }),
+    /* Invariant: Presses a button under what the step shows now, unless the test looked at an older page. */
+    answer: (key: string, id: string, choice: string, by = "bo", seen?: Run) =>
+      press(
+        key,
+        by,
+        (now, context) => {
+          const { steps, definition } = seen ?? now;
+          const value = steps[definition.steps[id]!.takes.show as string]!.gives;
+          return decide(context, id, by, { choice, value });
+        },
+        seen?.revision,
+      ),
     decide: (key: string, choice: string, by = "bo", value?: unknown, seen?: number) =>
       press(
         key,
@@ -218,6 +269,59 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
   };
 }
 export type IssueWorld = Awaited<ReturnType<typeof issueWorld>>;
+
+/* Invariant: Takes the work of one issue through the engine, without an agent and without a code host. */
+export async function workOn(world: IssueWorld, key: string) {
+  const { id } = await world.itemOf(key);
+  const now = () => world.clock.now();
+  const event = (name: Parameters<typeof applyWorkItemEvent>[2]) =>
+    applyWorkItemEvent(world.db, id, name, { now: now() });
+  const commit = (sha: string) =>
+    world.db.transaction((q) =>
+      recordItemCandidateSteps(
+        q,
+        { itemId: id, sha, branch: `paws/${key}`, recordedAt: now() },
+        { start: false },
+      ),
+    );
+  const states = async (): Promise<Record<string, string>> => {
+    await world.settle();
+    const { steps } = await world.runOf(key);
+    return Object.fromEntries(Object.entries(steps).map(([step_, { state }]) => [step_, state]));
+  };
+  return {
+    ...{ id, event, commit, states },
+    begin: () =>
+      beginImplementRun(world.db, id, now(), { phase: "running", baseSha: "base", turn: 1 }),
+    /* Invariant: Closeout lets exactly this commit pass, as `acceptCloseout` saves it. */
+    pass: (sha: string) =>
+      world.db.transaction(function* (q) {
+        yield* recordItemCandidateSteps(
+          q,
+          { itemId: id, sha, branch: `paws/${key}`, recordedAt: now() },
+          { start: false },
+        );
+        if ((yield* getWorkItemSteps(q, id))!.state === "verifying")
+          yield* applyWorkItemEventSteps(q, id, "closeout_accepted", { now: now() });
+        yield* markCloseoutAcceptedSteps(q, id, sha, now());
+        yield* wakeFlowSteps(q, id, `accepted:${sha}`, now());
+      }),
+    publish: (head: string) =>
+      world.db.transaction(function* (q) {
+        const input = { itemId: id, repository: REPOSITORY, branch: `paws/${key}`, head };
+        const call = yield* askDeliverySteps(q, PULL_EXECUTION, input, now());
+        const pullUrl = "https://example.test/7";
+        const came = { outcome: "published", number: 7, url: pullUrl };
+        yield* settleExecutionSteps(q, call, came, now());
+        yield* recordItemPullRequestSteps(q, {
+          ...{ itemId: id, pullNumber: 7, pullUrl, openedAt: now() },
+          published: { head, line: "" },
+        });
+      }),
+    hold: (at: "pull" | "merge", head: string) =>
+      world.db.transaction((q) => flowHoldSteps(q, id, at, head)),
+  };
+}
 
 let events = 0;
 export const issue = (key: string, more: Partial<IssueStart> = {}): IssueStart => ({

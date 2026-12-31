@@ -62,6 +62,7 @@ export const MERGE_WAITS = {
   merge_plugin: wait("The GitHub plugin is missing", true, hour),
   ahead: wait("Waiting for the item ahead", false, 15 * 60_000, "retry"),
   policy: wait("Waiting for policy on main"),
+  flow: wait("Waiting for its workflow"),
   branch_update: wait("Waiting for the branch update"),
   rate_limit: wait("Waiting for GitHub quota"),
   push_outage: wait("Waiting to push"),

@@ -3292,6 +3292,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
             : wait?.reason === "branch_update" ||
                 wait?.reason === "review" ||
                 wait?.reason === "rate_limit" ||
+                wait?.reason === "flow" ||
                 wait?.reason === "ahead"
               ? wait.reason
               : "ci";

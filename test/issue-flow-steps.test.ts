@@ -1,14 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  applyWorkItemEvent,
-  askDeliverySteps,
-  beginImplementRun,
-  PULL_EXECUTION,
-  recordItemCandidateSteps,
-  recordItemPullRequestSteps,
-  settleExecutionSteps,
-} from "../src/db";
-import { issueWorld, REPOSITORY, type IssueWorld } from "./issue-flow-world";
+import { issueWorld, workOn, type IssueWorld } from "./issue-flow-world";
 
 const worlds: IssueWorld[] = [];
 afterEach(async () => {
@@ -23,40 +14,12 @@ async function working() {
   worlds.push(world);
   await world.hand("A-1");
   await world.settle();
-  const { id } = await world.itemOf("A-1");
-  const now = () => world.clock.now();
+  const work = await workOn(world, "A-1");
   const steps = async () => {
-    await world.settle();
-    const run = await world.runOf("A-1");
-    return ["implement", "closeout", "pr", "merge"].map((step) => run.steps[step]!.state).join(" ");
+    const { implement, closeout, pr, merge } = await work.states();
+    return [implement, closeout, pr, merge].join(" ");
   };
-  return {
-    ...{ world, steps },
-    begin: () =>
-      beginImplementRun(world.db, id, now(), { phase: "running", baseSha: "base", turn: 1 }),
-    event: (name: Parameters<typeof applyWorkItemEvent>[2]) =>
-      applyWorkItemEvent(world.db, id, name, { now: now() }),
-    commit: (sha: string) =>
-      world.db.transaction((q) =>
-        recordItemCandidateSteps(
-          q,
-          { itemId: id, sha, branch: "paws/A-1", recordedAt: now() },
-          { start: false },
-        ),
-      ),
-    publish: (head: string) =>
-      world.db.transaction(function* (q) {
-        const input = { itemId: id, repository: REPOSITORY, branch: "paws/A-1", head };
-        const call = yield* askDeliverySteps(q, PULL_EXECUTION, input, now());
-        const pullUrl = "https://example.test/7";
-        const came = { outcome: "published", number: 7, url: pullUrl };
-        yield* settleExecutionSteps(q, call, came, now());
-        yield* recordItemPullRequestSteps(q, {
-          ...{ itemId: id, pullNumber: 7, pullUrl, openedAt: now() },
-          published: { head, line: "" },
-        });
-      }),
-  };
+  return { ...work, steps };
 }
 
 describe("the four steps of an issue", () => {

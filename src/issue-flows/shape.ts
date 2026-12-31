@@ -20,8 +20,37 @@ export type FlowShape = Readonly<{
 /* Invariant: The trigger of Paws for an issue from any tracker. Only this one picks one flow for each issue. */
 export const ISSUE = "paws/issue";
 
-/* Why: Each of the four has a state of its own, but one piece of work goes through all of them and back, so no step of
- * another kind may stand between them. */
+export type FlowStep = Pick<FlowShape["steps"][string], "takes" | "when">;
+
+export const list = (ref: string | readonly string[]) =>
+  typeof ref === "string" ? [ref] : [...ref];
+/* Invariant: The way of an optional step that failed. Every other way is a choice of the step. */
+export const FAILED = "failed";
+export const ways = (when: string | readonly string[] = []) =>
+  list(when).map((one) => {
+    const [name = "", choice = ""] = one.split(".");
+    return { step: name, choice };
+  });
+/* Invariant: The steps that have to end before this one can start. */
+export const before = (step: FlowStep) => [
+  ...new Set([
+    ...Object.values(step.takes).flatMap(list),
+    ...ways(step.when).map((way) => way.step),
+  ]),
+];
+/* Invariant: Every step that rests on this one, directly or through others. */
+export function after({ steps }: Pick<FlowShape, "steps">, id: string): string[] {
+  const found = new Set([id]);
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const [one, step] of Object.entries(steps))
+      if (!found.has(one) && before(step).some((need) => found.has(need))) moved = !!found.add(one);
+  }
+  found.delete(id);
+  return [...found];
+}
+
+/* Invariant: One piece of work goes through all four and back. Steps of other kinds can stand between them. */
 export const BLOCK = [
   "paws/implement",
   "paws/closeout",

@@ -1,6 +1,7 @@
 import { newestFlowSteps, type Q, type Steps } from "../db";
-import { waitsForFlow, type Chosen } from "./flows";
-import { SHIPPED, type FlowShape } from "./shape";
+import { waitsForFlow, type Chosen, type IssueRun } from "./flows";
+import { heldNow } from "./gate";
+import { blockOf, SHIPPED, type FlowShape } from "./shape";
 
 export type ItemFlow = Readonly<{
   run: string;
@@ -8,24 +9,29 @@ export type ItemFlow = Readonly<{
   /* Invariant: The file below .paws/workflows. Null for the flow that is part of Paws. */
   file: string | null;
   why: Chosen["why"];
-  /* Invariant: The steps that come now, before the agent. Null once the agent began or the run ended. */
+  /* Invariant: The steps that hold the work up now, before the agent or after Closeout. Null when nothing does. */
   waits: readonly Readonly<{ step: string; reason: string | null }>[] | null;
 }>;
+
+function waitsOf(run: IssueRun): string[] | null {
+  if (waitsForFlow(run))
+    return Object.keys(run.steps).filter(
+      (id) => !["open", "done", "skipped"].includes(run.steps[id]!.state),
+    );
+  const held = heldNow(run, blockOf(run.definition)!);
+  return held.length ? held : null;
+}
 
 /* Security: For somebody who may see the item already. It says what the run waits for, and nothing of what it holds. */
 export function* itemFlowSteps(q: Q, itemId: string): Steps<ItemFlow | null> {
   const run = yield* newestFlowSteps<FlowShape>(q, itemId);
   if (!run) return null;
-  const waits = run.endedAt === null && waitsForFlow(run);
+  const waits = run.endedAt === null ? waitsOf(run) : null;
   return {
     run: run.id,
     title: run.definition.title,
     file: run.workflow === SHIPPED ? null : `${run.workflow}.yaml`,
     why: run.why as Chosen["why"],
-    waits: waits
-      ? Object.entries(run.steps)
-          .filter(([, { state }]) => !["open", "done", "skipped"].includes(state))
-          .map(([step, { reason }]) => ({ step, reason: reason ?? null }))
-      : null,
+    waits: waits && waits.map((step) => ({ step, reason: run.steps[step]!.reason ?? null })),
   };
 }
