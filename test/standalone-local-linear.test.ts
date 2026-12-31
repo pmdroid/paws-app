@@ -278,7 +278,7 @@ test("the webhook port has the signed webhooks and nothing else, and the dashboa
     ["/api/runners/register", { method: "POST" }],
     ["/api/local-repositories", { method: "POST", body: "{}" }],
     [`${SOURCES}/linear/callback?state=x&code=y`],
-    ["/mcp", { method: "POST", body: "{}" }],
+    ["/requests/mcp-access", { method: "POST", body: "{}" }],
     ["/webhooks/issues/linear"],
     ["/webhooks/linear", signed],
     ["/webhooks/github", { method: "POST", headers: { "x-hub-signature-256": "sha256=0" } }],

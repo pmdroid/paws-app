@@ -26,16 +26,14 @@ import {
   createLiveWorkWriter,
   fakeRuntimeReader,
   fakeWorkControl,
-  MCP_PATH,
   MCP_SCOPES,
   repositoryOf,
   RUNTIME_READ_SCOPE,
-  RUNTIME_TOOL_NAMES,
   WORK_WRITE_SCOPE,
   WORK_CONTROL_SCOPE,
   type FakeRuntimeReader,
   type WorkControl,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import {
   createMcpEndpoint,
   isPawsToken,
@@ -51,6 +49,7 @@ import {
 } from "../src/workspace";
 import { ALL_ITEMS, CHECK_DETAILS, NOW, OTHER_REPO, REPO } from "./mcp-runtime-fixtures";
 import { tempStore } from "./pglite";
+import { LISTED_TOOLS, MCP_ADDRESS, signedInPlugins } from "./signed-in-plugins";
 
 const ORIGIN = "https://paws.example";
 const CLIENT_ID = "https://client.example/meta.json";
@@ -151,6 +150,7 @@ async function makeWorld(
     repositoryOf,
   });
   const endpoint = createMcpEndpoint({
+    plugins: signedInPlugins(),
     store: db,
     signInPath: "/auth/github",
     origin: () => origin,
@@ -165,7 +165,6 @@ async function makeWorld(
   return {
     db,
     async close() {
-      await endpoint.close();
       await close();
     },
     endpoint,
@@ -197,7 +196,7 @@ function authorizeParams(
     code_challenge_method: "S256",
     state: "state-1",
     scope: RUNTIME_READ_SCOPE,
-    resource: `${world.origin}${MCP_PATH}`,
+    resource: `${world.origin}${MCP_ADDRESS}`,
     ...overrides,
   };
   const out = new URLSearchParams();
@@ -286,7 +285,7 @@ async function connect(
     code_verifier: verifier,
     client_id: clientId,
     redirect_uri: redirectUri,
-    resource: `${world.origin}${MCP_PATH}`,
+    resource: `${world.origin}${MCP_ADDRESS}`,
   });
   expect(response.status).toBe(200);
   return { ...((await response.json()) as Tokens), verifier, clientId };
@@ -315,7 +314,7 @@ function rawMcp(
   init: { headers?: Record<string, string>; body?: string; url?: string } = {},
 ) {
   return world.send(
-    new Request(init.url ?? `${world.origin}${MCP_PATH}`, {
+    new Request(init.url ?? `${world.origin}${MCP_ADDRESS}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -344,7 +343,7 @@ async function expectInvalidToken(world: World, token: string) {
   expect(await response.text()).not.toContain("list_work");
 }
 
-async function sdkClient(world: World, token: string, url = `${world.origin}${MCP_PATH}`) {
+async function sdkClient(world: World, token: string, url = `${world.origin}${MCP_ADDRESS}`) {
   const client = new Client({ name: "paws-test", version: "0.0.1" });
   await client.connect(
     new StreamableHTTPClientTransport(new URL(url), {
@@ -373,15 +372,15 @@ describe("MCP endpoint over direct requests", () => {
   });
 
   describe("discovery metadata", () => {
-    test("protected resource metadata names /mcp and this origin", async () => {
+    test("protected resource metadata names the plugin's address and this origin", async () => {
       for (const path of [
-        "/.well-known/oauth-protected-resource/mcp",
+        `/.well-known/oauth-protected-resource${MCP_ADDRESS}`,
         "/.well-known/oauth-protected-resource",
       ]) {
         const response = await world.send(new Request(`${ORIGIN}${path}`));
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual({
-          resource: `${ORIGIN}/mcp`,
+          resource: `${ORIGIN}${MCP_ADDRESS}`,
           authorization_servers: [ORIGIN],
           scopes_supported: [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE],
           bearer_methods_supported: ["header"],
@@ -413,8 +412,10 @@ describe("MCP endpoint over direct requests", () => {
 
     test("paths the endpoint doesn't own are left to the rest of the server", async () => {
       expect(await world.endpoint.handle(new Request(`${ORIGIN}/api/overview`), CLIENT)).toBeNull();
-      expect(await world.endpoint.handle(new Request(`${ORIGIN}/mcpx`), CLIENT)).toBeNull();
-      expect((await world.send(new Request(`${ORIGIN}/oauth/other`))).status).toBe(404);
+      for (const path of ["/mcp", "/requests"])
+        expect(await world.endpoint.handle(new Request(`${ORIGIN}${path}`), CLIENT)).toBeNull();
+      for (const path of ["/oauth/other", `${MCP_ADDRESS}x`])
+        expect((await world.send(new Request(`${ORIGIN}${path}`))).status).toBe(404);
     });
   });
 
@@ -424,7 +425,7 @@ describe("MCP endpoint over direct requests", () => {
       expect(missing.status).toBe(401);
       const challenge = missing.headers.get("www-authenticate") ?? "";
       expect(challenge).toStartWith(
-        `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`,
+        `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource${MCP_ADDRESS}"`,
       );
       expect(challenge).toContain(`scope="${BOTH_SCOPES}"`);
       expect(challenge).not.toContain("error=");
@@ -454,6 +455,7 @@ describe("MCP endpoint over direct requests", () => {
           metadataFetchedAt: START,
         });
         yield* createMcpGrantSteps(q, {
+          address: MCP_ADDRESS,
           id: "narrow-grant",
           workspaceId: WORKSPACE,
           userId: USER,
@@ -601,7 +603,7 @@ describe("MCP endpoint over direct requests", () => {
       expect(tokens.token_type).toBe("Bearer");
     });
 
-    test("allow redirects with code, state and iss; the code buys tokens that serve /mcp", async () => {
+    test("allow redirects with code, state and iss; the code buys tokens that serve the plugin", async () => {
       const { verifier, challenge } = pkce();
       const allowed = await postAuthorize(world, authorizeParams(world, challenge));
       expect(allowed.status).toBe(302);
@@ -635,7 +637,7 @@ describe("MCP endpoint over direct requests", () => {
       const client = await sdkClient(world, tokens.access_token);
       try {
         const { tools } = await client.listTools();
-        expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
+        expect(tools.map((tool) => tool.name).sort()).toEqual(LISTED_TOOLS);
         const result = await client.callTool({ name: "get_work", arguments: { id: "PAS-2" } });
         expect(result.isError).toBeFalsy();
         expect(JSON.stringify(result.structuredContent)).toContain("PAS-2");
@@ -722,6 +724,7 @@ describe("MCP endpoint over direct requests", () => {
       await world.close();
       world = await makeWorld(ORIGIN);
       const lying = createMcpEndpoint({
+        plugins: signedInPlugins(),
         store: world.db,
         signInPath: "/auth/github",
         origin: () => ORIGIN,
@@ -742,7 +745,6 @@ describe("MCP endpoint over direct requests", () => {
       ))!;
       expect(response.status).toBe(400);
       expect(response.headers.get("location")).toBeNull();
-      await lying.close();
     });
 
     test("missing PKCE goes back to the client as invalid_request", async () => {
@@ -1148,7 +1150,7 @@ describe("MCP endpoint over direct requests", () => {
       const tokens = await connect(world);
       const client = await sdkClient(world, tokens.access_token);
       try {
-        expect((await client.listTools()).tools).toHaveLength(RUNTIME_TOOL_NAMES.length);
+        expect((await client.listTools()).tools).toHaveLength(LISTED_TOOLS.length);
         await client.callTool({ name: "list_work", arguments: { state: "all" } });
         const grant = await onlyGrant(world);
         const revoked = await world.db.run((q) =>
@@ -1437,6 +1439,7 @@ describe("MCP endpoint over direct requests", () => {
         hostname: "127.0.0.1",
         db: world.db,
         webhooks: false,
+        signedInRequests: signedInPlugins(),
         readRepositoryAccess: async () => true,
         workspaceAccess: createWorkspaceAccess({
           store: world.db,
@@ -1483,7 +1486,9 @@ describe("MCP endpoint over direct requests", () => {
 
     test("a request URL outside the configured origin gets 403 (DNS rebinding)", async () => {
       const tokens = await connect(world);
-      for (const url of ["https://evil.example/mcp", "http://paws.example/mcp"]) {
+      for (const url of ["https://evil.example", "http://paws.example"].map(
+        (at) => `${at}${MCP_ADDRESS}`,
+      )) {
         const response = await rawMcp(world, tokens.access_token, { url });
         expect(response.status).toBe(403);
       }
@@ -1548,26 +1553,21 @@ describe("MCP endpoint over direct requests", () => {
   describe("local mode", () => {
     test("without a configured origin the endpoint answers nothing", async () => {
       const local = createMcpEndpoint({
+        plugins: signedInPlugins(),
         signInPath: "/auth/github",
         store: world.db,
         origin: () => null,
         reader: world.reader,
         registrationKey: randomBytes(32),
       });
-      try {
-        for (const path of [
-          "/mcp",
-          "/oauth/authorize",
-          "/oauth/token",
-          "/.well-known/oauth-authorization-server",
-          "/.well-known/oauth-protected-resource/mcp",
-        ])
-          expect(
-            await local.handle(new Request(`http://127.0.0.1:8787${path}`), CLIENT),
-          ).toBeNull();
-      } finally {
-        await local.close();
-      }
+      for (const path of [
+        MCP_ADDRESS,
+        "/oauth/authorize",
+        "/oauth/token",
+        "/.well-known/oauth-authorization-server",
+        `/.well-known/oauth-protected-resource${MCP_ADDRESS}`,
+      ])
+        expect(await local.handle(new Request(`http://127.0.0.1:8787${path}`), CLIENT)).toBeNull();
     });
   });
 });
@@ -1639,7 +1639,7 @@ describe("MCP endpoint over HTTP", () => {
     world = await makeWorld(origin);
     world.send = (request) => fetch(request);
     current = world;
-    mcpUrl = new URL(MCP_PATH, origin);
+    mcpUrl = new URL(MCP_ADDRESS, origin);
   });
 
   afterAll(async () => {
@@ -1677,7 +1677,7 @@ describe("MCP endpoint over HTTP", () => {
     await client.connect(new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider }));
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
+      expect(tools.map((tool) => tool.name).sort()).toEqual(LISTED_TOOLS);
       const result = await client.callTool({ name: "get_capacity", arguments: {} });
       expect(result.isError).toBeFalsy();
     } finally {
@@ -1697,7 +1697,7 @@ describe("MCP endpoint over HTTP", () => {
     );
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual([...RUNTIME_TOOL_NAMES].sort());
+      expect(tools.map((tool) => tool.name).sort()).toEqual(LISTED_TOOLS);
       const result = await client.callTool({ name: "list_work", arguments: { state: "open" } });
       expect(result.isError).toBeFalsy();
     } finally {
@@ -1744,7 +1744,7 @@ describe("MCP work control scope", () => {
       code_verifier: verifier,
       client_id: CLIENT_ID,
       redirect_uri: REDIRECT,
-      resource: `${world.origin}${MCP_PATH}`,
+      resource: `${world.origin}${MCP_ADDRESS}`,
     });
     return (await response.json()) as Tokens;
   }

@@ -15,7 +15,8 @@ import {
   workFilePath,
   type WorkFileStorage,
 } from "../work-files";
-import type { Attachment, RuntimeReadScope } from "./contract";
+import type { MemberFile } from "../plugins";
+import type { RuntimeReadScope } from "./contract";
 import { createLiveAttachmentWriter, type AttachmentWriter } from "./file-writer";
 
 export type AttachmentFile = WorkItemFileRecord;
@@ -77,7 +78,7 @@ export function createLiveAttachmentStore(options: {
   };
 }
 
-export function attachmentView(file: AttachmentFile, origin: string | null): Attachment {
+export function attachmentView(file: AttachmentFile, origin: string | null): MemberFile {
   const path = workFilePath(file.id);
   return {
     id: file.id,

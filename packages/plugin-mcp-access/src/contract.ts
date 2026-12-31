@@ -1,28 +1,6 @@
 import { z } from "zod";
 
-/* Invariant: The contract of Paws' MCP endpoint: tool names, limits, the scopes a connection grant carries, and the schemas of every tool's input and structured output. The runtime tools (`RUNTIME_TOOL_NAMES`) are read-only. Each answers from facts Paws already stored: it never dispatches a run, takes a runner slot, spends model quota, reconciles, or calls a tracker, GitHub or a runner to fill a gap. What it cannot see it reports as `unknown`, `stale` or `partial`, never as running. */
-
-export const MCP_PATH = "/mcp";
-
-export const RUNTIME_READ_SCOPE = "paws:runtime:read";
-
-/* Invariant: Scope a connection grant needs to add and start work. It always comes with the read scope. */
-export const WORK_WRITE_SCOPE = "paws:work:write";
-
-export const WORK_CONTROL_SCOPE = "paws:work:control";
-
-export const MCP_SCOPES = [RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE, WORK_CONTROL_SCOPE] as const;
-
-export const RUNTIME_TOOL_NAMES = [
-  "list_work",
-  "get_work",
-  "get_work_events",
-  "get_work_checks",
-  "get_capacity",
-  "list_attachments",
-  "get_attachment",
-  "list_questions",
-] as const;
+/* Invariant: What the 16 tools take and answer, as MCP clients see it. Paws checks every input again and decides what the member may see and do. */
 
 export const RUNTIME_LIMITS = {
   defaultPageItems: 20,
@@ -37,22 +15,6 @@ export const RUNTIME_LIMITS = {
   maxCursorChars: 200,
 } as const;
 
-export const STALE_AFTER_MS = 5 * 60_000;
-
-/* Invariant: What a call may read: the member behind the grant, narrowed by the grant. `repositories` is the member's current effective repository access intersected with the grant's list; it is recomputed on every request and never comes from a tool argument. */
-export interface RuntimeReadScope {
-  workspaceId: string;
-  userId: string;
-  grantId: string;
-  clientId: string;
-  repositories: readonly string[];
-  sessions: readonly string[] | null;
-  write?: boolean;
-  startRepositories?: readonly string[];
-  grantRepositories?: readonly string[] | null;
-  scopes?: readonly string[];
-}
-
 const Iso = z.string().describe("An ISO 8601 time.");
 const Text = z.string().max(RUNTIME_LIMITS.maxTextChars);
 
@@ -63,7 +25,6 @@ export const EvidenceSchema = z.object({
   observedAt: Iso.nullable(),
   missing: z.array(z.string()).max(10).optional(),
 });
-export type Evidence = z.infer<typeof EvidenceSchema>;
 
 const LinkSchema = z.object({ label: z.string(), href: z.string() });
 
@@ -160,7 +121,6 @@ export const WorkSummarySchema = z.object({
   pullRequest: PullRequestSchema.nullable(),
   links: z.array(LinkSchema).max(10),
 });
-export type WorkSummary = z.infer<typeof WorkSummarySchema>;
 
 export const WorkDetailSchema = WorkSummarySchema.extend({
   phase: z
@@ -180,7 +140,6 @@ export const WorkDetailSchema = WorkSummarySchema.extend({
     })
     .nullable(),
 });
-export type WorkDetail = z.infer<typeof WorkDetailSchema>;
 
 const Page = {
   cursor: z
@@ -215,7 +174,6 @@ export const ListWorkOutput = z.object({
   nextCursor: z.string().nullable(),
   truncated: z.boolean(),
 });
-export type ListWorkResult = z.infer<typeof ListWorkOutput>;
 
 export const GetWorkInput = z.object({ id: WorkId });
 export const GetWorkOutput = z.object({ ...Envelope, work: WorkDetailSchema });
@@ -242,7 +200,6 @@ export const GetWorkEventsOutput = z.object({
   nextCursor: z.string().nullable(),
   truncated: z.boolean(),
 });
-export type GetWorkEventsResult = z.infer<typeof GetWorkEventsOutput>;
 
 export const CHECK_OUTCOMES = [
   "passed",
@@ -293,7 +250,6 @@ export const GetWorkChecksOutput = z.object({
     .nullable(),
   attempts: z.array(CloseoutAttemptSchema).max(RUNTIME_LIMITS.maxAttempts),
 });
-export type GetWorkChecksResult = z.infer<typeof GetWorkChecksOutput>;
 
 export const GetCapacityInput = z.object({});
 export const GetCapacityOutput = z.object({
@@ -311,7 +267,6 @@ export const GetCapacityOutput = z.object({
     .max(20),
   waiting: z.object({ slot: z.number().int(), quota: z.number().int(), runner: z.number().int() }),
 });
-export type GetCapacityResult = z.infer<typeof GetCapacityOutput>;
 
 export const ATTACHMENT_TEXT_BYTES = 32_768;
 const MAX_ATTACHMENTS = 60;
@@ -327,13 +282,11 @@ export const AttachmentSchema = z.object({
   created_at: Iso,
   url: z.string().describe("The download link on the work item page. Needs a dashboard sign-in."),
 });
-export type Attachment = z.infer<typeof AttachmentSchema>;
 export const ListAttachmentsInput = z.object({ work_id: WorkId });
 export const ListAttachmentsOutput = z.object({
   attachments: z.array(AttachmentSchema).max(MAX_ATTACHMENTS),
   usage: z.object({ files: z.number().int(), bytes: z.number().int() }),
 });
-export type ListAttachmentsResult = z.infer<typeof ListAttachmentsOutput>;
 export const GetAttachmentInput = z.object({
   id: z
     .string()
@@ -350,7 +303,6 @@ export const GetAttachmentOutput = AttachmentSchema.extend({
     ),
   truncated: z.boolean().optional(),
 });
-export type GetAttachmentResult = z.infer<typeof GetAttachmentOutput>;
 export const QUESTION_URGENCIES = ["blocking", "normal"] as const;
 export const MAX_QUESTION_OPTIONS = 20;
 
@@ -364,7 +316,6 @@ export const QuestionSchema = z.object({
   asked_at: Iso,
   url: z.string(),
 });
-export type QuestionSummary = z.infer<typeof QuestionSchema>;
 
 export const ListQuestionsInput = z.object({
   work_id: WorkId.optional(),
@@ -376,28 +327,6 @@ export const ListQuestionsOutput = z.object({
   nextCursor: z.string().nullable(),
   truncated: z.boolean(),
 });
-export type ListQuestionsResult = z.infer<typeof ListQuestionsOutput>;
-
-/* Why: Errors a tool returns in its result (`isError`). `not_found` also covers work outside the caller's scope, so a reply never tells whether hidden work exists. Authentication fails at the HTTP layer with 401 or 403; a write tool on a connection without its scope answers `insufficient_scope`. */
-export const RUNTIME_ERROR_CODES = [
-  "not_found",
-  "invalid_cursor",
-  "too_large",
-  "unavailable",
-  "refused",
-  "rate_limited",
-  "invalid_input",
-  "idempotency_conflict",
-  "work_cap_reached",
-  "insufficient_scope",
-  "work_finished",
-  "dependency_cycle",
-  "too_many_dependencies",
-  "managed_relation",
-] as const;
-export type RuntimeErrorCode = (typeof RUNTIME_ERROR_CODES)[number];
-
-export const WORK_WRITE_TOOL_NAMES = ["add_work", "start_work"] as const;
 
 export const WORK_WRITE_LIMITS = {
   maxTitleChars: 200,
@@ -408,7 +337,6 @@ export const WORK_WRITE_LIMITS = {
   maxLabels: 20,
   maxLabelChars: 60,
   maxProjectChars: 120,
-  maxUnfinishedPerMember: 20,
 } as const;
 
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]+$/;
@@ -453,7 +381,6 @@ export const AddWorkOutput = z.object({
   repository: z.string().nullable(),
   notStored: z.array(z.string()),
 });
-export type AddWorkResult = z.infer<typeof AddWorkOutput>;
 
 export const StartWorkInput = z.object({
   id: z.string().min(1).max(RUNTIME_LIMITS.maxIdChars).describe("The key add_work returned."),
@@ -469,7 +396,6 @@ export const StartWorkOutput = z.object({
   approvalUrl: z.string().nullable(),
   state: z.string().nullable(),
 });
-export type StartWorkResult = z.infer<typeof StartWorkOutput>;
 
 export const MCP_ATTACHMENT_LIMITS = {
   maxBytes: 1_048_576,
@@ -499,7 +425,6 @@ export const AddAttachmentOutput = z.object({
   size_bytes: z.number().int(),
   url: z.string().nullable().describe("The work item page. Needs a dashboard sign-in."),
 });
-export type AddAttachmentResult = z.infer<typeof AddAttachmentOutput>;
 
 export const DeleteAttachmentInput = z.object({
   id: z.string().min(1).max(RUNTIME_LIMITS.maxIdChars).describe("The id add_attachment returned."),
@@ -511,7 +436,6 @@ export const DeleteAttachmentOutput = z.object({
   id: z.string(),
   request_id: z.string(),
 });
-export type DeleteAttachmentResult = z.infer<typeof DeleteAttachmentOutput>;
 export const SetDependenciesInput = z.object({
   key: WorkId.describe("The work item's key, as add_work returns it."),
   depends_on: z
@@ -529,8 +453,6 @@ export const WORK_CONTROL_TOOLS = {
   resume_work: "resume",
   stop_work: "stop",
 } as const;
-export type WorkControlToolName = keyof typeof WORK_CONTROL_TOOLS;
-export type WorkControlAction = (typeof WORK_CONTROL_TOOLS)[WorkControlToolName];
 
 export const WorkControlInput = z.object({
   work_id: WorkId,
@@ -575,32 +497,4 @@ export const WorkControlReceiptSchema = z.object({
   requestedAt: Iso,
   decidedAt: Iso.nullable(),
 });
-export type WorkControlReceipt = z.infer<typeof WorkControlReceiptSchema>;
 export const WorkControlOutput = z.object({ receipt: WorkControlReceiptSchema });
-
-export const WORK_CONTROL_ERROR_CODES = [
-  "not_found",
-  "version_conflict",
-  "not_available",
-  "confirm_required",
-  "insufficient_scope",
-  "unavailable",
-] as const;
-export type WorkControlErrorCode = (typeof WORK_CONTROL_ERROR_CODES)[number];
-
-export interface WorkControlCall {
-  action: WorkControlAction;
-  workId: string;
-  expectedVersion: number;
-  idempotencyKey: string;
-}
-
-export interface WorkControl {
-  request(scope: RuntimeReadScope, call: WorkControlCall): Promise<WorkControlReceipt>;
-}
-
-export const WORK_CONTROL_EFFECTS: Record<WorkControlAction, readonly string[]> = {
-  pause: ["The agent's current turn stops.", "The work waits, paused, until someone resumes it."],
-  resume: ["The paused work goes back to its agent."],
-  stop: ["The work ends for good and can't be resumed.", "Paws may close its pull request."],
-};

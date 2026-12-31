@@ -15,10 +15,11 @@ import {
   type AddWorkResult,
   type RuntimeReadScope,
   type WriteRefusal,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { reviseWork } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -86,6 +87,7 @@ async function openStore(): Promise<Db> {
   for (const id of ["grant-bo", "grant-bo-2"])
     await db.transaction((q) =>
       createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id,
         workspaceId: "workspace",
         userId: "bo",

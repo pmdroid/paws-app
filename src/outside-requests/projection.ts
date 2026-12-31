@@ -1,16 +1,7 @@
 import { readHostAddress } from "../core";
 import { dashboardIssuePath } from "../dashboard-links";
-import {
-  RUNTIME_LIMITS,
-  STALE_AFTER_MS,
-  type Evidence,
-  type GetWorkChecksResult,
-  type GetWorkEventsResult,
-  MAX_QUESTION_OPTIONS,
-  type QuestionSummary,
-  type WorkDetail,
-  type WorkSummary,
-} from "./contract";
+import type { MemberEvent, MemberEvidence, MemberQuestion, MemberWorkChecks } from "../plugins";
+import { RUNTIME_LIMITS, STALE_AFTER_MS, type WorkDetail, type WorkSummary } from "./contract";
 import type {
   IssueDetail,
   QuestionFacts,
@@ -22,7 +13,7 @@ import type {
 
 type Execution = WorkSummary["execution"];
 type Wait = NonNullable<WorkSummary["wait"]>;
-type CheckOutcome = GetWorkChecksResult["attempts"][number]["checks"][number]["outcome"];
+type CheckOutcome = MemberWorkChecks["attempts"][number]["checks"][number]["outcome"];
 
 const FINISHED = new Set(["merged", "completed", "stopped"]);
 const IN_FLIGHT = new Set(["running", "verifying"]);
@@ -43,13 +34,15 @@ export function untrustedText(text: string): string {
   return clip(redactTokens(text));
 }
 
-export function questionOf(question: QuestionFacts): QuestionSummary {
+export function questionOf(question: QuestionFacts): MemberQuestion {
   return {
     id: question.id,
     work_id: question.itemId,
     untrusted_title: untrustedText(question.title),
     untrusted_body: untrustedText(question.body),
-    untrusted_options: question.options.slice(0, MAX_QUESTION_OPTIONS).map(untrustedText),
+    untrusted_options: question.options
+      .slice(0, RUNTIME_LIMITS.maxQuestionOptions)
+      .map(untrustedText),
     urgency: question.urgency,
     asked_at: iso(question.askedAt) ?? question.askedAt,
     url: dashboardIssuePath(question.itemId),
@@ -117,7 +110,7 @@ export function executionOf(item: WorkFacts, now: number): Execution {
   if (doing.kind === "running") {
     const lastSignal = item.currentPhase?.lastSignalAt ?? null;
     const stale = doing.stalled === true || olderThan(lastSignal, now, STALE_AFTER_MS);
-    const evidence: Evidence = stale
+    const evidence: MemberEvidence = stale
       ? { state: "stale", observedAt: lastSignal ?? since }
       : { state: "fresh", observedAt: lastSignal ?? nowIso };
     const runner = doing.runners[0] ?? null;
@@ -130,7 +123,7 @@ export function executionOf(item: WorkFacts, now: number): Execution {
       evidence,
     };
   }
-  const evidence: Evidence =
+  const evidence: MemberEvidence =
     doing.stalled === true
       ? { state: "stale", observedAt: since }
       : { state: "fresh", observedAt: nowIso };
@@ -317,24 +310,11 @@ function latestVerdict(
   return (own.length > 0 ? own : verdicts).at(-1);
 }
 
-export function combinedEvidence(
-  items: readonly { execution: Execution }[],
-  now: number,
-): Evidence {
-  const observedAt = new Date(now).toISOString();
-  const missing = items.filter((item) => item.execution.evidence.state === "unknown").length;
-  const stale = items.some((item) => item.execution.evidence.state === "stale");
-  if (missing > 0) {
-    return { state: "partial", observedAt, missing: [`execution of ${missing} item(s)`] };
-  }
-  return stale ? { state: "stale", observedAt } : { state: "fresh", observedAt };
-}
-
 export function eventsOf(
   item: WorkFacts,
   offset: number,
   limit: number,
-): Pick<GetWorkEventsResult, "events" | "truncated"> & { next: number | null } {
+): { events: MemberEvent[]; more: boolean } {
   const newestFirst = [...(item.timeline ?? [])].reverse();
   const page = newestFirst.slice(offset, offset + limit).map((event: StatusEventFacts) => ({
     at: event.at,
@@ -345,8 +325,7 @@ export function eventsOf(
     reason: event.reason === null ? null : clip(event.reason),
     actor: event.actor,
   }));
-  const next = offset + limit < newestFirst.length ? offset + limit : null;
-  return { events: page, truncated: false, next };
+  return { events: page, more: offset + limit < newestFirst.length };
 }
 
 function outcomeOf(check: StatusCheckFacts): CheckOutcome {
@@ -365,7 +344,7 @@ function outcomeOf(check: StatusCheckFacts): CheckOutcome {
 export function checksOf(
   detail: IssueDetail,
   attempt: number | undefined,
-): Pick<GetWorkChecksResult, "head" | "ci" | "attempts"> & { found: boolean } {
+): Pick<MemberWorkChecks, "head" | "ci" | "attempts"> & { found: boolean } {
   const item = detail.issue;
   const verdict = latestVerdict(detail.verdicts, item.runId ?? null);
   const ci = item.pr?.ci

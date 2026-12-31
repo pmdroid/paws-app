@@ -18,6 +18,7 @@ export type McpGrantRow = {
   userId: string;
   clientId: string;
   clientName: string | null;
+  address: string;
   label: string;
   scopes: string[];
   repositories: string[] | null;
@@ -102,6 +103,7 @@ function grantSelect(q: Q) {
       userId: g.userId,
       clientId: g.clientId,
       clientName: c.name,
+      address: g.address,
       label: g.label,
       scopes: g.scopes,
       repositories: g.repositories,
@@ -138,6 +140,7 @@ export function* createMcpGrantSteps(
     workspaceId: string;
     userId: string;
     clientId: string;
+    address: string;
     label: string;
     scopes: readonly string[];
     repositories: readonly string[] | null;
@@ -152,6 +155,7 @@ export function* createMcpGrantSteps(
       workspaceId: input.workspaceId,
       userId: input.userId,
       clientId: input.clientId,
+      address: input.address,
       label: input.label,
       scopes: [...input.scopes],
       repositories: input.repositories === null ? null : [...input.repositories],

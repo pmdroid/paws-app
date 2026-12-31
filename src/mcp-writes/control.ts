@@ -36,7 +36,7 @@ import {
   WORK_CONTROL_SCOPE,
   type WorkControl,
   type WorkControlReceipt,
-} from "../mcp";
+} from "../outside-requests";
 import type { WorkspacePrincipal } from "../workspace";
 
 type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;

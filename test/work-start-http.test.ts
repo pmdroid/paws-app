@@ -644,6 +644,7 @@ test("a proposal change ends another member's pending start request without reco
       }),
     (q) =>
       q.orm.insert(q.t.mcpGrant).values({
+        address: "/requests/mcp-access",
         id: "grant-ada",
         workspaceId: "workspace",
         userId: "ada",

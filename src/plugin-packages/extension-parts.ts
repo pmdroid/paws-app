@@ -34,6 +34,7 @@ const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   start: true,
   signals: true,
   "tools.write": true,
+  requests: true,
 };
 
 const schema = z.record(z.string(), z.json());
@@ -153,6 +154,7 @@ export const ExtensionManifest = {
     .optional(),
   helper: z.strictObject({ reads: z.string(), tools: z.literal(true).optional() }).optional(),
   request: z.literal(true).optional(),
+  requests: z.literal(true).optional(),
   health: z.literal(true).optional(),
   details: z.literal(true).optional(),
   repositoryEvent: z
@@ -255,12 +257,12 @@ export function extensionPartsProblem(
   settings: PluginSettingsDeclaration | undefined,
   parts: ExtensionManifestParts,
 ): string | null {
-  const { events, agent, data, page, helper, request } = parts;
+  const { events, agent, data, page, helper, request, requests } = parts;
   const unknown = needs.filter((need) => !Object.hasOwn(NEEDS, need));
   if (unknown.length || new Set(needs).size !== needs.length)
     return `An extension can only need ${Object.keys(NEEDS).join(", ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`;
   const tools = agent?.tools ?? [];
-  const other = data ?? page ?? helper ?? request ?? agent?.servers;
+  const other = data ?? page ?? helper ?? request ?? requests ?? agent?.servers;
   if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !other)
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
@@ -271,6 +273,8 @@ export function extensionPartsProblem(
     return "An extension that keeps data needs data and lists its collections, both or neither.";
   if (needs.includes("helper") !== (helper !== undefined))
     return "An extension that asks a helper model needs helper and says what it reads, both or neither.";
+  if (needs.includes("requests") !== (requests !== undefined))
+    return "An extension that answers requests from outside needs requests and has that function, both or neither.";
   if (needs.includes("start") && !page?.buttons?.length)
     return "Only an extension with a button on its page can need start.";
   const signals = signalsProblem(needs.includes("signals"), settings, parts);
@@ -301,7 +305,7 @@ const others = (value: Readonly<Record<string, unknown>>, known: readonly string
 const HOLDS: Readonly<Record<string, readonly string[]>> = {
   "The extension": [
     ...["definition", "check", "on", "agent", "data", "page", "helper", "request"],
-    ...["health", "details"],
+    ...["requests", "health", "details"],
   ],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
@@ -341,7 +345,7 @@ export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>)
     if (typeof ask !== "function" || typeof save !== "function")
       return "Its helper needs the functions ask and save.";
   }
-  for (const name of ["request", "health", "details"])
+  for (const name of ["request", "requests", "health", "details"])
     if (plugin[name] !== undefined && typeof plugin[name] !== "function")
       return `Its ${name} isn't a function.`;
   if (servers !== undefined) {
@@ -399,6 +403,7 @@ export function partsOfExtension({
   page,
   helper,
   request,
+  requests,
   health,
   details,
 }: Extension): ExtensionManifestParts {
@@ -450,6 +455,7 @@ export function partsOfExtension({
       : {}),
     ...(helper ? { helper: { reads: helper.reads, tools: helper.tools } } : {}),
     ...(request ? { request: true } : {}),
+    ...(requests ? { requests: true } : {}),
     ...(health ? { health: true } : {}),
     ...(details ? { details: true } : {}),
     ...(repositoryEvent ? { repositoryEvent } : {}),

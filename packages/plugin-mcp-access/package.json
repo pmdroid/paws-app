@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-mcp-access",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP access to Paws",
+  "type": "module",
+  "paws": {
+    "label": "MCP access",
+    "entry": "src/index.ts"
+  }
+}

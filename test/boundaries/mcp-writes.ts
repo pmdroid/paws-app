@@ -3,7 +3,7 @@ export default [
   "db",
   "http-contract",
   "execution-controls",
-  "mcp",
+  "outside-requests",
   "webhook-body",
   "workspace",
 ];

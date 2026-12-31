@@ -246,6 +246,7 @@ test("a local Paws offers what it can use, installs it with one request and runs
     "Tailscale",
     "1Password",
     "MCP servers",
+    "MCP access",
     "Default branch CI",
     "Sentry",
     "Cost export",

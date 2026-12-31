@@ -32,6 +32,7 @@ import { tempStore } from "./pglite";
 import { insertWorkItemSteps, insertWorkStartSteps, seed } from "./pglite-fixtures";
 import { savePluginValues } from "./plugin-values";
 import { openedPull, ruleCollection, type Pull } from "./rule-collection-fixture";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const actor = { workspaceId: "w", userId: "ada", repository: "acme/widgets" };
 const key = (workspaceId: string) =>
@@ -370,6 +371,7 @@ test("Keep inherits every review source's visibility even when the selection cit
       metadataFetchedAt: 1,
     });
     yield* createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       id: "grant",
       workspaceId: "w",
       userId: "ada",

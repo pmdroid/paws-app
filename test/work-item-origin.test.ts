@@ -102,6 +102,7 @@ async function openStore(): Promise<Db> {
       }),
     (q) =>
       q.orm.insert(q.t.mcpGrant).values({
+        address: "/requests/mcp-access",
         id: GRANT,
         workspaceId: "workspace",
         userId: "ada",

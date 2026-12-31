@@ -1,4 +1,4 @@
-import type { IssueDetail, WorkFacts } from "../src/mcp";
+import type { IssueDetail, WorkFacts } from "../src/outside-requests";
 
 export const NOW = new Date("2026-12-21T16:00:00.000Z");
 const MINUTE = 60_000;
