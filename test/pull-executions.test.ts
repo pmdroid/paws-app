@@ -6,7 +6,9 @@ import { RepositoryUnavailableError } from "../src/git";
 import { deliveryKinds } from "../src/loop";
 import type { PublishChangeInput } from "../src/loop/publish-change";
 import { lastPullCall, openedByPaws, publishOnce } from "../src/loop/pull-execution";
+import { FlowHolds } from "../src/merge/flow-wait";
 import { createFakeCodeHost, type Change, type CodeHost } from "../src/plugins";
+import { WHOLE, withFlow } from "./flow-run";
 import { joinFakeWorkspaceSteps } from "./fake-workspace";
 import { serverPostgres, tempStore } from "./pglite";
 import { dying } from "./stopping-store";
@@ -264,6 +266,19 @@ describe("the pull request execution", () => {
     await w.publish();
     await w.publish({ recordedPull: 1 });
     expect(await w.call()).toMatchObject({ state: "done", number: 1 });
+  });
+
+  test("a commit that its workflow holds isn't pushed, but an early draft for its CI is", async () => {
+    const w = await world();
+    await withFlow(w, ITEM, WHOLE);
+    await expect(w.publish()).rejects.toThrow(FlowHolds);
+    expect(w.remote.branches.has(BRANCH)).toBe(false);
+    expect([w.sent, await w.call()]).toEqual([[], null]);
+    expect(await w.publish({ early: true })).toMatchObject({ outcome: "published" });
+    expect(w.sent).toEqual(["open"]);
+    expect(w.remote.changes[0]).toMatchObject({ draft: true });
+    await expect(w.publish()).rejects.toThrow(FlowHolds);
+    expect(w.remote.changes[0]).toMatchObject({ draft: true });
   });
 
   test("a lost answer stays open until the host shows the pull request", async () => {

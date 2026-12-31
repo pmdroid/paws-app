@@ -8,6 +8,7 @@ import {
   recordConfirmedRemoteMergeSteps,
 } from "../src/db";
 import { JOB_KIND } from "../src/core";
+import { itemFlowSteps } from "../src/issue-flows";
 import { flowFile, issueWorld, labelled, workOn, type IssueWorld } from "./issue-flow-world";
 import { seed } from "./pglite-fixtures";
 
@@ -153,6 +154,29 @@ describe("a decision after Closeout and one after the pull request", () => {
     await work.event("reverify_requested");
     expect(await world.answer("A-1", "ok", "go")).toMatchObject({ kind: "refused" });
     expect(await work.states()).toMatchObject({ closeout: "running", ok: "open", pr: "open" });
+  });
+});
+
+describe("the pages", () => {
+  test("say what the work waits for and what a person says yes to", async () => {
+    const world = await open();
+    const work = await asked(world);
+    await work.states();
+    const waits = () => world.db.run((q) => itemFlowSteps(q, work.id));
+    expect((await waits())?.waits).toEqual([{ step: "ok", reason: null }]);
+    const buttons = [{ choice: "go" }, { choice: "no" }];
+    const commit = { label: "Commit", text: FIRST };
+    const page = await world.page("A-1");
+    expect(page).toMatchObject({ state: "waiting", asks: [{ step: "ok", form: null, buttons }] });
+    expect(page.asks[0]!.show.parts).toContainEqual(expect.objectContaining(commit));
+
+    await world.answer("A-1", "ok", "go");
+    expect((await waits())?.waits).toBeNull();
+    await work.publish(FIRST);
+    await work.states();
+    const [land] = (await world.page("A-1")).asks;
+    expect(land).toMatchObject({ step: "land", buttons });
+    expect(land!.show.parts).toContainEqual(expect.objectContaining(commit));
   });
 });
 

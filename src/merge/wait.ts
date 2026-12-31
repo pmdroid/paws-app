@@ -152,8 +152,7 @@ export async function parkMerge(
       duration !== null && since + duration > now ? since + duration : Infinity,
     );
     payload.ciWaitNextReadAt = runAt;
-    const parked = yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now });
-    if (!parked) return "lost";
+    if (!(yield* parkLeasedJobSteps(q, job, { runAt, payload, attempts: 0, now }))) return "lost";
     const review = wait.manualReview;
     const record = yield* saveMergeWaitSteps(
       q,

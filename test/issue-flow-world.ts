@@ -23,10 +23,12 @@ import {
   type WorkflowRunRow,
 } from "../src/db";
 import { Refused, registerExecutions } from "../src/executions";
+import type { WorkflowRunPage } from "../src/dashboard";
 import { flowHoldSteps } from "../src/issue-flows";
 import { contract, Merged, one, Passed, step, Work, type WorkflowKit } from "../src/plugins";
 import { createWorkflows, type WorkflowOptions } from "../src/workflows";
 import type { Definition } from "../src/workflows/definition";
+import { createPeople } from "../src/workflows/people";
 import { close, decide, personSteps, retry, type Run } from "../src/workflows/runner";
 import { startWorkFromIssue } from "../src/work-start";
 import type { IssueStart } from "../src/work-start/from-issue";
@@ -223,6 +225,14 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     settle: () => main.settle(),
     mergedAt(sha: string | null) {
       merged = sha;
+    },
+    /* Invariant: The page of the run as ada, an admin, sees it. */
+    page: async (key: string) => {
+      const { id } = await runOf(key);
+      const contextOf = () => main.workflows.contextOf("workspace");
+      const people = createPeople({ store: db, own, contextOf });
+      const viewer = { workspaceId: "workspace", userId: "ada", keys: [] };
+      return (await people.read(viewer, id)) as WorkflowRunPage;
     },
     startOf: async (key: string) => {
       const { id } = await itemOf(key);

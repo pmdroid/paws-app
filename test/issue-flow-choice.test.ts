@@ -110,8 +110,8 @@ describe("what a file for issues may say", () => {
   test("before the merge, no step changes anything outside", () => {
     const told = "  tell: { use: mail/tell, when: ok.a, takes: { plan: ok, merged: merge } }\n";
     expect(saysOf(NORMAL + ask("ok", "trigger") + told)).toEqual([]);
-    const page = "  page: { use: mail/page, when: ok.a, takes: { plan: ok, change: closeout } }\n";
-    expect(saysOf(NORMAL + ask("ok", "trigger") + page)).toEqual([
+    const early = "  page: { use: mail/page, when: ok.a, takes: { plan: ok, change: closeout } }\n";
+    expect(saysOf(NORMAL + ask("ok", "trigger") + early)).toEqual([
       "page: the commit can still change here. Put it after the merge.",
     ]);
   });
