@@ -1,5 +1,5 @@
 import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
-import { JOB_KIND, type FollowedTurn } from "../core";
+import { JOB_KIND, type FollowedTurn, type PausedTurn } from "../core";
 import { isOpenExecution, lockExecutionSteps, type Execution } from "./executions";
 import type { Q, Steps } from "./db";
 import { applyWorkItemEventSteps, getWorkItemSteps, type WorkItemRecord } from "./items";
@@ -7,6 +7,7 @@ import { parkLeasedJobSteps, saveLeasedPayloadSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
 import { getRunSteps, markRunSteps } from "./runs";
 import { itemTurnSteps, turnRunId } from "./turn-executions";
+import { dropUsagePauseSteps, usagePauseSteps } from "./usage-pause";
 import { workExecutionSteps } from "./work-executions";
 
 /* Why: What an agent does all the time only shows on a page, so its steps are read together. */
@@ -82,6 +83,23 @@ export function* wakeTurnJobSteps(q: Q, runId: string, type: string, now: number
   return woken.length > 0 && at === now;
 }
 
+/* Invariant: The job of the item sleeps until its next turn may start. A pause that somebody ended meanwhile is over. */
+export function* parkPausedTurnSteps(
+  q: Q,
+  job: Job,
+  { turn, lookAt }: { turn: PausedTurn; lookAt: number },
+  now: number,
+): Steps<boolean> {
+  const payload = job.payload as Record<string, unknown>;
+  yield* getWorkItemSteps(q, String(payload["itemId"]), true);
+  const pause = yield* usagePauseSteps(q, turn.run);
+  return yield* parkLeasedJobSteps(q, job, {
+    ...{ runAt: Math.max(now, Math.min(lookAt, pause?.resumeAt ?? lookAt)) },
+    ...{ attempts: 0, renew: true },
+    payload: { ...payload, follows: turn, waitsFor: [] },
+  });
+}
+
 /* Invariant: Another job of the item already follows its turn, and this one comes after it. */
 export function* turnFollowedElsewhereSteps(q: Q, itemId: string, jobId: number): Steps<boolean> {
   const row = yield* q.one(
@@ -130,6 +148,24 @@ function* takeAgainSteps(q: Q, turn: Execution): Steps<void> {
         and(eq(w.executionId, turn.id), isNull(w.lostAt), eq(w.endedAt, w.teardownConfirmedAt)),
       ),
   );
+}
+
+/* Invariant: The item as long as its next turn still belongs to this run. */
+export function* pausedItemSteps(
+  q: Q,
+  itemId: string,
+  runId: string,
+  now: number,
+): Steps<WorkItemRecord | null> {
+  const item = yield* getWorkItemSteps(q, itemId, true);
+  if (item?.currentRunId === runId && !item.cancelRequested) {
+    if (item.state === "recovering") return yield* applyWorkItemEventSteps(q, itemId, "recovered");
+    if (item.state === "running") return item;
+  }
+  const run = yield* getRunSteps(q, runId);
+  if (run?.status === "active") yield* markRunSteps(q, runId, "ended", now);
+  yield* dropUsagePauseSteps(q, runId, now);
+  return null;
 }
 
 /* Invariant: The item as long as this turn is still its newest one. An item that stopped meanwhile lets go of its run. */

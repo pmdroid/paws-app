@@ -128,7 +128,7 @@ import {
 import type { RunnerTranscripts } from "../runner-transcripts";
 import type { RunnerInputStore } from "../runner-inputs";
 import { CandidateMismatch, fastForwardToBranchTip, restartCandidateFrom } from "./candidate";
-import { agentName, usageLimitWait } from "./usage-limit-wait";
+import { agentName, usageLimitWait, type WorkPause } from "./usage-limit-wait";
 import { createRemoteCancellation } from "./cancel";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
@@ -157,6 +157,7 @@ import {
   type UsageLimit,
 } from "../executions";
 import {
+  HandoverWait,
   RetryableRunnerError,
   RunnerTurnTimedOut,
   failoverCallId,
@@ -262,6 +263,7 @@ export const restoredCheckpointNote = (sha: string) =>
   `This checkout holds the work saved at the last checkpoint (${sha.slice(0, 8)}) of the turn before this one, as uncommitted changes. Read git status and git diff, keep that work, and continue from it.`;
 
 type WorkPlacement = Parameters<RunnerPlacement["candidates"]>[0];
+type AskedPlacement = Omit<WorkPlacement, "restore" | "signal">;
 type WorkCommand = Extract<RunnerCommand, { type: "run" }>;
 
 function failedBinding(
@@ -322,7 +324,7 @@ export function createRemoteAgentRunner(options: {
     (await runnerReservationHolder(store, runId, now(), instanceId)) !== null;
   const places = createAgentPlaces({ store, placement: options.placement, now, placing: reserved });
   const { offered, fullSteps, refused, modelMissing, signInWait, runnerName } = places;
-  const { unassigned, unassignedSteps } = places;
+  const { readyRunners, unassigned, unassignedSteps } = places;
   const readers = new Set<string>();
   async function select(itemId: string, placement: WorkPlacement, limit?: UsageLimit) {
     const heard = heardNothing();
@@ -335,19 +337,11 @@ export function createRemoteAgentRunner(options: {
     placement: WorkPlacement,
     limit: UsageLimit | undefined,
   ) {
-    for (;;) {
-      try {
-        return await select(itemId, placement, limit);
-      } catch (error) {
-        if (error instanceof UsageLimitPause || placement.signal?.aborted) throw error;
-        journalCaught(
-          error,
-          "runner-backend.selectAfterHandover",
-          itemId,
-          "waiting for an eligible runner",
-        );
-      }
-      await delay(interval * 20, undefined, { signal: placement.signal });
+    try {
+      return await select(itemId, placement, limit);
+    } catch (error) {
+      if (error instanceof UsageLimitPause || placement.signal?.aborted) throw error;
+      throw new HandoverWait(error);
     }
   }
   async function placementRace(itemId: string, runnerId: string, error: PlacementRaceError) {
@@ -543,6 +537,7 @@ export function createRemoteAgentRunner(options: {
         interruption: { retried: boolean; toldLost: boolean; unidentified: string[] },
         recovery: Parameters<FailoverAttempt>[4],
         follows: FollowedTurn | undefined,
+        asks: (placement: AskedPlacement) => void,
       ): Promise<RunAgentResult> => {
         const clock = startPhaseClock({ ids: { item: itemId, run: input.runId }, now });
         input.signal?.throwIfAborted();
@@ -613,7 +608,7 @@ export function createRemoteAgentRunner(options: {
                 }),
               )
             : {};
-        const placementRequest: WorkPlacement = {
+        const request: AskedPlacement = {
           itemId,
           ...(profile ? { profile } : {}),
           role: input.role,
@@ -623,11 +618,9 @@ export function createRemoteAgentRunner(options: {
           ...(preferRunnerId ? { preferRunnerId } : {}),
           ...(move.from ? { handedOverFrom: move.from } : {}),
           ...(session ? { session } : {}),
-          ...(profile && previousRunnerId && runId && continuesSession
-            ? { restore: restoreForRun(runId, profile.agent) }
-            : {}),
-          signal: input.signal,
         };
+        asks(request);
+        const placementRequest = withRestore(request, runId, continuesSession, input.signal);
         const kept = (follows?.kept ?? {}) as Partial<KeptTurn>;
         const attached = input.prepareOnly
           ? undefined
@@ -660,7 +653,7 @@ export function createRemoteAgentRunner(options: {
                   throw new Error(interruption.unidentified.join("; "), { cause: error });
                 })
         ).catch(async (error: unknown) => {
-          if (starting) await phaseStep(starting.end);
+          if (starting && !(error instanceof HandoverWait)) await phaseStep(starting.end);
           throw error;
         });
         const selected = attached?.selected ?? chosen!;
@@ -2965,11 +2958,18 @@ export function createRemoteAgentRunner(options: {
         if (runId && readers.has(runId)) throw new RunnerCapacityWait([]);
         if (runId) readers.add(runId);
         try {
-          const move: HandoverMove = {};
-          const { retried = false, toldLost = false } = (input.follows?.kept ??
-            {}) as Partial<KeptTurn>;
+          const callId = failoverCallId(input);
+          const paused = input.follows?.execution === undefined ? input.follows : undefined;
+          const pause = paused?.kept as WorkPause<AskedPlacement> | undefined;
+          const own = pause?.call === callId ? pause : undefined;
+          const { move: moved, ...before } = (own ? own.kept : (input.follows?.kept ?? {})) as {
+            move?: HandoverMove;
+          } & Partial<KeptTurn>;
+          const move: HandoverMove = { ...moved };
+          const { retried = false, toldLost = false } = before;
           const interruption = { retried, toldLost, unidentified: [] as string[] };
-          let { follows } = input;
+          let follows = input.follows?.execution === undefined ? undefined : input.follows;
+          let asked = own?.placement;
           let failed: string | undefined;
           const moving: FailoverAttempt = async (next, excluded, limit, placed, recovery) => {
             const turn = follows;
@@ -2977,6 +2977,9 @@ export function createRemoteAgentRunner(options: {
             try {
               return await attempt(
                 ...([next, excluded, limit, placed, move, interruption, recovery, turn] as const),
+                (placement) => {
+                  asked = placement;
+                },
               );
             } catch (error) {
               if (turn && !(error instanceof TurnAway) && !next.signal?.aborted) {
@@ -3004,7 +3007,25 @@ export function createRemoteAgentRunner(options: {
             if (running && (await reachTimeLimit(store, itemId, mono(), now())).capped)
               throw new RemoteRunTimedOut();
           }
-          const callId = failoverCallId(input);
+          const limits = usageLimitWait<AskedPlacement>(
+            { store, now, mono, lookMs },
+            {
+              ...{ itemId, runId: runId ?? undefined, call: callId, asked: () => asked! },
+              ready: async (placement) => {
+                const resumes = placement.purpose !== "prepare" && turnNeeds(input).resume;
+                const ready = await readyRunners(
+                  itemId,
+                  withRestore(placement, runId, resumes, input.signal),
+                );
+                return ready.some((id) => id !== placement.handedOverFrom);
+              },
+              kept: () => ({
+                ...{ move, retried: interruption.retried, toldLost: interruption.toldLost },
+              }),
+            },
+            input,
+          );
+          if (paused) await limits.look(paused);
           const ledger: FailoverLedger | undefined = runId
             ? {
                 load: (policyKey) =>
@@ -3025,14 +3046,7 @@ export function createRemoteAgentRunner(options: {
             input,
             moving,
             async () => {},
-            usageLimitWait(
-              { store, now, mono, interval },
-              async () => {
-                const current = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-                return current ? { itemId, runId: current } : null;
-              },
-              input,
-            ),
+            own ? { ...limits, resumed: { state: own.failover, resumeAt: own.resumeAt } } : limits,
             ledger,
           );
         } finally {
@@ -3070,6 +3084,22 @@ const HANDOVER_FAILURE_STEP = {
 } as const;
 
 type HandoverMove = { from?: string };
+
+function withRestore(
+  asked: AskedPlacement,
+  runId: string | null | undefined,
+  continuesSession: boolean,
+  signal: AbortSignal | undefined,
+): WorkPlacement {
+  const { profile, previousRunnerId } = asked;
+  return {
+    ...asked,
+    ...(profile && previousRunnerId && runId && continuesSession
+      ? { restore: restoreForRun(runId, profile.agent) }
+      : {}),
+    signal,
+  };
+}
 
 function journalStaleQuestion(error: StaleQuestionOwner, runId: string) {
   journal(

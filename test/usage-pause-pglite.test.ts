@@ -1,13 +1,13 @@
 import { expect, onTestFinished, test } from "bun:test";
 import { leaseRunnerWork } from "./workflow-world";
 import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 import { FakeClock, JOB_KIND } from "../src/core";
 import { sweepLiveness } from "../src/liveness";
 import {
   applyWorkItemEvent,
   beginImplementRun,
   claimNextJob,
-  clearUsagePausesSteps,
   closeExpiredRunnerLeases,
   recoverOnStartup,
   requeueUnplacedRunsSteps,
@@ -64,7 +64,7 @@ test.each(["running", "recovering"])(
     clock.advance(minute);
     const resumeAt = first + 10 * minute;
     await pause(resumeAt);
-    await db.run(clearUsagePausesSteps);
+    await seed(db, (q) => q.orm.delete(q.t.usagePause));
     expect(await usagePause(db, runId)).toBeNull();
     expect(await recoverOnStartup(db, clock.now())).toEqual([]);
     expect(await waits()).toMatchObject([

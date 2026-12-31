@@ -304,13 +304,16 @@ export function createExecutionControls(input: {
         },
         onCommitted,
       );
-    if (action === "resume_now")
-      return await store.transaction(function* (q) {
+    if (action === "resume_now") {
+      const resumed = await store.transaction(function* (q) {
         if (!(yield* canAct(q))) return false;
         if (!(yield* resumeUsagePauseNowSteps(q, runId!, now()))) return false;
         yield* onCommitted(q);
         return true;
       });
+      if (resumed) emitJobReady(input.db);
+      return resumed;
+    }
     if (action === "pause") {
       const paused = await port.pauseItem(item.id, canAct, function* (q) {
         yield* onCommitted(q);

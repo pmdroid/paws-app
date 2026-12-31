@@ -131,7 +131,9 @@ import {
   followedItemSteps,
   jobVersionCurrentSteps,
   leaveTurnSteps,
+  parkPausedTurnSteps,
   parkTurnSteps,
+  pausedItemSteps,
   lockJobClaimSteps,
   refreshVerificationJobVersionSteps,
 } from "../db";
@@ -473,6 +475,7 @@ import {
   CloseoutWaiting,
   TurnAway,
   type FollowedTurn,
+  type PausedTurn,
   RunnerModelUnavailable,
   StaleQuestionOwner,
   ReviewerModelConflict,
@@ -2075,8 +2078,11 @@ export class Orchestrator {
       return await this.runLeasedJob(job, context, () => this.executeRetried(job, context));
     } catch (error) {
       if (!(error instanceof TurnAway)) throw error;
+      const { turn, lookAt } = error;
       const parked = await this.store.transaction((q) =>
-        parkTurnSteps(q, job, { turn: error.turn, lookAt: error.lookAt }, this.now()),
+        turn.execution === undefined
+          ? parkPausedTurnSteps(q, job, { turn, lookAt }, this.now())
+          : parkTurnSteps(q, job, { turn, lookAt }, this.now()),
       );
       if (parked) emitJobReady(this.store);
       return false;
@@ -3129,7 +3135,9 @@ export class Orchestrator {
     const follows = followedTurn(payload);
     if (follows) {
       const item = await this.store.transaction((q) =>
-        followedItemSteps(q, itemId, follows.execution, this.now()),
+        follows.execution === undefined
+          ? pausedItemSteps(q, itemId, follows.run, this.now())
+          : followedItemSteps(q, itemId, follows.execution, this.now()),
       );
       if (item)
         await this.runItem(item, readString(payload, "handoff") ?? undefined, false, {
@@ -3751,8 +3759,10 @@ export class Orchestrator {
     item: WorkItemRecord,
     handoff?: string,
     freshRun = false,
-    follows?: { turn: FollowedTurn; over(): Promise<void> },
+    last?: { turn: FollowedTurn | PausedTurn; over(): Promise<void> },
   ): Promise<void> {
+    const kept = (last?.turn.loop ?? {}) as Partial<KeptLoop>;
+    const follows = kept.preparing ? undefined : last;
     const repository = await this.repositoryForItem(item);
     if (repository === null || repository === undefined) {
       await this.fail(item, "no_repository", "No repository is selected for this item.");
@@ -3766,7 +3776,6 @@ export class Orchestrator {
     }
     const run = follows ? { id: item.currentRunId! } : await this.ensureRun(item, freshRun);
     if (!follows && !(await this.checkRunProfiles(item, run.id))) return;
-    const kept = (follows?.turn.loop ?? {}) as Partial<KeptLoop>;
     if (kept.asked || (follows && item.state === "awaiting_input")) this.askedRuns.add(run.id);
     item = (await this.store.run((q) => getWorkItemSteps(q, item.id)))!;
     const profiles = await this.profileSnapshot(run.id);
@@ -3828,6 +3837,7 @@ export class Orchestrator {
     let workBefore = kept.workBefore;
     let turnStart = 0;
     let away = false;
+    let preparing = false;
 
     try {
       if (!follows && !(await this.localFolderReady(item, repository, controller.signal))) return;
@@ -3911,9 +3921,15 @@ export class Orchestrator {
           !(await this.readProfileSnapshot(run.id))?.candidate &&
           !(await this.heldByPublication(item))
         )
-          await this.preflight(item, run.id, profiles, controller.signal, activity.onEvent);
+          await this.preflight(
+            ...([item, run.id, profiles, controller.signal, activity.onEvent, last?.turn] as const),
+          );
         arrived = remote ? early : await this.adoptBranchArrivals(item, controller.signal);
       } catch (error) {
+        if (error instanceof TurnAway) {
+          preparing = true;
+          throw error;
+        }
         if (
           (await this.stopped(item.id)) ||
           (await this.store.run((q) => getWorkItemSteps(q, item.id)))?.state === "awaiting_input"
@@ -4302,6 +4318,7 @@ export class Orchestrator {
           ...{ asked: this.askedRuns.delete(run.id), toolCalled, turnStart, keptAt, liveAt },
           ...(workBefore ? { workBefore } : {}),
           ...(live.progress ? { progress: live.progress } : {}),
+          ...(preparing ? { preparing } : {}),
         };
         throw new TurnAway({ ...error.turn, loop }, error.lookAt);
       }
@@ -11711,6 +11728,7 @@ export class Orchestrator {
     profiles: AgentProfiles,
     signal: AbortSignal,
     onRemoteEvent: (event: AcpEvent) => void,
+    last?: FollowedTurn | PausedTurn,
   ): Promise<void> {
     const originalProfiles = structuredClone(profiles);
     const repository = await this.repositoryForItem(item);
@@ -11798,9 +11816,15 @@ export class Orchestrator {
         readOnly: true,
         checkpoint: false,
         prompt: "",
+        ...(last ? { follows: last } : {}),
         signal,
       }).catch((error: unknown) => {
-        if (error instanceof RunnerSetupRequired || usageResetAt(error) !== null) throw error;
+        if (
+          error instanceof RunnerSetupRequired ||
+          error instanceof TurnAway ||
+          usageResetAt(error) !== null
+        )
+          throw error;
         throw new Error(`${role} preparation failed: ${withPostgresReason(error)}`, {
           cause: error,
         });

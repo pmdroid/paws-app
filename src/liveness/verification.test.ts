@@ -5,7 +5,6 @@ import {
   beginImplementRun,
   claimNextJob,
   startUsagePause,
-  clearUsagePausesSteps,
   enqueueJob,
   recoverOnStartup,
   closeoutWaitSteps,
@@ -21,6 +20,7 @@ import { currentPhasesForItemsSteps } from "../item-phase";
 import { waitForMergeTurn, waitForRunnerSlot, questionEffects } from "../loop";
 import { answerPg, askPg } from "../../test/questions";
 import { tempStore } from "../../test/pglite";
+import { seed } from "../../test/pglite-fixtures";
 import { sweepLiveness } from "./sweep";
 
 const minute = 60_000;
@@ -195,7 +195,7 @@ test.each(["capacity", "usage"])(
         },
         clock.mono(),
       );
-      await db.run(clearUsagePausesSteps);
+      await seed(db, (q) => q.orm.delete(q.t.usagePause));
       clock.advance(100 * minute - 1);
       await sweep();
       expect(await question()).toBeNull();

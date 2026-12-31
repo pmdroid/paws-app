@@ -8,6 +8,8 @@ import {
   excludeCloseoutWaitSteps,
   type WorkItemRecord,
 } from "./items";
+import { emitJobReady } from "./jobs";
+import { wakePausedTurnsSteps } from "./paused-turns";
 import { clearWaitSteps, recordWaitSteps } from "./wait-record";
 import { itemWorkRunSteps } from "./turn-executions";
 import { usagePause as usagePauseTable } from "./schema-pg";
@@ -133,6 +135,16 @@ export function* endUsagePauseSteps(
   yield* q.exec(q.orm.delete(q.t.usagePause).where(eq(q.t.usagePause.runId, runId)));
 }
 
+/* Invariant: A run that is over waits for nothing. */
+export function* dropUsagePauseSteps(q: Q, runId: string, now: number): Steps<void> {
+  const pause = yield* usagePauseSteps(q, runId);
+  if (!pause) return;
+  const item = yield* getWorkItemSteps(q, pause.itemId, true);
+  if (item && (yield* itemWorkRunSteps(q, item)) === runId)
+    yield* clearUsageWaitSteps(q, item, now);
+  yield* q.exec(q.orm.delete(q.t.usagePause).where(eq(q.t.usagePause.runId, runId)));
+}
+
 export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Steps<boolean> {
   const { usagePause: pauses, runnerAgentPolicy } = q.t;
   const pause = yield* usagePauseSteps(q, runId);
@@ -154,14 +166,13 @@ export function* resumeUsagePauseNowSteps(q: Q, runId: string, now: number): Ste
       ),
   );
   yield* resumeAccountHealthNowSteps(q, pause.agent, pause.runnerId, now);
+  yield* wakePausedTurnsSteps(q, now, item.id);
   return true;
 }
 
 // Why: Resume now: end the wait and lift the agent's cooldown so placement can try it again.
 export async function resumeUsagePauseNow(store: Db, runId: string, now: number): Promise<boolean> {
-  return store.transaction((q) => resumeUsagePauseNowSteps(q, runId, now));
-}
-
-export function* clearUsagePausesSteps(q: Q): Steps<void> {
-  yield* q.exec(q.orm.delete(q.t.usagePause));
+  const resumed = await store.transaction((q) => resumeUsagePauseNowSteps(q, runId, now));
+  if (resumed) emitJobReady(store);
+  return resumed;
 }

@@ -7,7 +7,6 @@ export class UsageLimitPause extends Error {
     readonly resumeAt: number,
     readonly resetsAt: number | null,
     readonly runnerId: string | null,
-    readonly readyRunners?: () => Promise<readonly string[]>,
     readonly quotaOnly = false,
   ) {
     super(

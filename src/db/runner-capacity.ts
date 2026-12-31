@@ -25,6 +25,7 @@ import { issueVmRunnersSteps } from "./issue-vms";
 import { runnerCapacityWait } from "./items";
 import { emitJobReady } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
+import { wakePausedTurnsSteps } from "./paused-turns";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -390,6 +391,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
   const owner = (yield* issueVmRunnersSteps(q)).find((vm) => vm.runnerId === runnerId)?.itemId;
   if (owner === "") return false;
   let woke = yield* wakeReviewerWaitsSteps(q, now, owner);
+  woke = (yield* wakePausedTurnsSteps(q, now, owner)) || woke;
   for (const row of parked) {
     const payload = JSON.parse(row.payload) as Record<string, unknown>;
     if (owner && payload.itemId !== owner) continue;

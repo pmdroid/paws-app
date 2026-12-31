@@ -35,9 +35,39 @@ export type FailoverAttempt = (
   recovery?: { error: RetryableRunnerError; basePrompt: string },
 ) => Promise<RunAgentResult>;
 
+/* Invariant: The session was handed over, and no runner that may take it is free yet. */
+export class HandoverWait extends Error {
+  override readonly name = "HandoverWait";
+  constructor(cause: unknown) {
+    super("The session waits for another runner.", { cause });
+  }
+}
+
+/* Invariant: What the turns before a pause left behind. The job of the item saves it, so any control plane goes on. */
+export type FailoverState = {
+  policyKey: string;
+  recoveries: number;
+  leftMs: number;
+  pendingUsage?: string;
+  limit?: UsageLimit;
+  added?: string;
+  note?: string;
+  stopped?: Pick<
+    RetryableRunnerError,
+    "runnerId" | "message" | "publishedEffects" | "restarted" | "handedOver"
+  > &
+    Partial<Pick<RetryableRunnerError, "transcriptPath" | "usageLimit" | "bindingId">>;
+};
+
+/* Invariant: A pause that is not over when `pause` looks ends this call, and the next look comes back with `resumed`. */
 export type UsageLimitWait = {
   now(): number;
-  pause(limit: UsageLimitPause, profileChanged?: () => Promise<boolean>): Promise<void>;
+  pause(
+    wait: UsageLimitPause | HandoverWait,
+    profileChanged?: () => Promise<boolean>,
+    state?: FailoverState,
+  ): Promise<void>;
+  resumed?: { state: FailoverState; resumeAt: number | null };
 };
 
 export type FailoverLedger = {
@@ -53,6 +83,10 @@ export type FailoverLedger = {
 };
 
 export const MAX_RECOVERIES = 2;
+
+export function profileKey(value: RunAgentOptions["profile"]): string {
+  return JSON.stringify(value ? [value.agent, value.provider, value.model, value.effort] : null);
+}
 
 export function failureCategory(error: Error): string {
   return `${error.name}: ${redactAgentText(error.message).replace(/[\w-]*\d[\w-]*/g, "#")}`;
@@ -71,14 +105,14 @@ export async function runWithFailover(
   ledger?: FailoverLedger,
 ): Promise<RunAgentResult> {
   const excluded: string[] = [];
-  let prompt = input.prompt;
-  let basePrompt = prompt;
-  let recovery: Parameters<FailoverAttempt>[4];
-  let deadline = performance.now() + (input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
-  let limit: UsageLimit | undefined;
+  const resumed = usageLimits?.resumed;
+  const saved = resumed?.state;
+  let { added = "", note = "", limit } = saved ?? {};
+  let stopped = saved?.stopped && savedStop(saved.stopped);
+  let deadline = performance.now() + (saved?.leftMs ?? input.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
   const recoveryLimit = input.turnRecoveries ?? MAX_RECOVERIES;
-  let recoveries = 0;
-  let pendingUsage: string | undefined;
+  let recoveries = saved?.recoveries ?? 0;
+  let pendingUsage = saved?.pendingUsage;
   let place: string | undefined;
   let previous: { category: string; where: string } | undefined;
   const stops: RecoveryStop[] = [];
@@ -87,9 +121,7 @@ export async function runWithFailover(
       throw new RecoveryBudgetExhausted(stops.length, [...stops], repeated, cause);
   };
   let profile = input.profile;
-  const profileKey = (value: RunAgentOptions["profile"]) =>
-    JSON.stringify(value ? [value.agent, value.provider, value.model, value.effort] : null);
-  let configuredProfileKey = profileKey(profile);
+  let configuredProfileKey = saved?.policyKey ?? profileKey(profile);
   const profileChanged = async () =>
     input.resolveProfile !== undefined &&
     profileKey(await input.resolveProfile()) !== configuredProfileKey;
@@ -118,14 +150,50 @@ export async function runWithFailover(
         new Error("The recovery budget was spent before Paws restarted"),
       );
   };
+  const pause = async (wait: UsageLimitPause | HandoverWait) => {
+    const waitingAt = performance.now();
+    await usageLimits!.pause(wait, profileChanged, {
+      ...{ policyKey: configuredProfileKey, recoveries, added, note },
+      leftMs: Math.max(0, deadline - waitingAt),
+      ...(pendingUsage === undefined ? {} : { pendingUsage }),
+      ...(limit ? { limit } : {}),
+      ...(stopped ? { stopped: stopToSave(stopped) } : {}),
+    });
+    deadline += performance.now() - waitingAt;
+  };
+  const goOn = async (resumeAt: number | null, cause: () => Error) => {
+    if (resumeAt !== null) {
+      if (!pendingUsage && usageLimits!.now() < resumeAt) spend(cause());
+      limit = undefined;
+    }
+    if (input.resolveProfile) {
+      const latest = await input.resolveProfile();
+      const latestKey = profileKey(latest);
+      if (latestKey !== configuredProfileKey) {
+        profile = latest;
+        configuredProfileKey = latestKey;
+        excluded.length = 0;
+        await resume();
+      }
+    }
+    input.signal?.throwIfAborted();
+  };
   await resume();
+  if (resumed)
+    await goOn(
+      resumed.resumeAt,
+      () => new Error("The work went on before the usage limit reset, and no account was free"),
+    );
   for (;;) {
     input.signal?.throwIfAborted();
     try {
       const remaining = Math.floor(deadline - performance.now());
       if (remaining <= 0) throw new Error("Remote runner request timed out during failover");
       const result = await attempt(
-        { ...input, profile, prompt, timeoutMs: remaining },
+        {
+          ...{ ...input, profile, timeoutMs: remaining },
+          prompt: [input.prompt + added, note].filter(Boolean).join("\n\n"),
+        },
         excluded,
         limit,
         (selected) => {
@@ -134,34 +202,21 @@ export async function runWithFailover(
           pendingUsage = undefined;
           place = selected;
         },
-        recovery,
+        stopped && { error: stopped, basePrompt: input.prompt + added },
       );
       await ledger?.finish();
       return result;
     } catch (error) {
-      if (error instanceof UsageLimitPause && usageLimits) {
-        if (error.resumeAt <= usageLimits.now()) spend(error);
-        const waitingAt = performance.now();
-        await usageLimits.pause(error, profileChanged);
-        if (!pendingUsage && usageLimits.now() < error.resumeAt) spend(error);
-        if (input.resolveProfile) {
-          const latest = await input.resolveProfile();
-          const latestKey = profileKey(latest);
-          if (latestKey !== configuredProfileKey) {
-            profile = latest;
-            configuredProfileKey = latestKey;
-            excluded.length = 0;
-            await resume();
-          }
-        }
-        input.signal?.throwIfAborted();
-        deadline += performance.now() - waitingAt;
-        limit = undefined;
+      if (usageLimits && (error instanceof UsageLimitPause || error instanceof HandoverWait)) {
+        const resumeAt = error instanceof UsageLimitPause ? error.resumeAt : null;
+        if (resumeAt !== null && resumeAt <= usageLimits.now()) spend(error);
+        await pause(error);
+        await goOn(resumeAt, () => error);
         journalCaught(
           error,
           "failover.runWithFailover.pause",
           input.itemId,
-          "waiting for usage reset",
+          resumeAt === null ? "waiting for an eligible runner" : "waiting for usage reset",
         );
         continue;
       }
@@ -206,19 +261,6 @@ export async function runWithFailover(
               : usageLimit.resetsAt + USAGE_LIMIT_RESUME_SLACK_MS,
         };
         pendingUsage = place ?? error.runnerId;
-        if (recoveries >= recoveryLimit) {
-          const waitingAt = performance.now();
-          const pause = new UsageLimitPause(
-            profile?.agent ?? "agent",
-            limit.resumeAt,
-            limit.resetsAt,
-            limit.runnerId,
-          );
-          await usageLimits!.pause(pause, profileChanged);
-          input.signal?.throwIfAborted();
-          deadline += performance.now() - waitingAt;
-          limit = undefined;
-        }
       } else if (error.handedOver) {
         if (!excluded.includes(excludedKey)) excluded.push(excludedKey);
       } else {
@@ -255,19 +297,22 @@ export async function runWithFailover(
         "retrying runner failure",
       );
       await input.beforeRecovery?.();
-      if (approved) basePrompt = `${basePrompt}\n\nContinuation instructions:\n${approved}`;
-      recovery = { error, basePrompt };
+      if (approved) added += `\n\nContinuation instructions:\n${approved}`;
+      stopped = error;
       if (usageLimit) {
-        prompt = [
-          basePrompt,
-          "The agent stopped at its usage limit. Continue the same task from where it stopped.",
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+        note =
+          "The agent stopped at its usage limit. Continue the same task from where it stopped.";
+        if (recoveries >= recoveryLimit) {
+          const { resumeAt, resetsAt, runnerId } = limit!;
+          const spent = new UsageLimitPause(
+            ...([profile?.agent ?? "agent", resumeAt, resetsAt, runnerId] as const),
+          );
+          await pause(spent);
+          await goOn(resumeAt, () => spent);
+        }
         continue;
       }
-      prompt = [
-        basePrompt,
+      note = [
         // Why: A handed-over session may be restored on the new runner, so it is not always fresh.
         error.handedOver ? "" : "Continue in a fresh agent session.",
         error.message,
@@ -276,4 +321,22 @@ export async function runWithFailover(
         .join("\n\n");
     }
   }
+}
+
+function stopToSave(error: RetryableRunnerError): NonNullable<FailoverState["stopped"]> {
+  const { runnerId, message, publishedEffects, restarted, handedOver } = error;
+  const { transcriptPath, usageLimit, bindingId } = error;
+  return {
+    ...{ runnerId, message, publishedEffects, restarted, handedOver },
+    ...(transcriptPath === undefined ? {} : { transcriptPath }),
+    ...(usageLimit ? { usageLimit } : {}),
+    ...(bindingId === undefined ? {} : { bindingId }),
+  };
+}
+
+function savedStop(saved: NonNullable<FailoverState["stopped"]>): RetryableRunnerError {
+  return new RetryableRunnerError(
+    ...([saved.runnerId, saved.message, saved.transcriptPath, saved.publishedEffects] as const),
+    ...([saved.usageLimit, saved.restarted, saved.handedOver, saved.bindingId] as const),
+  );
 }

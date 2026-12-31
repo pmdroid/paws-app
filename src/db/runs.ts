@@ -6,6 +6,7 @@ import { stopExecutionSteps } from "./executions";
 import { jsonText } from "./json-text";
 import { publicationHoldsRunSteps } from "./runner-backend-reads";
 import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
+import { dropUsagePauseSteps } from "./usage-pause";
 
 export type StoredRun = {
   id: string;
@@ -117,6 +118,7 @@ export function* markRunSteps(q: Q, id: string, status: RunStatus, now: number):
    * only while Paws still brings the commit of a gone runner to the host, since that becomes its answer.
    */
   const turn = yield* lockOpenTurnSteps(q, id);
+  yield* dropUsagePauseSteps(q, id, now);
   yield* saveRunStatusSteps(q, id, status, now);
   if (!turn || (yield* publicationHoldsRunSteps(q, id, now))) return;
   yield* stopExecutionSteps(q, turn.id, `Its run is ${status}.`, now);

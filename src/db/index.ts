@@ -286,6 +286,7 @@ export * from "./wait-record";
 export * from "./closeout-waits";
 export * from "./closeout-executions";
 export * from "./followed-turns";
+export * from "./paused-turns";
 export * from "./merge-waits";
 export * from "./workflows";
 export * from "./workflow-files";

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { RunAgentOptions, RunAgentResult } from "../src/acp";
-import { TurnAway, type FollowedTurn } from "../src/core";
+import { TurnAway } from "../src/core";
 
 type Agents = {
   forItem(
@@ -15,13 +15,13 @@ type Agents = {
 export function followTurn(agents: Agents, ...[itemId, onDispatch]: Parameters<Agents["forItem"]>) {
   const look = agents.forItem(itemId, onDispatch);
   return async (input: RunAgentOptions): Promise<RunAgentResult> => {
-    let follows: FollowedTurn | undefined = input.follows;
+    let follows = input.follows;
     for (;;) {
       try {
         return await look({ ...input, ...(follows ? { follows } : {}) });
       } catch (error) {
         if (!(error instanceof TurnAway)) throw error;
-        follows = error.turn;
+        follows = JSON.parse(JSON.stringify(error.turn)) as typeof error.turn;
       }
       await delay(5);
       if (!input.signal?.aborted) continue;

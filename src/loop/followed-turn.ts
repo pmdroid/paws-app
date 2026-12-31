@@ -1,4 +1,4 @@
-import { type FollowedTurn } from "../core";
+import { type FollowedTurn, type PausedTurn } from "../core";
 import { parkLeasedJobSteps, turnFollowedElsewhereSteps, type Db, type Job } from "../db";
 
 const BEHIND_MS = 2_000;
@@ -12,10 +12,12 @@ export type KeptLoop = {
   progress?: string;
   keptAt: number;
   liveAt: number;
+  /* Invariant: The turn waited before it was asked for anything, so the next look prepares it again. */
+  preparing?: boolean;
 };
 
-export function followedTurn(payload: unknown): FollowedTurn | undefined {
-  return (payload as { follows?: FollowedTurn } | null)?.follows;
+export function followedTurn(payload: unknown): FollowedTurn | PausedTurn | undefined {
+  return (payload as { follows?: FollowedTurn | PausedTurn } | null)?.follows;
 }
 
 /* Invariant: A new turn waits until the job that follows the last one is done with its answer. */

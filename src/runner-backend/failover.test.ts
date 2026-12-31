@@ -309,7 +309,7 @@ test("a review whose agent is limited everywhere waits for the reset and stays w
     async () => undefined,
     {
       now: () => RESET - 3 * 3_600_000,
-      async pause(limit) {
+      async pause(limit: UsageLimitPause) {
         pauses.push(limit.resumeAt);
       },
     },

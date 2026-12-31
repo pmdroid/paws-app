@@ -209,21 +209,33 @@ export class CloseoutWaiting extends Error {
   }
 }
 
-/* Invariant: Nothing failed. The agent's turn runs without this control plane, and the item's job goes on at `lookAt`, or
- * earlier when the turn says something or ends. `kept` is what the next look needs, and the job saves it.
+/* Invariant: Nothing failed. The agent's turn runs without this control plane, or it can't start yet, and the item's job
+ * goes on at `lookAt`, or earlier when something happened. `kept` is what the next look needs, and the job saves it.
  */
 export class TurnAway extends Error {
   override readonly name = "TurnAway";
   constructor(
-    readonly turn: FollowedTurn,
+    readonly turn: FollowedTurn | PausedTurn,
     readonly lookAt: number,
   ) {
-    super("The agent's turn runs on its runner.");
+    super(
+      turn.execution === undefined
+        ? "The agent's next turn waits."
+        : "The agent's turn runs on its runner.",
+    );
   }
 }
 
 export type FollowedTurn = {
   execution: string;
+  kept: Record<string, unknown>;
+  loop?: Record<string, unknown>;
+};
+
+/* Invariant: No turn of this run is open. The next one waits for an account or for another runner. */
+export type PausedTurn = {
+  execution?: undefined;
+  run: string;
   kept: Record<string, unknown>;
   loop?: Record<string, unknown>;
 };

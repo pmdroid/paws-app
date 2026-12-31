@@ -229,42 +229,8 @@ export function createAgentPlaces(options: {
         accountLimits(rejected),
         agent && modelProbeRunners.length ? { agent, runnerIds: modelProbeRunners } : undefined,
       );
-    const readyRunners = options.placement
-      ? async () => {
-          const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
-          const candidates = await options.placement!.candidates({
-            ...placement,
-            reserved: await unassigned(runId ?? undefined),
-          });
-          if (!runId || (await options.placing?.(runId))) return [];
-          const pending = await unassigned(runId);
-          const ready: string[] = [];
-          for (const runner of candidates) {
-            const free = await store.run(function* (q) {
-              const held =
-                (yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId)) +
-                (yield* prioritySlotsReservedSteps(q, runner.id, itemId, now()));
-              return yield* runnerHasCapacitySteps(
-                q,
-                runner.id,
-                now(),
-                runId,
-                (pending.get(runner.id) ?? 0) + held,
-              );
-            });
-            if (free) ready.push(runner.id);
-          }
-          return ready;
-        }
-      : undefined;
     if (agent && limit && limit.resumeAt > now())
-      throw new UsageLimitPause(
-        agent,
-        limit.resumeAt,
-        limit.resetsAt,
-        limit.runnerId,
-        readyRunners,
-      );
+      throw new UsageLimitPause(agent, limit.resumeAt, limit.resetsAt, limit.runnerId);
     if (!agent || resetsAt === null)
       throw new RunnerUnavailableError(
         `No available runner can access this task's repository${agent ? ` with agent ${agent}` : ""} (${details.join("; ")})`,
@@ -274,9 +240,36 @@ export function createAgentPlaces(options: {
       resetsAt + USAGE_LIMIT_RESUME_SLACK_MS,
       resetsAt,
       null,
-      readyRunners,
       quotaOnlyRefusal(rejected.map(({ code }) => code)),
     );
+  }
+  /* Invariant: The runners that could take this turn now. */
+  async function readyRunners(itemId: string, placement: PlacementRequest): Promise<string[]> {
+    const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
+    if (!options.placement) return [];
+    const candidates = await options.placement.candidates({
+      ...placement,
+      reserved: await unassigned(runId ?? undefined),
+    });
+    if (!runId || (await options.placing?.(runId))) return [];
+    const pending = await unassigned(runId);
+    const ready: string[] = [];
+    for (const runner of candidates) {
+      const free = await store.run(function* (q) {
+        const held =
+          (yield* runnerSlotsHeldBetweenCommandsSteps(q, runner.id, now(), runId)) +
+          (yield* prioritySlotsReservedSteps(q, runner.id, itemId, now()));
+        return yield* runnerHasCapacitySteps(
+          q,
+          runner.id,
+          now(),
+          runId,
+          (pending.get(runner.id) ?? 0) + held,
+        );
+      });
+      if (free) ready.push(runner.id);
+    }
+    return ready;
   }
   async function modelMissing(
     itemId: string,
@@ -364,7 +357,7 @@ export function createAgentPlaces(options: {
   }
   return {
     ...{ offered, withRoom, fullSteps, refused, modelMissing, signInWait, runnerName },
-    ...{ unassigned, unassignedSteps },
+    ...{ readyRunners, unassigned, unassignedSteps },
   };
 }
 

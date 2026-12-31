@@ -182,7 +182,6 @@ import {
   getWorkItemRepositorySteps,
   type AgentUse,
   type Db,
-  clearUsagePausesSteps,
   heartbeatInstanceSteps,
   jobInstanceElsewhereSteps,
   recoverOnStartup,
@@ -918,7 +917,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       ? loadRunnerTranscriptStores(paths.home, s3)
       : undefined;
   const transcriptObjects = transcriptStorage?.objects;
-  await store.run(clearUsagePausesSteps);
   const instance = await store.run((q) =>
     registerInstanceSteps(q, {
       role: runtime.role,

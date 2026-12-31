@@ -101,7 +101,7 @@ async function fixture(frozen: object = codex, agent = "codex", agents?: typeof 
   );
   const item = async () => (await getWorkItem(db, queued.id))!;
   const pause = (ms: number, quotaOnly = true) =>
-    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, undefined, quotaOnly);
+    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, quotaOnly);
   const job = { id: 1, queue: JOB_KIND.resume, payload: { itemId: queued.id, runId: run.id } };
   return {
     db,

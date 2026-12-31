@@ -198,6 +198,7 @@ export {
   CloseoutWaiting,
   TurnAway,
   type FollowedTurn,
+  type PausedTurn,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,

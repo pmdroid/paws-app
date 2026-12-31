@@ -218,6 +218,8 @@ export async function turnPlanes(names = ["first"]) {
   };
   return {
     ...{ db, work, runners, sent, candidate, first, plane, until },
+    checkSignIn: (runnerId: string) =>
+      health.request(owner, runnerId, { type: "login_check", agent: "claude" }),
     item: async (): Promise<WorkItemRecord> => (await listWorkItems(db))[0]!,
     /* Invariant: Looks with this control plane until the runner has the next turn and the job of the item sleeps. */
     async turn(by: Awaited<ReturnType<typeof plane>>) {
