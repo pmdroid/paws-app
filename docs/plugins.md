@@ -196,6 +196,8 @@ bun install --frozen-lockfile
 bun run paws plugin pack packages/plugin-claude packages/plugin-jira
 ```
 
+The build puts the libraries of a plugin into its file. They are listed under `devDependencies` in `package.json`, so an install with `--production` can't build plugins.
+
 Each file is in the `dist` folder of its plugin. Sign in to Paws, [install each file](#install-a-plugin-from-a-file) under **Workspace › Plugins** and restart Paws once if the page asks for it.
 
 If Paws runs from this repository, stop it and install the folders directly instead:

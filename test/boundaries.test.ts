@@ -495,49 +495,78 @@ describe("Linear package", () => {
   });
 });
 
-/* Invariant: Export libraries stay inside their exporters so they can leave core. */
-const EXPORT_LIBRARIES: readonly { pattern: RegExp; owners: readonly string[] }[] = [
+/* Invariant: A library of a shipped plugin is bundled into it and is a development dependency of Paws, so core can't import it. */
+const PLUGIN_LIBRARIES: readonly { pattern: RegExp; owners: readonly string[] }[] = [
   { pattern: /^hyparquet/, owners: ["../packages/plugin-cost-export/"] },
   { pattern: /^@(opentelemetry|grpc)\//, owners: ["../packages/plugin-opentelemetry/"] },
+  { pattern: /^axe-core(\/|$)/, owners: ["../packages/plugin-accessibility/"] },
+  { pattern: /^graphql(\/|$)/, owners: ["../packages/plugin-github/"] },
+  { pattern: /^@1password\//, owners: ["../packages/plugin-1password/"] },
+  {
+    pattern: /^@ai-sdk\//,
+    owners: [
+      "../packages/plugin-anthropic/",
+      "../packages/plugin-openai/",
+      "../packages/plugin-openrouter/",
+    ],
+  },
+  { pattern: /^ai(\/|$)/, owners: [] },
 ];
 
-function exportLibraryViolations(file: string, source: string): string[] {
-  const rel = relative(SRC, file).split(sep).join("/");
+/* Why: The runner package and the Codex plugin need it, and core doesn't import it. */
+const DEPENDENCIES_WITHOUT_IMPORT = ["smol-toml"];
+
+function importSpecs(source: string): string[] {
   const specs = /(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)["'`]([^"'`]+)["'`]/g;
-  return [...source.matchAll(specs)].flatMap(([, spec]) =>
-    EXPORT_LIBRARIES.filter(
+  return [...source.matchAll(specs)].map(([, spec]) => spec!);
+}
+
+const importedPackages = (source: string) =>
+  importSpecs(source)
+    .filter((spec) => !spec.startsWith("."))
+    .map((spec) =>
+      spec
+        .split("/")
+        .slice(0, spec.startsWith("@") ? 2 : 1)
+        .join("/"),
+    );
+
+function pluginLibraryViolations(file: string, source: string): string[] {
+  const rel = relative(SRC, file).split(sep).join("/");
+  return importSpecs(source).flatMap((spec) =>
+    PLUGIN_LIBRARIES.filter(
       ({ pattern, owners }) =>
-        pattern.test(spec!) && !owners.some((owner) => rel === owner || rel.startsWith(owner)),
+        pattern.test(spec) && !owners.some((owner) => rel === owner || rel.startsWith(owner)),
     ).map(() => `${rel} imports ${spec}`),
   );
 }
 
-describe("export library boundary", () => {
-  test("rejects export libraries outside their exporters", () => {
+describe("plugin library boundary", () => {
+  test("rejects a plugin library outside its plugin", () => {
     const at = (path: string) => join(SRC, path);
     expect(
-      exportLibraryViolations(at("cost-export/rows.ts"), 'import { x } from "hyparquet";'),
+      pluginLibraryViolations(at("cost-export/rows.ts"), 'import { x } from "hyparquet";'),
     ).toEqual(["cost-export/rows.ts imports hyparquet"]);
     expect(
-      exportLibraryViolations(at("loop/a.ts"), 'const m = await import("@opentelemetry/api");'),
+      pluginLibraryViolations(at("loop/a.ts"), 'const m = await import("@opentelemetry/api");'),
     ).toEqual(["loop/a.ts imports @opentelemetry/api"]);
     expect(
-      exportLibraryViolations(
+      pluginLibraryViolations(
         at("../packages/plugin-cost-export/src/plugin.ts"),
         'import "hyparquet-writer";',
       ),
     ).toEqual([]);
   });
 
-  test("only the exporters import hyparquet, @opentelemetry or @grpc", () => {
+  test("only its own plugin imports a plugin library", () => {
     const violations = [SRC, PACKAGES]
       .flatMap(walk)
       .filter((file) => /\.(ts|tsx)$/.test(file) && !file.endsWith(".test.ts"))
-      .flatMap((file) => exportLibraryViolations(file, readFileSync(file, "utf8")));
+      .flatMap((file) => pluginLibraryViolations(file, readFileSync(file, "utf8")));
     expect(violations).toEqual([]);
   });
 
-  test("nothing that imports the plugins loads an export library before it is used", () => {
+  test("nothing that imports the plugins loads a plugin library before it is used", () => {
     const transpiler = new Bun.Transpiler({ loader: "ts" });
     const files = new Set([join(SRC, "plugins/index.ts")]);
     const loaded: string[] = [];
@@ -546,11 +575,25 @@ describe("export library boundary", () => {
       for (const { kind, path } of transpiler.scanImports(readFileSync(file, "utf8"))) {
         if (kind === "dynamic-import") continue;
         if (path.startsWith(".")) files.add(Bun.resolveSync(path, dirname(file)));
-        else if (EXPORT_LIBRARIES.some(({ pattern }) => pattern.test(path)))
+        else if (PLUGIN_LIBRARIES.some(({ pattern }) => pattern.test(path)))
           loaded.push(`${relative(SRC, file)} loads ${path}`);
       }
     }
     expect(files).toContain(join(SRC, "plugins/shipped.ts"));
     expect(loaded).toEqual([]);
+  });
+
+  test("each dependency of Paws is imported by core", () => {
+    const { dependencies } = JSON.parse(readFileSync(join(SRC, "../package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    const imported = new Set(
+      walk(SRC)
+        .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$|[\\/]testing[\\/]/.test(file))
+        .flatMap((file) => importedPackages(readFileSync(file, "utf8"))),
+    );
+    expect(Object.keys(dependencies).filter((name) => !imported.has(name))).toEqual(
+      DEPENDENCIES_WITHOUT_IMPORT,
+    );
   });
 });
