@@ -190,7 +190,29 @@ const groups = [
 ---
 
 <section id="plugins" class="block container" aria-labelledby="plugins-title">
-  <h2 id="plugins-title">Plugin library</h2>
+  <h2 id="plugins-title">
+    Plugin library
+    <svg class="orbit" aria-hidden="true" viewBox="-150 -95 300 190">
+      <g class="sun">
+        {Array.from({ length: 12 }, (_, i) => (
+          <path d="M-6 -7 -14 -75 7 -68 5 -6Z" transform={`rotate(${i * 30})`} />
+        ))}
+        <circle r="20" />
+      </g>
+      <path
+        pathLength="1"
+        stroke="var(--cyan)"
+        stroke-width="5"
+        d="M-25 -22C-151 26 -198 107 -18 43S190 -81 56 -53"
+      />
+      <path
+        class="spark"
+        fill="var(--pink)"
+        stroke="none"
+        d="M88 6Q88 42 127 41Q88 45 85 84Q82 48 50 47Q85 42 88 6"
+      />
+    </svg>
+  </h2>
   <p class="lead">
     Install plugins under <strong>Workspace › Plugins</strong>. Set defaults for your team, then
     choose which tools each repository uses.
@@ -272,6 +294,53 @@ const groups = [
   showLinkedPlugin();
 </script>
 <style>
+  h2 {
+    position: relative;
+  }
+  .orbit {
+    position: absolute;
+    width: min(30%, 300px);
+    height: auto;
+    top: 0;
+    right: 3%;
+    pointer-events: none;
+    overflow: visible;
+    translate: 0 calc((1 - var(--progress, 1)) * -24%);
+  }
+  .sun {
+    fill: var(--yellow);
+    stroke: none;
+    rotate: calc((var(--progress, 1) - 1) * 110deg);
+  }
+  .orbit > path[stroke] {
+    stroke-dasharray: 1;
+    stroke-dashoffset: calc(1 - var(--progress, 1));
+  }
+  .spark {
+    translate: calc((1 - var(--progress, 1)) * 35%) 0;
+  }
+  @media (max-width: 1160px) {
+    .orbit {
+      width: 2.3em;
+      right: 0;
+      top: -0.48em;
+    }
+  }
+  @media (max-width: 540px) {
+    .orbit {
+      width: 1.9em;
+      top: -0.1em;
+    }
+  }
+  @media (max-width: 410px) {
+    h2 {
+      font-size: min(11.5vw, 44px);
+    }
+    .orbit {
+      width: 1.4em;
+    }
+  }
+
   .filters {
     display: flex;
     flex-wrap: wrap;

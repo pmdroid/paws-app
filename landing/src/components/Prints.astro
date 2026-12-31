@@ -208,7 +208,17 @@ import Landscape from "./Landscape.astro";
     .vinyl {
       transform: translate(calc(-1.4 * var(--dx, 0px)), calc(-1.4 * var(--dy, 0px)));
     }
+    .ink,
+    .vinyl,
+    .prints :global(.sky) {
+      translate: 0 calc(var(--progress, 0) * 10%);
+    }
+    .vinyl {
+      rotate: calc(var(--progress, 0) * 80deg);
+    }
     .mascot img {
+      rotate: calc(var(--progress, 0) * -13deg);
+      translate: 0 calc(var(--progress, 0) * -7%);
       transform: translate(var(--dx, 0px), var(--dy, 0px));
       transition: transform 0.38s ease-out;
     }
@@ -249,6 +259,11 @@ import Landscape from "./Landscape.astro";
     }
   }
   @media (max-width: 760px) {
+    .ink,
+    .vinyl,
+    .prints :global(.sky) {
+      translate: 0 calc(var(--progress, 0) * 3%);
+    }
     .mascot {
       width: min(74%, 340px);
       margin: 70px auto 12px;

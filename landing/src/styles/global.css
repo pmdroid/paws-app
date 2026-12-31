@@ -331,7 +331,7 @@ p a {
   position: relative;
   color: var(--ink);
   background: var(--paper);
-  transform: rotate(-1.3deg) scale(1.01);
+  transform: rotate(calc(-1.3deg + var(--progress, 0) * 2.5deg)) scale(1.01);
 }
 .tools::before,
 .tools::after {
@@ -375,6 +375,7 @@ p a {
   content: "";
   margin-left: clamp(10px, 2vw, 38px);
   width: 17px;
+  rotate: calc(var(--progress, 0) * 270deg);
   aspect-ratio: 1;
   background: var(--ink);
   clip-path: polygon(
@@ -403,15 +404,6 @@ p a {
   height: 1.35em;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .reveal .step::after {
-    animation: paint 0.48s ease-out backwards;
-  }
-  li:nth-child(2) .step::after {
-    animation-delay: 0.2s;
-  }
-  li:nth-child(3) .step::after {
-    animation-delay: 0.4s;
-  }
   .logos span:hover svg {
     animation: wiggle 0.42s ease-out;
   }
@@ -434,15 +426,33 @@ p a {
       clip-path: inset(0);
     }
   }
-  .block.reveal {
-    animation: reveal 0.48s ease-out;
-  }
-  @keyframes reveal {
-    from {
-      transform: translateY(30px);
-      opacity: 0.4;
-    }
-  }
+}
+
+.mark-word {
+  position: relative;
+  white-space: nowrap;
+}
+.mark-word svg {
+  position: absolute;
+  inset: -17% -10%;
+  width: 120%;
+  height: 134%;
+  pointer-events: none;
+  stroke: var(--pink);
+  stroke-width: 4;
+  stroke-dasharray: 1;
+  stroke-dashoffset: calc(1 - var(--progress, 1));
+  overflow: visible;
+}
+#extend-title svg,
+#start-title svg {
+  top: -26%;
+}
+#extend-title svg {
+  stroke: var(--cyan);
+}
+#start-title svg {
+  stroke: var(--yellow);
 }
 .block {
   padding-block: clamp(74px, 7.5vw, 108px);
@@ -492,18 +502,24 @@ ol {
   width: 36px;
   height: 36px;
   stroke-width: 1.7;
+  rotate: calc((var(--progress, 1) - 1) * 52deg);
+  scale: calc(0.5 + var(--progress, 1) * 0.5);
 }
 li:not(:last-child) .step::after {
   content: "";
   flex: 1;
   height: 16px;
+  transform-origin: left;
+  scale: clamp(0, calc(var(--progress, 1) * 3 - var(--order, 0)), 1) 1;
   background: currentColor;
   clip-path: polygon(0 42%, 94% 34%, 90% 0, 100% 42%, 91% 100%, 94% 50%, 15% 60%);
 }
 li:nth-child(2) .step {
+  --order: 1;
   color: var(--pink);
 }
 li:nth-child(3) .step {
+  --order: 2;
   color: var(--yellow);
 }
 li:nth-child(4) .step {
@@ -557,11 +573,25 @@ pre b {
 #start {
   padding-block: 54px;
 }
-#start img {
+.sticker {
+  position: relative;
   width: min(100%, 360px);
-  transform: rotate(-6deg);
-  height: auto;
   justify-self: center;
+}
+.sticker img {
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: translateY(calc(20% * (1 - var(--progress, 1))))
+    rotate(calc(24deg - var(--progress, 1) * 30deg)) scale(calc(0.68 + var(--progress, 1) * 0.32));
+}
+.sticker svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke-width: 7;
+  scale: clamp(0, calc(3 * var(--progress, 1) - 2), 1);
 }
 footer {
   padding: 36px 0;
@@ -626,6 +656,9 @@ footer .brand {
   ol {
     grid-template-columns: 1fr 1fr;
     gap: 36px;
+  }
+  li:nth-child(3) .step {
+    --order: 0;
   }
   li:nth-child(2) .step::after {
     display: none;
@@ -744,7 +777,7 @@ footer .brand {
     background: none;
     padding-bottom: 20px;
   }
-  #start img {
+  .sticker {
     width: 220px;
   }
   footer {
