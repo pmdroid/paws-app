@@ -12,6 +12,7 @@ import {
   parseRange,
   sniffMedia,
   type EvidenceInput,
+  type EvidenceStoreOptions,
 } from "../src/evidence";
 import { startServer } from "../src/server";
 import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
@@ -50,7 +51,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-async function harness(limits?: { video: number; image: number }) {
+async function harness(limits?: EvidenceStoreOptions["limits"]) {
   const db = await openStore();
   await insertQueuedItem(db, { id: "item", sessionKey: "session-visible" });
   await insertQueuedItem(db, { id: "hidden", sessionKey: "session-hidden" });
@@ -135,7 +136,11 @@ describe("evidence store", () => {
   });
 
   test("a file over the cap for its kind is refused", async () => {
-    const { root, store, input } = await harness({ video: 64, image: PNG.byteLength - 1 });
+    const { root, store, input } = await harness({
+      video: 64,
+      image: PNG.byteLength - 1,
+      report: 1,
+    });
     const error = await store.save(input(PNG)).catch((e) => e);
     expect((error as EvidenceRejectedError).reason).toBe("size");
     const huge = bytes([...WEBM], new Array<number>(100).fill(0));
@@ -162,6 +167,35 @@ describe("evidence store", () => {
     expect(error).toBeInstanceOf(EvidenceRejectedError);
     expect((error as Error).message).toBe("baseline marks only PNG, JPEG or WebP screenshots");
     expect(readdirSync(root)).toEqual([saved.id]);
+  });
+
+  test("a check's JSON report is stored, and broken, empty and large ones leave nothing behind", async () => {
+    const { db, root, store, input } = await harness();
+    const report = (source: Uint8Array) =>
+      input(source, { displayName: "accessibility-report.json", json: true });
+    const refused: [Uint8Array, string][] = [
+      [bytes(text('{"summary":')), "The report is not valid JSON."],
+      [bytes([0x22, 0xff, 0x22]), "The report is not valid JSON."],
+      [PNG, "The report is not valid JSON."],
+      [bytes(), "The file is empty."],
+      [bytes(text(`"${"a".repeat(2 * 1024 * 1024)}"`)), "The file is larger than 2 MB."],
+    ];
+    for (const [source, message] of refused)
+      await expect(store.save(report(source))).rejects.toThrow(message);
+    expect(await db.run((q) => q.all(q.orm.select().from(q.t.evidence)))).toEqual([]);
+    const source = bytes(text('{"summary":"Größe"}'));
+    await expect(store.save(input(source))).rejects.toThrow("Only WebM and MP4 videos");
+    expect(readdirSync(root)).toEqual([]);
+
+    const saved = await store.save(report(source));
+    expect(saved).toMatchObject({ mediaType: "application/json", sizeBytes: source.byteLength });
+    const response = await handleEvidenceRequest(
+      new Request(`http://paws.test/api/evidence/${saved.id}`),
+      { store: db, root, sessionIds: ["session-visible"] },
+    );
+    expect(response?.headers.get("content-type")).toBe("application/json");
+    expect(response?.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await response?.json()).toEqual({ summary: "Größe" });
   });
 
   test("sniffMedia needs the WebM doctype, not only the EBML magic", () => {

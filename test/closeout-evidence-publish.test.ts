@@ -228,6 +228,11 @@ test("evidence store refusals and unknown checks reach the agent", async () => {
     ]);
     expect(wrongType.ok).toBe(false);
     expect(wrongType.error).toContain("Only WebM and MP4 videos");
+    f.write("report.json", "{}");
+    const report = await f.run([
+      { type: "publish_artifact", path: "report.json", checkId: "browser-proof" },
+    ]);
+    expect(report.text).toContain("/api/work/files/");
     f.write("shot.png", sized(PNG, 64));
     const unknown = await f.run([
       { type: "publish_artifact", path: "shot.png", checkId: "no-such-check" },
@@ -235,7 +240,7 @@ test("evidence store refusals and unknown checks reach the agent", async () => {
     expect(unknown.ok).toBe(false);
     expect(unknown.error).toContain("Closeout check no-such-check is not required");
     expect(await listEvidence(f.db, "item")).toHaveLength(0);
-    expect(await f.published()).toEqual([]);
+    expect(await f.published()).toEqual(["report.json"]);
   } finally {
     await f.close();
   }

@@ -16,6 +16,7 @@ import {
   type WorkItemRecord,
 } from "../db";
 import type { ApprovalItem } from "../core";
+import { mediaKind } from "../evidence";
 import { journalCaught } from "../journal";
 import {
   type AgentEvidence,
@@ -157,11 +158,13 @@ async function itemsFor(
   for (const { id, sha256 } of new Map(refs.map((ref) => [ref.id, ref])).values()) {
     const row = await getEvidence(store, id);
     if (!row) throw new ApprovalRefused("one of its files is gone");
-    items.push({
-      kind: row.mediaType.startsWith("video/") ? "video" : "image",
-      title: titleLine(row.displayName) || id,
-      file: { id, sha256 },
-    });
+    const kind = mediaKind(row.mediaType);
+    const title = titleLine(row.displayName) || id;
+    items.push(
+      kind === "report"
+        ? { kind: "text", title, text: "This report is under Evidence." }
+        : { kind, title, file: { id, sha256 } },
+    );
   }
   return items;
 }

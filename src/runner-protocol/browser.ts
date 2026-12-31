@@ -17,6 +17,7 @@ export const RunnerBrowserSchema = z.strictObject({
   on: z.enum(["base", "head"]),
   head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
   preview: RunnerLivePreviewSchema.pick({ command: true, port: true, fixtures: true }),
+  install: RunnerLivePreviewSchema.shape.command.optional(),
   paths: z
     .array(path)
     .min(1)

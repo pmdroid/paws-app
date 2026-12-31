@@ -11,11 +11,12 @@ import {
 } from "./objects";
 import { ulid } from "../core";
 
-export type EvidenceLimits = { video: number; image: number };
+export type EvidenceLimits = Record<ReturnType<typeof mediaKind>, number>;
 
 export const EVIDENCE_LIMITS: EvidenceLimits = {
   video: 200 * 1024 * 1024,
   image: 20 * 1024 * 1024,
+  report: 2 * 1024 * 1024,
 };
 
 export type EvidenceInput = {
@@ -26,6 +27,7 @@ export type EvidenceInput = {
   displayName: string;
   headCommit: string;
   baseline?: boolean;
+  json?: true;
   source: Blob;
 };
 
@@ -69,6 +71,7 @@ export function createEvidenceStore(options: EvidenceStoreOptions): EvidenceStor
       checkInput(input);
       if (input.source.size === 0) throw new EvidenceRejectedError("type", "The file is empty.");
       if (input.source.size > largest) throw tooLarge(largest);
+      const source = input.json ? await readReport(input.source, limits.report) : input.source;
       const createdAt = now();
       const id = ulid(createdAt);
       const hash = createHash("sha256");
@@ -76,7 +79,7 @@ export function createEvidenceStore(options: EvidenceStoreOptions): EvidenceStor
       let headLength = 0;
       let size = 0;
       async function* checked() {
-        for await (const chunk of input.source.stream()) {
+        for await (const chunk of source.stream()) {
           size += chunk.byteLength;
           if (size > largest) throw tooLarge(largest);
           if (headLength < SNIFF_BYTES) {
@@ -89,7 +92,9 @@ export function createEvidenceStore(options: EvidenceStoreOptions): EvidenceStor
         }
       }
       const verified = (): StoredEvidence => {
-        const mediaType = sniffMedia(head.subarray(0, headLength));
+        const mediaType = input.json
+          ? "application/json"
+          : sniffMedia(head.subarray(0, headLength));
         if (mediaType === null)
           throw new EvidenceRejectedError(
             "type",
@@ -157,6 +162,17 @@ export function createEvidenceStore(options: EvidenceStoreOptions): EvidenceStor
       }
     },
   };
+}
+
+async function readReport(source: Blob, limit: number): Promise<Blob> {
+  const bytes = await source.arrayBuffer();
+  if (bytes.byteLength > limit) throw tooLarge(limit);
+  try {
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new EvidenceRejectedError("type", "The report is not valid JSON.");
+  }
+  return new Blob([bytes]);
 }
 
 function checkInput(input: EvidenceInput): void {

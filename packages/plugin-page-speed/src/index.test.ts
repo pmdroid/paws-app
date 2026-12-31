@@ -59,6 +59,7 @@ function fixture({
         status: before ? baseStatus : headStatus,
         result: invalid ? null : result,
         screenshot: new Blob(),
+        browser: "Google Chrome 156.0.8078.4",
       }));
     },
     async storeEvidence({ source }) {
@@ -79,6 +80,7 @@ test("the plugin alternates candidates five times and reports largest growth", a
     evidence: [{ id: "speed-evidence" }],
   });
   const stored = JSON.parse(await f.evidence[0]!.text());
+  expect(stored.browser).toBe("Google Chrome 156.0.8078.4");
   expect(stored.pages[0].after.scripts).toBe(180_000);
 });
 

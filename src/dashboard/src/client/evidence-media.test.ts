@@ -34,6 +34,12 @@ function shot(id: string, displayName: string, publishedAt: string, headCommit =
   } satisfies StatusEvidence;
 }
 
+const report: StatusEvidence = {
+  ...shot("report", "accessibility-report.json", PUBLISHED[1]!),
+  kind: "report",
+  mediaType: "application/json",
+};
+
 function republished(): StatusEvidence[] {
   return PUBLISHED.flatMap((at, copy) =>
     SCREENS.map((name, index) => shot(`ev-${copy}-${index}`, name, at)),
@@ -69,6 +75,14 @@ test("a newer head shows its file and folds the earlier head's copy", () => {
   expect(html).toContain(">7439e98</span>");
 });
 
+test("a report is a link to its file, with no picture and no player", () => {
+  const html = galleryHtml([report], new Map(), null);
+  expect(html).toContain('href="/api/evidence/report" target="_blank"');
+  expect(html).toContain('aria-label="Open report accessibility-report.json"');
+  expect(html).toMatch(/>Reports<span[^>]*>1<\/span>/);
+  expect(html).not.toMatch(/<(img|video)|data-evidence-open=/);
+});
+
 test("a screen published once has no Earlier versions fold", () => {
   const html = galleryHtml(
     [shot("only", "Idle runner card · desktop", PUBLISHED[0]!)],
@@ -88,6 +102,7 @@ test("the list filters by kind and words, keeps them across a refresh, and moves
   try {
     const { document } = window;
     const evidenceList = createEvidenceList();
+    let reports: StatusEvidence[] = [];
     const paint = () => {
       document.body.innerHTML = renderEvidenceGallery({
         source: "live",
@@ -97,6 +112,7 @@ test("the list filters by kind and words, keeps them across a refresh, and moves
           shot("card", "Runner card", PUBLISHED[0]!),
           { ...shot("clip", "Runner clip", PUBLISHED[1]!), kind: "video" },
           { ...shot("idle", "Idle card", PUBLISHED[2]!), verdict: "accepted" },
+          ...reports,
         ],
       });
       evidenceList.apply();
@@ -182,7 +198,7 @@ test("the evidence checklist keeps personal marks across files and resets on wor
           generatedAt: PUBLISHED[1]!,
           project: { name: "Paws", team: "ENG", repo: "acme/web", workspace: null },
           evidence,
-          related: [one, two, clip],
+          related: [one, two, clip, report],
         },
         new Map(),
         null,
@@ -193,19 +209,29 @@ test("the evidence checklist keeps personal marks across files and resets on wor
     const count = () => document.querySelector("[data-review-count]")?.textContent;
     open(one);
     click("[data-proof-review]");
-    expect(count()).toBe("1 of 3 reviewed");
+    expect(count()).toBe("1 of 4 reviewed");
     click('[data-proof-filter="image"]');
     expect(document.querySelector<HTMLElement>('[data-kind="video"]')?.hidden).toBe(true);
     open(two);
-    expect(count()).toBe("1 of 3 reviewed");
+    expect(count()).toBe("1 of 4 reviewed");
     click("[data-proof-review]");
-    expect(count()).toBe("2 of 3 reviewed");
+    expect(count()).toBe("2 of 4 reviewed");
     open(one);
     click("[data-proof-review]");
-    expect(count()).toBe("1 of 3 reviewed");
+    expect(count()).toBe("1 of 4 reviewed");
     setWorkspaceReader("different");
     open(two);
-    expect(count()).toBe("0 of 3 reviewed");
+    expect(count()).toBe("0 of 4 reviewed");
+    open(report);
+    expect(document.querySelector('[data-proof-file="report"] small')?.textContent).toBe(
+      report.displayName,
+    );
+    const link = document.querySelector<HTMLAnchorElement>("#evidence-player a")!;
+    expect([link.textContent, link.getAttribute("href")]).toEqual([
+      "Open report",
+      "/api/evidence/report",
+    ]);
+    expect(document.querySelector("#evidence-player :is(img, video)")).toBeNull();
   } finally {
     setWorkspaceReader(previous, standalone);
     for (const [key, value] of saved) globals[key] = value;

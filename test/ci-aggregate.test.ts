@@ -211,9 +211,15 @@ test("ci-result needs every other job", () => {
   );
 });
 
-const SERVER_JOBS = ["test-postgres", "binary", "apt-repository", "control-plane-rpm"];
+const SERVER_JOBS = [
+  "test-postgres",
+  "binary",
+  "page-check-sandbox",
+  "apt-repository",
+  "control-plane-rpm",
+];
 
-test("only the Postgres and packaging jobs follow the changed-path decision", () => {
+test("only the Postgres, sandbox and packaging jobs follow the changed-path decision", () => {
   const selection = workflow.jobs["select-changed-tests"]!;
   expect(selection.if).toBe("github.event_name == 'pull_request'");
   expect(selection.outputs!["server"]).toBe("${{ steps.changed.outputs.server }}");

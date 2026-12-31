@@ -11,6 +11,7 @@ import {
 } from "../db";
 import type { StoredEvidence, WorkItemRecord } from "../db";
 import type { PublishedEvidence } from "../closeout-spec";
+import { mediaKind } from "../evidence";
 import { pawsIssueUrl } from "./open-findings";
 import { rejectedEvidenceIdsSteps } from "../questions";
 
@@ -22,12 +23,12 @@ export function* publishedEvidenceSteps(q: Q, itemId: string): Steps<PublishedEv
   const rejected = yield* rejectedEvidenceIdsSteps(q, itemId);
   return latestEvidence(yield* listEvidenceSteps(q, itemId))
     .filter((row) => !rejected.has(row.id))
-    .map((row) => ({
-      id: row.id,
-      checkId: row.checkId,
-      media: row.mediaType.startsWith("video/") ? "video" : "image",
-      commit: row.headCommit,
-    }));
+    .flatMap((row) => {
+      const media = mediaKind(row.mediaType);
+      return media === "report"
+        ? []
+        : [{ id: row.id, checkId: row.checkId, media, commit: row.headCommit }];
+    });
 }
 
 export type EvidenceSink = {
@@ -39,6 +40,7 @@ export type EvidenceSink = {
     displayName: string;
     headCommit: string;
     baseline?: boolean;
+    json?: true;
     source: Blob;
   }): Promise<{ id: string }>;
 };
@@ -47,12 +49,15 @@ const MB = 1024 * 1024;
 
 export const EVIDENCE_INLINE_LIMITS = { image: 10 * MB, video: 50 * MB };
 
+/* Invariant: Pictures and videos only. A check's JSON report stays in Paws. */
 export function* evidenceFilesSteps(q: Q, itemId: string): Steps<StoredEvidence[]> {
   const rejected = yield* rejectedEvidenceIdsSteps(q, itemId);
   const latest = new Map<string, StoredEvidence>();
   for (const row of yield* listEvidenceSteps(q, itemId))
     latest.set(JSON.stringify([row.checkId, row.displayName]), row);
-  return [...latest.values()].filter((row) => !rejected.has(row.id));
+  return [...latest.values()].filter(
+    (row) => !rejected.has(row.id) && mediaKind(row.mediaType) !== "report",
+  );
 }
 
 function evidenceCount(rows: readonly StoredEvidence[]): string {

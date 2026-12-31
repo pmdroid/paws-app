@@ -250,7 +250,11 @@ Let running work finish, then update Paws and its VM hosts together: neither sid
 
 ## Verify browser checks on a runner
 
-Browser check plugins need a root-installed compatible runner, working system Chromium, bubblewrap, Python 3 with Linux memfd sealing, and user namespaces. Browser checks start the repository's trusted start command in a private network. The app and browser share only that loopback network; no agent account, runner identity, credential directory or package download is available inside it. Prepare the application's requirements before the check. If the browser or sandbox is missing, the check cannot run.
+Browser check plugins need a root-installed compatible runner, bubblewrap, Python 3 with Linux memfd sealing, and user namespaces. The runner package brings what a browser needs to start. Use Ubuntu 24.04: Ubuntu 26.04 comes with an AppArmor rule (`bwrap-userns-restrict`) that refuses the app's own sandbox inside the check's sandbox, and the check stops with bubblewrap's error.
+
+The runner uses the browser that the VM already has: Google Chrome in `/opt/google/chrome`, as on Boat, or the headless shell in `/headless-shell`, as on exe.dev. All its files must belong to root, or the check stops and says so. On a VM with neither, such as one on Hetzner or a VM host, the runner downloads the pinned Chrome Headless Shell once from `https://storage.googleapis.com/chrome-for-testing-public/`, checks its checksum and keeps it for later checks. Each result names the browser and its version. A check that meets two different browsers stops instead of comparing them.
+
+Browser checks start the repository's trusted start command in a private network. The app and browser share only that loopback network; no agent account, runner identity or credential directory is available inside it. The tools that `mise.toml` pins on the default branch are available. An `install` command from the same settings runs before that in its own sandbox, which has a network but none of the accounts or credentials ([Install packages first](closeout-policy.md#install-packages-first)).
 
 Before enabling browser checks on a new runner release, run this on a disposable Linux runner installed from that release:
 
@@ -258,7 +262,7 @@ Before enabling browser checks on a new runner release, run this on a disposable
 sudo -u paws-runner env PAWS_VERIFY_BROWSER_SANDBOX=1 /opt/paws-runner/bin/bun --no-env-file --config=/dev/null test /opt/paws-runner/src/runner-worker/browser/browser.test.ts
 ```
 
-Expect five tests passing and none skipped. The browser fixture starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app cannot read a synthetic account marker or driver files and that the page cannot reach another loopback origin. The normal CI run does not qualify a real browser sandbox. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
+Expect every test to pass and none to be skipped. The browser fixture installs and starts two synthetic app versions in succession, checks their distinct output, obtains PNG screenshots, and proves that the app has no network, cannot change git's settings and cannot read a synthetic account marker or driver files, and that the page cannot reach another loopback origin. CI runs the same test on GitHub's Ubuntu 24.04 machines, which doesn't replace a run on a real VM. Repeat with one disposable Paws issue, the exact released runner and the installed check plugin before enabling this capability.
 
 ## What the agent can read on GitHub
 

@@ -291,12 +291,13 @@ The pull request waits until someone approves the files that the check saved. A 
 
 ### Page speed
 
-Page speed is an optional Paws check plugin. Build the package with `bun src/index.ts plugin build packages/plugin-page-speed` from the Paws checkout and install it through Workspace › Plugins. A runner with the browser check capability is required.
+Page speed is an optional Paws check plugin. Build the package with `bun src/index.ts plugin build packages/plugin-page-speed` from the Paws checkout and install it through Workspace › Plugins.
 
-Set the app's start command and port in `.agents/paws.yaml` on main:
+Set the app's start command and port in `.agents/paws.yaml` on main, and the command that installs its packages if it has any:
 
 ```yaml
 browser_check:
+  install: bun install --frozen-lockfile
   command: bun run start
   port: 3000
 ```
@@ -331,12 +332,22 @@ Add a preview to `.agents/paws.yaml` on the default branch. The runner starts th
 ```yaml
 version: 1
 preview:
+  install: bun install --frozen-lockfile
   command: bun run dev
   port: 3000
   path: /
   time_limit_minutes: 60
   fixtures: { NODE_ENV: development }
 ```
+
+### Install packages first
+
+`install` is one command that runs in the checkout before a browser check starts the app. Set it in `preview` or in `browser_check`. The start command has no network in a browser check, so put everything that downloads something, and a production build if the app needs one, in `install`.
+
+- It has a network, `bun`, and the tools that `mise.toml` pins on the default branch. It has no credentials, so private registries don't work.
+- It may run for 10 minutes, and it runs again each time a check opens the app: Page speed opens it ten times.
+- Only browser checks use it. A live preview starts the app in the checkout that the agent worked in.
+- When it fails, the check stops and shows the end of its output.
 
 Use fixtures for non-sensitive settings. For [test credentials](plugins.md#give-a-run-test-credentials), declare a `preview` target and optionally list the permitted names in `preview.secrets`. Configure the app to listen on the runner's `HOST` and `PORT`. Avoid wildcard binds. The runner checks that the app owns the port before serving it. The preview ends when the app exits, the run ends or its time limit expires. Choose 1 to 240 minutes.
 

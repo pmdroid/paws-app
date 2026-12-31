@@ -75,8 +75,10 @@ async function open(raw: string, transport: ToolTransport, signal: AbortSignal) 
   throw new Error("The tool address redirects too often.");
 }
 
+type Download = Pick<RunnerTool, "name" | "url" | "sha256">;
+
 async function download(
-  tool: RunnerTool,
+  tool: Download,
   transport: ToolTransport,
   limit: number,
   outer: AbortSignal,
@@ -125,6 +127,28 @@ function stored(path: string, sha256: string, limit: number): Buffer | null {
   return null;
 }
 
+/* Invariant: Returns bytes that match the checksum. Other work on this runner can write to the
+ * store, so a caller uses these bytes or checks the file again as it reads it.
+ */
+export async function keptDownload(
+  tool: Download,
+  options: { store: string; limit: number; signal: AbortSignal } & ToolTransport,
+): Promise<{ path: string; bytes: Buffer }> {
+  mkdirSync(options.store, { recursive: true, mode: 0o700 });
+  const path = join(options.store, tool.sha256);
+  const kept = stored(path, tool.sha256, options.limit);
+  if (kept) return { path, bytes: kept };
+  const bytes = await download(tool, options, options.limit, options.signal);
+  const pending = `${path}.${randomUUID()}`;
+  try {
+    writeFileSync(pending, bytes, { flag: "wx", mode: 0o600 });
+    renameSync(pending, path);
+  } finally {
+    rmSync(pending, { force: true });
+  }
+  return { path, bytes };
+}
+
 export async function runTool(
   input: {
     tool: RunnerTool;
@@ -158,19 +182,7 @@ export async function runTool(
     }
   }
   const limits = input.limits ?? RUNNER_TOOL_LIMITS;
-  mkdirSync(input.store, { recursive: true, mode: 0o700 });
-  const kept = join(input.store, tool.sha256);
-  let program = stored(kept, tool.sha256, limits.toolBytes);
-  if (!program) {
-    program = await download(tool, input, limits.toolBytes, signal);
-    const pending = `${kept}.${randomUUID()}`;
-    try {
-      writeFileSync(pending, program, { flag: "wx", mode: 0o600 });
-      renameSync(pending, kept);
-    } finally {
-      rmSync(pending, { force: true });
-    }
-  }
+  let { bytes: program } = await keptDownload(tool, { ...input, limit: limits.toolBytes });
   // Security: Other work on this runner can write to the store, so the checked bytes run from this execution's own folder.
   if (chosen?.archiveMember)
     program = executableFromArchive(program, chosen.archiveMember, limits.toolBytes);

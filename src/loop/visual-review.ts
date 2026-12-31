@@ -5,7 +5,12 @@ import { questionSession } from "./item-reads";
 import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
-import { readEvidenceBytes, type EvidenceStorage, type VisualReviewBinding } from "../evidence";
+import {
+  mediaKind,
+  readEvidenceBytes,
+  type EvidenceStorage,
+  type VisualReviewBinding,
+} from "../evidence";
 import { inertMarkdown, JOB_KIND, type RecordedApproval } from "../core";
 import {
   setQuestionHandoffVersionSteps,
@@ -82,7 +87,7 @@ export function* dueVisualReviewSteps(
         (row) =>
           row.checkId === requirement.id &&
           !rejected.has(row.id) &&
-          requirement.media.includes(row.mediaType.startsWith("video/") ? "video" : "image"),
+          requirement.media.some((media) => media === mediaKind(row.mediaType)),
       )
       .map((row) => row.id);
     if (evidenceIds.length < requirement.minimum) continue;

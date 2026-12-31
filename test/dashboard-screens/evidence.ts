@@ -54,6 +54,7 @@ const ROWS: Row[] = [
   ["ENG-100", "Retention job with a legal hold.webm", "e2e", 3, "77f0c2aa", 160, "exhausted"],
   ["ENG-104", "Admin export table", "visual-proof", 1, "c93ab510", 1500, "blocked"],
   ["ENG-104", "Admin export filters open", "visual-proof", 1, "c93ab510", 1502, "blocked"],
+  ["ENG-104", "accessibility.json", "accessibility", 1, "c93ab510", 1510, "accepted"],
   ["ENG-99", "Audit event detail", "visual-proof", 1, "e2205d4f", 4400, "accepted"],
   ["ENG-98", "Sign-in page after the session ends", "visual-proof", 1, "9b1f3c6d", 8700],
 ];
@@ -77,15 +78,16 @@ const UPLOADS: Record<string, StatusEvidenceUpload> = {
 const EVIDENCE: StatusEvidence[] = ROWS.map(
   ([itemId, displayName, checkId, attempt, headCommit, minutesAgo, verdict], index) => {
     const video = displayName.endsWith(".webm");
+    const report = displayName.endsWith(".json");
     return {
       id: `01JBEVIDENCE00000000000${String(index).padStart(3, "0")}`,
       itemId,
       runId: "r-101",
       checkId,
       attempt,
-      kind: video ? "video" : "image",
-      mediaType: video ? "video/webm" : "image/png",
-      displayName: video ? displayName : `${displayName}.png`,
+      kind: video ? "video" : report ? "report" : "image",
+      mediaType: video ? "video/webm" : report ? "application/json" : "image/png",
+      displayName: video || report ? displayName : `${displayName}.png`,
       sizeBytes: 84_000 + index * 31_000 + (video ? 4_200_000 : 0),
       headCommit: headCommit.padEnd(40, "0"),
       publishedAt: new Date(Date.parse(SCREEN_NOW) - minutesAgo * MINUTE).toISOString(),
@@ -110,6 +112,7 @@ const file: EvidenceMetadataResponse = {
   evidence: SHOWN[0]!,
   related: SHOWN.toReversed(),
 };
+const report = EVIDENCE.find((entry) => entry.kind === "report")!;
 const pictures = Object.fromEntries(
   EVIDENCE.filter((entry) => entry.kind === "image").map((entry, index) => [
     `/api/evidence/${entry.id}`,
@@ -202,6 +205,14 @@ export default [
     path: `/evidence/${SHOWN[0]!.id}`,
     api: { ...api, [`/api/evidence/${SHOWN[0]!.id}/metadata`]: file },
     pictures,
+  },
+  {
+    name: "evidence-report",
+    path: `/evidence/${report.id}`,
+    api: {
+      ...api,
+      [`/api/evidence/${report.id}/metadata`]: { ...file, evidence: report, related: [report] },
+    },
   },
   { name: "evidence-no-access", path: "/evidence/01JBEVIDENCE00000000000999", api },
   {
