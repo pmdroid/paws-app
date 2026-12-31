@@ -353,6 +353,7 @@ p a {
   color: #c4c1d9;
 }
 .logos span {
+  white-space: nowrap;
   gap: 10px;
   font-size: clamp(17px, 1.5vw, 22px);
   letter-spacing: -0.04em;
@@ -632,13 +633,13 @@ footer .brand {
   }
   .logos {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: auto auto auto;
     gap: 18px 10px;
     padding-block: 24px;
     justify-items: center;
   }
   .logos span {
-    font-size: min(3.85vw, 18px);
+    font-size: min(3.65vw, 18px);
     gap: 6px;
   }
   .block {

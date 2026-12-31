@@ -3,8 +3,6 @@ import {
   siLinear,
   siGithub,
   siJira,
-  siClaude,
-  siOpencode,
   siOpenrouter,
   siSentry,
   siJavascript,
@@ -18,6 +16,7 @@ import {
   siTailscale,
   siHetzner,
 } from "simple-icons";
+import { agentLogos } from "../agent-logos";
 
 const { repo } = Astro.props;
 const guide = repo + "/blob/main/docs/plugins.md";
@@ -28,19 +27,19 @@ const groups = [
       [
         "Claude Code",
         "Use Claude with an Anthropic API key or a Claude plan.",
-        siClaude.path,
+        agentLogos["Claude Code"],
         "claude",
       ],
       [
         "Codex",
         "Implement or review changes with a ChatGPT plan or an OpenAI API key.",
-        "#terminal",
+        agentLogos.Codex,
         "codex",
       ],
       [
         "OpenCode",
         "Choose a compatible provider, including OpenCode Console or a Google AI plan.",
-        siOpencode.path,
+        agentLogos.OpenCode,
         "opencode",
       ],
       [
@@ -223,7 +222,7 @@ const groups = [
               aria-hidden="true"
               viewBox="0 0 24 24"
             >
-              {icon.startsWith("#") ? <use href={icon} /> : <path d={icon} />}
+              {icon.startsWith("#") ? <use href={icon} /> : <path d={icon} fill-rule={slug === "codex" ? "evenodd" : undefined} />}
             </svg>
             <div>
               <h4>{title}</h4>

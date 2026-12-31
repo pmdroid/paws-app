@@ -1,6 +1,7 @@
 ---
 import "@fontsource/baloo-2/latin-800.css";
-import { siLinear, siClaude, siGithub, siJira, siOpencode, siSentry } from "simple-icons";
+import { siLinear, siGithub, siJira } from "simple-icons";
+import { agentLogos } from "../agent-logos";
 import Brand from "../components/Brand.astro";
 import Landscape from "../components/Landscape.astro";
 import Plugins from "../components/Plugins.astro";
@@ -13,12 +14,10 @@ const title = "Paws — Less babysitting. More shipping.";
 const description =
   "Paws runs your coding agents in isolated VMs, verifies their changes and opens pull requests. Choose plugins for your issue tracker, agents, checks and infrastructure.";
 const tools = [
+  ...Object.entries(agentLogos),
   ["GitHub", siGithub.path],
   ["Linear", siLinear.path],
   ["Jira", siJira.path],
-  ["Claude", siClaude.path],
-  ["OpenCode", siOpencode.path],
-  ["Sentry", siSentry.path],
 ];
 const stages = [
   [
@@ -206,7 +205,7 @@ const stages = [
           {tools.map(([name, path]) => (
             <span>
               <svg aria-hidden="true" class="filled" viewBox="0 0 24 24">
-                <path d={path} />
+                <path d={path} fill-rule="evenodd" />
               </svg>
               {name}
             </span>
