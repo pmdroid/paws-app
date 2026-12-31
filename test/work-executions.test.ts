@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import {
   closeExpiredRunnerLeases,
   dropWorkResultsSteps,
@@ -8,6 +8,7 @@ import {
   halt,
   haltSteps,
   heartbeatInstance,
+  listAgentBindings,
   recordItemCandidate,
   registerInstance,
   syncSteps,
@@ -15,9 +16,10 @@ import {
   WorkAskChanged,
   type Db,
   type Job,
+  type Q,
   type JobContext,
 } from "../src/db";
-import { scan, NEXT_HEAD, workExecutionFixture, HEAD } from "./work-execution-fixture";
+import { BASE, scan, NEXT_HEAD, workExecutionFixture, HEAD } from "./work-execution-fixture";
 import { RUNNER_LEASE_GRACE_MS, RUNNER_LEASE_MS } from "../src/runner-protocol";
 import type { RunnerCommand } from "../src/runner-protocol";
 import { publishBundleHandler } from "../src/runner-backend";
@@ -457,6 +459,50 @@ async function lostPublication(f: Fixture, command: Awaited<ReturnType<typeof se
     } as Partial<JobContext> as JobContext);
 }
 
+const deadlocks = (settled: PromiseSettledResult<unknown>[]) =>
+  settled.filter(
+    (one) => one.status === "rejected" && Bun.inspect(one.reason).includes("deadlock detected"),
+  );
+
+async function turnStarter() {
+  const f = await fixture(4);
+  await f.addAgent("codex");
+  await seed(f.db, (q) => q.orm.update(q.t.workItem).set({ state: "running" }));
+  const [binding] = await listAgentBindings(f.db, f.workspaceId);
+  const at = { runnerId: f.runnerId, runId: f.run.id, workspaceId: f.workspaceId };
+  const start = (generation: number) =>
+    f.main.work.assign({
+      ...{ ...at, type: "run", id: workspaceId(), generation, itemId: f.item.id },
+      ...{ issuedAt: f.clock.now(), expiresAt: f.clock.now() + 300_000, prompt: "Work on it." },
+      repository: { id: f.repository, baseSha: BASE },
+      profile: { agent: "codex", model: "model" },
+      account: { accountId: binding!.accountId, bindingId: binding!.id },
+    });
+  await start(1);
+  return { ...f, at, start };
+}
+const pause = (q: Q) =>
+  q.exec(q.orm.select({ wait: sql`pg_sleep(0.2)` }).from(sql`(SELECT 1) AS one`));
+
+test("a stop while the agent's next turn starts on the same runner blocks nobody", async () => {
+  const { at, start, ...f } = await turnStarter();
+  await f.main.work.finish(at.runId, 1);
+  const locked = Promise.withResolvers<void>();
+  const stop = f.db.transaction(function* (q) {
+    yield* getWorkItemSteps(q, f.item.id, true);
+    yield* syncSteps(() => locked.resolve());
+    yield* pause(q);
+    yield* f.main.work.enqueueSteps(q, {
+      ...{ ...at, type: "cancel", id: workspaceId(), generation: 1 },
+      ...{ issuedAt: f.clock.now(), expiresAt: f.clock.now() + 60_000 },
+    });
+  });
+  await locked.promise;
+  const settled = await Promise.allSettled([stop, start(2)]);
+  expect(deadlocks(settled)).toEqual([]);
+  expect(settled[0]).toMatchObject({ status: "fulfilled" });
+});
+
 /* Why: PGlite has one connection, so only a real server can show a deadlock. */
 test("Stop, an expired lease, a publication, an answer and a heartbeat at once end it once", async () => {
   const f = await fixture(8);
@@ -488,10 +534,7 @@ test("Stop, an expired lease, a publication, an answer and a heartbeat at once e
       publish(),
     ]);
     expect(settled.at(-1)).toMatchObject({ status: "fulfilled" });
-    const deadlocks = settled.filter(
-      (one) => one.status === "rejected" && Bun.inspect(one.reason).includes("40P01"),
-    );
-    expect(deadlocks).toEqual([]);
+    expect(deadlocks(settled)).toEqual([]);
     expect((await f.read(id)).endedAt).not.toBeNull();
     expect((await f.workOf(id))?.endedAt).not.toBeNull();
     await f.confirmStopped(command);
