@@ -77,7 +77,7 @@ agents:
 - The implementer and the reviewer must use different models, also when they are different agents. With only Claude, give the reviewer another model, such as `claude-sonnet-5-6`.
 - A change to the file applies to new work once it is on the main branch or, for a folder, on the folder's branch. Paws needs no restart. Work that already started keeps its agents and providers, also while it waits for a plan login or key.
 - Paws doesn't pick another agent for a run when something is wrong. If the file is missing or invalid, names no agents or names one that Paws can't install, work that needs it waits and says what to change.
-- When the reviewer reaches its usage limit, reviews wait until it is available again. The same goes for a plan login or key that is missing, refused or used up: Paws never uses another one in its place.
+- When an account of the reviewer reaches its usage limit or is signed out, reviews go on with another account of that agent that may do the work. Without one they wait until it is available again. [How checks and reviews run](closeout-policy.md#how-checks-and-reviews-run) has the details.
 
 This file mixes providers:
 
