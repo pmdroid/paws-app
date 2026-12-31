@@ -206,7 +206,11 @@ test("with mirrors off a runner run starts from the stored candidate and never c
     },
     remoteExecution: {
       agentForItem(itemId) {
-        return (options) => backend.forItem(itemId)({ ...options, networkGit: git });
+        return (options) =>
+          backend.forItem(itemId)({
+            ...options,
+            networkGit: (args) => git(args.map((arg) => (arg === GITHUB_URL ? origin : arg))),
+          });
       },
     },
   });
