@@ -611,7 +611,9 @@ export async function retryRacedWrite<T>(store: Db, steps: (q: Q) => Steps<T>): 
   try {
     return await store.transaction(steps);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    // Why: Postgres says what was taken in the cause. The message of the outer error is only the query.
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+    const message = `${error instanceof Error ? error.message : String(error)} ${cause}`;
     const raced =
       error instanceof WorkStartKeyTakenError ||
       /changed before work_started|duplicate key|unique constraint/i.test(message);
