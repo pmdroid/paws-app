@@ -6,6 +6,7 @@ import {
   executionSteps,
   getItemCandidateSteps,
   getWorkItemSteps,
+  isFailedAsk,
   isOpenExecution,
   recordItemCandidateSteps,
   workAskedSteps,
@@ -87,10 +88,10 @@ export async function askRunner(
   const key = `${keep}${asks.position}`;
   await options.assertCurrent();
   const last = await store.run((q) => workAskedSteps(q, itemId, key));
-  const waits = last !== null && ["waiting", "failed", "unclear"].includes(last.state);
+  const waits = last !== null && (last.state === "waiting" || isFailedAsk(last));
   const outdated = waits && ((await asks.outdated?.(last.input as RunnerAsk)) ?? false);
   const asked = outdated ? null : last;
-  const failure = asked?.state === "failed" || asked?.state === "unclear" ? asked : null;
+  const failure = asked && isFailedAsk(asked) ? asked : null;
   const next = failure ? await asks.again?.(failure, failure.input as RunnerAsk) : null;
   if (failure && !next) return { failed: failure };
   if (!asked || next || asked.state === "waiting") await options.ready();

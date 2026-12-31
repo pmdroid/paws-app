@@ -109,7 +109,7 @@ export type ReviewTurns = {
     named?: () => Promise<AgentProfile | undefined>,
   ): Promise<ReviewTurn>;
   /* Why: The turns ended well, but nobody can read what the reviewer said. */
-  unusable(request: ReviewRequest): void;
+  unusable(request: ReviewRequest, reason: string): Promise<void>;
 };
 
 export const createAcpReviewer = (deps: AcpAgentDeps): Reviewer =>
@@ -189,39 +189,56 @@ function createReviewer(
       };
       const first = await turns.take(request, "first", question, named);
       const { prompt, profile, reviewCommand, kept } = first.question;
-      const { acceptance, decisions = [] } = kept;
-      const through = kept.requestedThrough ? { requestedThrough: kept.requestedThrough } : {};
-      const read = (text: string, before?: Finding[]) => {
+      const { acceptance, decisions } = kept;
+      const read = async ({ text, question: { kept: from } }: ReviewTurn, before?: Finding[]) => {
         try {
           if (reviewCommand && !text.trimStart().startsWith("{"))
             throw new Error("Invalid review findings: expected a review object");
-          return reviewAnswer(text, acceptance, decisions, before);
+          const { requestedThrough } = from;
+          return {
+            ...(requestedThrough ? { requestedThrough } : {}),
+            ...reviewAnswer(text, from.acceptance, from.decisions, before),
+          };
         } catch (error) {
-          turns.unusable(request);
+          await turns.unusable(request, (error as Error).message);
           throw error;
         }
       };
-      const parsed = parseReviewFindings(first.text, acceptance, decisions);
+      const parsed = parseReviewFindings(first.text, acceptance, decisions ?? []);
       if (reviewCommand || (parsed.ok && (!acceptance || parsed.issueMatch)))
-        return { ...first.identity, ...through, ...read(first.text), ...measured(first) };
+        return { ...first.identity, ...(await read(first)), ...measured(first) };
       const reason = parsed.ok ? "The issue match was incomplete." : parsed.reason;
       const followUp = reaskPrompt(reason, !!acceptance);
-      const second = await turns.take(request, "again", async () => ({
-        ...{ prompt: followUp, profile, kept },
-        resume: {
-          sessionId: first.sessionId,
-          replayPrompt: [prompt, "Your earlier reply:", first.text, followUp].join("\n\n"),
-        },
-      }));
+      const resume = {
+        sessionId: first.sessionId,
+        replayPrompt: [prompt, "Your earlier reply:", first.text, followUp].join("\n\n"),
+      };
+      /* Why: Another reviewer can't complete the first one's answer, so it gets the whole question. */
+      const second = await turns.take(
+        request,
+        "again",
+        async () =>
+          sameReviewer(profile, await named())
+            ? { prompt: followUp, profile, kept, resume }
+            : question(),
+        named,
+      );
+      const same = sameReviewer(profile, second.question.profile);
       return {
         ...second.identity,
-        ...through,
-        ...read(second.text, parsed.ok ? parsed.findings : undefined),
+        ...(await read(second, same && parsed.ok ? parsed.findings : undefined)),
         ...measured(first, second),
       };
     },
   };
 }
+
+const sameReviewer = (asked: AgentProfile | undefined, named: AgentProfile | undefined) =>
+  named === undefined ||
+  (asked?.agent === named.agent &&
+    asked.provider === named.provider &&
+    (asked.model ?? null) === (named.model ?? null) &&
+    asked.effort === named.effort);
 
 function measured(...turns: ReviewTurn[]): Pick<ReviewResult, "tokens" | "durationMs"> {
   const sum = (field: "tokens" | "durationMs") => {
@@ -234,7 +251,7 @@ function measured(...turns: ReviewTurn[]): Pick<ReviewResult, "tokens" | "durati
 function localTurns(deps: AcpAgentDeps): ReviewTurns {
   let seq = 0;
   return {
-    unusable: () => undefined,
+    unusable: async () => {},
     async take(request, _turn, ask) {
       const question = await ask();
       const { prompt, profile, resume, reviewCommand } = question;

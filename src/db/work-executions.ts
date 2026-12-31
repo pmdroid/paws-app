@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
@@ -71,15 +71,33 @@ export function* askWorkSteps(q: Q, ask: WorkAsk, now: number): Steps<string> {
 const answers = ({ state, reason }: Pick<Execution, "state" | "reason">) =>
   isOpenExecution(state) || (state === "done" && reason === null);
 
-/* Invariant: The answer that is there or on its way, or null. A failure is one too, until whoever asked drops it, so a
- * check that starts over sees the failure and doesn't ask for ever.
+/* Invariant: A result that nobody could use is a failure too, and keeps why. */
+export const isFailedAsk = (ask: Pick<Execution, "state" | "reason">) =>
+  !answers(ask) && ask.state !== "cancelled";
+
+/* Invariant: The answer that is there or on its way, or null. A failure is one too, until whoever asked drops it or the
+ * work is checked again, so a check that starts over sees the failure and doesn't ask for ever.
  */
 export function* workAskedSteps(q: Q, itemId: string, key: string): Steps<Execution | null> {
   const scope = yield* itemOwnerScopeRowSteps(q, itemId);
   const last = scope?.workspaceId ? yield* newestExecutionSteps(q, scope.workspaceId, key) : null;
   if (!last || answers(last)) return last;
-  const failed = last.state === "failed" || last.state === "unclear";
-  return failed && (yield* workExecutionSteps(q, last.id))?.dropped === false ? last : null;
+  if (!isFailedAsk(last) || (yield* workExecutionSteps(q, last.id))?.dropped !== false) return null;
+  return (yield* checkedAgainSteps(q, itemId, last.endedAt!)) ? null : last;
+}
+
+function* checkedAgainSteps(q: Q, itemId: string, since: number): Steps<boolean> {
+  const { workItemEvent: event } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ id: event.id })
+      .from(event)
+      .where(
+        and(eq(event.itemId, itemId), eq(event.event, "reverify_requested"), gt(event.at, since)),
+      )
+      .limit(1),
+  );
+  return row !== undefined;
 }
 
 export function* workExecutionSteps(q: Q, executionId: string): Steps<WorkExecution | null> {
@@ -238,6 +256,35 @@ export function* cancelItemExecutionsSteps(
   return ended;
 }
 
+/* Invariant: The answers under this prefix count as a failure from now on, for every control plane. */
+export function* failWorkResultsSteps(
+  q: Q,
+  itemId: string,
+  keyPrefix: string,
+  reason: string,
+): Steps<void> {
+  yield* getWorkItemSteps(q, itemId, true);
+  for (const { id } of yield* q.all(standingAsks(q, itemId, keyPrefix)))
+    yield* rejectResultSteps(q, id, reason);
+}
+
+const standingAsks = (q: Q, itemId: string, keyPrefix: string, keepPrefix?: string) => {
+  const { execution: e, workExecution: w } = q.t;
+  return q.orm
+    .select({ id: e.id, state: e.state })
+    .from(e)
+    .innerJoin(w, eq(w.executionId, e.id))
+    .where(
+      and(
+        eq(w.itemId, itemId),
+        eq(w.dropped, false),
+        sql`starts_with(${e.key}, ${keyPrefix})`,
+        keepPrefix === undefined ? undefined : sql`NOT starts_with(${e.key}, ${keepPrefix})`,
+      ),
+    )
+    .orderBy(asc(e.id));
+};
+
 /* Why: A check that got its answers and still couldn't finish has to ask again, not read the same answers. */
 export function* dropWorkResultsSteps(
   q: Q,
@@ -249,22 +296,8 @@ export function* dropWorkResultsSteps(
   keepPrefix?: string,
 ): Steps<void> {
   yield* getWorkItemSteps(q, itemId, true);
-  const { execution: e, workExecution: w } = q.t;
-  const asked = yield* q.all(
-    q.orm
-      .select({ id: e.id, state: e.state })
-      .from(e)
-      .innerJoin(w, eq(w.executionId, e.id))
-      .where(
-        and(
-          eq(w.itemId, itemId),
-          eq(w.dropped, false),
-          sql`starts_with(${e.key}, ${keyPrefix})`,
-          keepPrefix === undefined ? undefined : sql`NOT starts_with(${e.key}, ${keepPrefix})`,
-        ),
-      )
-      .orderBy(asc(e.id)),
-  );
+  const { workExecution: w } = q.t;
+  const asked = yield* q.all(standingAsks(q, itemId, keyPrefix, keepPrefix));
   for (const { id, state } of asked) {
     if (isOpenExecution(state)) yield* cancelExecutionSteps(q, id, reason, now);
     else if (state === "done") yield* rejectResultSteps(q, id, reason);
