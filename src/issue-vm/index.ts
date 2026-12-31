@@ -91,6 +91,8 @@ export {
   itemIssueVmRepositorySteps,
 } from "./dispatch";
 export type { IssueVmDrivers } from "./dispatch";
+export { executionIssueVmPlacementSteps, EXECUTION_VMS } from "./execution-vm";
+export type { ExecutionIssueVm, ExecutionIssueVmInput } from "./execution-vm";
 export { ISSUE_VM_DELETE_RETRY_MS, ISSUE_VM_DELETE_SLOW_RETRY_MS } from "./delete";
 export {
   buildIssueVmProviders,

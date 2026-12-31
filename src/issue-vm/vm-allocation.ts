@@ -87,7 +87,10 @@ export async function reserveIssueVmAllocation(
       rate <= Math.floor(spend.monthlyLimitUsd * MICRO) - Math.round(spend.spentUsd * MICRO);
     if (!fits(yield* issueVmSpendSteps(q, { workspaceId, at: input.now })))
       return { ok: false, reason: "monthly_limit" };
-    if (!fits(yield* issueVmMemberSpendSteps(q, { workspaceId, memberUserId, at: input.now })))
+    if (
+      vm.executionId === null &&
+      !fits(yield* issueVmMemberSpendSteps(q, { workspaceId, memberUserId, at: input.now }))
+    )
       return { ok: false, reason: "member_monthly_limit" };
     if (
       !(yield* openVmAllocationSteps(q, {

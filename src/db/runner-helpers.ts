@@ -6,6 +6,7 @@ export type RunnerHelperRow = {
   runnerId: string;
   workspaceId: string;
   runnerFence: number;
+  executionId: string | null;
   envelope: string;
   endedAt: number | null;
   result: string | null;
@@ -19,6 +20,7 @@ export function* runnerHelperRowSteps(q: Q, id: string): Steps<RunnerHelperRow |
         runnerId: helper.runnerId,
         workspaceId: helper.workspaceId,
         runnerFence: helper.runnerFence,
+        executionId: helper.executionId,
         envelope: jsonText(helper.envelope),
         endedAt: helper.endedAt,
         result: jsonText(helper.result) as SQL<string | null>,
@@ -34,7 +36,8 @@ type NewRunnerHelper = {
   runnerId: string;
   workspaceId: string;
   sessionId: string | null;
-  sessionGeneration: number;
+  sessionGeneration: number | null;
+  executionId?: string;
   runnerFence: number;
   envelope: string;
   expiresAt: number;
@@ -110,6 +113,16 @@ export function* endRunnerHelperSteps(q: Q, id: string, at: number) {
       .update(helper)
       .set({ endedAt: sql`COALESCE(${helper.endedAt}, ${at})` })
       .where(eq(helper.id, id)),
+  );
+}
+
+export function* endExecutionHelperSteps(q: Q, executionId: string, at: number) {
+  const { runnerHelper: helper } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(helper)
+      .set({ endedAt: at })
+      .where(and(eq(helper.executionId, executionId), isNull(helper.endedAt))),
   );
 }
 

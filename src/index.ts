@@ -1561,7 +1561,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       if (!id) return null;
       const repository = await store.run(function* (q) {
         const vm = yield* issueVmByIdSteps(q, id.toUpperCase());
-        return vm ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
+        return vm?.itemId ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
       });
       if (!repository) return null;
       const file = await readRepositoryConfig(repositoryIdOf(repository));

@@ -16,7 +16,7 @@ import {
 } from "../db";
 import { journal } from "../journal";
 import type { IssueVmDrivers } from "./dispatch";
-import type { IssueVmDriver, IssueVmFound } from "./lifecycle";
+import { issueVmOwner, type IssueVmDriver, type IssueVmFound } from "./lifecycle";
 import { ENDED_ITEM_STATES, retireForReplacementSteps } from "./replace";
 
 const MINUTE = 60_000;
@@ -95,7 +95,7 @@ export function createIssueVmOvertime(
     if (due.rule !== "sleep" && vm.runnerId !== null)
       armed = (yield* wakeRunnerSlotWaitsSteps(q, vm.runnerId, at)) || armed;
     const minutes = Math.floor((at - due.since) / MINUTE);
-    const item = yield* getWorkItemSteps(q, vm.itemId);
+    const item = vm.itemId ? yield* getWorkItemSteps(q, vm.itemId) : null;
     if (item)
       yield* recordSessionActivitySteps(q, {
         sessionId: item.sessionId,
@@ -140,7 +140,7 @@ export function createIssueVmOvertime(
     if (ended === null) return;
     if (ended.armed) emitJobReady(store);
     journal(
-      `issue_vm_overtime vm=${vm.id} item=${vm.itemId} rule=${ended.rule} minutes=${ended.minutes}`,
+      `issue_vm_overtime vm=${vm.id} ${issueVmOwner(vm)} rule=${ended.rule} minutes=${ended.minutes}`,
     );
   }
 

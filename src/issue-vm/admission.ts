@@ -48,20 +48,22 @@ export function* issueVmAdmissionSteps(q: Q, input: IssueVmSpendRequest) {
 
 export function* issueVmLimitSteps(
   q: Q,
-  input: { workspaceId: string; memberUserId: string; at: number },
+  { memberUserId, ...input }: { workspaceId: string; memberUserId: string | null; at: number },
 ) {
   const sections = yield* readSettingSectionsSteps(q, ["issue_vm"]);
   const settings = issueVmSettings(configFromSections(sections).issueVm);
-  const granted = yield* activeIssueVmGrantLimitSteps(q, input);
-  const memberLimit = granted ?? settings.perMember;
-  const memberInUse = yield* issueVmsInUseSteps(q, input);
-  if (memberInUse >= memberLimit)
-    return {
-      ok: false,
-      reason: "member_limit",
-      limit: memberLimit,
-      inUse: memberInUse,
-    } as const;
+  if (memberUserId !== null) {
+    const member = { ...input, memberUserId };
+    const memberLimit = (yield* activeIssueVmGrantLimitSteps(q, member)) ?? settings.perMember;
+    const memberInUse = yield* issueVmsInUseSteps(q, member);
+    if (memberInUse >= memberLimit)
+      return {
+        ok: false,
+        reason: "member_limit",
+        limit: memberLimit,
+        inUse: memberInUse,
+      } as const;
+  }
   const workspaceInUse = yield* issueVmsInUseSteps(q, { workspaceId: input.workspaceId });
   if (workspaceInUse >= settings.workspaceMax)
     return {

@@ -170,7 +170,7 @@ test.each(["merged", "awaiting_input"])(
     await w.sweep();
     await insertWorkItem(w.db, "PAS-2");
     expect(await place(w, "PAS-2")).toEqual({ wait: "Waiting for its issue VM to be created" });
-    expect((await vms(w.db)).sort((a, b) => a.itemId.localeCompare(b.itemId))).toMatchObject([
+    expect((await vms(w.db)).sort((a, b) => a.itemId!.localeCompare(b.itemId!))).toMatchObject([
       { id: vm.id, itemId: "PAS-1", state: "asleep", want: "asleep" },
       { itemId: "PAS-2", state: "creating" },
     ]);

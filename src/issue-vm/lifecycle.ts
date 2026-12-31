@@ -8,6 +8,8 @@ import {
   getWorkItemSteps,
   holdIssueVmProviderSteps,
   ISSUE_VM_NETWORK_HOLD_STATUS,
+  closeIssueVmAwakeSteps,
+  deleteLateIssueVmSteps,
   issueVmByIdSteps,
   issueVmProviderIdSteps,
   latestItemIssueVmSteps,
@@ -181,6 +183,16 @@ export function* requestIssueVmAsleepSteps(q: Q, input: { itemId: string; now: n
 
 export type IssueVmPhaseObserver = (q: Q, itemId: string, now: number) => Steps<void>;
 
+/* Why: The VM of an execution has no item to report on. */
+export function* tellIssueVmPhaseSteps(
+  q: Q,
+  onPhase: IssueVmPhaseObserver | undefined,
+  { itemId }: Pick<IssueVm, "itemId">,
+  now: number,
+) {
+  if (onPhase && itemId !== null) yield* onPhase(q, itemId, now);
+}
+
 export type IssueVmLifecycleOptions = {
   drivers: Partial<Record<IssueVmProvider, IssueVmDriver>>;
   now?: () => number;
@@ -210,6 +222,8 @@ const SETTLED: Record<IssueVmOperation, "awake" | "asleep"> = {
 const TIMED_OUT = Symbol("timed out");
 const STOPPED = Symbol("stopped");
 export const issueVmStopFailure = (op: IssueVmOperation) => `Paws stopped during ${op}`;
+export const issueVmOwner = ({ itemId, executionId }: Pick<IssueVm, "itemId" | "executionId">) =>
+  itemId ? `item=${itemId}` : `execution=${executionId}`;
 const failureText = (text: string) => redactAgentText(text).slice(0, MAX_FAILURE);
 type Claim = { vm: IssueVm & { operation: IssueVmOperation }; claimed: Promise<boolean> };
 
@@ -242,6 +256,15 @@ export function createIssueVmLifecycle(
     journal(`issue_vm_result_ignored vm=${vm.id} op=${op} generation=${vm.generation} ${reason}`);
   }
 
+  async function deleteLate(vm: IssueVm) {
+    try {
+      if (await store.run((q) => deleteLateIssueVmSteps(q, { id: vm.id, now: now() })))
+        journal(`issue_vm_deleting vm=${vm.id} ${issueVmOwner(vm)} from=late`);
+    } catch (error) {
+      journal(`issue_vm_sweep_failed vm=${vm.id} error=${JSON.stringify(errorText(error))}`);
+    }
+  }
+
   async function bounded<T>(
     vm: IssueVm,
     op: string,
@@ -269,7 +292,10 @@ export function createIssueVmLifecycle(
       if (result === TIMED_OUT || result === STOPPED) {
         const reason = result === STOPPED ? "reason=stale" : "reason=late";
         void running.then(
-          () => ignored(vm, op, reason),
+          async () => {
+            ignored(vm, op, reason);
+            if (op === "create") await deleteLate(vm);
+          },
           (error: unknown) =>
             ignored(vm, op, `${reason} error=${JSON.stringify(failureText(errorText(error)))}`),
         );
@@ -297,10 +323,10 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
       if (set.state !== undefined) yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
-      if (set.state === "failed" && !hold?.gone && options.onPhase)
-        yield* options.onPhase(q, vm.itemId, at);
+      if (set.state === "failed" && !hold?.gone)
+        yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       if (oversize) {
-        const binding = yield* getWorkItemRepositorySteps(q, vm.itemId);
+        const binding = vm.itemId ? yield* getWorkItemRepositorySteps(q, vm.itemId) : null;
         if (binding) {
           yield* upsertIssueVmOversizeSteps(q, {
             workspaceId: vm.workspaceId,
@@ -326,6 +352,7 @@ export function createIssueVmLifecycle(
         });
       }
       if (
+        vm.itemId &&
         vm.operation === "create" &&
         set.state === "failed" &&
         set.failure &&
@@ -335,7 +362,7 @@ export function createIssueVmLifecycle(
       signal?.throwIfAborted();
       return true;
     });
-    if (moved) journal(`issue_vm_${set.state ?? vm.state} vm=${vm.id} item=${vm.itemId} ${note}`);
+    if (moved) journal(`issue_vm_${set.state ?? vm.state} vm=${vm.id} ${issueVmOwner(vm)} ${note}`);
     return moved;
   }
 
@@ -364,7 +391,7 @@ export function createIssueVmLifecycle(
       const current = yield* lockIssueVmSteps(q, vm.id);
       if (current === null || current.generation !== vm.generation) return "stale" as const;
       if (at > vm.deadlineAt!) return "late" as const;
-      if (op === "create" && options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      if (op === "create") yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       const set = {
         providerState,
         state: SETTLED[op],
@@ -375,7 +402,7 @@ export function createIssueVmLifecycle(
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return "ended" as const;
       yield* followIssueVmSpendSteps(q, vm.id, set.state, at);
-      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       return "moved" as const;
     });
     if (outcome === "moved") return journal(`issue_vm_${SETTLED[op]} vm=${vm.id} op=${op}`);
@@ -394,14 +421,14 @@ export function createIssueVmLifecycle(
       });
       if (found.outcome === "retired") {
         yield* followIssueVmSpendSteps(q, vm.id, "deleted", at);
-        if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+        yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       }
       return found;
     });
     if (claim.outcome === "claimed")
-      journal(`issue_vm_${vm.state} vm=${vm.id} item=${vm.itemId} op=create`);
+      journal(`issue_vm_${vm.state} vm=${vm.id} ${issueVmOwner(vm)} op=create`);
     if (claim.outcome === "retired")
-      journal(`issue_vm_retired vm=${vm.id} item=${vm.itemId} reason=${claim.reason}`);
+      journal(`issue_vm_retired vm=${vm.id} ${issueVmOwner(vm)} reason=${claim.reason}`);
     return claim.outcome === "claimed";
   }
 
@@ -424,7 +451,7 @@ export function createIssueVmLifecycle(
       const set = { operation: "sleep", deadlineAt } as const;
       return yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at });
     });
-    if (claimed) journal(`issue_vm_${vm.state} vm=${vm.id} item=${vm.itemId} op=sleep`);
+    if (claimed) journal(`issue_vm_${vm.state} vm=${vm.id} ${issueVmOwner(vm)} op=sleep`);
     return claimed;
   }
 
@@ -586,8 +613,9 @@ export function createIssueVmLifecycle(
       } as const;
       if (!(yield* moveIssueVmSteps(q, { id: vm.id, generation: vm.generation, set, now: at })))
         return false;
+      yield* closeIssueVmAwakeSteps(q, { issueVmId: vm.id, now: at });
       yield* revokeIssueVmRunnerSteps(q, lockedVm, at);
-      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
       return true;
     });
   }
@@ -624,7 +652,8 @@ export function createIssueVmLifecycle(
       const change = yield* setIssueVmStateSteps(q, { id: vm.id, state: "deleted", now: goneAt });
       if (!change.ok) return null;
       yield* revokeIssueVmRunnerSteps(q, vm, goneAt);
-      return (yield* getWorkItemSteps(q, vm.itemId))?.linearIdentifier ?? vm.itemId;
+      const found = vm.itemId ? yield* getWorkItemSteps(q, vm.itemId) : null;
+      return found?.linearIdentifier ?? vm.itemId ?? `execution ${vm.executionId}`;
     });
     if (item !== null) journal(`issue VM ${vm.id} for ${item} is gone at ${vm.provider}`);
     return false;
@@ -654,7 +683,9 @@ export function createIssueVmLifecycle(
     const op = nextOperation(vm);
     if (op === null || (driver.placementProblem && op !== "sleep")) return false;
     // Why: A retired VM is deleted with its tmpfs, so only a VM that is kept waits for its runner.
-    if (driver.retireInsteadOfSleep && (op === "sleep" || op === "wake")) return retire(vm);
+    // Invariant: The VM of an execution does one job, so it is never kept.
+    const kept = !driver.retireInsteadOfSleep && vm.executionId === null;
+    if (!kept && (op === "sleep" || op === "wake")) return retire(vm);
     if (op === "sleep" && !(await store.run((q) => sleepAllowedSteps(q, vm)))) return false;
     await perform(vm, driver, op, onClaimed);
     return true;
