@@ -168,7 +168,12 @@ export function createSetup({ store, clock, contextOf, readNow }: SetupOptions) 
         if (other) return no(`${other} isn't connected to this workspace.`);
         yield* saveWorkflowTeamSteps(q, workspaceId, { name, people, repositories });
         yield* auditSteps(q, who, "settings.workflow-team", name);
-        if ((held?.machines ?? "off") !== machines)
+        /* Security: Machines start on this admin's word, so another admin who saves the team takes over from one who left. */
+        const left =
+          machines !== "off" &&
+          !canStartWork(yield* workspaceMemberSteps(q, workspaceId, held?.machinesBy ?? ""))
+            .allowed;
+        if ((held?.machines ?? "off") !== machines || left)
           yield* setWorkflowTeamMachinesSteps(q, {
             ...{ workspaceId, name, machines, by: userId, now: clock.now() },
           });

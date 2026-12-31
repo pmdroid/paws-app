@@ -115,6 +115,25 @@ describePglite((open) => {
     expect((await at.ask("admin", "GET", "/settings")).body.teams).toHaveLength(2);
   });
 
+  withPage("an admin who saves a team takes over from the admin who left", async (at) => {
+    const team = { people: [], repositories: [], machines: "automatic" };
+    const save = async () => {
+      expect(await at.ask("admin", "PUT", "/teams/support", team)).toMatchObject({ status: 200 });
+      return (await at.db.run((q) => workflowTeamMachinesSteps(q, "w", "support"))).machinesBy;
+    };
+    await seed(at.db, (q) =>
+      q.orm.update(q.t.workflowTeam).set({ machines: "automatic", machinesBy: "member" }),
+    );
+    expect(await save()).toBe("member");
+    await seed(at.db, (q) =>
+      q.orm
+        .update(q.t.workspaceMember)
+        .set({ revokedAt: at.clock.now() })
+        .where(eq(q.t.workspaceMember.userId, "member")),
+    );
+    expect(await save()).toBe("admin");
+  });
+
   withPage("an admin saves a team, its machines and the repository", async (at) => {
     for (const repository of ["acme/app", "acme/config"])
       await seed(at.db, (q) =>
