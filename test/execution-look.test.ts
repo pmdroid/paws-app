@@ -16,7 +16,8 @@ import { issueVmMemberSpendSteps } from "../src/issue-vm/spend";
 import { HelperFencedError } from "../src/runner-helpers";
 import { setJournalSink } from "../src/journal";
 import type { WorkspacePrincipal } from "../src/workspace";
-import { COMMIT, lookWorld, PROVIDER, type LookWorld } from "./execution-look-world";
+import { COMMIT, KEY, lookWorld, PROVIDER, type LookWorld } from "./execution-look-world";
+import { inferenceModels } from "./inference-catalogue";
 import { seed } from "./pglite-fixtures";
 import { waitFor } from "./wait-for";
 
@@ -53,12 +54,17 @@ test("an execution gets a machine, its agent answers, and the machine is deleted
   const { row, command } = await at.commandOf(dispatchId);
   expect(row).toMatchObject({ executionId: id, sessionId: null, purpose: "look" });
   expect(command).toMatchObject({
-    account: { accountId: "key" },
+    account: { accountId: at.keyAccount },
     look: { commit: COMMIT, minutes: 20 },
   });
   expect((await at.helpers.commands(row.runnerId)).map(({ payload }) => payload.id)).toEqual([
     dispatchId,
   ]);
+  const poll = new Request("https://paws.test/v1/helper-commands");
+  const sent = await (await at.helpers.fetch(poll, row.runnerId))!.json();
+  const [{ credential }] = (sent as { commands: [{ credential: { files: { data: string }[] } }] })
+    .commands;
+  expect(atob(credential.files[0]!.data)).toContain(KEY);
   await at.helpers.acknowledge(row.runnerId, dispatchId);
   expect(await at.helpers.commands(row.runnerId)).toEqual([]);
   await at.answer(dispatchId);
@@ -543,6 +549,25 @@ test("an admin sees the machine in the list, without an issue, and nobody sees i
   ]);
   expect(await listed("admin", "?own=1")).toEqual([]);
   expect(await listed("member")).toEqual([]);
+});
+
+test("another provider's key works through a route", async () => {
+  const at = await world({ provider: "north", model: "north-large" });
+  const early = await at.start("early");
+  await at.pass();
+  expect(await at.read(early)).toMatchObject({ state: "failed" });
+  expect((await at.read(early)).reason).toContain("no list of North's models yet");
+  expect(await at.vms()).toEqual([]);
+  await seed(at.db, inferenceModels("north", { model: "north-large" }));
+  const id = await at.start("a");
+  const { command } = await at.commandOf(await at.sent(id));
+  expect(command).toMatchObject({
+    profile: { agent: "claude", model: "north-large" },
+    account: { accountId: at.keyAccount, route: { provider: "north", model: "north-large" } },
+  });
+  const poll = new Request("https://paws.test/v1/helper-commands");
+  const sent = await (await at.helpers.fetch(poll, command.runnerId as string))!.json();
+  expect(sent).toMatchObject({ commands: [{ credential: { files: [{}] } }] });
 });
 
 test("the machine of an execution takes no issue's work", async () => {

@@ -2,6 +2,7 @@ import {
   executionIssueVmSteps,
   needsProviderRoute,
   ownerAgentSignInSteps,
+  providerRouteSteps,
   withProviderSteps,
   type Q,
   type Steps,
@@ -46,6 +47,9 @@ export function* lookOnIssueVmSteps(
   const { workspaceId, executionId, now } = given;
   const { provider, ...profile } = yield* withProviderSteps(q, given.profile);
   if (!(yield* executionIssueVmSteps(q, executionId))) {
+    /* Why: A machine costs money, so what can be known before is checked before. */
+    const way = yield* providerRouteSteps(q, workspaceId, { ...profile, provider }, "implementer");
+    if ("problem" in way) return { failed: `${provider}: ${way.problem}` };
     const payer = { workspaceId, ownerUserId: null, types: {}, workspace: true };
     const { signedIn } = yield* ownerAgentSignInSteps(q, payer, { ...profile, provider });
     if (!signedIn)

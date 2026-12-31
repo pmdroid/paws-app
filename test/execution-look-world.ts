@@ -1,6 +1,11 @@
 import { eq } from "drizzle-orm";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { FakeClock } from "../src/core";
+import { API_KEY_FILE, writeAgentCredentialSteps } from "../src/credentials";
 import {
+  addProviderKeyAccountSteps,
   cancelExecutionSteps,
   claimNextJobSteps,
   createRunnerEnrollmentSteps,
@@ -40,12 +45,13 @@ import {
 import { createRunnerWork } from "../src/runner-work";
 import { workspaceId, workspaceTokenHash } from "../src/workspace";
 import { serverPostgres, tempStore } from "./pglite";
-import { seed, seedCredential } from "./pglite-fixtures";
+import { ownAgents } from "./plugin-sources";
 import { NOW, REPOSITORY, workspaceWithRunners } from "./runner-slot-fixture";
 
 export const COMMIT = "a".repeat(40);
 export const LOOK_RUNNER = "0.1.157";
 export const PROVIDER = "exe-dev";
+export const KEY = "workspace-key-of-the-provider";
 const LEASE = 30_000;
 
 /* Why: Several connections only exist on a real server. PGlite takes the two control planes one after the other. */
@@ -59,6 +65,8 @@ async function openStore(connections: number) {
 /* Invariant: The database, the queue, the VM lifecycle, the runner's helpers and the placement are the real ones. Only the provider and the machine are pretended. */
 export async function lookWorld({
   key = true,
+  provider = "anthropic",
+  model = "opus",
   runner = LOOK_RUNNER as string | null,
   boots = true,
 } = {}) {
@@ -66,9 +74,12 @@ export async function lookWorld({
   const { workspace, userId, queue } = await workspaceWithRunners(db);
   const clock = new FakeClock(NOW);
   const now = () => clock.now();
-  if (key) await workspaceKey(db, workspace.id);
+  const secretsDir = mkdtempSync(join(tmpdir(), "paws-look-"));
+  const keyAccount = key && (await workspaceKey(db, secretsDir, workspace.id, provider));
 
-  const work = createRunnerWork({ store: db, now, eventKey: Buffer.alloc(32) });
+  const work = createRunnerWork({
+    ...{ store: db, now, eventKey: Buffer.alloc(32), secretsDir, agents: ownAgents() },
+  });
   const models = createRunnerModels({ store: db, work, now });
   const health = createRunnerHealth({
     ...{ store: db, work, now },
@@ -99,7 +110,7 @@ export async function lookWorld({
       IssueVm[]
     >;
 
-  const provider = createFakeIssueVmDriver();
+  const vmProvider = createFakeIssueVmDriver();
   const runners = new Map<string, string>();
   const seen = async () => {
     for (const id of runners.values())
@@ -137,10 +148,10 @@ export async function lookWorld({
     await answerProbe(runnerId);
   };
   const driver = {
-    ...provider,
-    create: async (...call: Parameters<typeof provider.create>) => {
-      await provider.create(...call);
-      if (boots && provider.vms.has(call[0])) await boot(call[0]);
+    ...vmProvider,
+    create: async (...call: Parameters<typeof vmProvider.create>) => {
+      await vmProvider.create(...call);
+      if (boots && vmProvider.vms.has(call[0])) await boot(call[0]);
     },
   };
   const controlPlane = () => createIssueVmSweep(db, { drivers: { [PROVIDER]: driver }, now });
@@ -153,12 +164,15 @@ export async function lookWorld({
     }
   };
 
-  const helpers = createRunnerHelpers({ store: db, now });
+  const helpers = createRunnerHelpers({
+    ...{ store: db, now },
+    credentials: (runnerId, sent) => work.attachCredentials(runnerId, sent),
+  });
   const wanted: Omit<IssueVmLook, "workspaceId" | "executionId" | "now"> = {
     memberUserId: userId,
     providers: [PROVIDER],
     repository: { name: REPOSITORY, read: () => ({ packages: [] }) },
-    profile: { agent: "claude", model: "opus" },
+    profile: { agent: "claude", model, ...(provider === "anthropic" ? {} : { provider }) },
     prompt: "Why does it fail?",
     look: {
       ...{ repository: REPOSITORY, commit: COMMIT, minutes: 20 },
@@ -245,7 +259,8 @@ export async function lookWorld({
       now,
       userId,
       workspaceId: workspace.id,
-      provider,
+      provider: vmProvider,
+      keyAccount,
       runners,
       driver,
       helpers,
@@ -269,17 +284,24 @@ export async function lookWorld({
     async close() {
       await machines.stop();
       await close();
+      rmSync(secretsDir, { recursive: true });
     },
   };
 }
 export type LookWorld = Awaited<ReturnType<typeof lookWorld>>;
 
-export async function workspaceKey(db: Db, id: string) {
-  await seed(db, (q) =>
-    q.orm.insert(q.t.agentAccount).values({
-      ...{ id: "key", workspaceId: id, ownerUserId: null, agent: "claude", auth: "api_key" },
-      ...{ signInMethod: "anthropic", label: "Workspace API key", createdAt: NOW, updatedAt: NOW },
-    }),
-  );
-  await seedCredential(db, "key", "claude", NOW);
+/* Why: The workspace's key of a provider, as an admin adds it. */
+async function workspaceKey(db: Db, secretsDir: string, id: string, provider: string) {
+  const agent = "claude";
+  const data = Buffer.from(JSON.stringify({ kind: "api_key", agent, key: KEY })).toString("base64");
+  return db.transaction(function* (q) {
+    const accountId = yield* addProviderKeyAccountSteps(q, {
+      ...{ workspaceId: id, ownerUserId: null, agent, provider, label: provider, now: NOW },
+    });
+    yield* writeAgentCredentialSteps(q, secretsDir, {
+      ...{ accountId, runnerId: null, version: 1, now: NOW, signInMethod: provider },
+      ...{ auth: "api_key", blob: JSON.stringify([{ path: API_KEY_FILE, data }]) },
+    });
+    return accountId;
+  });
 }
