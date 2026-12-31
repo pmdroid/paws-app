@@ -12,6 +12,7 @@ import {
   MOVED_PLUGINS,
   missingStageNeeds,
   validSettings,
+  worksWithProblem,
   SHIPPED_PLUGIN_IDS,
   isPluginHost,
   type PluginDefinition,
@@ -112,6 +113,7 @@ const Manifest = z.strictObject({
   settings: z.custom<PluginSettingsDeclaration>(validSettings).optional(),
   /* Security: The only sites that the plugin's links and its "connect" buttons may open. */
   hosts: z.array(z.string().refine(isPluginHost)).max(16).optional(),
+  worksWith: z.custom<NonNullable<PluginDefinition["worksWith"]>>(Array.isArray).optional(),
   /* Security: A plain file name, so it can't point outside the package. */
   entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.js$/),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -171,20 +173,22 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   if (parsed.data.tools && parsed.data.kind !== "stage")
     throw new PluginPackageError("Only check stages can declare tools.");
   requireExtensionParts(parsed.data);
+  const unfit = worksWithProblem(parsed.data.kind, parsed.data.worksWith);
+  if (unfit) throw new PluginPackageError(unfit);
   refuseReserved(parsed.data.kind, parsed.data.id, parsed.data.package);
   return parsed.data;
 }
 
 /* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
 function requireExtensionParts(manifest: PluginManifest) {
-  const { kind, id, needs, check, events, agent, data, page } = manifest;
+  const { kind, id, needs, check, events, agent, data, page, helper, request } = manifest;
   if (kind !== "extension") {
-    if (check || events || agent || data || page)
+    if (check || events || agent || data || page || helper || request)
       throw new PluginPackageError("Only an extension can declare a check, events or other parts.");
     return;
   }
   const problem = extensionPartsProblem(id, needs, check !== undefined, {
-    ...{ events, agent, data, page },
+    ...{ events, agent, data, page, helper, request },
   });
   if (problem) throw new PluginPackageError(problem);
 }

@@ -1,5 +1,6 @@
 import { openSecret } from "../credentials";
 import {
+  expireHelperRunsSteps,
   expirePluginPressesSteps,
   expirePluginRowsSteps,
   readSecretSteps,
@@ -22,7 +23,9 @@ import {
 } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { bindingName } from "../settings";
-import { dataPart } from "./data";
+import { pluginRows } from "./data";
+import { startHelperRun } from "./helper-start";
+import { startPart, type TakePress } from "./start";
 
 /* Security: Whose rows and issues these are. Paws fills it in, and a plugin never does. */
 export type Owner = Readonly<{ workspaceId: string; package: string; plugin: string }>;
@@ -47,6 +50,7 @@ const readsOnly = (part: DataPart): DataPart => ({
 
 const DAY = 86_400_000;
 const PRESS_DAYS = 180;
+const HELPER_RUN_DAYS = 30;
 const PRUNE_AT_ONCE = 1_000;
 
 export const ownerOf = (
@@ -91,17 +95,18 @@ export function createOwnExtensions(
       signal: AbortSignal;
       /* Security: For a tool that nobody allowed to change something. */
       readOnly?: boolean;
+      /* Security: Only a press of a button brings it, so nothing else can start work. */
+      take?: TakePress;
     },
     secrets: string[],
   ): Paws {
-    const { definition, data = [] } = installed.extension;
-    const { workspaceId, place, values, signal, readOnly = false } = call;
+    const { definition, data = [], helper } = installed.extension;
+    const { workspaceId, place, values, signal, readOnly = false, take } = call;
     const owner = ownerOf(workspaceId, installed);
+    const rows = pluginRows(store, owner, place, data);
     const parts: { [K in keyof WorkParts]: () => WorkParts[K] } = {
-      data: () => {
-        const part = dataPart(store, owner, place, data);
-        return readOnly ? readsOnly(part) : part;
-      },
+      data: () => (readOnly ? readsOnly(rows.part) : rows.part),
+      start: () => startPart(owner, rows, signal, take),
       issues: () => ({
         create: async (issue) =>
           readOnly
@@ -120,6 +125,15 @@ export function createOwnExtensions(
                 why: "no_tracker",
                 reason: "No issue tracker is connected.",
               }),
+      }),
+      helper: () => ({
+        start: async ({ key }) => {
+          if (readOnly) return onlyReads();
+          if (!helper) throw new Error("The extension has no helper.");
+          signal.throwIfAborted();
+          const scope = place.repository ?? "";
+          return startHelperRun(store, owner, { collection: helper.reads, scope, key });
+        },
       }),
     };
     const needs = definition.needs.filter((need): need is keyof WorkParts =>
@@ -153,6 +167,7 @@ export function createOwnExtensions(
       }
     };
     await every((q) => expirePluginPressesSteps(q, now - PRESS_DAYS * DAY, PRUNE_AT_ONCE));
+    await every((q) => expireHelperRunsSteps(q, now - HELPER_RUN_DAYS * DAY, PRUNE_AT_ONCE));
     for (const { package: name, extension } of running())
       for (const { name: collection, keepDays } of extension.data ?? []) {
         if (keepDays === undefined) continue;

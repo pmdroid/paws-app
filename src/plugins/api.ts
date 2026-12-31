@@ -138,6 +138,21 @@ export type PluginDefinition = Readonly<{
   // Security: The only sites that the plugin's links and its "connect" buttons may open, as "example.com" or "example.com:8443". A subdomain needs its own entry.
   hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
+  // Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page.
+  worksWith?: readonly Readonly<{
+    // Why: Another plugin is "kind:name".
+    with: "background-helpers" | `${string}:${string}`;
+    label: string;
+    for: string;
+    optional?: true;
+    // Why: A ready-made entry for the other plugin's list, such as one MCP server.
+    entry?: Readonly<{
+      // Security: Never a key. The build refuses a field for one.
+      value: Readonly<{ id: string; [key: string]: JsonValue }>;
+      // Invariant: What an entry with this `id` has to contain before it counts.
+      must?: Readonly<Record<string, JsonValue>>;
+    }>;
+  }>[];
   tools?: readonly import("./stage-api").StageTool[];
   vm?: import("./vm-api").VmLifecyclePolicy &
     Readonly<{
@@ -893,6 +908,15 @@ export type * from "./rulecheck-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
 export { extension } from "./extension";
+export {
+  helper,
+  type Answered,
+  type ExtensionHelper,
+  type HelperPart,
+  type HelperQuestion,
+  type HelperStart,
+} from "./helper";
+export type { Plan, StartPart } from "./start";
 export {
   button,
   page,

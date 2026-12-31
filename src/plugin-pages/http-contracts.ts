@@ -37,6 +37,7 @@ const row = z.object({
   links: z.record(text, text),
   work: z.record(text, work.nullable()),
   items: work.array(),
+  helper: z.object({ state: z.enum(["running", "stopped"]), message: text }).nullable(),
   buttons: text.array(),
 });
 const kind = z.enum(PLUGIN_PRESS_KINDS);
@@ -64,6 +65,12 @@ export const pageContracts = {
     method: "GET",
     path: "/api/plugin-pages/:plugin/rows/:row",
     summary: "Read one row of a plugin's page",
+    responses: { 200: z.object({ page, row, presses: press.array() }), ...refused },
+  }),
+  helper: route({
+    method: "POST",
+    path: "/api/plugin-pages/:plugin/rows/:row/helper",
+    summary: "Ask the helper of a plugin again about one row",
     responses: { 200: z.object({ page, row, presses: press.array() }), ...refused },
   }),
   press: route({

@@ -336,7 +336,7 @@ export function definitionProblem(
 /* Security: An admin approved the parts in the manifest, so the code holds exactly these. */
 function partsProblem(plugin: Extension, manifest: PluginManifest) {
   const parts = partsOfExtension(plugin);
-  const wrong = (["events", "agent", "data", "page"] as const).filter(
+  const wrong = (["events", "agent", "data", "page", "helper", "request"] as const).filter(
     (part) => !Bun.deepEquals(parts[part], manifest[part]),
   );
   return wrong.length ? `The plugin's code and its manifest differ in: ${wrong.join(", ")}.` : null;

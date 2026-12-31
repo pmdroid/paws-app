@@ -50,5 +50,5 @@ export type Responses = [
   Fits<{ result: PluginActionResult }, Body<"actions">>,
   Fits<SavedValues, Body<"values">>,
   Fits<Saved | Checked, Body<"bind">>,
-  Fits<(Saved & { revision: number }) | Switched, Body<"save">>,
+  Fits<Saved | (Saved & { revision: number }) | Switched, Body<"save">>,
 ];

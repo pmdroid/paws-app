@@ -41,7 +41,12 @@ const META: Readonly<Record<Place, readonly string[]>> = {
   value: [...WORDS, "shows"],
 };
 /* Invariant: What a page may show a value as, with the only type that fits. A choice, a switch, a number and a text need no word for it. */
-const SHOWS: Readonly<Record<string, string>> = { time: "number", link: "string", work: "string" };
+const SHOWS: Readonly<Record<string, string>> = {
+  time: "number",
+  link: "string",
+  work: "string",
+  repository: "string",
+};
 const UNTITLED: readonly Place[] = ["form", "part", "row", "value"];
 const CHILD: Partial<Record<Place, Place>> = { form: "setting", row: "value" };
 const SCOPES = ["installation", "workspace", "member", "repository"];

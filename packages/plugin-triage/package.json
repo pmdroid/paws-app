@@ -1,0 +1,11 @@
+{
+  "name": "@pmdroid/paws-plugin-triage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turn tagged support tickets from Pylon into plans on a page, where an admin starts the work.",
+  "type": "module",
+  "paws": {
+    "label": "Triage",
+    "entry": "src/index.ts"
+  }
+}

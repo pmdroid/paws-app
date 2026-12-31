@@ -20,7 +20,7 @@ import { bounded } from "../extensions";
 import { journal } from "../journal";
 import { checkRow, rowHash } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
-import type { DataPart, PageButton } from "../plugins";
+import type { DataPart, PageButton, Press } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { isWorkspaceAdmin, type WorkspacePrincipal } from "../workspace";
 import {
@@ -77,34 +77,45 @@ async function run(
   button: PageButton,
   row: StoredPluginRow,
   { id, form, button: name }: PluginPressRequest,
+  userId: string,
   values: Parameters<PageOptions["extensions"]["pawsOf"]>[1]["values"],
 ): Promise<PluginPressResult> {
   const secrets: string[] = [];
   const signal = AbortSignal.timeout(pressMs);
   const place = { repository: row.scope || null };
+  const collection = installed.extension.data!.find(({ name: one }) => one === of.collection)!;
+  /* Security: Work starts only with this very object, once, and only while the button runs. */
+  let press: Press | null = null;
+  const take = (shown: unknown) => {
+    if (press === null || shown !== press) return null;
+    press = null;
+    return { userId, collection, key: row.rowKey, revision: row.revision };
+  };
   const paws = extensions.pawsOf(
     installed,
-    { workspaceId: of.workspaceId, place, values, signal },
+    { workspaceId: of.workspaceId, place, values, signal, take },
     secrets,
   );
   const { data } = paws as unknown as { data: DataPart };
-  const shown = installed.extension.data!.find(({ name: one }) => one === of.collection)!;
   try {
     return await bounded(signal, async () => {
-      const seen = await data.get(shown, row.rowKey);
+      const seen = await data.get(collection, row.rowKey);
       if (seen?.revision !== row.revision) return CONFLICT;
       /* Security: A plugin that answers too late must not write any more. */
       const change = async (patch: object) => {
         signal.throwIfAborted();
-        return data.change(shown, row.rowKey, row.revision, patch);
+        return data.change(collection, row.rowKey, row.revision, patch);
       };
-      return resultOf(await button.run(paws, { id, row: seen, form, change }), secrets);
+      press = Object.freeze({ id, row: seen, form, change });
+      return resultOf(await button.run(paws, press), secrets);
     });
   } catch {
     // Security: The plugin's own words can quote the row or what the person typed.
     const reason = signal.aborted ? "too slow" : "failed";
     journal(`plugin page press failed plugin=${of.plugin} button=${name} result=${reason}`);
     return signal.aborted ? UNCERTAIN : FAILED;
+  } finally {
+    press = null;
   }
 }
 
@@ -119,7 +130,8 @@ export async function pressButton(
   const member = await store.run((q) => workspaceMemberSteps(q, workspaceId, userId));
   if (!workspaceMemberUsable(member))
     throw new PageProblem("no_access", "You no longer have access to this workspace.");
-  const reader = { workspaceId, admin: isWorkspaceAdmin(member.role), keys: sessionIds };
+  const admin = isWorkspaceAdmin(member.role);
+  const reader = { ...{ workspaceId, userId, admin }, keys: sessionIds };
   const open = await openPage(options, reader, plugin);
   const answer = async (result: PluginPressResult) => {
     const row = await store.run(function* (q) {
@@ -182,7 +194,7 @@ export async function pressButton(
     return first;
   });
   if (!started) return answer((await pastResult()) ?? UNCERTAIN);
-  const result = await run(options, open, button, row, request, ready.values);
+  const result = await run(options, open, button, row, request, userId, ready.values);
   await store.run((q) => finishPluginPressSteps(q, workspaceId, id, result));
   return answer(result);
 }
