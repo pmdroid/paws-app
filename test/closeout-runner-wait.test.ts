@@ -3,12 +3,15 @@ import { eq } from "drizzle-orm";
 import { JOB_KIND, RETRY_NEW_VM } from "../src/core";
 import {
   claimNextJobSteps,
+  completeJob,
+  enqueueJob,
   handOverCloseoutSteps,
   latestItemIssueVmSteps,
   listJobs,
   listWaitsSteps,
   openQuestionRowSteps,
   saveCheckpoint,
+  type Job,
 } from "../src/db";
 import { sweepLiveness } from "../src/liveness";
 import { questionEffects, runnerWaitQuestionSteps } from "../src/loop";
@@ -29,6 +32,16 @@ afterEach(async () => {
   for (const f of open.splice(0)) await f.close();
 });
 
+const claimTurn = ({ db, clock }: Fixture, workerId: string) =>
+  db.run((q) =>
+    claimNextJobSteps(q, {
+      ...{ now: clock.now(), queues: [JOB_KIND.resume], leaseMs: MINUTE, workerId },
+    }),
+  );
+
+const handed = ({ item, clock }: Fixture, id: string) =>
+  [item, { executions: [id], payload: {} }, clock.now()] as const;
+
 /* Why: Closeout asked for a command and gave its job up. Only the database knows that it waits. */
 async function waiting(input: RunnerAsk = { command: scan }) {
   const f = await workExecutionFixture();
@@ -39,9 +52,10 @@ async function waiting(input: RunnerAsk = { command: scan }) {
     seed(db, (q) => q.orm.update(q.t.runner).set(set).where(eq(q.t.runner.id, f.runnerId)));
   await runner({ status: "paused" });
   const id = await f.ask(0, { input });
-  await db.transaction((q) =>
-    handOverCloseoutSteps(q, item, { executions: [id], payload: {} }, clock.now()),
-  );
+  await enqueueJob(db, { queue: JOB_KIND.resume, payload: { itemId: item.id }, now: clock.now() });
+  const turn = (await claimTurn(f, "turn"))!;
+  await db.transaction((q) => handOverCloseoutSteps(q, turn, ...handed(f, id)));
+  await completeJob(db, turn);
   const seen = () => runner({ lastSeenAt: clock.now() });
   /* Why: What the control planes do while time goes by. */
   const pass = async (minutes: number) => {
@@ -83,6 +97,24 @@ async function waiting(input: RunnerAsk = { command: scan }) {
   await f.main.pass();
   return { ...f, id, runner, seen, pass, question, answer, line, notes, look, due };
 }
+
+test("only the job that has the agent's turn hands its Closeout over", async () => {
+  const f = await workExecutionFixture();
+  open.push(f);
+  const id = await f.ask(0);
+  await enqueueJob(f.db, {
+    ...{ queue: JOB_KIND.resume, payload: { itemId: f.item.id }, now: f.clock.now() },
+  });
+  const lost = (await claimTurn(f, "one"))!;
+  f.clock.advance(2 * MINUTE);
+  const holds = (await claimTurn(f, "two"))!;
+  const handOver = (job: Job) =>
+    f.db.transaction((q) => handOverCloseoutSteps(q, job, ...handed(f, id)));
+  expect(await handOver(holds)).toBe(true);
+  expect(await handOver(lost)).toBe(false);
+  const jobs = await listJobs(f.db);
+  expect(jobs.filter(({ queue }) => queue === JOB_KIND.reverify)).toHaveLength(1);
+});
 
 for (const [kind, input] of [
   ["a tool", { command: scan }],

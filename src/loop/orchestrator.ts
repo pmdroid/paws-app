@@ -4376,6 +4376,7 @@ export class Orchestrator {
     conflict?: ConflictChecks,
     ci?: CiChecks,
   ): Promise<void> {
+    const job = this.leasedJobs.get(item.id);
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current === null || current.state !== "running") return;
     const verifying = await this.store.transaction(function* (q) {
@@ -4396,13 +4397,13 @@ export class Orchestrator {
         ...(ci ? { ci } : {}),
       });
     } catch (error) {
-      if (!(error instanceof CloseoutWaiting)) throw error;
+      if (!(error instanceof CloseoutWaiting) || !job) throw error;
       const { executions } = error;
       const runId = current.currentRunId!;
       const turn = { runId, ...(conflict ? { conflict } : {}), ...(ci ? { ci } : {}) };
       const now = this.now();
       await this.store.transaction((q) =>
-        handOverCloseoutSteps(q, item, { executions, payload: { turn } }, now),
+        handOverCloseoutSteps(q, job, item, { executions, payload: { turn } }, now),
       );
       emitJobReady(this.store);
     }

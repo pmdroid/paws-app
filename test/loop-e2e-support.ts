@@ -299,6 +299,8 @@ export async function runCiFix(options: {
   profiles?: Pick<OrchestratorOptions, "readRepositoryConfig" | "repositoryProfile">;
   findings?: (round: number) => Finding[];
   publicUrl?: string;
+  /* Why: GitHub's checks of the accepted commit are still running then, so the merge comes in a later turn. */
+  whileCiRuns?: (db: Db) => Promise<void>;
   config?: string;
   repositoryConfig?: string;
   liveLineMs?: number;
@@ -357,6 +359,7 @@ export async function runCiFix(options: {
   let reviewerLaunches = 0;
   let reviews = 0;
   let movedMain = false;
+  let reads = 0;
   const orchestrator = attachTestWork({
     store: db,
     issues,
@@ -367,6 +370,7 @@ export async function runCiFix(options: {
     home: layout.home,
     ...options.profiles,
     ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+    ...(options.whileCiRuns ? { ciReadDebounceMs: 0 } : {}),
     ...(options.liveLineMs ? { liveLineMs: options.liveLineMs } : {}),
     repositories: [{ owner: "pmdroid", repo: "paws-demo", remoteUrl: layout.bare }],
     publicationGitExec,
@@ -387,6 +391,14 @@ export async function runCiFix(options: {
             await withGitIdentity(() => commitOnMain(layout.bare, "side\n", "side.txt"));
           }
           const head = (req.body as { variables: { head: string } }).variables.head;
+          if (options.whileCiRuns && reads++ < 2) {
+            await options.whileCiRuns(db);
+            const pending = fakeMergeReadiness(head);
+            pending.data.repository.object.statusCheckRollup.contexts.nodes = [
+              { name: "ci", conclusion: null },
+            ];
+            return { status: 200, body: pending };
+          }
           if (!heads.includes(head)) heads.push(head);
           if (heads.indexOf(head) >= options.failRounds) return client.request(req);
           const body = fakeMergeReadiness(head);
@@ -480,12 +492,14 @@ export async function runCiFix(options: {
     while (Date.now() < deadline) {
       const state = (await stateOf(db, "ENG-94")) ?? "";
       if (["merged", "failed"].includes(state)) break;
+      if (options.whileCiRuns && state === "awaiting_input") break;
       if (state === "awaiting_input" && (await findOpenQuestion(db, started.sessionId!))) {
         while ((await outbox.tick()).length > 0) await outbox.idle();
         if (options.answer === undefined || answered) break;
         answered = true;
         await orchestrator.answerQuestion(options.answer);
       }
+      if (reads > 1) await wakeJobs(db, JOB_KIND.merge);
       if ((await tickWithRestarts(jobs, orchestrator, db)) === null) await Bun.sleep(25);
     }
     while ((await outbox.tick()).length > 0) await outbox.idle();

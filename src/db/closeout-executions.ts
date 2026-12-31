@@ -4,7 +4,7 @@ import { parkVerificationSteps } from "./closeout-waits";
 import type { Q, Steps } from "./db";
 import { isOpenExecution, lockExecutionSteps } from "./executions";
 import { getWorkItemSteps, type WorkItemRecord } from "./items";
-import { enqueueJobSteps, type Job } from "./jobs";
+import { enqueueJobSteps, isJobCurrentSteps, type Job } from "./jobs";
 import { jsonField } from "./json-text";
 import { workExecutionSteps } from "./work-executions";
 
@@ -42,9 +42,12 @@ export function* parkCloseoutSteps(
   });
 }
 
-/* Invariant: A Closeout that began in the job of the agent's turn goes on in a job of its own. */
+/* Invariant: A Closeout that began in the job of the agent's turn goes on in a job of its own. Only the holder of the
+ * turn's job can make that, so there is one.
+ */
 export function* handOverCloseoutSteps(
   q: Q,
+  job: Job,
   item: Pick<WorkItemRecord, "id">,
   waiting: { executions: readonly string[]; payload: Record<string, unknown> },
   now: number,
@@ -52,6 +55,7 @@ export function* handOverCloseoutSteps(
   const runAt = yield* nextLookSteps(q, { itemId: item.id, ...waiting }, now);
   const current = yield* getWorkItemSteps(q, item.id);
   if (!current || current.cancelRequested || current.state !== "verifying") return false;
+  if (!(yield* isJobCurrentSteps(q, job))) return false;
   yield* enqueueJobSteps(q, {
     queue: JOB_KIND.reverify,
     payload: {
