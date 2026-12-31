@@ -129,7 +129,6 @@ const CHANGED_BY_PEOPLE: ReadonlyMap<string, readonly string[]> = new Map([
 export const changesOf = (contract: Contract | undefined) =>
   contract && CHANGED_BY_PEOPLE.get(contract.name);
 
-const LONG = 500;
 export function formOf(
   contract: Contract,
   value: unknown,
@@ -147,8 +146,7 @@ export function formOf(
       const oneOf = repositories.map((one) => ({ const: one, title: one }));
       return [{ ...about, kind: "repository", schema: { ...named, shows: "repository", oneOf } }];
     }
-    const lines = kind === "text" && Number(schema.maxLength ?? 0) > LONG && name !== "link";
-    return [{ ...about, kind, schema: { ...named, ...(lines ? { lines } : {}) } }];
+    return [{ ...about, kind, schema: named }];
   });
   const given = isObject(value) ? value : {};
   return {

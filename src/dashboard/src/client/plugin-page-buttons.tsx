@@ -8,13 +8,13 @@ import type {
   PluginPressResponse,
 } from "../plugin-pages";
 import { readCsrfToken } from "./csrf";
-import { Field, type Schema, type Values } from "./plugin-fields";
+import type { Schema, Values } from "./plugin-fields";
+import { FormFields } from "./plugin-form";
 import { pluginPageRequest } from "./plugin-page-requests";
 import { fieldLabel } from "./plugin-page-values";
 import { Button } from "./ui/button";
 
 const WAIT_MS = 45_000;
-const ONE_LINE = 300;
 const TRY_AGAIN = "You can try again. Paws does this only once.";
 
 /* Why: Changing a value starts with the value that the row has. */
@@ -156,28 +156,7 @@ export function RowButtons({
             ask(open);
           }}
         >
-          {open.fields.map((field) => {
-            const { name, required, kind } = field;
-            const schema = field.schema as Schema;
-            const label = fieldLabel(field);
-            return (
-              <div key={name} className="settings-panel-field">
-                <span aria-hidden="true">
-                  {label}
-                  {!required && <small> (optional)</small>}
-                </span>
-                <Field
-                  schema={schema}
-                  label={required ? label : `${label} (optional)`}
-                  value={values[name]}
-                  set={(value) => setValues((before) => ({ ...before, [name]: value }))}
-                  lines={kind === "text" && (schema.maxLength ?? Infinity) > ONE_LINE}
-                  {...(required ? {} : { unset: "No value" })}
-                />
-                {schema.description && <small className="ds-hint">{schema.description}</small>}
-              </div>
-            );
-          })}
+          <FormFields fields={open.fields} values={values} set={setValues} />
           <div className="settings-panel-actions">
             <Button type="submit" disabled={busy}>
               {open.label}

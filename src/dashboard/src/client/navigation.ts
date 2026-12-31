@@ -12,6 +12,8 @@ export const PAGES = {
   repositories: { title: "Repositories" },
   projects: { title: "Projects" },
   page: { title: "Plugin page" },
+  workflows: { title: "Workflows" },
+  workflowRun: { title: "Workflows" },
   evidence: { title: "Evidence" },
   approvals: { title: "Approvals" },
   notebooks: {
@@ -30,6 +32,7 @@ export const NAVIGATION = [
     views: [
       "overview",
       "issues",
+      "workflows",
       "notebooks",
       "approvals",
       "mergeQueue",
