@@ -6,8 +6,10 @@ import {
   applyWorkItemEventSteps,
   getConfirmedRemoteMerge,
   getWorkItem,
+  getWorkItemSteps,
   JobLoop,
   listJobs,
+  mergeCallInFlightSteps,
   mergeExecutionSteps,
   type Db,
 } from "../src/db";
@@ -227,6 +229,37 @@ describe("the merge execution", () => {
     await h.pass(item.id);
     expect(await questions(h)).toHaveLength(1);
     expect(sent).toEqual([]);
+  });
+
+  test("work that a person stops right before any save of the pass is never merged", async () => {
+    const passes = async (stopAt: number) => {
+      await harness?.cleanup();
+      const h = await open();
+      const item = await h.addItem("ENG-1");
+      const sent = watch(h, (send) => send());
+      let saves = 0;
+      let stopped = false;
+      const transaction: Db["transaction"] = async (how) => {
+        if (++saves === stopAt)
+          stopped = await h.db.transaction(function* (q) {
+            yield* getWorkItemSteps(q, item.id, true);
+            if (yield* mergeCallInFlightSteps(q, item.id)) return false;
+            yield* applyWorkItemEventSteps(q, item.id, "cancel");
+            return true;
+          });
+        return h.db.transaction(how);
+      };
+      const store = new Proxy(h.db, {
+        get: (db, name) => (name === "transaction" ? transaction : Reflect.get(db, name)),
+      });
+      await h.pass(item.id, undefined, store);
+      return { stopped, sent: sent.length, saves };
+    };
+    const { saves } = await passes(0);
+    const came = [];
+    for (let at = 1; at <= saves; at++) came.push(await passes(at));
+    expect(came.filter(({ stopped }) => stopped)).not.toEqual([]);
+    expect(came.filter(({ stopped, sent }) => stopped === sent > 0)).toEqual([]);
   });
 
   test("a head that moves between the acceptance and the merge is never merged", async () => {
