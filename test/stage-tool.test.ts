@@ -1,11 +1,7 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "bun:test";
 import type { RunAgentResult } from "../src/acp";
-import {
-  stageToolCommand,
-  stageToolCommandsEnabled,
-  stageToolResult,
-} from "../src/loop/stage-tool";
+import { stageToolCommand, stageToolResult } from "../src/loop/stage-tool";
 import type { StageTool } from "../src/plugins";
 
 const x64 = { url: "https://example.com/x64", sha256: "a".repeat(64) };
@@ -17,8 +13,7 @@ const tool: StageTool = {
   discardStderr: true,
 };
 
-test("unreleased isolated runner capability is gated independently of package install", () => {
-  expect(stageToolCommandsEnabled()).toBe(false);
+test("a program goes to the runner with both downloads and the side it reads", () => {
   const request = stageToolCommand(tool, { tool: tool.name, args: ["--json"], on: "base" });
   expect(request.tool?.stage).toEqual({
     downloads: { x64, arm64 },
@@ -68,5 +63,9 @@ test("private output is checked against the exact tool receipt before returning 
   ).rejects.toThrow("complete isolated");
   await expect(stageToolResult(tool.name, { ...complete, cancelled: true })).rejects.toThrow(
     "complete isolated",
+  );
+  const errorMessage = "The isolated environment is not available";
+  await expect(stageToolResult(tool.name, { ...complete, errorMessage })).rejects.toThrow(
+    "needs a newer runner",
   );
 });

@@ -12,7 +12,11 @@ export const PLUGIN_USAGE = `usage: paws plugin build <folder>
        paws plugin pack --out <output folder> <folder>
        paws plugin install <file or folder>...`;
 
-type OpenStore = () => Promise<Readonly<{ store: Db; close(): Promise<void> }> | null>;
+type OpenStore = () => Promise<Readonly<{
+  store: Db;
+  secretsDir: string;
+  close(): Promise<void>;
+}> | null>;
 const named = ({ label, id, version }: PluginManifest) => `${label} (${id}) ${version}`;
 
 async function pack(folder: string, out?: string) {
@@ -130,7 +134,11 @@ async function install(
   try {
     for (const { path, archive } of files)
       try {
-        const { manifest, replaced } = await installPluginFile(opened.store, archive);
+        const { manifest, replaced } = await installPluginFile(
+          opened.store,
+          opened.secretsDir,
+          archive,
+        );
         const from = replaced === "npm" ? " It replaces the same version from npm." : "";
         print(`Installed ${named(manifest)}.${from}`);
         installed++;

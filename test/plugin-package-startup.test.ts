@@ -68,15 +68,6 @@ const tracker = (version: string, before = "", id = "acme-tracker") => `
     },
   });`;
 
-const checkPlugin = (id: string, change = "", needs: string[] = []) => `
-  export default () => ({
-    phase: "verify", run: async () => ({ kind: "pass", evidence: [] }),
-    definition: {
-      kind: "stage", name: "${id}", apiVersion: 1, implementationVersion: "1.0.0",
-      needs: ${JSON.stringify(needs)},
-    }, ${change}
-  });`;
-
 const extension = (id: string, change = "") => `
   export default () => ({
     check: { run: async () => ({ kind: "pass", evidence: [] }) },
@@ -216,24 +207,6 @@ test.each([[[]], ["op://"], [["op"]], [["://"]], [[""]], [["OP://"]], [["op://te
     );
   },
 );
-
-test("an event plugin names its part of paws.yaml in small letters", async () => {
-  const { db, start } = await fixture();
-  const code = (part: string) => `export default () => ({
-    repositoryEvent: ${part}, async codeHostEvent() { return []; },
-    definition: {
-      kind: "event-source", name: "nightly", apiVersion: 1, implementationVersion: "1.0.0", needs: [],
-    },
-  });`;
-  const about = { id: "nightly", kind: "event-source" };
-  await store(db, code('"nightly_failed"'), about);
-  expect((await start()).starts.get(NAME)![0]!.problem).toBeNull();
-  for (const wrong of ['"Nightly"', '"a.b"', '""', "null"]) {
-    const { db: other, start: startOther } = await fixture();
-    await store(other, code(wrong), about);
-    expect((await startOther()).starts.get(NAME)![0]!.problem).toContain("repositoryEvent");
-  }
-});
 
 const folderSetting = {
   schemaVersion: 1,
@@ -456,36 +429,37 @@ test("only GitHub Issues works through GitHub's connection, and only that way", 
 test("a check runs from its package, and work that needs one that doesn't run is told why", async () => {
   const { db, start } = await fixture();
   const add = (name: string, code: string, change = {}, at = NOW) =>
-    store(db, code, { package: name, id: name, kind: "stage", ...change }, at);
-  await add("good", checkPlugin("good", "", ["storeEvidence"]), { needs: ["storeEvidence"] });
-  await add("same", checkPlugin("good"), { id: "good" }, NOW - 1);
-  await add("work", checkPlugin("work", 'phase: "work",'));
-  await add("commands", checkPlugin("commands", "", ["runChecks"]), { needs: ["runChecks"] });
+    store(
+      db,
+      code,
+      { package: name, id: name, kind: "extension", check: { configSchema: true }, ...change },
+      at,
+    );
+  await add("good", extension("good").replace("needs: []", 'needs: ["evidence"]'), {
+    needs: ["evidence"],
+  });
+  await add("same", extension("good"), { id: "good" }, NOW - 1);
+  await add("work", extension("work", "run() {},"));
   const installed = await start();
   expect(installed.stages.map(({ plugin }) => plugin.definition.name)).toEqual(["good"]);
   expect(installed.stages[0]?.displayName).toBe("Acme");
   expect(pluginRows(installed).filter(({ ok }) => !ok)).toEqual([
     {
-      name: "plugin:stage:commands",
-      ok: false,
-      detail: "Version 1.0.0: This plugin needs runChecks. Paws can't give a check that yet.",
-    },
-    {
-      name: "plugin:stage:good",
+      name: "plugin:extension:good",
       ok: false,
       detail: "Version 1.0.0: Another installed plugin has the same ID.",
     },
     {
-      name: "plugin:stage:work",
+      name: "plugin:extension:work",
       ok: false,
-      detail: "Version 1.0.0: Paws only runs plugins that check finished work.",
+      detail: "Version 1.0.0: The extension can't hold run.",
     },
   ]);
 
-  await add("later", checkPlugin("later"));
+  await add("later", extension("later"));
   const stored = await db.run(pluginPackagesSteps);
   expect(missingStage(installed, stored, "work")).toBe(
-    "which didn't start: Paws only runs plugins that check finished work.",
+    "which didn't start: The extension can't hold run.",
   );
   expect(missingStage(installed, stored, "later")).toContain("starts in a moment");
   expect(missingStage(installed, stored, "absent")).toContain("isn't installed");
@@ -494,7 +468,7 @@ test("a check runs from its package, and work that needs one that doesn't run is
   expect(missingStage(off, stored, "good")).toContain("PAWS_PLUGINS=off");
 });
 
-test("an extension runs only as the version installed last, and a check has one name among all kinds", async () => {
+test("an extension runs only as the version installed last, and one name belongs to one package", async () => {
   const { db, start } = await fixture();
   const add = (name: string, code: string, change = {}, at = NOW) =>
     store(
@@ -504,7 +478,7 @@ test("an extension runs only as the version installed last, and a check has one 
       at,
     );
   await add("look", extension("look"));
-  await add("taken", checkPlugin("look"), { id: "look", kind: "stage", check: undefined }, NOW - 1);
+  await add("taken", extension("look"), { id: "look", label: "Taken" }, NOW - 1);
   await add("handler", extension("handler", "onEvent() {},"));
   await add("needy", extension("needy").replace("needs: []", 'needs: ["shell"]'), {
     needs: ["shell"],
@@ -521,10 +495,10 @@ test("an extension runs only as the version installed last, and a check has one 
       name: "plugin:extension:needy",
       ok: false,
       detail:
-        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, data, issues, helper, start, tools.write, each once. This one asks for shell.",
+        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, programs, data, issues, helper, start, signals, tools.write, each once. This one asks for shell.",
     },
     {
-      name: "plugin:stage:look",
+      name: "plugin:extension:look",
       ok: false,
       detail: "Version 1.0.0: Another installed plugin has the same ID.",
     },

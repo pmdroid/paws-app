@@ -184,6 +184,10 @@ test("the check says what an extension does, and marks the tools that change thi
     {},
     {
       check: true,
+      programs: [
+        { name: "gitleaks", version: "8.30.1", hosts: [] },
+        { name: "osv-scanner", version: "2.8.1", hosts: ["api.osv.dev"] },
+      ],
       events: ["review.completed"],
       tools: [
         { name: "find", changes: false },
@@ -194,9 +198,13 @@ test("the check says what an extension does, and marks the tools that change thi
       page: "Findings",
       helper: { reads: "notes", tools: true },
       start: true,
+      signals: true,
+      servers: true,
     },
   );
   expect(text()).toContain("It checks finished work.");
+  expect(text()).toContain("It runs gitleaks 8.30.1, without internet access.");
+  expect(text()).toContain("It runs osv-scanner 2.8.1, which may reach api.osv.dev.");
   expect(text()).toContain("Tools for agents: find, file_issue (changes things).");
   expect(text()).toContain("stay off until an admin allows changes");
   expect(text()).toContain("Skills for the coding agent: triage.");
@@ -206,6 +214,8 @@ test("the check says what an extension does, and marks the tools that change thi
     "The model of the background helpers reads its notes and uses the tools",
   );
   expect(text()).toContain("Can start work when a person presses a button.");
+  expect(text()).toContain("It proposes or starts work from what it hears.");
+  expect(text()).toContain("It gives agents tools from the MCP servers that an admin adds");
 });
 
 test("an admin installs a file, and the page says that it came from one", async () => {
@@ -362,7 +372,7 @@ test("an admin installs the package of a plugin in use with one button", async (
 test("a plugin that names others opens its page once it is installed, and an update doesn't", async () => {
   listing.available = [{ ...orbit, id: "orbit" }];
   await open();
-  const line = { key: "agent-tool:tools", state: "install" };
+  const line = { key: "extension:tools", state: "install" };
   const answer = () => {
     listing.available = [];
     listing.plugins = [{ ...tracker, ...orbit, state: "waiting_for_restart" }];
@@ -448,7 +458,7 @@ test("the plugins on offer show the name of their kind", async () => {
   listing.available = [
     ["vault", "secrets-provider"],
     ["tools", "agent-tool"],
-    ["ci", "event-source"],
+    ["ci", "extension"],
     ["next", "future-kind"],
   ].map(([id, kind]) => ({
     ...orbit,
@@ -462,7 +472,7 @@ test("the plugins on offer show the name of their kind", async () => {
   for (const part of [
     "Secrets provider · @acme/paws-vault",
     "Agent tool · @acme/paws-tools",
-    "Event source · @acme/paws-ci",
+    "Extension · @acme/paws-ci",
     "Plugin · @acme/paws-next",
   ])
     expect(text()).toContain(part);
@@ -565,13 +575,12 @@ test("every plugin shows once, under the job of its kind, and its name opens its
     "model-catalog": "Agents and models",
     stage: "Checks",
     language: "Checks",
-    extension: "Checks",
     "vm-provider": "Machines",
     network: "Machines",
     "agent-tool": "Tools and secrets",
     "secrets-provider": "Tools and secrets",
     "connected-app": "Tools and secrets",
-    "event-source": "Tools and secrets",
+    extension: "Tools and secrets",
     exporter: "Reports",
   };
   pages = PLUGIN_KINDS.map((kind) => ({ id: `${kind}:sample`, label: `Sample ${kind}` }));

@@ -15,6 +15,8 @@ export type PluginSummary = {
   runningVersion?: string | null;
   defaultProvider?: DefaultProvider;
   worksWith?: readonly object[];
+  /* Why: An extension with a check stands with the checks. */
+  check?: boolean;
 };
 export type WorkspaceSwitches = {
   revision: number;

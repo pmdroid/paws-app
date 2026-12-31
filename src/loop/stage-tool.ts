@@ -3,14 +3,6 @@ import type { RunAgentOptions, RunAgentResult } from "../acp";
 import type { StageTool, ToolRequest, ToolResult } from "../plugins";
 import { RUNNER_TOOL_LIMITS } from "../runner-protocol";
 
-/* Invariant: Set only once a published runner release ships the isolated stage-tool protocol and
- * runner sandbox. Merely merging the code is not enough. */
-const STAGE_TOOL_RUNNER_RELEASED = false;
-
-export function stageToolCommandsEnabled() {
-  return STAGE_TOOL_RUNNER_RELEASED;
-}
-
 export function stageToolCommand(
   tool: StageTool,
   request: ToolRequest,
@@ -65,7 +57,9 @@ export async function stageToolResult(name: string, result: RunAgentResult): Pro
   if (/dedicated issue VM/i.test(failure))
     throw new StageToolBlocked("The check requires a dedicated issue VM.");
   if (/isolated environment/i.test(failure))
-    throw new StageToolBlocked("The runner does not support the required check sandbox.");
+    throw new StageToolBlocked(
+      "The runner could not start the check's program in its sandbox. The check needs a newer runner.",
+    );
   const report = result.toolReport;
   const output = result.checkToolOutput;
   if (

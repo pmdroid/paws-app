@@ -1,4 +1,5 @@
 export default [
+  "credentials",
   "core",
   "http-contract",
   "assets",

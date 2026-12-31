@@ -323,7 +323,7 @@ test("only an extension that declares a helper gets one", async () => {
   expect("helper" in paws).toBe(false);
 
   const problem = (list: readonly string[], manifest: object) =>
-    extensionPartsProblem("incidents", list, false, manifest);
+    extensionPartsProblem("incidents", list, false, 0, undefined, manifest);
   const data = [{ name: "incidents", version: 1, schema: { ...incidents.schema } }] as never;
   expect(problem(["data", "helper"], { data })).toContain("both or neither");
   expect(problem(["data"], { data, helper: { reads: "incidents" } })).toContain("both or neither");

@@ -646,7 +646,6 @@ export type Proof = {
   storeEvidence?: boolean;
   reviewer?: Reviewer;
   verifyStages?: OrchestratorOptions["verifyStages"];
-  requireRulecheckAdapter?: boolean;
   missingStage?: OrchestratorOptions["missingStage"];
   clock?: Clock;
   ciReadDebounceMs?: OrchestratorOptions["ciReadDebounceMs"];
@@ -802,7 +801,6 @@ export async function runProof(name: string, proof: Proof, dir: string) {
       store: db,
       clock,
       verifyStages: proof.verifyStages,
-      requireRulecheckAdapter: proof.requireRulecheckAdapter,
       missingStage: proof.missingStage,
       ciReadDebounceMs: proof.ciReadDebounceMs,
       retryBaseMs: proof.retryBaseMs,

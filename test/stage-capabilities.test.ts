@@ -43,6 +43,38 @@ test("a stage can run only a tool it declared against base and head", async () =
   await expect(installStage(plugin)(attempt, host)).rejects.toThrow("Undeclared stage tool");
 });
 
+test("an extension's check runs only the programs in its own manifest", async () => {
+  const runs: unknown[] = [];
+  const host = {
+    ...stageFixture().host,
+    tools: {
+      async run(tool: StageTool, request: object) {
+        runs.push([tool, request]);
+        return { exitCode: 0, stdout: "{}", stderr: "", files: [] };
+      },
+    },
+  };
+  const run = (tool: string, needs: CheckExtension["definition"]["needs"] = ["programs"]) =>
+    installStage({
+      definition: {
+        ...{ kind: "extension", name: "scan", apiVersion: 1, implementationVersion: "1" },
+        ...{ needs, tools: [declaration], configSchema: true },
+      },
+      check: {
+        async run(paws) {
+          const { programs } = paws as CheckParts;
+          await programs.run({ tool, on: "head", args: ["--json"] });
+          return pass;
+        },
+      },
+    })(attempt, host);
+  expect(await run("check")).toEqual(pass);
+  expect(runs).toEqual([[declaration, { tool: "check", on: "head", args: ["--json"] }]]);
+  await expect(run("other")).rejects.toThrow("Undeclared stage tool");
+  await expect(run("check", [])).rejects.toThrow();
+  expect(runs).toHaveLength(1);
+});
+
 test("page visits use only handles from this invocation and stay within bounds", async () => {
   const calls: string[] = [];
   const host = {

@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import mcp from "../packages/plugin-mcp/src/plugin";
 import { sealSecret } from "../src/credentials";
 import { replaceSecretSteps } from "../src/db";
-import { createExtensions } from "../src/extensions";
 import { setJournalSink } from "../src/journal";
 import {
   createPluginRegistry,
@@ -19,7 +18,7 @@ afterEach(async () => {
   for (const close of cleanups.splice(0).reverse()) await close();
 });
 
-const MCP = "agent-tool:mcp";
+const MCP = "extension:mcp";
 const server = (id: string, roles: string[], more: object = {}) => ({
   ...{ id, url: `https://${id}.acme.example/mcp`, tools: ["search"], roles },
   ...more,
@@ -72,12 +71,11 @@ const vault: SecretsProvider = {
 };
 
 async function site(list: ReturnType<typeof server>[], keys: Record<string, string> = {}) {
-  const { db, dir } = await extensionSite(cleanups);
-  const plugin = mcp();
-  const extensions = createExtensions(db, dir, [plugin, vault]);
+  const { db, dir, extensions, installPlugin } = await extensionSite(cleanups, undefined, [vault]);
+  const definition = await installPlugin(mcp());
   await savePluginValues(db, vault.definition, "w", { on: true });
   const save = (next: object[]) =>
-    savePluginValues(db, plugin.definition, "w", { servers: next } as never);
+    savePluginValues(db, definition, "w", { servers: next } as never);
   await save(list);
   for (const { id } of list) {
     const key = keys[id] ?? `${id}-example-key`;

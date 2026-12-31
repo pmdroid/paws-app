@@ -33,22 +33,6 @@ const SIGN_IN = "People sign in to Paws with GitHub, whichever code host they us
 
 /* Invariant: An entry with nothing to allow fails the check, so this list only gets shorter. */
 export const ALLOWED: readonly AllowedName[] = [
-  {
-    path: "src/dashboard/src/rulecheck-report.ts",
-    name: "Rulecheck",
-    reason: "The label of a recorded check stays readable after the package is removed.",
-  },
-  ...[
-    "src/dashboard/src/rulecheck-report.ts",
-    "src/dashboard/src/live/provider.ts",
-    "src/dashboard/src/live/rulecheck.ts",
-    "src/dashboard/src/repository-checks.ts",
-    `${CLIENT}/repositories-page.tsx`,
-  ].map((path) => ({
-    path,
-    name: "rulecheck",
-    reason: "The persisted report ID, verdict field and repository policy key predate the package.",
-  })),
   { path: `${CLIENT}/github-app-setup.ts`, name: "GitHub", reason: GITHUB_APP },
   { path: `${CLIENT}/github-url.ts`, name: "GitHub", reason: GITHUB_APP },
   { path: `${CLIENT}/workspace-github.ts`, name: "GitHub", reason: GITHUB_APP },

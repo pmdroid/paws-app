@@ -33,7 +33,7 @@ test("comments, other words, tests and fixtures are fine", () => {
   expect(found('// Acme Tracker\n/* "acme" */\nconst name = "acmecorp";')).toEqual([]);
   expect(found('const text = "Quietly acme-like";')).toEqual([]);
   expect(found('const word = "mcp";')).toEqual([]);
-  expect(found('const id = "agent-tool:mcp";')).toEqual(["1:mcp"]);
+  expect(found('const id = "extension:mcp";')).toEqual(["1:mcp"]);
   expect(found('const name = "acme";', "src/settings/page.test.ts")).toEqual([]);
   expect(found('const name = "acme";', "src/dashboard/test/fixtures.ts")).toEqual([]);
 });

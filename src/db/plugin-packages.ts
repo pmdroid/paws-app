@@ -124,6 +124,11 @@ export function* deleteOlderPluginPackagesSteps(q: Q, name: string, installedAt:
 }
 
 /* Security: The only workspace's admin runs the installation. With more than one, no workspace admin speaks for the others. */
+export function* allWorkspacesSteps(q: Q) {
+  const w = q.t.workspace;
+  return (yield* q.all(q.orm.select({ id: w.id }).from(w))).map(({ id }) => id);
+}
+
 export function* onlyWorkspaceSteps(q: Q) {
   const w = q.t.workspace;
   const rows = yield* q.all(q.orm.select({ id: w.id }).from(w).limit(2));
@@ -208,7 +213,7 @@ export function* pluginInUseSteps(q: Q, kind: string, pluginId: string): Steps<b
           .limit(1),
       )) !== undefined
     );
-  if (kind === "stage" || kind === "extension") {
+  if (kind === "extension") {
     const { workItem: w, workItemRepository: b, closeoutPolicySummary: c } = q.t;
     return (
       (yield* q.one(

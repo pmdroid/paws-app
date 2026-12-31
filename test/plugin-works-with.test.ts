@@ -14,7 +14,7 @@ import { readSkips } from "../src/settings/works-with";
 import { pluginFixture } from "./plugin-admin-fixture";
 
 const ID = "extension:desk";
-const MCP = "agent-tool:mcp";
+const MCP = "extension:mcp";
 const entry = {
   value: {
     ...{ id: "logs", url: "https://logs.example.test/mcp", tools: [], roles: ["helper"] },
@@ -188,7 +188,7 @@ test("a skipped line stays skipped until it is brought back, and only an admin s
     const skip = { id: ID, line: `${MCP}#logs`, skipped: true };
     expect((await send("PUT", skip, true)).status).toBe(403);
     expect(await (await send("GET", undefined, true)).json()).toEqual({ entries: [] });
-    expect((await send("PUT", { ...skip, line: "agent-tool:other" })).status).toBe(400);
+    expect((await send("PUT", { ...skip, line: "extension:other" })).status).toBe(400);
     const saved = await send("PUT", skip);
     expect(saved.status).toBe(200);
     expect(await saved.json()).toEqual({ saved: true });
@@ -206,8 +206,8 @@ const manifest = (worksWith: unknown) =>
   new TextEncoder().encode(
     JSON.stringify({
       ...{ format: 1, apiVersion: PLUGIN_API_VERSION, package: "@acme/paws-desk" },
-      ...{ version: "1.0.0", label: "Desk", kind: "agent-tool", id: "desk", worksWith },
-      ...{ needs: [], entry: "index.js", sha256: "0".repeat(64) },
+      ...{ version: "1.0.0", label: "Desk", kind: "extension", id: "desk", worksWith },
+      ...{ needs: [], events: ["branch.checked"], entry: "index.js", sha256: "0".repeat(64) },
     }),
   );
 
@@ -226,7 +226,7 @@ test("a list that holds a secret, a duplicate or an unknown shape is refused", (
   refused(withValue({ id: "logs", token: "example" }));
   refused(withValue({ id: "logs", more: [{ api_key: "example" }] }));
   refused([{ ...LINES[0]!, entry }]);
-  refused(Array.from({ length: 13 }, (_, at) => ({ ...logs, with: `agent-tool:a${at}` })));
+  refused(Array.from({ length: 13 }, (_, at) => ({ ...logs, with: `extension:a${at}` })));
   expect(() => createPluginRegistry([{ definition: desk() }])).not.toThrow();
   expect(parsePluginManifest(manifest(LINES)).worksWith).toEqual(LINES);
 });

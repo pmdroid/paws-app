@@ -3,13 +3,10 @@ import { dirname, join } from "node:path";
 import { runAgent, type RunAgentOptions, type RunAgentResult } from "../../src/acp";
 import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-spec";
 import { latestCandidateRisk, listWorkItemsByStates } from "../../src/db";
-import { startInstalledPlugins } from "../../src/plugin-packages";
-import { installPackagedPlugin } from "../packaged-plugin";
 import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
 import type { Proof } from "./harness";
 
-let stages: Proof["verifyStages"];
 let commands = 0;
 const BASELINE = ".rulecheck/baseline.json";
 const allowance = '{"rules":{"format":{"paths":{"widgets.txt":1}}}}';
@@ -51,14 +48,10 @@ exit 1
 export default {
   covers: [
     "src/closeout-spec/run/rulecheck.ts",
+    "src/closeout-spec/run/rulecheck-tool.ts",
     "src/closeout/run.ts",
-    "src/loop/rulecheck-adapter.ts",
-    "packages/plugin-rulecheck/src/*.ts",
+    "src/loop/checks-stage.ts",
   ],
-  requireRulecheckAdapter: true,
-  get verifyStages() {
-    return stages;
-  },
   summary: "An enforce-mode baseline allowance opens a high-risk PR that waits for approval.",
   publicUrl: "https://paws.example.test",
   files: {
@@ -80,25 +73,15 @@ export default {
   },
   async run(proof) {
     commands = 0;
-    await installPackagedPlugin(proof.store, "rulecheck");
-    const installed = await startInstalledPlugins({
-      store: proof.store,
-      folder: process.env.PAWS_HOME!,
-      off: false,
-    });
-    stages = installed.stages;
-    await proof.restart();
     await proof.start();
     const waiting = await proof.waitFor(
       "the published candidate waits for high-risk approval",
       async () =>
         (await proof.itemState()) === "awaiting_input" && proof.github.opened.length === 1,
     );
-    proof.expect(
-      "The installed adapter uses exactly one checks command",
-      commands === 1 && stages.length === 1,
-      { commands },
-    );
+    proof.expect("Rulecheck runs without a plugin, in exactly one checks command", commands === 1, {
+      commands,
+    });
     const pr = proof.github.opened[0];
     proof.expect(
       "Closeout passes with the original finding visible on the PR",

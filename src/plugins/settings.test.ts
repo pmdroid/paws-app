@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { z } from "zod";
 import {
   createFakeSettingsPlugin,
   createPluginRegistry,
@@ -12,6 +13,7 @@ import {
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from ".";
+import { pluginSettings } from "./settings-schema";
 
 const base = {
   kind: "agent-provider",
@@ -188,9 +190,24 @@ test("each form gets only its own settings, and runs get the workspace's", () =>
   expect(part("member")).toEqual(["language", "nickname"]);
   expect(part("repository")).toEqual(["label", "branch"]);
   const run = (values: Record<string, unknown>) =>
-    resolvePluginInputs(createPluginRegistry([{ definition }]), { "event-source:sample": values });
+    resolvePluginInputs(createPluginRegistry([{ definition }]), { "extension:sample": values });
   expect(run({ team: "core" })[0]!.values).toMatchObject({ team: "core", language: "en" });
   expect(() => run({ nickname: "Ada" })).toThrow("unknown setting");
+});
+
+test("an extension's form opens before its first required value is saved", () => {
+  const required = pluginSettings({
+    schemaVersion: 1,
+    scope: "workspace",
+    values: z.strictObject({ team: z.string().min(1).meta({ title: "Team" }) }),
+  });
+  const { definition } = createFakeSettingsPlugin();
+  const registry = createPluginRegistry([{ definition: { ...definition, settings: required } }]);
+  const read = (saved: Record<string, unknown>, mode: "run" | "settings" = "settings") =>
+    resolvePluginInputs(registry, saved, undefined, mode);
+  expect(read({})).toEqual([]);
+  expect(() => read({ "extension:sample": {} })).toThrow('Check "Team"');
+  expect(() => read({}, "run")).toThrow("invalid workspace configuration");
 });
 
 test("a check with settings still has its own rules for what the Closeout policy passes to it", () => {
