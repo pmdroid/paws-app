@@ -15,6 +15,7 @@ import {
   laneCiFailureTimeSteps,
   leaveMergeQueueSteps,
   markMergeQueueNotifiedSteps,
+  mergeExecutionSteps,
   mergeQueuePositionSteps,
   mergeStopRequestedSteps,
   pendingChangeRequestsSteps,
@@ -634,6 +635,7 @@ export async function mergeThroughGitHubQueue(
   };
   const act = actHere(store, caps, (q) => askDeliverySteps(q, MERGE_EXECUTION, entry, caps.now()));
   const unknown = (reason: string) => act.end({ later: caps.now() + LOOK_MS, reason });
+  const before = await store.run((q) => mergeExecutionSteps(q, item.id));
   const result = await mergeThroughHostQueue(lane, head, {
     queued: watch.queued,
     ...(cache ? { cache } : {}),
@@ -658,6 +660,7 @@ export async function mergeThroughGitHubQueue(
   });
   if (!result) return pendingMergeOutcome();
   const lost = sent && result.outcome === "unreadable";
+  let late = false;
   if (lost) await unknown(PENDING_MERGE);
   else {
     const { outcome } = result;
@@ -665,10 +668,10 @@ export async function mergeThroughGitHubQueue(
     const came: MergeCame = merged ? { merged, commit: result.sha } : { merged, outcome };
     await act.end({ result: came });
     if (outcome === "queued" && !sent)
-      await store.transaction((q) => sawInHostQueueSteps(q, entry, caps.now()));
+      late = !(await store.transaction((q) => sawInHostQueueSteps(q, entry, before, caps.now())));
   }
   if (await caps.stopped()) return { kind: "obsolete" };
-  if (lost) return pendingMergeOutcome();
+  if (lost || late) return pendingMergeOutcome();
   if (
     (result.outcome === "queued" || result.outcome === "merged") &&
     (await store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id)?.reason === "github_review"

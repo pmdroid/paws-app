@@ -2,8 +2,8 @@ import {
   getItemPullRequestSteps,
   getWorkItemRepositorySteps,
   getWorkItemSteps,
-  inHostQueue,
   leftHostQueueSteps,
+  mayBeInHostQueue,
   maybeInHostQueueSteps,
   mergeExecutionSteps,
   parkLeasedJob,
@@ -70,7 +70,7 @@ export async function leaveHostQueue(
 ): Promise<LeftQueue> {
   const call = await store.run((q) => mergeExecutionSteps(q, work));
   const left = await askQueue(store, "leave", hostOf, { work, repository, number }, signal);
-  if (left.state !== "queued" && inHostQueue(call) && call.input.number === number)
+  if (left.state !== "queued" && call && mayBeInHostQueue(call) && call.input.number === number)
     await store.run((q) => leftHostQueueSteps(q, call));
   return left;
 }
@@ -103,7 +103,7 @@ export async function hostPlace(
       bound: yield* getWorkItemRepositorySteps(q, item.id),
     };
   });
-  const sent = inHostQueue(call) ? call : null;
+  const sent = call && mayBeInHostQueue(call) ? call : null;
   let at: PullPlace | null = sent
     ? sent.input
     : pull && bound
@@ -120,7 +120,7 @@ export async function hostPlace(
     if (found.state !== "queued" && sent) await store.run((q) => leftHostQueueSteps(q, sent));
     if (found.state === "merged") return merged({ ...at, commit: found.commit });
     /* Why: Nobody has heard yet why the queue threw it out when the answer to the call got lost. */
-    const news = found.state === "removed" && sent?.result.looked;
+    const news = found.state === "removed" && sent?.result && "looked" in sent.result;
     if (found.state !== "queued" && !news) watch = undefined;
     else if (!watch?.queued) watch = { queued: true };
   }

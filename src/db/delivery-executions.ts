@@ -165,34 +165,44 @@ export function inHostQueue(
   return merge.result.outcome === "queued" && !merge.result.left;
 }
 
-const mayBeInHostQueue = (merge: MergeExecution): boolean =>
-  inHostQueue(merge) || (merge.state === "cancelled" && merge.input.queue === true);
-
-/* Security: Something said that the pull request went into the code host's merge queue, and the host didn't say yet that it is
- * out.
+/* Security: Something said that the pull request went into the code host's merge queue, or nobody saw how the call that adds it
+ * ended, and the host didn't say yet that it is out.
  */
+export const mayBeInHostQueue = (merge: MergeExecution): boolean =>
+  inHostQueue(merge) ||
+  (merge.state === "unclear" && merge.input.queue === true && !leftQueue(merge));
+
 export function* maybeInHostQueueSteps(q: Q, itemId: string, number: number): Steps<boolean> {
   const merge = yield* mergeExecutionSteps(q, itemId);
   return merge !== null && merge.input.number === number && mayBeInHostQueue(merge);
 }
 
+const leftQueue = (merge: MergeExecution | null): boolean =>
+  merge?.result != null && "left" in merge.result;
+
 /* Why: A person can put the pull request in as well. Without this record, nobody would take it out after a stop.
  * Invariant: Work that left the merge lane during the look gets its pull request taken out all the same.
+ * Security: `before` is what Paws knew before it asked the code host. False when the pull request merged or left the queue
+ * since then, so the answer is older than that and says nothing.
  */
 export function* sawInHostQueueSteps(
   q: Q,
   input: MergeInput & { queue: true },
+  before: MergeExecution | null,
   now: number,
-): Steps<void> {
+): Steps<boolean> {
   const item = yield* getWorkItemSteps(q, input.itemId, true);
   const merge = yield* mergeExecutionSteps(q, input.itemId);
-  if (!item || (merge && isOpenExecution(merge.state))) return;
+  if (!item || (merge && isOpenExecution(merge.state))) return false;
+  if (merge?.result?.merged && merge.input.number === input.number) return false;
+  if (leftQueue(merge) && !(leftQueue(before) && merge?.id === before?.id)) return false;
   if (!inHostQueue(merge) || merge.input.number !== input.number) {
     const id = yield* askDeliverySteps(q, MERGE_EXECUTION, input, now);
     const came: MergeCame = { merged: false, outcome: "queued", looked: true };
     yield* settleExecutionSteps(q, id, came, now);
   }
   if (item.state !== "merge_queue") yield* leaveHostQueueSteps(q, input.itemId, now);
+  return true;
 }
 
 export const leftHostQueueSteps = (q: Q, { id, result }: Pick<MergeExecution, "id" | "result">) =>

@@ -42,6 +42,7 @@ function settled(entry: QueueEntry): QueueMergeResult | null {
 export async function mergeThroughHostQueue(
   lane: StateLane,
   head: string,
+  /* Security: `queued` means that the pull request went into the queue and the code host didn't say that it is out. */
   options: { queued: boolean; cache?: QueueCache; beforeEnqueue(): Promise<AbortSignal> },
 ): Promise<QueueMergeResult> {
   if (await lane.isCancelled()) return CANCELLED;
@@ -55,7 +56,7 @@ export async function mergeThroughHostQueue(
     if (done) return done;
     if (options.queued && entry.value.state === "removed")
       return { outcome: "removed", removal: entry.value };
-  }
+  } else if (options.queued) return UNREAD;
   const read = await readState(lane, head);
   const { state, readiness } = read;
   if (readiness.outcome === "sha_moved")
