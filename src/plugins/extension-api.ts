@@ -10,6 +10,7 @@ import type {
   ToolCall,
   WorkParts,
 } from "./extension-parts";
+import type { ExtensionHelper } from "./helper";
 import type { ExtensionPage } from "./page";
 import type { Collection } from "./store";
 
@@ -160,6 +161,8 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   }>;
   data?: readonly Collection[];
   page?: ExtensionPage<N>;
+  /* Why: Reads one row with the model of the background helpers and answers a question about it. */
+  helper?: ExtensionHelper<N>;
 }>;
 
 export type CheckExtension<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> =

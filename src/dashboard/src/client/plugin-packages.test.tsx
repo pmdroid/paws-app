@@ -190,6 +190,7 @@ test("the check says what an extension does, and marks the tools that change thi
       skills: ["triage"],
       data: ["notes"],
       page: "Findings",
+      helper: { reads: "notes", tools: true },
     },
   );
   expect(text()).toContain("It checks finished work.");
@@ -198,6 +199,9 @@ test("the check says what an extension does, and marks the tools that change thi
   expect(text()).toContain("Skills for the coding agent: triage.");
   expect(text()).toContain("It keeps data in Paws: notes.");
   expect(text()).toContain("It adds the page “Findings”.");
+  expect(text()).toContain(
+    "The model of the background helpers reads its notes and uses the tools",
+  );
 });
 
 test("an admin installs a file, and the page says that it came from one", async () => {

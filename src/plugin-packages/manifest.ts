@@ -177,14 +177,14 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
 
 /* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
 function requireExtensionParts(manifest: PluginManifest) {
-  const { kind, id, needs, check, events, agent, data, page } = manifest;
+  const { kind, id, needs, check, events, agent, data, page, helper } = manifest;
   if (kind !== "extension") {
-    if (check || events || agent || data || page)
+    if (check || events || agent || data || page || helper)
       throw new PluginPackageError("Only an extension can declare a check, events or other parts.");
     return;
   }
   const problem = extensionPartsProblem(id, needs, check !== undefined, {
-    ...{ events, agent, data, page },
+    ...{ events, agent, data, page, helper },
   });
   if (problem) throw new PluginPackageError(problem);
 }

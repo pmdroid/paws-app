@@ -894,6 +894,14 @@ export type * from "./extension-api";
 export type * from "./extension-parts";
 export { extension } from "./extension";
 export {
+  helper,
+  type Answered,
+  type ExtensionHelper,
+  type HelperPart,
+  type HelperQuestion,
+  type HelperStart,
+} from "./helper";
+export {
   button,
   page,
   type ExtensionPage,

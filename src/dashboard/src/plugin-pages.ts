@@ -40,6 +40,8 @@ export type PluginPage = PluginPageLink & {
 };
 
 export type PluginWork = { key: string; title: string };
+/* Why: What the row's page says about the helper that read the row last. A person can start a stopped one again. */
+export type PluginPageHelper = { state: "running" | "stopped"; message: string };
 export type PluginPageRow = {
   id: number;
   revision: number;
@@ -52,6 +54,7 @@ export type PluginPageRow = {
   /* Security: The work that a value names, by field. Null says that this person may not see it. */
   work: Record<string, PluginWork | null>;
   items: PluginWork[];
+  helper: PluginPageHelper | null;
   /* Why: The IDs of the buttons that fit the row as it is now. */
   buttons: string[];
 };

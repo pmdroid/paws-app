@@ -33,12 +33,15 @@ import { HostToolDefinitionsSchema } from "../runner-protocol";
 import { bindingName, type PluginAdministration } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
 import { bounded } from "./bounded";
+import { createHelperRunner } from "./helper-run";
 import { branchFacts, createEvents, type BranchFacts } from "./events";
 import { createOwnExtensions, type CreateIssue } from "./own";
 import { branchEvent, choosesPlugin, createOwnEvents, type OwnEvent } from "./own-events";
 import { createOwnTools, toolAnswer, toolDescription, type OwnTools } from "./own-tools";
 
 export { bounded } from "./bounded";
+export { createHelperRunner } from "./helper-run";
+export { PLUGIN_HELPER_JOB, startHelperRun, type HelperStop } from "./helper-start";
 export { createPluginIssues } from "./issues";
 export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
 export type { OwnEvent } from "./own-events";
@@ -583,8 +586,14 @@ export function createExtensions(
   const events = createOwnEvents(store, own);
   const ownTools = createOwnTools(store, own);
   let current = extensionsOf(store, dir, plugins, ownTools);
+  const runHelper = createHelperRunner({
+    host: { store, secretsDir: dir },
+    own,
+    tools: (...input) => current.forHelper(...input),
+  });
   return {
     own,
+    runHelper,
     get checks() {
       return current.checks;
     },

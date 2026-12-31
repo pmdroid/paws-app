@@ -1,5 +1,6 @@
 import type { PluginField, PluginPage, PluginPageProblem, PluginPageRow } from "../dashboard";
 import {
+  latestHelperRunsSteps,
   pluginPageCountSteps,
   pluginPageRowsSteps,
   trackerHostsSteps,
@@ -16,6 +17,7 @@ import type { OwnExtensions } from "../extensions";
 import { fieldKind, type InstalledExtension } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
 import { pluginAddress, type ExtensionPage, type PageButton } from "../plugins";
+import { helperView } from "./helper";
 
 const AT_ONCE = 50;
 const LIST_TEXT = 300;
@@ -196,6 +198,10 @@ export function* rowViewsSteps(
     [...new Set([...every("work"), ...rows.flatMap(({ itemIds }) => itemIds)])],
     keys,
   );
+  const runs = yield* latestHelperRunsSteps(
+    q,
+    installed.extension.helper ? rows.map(({ id }) => id) : [],
+  );
   const own = installed.extension.definition.hosts ?? [];
   const others = every("link").flatMap((value) =>
     URL.canParse(value) && !own.includes(new URL(value).host) ? [new URL(value).host] : [],
@@ -225,6 +231,7 @@ export function* rowViewsSteps(
       ...{ id: row.id, revision: row.revision, repository: row.scope || null },
       ...{ createdAt: row.createdAt, updatedAt: row.updatedAt, ...shape },
       items: row.itemIds.flatMap((id) => work.get(id) ?? []),
+      helper: helperView(runs.get(row.id), row),
       buttons: view.buttons.flatMap(({ id }) => (fits(page.buttons![id]!, row) ? [id] : [])),
     };
   });

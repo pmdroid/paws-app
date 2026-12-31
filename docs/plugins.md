@@ -720,6 +720,52 @@ A row opens with all its values, the linked work and its history. The address ho
 
 The row's history shows who pressed what, and for 180 days. The audit history of the workspace has each press too.
 
+### Let a helper read a row
+
+An extension with data can have a helper: the workspace's [background helper](configuration.md#background-helpers) model reads one row, looks things up if it needs to, and gives an answer in the shape you ask for. It runs in the background, without an agent or a VM.
+
+```ts
+import { extension, helper } from "@pmdroid/paws-plugin";
+
+const needs = ["data", "helper"] as const;
+
+export default () =>
+  extension({
+    definition: { /* … */ needs },
+    data: [findings],
+    helper: helper(needs, {
+      reads: findings,
+      tools: true,
+      answer: z.strictObject({
+        severity: z.enum(["high", "low"]),
+        note: z.string().max(1000),
+      }),
+      ask: async (paws, row) => ({
+        task: "Say how bad this finding is, and why.",
+        data: row.value.text,
+      }),
+      save: (paws, { answer, change }) => change(answer),
+    }),
+    on: {
+      "review.completed": async (paws, event) => {
+        for (const finding of event.findings) {
+          await paws.data.add(findings, finding.key, toFinding(finding));
+          await paws.helper.start({ key: finding.key });
+        }
+      },
+    },
+  });
+```
+
+- `task` is what the model has to do, in your words. Put everything that someone else wrote into `data`. Paws marks it as a quote and takes out email addresses, phone numbers and keys.
+- With `tools: true` the model can use the tools of each MCP server that has the role `helper`. See [Connect a read-only MCP server](#connect-a-read-only-mcp-server). The model picks from these tools only.
+- `save` runs only when the answer fits `answer`. `change` writes only this row, and only if it hasn't changed since the helper started.
+- `start` returns `queued`, `running` when this row already has a helper, `off` when the workspace has no helper model, or `limit`.
+- A run has 3 minutes, 8 rounds of questions, 12 tool calls and 150,000 tokens. A plugin has 20 runs a day in each workspace, counted in UTC. The tokens count toward the monthly limit of the background helpers.
+- The row on your page says when a helper reads it and why one stopped, with **Try again** for everyone who may open the row. You don't need a button for it.
+
+Before the install, admins read that the plugin uses the background helper model, which collection it reads and whether it uses the tools of MCP servers.
+
 ### Add buttons, presets and links
 
 `pluginSettings()` also takes these parts of the page. Name each site that they open in the definition's `hosts`:

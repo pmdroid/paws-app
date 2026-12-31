@@ -1,4 +1,5 @@
 import type { HostCheck, JsonValue } from "./api";
+import type { HelperPart } from "./helper";
 import type { DataPart } from "./store";
 
 /* Invariant: What every part of an extension gets, besides the needs that it declares. */
@@ -28,6 +29,7 @@ export interface IssuesPart {
 export interface WorkParts {
   data: DataPart;
   issues: IssuesPart;
+  helper: HelperPart;
 }
 
 export type EventMeta = Readonly<{ id: string; at: number; attempt: number }>;
