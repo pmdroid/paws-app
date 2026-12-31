@@ -1415,6 +1415,13 @@ test("the MCP ask without a client name, and a client name that tries to leave i
   expect(detail("Probe", "PIECE")).toBe(
     `This work comes from work that an external agent added through “Probe”. ${approve}`,
   );
+  const plugin = { itemId: "ENG-106", plugin: "triage" };
+  expect(outsideRiskAskDetail(plugin, "ENG-106", heads.s)).toBe(
+    `This work was added by the plugin “triage”. ${approve}`,
+  );
+  expect(outsideRiskAskDetail(plugin, "PIECE", heads.s)).toBe(
+    `This work comes from work that the plugin “triage” added. ${approve}`,
+  );
   expect(outsideRiskAskDetail("unknown", "PIECE", heads.s)).toBe(
     `Paws can't tell where this work comes from. ${approve}`,
   );

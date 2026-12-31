@@ -126,6 +126,40 @@ export const pluginPagePress = pgTable(
   ],
 );
 
+/* Invariant: One run of a plugin's helper model for one row as it was then. It never holds the row's text or the answer. */
+export const pluginHelperRun = pgTable(
+  "plugin_helper_run",
+  {
+    id: text().primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    package: text().notNull(),
+    plugin: text().notNull(),
+    /* Why: No foreign key, so a plugin can't get more runs a day by removing its rows. */
+    rowId: bigint("row_id", { mode: "number" }).notNull(),
+    revision: integer().notNull(),
+    state: text().$type<"queued" | "running" | "done" | "stopped">().notNull(),
+    reason: text(),
+    tokens: integer().default(0).notNull(),
+    /* Why: Null when a limit or a switch stopped the run before it began. */
+    jobId: bigint("job_id", { mode: "number" }),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    endedAt: bigint("ended_at", { mode: "number" }),
+  },
+  (table) => [
+    index("plugin_helper_run_row").on(table.rowId, table.createdAt),
+    index("plugin_helper_run_day").on(
+      table.workspaceId,
+      table.package,
+      table.plugin,
+      table.createdAt,
+    ),
+    index("plugin_helper_run_created").on(table.createdAt),
+    check("plugin_helper_run_state", sql`state IN ('queued','running','done','stopped')`),
+  ],
+);
+
 /* Invariant: One call of a tool that changes something. The start is saved before the call and the answer after it. */
 export const pluginCall = pgTable(
   "plugin_call",

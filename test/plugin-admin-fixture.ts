@@ -8,6 +8,8 @@ import { fakeVmProvider } from "./fake-vm-provider";
 export async function pluginFixture(
   packages?: PluginAdministration["packages"],
   inspectRepository?: PluginAdministration["inspectRepository"],
+  more: readonly PluginInstallation[] = [],
+  answers: Pick<PluginAdministration, "helpersReady" | "entryTools"> = {},
 ) {
   const fake = fakeVmProvider();
   const definition = definePlugin({
@@ -32,12 +34,13 @@ export async function pluginFixture(
       ],
     },
   });
-  const installations: PluginInstallation[] = [{ definition }];
+  const installations: PluginInstallation[] = [{ definition }, ...more];
   const site = await startDashboardFixture({
     agentSettings: true,
     plugins: (db) => ({
       installations,
       packages,
+      ...answers,
       inspectRepository,
       forWorkspace: (id, stopped = []) =>
         pluginSettings(db, async () => id, { installations: [...installations, ...stopped] }),

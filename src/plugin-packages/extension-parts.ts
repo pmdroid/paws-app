@@ -28,6 +28,8 @@ const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   ...CHECK_NEEDS,
   data: true,
   issues: true,
+  helper: true,
+  start: true,
   "tools.write": true,
 };
 
@@ -145,18 +147,22 @@ export const ExtensionManifest = {
         .optional(),
     })
     .optional(),
+  helper: z.strictObject({ reads: z.string(), tools: z.literal(true).optional() }).optional(),
+  request: z.literal(true).optional(),
 };
 const Parts = z.strictObject(ExtensionManifest);
 export type ExtensionManifestParts = z.infer<typeof Parts>;
 
-export type FieldKind = "text" | "choice" | "boolean" | "number" | "time" | "link" | "work";
+const SHOWN_AS = ["time", "link", "work", "repository"] as const;
+export type FieldKind = "text" | "choice" | "boolean" | "number" | (typeof SHOWN_AS)[number];
 type Field = Readonly<Record<string, unknown>>;
 
 /* Why: The one place that says how a value is shown and drawn in a form. Null is a value that a page can't show. */
 export function fieldKind(value: unknown): FieldKind | null {
   if (typeof value !== "object" || value === null) return null;
   const { type, shows, enum: choices, oneOf } = value as Field;
-  if (shows === "time" || shows === "link" || shows === "work") return shows;
+  const as = SHOWN_AS.find((one) => one === shows);
+  if (as) return as;
   if (Array.isArray(choices) || Array.isArray(oneOf)) return "choice";
   if (type === "string") return "text";
   if (type === "boolean") return "boolean";
@@ -205,18 +211,23 @@ export function extensionPartsProblem(
   id: string,
   needs: readonly string[],
   hasCheck: boolean,
-  { events, agent, data, page }: ExtensionManifestParts,
+  { events, agent, data, page, helper, request }: ExtensionManifestParts,
 ): string | null {
   const unknown = needs.filter((need) => !Object.hasOwn(NEEDS, need));
   if (unknown.length || new Set(needs).size !== needs.length)
     return `An extension can only need ${Object.keys(NEEDS).join(", ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`;
   const tools = agent?.tools ?? [];
-  if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !data && !page)
+  const other = data ?? page ?? helper ?? request;
+  if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !other)
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
     return `Only a check can use ${new Intl.ListFormat("en").format(Object.keys(CHECK_NEEDS))}.`;
   if (needs.includes("data") !== (data !== undefined))
     return "An extension that keeps data needs data and lists its collections, both or neither.";
+  if (needs.includes("helper") !== (helper !== undefined))
+    return "An extension that asks a helper model needs helper and says what it reads, both or neither.";
+  if (needs.includes("start") && !page?.buttons?.length)
+    return "Only an extension with a button on its page can need start.";
   const changes = tools.some((tool) => tool.changes);
   if (changes !== needs.includes("tools.write"))
     return "An extension with a tool that changes something needs tools.write, and no other one does.";
@@ -224,6 +235,8 @@ export function extensionPartsProblem(
   if (long) return `The tool name ${id}__${long.name} is longer than 40 characters.`;
   const broken = data?.find((entry) => !isObject(entry.schema) || !compiles(entry.schema));
   if (broken) return `The rows of "${broken.name}" need a strict object as their schema.`;
+  if (helper && !data?.some(({ name }) => name === helper.reads))
+    return `Its helper reads "${helper.reads}", which isn't one of its collections.`;
   if (!page) return null;
   const shown = data?.find(({ name }) => name === page.shows);
   return shown
@@ -237,23 +250,25 @@ const others = (value: Readonly<Record<string, unknown>>, known: readonly string
   Object.keys(value).filter((name) => !known.includes(name));
 
 const HOLDS: Readonly<Record<string, readonly string[]>> = {
-  "The extension": ["definition", "check", "on", "agent", "data", "page"],
+  "The extension": ["definition", "check", "on", "agent", "data", "page", "helper", "request"],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
-    ...["configSchema", "settings", "hosts"],
+    ...["configSchema", "settings", "hosts", "worksWith"],
   ],
   "Its check": ["run"],
   "Its agent part": ["tools", "skills"],
+  "Its helper": ["reads", "tools", "answer", "ask", "save"],
 };
 
 /* Security: A part that Paws doesn't run must be refused. Otherwise an admin would think that it runs. */
 export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>): string | null {
-  const { definition, check, on, agent, data, page } = plugin;
+  const { definition, check, on, agent, data, page, helper, request } = plugin;
   const parts = { "The extension": plugin, "Its definition": definition };
   for (const [name, part] of Object.entries({
     ...parts,
     ...(check === undefined ? {} : { "Its check": check }),
     ...(agent === undefined ? {} : { "Its agent part": agent }),
+    ...(helper === undefined ? {} : { "Its helper": helper }),
   })) {
     if (!holds(part)) return `${name} isn't an object.`;
     const extra = others(part, HOLDS[name]!);
@@ -264,6 +279,15 @@ export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>)
     return "A check needs a configSchema, and an extension without a check has none.";
   if (check !== undefined && typeof (check as { run?: unknown }).run !== "function")
     return "Its check has no function run.";
+  if (helper !== undefined) {
+    const { answer, ask, save } = helper as Readonly<Record<string, unknown>>;
+    if (!holds(answer) || !isObject(answer) || !compiles(answer))
+      return "Its helper needs a strict object as the schema of its answer.";
+    if (typeof ask !== "function" || typeof save !== "function")
+      return "Its helper needs the functions ask and save.";
+  }
+  if (request !== undefined && typeof request !== "function")
+    return "Its request isn't a function.";
   if (on !== undefined) {
     if (!holds(on)) return "Its events aren't an object.";
     const odd = Object.keys(on).find(
@@ -306,7 +330,14 @@ export const skillFiles = (files: string | Readonly<Record<string, string>>) =>
   typeof files === "string" ? { "SKILL.md": files } : files;
 
 /* Invariant: The manifest's words for the parts that the code holds. Building writes them, and loading compares them. */
-export function partsOfExtension({ on, agent, data, page }: Extension): ExtensionManifestParts {
+export function partsOfExtension({
+  on,
+  agent,
+  data,
+  page,
+  helper,
+  request,
+}: Extension): ExtensionManifestParts {
   const { tools = {}, skills = {} } = agent ?? {};
   const { buttons, ...rest } = page ?? {};
   const parts = {
@@ -352,6 +383,8 @@ export function partsOfExtension({ on, agent, data, page }: Extension): Extensio
           },
         }
       : {}),
+    ...(helper ? { helper: { reads: helper.reads, tools: helper.tools } } : {}),
+    ...(request ? { request: true } : {}),
   };
   // Why: The manifest is JSON, so a key without a value must not make the two differ.
   return JSON.parse(JSON.stringify(parts));

@@ -147,6 +147,7 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
           ...(definition.tools ? { tools: definition.tools } : {}),
           ...(definition.settings ? { settings: definition.settings } : {}),
           ...(definition.hosts?.length ? { hosts: definition.hosts } : {}),
+          ...(definition.worksWith ? { worksWith: definition.worksWith } : {}),
           entry: "plugin.js",
           sha256: sha256(code),
         }),

@@ -69,7 +69,7 @@ export function createSettingsMounts(
       const pluginRoot = document.querySelector<HTMLElement>("#plugin-page");
       if (pluginRoot) mountPluginPage(pluginRoot, engine, open, summary);
       const packageRoot = document.querySelector<HTMLElement>("#plugin-packages");
-      if (packageRoot) mountPluginPackages(packageRoot, engine, summary);
+      if (packageRoot) mountPluginPackages(packageRoot, engine, open, summary);
       const experimentalRoot = document.querySelector<HTMLElement>("#experimental-settings");
       if (experimentalRoot) experimentalSettings.mount(experimentalRoot, engine);
       notebooks.mount(document.querySelector<HTMLElement>("#notebooks-page"), engine);

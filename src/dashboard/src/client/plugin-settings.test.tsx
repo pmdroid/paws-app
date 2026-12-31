@@ -72,6 +72,7 @@ type Page = typeof harbor & {
   defaultProvider?: { current: string; choices: { id: string; label: string }[] };
   ownSettings?: boolean;
   repository?: object;
+  worksWith?: object[];
 };
 let window: Window;
 let entries: Page[];
@@ -81,6 +82,7 @@ let log: object[];
 let opened: string[];
 let calls: { method: string; path: string; body: unknown }[];
 let refusal: string | null;
+let packages: object;
 let rowAnswer: { status: number; body: object };
 
 beforeEach(() => {
@@ -90,6 +92,7 @@ beforeEach(() => {
     host[name] = name === "window" ? window : (window as unknown as Record<string, unknown>)[name];
   }
   entries = [harbor];
+  packages = {};
   calls = [];
   refusal = null;
   switches = undefined;
@@ -147,6 +150,7 @@ beforeEach(() => {
       return Response.json({
         ...{ canInstall: true, stops: "at_restart" },
         plugins: [{ package: "@acme/paws-harbor", rows: 1200 }],
+        ...packages,
       });
     if (pathname === "/api/settings/probes/collect")
       return Response.json(rowAnswer.body, { status: rowAnswer.status });
@@ -316,6 +320,124 @@ test("a VM provider's page connects, replaces and removes its key", async () => 
     { method: "DELETE", path: "/api/settings/plugins", body: { id, slot: "token", version: 1 } },
   ]);
   expect(calls.some(({ path }) => path === "/api/settings/vm-providers")).toBe(false);
+});
+
+const LOGS = "agent-tool:logs";
+const line = (state: string, more: object = {}) => ({
+  ...{ key: `${LOGS}#eu`, with: LOGS, label: "Logs", for: "Reads the logs." },
+  ...{ optional: true, skipped: false, state, ...more },
+});
+const lineOf = (key = `${LOGS}#eu`) => document.querySelector(`[data-work-line="${key}"]`)!;
+const steps = () =>
+  [...lineOf().querySelectorAll("a, button")].map((step) => [
+    step.textContent,
+    step.getAttribute("href"),
+  ]);
+
+test("the checklist offers one step per line, and a skipped line can come back", async () => {
+  const page = `/workspace/plugins/agent-tool/logs`;
+  const cases: [object, (string | null)[][], string][] = [
+    [line("ready"), [], "Ready"],
+    [line("key", { text: "Save the key." }), [["Add the key", page]], "Save the key."],
+    [line("change", { text: "Choose a tool." }), [["Open", page]], "Choose a tool."],
+    [line("unfit", { text: "The list is full." }), [["Open", page]], "The list is full."],
+    [line("test"), [["Test", null]], "Optional."],
+    [line("helpers", { optional: false }), [["Set up helpers", "/workspace/helpers"]], "Needed."],
+    [line("restart"), [], "Installed. Starts after a restart."],
+  ];
+  for (const [one, wanted, said] of cases) {
+    entries = [{ ...harbor, worksWith: [one] }];
+    await open();
+    expect(steps().filter(([label]) => label !== "Skip")).toEqual(wanted);
+    expect(document.querySelector("[data-works-with]")!.textContent).toContain(said);
+    await unmountReactRoots();
+  }
+  entries = [{ ...harbor, worksWith: [line("test", { skipped: true })] }];
+  await open();
+  expect(steps()).toEqual([["Bring back", null]]);
+  entries = [{ ...harbor, worksWith: [line("test")] }];
+  button("Bring back")!.click();
+  await waitFor(() => button("Skip") !== undefined, { what: "the line" });
+  expect(puts()).toEqual([{ id: harbor.id, line: `${LOGS}#eu`, skipped: false }]);
+});
+
+test("the checklist installs, turns on and tests the other plugin only on a press", async () => {
+  const logs = { ...{ id: "logs", kind: "agent-tool", label: "Logs" }, package: "@acme/paws-logs" };
+  packages = { moved: [], available: [{ ...logs, version: "1.0.0", source: "clone" }] };
+  switches = { revision: 7, entries: [{ id: LOGS, label: "Logs", enabled: false }] };
+  entries = [{ ...harbor, worksWith: [line("install")] }];
+  await open();
+  await waitFor(() => button("Install") !== undefined, { what: "its package" });
+  expect(calls.every(({ method }) => method === "GET")).toBe(true);
+  entries = [{ ...harbor, worksWith: [line("turn_on")] }];
+  button("Install")!.click();
+  await waitFor(() => button("Turn on") !== undefined, { what: "the next step" });
+  entries = [{ ...harbor, worksWith: [line("test")] }];
+  button("Turn on")!.click();
+  await waitFor(() => button("Test") !== undefined, { what: "the test" });
+  entries = [{ ...harbor, worksWith: [line("ready")] }];
+  button("Test")!.click();
+  await waitFor(() => steps().length === 0, { what: "a ready line" });
+  expect(calls.filter(({ method }) => method !== "GET")).toEqual([
+    {
+      ...{ method: "POST", path: "/api/settings/plugin-packages" },
+      body: { package: "@acme/paws-logs", source: "clone" },
+    },
+    {
+      ...{ method: "PUT", path: "/api/settings/plugins" },
+      body: { id: LOGS, enabled: true, expectedRevision: 7 },
+    },
+    { method: "POST", path: "/api/settings/plugins", body: { id: LOGS } },
+  ]);
+});
+
+test("a plugin without a known package says to install it from a file", async () => {
+  packages = { moved: [], available: [] };
+  entries = [{ ...harbor, worksWith: [line("install")] }];
+  await open();
+  await shows("Paws knows no package for it");
+  expect(button("Install")).toBeUndefined();
+});
+
+test("Add fills in the entry once, keeps the others, and only Save settings saves it", async () => {
+  const eu = { id: "eu", url: "https://eu.logs.example" };
+  const us = { id: "us", url: "https://us.logs.example" };
+  const servers = {
+    type: "array",
+    items: { type: "object", properties: { id: { type: "string" }, url: { type: "string" } } },
+  };
+  const logs = {
+    ...{ ...harbor, id: LOGS, label: "Logs", workspace: { servers: [us] }, defaults: {} },
+    ...{ secrets: [], schema: { type: "object", properties: { servers } } },
+  } as unknown as Page;
+  const asking = {
+    ...harbor,
+    worksWith: [line("add", { add: { list: "servers", value: eu } })],
+  };
+  entries = [asking, logs];
+  await open();
+  const [label, href] = steps()[0] as [string, string];
+  expect(label).toBe("Add");
+  expect(href).toStartWith("/workspace/plugins/agent-tool/logs#add=");
+  expect(href).not.toContain("eu.logs.example");
+  await unmountReactRoots();
+
+  window.location.href = ENGINE + "/dashboard" + href;
+  await open(LOGS);
+  await shows("Filled in “eu” for Harbor Cloud.");
+  expect(window.location.hash).toBe("");
+  expect(puts()).toEqual([]);
+  button("Save settings")!.click();
+  await waitFor(() => puts().length === 1, { what: "the save" });
+  expect(puts()[0]).toMatchObject({ id: LOGS, values: { servers: [us, eu] } });
+  await unmountReactRoots();
+
+  // Why: The same link again, once the entry is there.
+  entries = [{ ...asking, worksWith: [line("key", { text: "Save the key of “eu”." })] }, logs];
+  window.location.href = ENGINE + "/dashboard" + href;
+  await open(LOGS);
+  await shows("Save the key of “eu”.");
+  expect(button("Save settings")).toBeUndefined();
 });
 
 const states: [State, Partial<Page>, string][] = [

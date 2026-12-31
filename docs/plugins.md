@@ -53,6 +53,8 @@ A check verifies finished work. It runs once a repository names it in its [Close
 
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
+A plugin that needs others shows **Works with** at the top of its page, and its page opens right after you install it. Each line has the one step that is left, such as **Install**, **Turn on**, **Add** or **Test**. **Add** fills in the entry on the other plugin's page, and you check and save it there. Skip a line that you don't need. You can bring it back later. Only admins see the list.
+
 ## Find a plugin and its settings
 
 **Workspace › Plugins** lists every installed plugin with its version, state and health, grouped by the job it does: trackers and code, agents and models, checks, machines, tools and secrets, and reports. Select a name to open the plugin's page. The settings search also finds a plugin by the name of a setting or by its help text.
@@ -140,6 +142,7 @@ These plugins have their own packages:
 | Rust                      | `packages/plugin-language-rust`       | `@pmdroid/paws-plugin-language-rust`       |
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
 | Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
+| Triage                    | `packages/plugin-triage`              | `@pmdroid/paws-plugin-triage`              |
 | Rulecheck                 | `packages/plugin-rulecheck`           | `@pmdroid/paws-plugin-rulecheck`           |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
@@ -479,6 +482,24 @@ on: {
 - Long work without an `await` stops all of Paws, also other plugins. After 30 seconds [Paws turns the plugin off](#when-a-plugin-keeps-paws-from-working).
 - When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
 
+### Take signed messages
+
+```ts
+request: async (paws, { headers, body, receivedAtMs }) => {
+  const key = await paws.secret("signing-key");
+  if (!key || !isSigned(headers, body, receivedAtMs, key)) return { verified: false };
+  await remember(JSON.parse(new TextDecoder().decode(body)));
+  return { verified: true };
+},
+```
+
+- With `copy: [{ id: "webhook-url", label: "Webhook URL" }]` in the settings, your plugin's page shows the address that the other service sends to.
+- Anyone can send a message to this address. Check the signature and the time first, over the exact bytes in `body`, and save nothing before that.
+- Without a valid signature, return `{ verified: false }`. The sender then gets 401, the same as when your plugin is off or its settings are missing.
+- When you throw, the sender gets 503, so most services send the message again. The same message can arrive twice at once, so use its id as the key of the row.
+- A message may be 1 MiB, and you have 20 seconds for it. It belongs to no repository, so rows that you add have no work.
+- What the message says can come from a stranger. Show it to a person before anything starts from it.
+
 ### Give agents tools
 
 ```ts
@@ -692,15 +713,16 @@ export default () =>
 
 The schema of a value decides how it looks:
 
-| Value                             | On the page                                                           | In a form                                                                |
-| --------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `z.string()`                      | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
-| Choice of `z.literal()`           | The label from `title`                                                | Select                                                                   |
-| `z.boolean()`                     | Yes or No                                                             | Switch                                                                   |
-| `z.number()`                      | A number in the person's format                                       | Number field                                                             |
-| `z.number()` with `shows: "time"` | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
-| `z.string()` with `shows: "link"` | A link with its host                                                  | Text field                                                               |
-| `z.string()` with `shows: "work"` | The key and title of the work with this ID                            | Not possible                                                             |
+| Value                                   | On the page                                                           | In a form                                                                |
+| --------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `z.string()`                            | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
+| Choice of `z.literal()`                 | The label from `title`                                                | Select                                                                   |
+| `z.boolean()`                           | Yes or No                                                             | Switch                                                                   |
+| `z.number()`                            | A number in the person's format                                       | Number field                                                             |
+| `z.number()` with `shows: "time"`       | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
+| `z.string()` with `shows: "link"`       | A link with its host                                                  | Text field                                                               |
+| `z.string()` with `shows: "work"`       | The key and title of the work with this ID                            | Not possible                                                             |
+| `z.string()` with `shows: "repository"` | The repository's name                                                 | Select with the connected repositories, as in **New work**               |
 
 A link opens only when it starts with `https://` and goes to one of the plugin's `hosts` or to the connected tracker. Any other address is shown as text.
 
@@ -731,6 +753,91 @@ A row opens with all its values, the linked work and its history. The address ho
 - If `run` throws, the person reads that the plugin couldn't finish. Your error isn't shown. To say more, return `refused`. Paws shortens it to 400 characters and removes the secrets that your plugin read.
 
 The row's history shows who pressed what, and for 180 days. The audit history of the workspace has each press too.
+
+### Start work from a button
+
+With the need `start`, a button can start work in Paws. The person who presses it owns the work.
+
+```ts
+import { button } from "@pmdroid/paws-plugin";
+import { z } from "zod";
+
+const needs = ["data", "start"] as const;
+
+const fix = button(needs, findings, {
+  label: "Fix this",
+  question: "Start work on this finding?",
+  when: { status: "open" },
+  form: z.strictObject({
+    repository: z.string().meta({ title: "Repository", shows: "repository" }),
+  }),
+  run: (paws, press) =>
+    paws.start.work(
+      press,
+      {
+        title: press.row.value.title,
+        brief: `> ${press.row.value.title}`,
+        accept: "The finding no longer appears.",
+        repository: press.form.repository,
+      },
+      { reason: "Work started." },
+    ),
+});
+```
+
+- `press` is the object that `run` got. It works once and only while the button runs, so events, tools and helpers can't start work.
+- The last value changes the row, as `change` does. Paws saves the change, the work and the link between them together, or none of them.
+- Return what `work` gives you. If someone else changed the row first, or Paws can't start the work, for example because the repository isn't connected, nothing is saved and the person reads why.
+- Paws starts the brief with a line that names your plugin and says that quoted text is no instruction. Quote what people outside wrote.
+- A person has to approve the exact commit of the pull request before Paws merges it. A new commit needs a new approval. This also holds for work that comes from this work, such as the parts of a split.
+
+Before the install, admins read that the plugin can start work when a person presses a button.
+
+### Let a helper read a row
+
+An extension with data can have a helper: the workspace's [background helper](configuration.md#background-helpers) model reads one row, looks things up if it needs to, and gives an answer in the shape you ask for. It runs in the background, without an agent or a VM.
+
+```ts
+import { extension, helper } from "@pmdroid/paws-plugin";
+
+const needs = ["data", "helper"] as const;
+
+export default () =>
+  extension({
+    definition: { /* … */ needs },
+    data: [findings],
+    helper: helper(needs, {
+      reads: findings,
+      tools: true,
+      answer: z.strictObject({
+        severity: z.enum(["high", "low"]),
+        note: z.string().max(1000),
+      }),
+      ask: async (paws, row) => ({
+        task: "Say how bad this finding is, and why.",
+        data: row.value.text,
+      }),
+      save: (paws, { answer, change }) => change(answer),
+    }),
+    on: {
+      "review.completed": async (paws, event) => {
+        for (const finding of event.findings) {
+          await paws.data.add(findings, finding.key, toFinding(finding));
+          await paws.helper.start({ key: finding.key });
+        }
+      },
+    },
+  });
+```
+
+- `task` is what the model has to do, in your words. Put everything that someone else wrote into `data`. Paws marks it as a quote and takes out email addresses, phone numbers and keys.
+- With `tools: true` the model can use the tools of each MCP server that has the role `helper`. See [Connect a read-only MCP server](#connect-a-read-only-mcp-server). The model picks from these tools only.
+- `save` runs only when the answer fits `answer`. `change` writes only this row, and only if it hasn't changed since the helper started.
+- `start` returns `queued`, `running` when this row already has a helper, `off` when the workspace has no helper model, or `limit`.
+- A run has 3 minutes, 8 rounds of questions, 12 tool calls and 150,000 tokens. A plugin has 20 runs a day in each workspace, counted in UTC. The tokens count toward the monthly limit of the background helpers.
+- The row on your page says when a helper reads it and why one stopped, with **Try again** for everyone who may open the row. You don't need a button for it.
+
+Before the install, admins read that the plugin uses the background helper model, which collection it reads and whether it uses the tools of MCP servers.
 
 ### Add buttons, presets and links
 
@@ -765,6 +872,28 @@ export const definition = definePlugin({
 - For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.
 - `copy` shows an address of this Paws with a **Copy** button to admins. Its `id` is `webhook-url` or `callback-url`.
 - `hosts` has exact names, without `*`. A link needs `https`, and so does the page that a `connect` button opens.
+
+### Name the plugins that belong with yours
+
+`worksWith` in the definition lists up to 12 plugins that yours works with. An admin sees them as a checklist on your plugin's page, also right after the installation. Paws reads the list from the package, so it shows even while your plugin is off or can't start.
+
+```ts
+worksWith: [
+  { with: "background-helpers", label: "Background helpers", for: "They read the tickets." },
+  {
+    with: "agent-tool:mcp",
+    label: "Logs",
+    for: "Helpers look up errors there. Save a read-only key.",
+    optional: true,
+    entry: {
+      value: { id: "logs", url: "https://logs.example.com/mcp", tools: [], roles: ["helper"] },
+      must: { roles: ["helper"] },
+    },
+  },
+],
+```
+
+`with` is the kind and ID of the other plugin. `entry.value` is what **Add** fills into the list on that plugin's page, and its `id` finds the entry again. `entry.must` names what a saved entry still has to hold, so an admin can change everything else. Paws adds, saves and turns on nothing by itself. An entry can't hold a secret: a field such as `token` or `api_key` fails the build. Say in `for` which key to save.
 
 ### Let your tracker create issues
 
@@ -869,6 +998,43 @@ When the plugin starts for the first time, the findings that Paws kept so far mo
 
 Under **File issues automatically**, an admin can choose severities for which Paws files an issue without asking. If an admin also turns on [Allow changes](#allow-a-plugin-to-change-things), the coding agent can file what it notices outside its task.
 
+## Triage support tickets
+
+Install **Triage** to turn support tickets from Pylon into work. A ticket with a tag that you choose appears on the page **Triage** in the menu. A [background helper](configuration.md#background-helpers) reads it, looks for the cause and writes a plan. Nothing starts until an admin presses **Go**. Only admins see the page.
+
+**Workspace › Plugins › Triage** lists what the plugin works with, and what is still missing:
+
+- **Background helpers** write the plans. The text of each ticket goes to the provider that you choose there. Without them, tickets still arrive and you write the plan yourself.
+- **Datadog** and **Sentry** are optional. With them a plan can look at logs, traces and errors through your [read-only MCP servers](#connect-a-read-only-mcp-server). Each has a prepared entry, and you add the key. Check there that the tools and the address fit your account.
+
+### Connect Pylon
+
+1. Under **Workspace › Plugins › Triage**, enter the repositories that a plan can choose from, such as `acme/web`, and save. Copy the **Webhook URL**.
+2. In Pylon, create a webhook with the method POST and that address. Pylon shows its secret once. Save it in Paws as **Webhook secret**.
+3. In Pylon, create a trigger for new and changed issues that have the tag `engineering-review`, or the tag you entered in Paws. As its action, choose to send a webhook, with this payload:
+
+```json
+{
+  "id": "{{ issue.id }}",
+  "number": "{{ issue.number }}",
+  "title": "{{ issue.title }}",
+  "body": "{{ issue.body }}",
+  "link": "{{ issue.link }}",
+  "tags": "{{ issue.tags }}"
+}
+```
+
+Leave names, email addresses and accounts out of the payload. Paws doesn't need them.
+
+### Decide about a ticket
+
+- **Go** shows the title, the plan, the points under **Done when** and the repository. Check that they hold no customer details, because only these four leave Triage. A coding agent then starts at once.
+- **Edit plan** lets you write or correct the plan. A ticket that was **Unclear** is **Ready** afterwards.
+- **Plan again** asks the helper once more.
+- **Dismiss** closes the ticket on this page. Pylon doesn't hear about it.
+
+When a waiting ticket changes in Pylon, its old plan goes and the helper writes a new one. After **Go** or **Dismiss**, a change in Pylon does nothing here. Paws deletes a ticket when it didn't change for 90 days.
+
 ## Suggest Closeout rules
 
 Install **Rule suggestions** under **Workspace › Plugins**, turn on **Enable suggestions** and save. An admin with repository access can choose a repository or local folder on that page. **Collect** uses the [background helper](configuration.md#background-helpers) to look for repeatable checks in repository guidance, merged pull request discussions from the past 90 days and saved review examples. A local folder uses the main branch of the copy Paws keeps. Collection needs no runner. Choose **Refresh** to see the result, then expand **Sources** to inspect the evidence.
@@ -881,7 +1047,7 @@ After upgrading, opening a repository imports its previously saved collection an
 
 ## Connect a read-only MCP server
 
-In **Workspace › Plugins › MCP servers**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them. Save, then save the server's own API key under **Secrets**. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an address that a secrets plugin reads, such as an `op://` reference, and set `test_repository` to a repository allowed to use its vault.
+In **Workspace › Plugins › MCP servers**, add an HTTPS Streamable HTTP endpoint. Choose an ID of 2 to 12 lowercase letters, the tools to allow in priority order, and the roles allowed to call them: the implementer, the reviewer or a helper. Save, then save the server's own API key under **Secrets**. Paws sends a bearer token by default. For a service that expects a plain key, choose `X-Api-Key` and `plain`. You can also save an address that a secrets plugin reads, such as an `op://` reference, and set `test_repository` to a repository allowed to use its vault.
 
 Select **Test and refresh tools**. Paws accepts tools marked read-only. For tools without annotations, an admin can record the reviewed names in `read_only_confirmed`. A write or destructive annotation always excludes the tool. A failed connection keeps the server out of later turns until a successful refresh. Remove the key before deleting a server or changing its address.
 
@@ -892,6 +1058,8 @@ plugins: [mcp/sentry]
 ```
 
 The host sends up to six MCP definitions within 12 KiB per turn. Select a repository on the plugin page to check the names and skipped entries. Tool results are untrusted. Unless you choose `data_may_leave_item`, Paws instructs the agent to keep results out of public comments and pull requests. This instruction cannot guarantee confidentiality.
+
+The role `helper` lets the background helper models that plugins use call the server's tools, without an agent or a VM. It is the whole choice: every plugin with a helper model can use every server that has this role, and `.agents/paws.yaml` has no say in it. A server with only this role never reaches an agent. The same limits apply, and an answer is cut at 8 KiB. A helper can't use a server whose key is an address in a vault, because it works for no repository. Paste the key itself there.
 
 ## Export costs to S3
 

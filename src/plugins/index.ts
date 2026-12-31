@@ -22,6 +22,7 @@ import { PLUGIN_API_VERSION, PLUGIN_KINDS, type JsonValue, type PluginDefinition
 import { isPluginHost, pluginAddress } from "./plugin-host";
 import { misplacedConfigSchema, settingsPart, VM_KEY_SLOT, vmKeyOf } from "./settings";
 import { validSettings } from "./settings-check";
+import { worksWithProblem } from "./works-with";
 
 export { isPluginHost, pluginAddress } from "./plugin-host";
 export {
@@ -42,6 +43,7 @@ export {
 export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
 export { isPluginSettingsError } from "./settings-schema";
 export { validSettings } from "./settings-check";
+export { BACKGROUND_HELPERS, workLineKey, worksWithProblem, type WorksWith } from "./works-with";
 
 export {
   PLUGIN_API_VERSION,
@@ -149,6 +151,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       );
     if (definition.settings !== undefined && !validSettings(definition.settings))
       throw new Error(`Plugin "${name}" has invalid settings.`);
+    const unfit = worksWithProblem(definition.kind, definition.worksWith);
+    if (unfit) throw new Error(`Plugin "${name}": ${unfit}`);
     if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
       throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
     const stray = definition.settings?.links?.find(
@@ -376,6 +380,8 @@ export type * from "./stage-api";
 export type * from "./rulecheck-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
+export type { Answered, ExtensionHelper, HelperPart, HelperStart } from "./helper";
+export type { Plan, StartPart } from "./start";
 export { PAGE_ICONS, type ExtensionPage, type PageButton, type Press, type Pressed } from "./page";
 export type { Collection, DataPart, Removed, Row, Saved } from "./store";
 export { rulecheckRunner } from "../../packages/plugin-rulecheck/src/runner";

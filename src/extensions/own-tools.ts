@@ -33,10 +33,13 @@ const CALL_MS = 20_000;
 const CUT = "\n[Paws cut this answer because it was too long.]";
 
 /* Security: The one way for a plugin's answer to an agent. */
-export function toolAnswer(answer: ToolAnswer, secrets: readonly string[]): Answer {
+export function toolAnswer(
+  answer: ToolAnswer,
+  secrets: readonly string[],
+  most: number = HOST_TOOL_LIMITS.answerBytes,
+): Answer {
   const { text, isError } = typeof answer === "string" ? { text: answer } : answer;
   const bytes = Buffer.from(storable(redactAgentText(String(text), secrets)));
-  const most = HOST_TOOL_LIMITS.answerBytes;
   const kept = bytes.subarray(0, most - CUT.length).toString("utf8");
   return {
     text: bytes.length > most ? kept.replace(/\ufffd$/, "") + CUT : bytes.toString("utf8"),

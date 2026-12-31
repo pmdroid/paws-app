@@ -2,6 +2,7 @@ import { PLUGIN_PAGES_PATH, type PluginPageProblem } from "../dashboard";
 import { ContractBodyError, readBody, send, type RouteContract } from "../http-contract";
 import { JsonBodyError } from "../webhook-body";
 import { isWorkspaceAdmin } from "../workspace";
+import { askHelperAgain } from "./helper";
 import { pageContracts as routes } from "./http-contracts";
 import { pressButton, readRow, type PageAccess } from "./press";
 import { listPages, openPage, PageProblem, readRows, type PageOptions } from "./read";
@@ -25,10 +26,11 @@ export function createPluginPageRoute(options: PageOptions) {
     const { pathname } = url;
     if (pathname !== PLUGIN_PAGES_PATH && !pathname.startsWith(`${PLUGIN_PAGES_PATH}/`))
       return null;
-    const { workspaceId, role } = access.principal;
-    const reader = { workspaceId, admin: isWorkspaceAdmin(role), keys: access.sessionIds };
+    const { workspaceId, userId, role } = access.principal;
+    const admin = isWorkspaceAdmin(role);
+    const reader = { ...{ workspaceId, userId, admin }, keys: access.sessionIds };
     const parts = pathname.slice(PLUGIN_PAGES_PATH.length).split("/").slice(1);
-    const [plugin, rows, row] = parts;
+    const [plugin, rows, row, last] = parts;
     const answer = async (contract: RouteContract, method: string, body: () => Promise<object>) => {
       if (request.method !== method)
         return new Response(null, { status: 405, headers: { allow: method } });
@@ -56,6 +58,12 @@ export function createPluginPageRoute(options: PageOptions) {
       return answer(routes.row, "GET", async () =>
         readRow(options, await openPage(options, reader, plugin), reader, Number(row)),
       );
+    if (parts.length === 4 && last === "helper" && rows === "rows" && /^\d{1,15}$/.test(row!))
+      return answer(routes.helper, "POST", async () => {
+        const open = await openPage(options, reader, plugin);
+        await askHelperAgain(options, open, reader, access, Number(row));
+        return readRow(options, open, reader, Number(row));
+      });
     return Response.json({ error: "Not found." }, { status: 404 });
   };
 }

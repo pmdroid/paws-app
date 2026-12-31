@@ -39,6 +39,7 @@ const row = (
 ): PluginPageRow => ({
   ...{ id, revision: 1, repository: "acme/platform", links: {}, work: {} },
   ...{ createdAt: now - 30 * HOUR, updatedAt: now - 30 * HOUR },
+  helper: null,
   items: [{ key: "ENG-104", title: "Refund orders with a discount" }],
   ...{ values: { ...open, ...values }, buttons: pressable, ...patch },
 });
@@ -63,6 +64,9 @@ const rows = [
       ...{ review: "Agent", reason: "noticed", seen: now - 26 * HOUR },
     },
     ["again", "dismiss_unclear"],
+    {
+      helper: { state: "stopped", message: "The helper read more than one run may read." },
+    },
   ),
   row(
     4,
