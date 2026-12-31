@@ -1,4 +1,3 @@
-import { rulecheckRunner } from "../plugins";
 import { allowsParallel, runCommandBatches } from "./run/batches";
 import { journalCaught } from "../journal";
 import { createHash } from "node:crypto";
@@ -42,8 +41,8 @@ import {
   RULECHECK_REUSED,
   rulecheckPasses,
   runRulecheck,
-  type RulecheckResult,
 } from "./run/rulecheck";
+import { rulecheckRunner, type RulecheckResult } from "./run/rulecheck-tool";
 import { countEvidence, evidenceRequest, previewRequest } from "./evaluate/evaluate";
 import { publishedAtHead } from "./published";
 import { withSince } from "./since";

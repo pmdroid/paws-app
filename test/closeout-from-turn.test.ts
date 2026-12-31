@@ -186,6 +186,7 @@ test("checks combines in-turn commands, a probe and Rulecheck without repeating 
         decide: true,
         reportDir: repo.root,
         rulecheckMode: "enforce",
+        ownReport: () => true,
         async savedReport() {
           return report;
         },

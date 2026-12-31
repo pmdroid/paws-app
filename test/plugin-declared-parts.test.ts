@@ -2,25 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
-import ci from "../packages/plugin-ci-main/src/plugin";
 import { parquetExporter } from "../packages/plugin-cost-export/src/plugin";
 import mcp from "../packages/plugin-mcp/src/plugin";
-import { createFakeGitReader } from "../src/closeout-spec";
 import { pawsPaths } from "../src/config";
 import { costExportEnabled } from "../src/cost-export";
 import { sealSecret } from "../src/credentials";
 import { replaceSecretSteps, type Db } from "../src/db";
 import { createExtensions } from "../src/extensions";
 import { startPaws } from "../src/index";
-import {
-  definePlugin,
-  PLUGIN_API_VERSION,
-  type CodeHost,
-  type EventSource,
-  type SecretsProvider,
-} from "../src/plugins";
-import { readMirrorRepositoryConfig } from "../src/repository-config";
+import { definePlugin, PLUGIN_API_VERSION, type SecretsProvider } from "../src/plugins";
 import { bindingName } from "../src/settings";
+import { asInstalled } from "./extension-site";
 import { migratedHome, withHomeStore } from "./helpers";
 import { localEnv, openLocalPaws } from "./local-paws";
 import { scratchDirectory } from "./local/scratch";
@@ -35,7 +27,7 @@ afterEach(async () => {
 });
 
 const PLUGINS = "/api/settings/plugins";
-const MCP = "agent-tool:mcp";
+const MCP = "extension:mcp";
 const server = {
   id: "docs",
   url: "https://docs.acme.example/mcp",
@@ -43,7 +35,7 @@ const server = {
   roles: ["implementer"],
 };
 
-/* Why: Answers as an MCP server at every address but this machine's, and keeps the key that each request had. */
+/* Why: Answers as an MCP server at every address of acme.example, and keeps the key that each request had. */
 function fakeMcpServers() {
   const keys: { host: string; key: string | null }[] = [];
   const real = globalThis.fetch;
@@ -201,15 +193,17 @@ test("an MCP key, the 1Password token and the export setting work after a restar
     },
   };
   await withHomeStore(home, async (db) => {
-    const host = createExtensions(db, pawsPaths(home).secretsDir, [mcp(), onePassword]);
+    const host = createExtensions(db, pawsPaths(home).secretsDir, [onePassword], () => [
+      asInstalled(mcp()),
+    ]);
     const check = await host.checks.get(MCP)!(saved, new AbortController().signal, new Map());
     expect(check.state).toBe("working");
     expect(await costExportEnabled(db, parquetExporter)).toBe(true);
   });
-  expect(keys.at(-1)).toEqual({
-    host: "wiki.acme.example",
-    key: "Bearer team-token, op://team/wiki/key",
-  });
+  const wiki = "Bearer team-token, op://team/wiki/key";
+  expect(new Set(keys.map(({ host, key }) => `${host} ${key}`))).toEqual(
+    new Set(["docs.acme.example Bearer docs-key", `wiki.acme.example ${wiki}`]),
+  );
 }, 60_000);
 
 test("a server with a saved key keeps its address and its place, and a new ID needs its own key", async () => {
@@ -278,8 +272,8 @@ async function workspace() {
 }
 
 async function saveKey(db: Db, dir: string, key: string) {
-  const plugin = mcp();
-  await savePluginValues(db, plugin.definition, "workspace", { servers: [server] });
+  const plugin = asInstalled(mcp());
+  await savePluginValues(db, plugin.extension.definition, "workspace", { servers: [server] });
   const name = bindingName("workspace", MCP, "server-docs", "mcp-api-key");
   await db.run((q) => replaceSecretSteps(q, name, sealSecret(dir, name, key), 0));
   return plugin;
@@ -290,81 +284,22 @@ test("any secrets plugin reads the addresses it declares, and an unread address 
   const { db, dir } = await workspace();
   const plugin = await saveKey(db, dir, "vault://team/docs");
   const reader = vault({ "vault://team/docs": "docs-key" });
-  const check = async (plugins: Parameters<typeof createExtensions>[2]) =>
+  const check = async (...readers: SecretsProvider[]) =>
     (
-      await createExtensions(db, dir, plugins).checks.get(MCP)!(
+      await createExtensions(db, dir, readers, () => [plugin]).checks.get(MCP)!(
         "workspace",
         new AbortController().signal,
         new Map(),
       )
     ).state;
-  expect(await check([plugin])).toBe("limited");
+  expect(await check()).toBe("limited");
   // Why: Its settings were never saved, so the workspace doesn't use this plugin yet.
-  expect(await check([plugin, reader])).toBe("limited");
+  expect(await check(reader)).toBe("limited");
   await savePluginValues(db, reader.definition, "workspace", { on: true });
-  expect(await check([plugin, vault({})])).toBe("limited");
+  expect(await check(vault({}))).toBe("limited");
   expect(keys).toEqual([]);
-  expect(await check([plugin, reader])).toBe("working");
+  expect(await check(reader)).toBe("working");
   expect(new Set(keys.map(({ key }) => key))).toEqual(new Set(["Bearer docs-key"]));
-});
-
-test("a repository narrows the workspace's start and checks and never widens them", async () => {
-  const { db, dir } = await workspace();
-  const event = {
-    kind: "checks" as const,
-    repository: "acme/widgets",
-    commit: createFakeGitReader({}).commit,
-  };
-  const ready = <T>(value: T) => ({ state: "ready" as const, value });
-  const host = {
-    files: { resolve: async () => ready({ commit: event.commit }) },
-    checks: async () => ({ known: true, value: [] }),
-    repositories: async () => ready([{ id: event.repository, defaultBranch: "main" }]),
-  } as unknown as CodeHost;
-  const outcome = async (
-    values: { start: string; checks: string[] },
-    events: string,
-    change: Partial<EventSource> = {},
-    commit = event.commit,
-  ) => {
-    const seen: unknown[] = [];
-    const plugin: EventSource = {
-      ...ci(),
-      async codeHostEvent(context) {
-        const { start, checks } = (await context.settings()) as typeof values;
-        seen.push({ start, checks });
-        return [];
-      },
-      ...change,
-    };
-    await savePluginValues(db, plugin.definition, "workspace", { start_as: "admin", ...values });
-    const reader = createFakeGitReader({ ".agents/paws.yaml": `version: 1\nevents: ${events}` });
-    const file = await readMirrorRepositoryConfig("mirror", reader);
-    expect(file.error).toBeUndefined();
-    await createExtensions(db, dir, [plugin]).codeHostEvent(
-      "workspace",
-      event as never,
-      host,
-      async () => ({ ...file, mainCommit: commit }),
-    );
-    return seen;
-  };
-  const propose = { start: "propose", checks: ["build", "test"] };
-  expect(await outcome(propose, "{ ci_main_failed: { start: start } }")).toEqual([propose]);
-  expect(
-    await outcome(propose, "{ ci_main_failed: { start: start, checks: [test, deploy] } }"),
-  ).toEqual([{ start: "propose", checks: ["test"] }]);
-  expect(await outcome(propose, "{ ci_main_failed: { checks: [deploy] } }")).toEqual([]);
-
-  const start = { ...propose, start: "start" };
-  const narrower = "{ ci_main_failed: { start: propose, checks: [build] } }";
-  expect(await outcome(start, "{ ci_main_failed: {} }")).toEqual([start]);
-  expect(await outcome(start, narrower)).toEqual([{ start: "propose", checks: ["build"] }]);
-  // Why: Only the part that the plugin names counts, and only from the commit on the default branch.
-  expect(await outcome(start, narrower, { repositoryEvent: "nightly_failed" })).toEqual([start]);
-  expect(await outcome(start, narrower, { repositoryEvent: undefined })).toEqual([start]);
-  expect(await outcome(start, narrower, {}, "b".repeat(40))).toEqual([start]);
-  expect(await outcome(start, "{ nightly_failed: { start: propose } }")).toEqual([start]);
 });
 
 test("core names none of these plugins outside its list of shipped plugins", () => {
@@ -375,7 +310,9 @@ test("core names none of these plugins outside its list of shipped plugins", () 
       !file.startsWith(join("dashboard", "dist")) &&
       !/\.test\.tsx?$/.test(file) &&
       file !== join("plugins", "shipped.ts") &&
-      /agent-tool:mcp|secrets-provider:1password|ci-main/.test(
+      // Why: It names the kinds that these plugins had, to keep what a workspace saved for them.
+      file !== join("plugin-packages", "identity-moves.ts") &&
+      /(?:agent-tool|extension):mcp|secrets-provider:1password|ci-main/.test(
         readFileSync(join(root, file), "utf8"),
       ),
   );

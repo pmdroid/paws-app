@@ -153,8 +153,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       throw new Error(`Plugin "${name}" has invalid settings.`);
     const unfit = worksWithProblem(definition.kind, definition.worksWith);
     if (unfit) throw new Error(`Plugin "${name}": ${unfit}`);
-    if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
-      throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
+    if (definition.kind !== "extension" && definition.settings?.secrets?.some(({ per }) => per))
+      throw new Error(`Plugin "${name}" isn't an extension, so it can't have a secret per entry.`);
     const stray = definition.settings?.links?.find(
       ({ url }) => !pluginAddress(url, definition.hosts),
     );
@@ -377,14 +377,12 @@ export {
 } from "./shipped";
 export type { MovedPlugin } from "./shipped";
 export type * from "./stage-api";
-export type * from "./rulecheck-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
 export type { Answered, ExtensionHelper, HelperPart, HelperStart } from "./helper";
 export type { Plan, StartPart } from "./start";
 export { PAGE_ICONS, type ExtensionPage, type PageButton, type Press, type Pressed } from "./page";
 export type { Collection, DataPart, Removed, Row, Saved } from "./store";
-export { rulecheckRunner } from "../../packages/plugin-rulecheck/src/runner";
 export { KNOWN_VMS, knownVm } from "./known-vms";
 export { missingStageNeeds } from "./stage-needs";
 export type { SetupVmPlugin, VmProviderPlugin, VmSnapshots } from "./vm-api";

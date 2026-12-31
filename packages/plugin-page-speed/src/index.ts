@@ -1,10 +1,9 @@
 import { z } from "zod";
-import { optionsSchema, type StagePlugin, type VerifyVerdict } from "../../../src/plugins/api";
+import { optionsSchema, type CheckExtension, type Verdict } from "../../../src/plugins/api";
 import { version } from "../package.json";
 import { comparePage, parseSample, type Limits, type Sample } from "./measurements";
 
-const NEEDS = ["launchTrustedCandidate", "visitPages", "storeEvidence"] as const;
-type Need = (typeof NEEDS)[number];
+type PageSpeed = CheckExtension<["browser", "evidence"]>;
 
 const SCRIPT = `(async () => {
   let mainContentMs = null;
@@ -59,19 +58,19 @@ const options = z.strictObject({
   scriptGrowthPercent: z.number().min(0).optional().meta({ title: "Script growth percent" }),
   scriptGrowthBytes: z.int().min(0).optional().meta({ title: "Script growth bytes" }),
 });
-const blocked = (reason: string): VerifyVerdict => ({ kind: "blocked", reason });
+const blocked = (reason: string): Verdict => ({ kind: "blocked", reason });
 
-const pageSpeed: StagePlugin<Need> = {
-  definition: {
-    name: "page-speed",
-    kind: "stage",
-    apiVersion: 1,
-    implementationVersion: version,
-    needs: NEEDS,
-    configSchema: optionsSchema(options),
-  },
-  phase: "verify",
-  async run(input, context) {
+const definition: PageSpeed["definition"] = {
+  kind: "extension",
+  name: "page-speed",
+  apiVersion: 1,
+  implementationVersion: version,
+  needs: ["browser", "evidence"],
+  configSchema: optionsSchema(options),
+};
+
+const check: PageSpeed["check"] = {
+  async run(paws, input) {
     const config = input.config as z.output<typeof options>;
     const paths = config.paths;
     if (!Array.isArray(paths) || paths.length < 1 || paths.length > 16)
@@ -80,16 +79,15 @@ const pageSpeed: StagePlugin<Need> = {
       percent: config.scriptGrowthPercent ?? 10,
       bytes: config.scriptGrowthBytes ?? 50_000,
     };
-    const base = await context.launchTrustedCandidate("base");
-    const head = await context.launchTrustedCandidate("head");
+    const base = await paws.browser.open("base");
+    const head = await paws.browser.open("head");
     const samples = new Map(
       paths.map((path) => [path, { base: [] as (Sample | null)[], head: [] as Sample[] }]),
     );
     let browser = "";
     for (let repetition = 0; repetition < 5; repetition++) {
       for (const on of ["base", "head"] as const) {
-        const visits = await context.visitPages({
-          handle: on === "base" ? base : head,
+        const visits = await paws.browser.visit(on === "base" ? base : head, {
           paths,
           script: SCRIPT,
           viewport: { width: 1440, height: 900 },
@@ -128,12 +126,12 @@ const pageSpeed: StagePlugin<Need> = {
       results.push({ path, ...report });
     }
     const evidence = [
-      await context.storeEvidence({
-        displayName: "Page speed measurements.json",
-        source: new Blob([JSON.stringify({ browser, limits, pages: results }, null, 2)], {
+      await paws.evidence.store(
+        "Page speed measurements.json",
+        new Blob([JSON.stringify({ browser, limits, pages: results }, null, 2)], {
           type: "application/json",
         }),
-      }),
+      ),
     ];
     const findings = results
       .filter(({ regression }) => regression)
@@ -156,6 +154,4 @@ const pageSpeed: StagePlugin<Need> = {
   },
 };
 
-export default function plugin() {
-  return pageSpeed;
-}
+export default (): PageSpeed => ({ definition, check });

@@ -59,6 +59,7 @@ const listing = z.object({
 });
 const parts = z.object({
   check: flag,
+  programs: z.object({ name: text, version: text, hosts: text.array() }).array(),
   events: text.array(),
   tools: z.object({ name: text, changes: flag }).array(),
   skills: text.array(),
@@ -67,6 +68,8 @@ const parts = z.object({
   helper: z.object({ reads: text, tools: flag }).nullable(),
   request: flag,
   start: flag,
+  signals: flag,
+  servers: flag,
 });
 const answer = z.union([
   z.object({ preview: manifest.extend({ providers, parts: parts.optional() }) }),

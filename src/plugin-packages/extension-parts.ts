@@ -8,6 +8,7 @@ import {
   type ExtensionEventName,
   type ExtensionNeed,
   type JsonValue,
+  type PluginSettingsDeclaration,
 } from "../plugins";
 
 export const MAX_SKILLS = 20;
@@ -23,6 +24,7 @@ const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
   compare: true,
   progress: true,
   agentEvidence: true,
+  programs: true,
 };
 const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   ...CHECK_NEEDS,
@@ -30,6 +32,7 @@ const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   issues: true,
   helper: true,
   start: true,
+  signals: true,
   "tools.write": true,
 };
 
@@ -99,6 +102,7 @@ export const ExtensionManifest = {
             MAX_SKILL_BYTES,
           "They are larger than 1 MiB together.",
         ),
+      servers: z.literal(true).optional(),
     })
     .optional(),
   data: z
@@ -149,9 +153,18 @@ export const ExtensionManifest = {
     .optional(),
   helper: z.strictObject({ reads: z.string(), tools: z.literal(true).optional() }).optional(),
   request: z.literal(true).optional(),
+  health: z.literal(true).optional(),
+  details: z.literal(true).optional(),
+  repositoryEvent: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,63}$/)
+    .optional(),
 };
 const Parts = z.strictObject(ExtensionManifest);
 export type ExtensionManifestParts = z.infer<typeof Parts>;
+export const extensionPartNames = Object.keys(
+  ExtensionManifest,
+) as readonly (keyof ExtensionManifestParts)[];
 
 const SHOWN_AS = ["time", "link", "work", "repository"] as const;
 export type FieldKind = "text" | "choice" | "boolean" | "number" | (typeof SHOWN_AS)[number];
@@ -206,28 +219,64 @@ function pageProblem(page: NonNullable<ExtensionManifestParts["page"]>, shown: F
   return null;
 }
 
+/* Security: Paws reads these settings before it accepts a report, so a plugin without them could start work without limits. */
+const SIGNAL_SETTINGS = ["start", "start_as", "max_per_day"];
+
+function signalsProblem(
+  needsSignals: boolean,
+  settings: PluginSettingsDeclaration | undefined,
+  { events, details, repositoryEvent }: ExtensionManifestParts,
+) {
+  if (repositoryEvent && !(needsSignals && events?.includes("branch.checked")))
+    return "Only an extension that needs signals and listens to branch.checked can have a repositoryEvent.";
+  if (!needsSignals)
+    return details ? "Only an extension that needs signals can have details." : null;
+  const fields = fieldsOf(settings?.schema ?? {});
+  return settings?.scope === "workspace" && SIGNAL_SETTINGS.every((id) => Object.hasOwn(fields, id))
+    ? null
+    : "An extension that needs signals has the workspace settings start, start_as and max_per_day.";
+}
+
+/* Security: Each server has its own address and its own secret, so one can't get the secret of another. */
+function serversProblem(settings: PluginSettingsDeclaration | undefined) {
+  const lists = new Set((settings?.secrets ?? []).map(({ per }) => per));
+  const list = lists.size === 1 ? [...lists][0] : undefined;
+  return settings?.scope === "workspace" && list
+    ? null
+    : "An extension with servers needs one workspace setting that lists them, and a secret for each entry of it.";
+}
+
 /* Security: An admin approves what the manifest says, so its parts and its needs have to agree. */
 export function extensionPartsProblem(
   id: string,
   needs: readonly string[],
   hasCheck: boolean,
-  { events, agent, data, page, helper, request }: ExtensionManifestParts,
+  programs: number,
+  settings: PluginSettingsDeclaration | undefined,
+  parts: ExtensionManifestParts,
 ): string | null {
+  const { events, agent, data, page, helper, request } = parts;
   const unknown = needs.filter((need) => !Object.hasOwn(NEEDS, need));
   if (unknown.length || new Set(needs).size !== needs.length)
     return `An extension can only need ${Object.keys(NEEDS).join(", ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`;
   const tools = agent?.tools ?? [];
-  const other = data ?? page ?? helper ?? request;
+  const other = data ?? page ?? helper ?? request ?? agent?.servers;
   if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !other)
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
     return `Only a check can use ${new Intl.ListFormat("en").format(Object.keys(CHECK_NEEDS))}.`;
+  if (needs.includes("programs") !== programs > 0)
+    return "A check that runs programs needs programs and lists them under tools, both or neither.";
   if (needs.includes("data") !== (data !== undefined))
     return "An extension that keeps data needs data and lists its collections, both or neither.";
   if (needs.includes("helper") !== (helper !== undefined))
     return "An extension that asks a helper model needs helper and says what it reads, both or neither.";
   if (needs.includes("start") && !page?.buttons?.length)
     return "Only an extension with a button on its page can need start.";
+  const signals = signalsProblem(needs.includes("signals"), settings, parts);
+  if (signals) return signals;
+  const servers = agent?.servers ? serversProblem(settings) : null;
+  if (servers) return servers;
   const changes = tools.some((tool) => tool.changes);
   if (changes !== needs.includes("tools.write"))
     return "An extension with a tool that changes something needs tools.write, and no other one does.";
@@ -250,24 +299,30 @@ const others = (value: Readonly<Record<string, unknown>>, known: readonly string
   Object.keys(value).filter((name) => !known.includes(name));
 
 const HOLDS: Readonly<Record<string, readonly string[]>> = {
-  "The extension": ["definition", "check", "on", "agent", "data", "page", "helper", "request"],
+  "The extension": [
+    ...["definition", "check", "on", "agent", "data", "page", "helper", "request"],
+    ...["health", "details"],
+  ],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
-    ...["configSchema", "settings", "hosts", "worksWith"],
+    ...["configSchema", "settings", "hosts", "tools", "worksWith", "repositoryEvent"],
   ],
   "Its check": ["run"],
-  "Its agent part": ["tools", "skills"],
+  "Its agent part": ["tools", "skills", "servers"],
+  "Its servers": ["catalog", "call"],
   "Its helper": ["reads", "tools", "answer", "ask", "save"],
 };
 
 /* Security: A part that Paws doesn't run must be refused. Otherwise an admin would think that it runs. */
 export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>): string | null {
-  const { definition, check, on, agent, data, page, helper, request } = plugin;
+  const { definition, check, on, agent, data, page, helper } = plugin;
+  const { servers } = (holds(agent) ? agent : {}) as { servers?: unknown };
   const parts = { "The extension": plugin, "Its definition": definition };
   for (const [name, part] of Object.entries({
     ...parts,
     ...(check === undefined ? {} : { "Its check": check }),
     ...(agent === undefined ? {} : { "Its agent part": agent }),
+    ...(servers === undefined ? {} : { "Its servers": servers }),
     ...(helper === undefined ? {} : { "Its helper": helper }),
   })) {
     if (!holds(part)) return `${name} isn't an object.`;
@@ -286,8 +341,14 @@ export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>)
     if (typeof ask !== "function" || typeof save !== "function")
       return "Its helper needs the functions ask and save.";
   }
-  if (request !== undefined && typeof request !== "function")
-    return "Its request isn't a function.";
+  for (const name of ["request", "health", "details"])
+    if (plugin[name] !== undefined && typeof plugin[name] !== "function")
+      return `Its ${name} isn't a function.`;
+  if (servers !== undefined) {
+    const { catalog, call } = servers as Readonly<Record<string, unknown>>;
+    if (typeof catalog !== "function" || typeof call !== "function")
+      return "Its servers need the functions catalog and call.";
+  }
   if (on !== undefined) {
     if (!holds(on)) return "Its events aren't an object.";
     const odd = Object.keys(on).find(
@@ -331,14 +392,17 @@ export const skillFiles = (files: string | Readonly<Record<string, string>>) =>
 
 /* Invariant: The manifest's words for the parts that the code holds. Building writes them, and loading compares them. */
 export function partsOfExtension({
+  definition: { repositoryEvent },
   on,
   agent,
   data,
   page,
   helper,
   request,
+  health,
+  details,
 }: Extension): ExtensionManifestParts {
-  const { tools = {}, skills = {} } = agent ?? {};
+  const { tools = {}, skills = {}, servers } = agent ?? {};
   const { buttons, ...rest } = page ?? {};
   const parts = {
     ...(on ? { events: Object.keys(on).sort() } : {}),
@@ -357,6 +421,7 @@ export function partsOfExtension({
                 sha256: createHash("sha256").update(bytesOf(text)).digest("hex"),
               })),
             })),
+            ...(servers ? { servers: true } : {}),
           },
         }
       : {}),
@@ -385,6 +450,9 @@ export function partsOfExtension({
       : {}),
     ...(helper ? { helper: { reads: helper.reads, tools: helper.tools } } : {}),
     ...(request ? { request: true } : {}),
+    ...(health ? { health: true } : {}),
+    ...(details ? { details: true } : {}),
+    ...(repositoryEvent ? { repositoryEvent } : {}),
   };
   // Why: The manifest is JSON, so a key without a value must not make the two differ.
   return JSON.parse(JSON.stringify(parts));

@@ -1,13 +1,11 @@
 import { z } from "zod";
 import {
-  definePlugin,
   optionsSchema,
-  PLUGIN_API_VERSION,
-  type StagePlugin,
-  type VerifyContext,
-  type VerifyInput,
-  type VerifyVerdict,
+  type CheckExtension,
+  type CheckInput,
+  type CheckParts,
 } from "../../../src/plugins/api";
+import { version } from "../package.json";
 import { newFindings, packageFindings, secretFindings, type SecurityFinding } from "./reports";
 import { tools } from "./tools";
 
@@ -23,16 +21,16 @@ const options = z.strictObject({
     .default([])
     .meta({ title: "Accepted findings" }),
 });
-const definition = definePlugin({
+type SecurityScan = CheckExtension<["programs", "evidence", "progress"]>;
+const definition: SecurityScan["definition"] = {
+  kind: "extension",
   name: "security-scan",
-  kind: "stage",
-  apiVersion: PLUGIN_API_VERSION,
-  implementationVersion: "0.1.0",
-  needs: ["runTool", "storeEvidence", "reportProgress"],
+  apiVersion: 1,
+  implementationVersion: version,
+  needs: ["programs", "evidence", "progress"],
   tools,
   configSchema: optionsSchema(options),
-});
-type Need = (typeof definition.needs)[number];
+};
 const sha = /^[a-f0-9]{40}$/;
 const toolDir = "${toolDir}";
 const secretArgs = (range?: string) => [
@@ -71,7 +69,7 @@ const packageArgs = [
   "--all-packages",
   ".",
 ];
-function config(input: VerifyInput) {
+function config(input: CheckInput) {
   const raw = input.config;
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw new Error("Invalid security config");
@@ -94,13 +92,13 @@ function config(input: VerifyInput) {
   };
 }
 async function scan(
-  context: Pick<VerifyContext, Need>,
-  input: VerifyInput,
+  { programs }: Pick<CheckParts, "programs">,
+  input: CheckInput,
   on: "base" | "head",
   osv: boolean,
 ): Promise<SecurityFinding[]> {
   const secrets = async (range?: string) => {
-    const result = await context.runTool({ tool: "gitleaks", args: secretArgs(range), on });
+    const result = await programs.run({ tool: "gitleaks", args: secretArgs(range), on });
     if (![0, 1].includes(result.exitCode)) throw new Error("Secret scan blocked");
     const found = secretFindings(result.stdout);
     if ((result.exitCode === 1) !== found.length > 0)
@@ -120,7 +118,7 @@ async function scan(
     ...history,
   ];
   if (!osv) return findings;
-  const deps = await context.runTool({ tool: "osv-scanner", args: packageArgs, on });
+  const deps = await programs.run({ tool: "osv-scanner", args: packageArgs, on });
   // Why: Exit 128 is documented by OSV as no packages found.
   if (deps.exitCode === 128) return findings;
   if (![0, 1].includes(deps.exitCode)) throw new Error("Dependency scan blocked");
@@ -129,26 +127,24 @@ async function scan(
     throw new Error("Unmatched vulnerability status");
   return [...findings, ...vulnerable];
 }
-const plugin = {
-  definition,
-  phase: "verify",
-  async run(input: VerifyInput, context: Pick<VerifyContext, Need>): Promise<VerifyVerdict> {
+const check: SecurityScan["check"] = {
+  async run(paws, input) {
     if (!sha.test(input.base) || !sha.test(input.head))
       return { kind: "blocked", reason: "Security scan requires exact commit IDs." };
     try {
       const settings = config(input);
-      await context.reportProgress(
+      await paws.progress.report(
         "Scanning the base and candidate for secrets and enabled dependency checks.",
       );
-      const base = await scan(context, input, "base", settings.osv);
-      const head = await scan(context, input, "head", settings.osv);
+      const base = await scan(paws, input, "base", settings.osv);
+      const head = await scan(paws, input, "head", settings.osv);
       const found = newFindings(head, base, settings.accepted);
       const evidence = found.length
         ? [
-            await context.storeEvidence({
-              displayName: "New security findings.json",
-              source: new Blob([JSON.stringify(found)], { type: "application/json" }),
-            }),
+            await paws.evidence.store(
+              "New security findings.json",
+              new Blob([JSON.stringify(found)], { type: "application/json" }),
+            ),
           ]
         : [];
       const blocking = found.filter(
@@ -175,5 +171,5 @@ const plugin = {
       };
     }
   },
-} satisfies StagePlugin<Need>;
-export default () => plugin;
+};
+export default (): SecurityScan => ({ definition, check });

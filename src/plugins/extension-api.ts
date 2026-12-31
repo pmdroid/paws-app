@@ -15,11 +15,36 @@ import type {
   ToolCall,
   WorkParts,
 } from "./extension-parts";
+import type { AgentToolCall, AgentToolDefinition, ExtensionCheck } from "./extensions";
 import type { ExtensionHelper } from "./helper";
 import type { ExtensionPage } from "./page";
 import type { Collection } from "./store";
 
 export type Side = "base" | "head";
+
+export type StageToolDownload = Readonly<{ url: string; sha256: string; archiveMember?: string }>;
+export type StageTool = Readonly<{
+  name: string;
+  version: string;
+  downloads: Readonly<{ x64: StageToolDownload; arm64: StageToolDownload }>;
+  trustedFiles?: readonly Readonly<{ path: string; content: string }>[];
+  discardStderr?: boolean;
+  outputJsonFields?: readonly Readonly<{ name: string; type: "string" | "integer" }>[];
+  httpsHosts?: readonly string[];
+  requiresFullHistory?: boolean;
+  refuseCandidateFiles?: readonly string[];
+}>;
+export type ToolRequest = Readonly<{
+  tool: string;
+  args: readonly string[];
+  on: Side;
+}>;
+export type ToolResult = Readonly<{
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  files: readonly Readonly<{ path: string; source: Blob }>[];
+}>;
 
 declare const site: unique symbol;
 // Security: Paws knows a site by object identity, so a check can't make one up or keep one from another run.
@@ -94,6 +119,8 @@ export interface CheckParts {
   compare: { pictures(before: Blob, after: Blob): Promise<PictureComparison | null> };
   progress: { report(note: string): Promise<void> };
   agentEvidence: { read(checkId: string): Promise<AgentEvidence> };
+  /* Security: Runs only a program that the definition pins under `tools`, in a sandbox on the work's own VM. */
+  programs: { run(request: ToolRequest): Promise<ToolResult> };
 }
 
 export type CheckNeed = keyof CheckParts;
@@ -130,6 +157,17 @@ export type ExtensionTool<N extends readonly ExtensionNeed[] = readonly Extensio
     call(paws: Paws<N>, call: ToolCall): Promise<ToolAnswer>;
   }>;
 
+/* Why: One entry of the plugin's list setting, such as one MCP server. */
+export type ToolServer = Readonly<{ id: string; [key: string]: JsonValue }>;
+
+/* Security: `paws` has the settings and the secret of this one server and of no other. */
+export type ExtensionServers<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> =
+  Readonly<{
+    /* Invariant: Called when an admin tests the server. Runs get the tools that this answered, until the next test. */
+    catalog(paws: Paws<N>, server: ToolServer): Promise<readonly AgentToolDefinition[]>;
+    call(paws: Paws<N>, server: ToolServer, call: AgentToolCall): Promise<ToolAnswer>;
+  }>;
+
 type Definition<N extends readonly ExtensionNeed[]> = Readonly<{
   kind: "extension";
   name: string;
@@ -139,8 +177,12 @@ type Definition<N extends readonly ExtensionNeed[]> = Readonly<{
   settings?: PluginSettingsDeclaration;
   /* Security: The only sites that a link on the plugin's page may open. */
   hosts?: readonly string[];
+  /* Security: The programs of a check that needs `programs`, each with its version, checksums and the sites it may reach. */
+  tools?: readonly StageTool[];
   /* Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page. */
   worksWith?: PluginDefinition["worksWith"];
+  /* Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows. */
+  repositoryEvent?: string;
 }>;
 
 type CheckPart<N extends readonly ExtensionNeed[]> = Readonly<{
@@ -170,6 +212,8 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   agent?: Readonly<{
     tools?: Readonly<Record<string, ExtensionTool<N>>>;
     skills?: Readonly<Record<string, SkillFiles>>;
+    /* Why: For a plugin whose tools come from the servers that an admin adds to its list setting. */
+    servers?: ExtensionServers<N>;
   }>;
   data?: readonly Collection[];
   page?: ExtensionPage<N>;
@@ -177,6 +221,10 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   helper?: ExtensionHelper<N>;
   /* Security: Takes the messages that another service sends to the plugin's own address. Anyone can send one, so it checks the signature first and answers a wrong one with `verified: false`. */
   request?: (paws: Paws<N>, message: SignedRequest) => Promise<Readonly<{ verified: boolean }>>;
+  /* Why: The rows that Check on the plugin's page shows. It can only read. */
+  health?: (paws: Paws<N>) => Promise<readonly ExtensionCheck[]>;
+  /* Why: What the plugin can say today about work that came from its own report. It can only read. */
+  details?: (paws: Paws<N>, key: string) => Promise<string | null>;
 }>;
 
 export type CheckExtension<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> =

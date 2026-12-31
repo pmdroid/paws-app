@@ -306,7 +306,6 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location("packager", sys.argv[1] + "package.py")
 packager = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packager)
-assert "rulecheck" in packager.RUNNER_PLUGINS
 packager.RUNNER_PLUGINS = ("example",)
 packager.RUNNER_DEPENDENCIES = ("left-pad", "shared")
 release = packager.release

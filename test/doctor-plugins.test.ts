@@ -166,15 +166,15 @@ test("a plugin's own check becomes one row for each fact, and an unset plugin sa
     ["1password-deploy-keys", false, false],
   ]);
   expect(
-    pluginHealthRows("agent-tool:mcp", {
+    pluginHealthRows("extension:mcp", {
       state: "limited",
       facts: [{ name: "docs", text: "Unavailable" }],
     })[0],
   ).toMatchObject({ ok: true, warn: true });
-  expect(pluginHealthRows("event-source:sentry", { state: "limited", facts: [] })).toEqual([
+  expect(pluginHealthRows("extension:sentry", { state: "limited", facts: [] })).toEqual([
     expect.objectContaining({ name: "sentry-settings", ok: true, warn: true }),
   ]);
-  expect(pluginHealthRows("agent-tool:mcp", { state: "working", facts: [] })).toEqual([]);
+  expect(pluginHealthRows("extension:mcp", { state: "working", facts: [] })).toEqual([]);
 });
 
 test("exporters show what their last export did", () => {
@@ -206,7 +206,7 @@ test("exporters show what their last export did", () => {
 });
 
 test("a plugin that starts work from code host events needs the code host and its webhooks", () => {
-  const owner = "event-source:ci-main";
+  const owner = "extension:ci-main";
   expect(codeHostEventRows(owner, { codeHost: null, delivery: null })[0]).toMatchObject({
     name: "ci-main-code-host",
     ok: false,

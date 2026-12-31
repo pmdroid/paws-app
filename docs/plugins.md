@@ -143,7 +143,6 @@ These plugins have their own packages:
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
 | Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
 | Triage                    | `packages/plugin-triage`              | `@pmdroid/paws-plugin-triage`              |
-| Rulecheck                 | `packages/plugin-rulecheck`           | `@pmdroid/paws-plugin-rulecheck`           |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
 | Budget alerts for chat    | `packages/plugin-alert-chat`          | `@pmdroid/paws-plugin-alert-chat`          |
@@ -238,17 +237,17 @@ An update of an agent changes the program on VMs that Paws makes from then on. A
 
 If the new version keeps its data in another shape, the update says so. Paws converts the rows before the new version starts. If one can't be converted, the new version doesn't start, all rows stay as they were and the plugin's page shows the reason.
 
-### Move Accessibility and Screenshots to their new kind
+### Move older checks to their new kind
 
-Accessibility 0.2.0 and Screenshots 0.2.0 are [extensions](#write-a-check), a new kind of plugin. **Update** refuses them, because the move also changes the ID that the saved settings and switches use. Paws makes the move once for each, from the command line, while it is stopped. You need this only for one that is installed in an older version.
+Accessibility, Screenshots, Page speed and Security scan are [extensions](#write-a-check) from version 0.2.0 on, a new kind of plugin. **Update** refuses that version, because the move also changes the ID that the saved settings and switches use. Paws makes the move once for each, from the command line, while it is stopped. You need this only for one that is installed in an older version.
 
 1. Back up the database. With the database that Paws keeps itself, stop Paws and copy `~/.paws/pglite`. With your own Postgres, use `pg_dump`.
 2. Stop Paws. With your own Postgres, stop every Paws process that uses the database.
 3. Install the new Paws version, but don't start it.
-4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. For Screenshots, the folder is `packages/plugin-screenshots`. Run the command as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
+4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. The other folders are `packages/plugin-screenshots`, `packages/plugin-page-speed` and `packages/plugin-security-scan`. Run the command as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
 5. Start Paws and open **Workspace › Plugins**. The new version is in the list and shows no problem.
 
-The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using `accessibility` or `screenshots`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
+The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using the check's name, such as `accessibility`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
 
 The move happens completely or not at all. If the command says that the old version stays installed, nothing in the plugin's data was changed. The command also prepares the database for the new Paws version, even when it refuses the move, so an older Paws can't start with it afterwards. If you run it again after it worked, it changes nothing. The command refuses while a Paws process still uses the database. After a crash, wait a minute and run it again.
 
@@ -425,11 +424,43 @@ export default function titles(): CheckExtension<["browser"]> {
 
 A repository names the check with `kind: titles` in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and puts the options under `config`.
 
-- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`: a PNG, JPEG or WebP picture, a WebM or MP4 video, or a JSON report of up to 2 MB with the type `application/json`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. Anything that isn't in the list is missing from `paws`.
+- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`: a PNG, JPEG or WebP picture, a WebM or MP4 video, or a JSON report of up to 2 MB with the type `application/json`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. `programs` runs [programs that the check brings](#bring-a-program). Anything that isn't in the list is missing from `paws`.
 - One run can open the browser twice, visit 20 pages at a time and 160 in total, and use a script of up to 1 MiB. It can only visit pages that its options in the repository's policy name: every text in them that starts with `/` counts.
 - The check answers `pass`, `needs_approval` to [ask a person](#ask-a-person), `send_back` with at least one finding, or `blocked` with a reason. When it fails or answers something else, the work waits.
 - `paws.signal` ends when the work is cancelled.
 - The name has to be free among the installed plugins, because the policy names a check by it alone.
+
+### Bring a program
+
+A check can run a program that isn't on the runner, such as a scanner. It lists the program under `tools` in its definition and `programs` under `needs`. One without the other can't be packed or installed.
+
+```ts
+needs: ["programs"],
+tools: [
+  {
+    name: "gitleaks",
+    version: "8.30.1",
+    downloads: {
+      x64: { url: "https://…/gitleaks_8.30.1_linux_x64.tar.gz", sha256: "…", archiveMember: "gitleaks" },
+      arm64: { url: "https://…/gitleaks_8.30.1_linux_arm64.tar.gz", sha256: "…", archiveMember: "gitleaks" },
+    },
+  },
+],
+```
+
+```ts
+const { exitCode, stdout } = await paws.programs.run({
+  tool: "gitleaks",
+  args: ["dir", "."],
+  on: "head",
+});
+```
+
+- The page before an install names each program, its version and the sites that it may reach.
+- The runner downloads the program, compares its checksum and runs it in a sandbox on a copy of the repository at the commit before the work (`base`) or after it (`head`). A program with another checksum, or one that isn't in the list, doesn't run.
+- The program has no network, apart from the sites under `httpsHosts`.
+- `trustedFiles` holds small files of your own, such as a configuration. An argument reaches them as `${toolDir}/<path>`.
+- A program that can't run throws, and the work waits. Answer `blocked` for a report that you can't read, never `pass`.
 
 ### Ask a person
 
@@ -500,6 +531,72 @@ request: async (paws, { headers, body, receivedAtMs }) => {
 - A message may be 1 MiB, and you have 20 seconds for it. It belongs to no repository, so rows that you add have no work.
 - What the message says can come from a stranger. Show it to a person before anything starts from it.
 
+### Report a failure as work
+
+With the need `signals`, your plugin can tell Paws about a failure that somebody should fix, for example a failing check or a new error. Paws decides what becomes of it, with three settings that an admin saves on your plugin's page. Your plugin has to declare them:
+
+```ts
+const values = z.strictObject({
+  start: z.enum(["propose", "start"]).default("propose").meta({ title: "Start" }),
+  start_as: z.string().min(1).meta({ title: "Start as" }),
+  max_per_day: z.int().min(1).max(20).default(3).meta({ title: "Max per day" }),
+});
+```
+
+An event or a signed message then reports the failure:
+
+```ts
+needs: ["signals"],
+// …
+on: {
+  "branch.checked": async (paws, { repository, branch, head, checks }) => {
+    const broken = checks.find((check) => check.state === "failed" && !check.cancelled);
+    if (!broken) return;
+    await paws.signals.report({
+      repository,
+      key: `${repository}:${broken.name}`,
+      title: `Fix ${broken.name} on ${branch}`,
+      text: `${broken.name} failed at ${head}.`,
+      links: broken.url ? [{ label: broken.name, url: broken.url }] : [],
+    });
+  },
+},
+```
+
+`report` answers with one of these:
+
+| Answer     | What it means                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------- |
+| `proposed` | The work waits until a person starts it.                                                                  |
+| `started`  | The work started. This needs the setting `start` on `start` and a failure that was never reported before. |
+| `repeat`   | The work for this `key` is still open, or the last report is less than an hour old.                       |
+| `cooldown` | The work for this `key` closed less than 24 hours ago.                                                    |
+| `cap`      | The plugin reached `max_per_day`, counted in UTC. Paws accepts at most 50 a day.                          |
+| `refused`  | The plugin is off, or the member in `start_as` can't start work in this repository.                       |
+
+- `key` names the failure. Use the same key each time you see the same failure.
+- In an event, you can report only for the repository of the event. A signed message belongs to no repository, so name the one that the admin chose in your settings.
+- Paws tells the agent that `text` is a quote from outside. Only links that start with `https://` are kept.
+- One call can report 100 failures.
+- `details: async (paws, key) => …` is optional. Paws calls it when the work starts, and the agent gets what you return as a quote too. Return `null` when there is nothing new.
+- With `repositoryEvent: "nightly_failed"` in the definition, a repository can narrow your settings under `events.nightly_failed` in its `.agents/paws.yaml`. Mark each setting that it may narrow with `repoOverride: true`. This works only with the event `branch.checked`.
+
+Before the install, admins read that the plugin can propose or start work.
+
+### Say what the plugin's check shows
+
+`health` answers **Check** on your plugin's page with up to 32 rows. It can only read:
+
+```ts
+health: async (paws) => [
+  (await paws.secret("token"))
+    ? { label: "Token", ok: true, detail: "saved" }
+    : { label: "Token", ok: false, detail: "no token, so nothing is read" },
+],
+```
+
+Set `warn: true` on a row that works but needs attention.
+
 ### Give agents tools
 
 ```ts
@@ -521,6 +618,30 @@ agent: {
 - An answer with `isError: true` is an answer too. The same call gets it again.
 - Paws removes secrets that you read with `paws.secret` from the answer.
 - If you declare them, Paws reads three settings of your plugin: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
+
+### Bring tool servers
+
+An extension can let an admin add servers that each bring their own tools, as the plugin **MCP servers** does. Declare one list in the workspace settings and a secret with `per` set to that list, so that each server has its own key:
+
+```ts
+const needs = [] as const;
+
+agent: {
+  servers: {
+    catalog: async (paws, server) => listTools(server, await paws.secret("key"), paws.signal),
+    call: async (paws, server, call) => ({ text: await callTool(server, call) }),
+  },
+},
+```
+
+- `catalog` runs when an admin selects **Test and refresh tools**. Agents get the tools that it returned until the next test. A server that fails there has no tools.
+- `paws` has the settings and the key of this one server only.
+- An agent sees a tool as `<server>__<tool>`. Each tool needs `access: "read"`. Paws leaves out every other one.
+- These fields of a server have a meaning for Paws, and you decide which ones to declare: `enabled`, `roles`, `default_for_repositories`, `data_may_leave_item` and `test_repository`.
+- A repository names each server that it wants as `<plugin>/<server>`.
+- All servers together bring up to six tools and 12 KiB of descriptions to a turn. A call may take 20 seconds.
+- When a call throws, the server stays out of later turns until the next test that works. For a problem that ends with this call, return `{ text, isError: true }`.
+- When an admin changes or turns off a server while an agent works, its next call fails.
 
 ### Bring skills
 
@@ -881,7 +1002,7 @@ export const definition = definePlugin({
 worksWith: [
   { with: "background-helpers", label: "Background helpers", for: "They read the tickets." },
   {
-    with: "agent-tool:mcp",
+    with: "extension:mcp",
     label: "Logs",
     for: "Helpers look up errors there. Save a read-only key.",
     optional: true,
@@ -907,10 +1028,9 @@ An issue provider can offer `create(request, options)`, so extensions can create
 
 The contract check creates an issue and looks for it again.
 
-### Read secrets or start work from a code host's events
+### Read secrets for other plugins
 
-- A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the secret of an agent tool. If two plugins name the same start, the second doesn't start and its page says why.
-- An event plugin with `codeHostEvent` can name its part under `events` in a repository's `.agents/paws.yaml`, such as `repositoryEvent: "ci_main_failed"`. A repository sets `start` and `checks` there, and can only narrow what the workspace allows.
+A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the key of a [tool server](#bring-tool-servers). If two plugins name the same start, the second doesn't start and its page says why.
 
 ### Name your code host
 
@@ -1080,13 +1200,4 @@ An admin configures each source under **Workspace › Plugins**. Set `start_as` 
 
 ## Security scan check
 
-Build and check the bundled package separately before installing it:
-
-```sh
-bun test packages/plugin-security-scan/src
-bun run paws plugin build packages/plugin-security-scan
-bun run paws plugin check packages/plugin-security-scan
-bun run paws plugin pack packages/plugin-security-scan
-```
-
-Use the local plugin archive installation steps above, then configure the `security-scan` check in your trusted Closeout policy. It requires a compatible runner on a dedicated issue VM. Gitleaks 8.30.1 (MIT) scans the base and head snapshots and every new commit using checksum-pinned official releases; incomplete history blocks the check. Candidate-local ignore files cannot suppress findings, and secret values are excluded from reports. OSV-Scanner 2.8.1 (Apache-2.0) runs only if `osv: true` is configured; it sends dependency names and versions to api.osv.dev. Set `minimumSeverity` to critical, high (default), medium, or low, and `acceptedFindings` to approved SHA-256 fingerprints in the trusted policy. Only new findings are considered; an existing advisory for the same package and lockfile remains a baseline finding even if the package version changes. Unavailable or incomplete tools block rather than pass.
+Install Security scan under **Workspace › Plugins**, then configure the `security-scan` check in your trusted Closeout policy. It requires a compatible runner on a dedicated issue VM. Gitleaks 8.30.1 (MIT) scans the base and head snapshots and every new commit using checksum-pinned official releases; incomplete history blocks the check. Candidate-local ignore files cannot suppress findings, and secret values are excluded from reports. OSV-Scanner 2.8.1 (Apache-2.0) runs only if `osv: true` is configured; it sends dependency names and versions to api.osv.dev. Set `minimumSeverity` to critical, high (default), medium, or low, and `acceptedFindings` to approved SHA-256 fingerprints in the trusted policy. Only new findings are considered; an existing advisory for the same package and lockfile remains a baseline finding even if the package version changes. Unavailable or incomplete tools block rather than pass.

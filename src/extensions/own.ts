@@ -13,18 +13,21 @@ import type { InstalledExtension } from "../plugin-packages";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
   createPluginRegistry,
+  entrySlot,
   type IssueAnswer,
   type DataPart,
   type JsonValue,
   type NewIssue,
   type Paws,
   type PluginDefinition,
+  type ToolServer,
   type WorkParts,
 } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { bindingName } from "../settings";
 import { pluginRows } from "./data";
 import { startHelperRun } from "./helper-start";
+import { signalsPart } from "./signals";
 import { startPart, type TakePress } from "./start";
 
 /* Security: Whose rows and issues these are. Paws fills it in, and a plugin never does. */
@@ -97,11 +100,15 @@ export function createOwnExtensions(
       readOnly?: boolean;
       /* Security: Only a press of a button brings it, so nothing else can start work. */
       take?: TakePress;
+      /* Security: The call sees the settings and the secret of this one server alone. */
+      server?: ToolServer;
+      /* Why: A saved secret can be an address in a vault. Without this, the plugin gets the address. */
+      open?: (value: string) => Promise<string>;
     },
     secrets: string[],
   ): Paws {
     const { definition, data = [], helper } = installed.extension;
-    const { workspaceId, place, values, signal, readOnly = false, take } = call;
+    const { workspaceId, place, values, signal, readOnly = false, take, server, open } = call;
     const owner = ownerOf(workspaceId, installed);
     const rows = pluginRows(store, owner, place, data);
     const parts: { [K in keyof WorkParts]: () => WorkParts[K] } = {
@@ -135,21 +142,41 @@ export function createOwnExtensions(
           return startHelperRun(store, owner, { collection: helper.reads, scope, key });
         },
       }),
+      signals: () =>
+        readOnly
+          ? { report: onlyReads }
+          : signalsPart(store, {
+              ...{ workspaceId, signal, repository: place.repository },
+              source: pluginIdOf(definition),
+              clean: (text) => redactAgentText(text, secrets),
+              async values() {
+                const now = await ready(workspaceId, installed);
+                if (typeof now === "string") return null;
+                // Security: What the call began with can only be stricter than what is saved now.
+                return values.start === "start" ? now.values : { ...now.values, start: "propose" };
+              },
+            }),
     };
     const needs = definition.needs.filter((need): need is keyof WorkParts =>
       Object.hasOwn(parts, need),
     );
     return Object.freeze({
-      settings: async () => values,
+      settings: async () => server ?? values,
       now: Date.now,
       signal,
       async secret(slot: string) {
         const claim = definition.settings?.secrets?.find(({ id }) => id === slot);
-        if (!claim) return null;
-        const name = bindingName(workspaceId, pluginIdOf(definition), slot, claim.credentialKind);
+        if (!claim || !!claim.per !== !!server) return null;
+        const name = bindingName(
+          workspaceId,
+          pluginIdOf(definition),
+          server ? entrySlot(slot, server.id) : slot,
+          claim.credentialKind,
+        );
         const row = await store.run((q) => readSecretSteps(q, name));
         if (!row?.value) return null;
-        const value = openSecret(dir, name, row.value);
+        const saved = openSecret(dir, name, row.value);
+        const value = open ? await open(saved) : saved;
         secrets.push(value);
         return value;
       },

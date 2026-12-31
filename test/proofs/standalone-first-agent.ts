@@ -217,6 +217,7 @@ export default {
           async () => ({
             store,
             close: async () => {},
+            secretsDir: join(home, "secrets"),
           }),
         ),
       );

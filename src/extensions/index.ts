@@ -1,44 +1,37 @@
-import { createHash } from "node:crypto";
 import type { HostTools, RunAgentOptions, SentSkill } from "../acp";
 import { openSecret } from "../credentials";
-import {
-  readSetting,
-  updateSetting,
-  workspacePluginSwitchesSteps,
-  readSecretSteps,
-  type Db,
-  type Q,
-} from "../db";
+import { workspacePluginSwitchesSteps, readSecretSteps, type Db, type Q } from "../db";
 import { journal } from "../journal";
 import { pluginIdOf, readPluginSettingsSteps } from "../plugin-settings";
 import {
   createPluginRegistry,
-  entrySlot,
   runSettingsOf,
-  settingEntries,
-  type AgentToolCaller,
-  type AgentToolDefinition,
   type ExtensionContext,
   type ReviewCompletedEvent,
   type SecretsProvider,
   type AgentToolPlugin,
   type CodeHost,
   type CodeHostEvent,
-  type EventSource,
   type JsonValue,
-  type SettingsEntry,
 } from "../plugins";
 import { secretsForRun, type RepositoryConfig } from "../repository-config";
 import { HostToolDefinitionsSchema } from "../runner-protocol";
-import { bindingName, type PluginAdministration } from "../settings";
+import { bindingName, type PluginCheckRun } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
 import { bounded } from "./bounded";
 import { createHelperRunner } from "./helper-run";
-import { branchFacts, createEvents, type BranchFacts } from "./events";
-import { createOwnExtensions, type CreateIssue } from "./own";
-import { branchEvent, choosesPlugin, createOwnEvents, type OwnEvent } from "./own-events";
+import { createOwnExtensions, type CreateIssue, type OwnExtensions } from "./own";
+import {
+  branchEvent,
+  branchFacts,
+  choosesPlugin,
+  createOwnEvents,
+  type OwnEvent,
+} from "./own-events";
+import { createOwnHealth, healthOf } from "./own-health";
 import { createOwnRequests, requestPart } from "./own-requests";
-import { createOwnTools, toolAnswer, toolDescription, type OwnTools } from "./own-tools";
+import { createOwnTools, type OwnTools } from "./own-tools";
+import { createServers, failure, type AgentScope, type Used } from "./servers";
 
 export { bounded } from "./bounded";
 export { createHelperRunner } from "./helper-run";
@@ -47,21 +40,8 @@ export { createPluginIssues } from "./issues";
 export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
 export type { OwnEvent } from "./own-events";
 
-type Extension = AgentToolPlugin | SecretsProvider | EventSource;
-/* Why: One entry of the list that has a secret per entry, such as one MCP server. */
-type Server = SettingsEntry;
-type Scope = {
-  repository: string;
-  itemId: string;
-  runId: string;
-  role: "implementer" | "reviewer";
-  signal?: AbortSignal;
-};
-/* Why: A helper model has no work item and no repository, only the run it reads for. */
-type HelperScope = { role: "helper"; runId: string; plugin: string; signal: AbortSignal };
-type Enabled = { p: AgentToolPlugin; config: Record<string, JsonValue>; server?: Server };
-type Served = { definition: HostTools["definitions"][number]; call: HostTools["call"] };
-type HostInput = Scope & {
+type Extension = AgentToolPlugin | SecretsProvider;
+type HostInput = AgentScope & {
   workspaceId: string;
   file: RepositoryConfig;
   checks: boolean;
@@ -91,21 +71,12 @@ async function freeSkills(
   });
 }
 
-type EntryTools = import("../settings").EntryTools;
-const digest = (settings: unknown) =>
-  createHash("sha256").update(JSON.stringify(settings)).digest("hex");
-const failure = { text: "That tool is not available.", isError: true };
-/* Invariant: What one run gets of the servers at most. */
-const SERVER_TOOLS = 6;
-const SERVER_BYTES = 12_288;
-const HELPER_ANSWER_BYTES = 8_192;
-const isReference = (key: string) => /^[a-z][a-z0-9+.-]*:\/\//.test(key);
 function extensionsOf(
   store: Db,
   dir: string,
   plugins: readonly Extension[],
+  own: OwnExtensions,
   ownTools: OwnTools,
-  stop: AbortSignal,
 ) {
   const registry = createPluginRegistry(plugins);
   const kinds = new Map(plugins.map((p) => [p.definition.name, p.definition.kind]));
@@ -128,53 +99,34 @@ function extensionsOf(
     workspaceId: string,
     p: Extension,
     values: Record<string, JsonValue>,
-    scope?: Scope | HelperScope,
-    server?: Server,
-    exact: string[] = [],
+    also?: AbortSignal,
   ): ExtensionContext {
-    const signal = AbortSignal.any([
-      AbortSignal.timeout(20000),
-      ...(scope?.signal ? [scope.signal] : []),
-    ]);
+    const signal = AbortSignal.any([AbortSignal.timeout(20000), ...(also ? [also] : [])]);
     return {
       settings: async () => values,
       now: Date.now,
       signal,
       async secret(slot) {
         const claim = p.definition.settings?.secrets?.find((s) => s.id === slot);
-        if (!claim || (claim.per && !server)) return null;
-        const name = bindingName(
-          workspaceId,
-          pluginIdOf(p.definition),
-          claim.per ? entrySlot(slot, server!.id) : slot,
-          claim.credentialKind,
-        );
+        if (!claim) return null;
+        const id = pluginIdOf(p.definition);
+        const name = bindingName(workspaceId, id, slot, claim.credentialKind);
         const row = await store.run((q) => readSecretSteps(q, name));
-        if (!row?.value) return null;
-        let value = openSecret(dir, name, row.value);
-        const reader = readerOf(value);
-        // Security: Only a run in a repository may read a vault, so a helper never does.
-        if (scope?.role === "helper" && reader) throw new Error("The key is a reference");
-        if (scope && scope.role !== "helper" && p.definition.kind === "agent-tool" && reader) {
-          const resolved = await resolve(workspaceId, reader, scope, [{ name: "KEY", ref: value }]);
-          value = resolved.KEY!;
-        }
-        exact.push(value);
-        return value;
+        return row?.value ? openSecret(dir, name, row.value) : null;
       },
     };
   }
   async function resolve(
     workspaceId: string,
     id: string,
-    scope: Scope,
+    scope: AgentScope,
     refs: { name: string; ref: string }[],
   ) {
     const provider = byId.get(id);
     const values = provider && (await settings(workspaceId, provider));
     if (!provider || !("resolve" in provider) || !values)
       throw new Error("The secrets provider is unavailable.");
-    const ctx = context(workspaceId, provider, values, scope);
+    const ctx = context(workspaceId, provider, values, scope.signal);
     const result = await bounded(ctx.signal, () =>
       provider.resolve(ctx, {
         itemId: scope.itemId,
@@ -189,236 +141,29 @@ function extensionsOf(
     journal(`run_secrets run=${scope.runId} names=${refs.map((r) => r.name).join(",")}`);
     return Object.fromEntries(refs.map(({ name }) => [name, result!.values[name]!]));
   }
-  function catalogKey(workspaceId: string, id: string, server?: Server) {
-    return "agent-tool-state.v1:" + workspaceId + ":" + id + ":" + (server?.id ?? "");
-  }
-  const saveCatalog = (
-    key: string,
-    config: unknown,
-    tools: readonly AgentToolDefinition[] | null,
-  ) =>
-    updateSetting(store, key, () =>
-      JSON.stringify({ digest: digest(config), tools, at: Date.now() }),
-    );
-  const healthChecks = new Map<
-    string,
-    NonNullable<PluginAdministration["checks"]> extends ReadonlyMap<string, infer F> ? F : never
-  >();
+  const servers = createServers(store, own, async (workspaceId, value, scope) => {
+    const reader = readerOf(value);
+    if (!reader) return value;
+    return (await resolve(workspaceId, reader, scope, [{ name: "KEY", ref: value }])).KEY!;
+  });
+  const providerChecks = new Map<string, PluginCheckRun>();
   for (const [id, p] of byId) {
-    const own = "resolve" in p || (!("tools" in p) && "check" in p && p.check !== undefined);
-    if (!("tools" in p) && !own) continue;
-    healthChecks.set(id, async (workspaceId, signal) => {
+    if (!("resolve" in p)) continue;
+    providerChecks.set(id, async (workspaceId) => {
       const values = await settings(workspaceId, p);
       if (!values) return { state: "limited", facts: [] };
-      if (own) {
-        const check = "check" in p ? p.check?.bind(p) : undefined;
-        const result = (await check?.(context(workspaceId, p, values))) ?? [];
-        return {
-          state: !result.every((r) => r.ok)
-            ? "rejected"
-            : result.some((r) => r.warn)
-              ? "limited"
-              : "working",
-          facts: result.slice(0, 32).map((r) => ({
-            name: String(r.label),
-            text: typeof r.detail === "string" ? r.detail : r.ok ? "Ready" : "Unavailable",
-            level: !r.ok ? ("error" as const) : r.warn ? ("warn" as const) : ("ok" as const),
-          })),
-        };
-      }
-      if (!("tools" in p)) return { state: "limited", facts: [] };
-      const servers = settingEntries(p.definition.settings, values) ?? [undefined];
-      const facts = [];
-      for (const server of servers) {
-        if (server?.enabled === false) continue;
-        const config = server ?? values;
-        const key = catalogKey(workspaceId, id, server);
-        const scope: Scope = {
-          itemId: "test",
-          runId: "test",
-          role: "implementer",
-          repository: typeof server?.test_repository === "string" ? server.test_repository : "",
-          signal,
-        };
-        const exact: string[] = [];
-        const ctx = context(workspaceId, p, config, scope, server, exact);
-        try {
-          const tools = await bounded(ctx.signal, () =>
-            p.catalog ? p.catalog(ctx) : p.tools(ctx, scope),
-          );
-          if (exact.some((v) => JSON.stringify(tools).includes(v)))
-            throw new Error("Unsafe definitions");
-          await saveCatalog(key, config, tools);
-          facts.push({ name: server?.id ?? id, text: "Ready", level: "ok" as const });
-        } catch {
-          await saveCatalog(key, config, null);
-          facts.push({ name: server?.id ?? id, text: "Unavailable", level: "error" as const });
-        }
-      }
-      return { state: facts.every((r) => r.text === "Ready") ? "working" : "limited", facts };
+      return healthOf((await p.check?.(context(workspaceId, p, values))) ?? []);
     });
-  }
-  /* Invariant: What the last "Test and refresh tools" found for this entry as it is saved now. */
-  async function entryTools(workspaceId: string, id: string, entry: string): Promise<EntryTools> {
-    const p = byId.get(id);
-    const values = p && "tools" in p ? await settings(workspaceId, p) : null;
-    const server = settingEntries(p?.definition.settings, values ?? {})?.find(
-      (one) => one.id === entry,
-    );
-    if (!server) return "untested";
-    const saved = await readSetting(store, catalogKey(workspaceId, id, server));
-    const state = JSON.parse(saved ?? "null") as { digest: string; tools: unknown[] | null } | null;
-    if (state?.digest !== digest(server)) return "untested";
-    if (state.tools === null) return "unavailable";
-    return state.tools.length ? "ready" : "none";
-  }
-  async function enabledTools(workspaceId: string) {
-    const enabled = new Map<string, Enabled>();
-    for (const p of byId.values()) {
-      if (!("tools" in p)) continue;
-      const values = await settings(workspaceId, p);
-      if (!values) continue;
-      const servers = settingEntries(p.definition.settings, values);
-      const { name } = p.definition;
-      if (!servers) enabled.set(name, { p, config: values });
-      for (const server of servers ?? [])
-        if (server.enabled !== false)
-          enabled.set(name + "/" + server.id, { p, config: server, server });
-    }
-    return enabled;
-  }
-  /* Security: The one way to the tools of a plugin or server, for agents and for helper models. */
-  async function serve(
-    workspaceId: string,
-    { p, config, server }: Enabled,
-    scope: Scope | HelperScope,
-    used: { definitions: HostTools["definitions"][number][]; count: number; bytes: number },
-    skip: (reason: string) => void,
-  ): Promise<Served[]> {
-    const roles = Array.isArray(config.roles) ? config.roles : ["implementer"];
-    if (p.ruleSuggestions) return [];
-    if (!roles.includes(scope.role)) {
-      skip("wrong_role");
-      return [];
-    }
-    const id = pluginIdOf(p.definition);
-    const key = catalogKey(workspaceId, id, server);
-    const state = JSON.parse((await readSetting(store, key)) ?? "null") as {
-      digest: string;
-      tools: AgentToolDefinition[] | null;
-    } | null;
-    if ((server && (!state || state.digest !== digest(config))) || state?.tools === null) {
-      skip("unavailable");
-      return [];
-    }
-    const exact: string[] = [];
-    const ctx = context(
-      workspaceId,
-      p,
-      { ...config, ...(server ? { catalog: state!.tools as unknown as JsonValue } : {}) },
-      scope,
-      server,
-      exact,
-    );
-    if (scope.role === "helper")
-      for (const slot of p.definition.settings?.secrets ?? []) {
-        const saved = await ctx.secret(slot.id).catch(() => "reference://");
-        if (saved && !isReference(saved)) continue;
-        skip(saved ? "key_is_a_reference" : "key_missing");
-        return [];
-      }
-    const tools = await bounded(ctx.signal, () =>
-      p.tools(
-        ctx,
-        scope.role === "helper"
-          ? { role: "helper" }
-          : { role: scope.role, repository: scope.repository },
-      ),
-    ).catch(() => []);
-    if (!tools.length && !p.events?.length) skip("no_available_tools");
-    const caller: AgentToolCaller =
-      scope.role === "helper"
-        ? { role: "helper", runId: scope.runId, plugin: scope.plugin }
-        : { role: scope.role, itemId: scope.itemId, repository: scope.repository };
-    const by =
-      scope.role === "helper"
-        ? `helper_tool %s plugin=${scope.plugin} run=${scope.runId}`
-        : `agent_tool %s item=${scope.itemId}`;
-    const served: Served[] = [];
-    for (const tool of tools) {
-      if (tool.access !== "read") {
-        skip("write");
-        continue;
-      }
-      const name = (server?.id ?? p.definition.name) + "__" + tool.name;
-      const definition = {
-        name,
-        inputSchema: tool.inputSchema,
-        description: toolDescription(tool.description, config.data_may_leave_item === true, exact),
-      };
-      const json = JSON.stringify(definition);
-      const size = Buffer.byteLength(json);
-      if (
-        exact.some((v) => json.includes(v)) ||
-        !HostToolDefinitionsSchema.safeParse([...used.definitions, definition]).success ||
-        (server && (used.count >= SERVER_TOOLS || used.bytes + size > SERVER_BYTES))
-      ) {
-        skip("over_budget_or_collision");
-        continue;
-      }
-      if (server) {
-        used.count++;
-        used.bytes += size;
-      }
-      used.definitions.push(definition);
-      const call: HostTools["call"] = async (_, args) => {
-        const started = Date.now();
-        const keys: string[] = [];
-        let answer = failure;
-        try {
-          // Security: A workspace can withdraw a tool between dispatch and a later call.
-          const current = await settings(workspaceId, p);
-          if (!current) throw new Error("Plugin disabled");
-          const authorized = server
-            ? settingEntries(p.definition.settings, current)?.find(
-                (candidate) => candidate.id === server.id,
-              )
-            : current;
-          if (!authorized || digest(authorized) !== digest(config))
-            throw new Error("Tool configuration changed");
-          const fresh = context(workspaceId, p, config, scope, server, keys);
-          const result = await bounded(fresh.signal, () =>
-            p.call(fresh, {
-              ...caller,
-              ...{ tool: tool.name, args: args as Record<string, JsonValue> },
-            }),
-          );
-          answer = toolAnswer(
-            result,
-            keys,
-            scope.role === "helper" ? HELPER_ANSWER_BYTES : undefined,
-          );
-        } catch {
-          if (server && !scope.signal?.aborted) await saveCatalog(key, config, null);
-        }
-        journal(
-          `${by.replace("%s", name)} ms=${Date.now() - started} bytes=${Buffer.byteLength(answer.text)} ${answer.isError ? "error" : "ok"}`,
-        );
-        return answer;
-      };
-      served.push({ definition, call });
-    }
-    return served;
   }
   /* Invariant: The role `helper` is the whole choice. A helper gets each server that has it, and no agent gets a server that has only that role. */
   async function forHelper(
     workspaceId: string,
     run: Readonly<{ plugin: string; runId: string; signal: AbortSignal }>,
   ) {
-    const used = { definitions: [] as Served["definition"][], count: 0, bytes: 0 };
+    const used: Used = { definitions: [], count: 0, bytes: 0 };
     const calls = new Map<string, HostTools["call"]>();
     const skipped: { name: string; reason: string }[] = [];
-    for (const [name, entry] of await enabledTools(workspaceId)) {
+    for (const [name, entry] of await servers.enabled(workspaceId)) {
       const skip = (reason: string) => {
         if (reason === "wrong_role") return;
         skipped.push({ name, reason });
@@ -427,7 +172,7 @@ function extensionsOf(
         );
       };
       const scope = { ...run, role: "helper" } as const;
-      for (const { definition, call } of await serve(workspaceId, entry, scope, used, skip))
+      for (const { definition, call } of await servers.serve(workspaceId, entry, scope, used, skip))
         calls.set(definition.name, call);
     }
     return {
@@ -458,10 +203,10 @@ function extensionsOf(
     const used = { definitions: [...(existing?.definitions ?? [])], count: 0, bytes: 0 };
     const { definitions } = used;
     const calls = new Map<string, HostTools["call"]>();
-    const enabled = await enabledTools(workspaceId);
+    const enabled = await servers.enabled(workspaceId);
     const selected = file.plugins ?? [
       ...[...enabled]
-        .filter(([, entry]) => entry.config.default_for_repositories === true)
+        .filter(([, entry]) => entry.server.default_for_repositories === true)
         .map(([id]) => id),
       ...(await ownTools.defaults(workspaceId)),
     ];
@@ -479,6 +224,8 @@ function extensionsOf(
         const work = { ...scope, workspaceId, file, readFile };
         const { tools, skills } = await ownTools.forWork(work, extension, skip);
         offered.push(...skills);
+        // Why: The servers of one plugin differ in what they can read, so a repository names each of them.
+        if (extension.extension.agent?.servers && !tools.length) skip("no_server_named");
         for (const { definition, call } of tools) {
           if (!HostToolDefinitionsSchema.safeParse([...definitions, definition]).success) {
             skip("over_budget_or_collision");
@@ -490,19 +237,19 @@ function extensionsOf(
         continue;
       }
       if (!entry) {
-        const kind = kinds.get(selectedId.split("/")[0]!);
         // Why: A plugin of another kind brings nothing for an agent, so nothing is left out.
-        if (kind && kind !== "agent-tool") continue;
+        if (kinds.has(selectedId)) continue;
+        const name = selectedId.split("/")[0]!;
         skip(
-          kind
+          ownTools.find(name)
             ? "not_enabled"
-            : (await ownTools.stored(selectedId))
+            : (await ownTools.stored(name))
               ? "not_running"
               : "not_installed",
         );
         continue;
       }
-      for (const { definition, call } of await serve(workspaceId, entry, scope, used, skip))
+      for (const { definition, call } of await servers.serve(workspaceId, entry, scope, used, skip))
         calls.set(definition.name, call);
     }
     const pluginSkills = inspect ? [] : await freeSkills(offered, skillNames, leaveOut);
@@ -521,20 +268,13 @@ function extensionsOf(
       },
     };
   }
-  const events = createEvents(
-    store,
-    plugins.filter((p): p is EventSource => p.definition.kind === "event-source"),
-    settings,
-    context,
-    stop,
-  );
   async function inspectRepository(
     workspaceId: string,
     repository: string,
     file: RepositoryConfig,
   ) {
     if (!file.mainCommit || file.error) return null;
-    const inspect = async (role: Scope["role"]) => {
+    const inspect = async (role: AgentScope["role"]) => {
       const result = await forRun(
         {
           workspaceId,
@@ -567,9 +307,7 @@ function extensionsOf(
   }
   const rules = byId.get("agent-tool:rule-suggestions");
   const suggestions =
-    rules && "tools" in rules && rules.events?.includes("review.completed") && rules.ruleSuggestions
-      ? rules
-      : null;
+    rules && "ruleSuggestions" in rules && rules.events.includes("review.completed") ? rules : null;
   async function reviewJob(
     workspaceId: string,
     file: RepositoryConfig,
@@ -586,16 +324,27 @@ function extensionsOf(
     };
   }
   return {
-    checks: healthChecks,
-    entryTools,
+    checks: providerChecks,
+    servers,
     forRun,
     forHelper,
     inspectRepository,
     suggestions,
     reviewJob,
-    ...events,
   };
 }
+
+const STATES = ["working", "limited", "rejected"] as const;
+/* Why: A plugin can have servers and say something about itself. The worst of them counts. */
+const together =
+  (runs: readonly PluginCheckRun[]): PluginCheckRun =>
+  async (...input) => {
+    const all = await Promise.all(runs.map((run) => run(...input)));
+    return {
+      state: STATES.findLast((state) => all.some((one) => one.state === state)) ?? all[0]!.state,
+      facts: all.flatMap(({ facts }) => facts),
+    };
+  };
 
 type Running = ReturnType<typeof extensionsOf>;
 /* Invariant: A run keeps the plugins that it started with. `refresh` takes over the plugins that run now. */
@@ -611,8 +360,9 @@ export function createExtensions(
   const own = createOwnExtensions(store, dir, installed, createIssue);
   const events = createOwnEvents(store, own, stop);
   const ownTools = createOwnTools(store, own);
-  let current = extensionsOf(store, dir, plugins, ownTools, stop);
+  let current = extensionsOf(store, dir, plugins, own, ownTools);
   const takeRequest = createOwnRequests(own, stop);
+  const health = createOwnHealth(store, own, stop);
   const runHelper = createHelperRunner({
     host: { store, secretsDir: dir },
     own,
@@ -621,9 +371,26 @@ export function createExtensions(
   return {
     own,
     runHelper,
-    entryTools: (...input: Parameters<Running["entryTools"]>) => current.entryTools(...input),
+    entryTools: (...input: Parameters<Running["servers"]["entryTools"]>) =>
+      current.servers.entryTools(...input),
     get checks() {
-      return current.checks;
+      const checks = new Map(current.checks);
+      for (const one of installed()) {
+        const { definition, agent, health: says } = one.extension;
+        const runs = [
+          ...(agent?.servers ? [current.servers.check(one)] : []),
+          ...(says ? [health.check(one)] : []),
+        ];
+        if (runs.length) checks.set(pluginIdOf(definition), together(runs));
+      }
+      return checks;
+    },
+    get withServers() {
+      return new Set(
+        installed()
+          .filter(({ extension }) => extension.agent?.servers)
+          .map(({ extension }) => pluginIdOf(extension.definition)),
+      );
     },
     get suggestions() {
       return current.suggestions;
@@ -633,13 +400,10 @@ export function createExtensions(
     forHelper: (...input: Parameters<Running["forHelper"]>) => current.forHelper(...input),
     inspectRepository: (...input: Parameters<Running["inspectRepository"]>) =>
       current.inspectRepository(...input),
-    details: (...input: Parameters<Running["details"]>) => current.details(...input),
+    details: health.details,
     webhook: async (workspaceId: string, name: string, request: Request) =>
-      (await current.webhook(workspaceId, name, request)) ??
-      (await takeRequest(workspaceId, name, request)) ??
-      new Response(null, { status: 401 }),
+      (await takeRequest(workspaceId, name, request)) ?? new Response(null, { status: 401 }),
     takesRequests: (name: string) => requestPart(own, name) !== undefined,
-    poll: () => current.poll(),
     deliverEvent: events.deliver,
     async codeHostEvent(
       workspaceId: string,
@@ -648,16 +412,11 @@ export function createExtensions(
       read: (repository: string) => Promise<RepositoryConfig>,
     ) {
       if (event.kind !== "checks") return;
-      let facts: Promise<BranchFacts> | undefined;
-      const readFacts = () => (facts ??= branchFacts(event, host, read));
-      // Why: The saved events come first, so an event source that fails can't lose them.
-      if (await events.wanted(workspaceId, "branch.checked")) {
-        const found = await readFacts();
-        if (!found) return;
-        const sent = branchEvent(event.repository, found);
-        await store.transaction((q) => events.sendSteps(q, workspaceId, found.file, sent));
-      }
-      await current.codeHostEvent(workspaceId, event, readFacts);
+      if (!(await events.wanted(workspaceId, "branch.checked"))) return;
+      const found = await branchFacts(event, host, read);
+      if (!found) return;
+      const sent = branchEvent(event.repository, found);
+      await store.transaction((q) => events.sendSteps(q, workspaceId, found.file, sent));
     },
     wantsReviews: async (workspaceId: string) =>
       current.suggestions !== null || (await events.wanted(workspaceId, "review.completed")),
@@ -680,7 +439,7 @@ export function createExtensions(
       };
     },
     refresh() {
-      current = extensionsOf(store, dir, plugins, ownTools, stop);
+      current = extensionsOf(store, dir, plugins, own, ownTools);
     },
   };
 }

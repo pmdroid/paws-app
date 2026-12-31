@@ -45,7 +45,6 @@ export function createRepositoryChecksHandler(options: {
   store: Db;
   mirror(repository: string): string;
   readConfig(repository: string): Promise<RepositoryConfig>;
-  rulecheckProblem?(): string | undefined;
   plugin(
     check: { id: string; stage: NonNullable<PolicyCheck["stage"]> },
     workspaceId: string,
@@ -74,17 +73,12 @@ export function createRepositoryChecksHandler(options: {
       paths.length > 0 ? { paths, ...(route ? { route } : {}) } : undefined,
     );
     const mode = config.rulecheck?.mode ?? "shadow";
-    const problem = rulecheck ? options.rulecheckProblem?.() : undefined;
     const configError = config.missing
       ? detailed
         ? ".agents/paws.yaml is missing. Add it on the trusted branch before starting work."
         : undefined
       : config.error;
-    const error =
-      configError ??
-      policy.error ??
-      config.installProblem ??
-      (mode === "enforce" ? problem : undefined);
+    const error = configError ?? policy.error ?? config.installProblem;
     return {
       repository,
       mainCommit: config.mainCommit,

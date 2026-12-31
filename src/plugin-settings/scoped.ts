@@ -28,7 +28,7 @@ function* scopedFormSteps(q: Q, { definition, workspaceId, scope }: Scoped) {
   const workspace = Object.entries(vmSettingValues(definition, saved.values).values);
   const { name, apiVersion, implementationVersion } = definition;
   return {
-    kind: "event-source",
+    kind: "extension",
     name,
     apiVersion,
     implementationVersion,

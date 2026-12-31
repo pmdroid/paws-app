@@ -280,12 +280,18 @@ test("a plugin in use can't be removed", async () => {
 test("a check installs like other plugins, and stays while open work needs it", async () => {
   const { db, actor, packages, publish } = await fixture();
   const check = (version: string, needs: string[]) =>
-    packageFiles({ manifest: { version, kind: "stage", id: "acme-check", needs } });
-  publish(check("1.0.0", ["runChecks", "storeEvidence"]));
-  await expect(packages.install(actor, wanted)).rejects.toThrow(
-    "This plugin needs runChecks. Paws can't give a check that yet.",
-  );
-  publish(check("1.1.0", ["storeEvidence"]), NAME, "1.1.0");
+    packageFiles({
+      manifest: {
+        version,
+        kind: "extension",
+        id: "acme-check",
+        needs,
+        check: { configSchema: true },
+      },
+    });
+  publish(check("1.0.0", ["shell", "evidence"]));
+  await expect(packages.install(actor, wanted)).rejects.toThrow("This one asks for shell.");
+  publish(check("1.1.0", ["evidence"]), NAME, "1.1.0");
   const install = () => packages.install(actor, { package: NAME, version: "1.1.0" });
   await install();
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { rulecheckRunner as runner } from "./runner";
+import { rulecheckRunner as runner } from "./rulecheck-tool";
 
 const command = {
   started: true,
@@ -18,7 +18,7 @@ const finding = {
   remediation: "Use waitFor.",
 };
 
-test("the packaged protocol keeps the bundled argv, including a proposed baseline", () => {
+test("asks Rulecheck for its version and for JSON findings, also with a proposed baseline", () => {
   expect(runner.versionArgs()).toEqual(["rulecheck", "--version"]);
   expect(runner.version({ ...command, stdout: "rulecheck 0.4.0\n" })).toBe("0.4.0");
   expect(runner.args("a b")).toEqual(["rulecheck", "check", "--root", "a b", "--format", "json"]);
