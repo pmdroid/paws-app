@@ -177,6 +177,19 @@ describe("a control plane that dies around the call to GitHub's merge queue", ()
     expect((await getWorkItem(h.db, item.id))?.state).toBe("verifying");
   });
 
+  test("the queue threw it out after another one looked, so the agent hears why", async () => {
+    const { h, queue, item } = await open();
+    await died(h, item, "after the request, before the answer");
+    await loopOf(h, item);
+    queue.remove(item.pull, "FAILED_CHECKS");
+    expect(await h.pass(item.id)).toEqual({ kind: "returned" });
+    const resume = (await listJobs(h.db)).find((job) => job.queue === JOB_KIND.resume);
+    expect(resume?.payload).toMatchObject({ reason: "ci" });
+    await h.requeue(item.id);
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    expect(queue.enqueued).toHaveLength(2);
+  });
+
   test("another commit asks a person once and adds nothing", async () => {
     const { h, queue, item } = await open();
     await died(h, item, "before the request");
@@ -512,6 +525,20 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
     expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "leaving_queue" });
     host.mode = "gone";
     expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "review" });
+    expect(queue.isQueued(item.pull)).toBe(false);
+  });
+
+  test("one that a person put in is taken out the same way", async () => {
+    const { h, queue, item } = await open();
+    queue.move(item.pull, 1);
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    expect(await mergeOf(h.db, item.id)).toBeNull();
+    const host = holding(h, queue);
+    h.state.risk = () => "missing";
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "leaving_queue" });
+    expect(h.state.riskAsked).toEqual([]);
+    host.mode = "gone";
+    expect(await h.pass(item.id)).toEqual({ kind: "asked" });
     expect(queue.isQueued(item.pull)).toBe(false);
   });
 

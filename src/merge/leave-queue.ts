@@ -78,8 +78,10 @@ export type HostPlace = {
   /* Invariant: The commit that Paws put in. Null when a person did. */
   readonly head: string | null;
   readonly payload: Record<string, unknown>;
-  /* Invariant: `entered` names a pull request that went in since. Null once it is surely out. Until then nothing may tell or do anything that needs it out. */
-  leave(entered?: PullPlace): Promise<MergeStep | null>;
+  /* Invariant: Null once the pull request is surely out. Until then nothing may say or do anything that needs it out.
+   * `entered` says that it went in since the look.
+   */
+  leave(pull?: PullPlace & { entered?: boolean }): Promise<MergeStep | null>;
 };
 
 export async function hostPlace(
@@ -109,7 +111,9 @@ export async function hostPlace(
     const found = await askQueue("read", caps.hostOf, { work: item.id, repository, number });
     if (found.state !== "queued" && sent) await store.run((q) => leftHostQueueSteps(q, sent));
     if (found.state === "merged") return merged({ ...at, commit: found.commit });
-    if (found.state !== "queued") watch = undefined;
+    /* Why: Nobody has heard yet why the queue threw it out when the answer to the call got lost. */
+    const news = found.state === "removed" && sent?.result.looked;
+    if (found.state !== "queued" && !news) watch = undefined;
     else if (!watch?.queued) watch = { queued: true };
   }
   return {
@@ -120,11 +124,9 @@ export async function hostPlace(
     get payload() {
       return watch ? { ...rest, githubQueue: watch } : rest;
     },
-    async leave(entered) {
-      if (entered) {
-        at = entered;
-        watch ??= { queued: true };
-      }
+    async leave(named) {
+      at = named ?? at;
+      if (named?.entered && !watch?.queued) watch = { queued: true };
       if (!watch?.queued) return null;
       if (!at) throw new Error("Paws doesn't know which pull request is in the merge queue.");
       const { repository, number } = at;

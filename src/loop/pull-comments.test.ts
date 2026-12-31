@@ -308,6 +308,9 @@ describe("pull request comments restart the item", () => {
       const { db, caps, conversation } = await setup([], start);
       await conversation({ id: 1, author: "visitor", body: "Outsider message" });
       await conversation({ id: 2, author: "rev", body: "Keep the original order." });
+      const still = { ...caps, leaveMergeQueue: async () => "queued" as const };
+      expect(await handlePullComments(db, "eng-1", still)).toBe("wait");
+      expect((await getWorkItem(db, "eng-1"))?.state).toBe("merge_queue");
       expect(await handlePullComments(db, "eng-1", caps)).toBe("restarted");
       const text = (await handoff(db))?.handoff;
       expect(text).toContain("Keep the original order.");

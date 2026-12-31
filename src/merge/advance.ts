@@ -200,7 +200,7 @@ async function reviewBeforePublish(
   const githubQueue = () => baseHasMergeQueue(merge.store, open, caps.now());
   if (order !== "queue" && !entered && !(await githubQueue())) return null;
   const enqueues = async () => !entered && (await githubQueue());
-  return reviewBeforeGit(merge, open, enqueues, () => place.leave());
+  return reviewBeforeGit(merge, open, enqueues, (change) => place.leave(change));
 }
 
 const CANCELLED_CI_RERUN = "cancelled or timed-out CI job";
@@ -434,7 +434,8 @@ async function advance(
   const mergeSettings = await caps.settings(item, published.signal);
   if (!reviewOnly && (entered || (await baseHasMergeQueue(store, published, caps.now())))) {
     const accepted = await acceptedCommit(store, item.id, published.head);
-    const still = riskApproval === "missing" || !accepted ? await place.leave() : null;
+    const still =
+      riskApproval === "missing" || !accepted ? await place.leave(pullPlace(published)) : null;
     if (still) return still;
     if (riskApproval === "missing") return holdForRisk(store, item, caps, published);
     const refused = await githubQueuePolicy(merge, caps, published, place);
@@ -452,7 +453,7 @@ async function advance(
       place.payload,
       published,
       await mayStillMerge(caps, published, item.id, published.head),
-      (entered) => place.leave(entered),
+      (change) => place.leave(change),
       baseQueueCache(store, published, () => caps.now()),
     );
     if (handed !== "no_queue") {
@@ -949,7 +950,7 @@ async function githubQueuePolicy(
   const repository = queueName(published.repository);
   const mainPolicy = await caps.policyDigests(item, published.worktree);
   if (mainPolicy && "ok" in mainPolicy) {
-    const still = await place.leave();
+    const still = await place.leave(pullPlace(published));
     if (still) return still;
     return {
       ...(await holdForMainPolicy(merge.store, item, caps, repository, mainPolicy, {
@@ -970,7 +971,7 @@ async function githubQueuePolicy(
         head: published.head,
       });
   if (!broken && configError === undefined) return undefined;
-  const still = await place.leave();
+  const still = await place.leave(pullPlace(published));
   if (still) return still;
   if (configError !== undefined)
     return {
@@ -1155,6 +1156,11 @@ async function rebaseOnRunner(
   journal(`item ${item.key} rebases on the control plane: runner rebase ${reason}`);
   return git.rebase(asked.outcome === "rebased" ? asked.head : from);
 }
+
+const pullPlace = ({ repository, pull }: MergePublication) => ({
+  repository: queueName(repository),
+  ...pull,
+});
 
 function queueName(repository: { owner: string; repo: string }): string {
   return `${repository.owner}/${repository.repo}`;

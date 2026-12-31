@@ -491,7 +491,7 @@ export async function reviewBeforeGit(
   merge: MergeContext,
   open: MergePull,
   enqueues: () => Promise<boolean>,
-  leave: () => Promise<MergeStep | null>,
+  leave: HostPlace["leave"],
 ): Promise<MergeStep | null> {
   const { repository, pull, head } = open;
   const review = await readReview(open, head);
@@ -505,9 +505,9 @@ export async function reviewBeforeGit(
       reason: "review",
     };
   if (review !== "required" && review !== "changes_requested") return null;
-  const still = await leave();
-  if (still) return still;
   const name = `${repository.owner}/${repository.repo}`;
+  const still = await leave({ repository: name, ...pull });
+  if (still) return still;
   const wait = await reviewWait(merge, review, name, { ...pull, head });
   if (wait === undefined) return { kind: "obsolete" };
   return "kind" in wait ? wait : { kind: "wait", ...wait };
@@ -693,9 +693,8 @@ export async function mergeThroughGitHubQueue(
   if (result.outcome !== "merged") {
     const held = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
     if (held) {
-      const { number, url } = pull;
-      const now = result.outcome === "queued" ? { repository: name, number, url } : undefined;
-      return (await leave(now)) ?? held;
+      const entered = result.outcome === "queued";
+      return (await leave({ repository: name, ...pull, entered })) ?? held;
     }
   }
   switch (result.outcome) {
