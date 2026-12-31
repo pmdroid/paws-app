@@ -96,7 +96,7 @@ const REPORT = "It is slow. Mail me: ada@example.com";
 type Helper = "sure" | "unsure" | "broken";
 async function world(
   machines: WorkflowMachines | "no team",
-  { helper = "unsure" as Helper, definition = flow(), text = REPORT } = {},
+  { helper = "unsure" as Helper, definition = flow(), report = REPORT } = {},
 ) {
   const at = await lookWorld();
   closers.push(
@@ -159,7 +159,7 @@ async function world(
       context(),
       { workspaceId: of, workflow: "reports", team, definition, commit: COMMIT },
       "test/came",
-      { key: "one", gives: { text } },
+      { key: "one", gives: { text: report } },
     ),
   );
   const run = async () => (await db.run((q) => workflowRunSteps<Definition>(q, id))) as Run;
@@ -216,8 +216,8 @@ test("a step looks into something on its own machine, and the run goes on with t
 });
 
 test("a plugin's question that is cut inside an emoji still reaches the machine", async () => {
-  const text = `${"a".repeat(99)}\u{1F408} and more`;
-  const at = await world("automatic", { text });
+  const report = `${"a".repeat(99)}\u{1F408} and more`;
+  const at = await world("automatic", { report });
   await at.work();
   const { command } = await at.commandOf(await at.sentLook());
   expect(command.prompt).toContain(`${"a".repeat(99)}\uFFFD\n`);
