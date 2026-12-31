@@ -346,6 +346,23 @@ describe("Stop", () => {
     expect((await at.read(id)).state).toBe("cancelled");
   });
 
+  test("the tokens of an agent that was stopped are recorded once, and nothing else of its answer", async () => {
+    const at = await world();
+    const id = await at.start("a");
+    const dispatchId = await at.sent(id);
+    await at.stop(id);
+    const usage = { tokens: { input: 900, output: 100, total: 1_000 } };
+    const spent = () => at.db.run((q) => q.all(q.orm.select().from(q.t.agentUsage)));
+    for (const tokens of [usage, usage, { tokens: { ...usage.tokens, total: 9_000 } }])
+      await expect(at.answer(dispatchId, { usage: tokens })).rejects.toBeInstanceOf(
+        HelperFencedError,
+      );
+    expect(await spent()).toMatchObject([
+      { commandId: dispatchId, workspaceId: at.workspaceId, inputTokens: 900, outputTokens: 100 },
+    ]);
+    expect(await at.read(id)).toMatchObject({ state: "cancelled", result: null });
+  });
+
   test("Stop and the answer at once: only one of them counts", async () => {
     const at = await world();
     const id = await at.start("a");
