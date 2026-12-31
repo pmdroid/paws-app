@@ -1324,10 +1324,12 @@ async function executeParsedCommand(
       writeJournal(`item ${item} run ${job.executionId} interrupt source=${source} followUp=none`);
       turnOver.abort(FOLLOW_UP_INTERRUPTION);
     });
-  const looking = look && lookTurn(look, () => endTurnSoon(job.executionId, "answer"));
   let githubRead: GitHubReadConfig | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  const withoutSecrets = (text: string) => redactAgentText(redaction.text(text));
+  const looking =
+    look && lookTurn(look, () => endTurnSoon(job.executionId, "answer"), withoutSecrets);
   const envByTarget = targetEnvironments(command, options.inputs?.inputFiles ?? []);
   const runValues = Object.values(envByTarget).flatMap((env) => Object.values(env));
   redaction.remember(runValues);
@@ -3050,12 +3052,7 @@ async function executeParsedCommand(
       run: reportedRun,
     };
     if (command.type === "helper") result.text = reviewText;
-    if (looked)
-      result.look = JSON.parse(
-        JSON.stringify(looked, (_key, value: unknown) =>
-          typeof value === "string" ? redactAgentText(redaction.text(value)) : value,
-        ),
-      ) as RunnerLookResult;
+    if (looked) result.look = looked;
     if (probeWrite && !run.errorMessage)
       try {
         probeMain ??= (

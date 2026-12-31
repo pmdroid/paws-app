@@ -22,11 +22,17 @@ function commandOf(rawInput: unknown): string | undefined {
 }
 
 /* Invariant: Holds the one answer of the agent, and what the runner itself saw it run. */
-export function lookTurn(look: RunnerLook, answered: () => void) {
+export function lookTurn(look: RunnerLook, answered: () => void, redact: (text: string) => string) {
   const form = z.fromJSONSchema(look.answer as Parameters<typeof z.fromJSONSchema>[0]);
   const executing = new Set<string>();
   const commands = new Map<string, string>();
   let answer: RunnerLookResult["answer"] | undefined;
+  const clean = <T>(value: T): T =>
+    JSON.parse(
+      JSON.stringify(value, (_key, one: unknown) => (typeof one === "string" ? redact(one) : one)),
+    ) as T;
+  // Security: Half a secret at the cut would no longer be found, and the text can get longer without it.
+  const cut = (command: string) => redact(command).slice(0, LOOK_COMMANDS.length);
 
   const tools: HostTools = {
     definitions: [
@@ -37,8 +43,9 @@ export function lookTurn(look: RunnerLook, answered: () => void) {
         inputSchema: look.answer,
       },
     ],
-    async call(_name, args) {
+    async call(_name, given) {
       if (answer) return { text: "Paws already has your answer.", isError: true };
+      const args = clean(given);
       const small = HostToolArgumentsSchema.safeParse(args);
       const fits = form.safeParse(args);
       const problem = small.error ?? fits.error;
@@ -64,12 +71,18 @@ export function lookTurn(look: RunnerLook, answered: () => void) {
       if (kind === "execute") executing.add(id);
       if (!executing.has(id)) return;
       const command = commandOf(rawInput) ?? (commands.has(id) ? undefined : title);
-      const kept = command?.trim().slice(0, LOOK_COMMANDS.length);
+      const kept = command && cut(command.trim());
       if (kept) commands.set(id, kept);
       if (commands.size > LOOK_COMMANDS.most) commands.delete(commands.keys().next().value!);
     },
     result(): RunnerLookResult | undefined {
-      return answer && { answer, commands: [...commands.values()], commit: look.commit };
+      return (
+        answer && {
+          answer: clean(answer),
+          commands: [...commands.values()].map(cut),
+          commit: look.commit,
+        }
+      );
     },
   };
 }
