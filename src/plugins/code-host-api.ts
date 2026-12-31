@@ -209,7 +209,7 @@ export interface CodeHost extends RepositoryAccess {
     change: ChangeRef,
     file: HostAttachment,
     call?: HostCall,
-  ): Promise<HostAnswer<Readonly<{ url: string }>>>;
+  ): Promise<HostAnswer<AttachResult>>;
   /* Security: One read that the agent's command line tool asked for. The host decides what counts as a
    * read and refuses the rest, and its sign-in stays out of the answer.
    */
@@ -508,6 +508,10 @@ export type HostThread = Readonly<{
 }>;
 
 export type HostAttachment = Readonly<{ name: string; contentType: string; bytes: Uint8Array }>;
+/* Invariant: "unknown" means that the host may have the file. Refused and unavailable mean that it surely doesn't. */
+export type AttachResult =
+  | Readonly<{ outcome: "attached"; url: string; id?: string }>
+  | Readonly<{ outcome: "unsupported" | "unknown"; message: string }>;
 
 export type HostReadRequest = Readonly<{
   method: string;

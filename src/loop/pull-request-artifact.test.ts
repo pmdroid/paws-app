@@ -1,6 +1,5 @@
 import {
   boundGitHubHost,
-  createFakePullRequestArtifactAttachments,
   createFakePullRequestArtifacts,
   fakePull,
   publishPullRequestArtifact,
@@ -27,12 +26,8 @@ const REPORT: CloseoutReport = {
   findings: "**Open findings**\n\n- P2 src/export.ts: export drops a header row",
 };
 
-function setup(
-  linked = false,
-  attachments?: Parameters<typeof publishCloseoutArtifact>[0]["attachments"],
-) {
+function setup(linked = false) {
   const artifacts = createFakePullRequestArtifacts();
-  const uploads = createFakePullRequestArtifactAttachments();
   const patches: { title: string; body: string }[] = [];
   const journal: string[] = [];
   const comments = [{ id: 0, body: "Looks good" }];
@@ -49,7 +44,7 @@ function setup(
     tokenProvider: { mode: "token", tokenFor: async () => "fake-token" },
     client: {
       async request(request) {
-        const answered = artifacts.respond(request) ?? uploads.respond(request);
+        const answered = artifacts.respond(request);
         if (answered) return answered;
         const route = `${request.method} ${request.path.replace("/repos/acme/monorepo", "")}`;
         if (route === "GET ") return { status: 200, body: { id: 4242 } };
@@ -99,29 +94,26 @@ function setup(
       description: "What/why",
       linked,
       report: REPORT,
-      ...(attachments ? { attachments } : {}),
       shown: closeoutEvidence(REPORT),
       journal: (line) => journal.push(line),
     });
   };
-  return { artifacts, uploads, patches, journal, comments, publish };
+  return { artifacts, patches, journal, comments, publish };
 }
 
 const URL = "https://github.com/acme/monorepo/pull/12/artifacts/1";
 const SHORT = [
   `${REPORT.closeout.split("\n")[0]} · [Closeout report](<${URL}>)`,
+  REPORT.screenshots,
   REPORT.credit,
   REPORT.findings,
 ].join("\n\n");
 
-test("a published artifact carries the checks and screenshots, and the description keeps the headline, link and findings", async () => {
+test("a published artifact carries the checks, and the description keeps the headline, link, screenshots and findings", async () => {
   const f = setup();
   expect(await f.publish("a".repeat(40))).toBe(SHORT);
   expect(f.artifacts.artifacts.map((each) => [each.name, each.body])).toEqual([
-    [
-      "Paws Closeout",
-      [REPORT.closeout, REPORT.visualReview, REPORT.screenshots, REPORT.findings].join("\n\n"),
-    ],
+    ["Paws Closeout", [REPORT.closeout, REPORT.visualReview, REPORT.findings].join("\n\n")],
   ]);
   expect(f.artifacts.artifacts[0]!.body).toContain("| test | 12 tests passed |");
   const body = publishedPullRequestBody({
@@ -164,31 +156,4 @@ test("a linked pull request keeps one linked report comment, and a later refusal
   expect(await f.publish("d".repeat(40))).toBe(closeoutEvidence(REPORT));
   expect(f.comments[2]!.body).toBe(comment(closeoutEvidence(REPORT), "d".repeat(40)));
   expect(f.journal).toHaveLength(1);
-});
-
-test("attached screenshots replace the committed links in the artifact only, as the code host links them", async () => {
-  const f = setup(false, async (attach) => {
-    const png = { contentType: "image/png", bytes: new Uint8Array([1]) };
-    const first = await attach({ name: "a.png", ...png });
-    return `## Screenshots\n\n![a](${first})\n\n![b](${await attach({ name: "b.png", ...png })})`;
-  });
-  expect(await f.publish("a".repeat(40))).toBe(SHORT);
-  expect(f.uploads.grants.map((grant) => grant.path)).toEqual([
-    "/repositories/4242/pulls/12/artifacts/attachment-uploads",
-    "/repositories/4242/pulls/12/artifacts/attachment-uploads",
-  ]);
-  const body = f.artifacts.artifacts[0]!.body;
-  expect(body).toContain("![a](https://github.com/user-attachments/assets/1)");
-  expect(body).toContain("![b](https://github.com/user-attachments/assets/2)");
-  expect(body).not.toContain(REPORT.screenshots);
-  expect(f.patches).toEqual([
-    {
-      title: "Export rows",
-      body: publishedPullRequestBody({
-        issue: "DEP-686",
-        description: "What/why",
-        evidence: SHORT,
-      }),
-    },
-  ]);
 });

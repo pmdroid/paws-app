@@ -2,6 +2,7 @@ import type {
   EvidenceListResponse,
   EvidenceMetadataResponse,
   StatusEvidence,
+  StatusEvidenceUpload,
 } from "../../src/dashboard/src/contract";
 import { fullStatusFixture } from "../../src/dashboard/test/fixtures";
 import { SCREEN_NOW, statusApi, type Screen } from "./screen";
@@ -57,6 +58,22 @@ const ROWS: Row[] = [
   ["ENG-98", "Sign-in page after the session ends", "visual-proof", 1, "9b1f3c6d", 8700],
 ];
 
+const upload = (
+  state: StatusEvidenceUpload["state"],
+  { url = null, error = null }: Partial<StatusEvidenceUpload> = {},
+): StatusEvidenceUpload => ({ id: `up-${state}`, state, url, error });
+
+const UPLOADS: Record<string, StatusEvidenceUpload> = {
+  "Create and download an export.webm": upload("failed", { error: "The code host is busy." }),
+  "Expired download link": upload("confirmed", { url: "https://files.example/1" }),
+  "Download link settings": upload("sending"),
+  "Retention job with a legal hold.webm": upload("unsupported", {
+    error: "The file is over the code host's limit.",
+  }),
+  "Admin export table": upload("uncertain", { error: "The upload broke off." }),
+  "Admin export filters open": upload("waiting"),
+};
+
 const EVIDENCE: StatusEvidence[] = ROWS.map(
   ([itemId, displayName, checkId, attempt, headCommit, minutesAgo, verdict], index) => {
     const video = displayName.endsWith(".webm");
@@ -74,6 +91,7 @@ const EVIDENCE: StatusEvidence[] = ROWS.map(
       publishedAt: new Date(Date.parse(SCREEN_NOW) - minutesAgo * MINUTE).toISOString(),
       publisher: index % 4 === 3 ? "Codex" : "Claude",
       ...(verdict ? { verdict } : {}),
+      ...(UPLOADS[displayName] ? { upload: UPLOADS[displayName] } : {}),
     };
   },
 );

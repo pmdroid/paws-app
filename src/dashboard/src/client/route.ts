@@ -21,6 +21,7 @@ export type Route =
   | { view: "findings" }
   | { view: "page"; plugin: string }
   | { view: "evidence"; id: string | null }
+  | { view: "approvals"; id: string | null }
   | { view: "notebooks" }
   | { view: "settings"; page?: UserSettingsPage }
   | { view: "workspace"; page?: WorkspacePage; plugin?: string };
@@ -67,6 +68,8 @@ export function matchRoute(path: string): Route | null {
       return id !== null && parts.length === 2 ? { view: "page", plugin: id } : null;
     case "evidence":
       return { view: "evidence", id };
+    case "approvals":
+      return { view: "approvals", id };
     case "notebooks":
       return { view: "notebooks" };
     case "settings":
@@ -115,6 +118,8 @@ export type RouteResource =
   | "mergeQueue"
   | "evidenceGallery"
   | "evidence"
+  | "approvals"
+  | "approval"
   | null;
 
 export function routeResource(route: Route): RouteResource {
@@ -122,6 +127,7 @@ export function routeResource(route: Route): RouteResource {
   if (route.view === "issues") return route.id === null ? "issues" : "issue";
   if (route.view === "mergeQueue") return "mergeQueue";
   if (route.view === "evidence") return route.id === null ? "evidenceGallery" : "evidence";
+  if (route.view === "approvals") return route.id === null ? "approvals" : "approval";
   return null;
 }
 

@@ -180,7 +180,7 @@ try {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
-      for (const name of ["Review bypass", "Review screenshots", "Review risk", "Answer question"])
+      for (const name of ["Review bypass", "Review and decide", "Review risk", "Answer question"])
         await expect(page.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

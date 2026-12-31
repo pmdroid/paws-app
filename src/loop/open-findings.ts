@@ -6,7 +6,7 @@ import {
   type ReviewFindings,
 } from "../closeout";
 import { type Finding } from "../closeout-spec";
-import { riskLine, type RiskClassification } from "../core";
+import { inertMarkdown, riskLine, type RiskClassification } from "../core";
 import {
   acceptedCloseoutReviewsSteps,
   failedCloseoutReviewsSteps,
@@ -196,15 +196,6 @@ function decisionNote(decision: OpenFinding["decision"]): string {
   if (decision.decision === "declined")
     return `; declined: ${inertMarkdown(oneLine(decision.reason))}`;
   return `; fixed${decision.head ? ` in ${decision.head.slice(0, 7)}` : ""}, pending verification`;
-}
-
-export function inertMarkdown(text: string): string {
-  return text
-    .replace(/[\\`*_[\]<>|~&!]/g, "\\$&")
-    .replace(/@/g, "@⁠")
-    .replace(/#(?=\w)/g, "#⁠")
-    .replace(/:\/\//g, ":⁠//")
-    .replace(/\bwww\./gi, (match) => `${match.slice(0, 3)}⁠.`);
 }
 
 function oneLine(text: string): string {

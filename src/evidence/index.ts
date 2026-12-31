@@ -27,4 +27,5 @@ export {
   WORK_ITEM_FILE_OBJECT_PREFIX,
   writeEvidenceFile,
 } from "./objects";
-export { HTTP_CONTRACTS, visualReviewChanges } from "./http-contracts";
+export { handleEvidenceUploadRetry } from "./upload-retry";
+export { evidenceUploadRetry, HTTP_CONTRACTS, visualReviewChanges } from "./http-contracts";

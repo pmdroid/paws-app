@@ -22,6 +22,11 @@ const IDENTITY_MOVES: readonly IdentityMove[] = [
     from: "stage:accessibility",
     to: "extension:accessibility",
   },
+  {
+    package: "@pmdroid/paws-plugin-screenshots",
+    from: "stage:screenshots",
+    to: "extension:screenshots",
+  },
 ];
 
 /* Invariant: Null unless every stored version has exactly the old identity and the new one is exactly the target. */

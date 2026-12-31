@@ -1,3 +1,7 @@
+import type { RecordedApproval } from "../core";
+
+export type { Approval, ApprovalFile, ApprovalItem, RecordedApproval } from "../core";
+
 export const SPEC_VERSION = "0.1" as const;
 
 export const SPEC_COMMIT = "4d0b6d8" as const;
@@ -138,6 +142,8 @@ export type PolicyVerify = {
   gate: Gate;
   stageId: string;
   config: VerifyConfig;
+  /* Why: A person decides even when the check passes. */
+  approval?: "always";
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
@@ -266,6 +272,8 @@ export type ResolvedEvidence = ProfileMarks & {
   except?: string[];
   after?: string[];
   recheck?: boolean;
+  /* Why: Another check shows these files to a person, so only files of the commit being checked count. */
+  thisCommit?: true;
 };
 
 export type ResolvedPreview = ProfileMarks & {
@@ -527,6 +535,7 @@ export type DecisionItem = {
     displayName: string;
     stageId: string;
     visualReview?: true;
+    approval?: RecordedApproval;
     findings: Finding[];
     evidence: { id: string; sha256: string }[];
   };

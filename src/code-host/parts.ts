@@ -11,7 +11,7 @@ export const CODE_HOST_PARTS = {
   codeOwners: "Code owners",
   memberAccess: "Member access",
   mergedSince: "Merge history",
-  attach: "Uploaded pictures",
+  attach: "Uploaded pictures and videos",
   agentRead: "The agent's command line tool",
 } as const satisfies Partial<Record<keyof CodeHost, string>>;
 export type CodeHostPart = keyof typeof CODE_HOST_PARTS;

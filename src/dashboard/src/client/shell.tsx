@@ -38,6 +38,7 @@ import {
   List,
   FolderGit2,
   Briefcase,
+  Stamp,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, pageTitle, visiblePage } from "./navigation";
@@ -89,6 +90,7 @@ import { SettingsSubmenu } from "./settings-search";
 const ICONS = {
   overview: Inbox,
   issues: CircleCheckBig,
+  approvals: Stamp,
   mergeQueue: GitMerge,
   findings: Lightbulb,
   runners: Server,
@@ -396,7 +398,7 @@ export function Navigation({
                     {count > 0 && (
                       <span
                         className="ds-nav-count"
-                        data-attention={view === "issues" || undefined}
+                        data-attention={view === "issues" || view === "approvals" || undefined}
                         aria-label={`${count} waiting`}
                       >
                         {count}
@@ -565,6 +567,16 @@ export function Breadcrumb({
             <code className="truncate" aria-current="page">
               {route.id.startsWith("_local/") ? "Local folder" : route.id}
             </code>
+          </>
+        ) : route.view === "approvals" && route.id ? (
+          <>
+            <Link to={routePath({ view: "approvals", id: null })}>{title}</Link>
+            <span aria-hidden="true" className="ds-crumb-sep">
+              /
+            </span>
+            <span className="truncate" aria-current="page">
+              {detail?.entityId ?? "Request"}
+            </span>
           </>
         ) : detail && route.view === "issues" ? (
           <>

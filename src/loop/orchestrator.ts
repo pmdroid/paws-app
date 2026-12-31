@@ -523,6 +523,7 @@ import {
   readSettingSectionsSteps,
   setItemBranchNameSteps,
   emitJobReady,
+  whileJobSlotReleased,
   fixRoundsSteps,
   restartsSinceHumanTurnSteps,
   type Db,
@@ -627,7 +628,7 @@ import {
 } from "./host-fault";
 import type { CiRerunTarget, RepositoryHost } from "../plugins";
 import { checkHoldParkedSteps, holdForCheckSteps } from "./check-hold";
-import { openStageReview } from "./stage-review";
+import { openStageReview, reviewStillAsked } from "./stage-review";
 import { blockingIssuesSteps, startupFailedSteps, startupPausedSteps } from "../intake";
 import {
   createAdmission,
@@ -704,7 +705,13 @@ import {
   repositoryCommentFilter,
   type PullCommentFilter,
 } from "./pull-comments";
-import { artifactScreenshots, pullRequestScreenshots } from "./pull-screenshots";
+import {
+  pullRequestEvidenceSection,
+  runEvidenceUpload,
+  showEvidenceUploads,
+  uploadPullRequestEvidenceSteps,
+} from "./evidence-uploads";
+import { pullRequestScreenshots } from "./pull-screenshots";
 import { closeoutEvidence, publishCloseoutArtifact } from "./pull-request-artifact";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
@@ -1219,6 +1226,7 @@ export class Orchestrator {
     { journal: (line) => (this.options.journal ?? journal)(line) },
   );
   private shuttingDown = false;
+  private lastUpload: Promise<unknown> = Promise.resolve();
   private readonly repositoryAdmissions = new Map<
     string,
     {
@@ -1746,6 +1754,39 @@ export class Orchestrator {
           PULL_REVIEW_POLL_MS,
         );
     });
+    // Why: The time that a file waits for its turn doesn't count towards the limit for sending it.
+    const uploadTurnMs = 24 * 60 * 60_000;
+    const uploadFile: Parameters<typeof jobs.register>[1] = async (job, context) => {
+      const uploadId = readString(job.payload, "uploadId");
+      const attempt = (job.payload as { attempt?: unknown }).attempt;
+      if (!uploadId || typeof attempt !== "number") return;
+      const run = async () => {
+        if (!(await context.isCurrent())) return;
+        const limit = AbortSignal.timeout(CONTROL_JOB_MS);
+        const signal = AbortSignal.any([context.signal, limit]);
+        const work: Parameters<typeof runEvidenceUpload>[0] = {
+          store: this.store,
+          job: { uploadId, attempt },
+          storage: this.evidenceStorage(),
+          hostFor: async (item, destination) => {
+            const repository = await this.repositoryForItem(item);
+            return repository && repositoryIdOf(repository) === destination
+              ? this.codeHost(repository)
+              : null;
+          },
+          now: () => this.now(),
+          signal,
+        };
+        await untilAborted(limit, () => runEvidenceUpload(work));
+      };
+      // Why: One file at a time keeps one file in memory, and without a job slot no other work waits for it.
+      await whileJobSlotReleased(() => {
+        const turn = this.lastUpload.then(run);
+        this.lastUpload = turn.catch(() => undefined);
+        return turn;
+      });
+    };
+    jobs.register(JOB_KIND.evidenceUpload, uploadFile, uploadTurnMs);
     this.options.outbox.setHandler((message) => {
       if (message.target !== "github")
         throw new Error(`Paws has no sender for ${message.target} updates.`);
@@ -7844,10 +7885,11 @@ export class Orchestrator {
     if (newPublication)
       await (await openSessionProgress(this.sessionActivityState(), item))?.phase("publishing");
     const draft = facts.draft;
-    const committed = await pullRequestScreenshots({
+    const storage = this.evidenceStorage();
+    const screenshots = await pullRequestScreenshots({
       db: this.store,
       itemId: item.id,
-      storage: this.evidenceStorage(),
+      storage,
       store: (files) =>
         github.storeEvidenceFiles({
           issue: item.key,
@@ -7857,6 +7899,7 @@ export class Orchestrator {
       ...(this.options.journal ? { journal: this.options.journal } : {}),
     });
     if (await this.stopped(item.id)) return { kind: "obsolete" };
+    const knownPull = item.linkedPull?.number ?? facts.pull?.pullNumber;
     const report = {
       closeout: formatStoredPullRequestCloseout(summary, riskLine(risk)),
       visualReview: await visualReviewPullRequestNote(
@@ -7865,7 +7908,14 @@ export class Orchestrator {
         this.options.evidence?.publicUrl ?? null,
         this.now(),
       ),
-      screenshots: committed.section,
+      screenshots: await pullRequestEvidenceSection({
+        store: this.store,
+        host: configuredHost,
+        itemId: item.id,
+        ref: knownPull === undefined ? null : { repository: repositoryName, number: knownPull },
+        storage,
+        screenshots,
+      }),
       credit: policy ? policyPullRequestCredit(policy) : "",
       findings: openFindingsSection(open),
     };
@@ -7999,15 +8049,6 @@ export class Orchestrator {
           ...(draft ? { description: item.linkedPull ? draft.body : description } : {}),
           linked: Boolean(item.linkedPull),
           report,
-          attachments: (attach) =>
-            artifactScreenshots({
-              db: this.store,
-              itemId: item.id,
-              storage: this.evidenceStorage(),
-              committed,
-              attach,
-              ...(this.options.journal ? { journal: this.options.journal } : {}),
-            }),
           shown: published.evidence,
           ...(this.options.journal ? { journal: this.options.journal } : {}),
         })
@@ -8015,6 +8056,7 @@ export class Orchestrator {
     const current = await this.store.run((q) => this.publicationStateSteps(q, item.id));
     if (!current || current.state === "awaiting_input") return { kind: "obsolete" };
     const now = () => this.now();
+    const pullRef = { repository: repositoryName, number: published.pull.number };
     await this.store.transaction(function* (q) {
       if (newPublication)
         yield* recordItemCandidateSteps(
@@ -8051,7 +8093,27 @@ export class Orchestrator {
           },
           now(),
         );
+      if (storage)
+        yield* uploadPullRequestEvidenceSteps(q, { itemId: item.id, ref: pullRef }, now());
     });
+    emitJobReady(this.store);
+    // Why: An upload that settled during this publication wrote its link into the text that this one replaced.
+    await showEvidenceUploads({
+      store: this.store,
+      host: configuredHost,
+      itemId: item.id,
+      ref: pullRef,
+      now: now(),
+      signal: live.controller.signal,
+    }).catch((error: unknown) =>
+      journalCaught(
+        error,
+        "orchestrator.publishForMerge.showEvidenceUploads",
+        item.id,
+        "keeping the links in Paws",
+        this.options.journal,
+      ),
+    );
     if (risk?.tier === "high")
       await this.riskDisplayReader.remember(
         item.id,
@@ -11556,8 +11618,11 @@ export class Orchestrator {
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     if (pending) {
       const reviewed = pending.review.headCommit;
-      if (reviewed && (await this.sameCandidatePatch(item, worktree, reviewed, head, base)))
-        return true;
+      // Invariant: A check's own question covers one commit, so a rebase asks again even with the same patch.
+      const stands = pending.review.approval
+        ? reviewed === head
+        : reviewed && (await this.sameCandidatePatch(item, worktree, reviewed, head, base));
+      if (stands) return true;
       await this.store.transaction((q) =>
         cancelVisualReviewQuestionSteps(q, pending.question.id, "head_moved", this.now()),
       );
@@ -11647,7 +11712,13 @@ export class Orchestrator {
     head: string,
     stageChecks: readonly import("../closeout-spec").DecisionItem[],
   ): Promise<boolean> {
-    if ((await this.store.run((q) => pendingVisualReviewSteps(q, item))) === null) {
+    const open = await this.store.run((q) => pendingVisualReviewSteps(q, item));
+    const kept = open !== null && reviewStillAsked(open.review, stageChecks);
+    if (open !== null && !kept)
+      await this.store.transaction((q) =>
+        cancelVisualReviewQuestionSteps(q, open.question.id, "cancelled", this.now()),
+      );
+    if (!kept) {
       const opened = await this.openVisualReviewCheck(item, worktree, base, head);
       const sessionId = this.questionSession(item);
       const evidence = this.options.evidence;
@@ -11699,6 +11770,7 @@ export class Orchestrator {
     const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
     const reviewed = pending?.review.headCommit;
     if (pending?.question.kind !== "link" || !reviewed || reviewed === head) return [];
+    if (pending.review.approval) return [];
     return (await this.sameCandidatePatch(item, worktree, reviewed, head, base))
       ? [pending.question.id]
       : [];
@@ -11817,7 +11889,9 @@ export class Orchestrator {
     base: string,
     head: string,
   ): Promise<boolean> {
-    const reviews = await this.store.run((q) => acceptedVisualReviewsSteps(q, item.id));
+    const reviews = (await this.store.run((q) => acceptedVisualReviewsSteps(q, item.id))).filter(
+      (review) => review.approval === null,
+    );
     if (reviews.length === 0) return false;
     const requirements = await this.visualReviewRequirements(item, worktree, base, head);
     if (requirements.length === 0) return false;

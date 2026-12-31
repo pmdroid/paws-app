@@ -199,6 +199,7 @@ export const visualReview = pgTable(
     feedback: text(),
     headCommit: text("head_commit"),
     carried: jsonb(),
+    approval: jsonb(),
   },
   (table) => [
     index("visual_review_item").on(table.itemId, table.checkId),
@@ -225,6 +226,40 @@ export const visualReviewMark = pgTable(
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
   },
   (table) => [index("visual_review_mark_question").on(table.questionId)],
+);
+
+export const evidenceUpload = pgTable(
+  "evidence_upload",
+  {
+    id: text().primaryKey(),
+    evidenceId: text("evidence_id")
+      .notNull()
+      .references(() => evidence.id),
+    itemId: text("item_id").notNull(),
+    sha256: text().notNull(),
+    destination: text().notNull(),
+    pullRequest: bigint("pull_request", { mode: "number" }).notNull(),
+    state: text().default("waiting").notNull(),
+    url: text(),
+    hostId: text("host_id"),
+    attempts: bigint({ mode: "number" }).default(0).notNull(),
+    error: text(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+  },
+  (table) => [
+    unique("evidence_upload_file").on(
+      table.evidenceId,
+      table.sha256,
+      table.destination,
+      table.pullRequest,
+    ),
+    index("evidence_upload_item").on(table.itemId),
+    check(
+      "evidence_upload_state",
+      sql`state IN ('waiting','sending','confirmed','failed','unsupported','uncertain')`,
+    ),
+  ],
 );
 
 export const evidenceObject = pgTable("evidence_object", {

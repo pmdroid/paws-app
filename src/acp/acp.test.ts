@@ -2420,6 +2420,8 @@ test("Claude refuses finish through a session stop hook", async () => {
         settingSources: string[];
         env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: string };
         settings: {
+          disableAllHooks: boolean;
+          env: { CLAUDE_CODE_STOP_HOOK_BLOCK_CAP: string };
           hooks: {
             Stop: Array<{ hooks: Array<{ command: string; args: string[]; type: string }> }>;
           };
@@ -2431,6 +2433,8 @@ test("Claude refuses finish through a session stop hook", async () => {
   const scriptPath = join(layout.pawsRoot, "runs", "claude-stop", "closeout-stop.ts");
   expect(meta.claudeCode.options.settingSources).toEqual(["user", "project"]);
   expect(meta.claudeCode.options.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("4");
+  expect(meta.claudeCode.options.settings.env.CLAUDE_CODE_STOP_HOOK_BLOCK_CAP).toBe("4");
+  expect(meta.claudeCode.options.settings.disableAllHooks).toBe(false);
   expect(hook).toMatchObject({ type: "command", args: [scriptPath] });
   expect(await readFile(scriptPath, "utf8")).toContain(
     join(layout.pawsRoot, "runs", "claude-stop", "ask-team.sock"),
@@ -2531,7 +2535,7 @@ test.each([
   { name: "normal turn without a stop hook", hostAccess: true, readOnly: false, stopHook: false },
   { name: "restricted helper", hostAccess: false, readOnly: false, stopHook: true },
   { name: "read-only review", hostAccess: true, readOnly: true, stopHook: false },
-])("Codex configures workspace-write network access for a $name", async (turn) => {
+])("Codex configures network access and the repository's hooks for a $name", async (turn) => {
   const layout = await layoutRepo();
   const source = join(layout.root, "codex-source");
   await mkdir(source);
@@ -2539,6 +2543,11 @@ test.each([
   await writeFile(
     join(source, "config.toml"),
     `[sandbox_workspace_write]\nexclude_tmpdir_env_var = true\nnetwork_access = ${!networkAccess}\n`,
+  );
+  await mkdir(join(layout.worktree, ".codex"));
+  await writeFile(
+    join(layout.worktree, ".codex/hooks.json"),
+    '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"./guard.sh"}]}]}}',
   );
   const files = await writeScript(layout.root, { steps: [{ type: "end" }] });
   const result = await runAgent({
@@ -2560,12 +2569,12 @@ test.each([
   expect(result.stopReason).toBe("end_turn");
   const trace = await readResult(files.resultPath);
   expect(trace.initialAgentMode).toBe("workspace-write");
-  expect(
-    Bun.TOML.parse(await readFile(join(trace.codexHome!, "config.toml"), "utf8")),
-  ).toMatchObject({
+  const config = await readFile(join(trace.codexHome!, "config.toml"), "utf8");
+  expect(Bun.TOML.parse(config)).toMatchObject({
     approvals_reviewer: "user",
     sandbox_workspace_write: { exclude_tmpdir_env_var: true, network_access: networkAccess },
   });
+  expect(config.includes("hooks.json:pre_tool_use:0:0")).toBe(networkAccess);
 });
 
 for (const agent of ["claude", "codex", "opencode"] as const)
@@ -2636,7 +2645,9 @@ test("a read-only session does not install a closeout stop hook", async () => {
   expect(result.closeoutReport).toBeUndefined();
   const trace = await readResult(files.resultPath);
   expect(trace.sessionMeta).toEqual({
-    claudeCode: { options: { settings: { attribution: { commit: "", pr: "" } } } },
+    claudeCode: {
+      options: { settings: { disableAllHooks: true, attribution: { commit: "", pr: "" } } },
+    },
   });
   const script = join(layout.pawsRoot, "runs", "readonly-stop", "closeout-stop.ts");
   await expect(lstat(script)).rejects.toThrow();

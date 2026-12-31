@@ -147,12 +147,14 @@ export async function runAgent(options: RunAgentOptions): Promise<RunAgentResult
   const transcript = `${directory}/acp.jsonl`;
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const socketPath = `${directory}/ask-team.sock`;
+  const writesCode = options.hostAccess === true && options.readOnly !== true;
   const turnInput = {
     agent: profile.agent,
     runDirectory: directory,
     turnHome: options.turnHome,
     sourceEnv,
-    networkAccess: options.hostAccess === true && options.readOnly !== true,
+    networkAccess: writesCode,
+    hooksFrom: writesCode ? options.worktreePath : null,
     route,
   };
   const stopHook =

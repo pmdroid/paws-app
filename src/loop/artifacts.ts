@@ -47,7 +47,7 @@ const MB = 1024 * 1024;
 
 export const EVIDENCE_INLINE_LIMITS = { image: 10 * MB, video: 50 * MB };
 
-function* evidenceFilesSteps(q: Q, itemId: string): Steps<StoredEvidence[]> {
+export function* evidenceFilesSteps(q: Q, itemId: string): Steps<StoredEvidence[]> {
   const rejected = yield* rejectedEvidenceIdsSteps(q, itemId);
   const latest = new Map<string, StoredEvidence>();
   for (const row of yield* listEvidenceSteps(q, itemId))

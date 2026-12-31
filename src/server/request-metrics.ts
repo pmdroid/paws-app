@@ -2,6 +2,7 @@ import { journalCaught } from "../journal";
 import type { MetricsRecorder } from "../metrics";
 import { routes as agentsRoutes } from "./request-routes/agents";
 import { routes as alertsRoutes } from "./request-routes/alerts";
+import { routes as approvalsRoutes } from "./request-routes/approvals";
 import { routes as authRoutes } from "./request-routes/auth";
 import { routes as closeoutArtifactRoutes } from "./request-routes/closeout-artifact";
 import { routes as costsRoutes } from "./request-routes/costs";
@@ -43,6 +44,7 @@ import { routes as workspacesRoutes } from "./request-routes/workspaces";
 const ROUTES = [
   ...agentsRoutes,
   ...alertsRoutes,
+  ...approvalsRoutes,
   ...authRoutes,
   ...closeoutArtifactRoutes,
   ...costsRoutes,

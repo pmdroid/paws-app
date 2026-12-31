@@ -20,7 +20,7 @@ import {
 
 export const LINK_ASK_ACTIONS: Record<LinkAskKind, string> = {
   bypass: "Review bypass",
-  screenshots: "Review screenshots",
+  screenshots: "Review and decide",
   risk: "Review risk",
   question: "Answer question",
   rounds: "Answer question",

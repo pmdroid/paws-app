@@ -17,7 +17,13 @@ const EVENTS: Readonly<Record<ExtensionEventName, true>> = {
   "branch.checked": true,
   "review.completed": true,
 };
-const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = { browser: true, evidence: true };
+const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
+  browser: true,
+  evidence: true,
+  compare: true,
+  progress: true,
+  agentEvidence: true,
+};
 const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   ...CHECK_NEEDS,
   data: true,
@@ -208,7 +214,7 @@ export function extensionPartsProblem(
   if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !data && !page)
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
-    return "Only a check can use browser and evidence.";
+    return `Only a check can use ${new Intl.ListFormat("en").format(Object.keys(CHECK_NEEDS))}.`;
   if (needs.includes("data") !== (data !== undefined))
     return "An extension that keeps data needs data and lists its collections, both or neither.";
   const changes = tools.some((tool) => tool.changes);

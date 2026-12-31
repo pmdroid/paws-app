@@ -89,6 +89,7 @@ type AskWithLink = {
   head: string;
   title?: string;
   detail: string;
+  plain?: boolean;
   publicUrl: string | null;
   now: number;
   pending?: boolean;
@@ -129,6 +130,7 @@ export function* askWithLinkSteps(
     link: linkAskAvailable(input.publicUrl) ? linkAskUrl(input.publicUrl, item, input.kind) : "",
     ...(input.title === undefined ? {} : { title: input.title }),
     detail: input.detail,
+    ...(input.plain ? { plain: true } : {}),
     answerers,
     ...(input.rounds === undefined ? {} : { rounds: input.rounds }),
     ...(input.findings ? { findings: input.findings } : {}),

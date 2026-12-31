@@ -319,6 +319,7 @@ import {
   reportIssueVmPhaseSteps,
   repositoryAtPath,
   closeClosedIssueTasks,
+  closeOldVisualReviews,
   type Orchestrator,
   type OrchestratorOptions,
   type RepositoryBinding,
@@ -3093,6 +3094,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           });
       });
       await enqueueCloseoutPolicyRefresh(store, Date.now());
+      await closeOldVisualReviews(store, Date.now());
       await registerLiveness(created.jobs, () => attached.requestExecution(), {
         codeHostMissing: codeHost === null,
         closeout: attached.closeoutMonitor(),

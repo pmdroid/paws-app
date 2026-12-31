@@ -36,6 +36,8 @@ export const PAGE_ROUTES: RouteEntry[] = [
   spa("/merge-queue", "mergeQueue", "canonical", "PAS-905"),
   spa("/evidence", "evidence", "canonical", "PAS-906"),
   spa("/evidence/:id", "evidence", "canonical", "PAS-906"),
+  spa("/approvals", "approvals", "canonical", "PAS-4914"),
+  spa("/approvals/:id", "approvals", "canonical", "PAS-4914"),
   spa("/runners", "runners", "preserved", "src/runner-control"),
   spa("/runners/:id", "runners", "preserved", "src/runner-control"),
   spa("/findings", "findings", "preserved", "src/dashboard"),

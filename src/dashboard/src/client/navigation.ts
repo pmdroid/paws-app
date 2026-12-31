@@ -14,6 +14,7 @@ export const PAGES = {
   findings: { title: "Findings" },
   page: { title: "Plugin page" },
   evidence: { title: "Evidence" },
+  approvals: { title: "Approvals" },
   notebooks: {
     title: "Notebooks",
     description:
@@ -31,6 +32,7 @@ export const NAVIGATION = [
       "overview",
       "issues",
       "notebooks",
+      "approvals",
       "mergeQueue",
       "findings",
       "repositories",

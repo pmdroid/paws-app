@@ -25,17 +25,18 @@ function policyText(extra: string[]): string {
 }
 
 describe("approval: human in the policy", () => {
-  test("parses on an evidence item", () => {
+  test("is refused on an evidence item, with its line and what to write instead", () => {
     const parsed = parsePolicy(policyText(["    approval: human"]));
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
-    expect(parsed.document.items?.[0]).toEqual({
-      id: "visual-proof",
-      kind: "evidence",
-      gate: "beforePR",
-      paths: ["src/dashboard/**", "landing/**"],
-      approval: "human",
-    });
+    if (parsed.ok) throw new Error("The policy was accepted");
+    expect(parsed.line).toBe(7);
+    for (const part of [
+      "item visual-proof",
+      "remove approval: human",
+      "kind: agent-pictures",
+      "after: [visual-proof]",
+      "evidence: visual-proof",
+    ])
+      expect(parsed.message).toContain(part);
   });
 
   test("is optional, and leaving it out keeps the item and its canonical form as before", () => {

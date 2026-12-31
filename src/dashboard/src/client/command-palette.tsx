@@ -15,6 +15,7 @@ import {
   Search,
   Server,
   Settings,
+  Stamp,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -70,6 +71,7 @@ const RECENT_STORAGE = "paws.recentIssues";
 const PAGE_ICONS = {
   overview: LayoutDashboard,
   issues: ListTodo,
+  approvals: Stamp,
   mergeQueue: GitPullRequestArrow,
   findings: Bug,
   runners: Server,

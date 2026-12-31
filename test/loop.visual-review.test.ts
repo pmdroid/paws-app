@@ -1,12 +1,11 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "bun:test";
-import { and, eq, isNull, like } from "drizzle-orm";
 import { JOB_KIND, type Clock } from "../src/core";
 import {
   JobLoop,
@@ -21,10 +20,8 @@ import {
   listVisualReviewMarks,
   listVisualReviews,
   listWorkItems,
-  releaseRunCapacity,
   runnerHasCapacity,
   saveCheckpoint,
-  saveCloseoutRecovery,
   submitCommand,
   type Db,
   type VisualReviewMark,
@@ -35,7 +32,11 @@ import {
   type FakeCloseoutGate,
 } from "../src/closeout";
 import { createEvidenceStore } from "../src/evidence";
-import { createFakeGitHub } from "../packages/plugin-github/src/github";
+import agentPictures from "../packages/plugin-agent-pictures/src/index";
+import {
+  createFakeGitHub,
+  createFakePullRequestArtifactAttachments,
+} from "../packages/plugin-github/src/github";
 import { VISUAL_REVIEW_NEEDS_LINK, type AgentLaunch } from "../src/loop";
 import { restartSteps } from "../src/loop/operations";
 import { addTestMember } from "./saved-work-item";
@@ -56,14 +57,11 @@ import {
   rejectedEvidenceIdsSteps,
   visualReviewContinueQuestion,
   VISUAL_REVIEW_ROUNDS,
-  visualReviewCarriedNote,
 } from "../src/questions";
-import { openQuestionPg } from "./questions";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
-import { screenshotPng, type Rect } from "./png";
+import { screenshotPng } from "./png";
 import { stage } from "./stage-fixture";
 import type { StagePlugin, StageNeed } from "../src/plugins";
-import { jsonValue, seed } from "./pglite-fixtures";
 import { workspaceAdmission } from "./fake-workspace";
 import { tempStore } from "./pglite";
 import { seedRunnerLease } from "./runner-lease-seed";
@@ -81,24 +79,43 @@ const { privateKey } = generateKeyPairSync("rsa", {
   privateKeyEncoding: { type: "pkcs8", format: "pem" },
 });
 
-function closeoutPolicy(paths?: string[]): string {
-  return `specVersion: "0.1"
+const POLICY = `specVersion: "0.1"
 items:
   - id: visual-proof
     kind: evidence
     gate: beforePR
     media: [image]
     minimum: 2
-    approval: human
-${paths ? `    paths: ${JSON.stringify(paths)}\n` : ""}`;
-}
+  - id: look
+    kind: agent-pictures
+    gate: beforePR
+    after: [visual-proof]
+    config:
+      evidence: visual-proof
+`;
 
 type Step = Record<string, unknown>;
+
+const IDENTITY = [
+  "-c",
+  "user.name=Paws Test",
+  "-c",
+  "user.email=paws-test@example.com",
+  "-c",
+  "commit.gpgsign=false",
+];
+
+/* Why: Pictures count only at the commit they show, so the agent commits before it publishes. */
+function commitAll(worktree: string, message: string): void {
+  execFileSync("git", ["-C", worktree, "add", "."]);
+  execFileSync("git", [...IDENTITY, "-C", worktree, "commit", "-qm", message]);
+}
 
 function publishTwo(worktree: string, n: number): Step[] {
   const names = [`shot-${2 * n - 1}.png`, `shot-${2 * n}.png`];
   for (const name of names)
     writeFileSync(path.join(worktree, name), Buffer.concat([PNG, Buffer.from(name)]));
+  commitAll(worktree, `Settings screen ${n}`);
   return names.map((name) => ({ type: "publish_artifact", path: name, checkId: "visual-proof" }));
 }
 
@@ -124,7 +141,10 @@ test("two screenshots published 10 s apart end the turn with one link ask that n
     });
     expect(await f.questions()).toHaveLength(1);
     expect(open.options).toContain("Request changes");
-    expect(open.body).toContain("2 changed screens for visual-proof: shot-1.png, shot-2.png.");
+    expect(open.body).toContain("Does this look right?");
+    expect(open.body).toContain(
+      `look asks about ${item.checkpoint!.wipCommit!.slice(0, 7)} and shows: shot-1.png, shot-2.png.`,
+    );
     expect(open.body).toContain(
       "Decide in Paws: https://paws.example/dashboard/issues/ENG-7#visual-review",
     );
@@ -148,7 +168,8 @@ test("a Paws without an https dashboard link leaves the check unapproved and ask
   try {
     await f.until(async () => (await f.notes(VISUAL_REVIEW_NEEDS_LINK)) === 1);
     expect(await listVisualReviews(f.db, (await listWorkItems(f.db))[0]!.id)).toEqual([]);
-    expect((await f.questions()).every((question) => !question.options?.length)).toBe(true);
+    for (const { options } of await f.questions())
+      for (const option of ["Accept", "Approve"]) expect(options).not.toContain(option);
     expect((await f.questions()).map((question) => question.body.split("\n")[0])).toEqual([
       "Closeout needs your help.",
     ]);
@@ -252,9 +273,16 @@ test("Approve on the page records the approval, passes the check and opens the p
     await f.driveUntil(() => f.github.opened.length > 0);
     expect(f.github.opened).toHaveLength(1);
     const body = f.github.opened[0]!.body;
-    expect(body).toContain(`Visual review accepted by Ada in Paws for ${wip!.slice(0, 7)}.`);
+    expect(body).toContain(
+      `look: "Does this look right?" Approved by Ada in Paws for ${wip!.slice(0, 7)}.`,
+    );
     for (const shot of await listEvidence(f.db, item.id))
       expect(body).toContain(`[${shot.displayName}](<https://paws.example/evidence/${shot.id}>)`);
+    await f.driveUntil(async () => (await f.pullBody()).includes("/user-attachments/assets/2)"));
+    expect(f.attachments.uploads).toHaveLength(2);
+    expect(await f.pullBody()).toContain(
+      "![shot-1.png](https://github.com/user-attachments/assets/1)\n\n![shot-2.png](https://github.com/user-attachments/assets/2)\n\n<!-- /paws:evidence -->",
+    );
     expect(f.prompts).toHaveLength(1);
     expect(await f.questions()).toHaveLength(1);
     expect((await getWorkItem(f.db, item.id))?.state).not.toBe("awaiting_input");
@@ -392,17 +420,13 @@ test("after three rounds of changes Paws asks whether to keep going instead of r
   }
 }, 180_000);
 
-test("a change under the check's paths after acceptance asks again", async () => {
+test("a new commit after the approval asks again, also about the same pictures", async () => {
+  const pictures = (worktree: string, n: number) => {
+    writeFileSync(path.join(worktree, "settings.html"), `<p>version ${n}</p>\n`);
+    return publishTwo(worktree, 1);
+  };
   const f = await pausedForReview({
-    paths: ["web/**"],
-    implement(worktree, n) {
-      if (n <= 2) {
-        mkdirSync(path.join(worktree, "web"), { recursive: true });
-        writeFileSync(path.join(worktree, "web", "settings.html"), `<p>version ${n}</p>\n`);
-      }
-      if (n === 1) return publishTwo(worktree, 1);
-      return n === 3 ? publishTwo(worktree, 2) : [];
-    },
+    implement: (worktree, n) => (n <= 2 ? pictures(worktree, n) : []),
   });
   try {
     const first = (await findOpenQuestion(f.db, f.sessionId))!;
@@ -410,11 +434,14 @@ test("a change under the check's paths after acceptance asks again", async () =>
     await f.anotherTurn("Also tighten the copy");
     await f.driveUntil(async () => (await f.questions()).length === 2);
 
-    expect((await getVisualReview(f.db, first.id))?.outcome).toBe("stale");
     expect(f.github.opened).toHaveLength(0);
-    expect(f.prompts).toHaveLength(3);
-    expect(f.prompts[2]).toContain("changed after its visual review was accepted");
-    expect((await f.questions())[1]!.body).toContain("shot-3.png");
+    expect(f.prompts).toHaveLength(2);
+    const before = await getVisualReview(f.db, first.id);
+    const second = (await findOpenQuestion(f.db, f.sessionId))!;
+    const after = await getVisualReview(f.db, second.id);
+    expect(after!.headCommit).not.toBe(before!.headCommit);
+    expect(after!.approval!.show.map(({ title }) => title)).toEqual(["shot-1.png", "shot-2.png"]);
+    expect(after!.evidenceIds).not.toContain(before!.evidenceIds[0]);
     expect((await listWorkItems(f.db))[0]!.state).toBe("awaiting_input");
 
     expect(await f.approve()).toBe("answered");
@@ -424,71 +451,6 @@ test("a change under the check's paths after acceptance asks again", async () =>
     await f.close();
   }
 }, 180_000);
-
-test("a review accepted for some of the files asks again about the rest instead of blocking Closeout", async () => {
-  const f = await pausedForReview();
-  try {
-    const first = (await findOpenQuestion(f.db, f.sessionId))!;
-    const item = (await listWorkItems(f.db))[0]!;
-    await coverOnlyFirstShot(f.db, item.id, first.id);
-
-    expect(await f.approve()).toBe("answered");
-    await f.driveUntil(async () => (await f.questions()).length === 2);
-
-    expectReviewOfSecondShot((await f.questions())[1]!);
-    expect((await getVisualReview(f.db, first.id))?.outcome).toBe("accepted");
-    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect(f.github.opened).toHaveLength(0);
-
-    expect(await f.approve()).toBe("answered");
-    await f.driveUntil(() => f.github.opened.length > 0);
-    expect(await f.questions()).toHaveLength(2);
-  } finally {
-    await f.close();
-  }
-}, 120_000);
-
-test("retry on a task Closeout blocked for an uncovered file asks a new review round about it", async () => {
-  const f = await pausedForReview();
-  try {
-    const first = (await findOpenQuestion(f.db, f.sessionId))!;
-    const item = (await listWorkItems(f.db))[0]!;
-    await coverOnlyFirstShot(f.db, item.id, first.id);
-    expect(await f.approve()).toBe("answered");
-    await seed(f.db, (q) =>
-      q.orm
-        .delete(q.t.job)
-        .where(and(eq(q.t.job.queue, JOB_KIND.resume), isNull(q.t.job.finishedAt))),
-    );
-    const blocked = await openQuestionPg(f.db, {
-      itemId: item.id,
-      sessionId: f.sessionId,
-      body: "Closeout needs your help.",
-      now: Date.now(),
-    });
-    await saveCloseoutRecovery(f.db, {
-      questionId: blocked.id,
-      taskId: item.id,
-      itemId: item.id,
-      base: item.checkpoint!.baseSha!,
-      head: item.checkpoint!.wipCommit!,
-      policyDigest: "",
-      failedChecks: [],
-      retryBaseline: [],
-      summary: "Closeout: blocked\nvisual-proof: missing",
-    });
-    await applyWorkItemEvent(f.db, item.id, "blocking_question");
-
-    expect(await f.orchestrator.answerQuestion("retry")).toBe("answered");
-    await f.driveUntil(async () => (await f.questions()).length === 3);
-
-    expectReviewOfSecondShot((await f.questions())[2]!);
-    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect(f.github.opened).toHaveLength(0);
-  } finally {
-    await f.close();
-  }
-}, 120_000);
 
 test("an accepted review at an unchanged head stays accepted when the checkpoint names another commit", async () => {
   const f = await pausedForReview();
@@ -524,16 +486,18 @@ const SCREENS = [
 ];
 
 function publishScreensThreeTimes(worktree: string): Step[] {
-  return [1, 2, 3].flatMap((copy) =>
+  const steps = [1, 2, 3].flatMap((copy) =>
     SCREENS.map((displayName, index) => {
       const file = `screen-${index}-${copy}.png`;
       writeFileSync(path.join(worktree, file), Buffer.concat([PNG, Buffer.from(file)]));
       return { type: "publish_artifact", path: file, displayName, checkId: "visual-proof" };
     }),
   );
+  commitAll(worktree, "Runner cards");
+  return steps;
 }
 
-test("4 screens published 3 times ask one review of the 4 latest files, and Accept passes visual-proof", async () => {
+test("4 screens published 3 times ask once about the 4 latest files, and Approve passes the check", async () => {
   const f = await pausedForReview({
     implement: (worktree, n) => (n === 1 ? publishScreensThreeTimes(worktree) : []),
   });
@@ -545,7 +509,7 @@ test("4 screens published 3 times ask one review of the 4 latest files, and Acce
     const open = (await findOpenQuestion(f.db, f.sessionId))!;
     expect((await getVisualReview(f.db, open.id))?.evidenceIds).toEqual(latest);
     const [question] = await f.questions();
-    expect(question!.body).toContain(`4 changed screens for visual-proof: ${SCREENS.join(", ")}.`);
+    expect(question!.body).toContain(`and shows: ${SCREENS.join(", ")}.`);
 
     expect(await f.approve()).toBe("answered");
     await f.driveUntil(async () => f.github.opened.length > 0 || (await f.questions()).length > 1);
@@ -559,173 +523,33 @@ test("4 screens published 3 times ask one review of the 4 latest files, and Acce
   }
 }, 120_000);
 
-const DESKTOP: Rect[] = [
-  { x: 20, y: 20, width: 300, height: 40, rgb: 0x111111 },
-  { x: 20, y: 100, width: 200, height: 120, rgb: 0xff7a3d },
-];
-const NARROW: Rect[] = [
-  { x: 10, y: 20, width: 150, height: 40, rgb: 0x111111 },
-  { x: 10, y: 100, width: 120, height: 160, rgb: 0xff7a3d },
-];
-
-function publishScreens(worktree: string, n: number, screens: Record<string, Buffer>): Step[] {
-  return Object.entries(screens).map(([displayName, png], index) => {
-    const file = `screen-${n}-${index}.png`;
-    writeFileSync(path.join(worktree, file), png);
-    return { type: "publish_artifact", path: file, displayName, checkId: "visual-proof" };
-  });
-}
-
-async function republishedAfterAcceptance(again: Record<string, Buffer>) {
-  const f = await pausedForReview({
-    paths: ["web/**"],
-    implement(worktree, n) {
-      if (n <= 2) {
-        mkdirSync(path.join(worktree, "web"), { recursive: true });
-        writeFileSync(path.join(worktree, "web", "settings.html"), `<p>version ${n}</p>\n`);
-      }
-      if (n === 1)
-        return publishScreens(worktree, n, {
-          "Settings desktop": screenshotPng(400, 300, DESKTOP),
-          "Settings 390": screenshotPng(200, 300, NARROW),
-        });
-      return n === 3 ? publishScreens(worktree, n, again) : [];
-    },
-  });
-  const first = (await findOpenQuestion(f.db, f.sessionId))!;
-  expect(await f.approve()).toBe("answered");
-  await f.anotherTurn("Also tighten the copy");
-  await f.driveUntil(
-    async () => f.prompts.length === 3 && f.github.opened.length + (await f.questions()).length > 1,
-  );
-  expect((await getVisualReview(f.db, first.id))?.outcome).toBe("stale");
-  return { f, first };
-}
-
-test("republished screenshots with identical bytes pass visual-proof with no question", async () => {
-  const { f, first } = await republishedAfterAcceptance({
-    "Settings desktop": screenshotPng(400, 300, DESKTOP),
-    "Settings 390": screenshotPng(200, 300, NARROW),
-  });
-  try {
-    await f.driveUntil(() => f.github.opened.length > 0);
-    expect(await f.questions()).toHaveLength(1);
-    const item = (await listWorkItems(f.db))[0]!;
-    const republished = (await listEvidence(f.db, item.id)).slice(2);
-    const carried = await f.db.run((q) =>
-      q.all(
-        q.orm
-          .select({ questionId: q.t.visualReview.questionId })
-          .from(q.t.visualReview)
-          .where(
-            and(eq(q.t.visualReview.itemId, item.id), like(q.t.visualReview.questionId, "carry_%")),
-          ),
-      ),
-    );
-    expect(carried).toHaveLength(1);
-    const review = (await getVisualReview(f.db, carried[0]!.questionId))!;
-    expect(review).toMatchObject({
-      outcome: "accepted",
-      answeredBy: STARTER,
-      evidenceIds: republished.map((row) => row.id),
-    });
-    const approvedAt = (await getVisualReview(f.db, first.id))!.answeredAt!;
-    const earlier = await listEvidence(f.db, item.id);
-    expect(review.carried).toEqual(
-      republished.map((row, index) => ({
-        evidenceId: row.id,
-        fromEvidenceId: earlier[index]!.id,
-        approvalId: first.id,
-        approvedBy: STARTER,
-        approvedAt,
-        match: "identical",
-      })),
-    );
-    const line = visualReviewCarriedNote(approvedAt, review.answeredAt!);
-    expect(line).toMatch(
-      /^Visual review carried over: unchanged since your approval at \d\d:\d\d UTC\.$/,
-    );
-    expect(await f.notes(line)).toBe(1);
-    const body = f.github.opened[0]!.body;
-    expect(body).toContain(`Visual review carried over from the approval by Ada at `);
-    expect(body).toContain(
-      `(approval ${first.id}), unchanged since: Settings desktop, Settings 390.`,
-    );
-  } finally {
-    await f.close();
-  }
-}, 180_000);
-
-test("a screen within tolerance carries over, and a visibly changed one is asked", async () => {
-  const { f, first } = await republishedAfterAcceptance({
-    "Settings desktop": screenshotPng(400, 300, [
-      ...DESKTOP,
-      { x: 350, y: 280, width: 10, height: 8, rgb: 0x333333 },
-    ]),
-    "Settings 390": screenshotPng(200, 300, [
-      NARROW[0]!,
-      { x: 60, y: 100, width: 120, height: 160, rgb: 0xff7a3d },
-    ]),
-  });
-  try {
-    expect(await f.questions()).toHaveLength(2);
-    const question = (await f.questions())[1]!;
-    expect(question.body).toContain(
-      "1 changed screen for visual-proof: Settings 390. Unchanged since your approval, so not asked again: Settings desktop.",
-    );
-    const item = (await listWorkItems(f.db))[0]!;
-    const [desktop, narrow] = (await listEvidence(f.db, item.id)).slice(2);
-    const open = (await findOpenQuestion(f.db, f.sessionId))!;
-    const review = (await getVisualReview(f.db, open.id))!;
-    expect(review.evidenceIds).toEqual([desktop!.id, narrow!.id]);
-    expect(review.carried).toEqual([
-      {
-        evidenceId: desktop!.id,
-        fromEvidenceId: (await listEvidence(f.db, item.id))[0]!.id,
-        approvalId: first.id,
-        approvedBy: STARTER,
-        approvedAt: (await getVisualReview(f.db, first.id))!.answeredAt!,
-        match: "similar",
-      },
-    ]);
-
-    expect(await f.approve()).toBe("answered");
-    await f.driveUntil(() => f.github.opened.length > 0);
-    expect(await f.questions()).toHaveLength(2);
-    const body = f.github.opened[0]!.body;
-    expect(body).toContain("Visual review accepted by Ada");
-    expect(body).toContain(`Carried over from the approval by Ada at `);
-    expect(body).toContain("unchanged since: Settings desktop.");
-  } finally {
-    await f.close();
-  }
-}, 180_000);
-
-test("a screen with a new name is always asked", async () => {
-  const { f } = await republishedAfterAcceptance({
-    "Settings desktop": screenshotPng(400, 300, DESKTOP),
-    "Settings dark": screenshotPng(200, 300, NARROW),
-  });
-  try {
-    expect(await f.questions()).toHaveLength(2);
-    const question = (await f.questions())[1]!;
-    expect(question.body).toContain(
-      "1 changed screen for visual-proof: Settings dark. Unchanged since your approval, so not asked again: Settings desktop.",
-    );
-    expect((await listWorkItems(f.db))[0]!.state).toBe("awaiting_input");
-    expect(f.github.opened).toHaveLength(0);
-  } finally {
-    await f.close();
-  }
-}, 180_000);
-
-function pendingHuman(head: string): CloseoutVerdict {
+async function asksPerson(db: Db, head: string, reviewerFault?: string): Promise<CloseoutVerdict> {
+  const files = await listEvidence(db, (await listWorkItems(db))[0]!.id);
+  const show = files.map(({ id, sha256, displayName }) => ({
+    kind: "image" as const,
+    title: displayName,
+    file: { id, sha256 },
+  }));
+  const question = "Does this look right?";
   const items = [
-    { id: "test", kind: "command", state: "passed" as const, message: "" },
-    { id: "independent-review", kind: "review", state: "passed" as const, message: "" },
-    { id: "visual-proof", kind: "evidence", state: "missing" as const, message: "approval" },
+    {
+      ...{ id: "independent-review", kind: "review", message: reviewerFault ?? "" },
+      state: reviewerFault ? ("failed" as const) : ("passed" as const),
+    },
+    { id: "visual-proof", kind: "evidence", state: "passed" as const, message: "" },
+    {
+      ...{ id: "look", kind: "verify", state: "missing" as const, message: question },
+      stage: {
+        stageId: "agent-pictures",
+        displayName: "Agent pictures",
+        findings: [],
+        evidence: show.map(({ file }) => file),
+        approval: { question, show, draw: true as const, digest: "d".repeat(64) },
+        visualReview: true as const,
+      },
+    },
   ];
-  const summary = "Closeout: blocked\nvisual-proof: missing";
+  const summary = "Closeout: blocked\nlook: missing";
   return {
     decision: "blocked",
     exhausted: false,
@@ -739,6 +563,7 @@ function pendingHuman(head: string): CloseoutVerdict {
       evaluations: 1,
       exitCode: 3,
       summary,
+      ...(reviewerFault ? { reviewerFault } : {}),
       decision: {
         specVersion: "0.1",
         decision: "blocked",
@@ -765,150 +590,35 @@ function heldGate() {
   return { gate, release: () => release() };
 }
 
-test.each(["pending", "approved"])(
-  "a failing reviewer retries while visual review is %s",
-  async (status) => {
-    const { gate, release } = heldGate();
-    const f = await pausedForReview({ gate });
-    try {
-      await f.until(async () => (await f.questions()).length === 1 && gate.runs.length === 1);
-      const open = (await findOpenQuestion(f.db, f.sessionId))!;
-      const fault = pendingHuman(gate.runs[0]!.headSha);
-      fault.result!.reviewerFault = "No usable review";
-      fault.result!.decision!.items = [
-        { id: "visual-proof", kind: "evidence", state: "missing", message: "approval" },
-        { id: "independent-review", kind: "review", state: "failed", message: "No usable review" },
-      ];
-      gate.next = fault;
-      release();
-      await f.turn;
-      const current = () => findOpenQuestion(f.db, f.sessionId);
-      expect((await current())?.id).toBe(open.id);
-      if (status === "approved") {
-        expect(await f.approve()).toBe("answered");
-        gate.next = ACCEPTED;
-      }
-      for (const [index, minutes] of [1, 5, 15].entries()) {
-        if (status === "pending") {
-          f.advance(minutes * 60_000 - 5000);
-          expect(await f.recheck()).toBeNull();
-          f.advance(5000);
-        } else f.advance(minutes * 60_000);
-        expect(await f.recheck()).not.toBeNull();
-        expect(gate.runs).toHaveLength(index + 2);
-        if (status === "approved") {
-          expect((await getVisualReview(f.db, open.id))?.outcome).toBe("accepted");
-          expect(await current()).toBeNull();
-          return;
-        }
-      }
-      expect((await current())?.kind).toBe("closeout-help");
-      expect((await current())?.body).toContain("No usable review");
-      expect((await getLinkAsk(f.db, open.id))?.closedAt).toBeNumber();
-      f.advance(30 * 60_000);
-      expect(await f.recheck()).toBeNull();
-      expect(gate.runs).toHaveLength(4);
-    } finally {
-      release();
-      await f.close();
-    }
-  },
-  90_000,
-);
-
-test("the visual review waits beside the commands and the independent review of the same head", async () => {
+test("a failing reviewer is asked again after an approval, and the approval stays", async () => {
   const { gate, release } = heldGate();
   const f = await pausedForReview({ gate });
   try {
-    await f.until(async () => (await f.questions()).length === 1 && gate.runs.length === 1);
-    const item = (await listWorkItems(f.db))[0]!;
-    expect(item.state).toBe("verifying");
-    const open = (await findOpenQuestion(f.db, f.sessionId))!;
-    expect(open.kind).toBe("link");
-    expect((await getVisualReview(f.db, open.id))?.headCommit).toBe(gate.runs[0]!.headSha);
-
-    gate.next = pendingHuman(gate.runs[0]!.headSha);
+    await f.until(() => gate.runs.length === 1);
+    const { headSha } = gate.runs[0]!;
+    gate.next = await asksPerson(f.db, headSha);
     release();
     await f.turn;
     await f.tickAll();
-    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-    expect((await findOpenQuestion(f.db, f.sessionId))?.id).toBe(open.id);
-    expect(await runnerHasCapacity(f.db, f.runnerId, Date.now())).toBe(true);
+    const open = (await findOpenQuestion(f.db, f.sessionId))!;
+    expect(open.body).toContain("Does this look right?");
 
-    gate.decided = ACCEPTED;
-    gate.next = ACCEPTED;
+    gate.next = await asksPerson(f.db, headSha, "No usable review");
     expect(await f.approve()).toBe("answered");
-    await f.driveUntil(() => gate.decisions.length > 0);
+    await f.driveUntil(() => gate.decisions.length === 1);
+    await f.tickAll();
     expect(gate.runs).toHaveLength(1);
-    expect(gate.decisions.map((entry) => entry.headSha)).toEqual([gate.runs[0]!.headSha]);
-    await f.driveUntil(() => f.github.opened.length > 0);
-    expect(f.prompts).toHaveLength(1);
-    expect(await f.questions()).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 120_000);
-
-test("Accept while the commands still run passes the check, and the evaluation completes when they do", async () => {
-  const { gate, release } = heldGate();
-  const f = await pausedForReview({ gate });
-  try {
-    await f.until(async () => (await f.questions()).length === 1 && gate.runs.length === 1);
-    expect(await f.approve()).toBe("answered");
-    const item = (await listWorkItems(f.db))[0]!;
-    expect(item.state).toBe("verifying");
-    expect(gate.decisions).toHaveLength(0);
-
-    gate.next = pendingHuman(gate.runs[0]!.headSha);
-    gate.decided = ACCEPTED;
-    release();
-    await f.turn;
-    await f.driveUntil(() => gate.decisions.length > 0);
     gate.next = ACCEPTED;
-    expect(gate.runs).toHaveLength(1);
-    expect(gate.decisions).toHaveLength(1);
-    await f.driveUntil(() => f.github.opened.length > 0);
-    expect(await f.questions()).toHaveLength(1);
-    expect(f.prompts).toHaveLength(1);
+    f.advance(60_000);
+    expect(await f.recheck()).not.toBeNull();
+    expect(gate.runs).toHaveLength(2);
+    expect((await getVisualReview(f.db, open.id))?.outcome).toBe("accepted");
+    expect(await findOpenQuestion(f.db, f.sessionId)).toBeNull();
   } finally {
-    await f.close();
-  }
-}, 120_000);
-
-test("Request changes while the commands still run restarts the item for review", async () => {
-  const { gate, release } = heldGate();
-  const f = await pausedForReview({ gate });
-  try {
-    await f.until(async () => (await f.questions()).length === 1 && gate.runs.length === 1);
-    gate.next = ACCEPTED;
-    expect(await f.requestChanges("Make the hint under Model shorter")).toBe("answered");
-    const item = (await listWorkItems(f.db))[0]!;
-    expect(item.state).toBe("queued");
-    expect(
-      await f.db.run((q) =>
-        q.all(
-          q.orm
-            .select({ reason: q.t.workItemEvent.reason })
-            .from(q.t.workItemEvent)
-            .where(
-              and(eq(q.t.workItemEvent.itemId, item.id), eq(q.t.workItemEvent.kind, "restart")),
-            ),
-        ),
-      ),
-    ).toEqual([{ reason: "review" }]);
     release();
-    await f.turn;
-    expect((await getWorkItem(f.db, item.id))?.state).not.toBe("merge_queue");
-    expect(f.github.opened).toHaveLength(0);
-    gate.next = pendingHuman("");
-    await releaseRunCapacity(f.db, (await getWorkItem(f.db, item.id))!.currentRunId!, Date.now());
-    await f.orchestrator.reconcileExecution();
-    await f.driveUntil(() => f.prompts.length === 2);
-    expect(f.prompts[1]).toContain("Make the hint under Model shorter");
-  } finally {
     await f.close();
   }
-}, 120_000);
+}, 90_000);
 
 async function rebaseOntoNewMain(f: { bare: string; root: string }, worktree: string) {
   const other = path.join(f.root, `main-${Date.now()}`);
@@ -920,15 +630,6 @@ async function rebaseOntoNewMain(f: { bare: string; root: string }, worktree: st
   await exec("git", ["-C", worktree, "fetch", "origin", "main", "+main:refs/paws/upstream-main"]);
   await exec("git", [...IDENTITY, "-C", worktree, "rebase", "origin/main"]);
 }
-
-const IDENTITY = [
-  "-c",
-  "user.name=Paws Test",
-  "-c",
-  "user.email=paws-test@example.com",
-  "-c",
-  "commit.gpgsign=false",
-];
 
 async function headOf(worktree: string): Promise<string> {
   return (await exec("git", ["-C", worktree, "rev-parse", "HEAD"])).stdout.trim();
@@ -945,140 +646,39 @@ async function reverifyNow(db: Db, itemId: string, key: string): Promise<void> {
   });
 }
 
-test("a rebase that keeps the patch-id keeps the pending visual review open for the new head", async () => {
+test("a rebase while the request is open closes it, and needs new pictures and a new answer", async () => {
   let worktree = "";
-  const gate = createFakeCloseoutGate();
-  gate.next = pendingHuman("");
   const f = await pausedForReview({
-    gate,
     implement(dir, n) {
       worktree = dir;
-      return n === 1 ? publishTwo(dir, 1) : [];
-    },
-  });
-  try {
-    const open = (await findOpenQuestion(f.db, f.sessionId))!;
-    const item = (await listWorkItems(f.db))[0]!;
-    const reviewed = (await getVisualReview(f.db, open.id))!.headCommit!;
-    expect(item.state).toBe("awaiting_input");
-
-    await rebaseOntoNewMain(f, worktree);
-    const rebased = await headOf(worktree);
-    expect(rebased).not.toBe(reviewed);
-    await reverifyNow(f.db, item.id, "rebased");
-    await f.tickAll();
-
-    expect(gate.runs.map((entry) => entry.headSha).at(-1)).toBe(rebased);
-    expect(await f.questions()).toHaveLength(1);
-    expect((await findOpenQuestion(f.db, f.sessionId))?.id).toBe(open.id);
-    expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
-
-    gate.decided = ACCEPTED;
-    gate.next = ACCEPTED;
-    expect(await f.approve()).toBe("answered");
-    await f.driveUntil(() => f.github.opened.length > 0);
-    expect(await getVisualReview(f.db, open.id)).toMatchObject({
-      outcome: "accepted",
-      headCommit: reviewed,
-    });
-    expect(gate.decisions.map((entry) => entry.headSha)).toEqual([rebased]);
-    expect(await f.questions()).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 120_000);
-
-test("a rebase that keeps the patch-id carries an accepted visual review to the new head", async () => {
-  let worktree = "";
-  const gate = createFakeCloseoutGate();
-  gate.next = pendingHuman("");
-  const f = await pausedForReview({
-    gate,
-    implement(dir, n) {
-      worktree = dir;
-      return n === 1 ? publishTwo(dir, 1) : [];
-    },
-  });
-  try {
-    const item = (await listWorkItems(f.db))[0]!;
-    const open = (await findOpenQuestion(f.db, f.sessionId))!;
-    await applyWorkItemEvent(f.db, item.id, "answer_received");
-    await applyWorkItemEvent(f.db, item.id, "turn_ended");
-    expect(await f.approve()).toBe("answered");
-    expect((await getVisualReview(f.db, open.id))?.outcome).toBe("accepted");
-    await rebaseOntoNewMain(f, worktree);
-    const rebased = await headOf(worktree);
-    gate.decided = ACCEPTED;
-    await enqueueJobOnce(f.db, {
-      queue: JOB_KIND.reverify,
-      jobKey: "rebased",
-      payload: { itemId: item.id },
-      now: Date.now(),
-    });
-    await f.driveUntil(() => gate.decisions.length > 0);
-    gate.next = ACCEPTED;
-    await f.driveUntil(() => f.github.opened.length > 0);
-
-    expect(await f.questions()).toHaveLength(1);
-    expect(gate.runs.at(-1)?.headSha).toBe(rebased);
-    expect(gate.decisions.map((entry) => entry.headSha)).toEqual([rebased]);
-  } finally {
-    await f.close();
-  }
-}, 120_000);
-
-test("a new head with a different patch-id cancels the pending visual review and asks again", async () => {
-  let worktree = "";
-  const gate = createFakeCloseoutGate();
-  gate.next = pendingHuman("");
-  const f = await pausedForReview({
-    gate,
-    implement(dir, n) {
-      worktree = dir;
-      return n === 1 ? publishTwo(dir, 1) : [];
+      return n <= 2 ? publishTwo(dir, n) : [];
     },
   });
   try {
     const first = (await findOpenQuestion(f.db, f.sessionId))!;
     const item = (await listWorkItems(f.db))[0]!;
-    await writeFile(path.join(worktree, "settings.html"), "<p>new layout</p>\n");
-    await exec("git", ["-C", worktree, "add", "."]);
-    await exec("git", [...IDENTITY, "-C", worktree, "commit", "-m", "New layout"]);
-    const changed = await headOf(worktree);
-    await reverifyNow(f.db, item.id, "changed");
-    await f.tickAll();
+    const reviewed = (await getVisualReview(f.db, first.id))!.headCommit!;
+    await rebaseOntoNewMain(f, worktree);
+    expect(await headOf(worktree)).not.toBe(reviewed);
+    await reverifyNow(f.db, item.id, "rebased");
+    await f.driveUntil(async () => (await getWorkItem(f.db, item.id))?.state === "queued");
+    await f.orchestrator.reconcileExecution();
+    await f.driveUntil(async () => (await f.questions()).length === 2);
 
     expect((await getQuestion(f.db, first.id))?.status).toBe("cancelled");
-    expect(await f.questions()).toHaveLength(2);
+    expect(f.prompts).toHaveLength(2);
     const second = (await findOpenQuestion(f.db, f.sessionId))!;
-    expect(second.id).not.toBe(first.id);
-    expect((await getVisualReview(f.db, second.id))?.headCommit).toBe(changed);
+    expect(second.body).toContain("shows: shot-3.png, shot-4.png.");
+    expect((await getVisualReview(f.db, second.id))?.headCommit).toBe(await headOf(worktree));
     expect((await getWorkItem(f.db, item.id))?.state).toBe("awaiting_input");
+    expect(f.github.opened).toHaveLength(0);
   } finally {
     await f.close();
   }
 }, 120_000);
 
-async function coverOnlyFirstShot(db: Db, itemId: string, questionId: string): Promise<void> {
-  const [shot] = await listEvidence(db, itemId);
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.visualReview)
-      .set({ evidenceIds: jsonValue(q, [shot!.id]) })
-      .where(eq(q.t.visualReview.questionId, questionId)),
-  );
-}
-
-function expectReviewOfSecondShot(question: { body: string; options: readonly unknown[] }): void {
-  expect(question.options).toContain("Request changes");
-  expect(question.body).toContain(
-    "1 changed screen for visual-proof: shot-2.png. Unchanged since your approval, so not asked again: shot-1.png.",
-  );
-}
-
 async function pausedForReview(
   options: {
-    paths?: string[];
     implement?: (worktree: string, n: number, prompt: string) => Step[];
     gate?: FakeCloseoutGate;
     publicUrl?: string;
@@ -1088,7 +688,7 @@ async function pausedForReview(
   const layout = await repoLayout(
     options.stage
       ? 'specVersion: "0.1"\nitems:\n  - id: visual-proof\n    kind: verify-widgets\n    gate: beforePR\n    config: {}\n'
-      : closeoutPolicy(options.paths),
+      : POLICY,
   );
   let offset = 0;
   const clock: Clock = { now: () => Date.now() + offset, mono: () => performance.now() + offset };
@@ -1103,6 +703,8 @@ async function pausedForReview(
     now: () => clock.now() + spacing,
   });
   const github = createFakeGitHub();
+  const attachments = createFakePullRequestArtifactAttachments();
+  const client = githubClient(layout.bare, github);
   const results: string[] = [];
   const prompts: string[] = [];
   const implementResults: string[] = [];
@@ -1119,7 +721,7 @@ async function pausedForReview(
     const resultPath = path.join(layout.root, `result-${n}.json`);
     results.push(resultPath);
     let steps: Step[] = [];
-    if (input.purpose === "implement") {
+    if (input.purpose === "implement" || input.purpose === "fix") {
       prompts.push(input.prompt);
       implementResults.push(resultPath);
       if (prompts.length === 1) implementResult = resultPath;
@@ -1160,11 +762,20 @@ async function pausedForReview(
       appId: "1",
       installationId: "2",
       privateKeyPem: privateKey as string,
-      client: githubClient(layout.bare, github),
+      client: {
+        request: async (request) =>
+          request.path === "/repos/pmdroid/paws-demo"
+            ? { status: 200, body: { id: 42 } }
+            : (attachments.respond(request) ?? client.request(request)),
+      },
     })),
     launch,
     ...(options.gate ? { closeoutGate: () => options.gate! } : {}),
-    ...(options.stage ? { verifyStages: [{ plugin: options.stage }] } : {}),
+    verifyStages: [
+      options.stage
+        ? { plugin: options.stage }
+        : { plugin: agentPictures(), displayName: "Agent pictures" },
+    ],
   });
   const { id: itemId, sessionId } = await orchestrator.startIssue();
   await saveSchedulingContext(db, {
@@ -1206,6 +817,15 @@ async function pausedForReview(
       }
     },
     github,
+    attachments,
+    async pullBody() {
+      const answer = await client.request({
+        method: "GET",
+        path: "/repos/pmdroid/paws-demo/pulls/1",
+        token: "",
+      });
+      return (answer.body as { body: string }).body;
+    },
     prompts,
     orchestrator,
     evidenceRoot,
@@ -1344,7 +964,11 @@ test("a real stage asks through normal Closeout, resumes on human approval, and 
         });
         evidence.push(await context.storeEvidence({ displayName: name, source }));
       }
-      return { kind: "visual_review", evidence };
+      return {
+        kind: "needs_approval",
+        question: "Is this right?",
+        show: evidence.map((file, index) => ({ kind: "image", title: `Picture ${index}`, file })),
+      };
     }),
     implement(worktree, n) {
       if (n === 1) writeFileSync(path.join(worktree, "README.md"), "updated screen\n");
@@ -1363,11 +987,29 @@ test("a real stage asks through normal Closeout, resumes on human approval, and 
     expect(f.github.opened).toHaveLength(0);
     expect(f.prompts).toHaveLength(1);
     expect(invocations).toBe(1);
+
+    // Why: A Paws that stopped while it verified starts the verification again.
+    await reverifyNow(f.db, item.id, "interrupted");
+    await f.driveUntil(async () => (await getWorkItem(f.db, item.id))?.state === "awaiting_input");
+    expect((await findOpenQuestion(f.db, item.sessionId))?.id).toBe(question.id);
+    expect(await f.questions()).toHaveLength(1);
+    expect(invocations).toBe(1);
+
     expect(await f.approve("stranger")).not.toBe("answered");
     expect(await f.approve()).toBe("answered");
     await f.driveUntil(() => f.github.opened.length === 1);
     expect(invocations).toBe(1);
     expect(f.prompts).toHaveLength(1);
+    expect(await getVisualReview(f.db, question.id)).toMatchObject({
+      checkId: "visual-proof",
+      outcome: "accepted",
+      answeredBy: STARTER,
+      answeredAt: expect.any(Number),
+      approval: { question: "Is this right?", show: [{ file: { id: stored[0]!.id } }, {}] },
+    });
+    expect(await f.pullBody()).toContain(
+      `"Is this right?" Approved by Ada in Paws for ${(await getVisualReview(f.db, question.id))!.headCommit!.slice(0, 7)}.`,
+    );
   } finally {
     await f.close();
   }

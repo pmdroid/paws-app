@@ -12,6 +12,8 @@ import {
   sizeLabel,
   runEvidence,
   thumbnailMedia,
+  uploadProblem,
+  uploadStatus,
   type EvidenceFilter,
   type MediaInfo,
   type RunEvidenceSource,
@@ -43,6 +45,7 @@ export interface EvidenceMedia {
     shown?: StatusEvidence | null,
   ): void;
   copyLink(id: string, button: HTMLButtonElement | null): void;
+  play(evidence: StatusEvidence, engineUrl: string | null): void;
 }
 
 type Gallery = { key: string; root: HTMLElement; list: StatusEvidence[]; filter: EvidenceFilter };
@@ -90,6 +93,7 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
   return {
     info,
     copyLink,
+    play: (evidence, engineUrl) => lightbox.open([evidence], 0, engineUrl),
     detach() {
       gallery?.root.remove();
       player?.root.remove();
@@ -100,10 +104,10 @@ export function createEvidenceMedia(changed: () => void): EvidenceMedia {
       const runId = slot?.dataset.run;
       if (slot && runId && data) {
         const list = runEvidence(data, runId);
-        const key = `${engineUrl ?? ""}\n${runId}\n${list.map((entry) => entry.id).join(",")}`;
+        const key = `${engineUrl ?? ""}\n${runId}\n${list.map(({ id, upload }) => `${id} ${upload?.id} ${upload?.state}`).join(",")}`;
         if (gallery?.key !== key) gallery = buildGallery(key, list, engineUrl);
         if (gallery.root.parentElement !== slot) slot.append(gallery.root);
-      } else if (!slot) {
+      } else if (!slot && !document.querySelector("[data-review-video]")) {
         lightbox.close();
       }
       const stage = document.querySelector<HTMLElement>("#evidence-player[data-evidence]");
@@ -178,7 +182,7 @@ export function galleryHtml(
         `<li data-evidence-tile="${esc(entry.id)}" data-evidence-kind="${entry.kind}">
           <button type="button" class="evidence-thumb" data-evidence-open="${esc(entry.id)}" aria-label="${esc(`Open ${kindLabel(entry.kind).toLowerCase()} ${entry.displayName}`)}">${thumbnailMedia(entry, engineUrl)}</button>
           <span class="evidence-caption" title="${esc(entry.displayName)}">${esc(entry.displayName)}</span>
-          <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span><span>${esc(entry.checkId)}</span><span>Attempt ${entry.attempt}</span><button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button></span>${earlierVersions(earlier)}
+          <span class="evidence-meta"><span data-evidence-measure="${esc(entry.id)}" data-evidence-kind="${entry.kind}">${esc(mediaSummary(entry.kind, info.get(entry.id)))}</span><span>${esc(entry.checkId)}</span><span>Attempt ${entry.attempt}</span><button type="button" class="evidence-copy" data-evidence-copy="${esc(entry.id)}">Copy link</button>${uploadStatus(entry)}</span>${uploadProblem(entry)}${earlierVersions(earlier)}
         </li>`,
     )
     .join("");

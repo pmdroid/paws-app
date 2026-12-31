@@ -1,5 +1,7 @@
 import {
+  APPROVALS_API_PATH,
   NEEDS_INPUT_API_PATH,
+  parseApprovalListResponse,
   parseNeedsInputResponse,
   type NeedsInputResponse,
 } from "../contract";
@@ -56,6 +58,37 @@ export function createNeedsInput(
         if (parsed.ok) publish(at, parsed.response);
       } catch (error) {
         journalCaught(error, "needsInput.refresh", null);
+      }
+    },
+  };
+}
+
+export function createApprovalCount(
+  changed: (count: number) => void,
+  fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
+) {
+  let token = 0;
+  return {
+    reset() {
+      token += 1;
+      changed(0);
+    },
+    async refresh(engine: string) {
+      const at = ++token;
+      try {
+        const response = await fetchImpl(new URL(APPROVALS_API_PATH, engine), {
+          cache: "no-store",
+          headers: { Accept: "application/json" },
+        });
+        if (response.status !== 200) {
+          if (at === token && [401, 403, 404].includes(response.status)) changed(0);
+          return;
+        }
+        const parsed = parseApprovalListResponse(await response.json());
+        if (at === token && parsed.ok)
+          changed(parsed.response.approvals.filter((entry) => entry.mayAnswer).length);
+      } catch (error) {
+        journalCaught(error, "approvalCount.refresh", null);
       }
     },
   };
