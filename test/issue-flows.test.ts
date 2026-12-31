@@ -20,6 +20,7 @@ import {
 } from "../src/work-start";
 import { outOfBlock, problems } from "../src/workflows/definition";
 import { readDefinition } from "../src/workflows/files";
+import { createPeople } from "../src/workflows/people";
 import {
   actor,
   flowFile,
@@ -87,6 +88,30 @@ const revoke = (world: IssueWorld, userId: string, revokedAt: number | null) =>
       .set({ revokedAt })
       .where(eq(q.t.workspaceMember.userId, userId)),
   );
+
+test("the person who is asked can change the text, in a flow that names no repositories", async () => {
+  const world = await open({ "ask-first.yaml": ASK });
+  await world.hand("A-1", ASKED);
+  await world.settle();
+  const run = await world.runOf("A-1");
+  const { contextOf } = world.workflows;
+  const people = createPeople({ store: world.db, own: { list: () => [] }, contextOf });
+  const { id } = await world.itemOf("A-1");
+  const viewer = { ...actor("bo"), keys: [`item:${id}`] };
+  const form = (await people.read(viewer, run.id))!.asks[0]!.form!;
+  const press = (value: object) =>
+    people.press(viewer, run.id, {
+      ...{ do: "press", step: "go", choice: "go", seen: run.revision },
+      value: { ...form.value, ...value },
+    });
+  expect(await press({ repository: "acme/api" })).toMatchObject({ kind: "refused" });
+  expect(await press({ text: "Sort it by size." })).toMatchObject({ kind: "saved" });
+  await world.settle();
+  expect(await world.itemOf("A-1")).toMatchObject({ state: "queued" });
+  expect((await world.runOf("A-1")).steps.go).toMatchObject({
+    gives: { value: { text: "Sort it by size.", repository: REPOSITORY } },
+  });
+});
 
 describe("which flow an issue takes", () => {
   test("the shipped flow is right by the same rules as a file", async () => {

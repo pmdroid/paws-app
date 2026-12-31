@@ -80,14 +80,17 @@ function buttonsOf({ definition: { steps } }: Run, id: string): WorkflowAsk["but
     .toSorted((a, b) => rank(a.choice) - rank(b.choice));
 }
 
-/* Security: A person may send work only where the file or its team allows it. */
+/* Security: A person may send work only where the file or its team allows it. An issue may also stay where it is. */
 export function* repositoriesSteps(q: Q, run: Run): Steps<readonly string[]> {
-  const { repositories } = run.definition;
-  if (repositories.length || run.team === null) return repositories;
-  const team = (yield* workflowTeamsSteps(q, run.workspaceId)).find(
-    ({ name }) => name === run.team,
-  );
-  return team?.repositories ?? [];
+  let { repositories } = run.definition;
+  if (!repositories.length && run.team !== null)
+    repositories =
+      (yield* workflowTeamsSteps(q, run.workspaceId)).find(({ name }) => name === run.team)
+        ?.repositories ?? [];
+  const { repository } = run.input as { repository?: string };
+  return run.itemId === null || !repository || repositories.includes(repository)
+    ? repositories
+    : [repository, ...repositories];
 }
 
 export const askedOf = (kit: Kit, run: Run, id: string, repositories: readonly string[]) => {
