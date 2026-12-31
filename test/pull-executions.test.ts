@@ -5,7 +5,7 @@ import { registerExecutions } from "../src/executions";
 import { RepositoryUnavailableError } from "../src/git";
 import { deliveryKinds } from "../src/loop";
 import type { PublishChangeInput } from "../src/loop/publish-change";
-import { lastPullCall, publishOnce } from "../src/loop/pull-execution";
+import { lastPullCall, openedByPaws, publishOnce } from "../src/loop/pull-execution";
 import { createFakeCodeHost, type CodeHost } from "../src/plugins";
 import { joinFakeWorkspaceSteps } from "./fake-workspace";
 import { serverPostgres, tempStore } from "./pglite";
@@ -68,6 +68,7 @@ async function world() {
     ...{ db, clock, remote, sent, state, publish },
     call: () => db.run((q) => pullExecutionSteps(q, ITEM)),
     last: () => lastPullCall({ store: db, clock, hostOf }, ITEM),
+    opened: (number: number) => openedByPaws({ store: db, clock, hostOf }, ITEM, BRANCH, number),
     async loop() {
       const loop = new JobLoop(db, clock, { workerId: "other" });
       const kinds = deliveryKinds({ store: db, hostOf, now: () => clock.now() });
@@ -197,5 +198,25 @@ describe("the pull request execution", () => {
       result: { outcome: "published", number: 1 },
     });
     expect(w.sent).toEqual(["open"]);
+  });
+
+  test("somebody else's pull request on the branch stays theirs on the next try", async () => {
+    const w = await world();
+    const how: Around = async (send) => {
+      await send();
+      Object.assign(w.remote.changes[0]!, { title: "Theirs" });
+      return send();
+    };
+    w.state.around = { write: "open", how };
+    expect(await w.publish({ ownPulls: [] })).toMatchObject({ outcome: "foreign", number: 1 });
+    expect(w.remote.changes[0]).toMatchObject({ title: "Theirs" });
+    expect(await w.opened(1)).toBe(false);
+  });
+
+  test("the one that Paws opened is its own before anything else saved the number", async () => {
+    const w = await world();
+    await w.publish();
+    expect(await w.opened(1)).toBe(true);
+    expect(await w.opened(2)).toBe(false);
   });
 });

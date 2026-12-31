@@ -849,7 +849,7 @@ import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { guardCodeHost, publicationGuard } from "./publication";
 import { ForeignPullError, type ChangeMember } from "./publish-change";
-import { lastPullCall, publishOnce } from "./pull-execution";
+import { openedByPaws, publishOnce } from "./pull-execution";
 import { draftLabelsLine } from "./pull-request-labels";
 import { applyPullRequestDraft } from "./pull-request-text";
 import {
@@ -12356,9 +12356,7 @@ export class Orchestrator {
     const name = repositoryIdOf(repository);
     const found = readyValue(await host.changes.find(name, branch, { signal }));
     const open = found.find(({ state }) => state === "open");
-    // Why: Paws may have opened it and stopped before it saved the number.
-    const last = open && (await lastPullCall(this.aroundPull(), item.id));
-    if (last && last.input.branch === branch && last.result?.number === open.ref.number)
+    if (open && (await openedByPaws(this.aroundPull(), item.id, branch, open.ref.number)))
       return { ownPulls: [open.ref.number] };
     return open ? new ForeignPullError(branch, open.ref.number, open.url) : { ownPulls: [] };
   }
