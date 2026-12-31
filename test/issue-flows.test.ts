@@ -10,6 +10,7 @@ import {
 } from "../src/db";
 import type { WorkItemState } from "../src/core";
 import { BLOCK, SHIPPED, SHIPPED_FLOW } from "../src/issue-flows";
+import { MOST_TEXT } from "../src/issue-flows/flows";
 import { closeClosedIssueTasks } from "../src/loop";
 import {
   dismissWork,
@@ -111,6 +112,14 @@ test("the person who is asked can change the text, in a flow that names no repos
   expect((await world.runOf("A-1")).steps.go).toMatchObject({
     gives: { value: { text: "Sort it by size.", repository: REPOSITORY } },
   });
+});
+
+test("a long text whose cut falls inside an emoji still starts", async () => {
+  const world = await open(null);
+  const description = `${"a".repeat(MOST_TEXT - 1)}\u{1F408} and more`;
+  const brief = { key: "A-1", title: "Sort A-1", description, labels: [] };
+  expect(await world.hand("A-1", { brief })).toEqual({ kind: "started" });
+  expect((await world.runOf("A-1")).input).toMatchObject({ text: `${"a".repeat(MOST_TEXT - 1)}\uFFFD` });
 });
 
 describe("which flow an issue takes", () => {

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { findFile } from "../configuration";
+import { storable } from "../core";
 import {
   addWorkflowRunSteps,
   endWorkflowRunSteps,
@@ -53,7 +54,7 @@ export function issueWork({ item, start }: Saved) {
   const repository = start.repository ?? "";
   const link = item.issue?.url;
   return {
-    work: { title, text: text.slice(0, MOST_TEXT), repository, ...(link ? { link } : {}) },
+    work: { title, text: storable(text, MOST_TEXT), repository, ...(link ? { link } : {}) },
     content: createHash("sha256")
       .update(JSON.stringify([title, text, repository]))
       .digest("hex"),
