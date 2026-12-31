@@ -16,8 +16,9 @@ export type Flow = Readonly<{
   repositories: readonly string[] | null;
   definition: Doors;
 }>;
+export const FLOW_WHYS = ["label", "team default", "default", "shipped"] as const;
 export type Picked =
-  | { kind: "flow"; id: string; why: "label" | "team default" | "default" | "shipped" }
+  | { kind: "flow"; id: string; why: (typeof FLOW_WHYS)[number] }
   | { kind: "refused"; reason: string };
 export const DEFAULT = "default";
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PROPOSED_PRIORITIES } from "../core";
 import { errorBody, route, type RouteContract } from "../http-contract";
+import { FLOW_WHYS } from "../issue-flows";
 
 const text = z.string();
 const nullable = text.nullable();
@@ -27,7 +28,7 @@ const flow = z.object({
   run: text,
   title: text,
   file: nullable,
-  why: text,
+  why: z.enum(FLOW_WHYS),
   waits: z.object({ step: text, reason: nullable }).array().nullable(),
 });
 const proposal = z.object({

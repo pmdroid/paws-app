@@ -1,5 +1,5 @@
 import { newestFlowSteps, type Q, type Steps } from "../db";
-import { waitsForFlow } from "./flows";
+import { waitsForFlow, type Chosen } from "./flows";
 import { SHIPPED, type FlowShape } from "./shape";
 
 export type ItemFlow = Readonly<{
@@ -7,7 +7,7 @@ export type ItemFlow = Readonly<{
   title: string;
   /* Invariant: The file below .paws/workflows. Null for the flow that is part of Paws. */
   file: string | null;
-  why: string;
+  why: Chosen["why"];
   /* Invariant: The steps that come now, before the agent. Null once the agent began or the run ended. */
   waits: readonly Readonly<{ step: string; reason: string | null }>[] | null;
 }>;
@@ -21,7 +21,7 @@ export function* itemFlowSteps(q: Q, itemId: string): Steps<ItemFlow | null> {
     run: run.id,
     title: run.definition.title,
     file: run.workflow === SHIPPED ? null : `${run.workflow}.yaml`,
-    why: run.why!,
+    why: run.why as Chosen["why"],
     waits: waits
       ? Object.entries(run.steps)
           .filter(([, { state }]) => !["open", "done", "skipped"].includes(state))

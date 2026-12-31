@@ -216,7 +216,6 @@ import {
   type StatusRiskCarryOver,
   type StatusWorkRelations,
   type VerdictDecision,
-  readFlow,
 } from "../contract";
 
 export const WORK_ITEM_STATES = [
@@ -1878,7 +1877,7 @@ function* flowsSteps(
   const found = new Map<string, StatusItem["flow"]>();
   for (const { id, issue } of records) {
     const flow = issue ? yield* itemFlowSteps(q, id) : null;
-    if (flow) found.set(id, readFlow(flow, "flow"));
+    if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
   }
   return found;
 }
