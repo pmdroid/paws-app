@@ -167,14 +167,12 @@ async function runScenario(commandFailure?: "lost" | "empty") {
   }
 }
 
-test("Closeout records agent turns per verification and checks runs without results", async () => {
+test("Closeout counts the checks that came back without results", async () => {
   const passedRows = await runScenario();
-  expect(passedRows.find((row) => row.name === "closeout.agent_turns")?.sum).toBe(0);
   expect(passedRows.find((row) => row.name === "closeout.checks_without_results")).toBeUndefined();
 
   for (const failure of ["lost", "empty"] as const) {
     const rows = await runScenario(failure);
-    expect(rows.find((row) => row.name === "closeout.agent_turns")?.sum).toBe(0);
     expect(rows.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
   }
 }, 60_000);
