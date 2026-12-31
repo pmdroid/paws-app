@@ -4,4 +4,5 @@ export {
   workOnExecution,
   type ExecutionKind,
   type ExecutionKinds,
+  type SendExecution,
 } from "./work";

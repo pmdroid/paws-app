@@ -39,6 +39,8 @@ export const execution = pgTable(
       .notNull(),
     errors: integer().notNull().default(0),
     lost: integer().notNull().default(0),
+    /* Invariant: Raised each time a control plane begins it. Only the newest start may send, finish or put it off. */
+    starts: integer().notNull().default(0),
     /* Invariant: Holds `{value}`, so a result of null is still a result. */
     result: jsonb(),
     reason: text(),

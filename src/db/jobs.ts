@@ -775,7 +775,14 @@ export function extendJobLease(
 export function* parkLeasedJobSteps(
   q: Q,
   job: Job,
-  input: { runAt: number; payload: unknown; attempts: number; now: number },
+  input: {
+    runAt: number;
+    payload: unknown;
+    attempts: number;
+    now: number;
+    /* Why: The next claim can come before this handler has returned, and it must not look like the same one. */
+    renew?: true;
+  },
 ) {
   const { runAt } = q.t.job;
   const earlier = drizzleSql`LEAST(${runAt}, ${input.runAt})`;
@@ -787,6 +794,7 @@ export function* parkLeasedJobSteps(
         status: "pending",
         runAt: drizzleSql`CASE WHEN ${runAt} > ${job.runAt} THEN ${earlier} ELSE ${input.runAt} END`,
         attempts: Math.max(0, input.attempts),
+        ...(input.renew ? { activationId: drizzleSql`nextval('job_activation_seq')` } : {}),
         lockedBy: null,
         lockedUntil: null,
         payload: input.payload,

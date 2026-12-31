@@ -10,6 +10,7 @@ import {
   executionJobKey,
   executionSteps,
   EXECUTION_QUEUE,
+  isJobCurrentSteps,
   isOpenExecution,
   JobLoop,
   repairExecutionsSteps,
@@ -18,6 +19,7 @@ import {
   startExecutionSteps,
   type Db,
   type Execution,
+  type ExecutionClaim,
   type ExecutionOutcome,
   type NewExecution,
 } from "../src/db";
@@ -26,6 +28,7 @@ import {
   registerExecutions,
   workOnExecution,
   type ExecutionKind,
+  type SendExecution,
 } from "../src/executions";
 import { serverPostgres, tempStore } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -78,13 +81,13 @@ function bench(db: Db, clock = new FakeClock(1_000)) {
   const read = async (id: string) => (await db.run((q) => executionSteps(q, id))) as Execution;
   const jobs = (key: string) =>
     db.run((q) => q.all(q.orm.select().from(q.t.job).where(eq(q.t.job.jobKey, key))));
-  const claim = () =>
+  const claim = (workerId = "w") =>
     db.run((q) =>
       claimNextJobSteps(q, {
         now: clock.now(),
         queues: [EXECUTION_QUEUE],
         leaseMs: LEASE,
-        workerId: "w",
+        workerId,
       }),
     );
   const pass = async (run: ExecutionKind["run"]) => {
@@ -93,17 +96,41 @@ function bench(db: Db, clock = new FakeClock(1_000)) {
     await workOnExecution(db, clock, { step: { run } }, job, new AbortController().signal);
     return true;
   };
-  const send = (execution: Execution, dispatchId: string, ms = 60_000) =>
+  const send = (sending: SendExecution, dispatchId: string, ms = 60_000) =>
+    db.transaction((q) => sending(q, { dispatchId, until: clock.now() + ms }));
+  const away = (held: ExecutionClaim, dispatchId: string, ms = 60_000) =>
     db.transaction((q) =>
-      awayExecutionSteps(q, execution.id, { dispatchId, until: clock.now() + ms }),
+      awayExecutionSteps(q, held, { dispatchId, until: clock.now() + ms }, clock.now()),
     );
+  const begin = async (id: string, workerId?: string): Promise<ExecutionClaim> => {
+    const job = (await claim(workerId))!;
+    const begun = await db.transaction((q) => beginExecutionSteps(q, job, id, clock.now()));
+    return { job, id, starts: begun!.starts };
+  };
+  const save = (held: ExecutionClaim, came: Parameters<typeof saveExecutionSteps>[2]) =>
+    db.transaction((q) => saveExecutionSteps(q, held, came, clock.now()));
   const stop = (id: string) =>
     db.transaction((q) => cancelExecutionSteps(q, id, "Stopped.", clock.now()));
   const answer = (id: string, dispatchId: string, result: unknown) =>
     db.transaction((q) => answerExecutionSteps(q, id, dispatchId, { result }, clock.now()));
   const retry = (id: string, input?: unknown) =>
     db.transaction((q) => retryExecutionSteps(q, id, "u", clock.now(), input));
-  return { db, clock, start, read, jobs, claim, pass, send, stop, answer, retry };
+  return {
+    db,
+    clock,
+    start,
+    read,
+    jobs,
+    claim,
+    begin,
+    save,
+    pass,
+    send,
+    away,
+    stop,
+    answer,
+    retry,
+  };
 }
 
 describe("execution", () => {
@@ -217,6 +244,108 @@ describe("execution", () => {
     expect(await at.jobs(`ended:${id}`)).toHaveLength(1);
   });
 
+  test.each(["another", "the same"])(
+    "a worker that lost its lease can't send or finish, and %s worker that took over can",
+    async (who) => {
+      const at = bench(await open(3));
+      const id = await at.start("a");
+      const a = await at.begin(id, "a");
+      at.clock.advance(LEASE + 1);
+      const b = await at.begin(id, who === "another" ? "b" : "a");
+
+      expect(await at.away(a, "from-a")).toBe(false);
+      expect(await at.save(a, { result: "a" })).toBe(false);
+      expect(await at.save(a, { later: at.clock.now(), reason: "a" })).toBe(false);
+      expect(await at.save(a, { failed: "a", again: true })).toBe(false);
+      expect(await at.save(a, { failed: "a", again: false })).toBe(false);
+      expect(await at.save(a, "away")).toBe(false);
+      expect(await at.read(id)).toMatchObject({ state: "working", errors: 0, dispatchId: null });
+      expect(await at.jobs(executionJobKey(id))).toMatchObject([{ status: "running" }]);
+
+      expect(await at.away(b, "from-b")).toBe(true);
+      expect(await at.away(a, "from-a")).toBe(false);
+      expect(await at.answer(id, "from-a", "x")).toBe("refused");
+      expect(await at.answer(id, "from-b", "y")).toBe("saved");
+      expect(await at.read(id)).toMatchObject({ state: "done", result: "y", lost: 1 });
+    },
+  );
+
+  test("a lease that ran out sends nothing, also when nobody took over yet", async () => {
+    const at = bench(await open());
+    const id = await at.start("a");
+    const a = await at.begin(id);
+    at.clock.advance(LEASE);
+    expect(await at.away(a, "late")).toBe(false);
+    expect(await at.read(id)).toMatchObject({ state: "working", dispatchId: null });
+  });
+
+  test("a worker that put it off can't touch the next start, which it runs itself", async () => {
+    const at = bench(await open());
+    const id = await at.start("a");
+    const a = await at.begin(id);
+    expect(await at.save(a, { later: at.clock.now(), reason: "Full." })).toBe(true);
+    const next = await at.begin(id);
+    expect(await at.db.run((q) => isJobCurrentSteps(q, a.job))).toBe(false);
+    expect(await at.away(a, "old")).toBe(false);
+    expect(await at.save(a, { result: "old" })).toBe(false);
+    expect(await at.save(next, { result: "new" })).toBe(true);
+    expect(await at.read(id)).toMatchObject({ state: "done", result: "new", lost: 0 });
+  });
+
+  test("the command of a worker that lost its lease is rolled back", async () => {
+    const at = bench(await open(3));
+    const id = await at.start("a");
+    const command = (name: string, send: SendExecution) =>
+      at.db.transaction(function* (q) {
+        yield* q.exec(q.orm.insert(q.t.workspace).values({ id: name, name, createdAt: 1 }));
+        yield* send(q, { dispatchId: name, until: at.clock.now() + 60_000 });
+      });
+    const began = Promise.withResolvers<void>();
+    const over = Promise.withResolvers<void>();
+    const slow = at.pass(async (_execution, _signal, send) => {
+      began.resolve();
+      await over.promise;
+      await command("from-a", send);
+      return "away";
+    });
+    await began.promise;
+    at.clock.advance(LEASE + 1);
+    await at.pass(async (_execution, _signal, send) => {
+      over.resolve();
+      await slow;
+      await command("from-b", send);
+      return "away";
+    });
+    const saved = await at.db.run((q) => q.all(q.orm.select().from(q.t.workspace)));
+    expect(saved.map((row) => row.id).toSorted()).toEqual(["from-b", "w"]);
+    expect(await at.read(id)).toMatchObject({ state: "away", dispatchId: "from-b" });
+  });
+
+  test("a take-over and a late command at the same moment: only the newest start can send", async () => {
+    const at = bench(await open(6));
+    for (let n = 0; n < 40; n++) {
+      const id = await at.start(`a${n}`);
+      const a = await at.begin(id, "a");
+      at.clock.advance(LEASE - 1);
+      const job = await at.db.run((q) =>
+        claimNextJobSteps(q, {
+          now: at.clock.now() + 1,
+          queues: [EXECUTION_QUEUE],
+          leaseMs: LEASE,
+          workerId: "b",
+        }),
+      );
+      const [sent, begun] = await Promise.all([
+        at.away(a, "from-a"),
+        at.db.transaction((q) => beginExecutionSteps(q, job!, id, at.clock.now())),
+      ]);
+      expect(sent).toBe(false);
+      expect(await at.away({ job: job!, id, starts: begun!.starts }, "from-b")).toBe(true);
+      expect(await at.read(id)).toMatchObject({ state: "away", dispatchId: "from-b" });
+      await at.stop(id);
+    }
+  }, 60_000);
+
   test("the fifth start that never came back ends it", async () => {
     const at = bench(await open());
     const id = await at.start("a");
@@ -234,9 +363,9 @@ describe("execution", () => {
   test("an answer has to name the command, and the same one twice counts once", async () => {
     const at = bench(await open());
     const id = await at.start("a");
-    await at.pass(async (execution) => {
+    await at.pass(async (_execution, _signal, send) => {
       expect(await at.answer(id, "one", "early")).toBe("refused");
-      expect(await at.send(execution, "one")).toBe(true);
+      await at.send(send, "one");
       return "away";
     });
     expect(await at.read(id)).toMatchObject({ state: "away", dispatchId: "one" });
@@ -250,8 +379,8 @@ describe("execution", () => {
   test("an answer that comes before the job is parked counts", async () => {
     const at = bench(await open());
     const id = await at.start("a");
-    await at.pass(async (execution) => {
-      await at.send(execution, "one");
+    await at.pass(async (_execution, _signal, send) => {
+      await at.send(send, "one");
       expect(await at.answer(id, "one", "quick")).toBe("saved");
       return "away";
     });
@@ -265,8 +394,8 @@ describe("execution", () => {
   ])("a runner that never answers ends as $state", async ({ changes, state }) => {
     const at = bench(await open());
     const id = await at.start("a", { changes });
-    await at.pass(async (execution) => {
-      await at.send(execution, "one");
+    await at.pass(async (_execution, _signal, send) => {
+      await at.send(send, "one");
       return "away";
     });
     at.clock.advance(60_000);
@@ -278,8 +407,8 @@ describe("execution", () => {
     const at = bench(await open(6));
     for (let n = 0; n < 60; n++) {
       const id = await at.start(`a${n}`);
-      await at.pass(async (execution) => {
-        await at.send(execution, "one", 500);
+      await at.pass(async (_execution, _signal, send) => {
+        await at.send(send, "one", 500);
         return "away";
       });
       at.clock.advance(501);
@@ -314,12 +443,13 @@ describe("execution", () => {
         const begun = await db.transaction((q) => beginExecutionSteps(q, job, id, clock.now()));
         if (!begun || crash()) return;
         ran += 1;
+        const held = { job, id, starts: begun.starts };
         const kind = rand();
         let came: ExecutionOutcome | { failed: string; again: boolean } = { result: n };
         if (kind < 0.3) came = { failed: "no", again: true };
-        else if (kind < 0.5 && (await at.send(begun, `${id}-${ran}`, 40))) came = "away";
+        else if (kind < 0.5 && (await at.away(held, `${id}-${ran}`, 40))) came = "away";
         if (crash()) return;
-        await db.transaction((q) => saveExecutionSteps(q, job, id, came, clock.now()));
+        await at.save(held, came);
       };
       const stopAt = rand() < 0.2 ? Math.floor(rand() * 4) : -1;
       let row = await at.read(id);

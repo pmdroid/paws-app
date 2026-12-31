@@ -37,6 +37,7 @@ export type Execution = NewExecution & {
   state: ExecutionState;
   errors: number;
   lost: number;
+  starts: number;
   result: unknown;
   reason: string | null;
   usage: ExecutionUsage;
@@ -218,20 +219,35 @@ function* wakeForEndSteps(q: Q, id: string, now: number) {
   });
 }
 
-/* Invariant: Called in the transaction that saves the command, so no answer can come before it. */
+/* Invariant: What one control plane got from `beginExecutionSteps`. A later start makes it worthless. */
+export type ExecutionClaim = Readonly<{ job: Job; id: string; starts: number }>;
+
+/* Invariant: Gives the locked execution only to its newest start, while that one still has the job. Whoever takes the
+ * job over has to lock the execution first, so nothing changes hands before the caller's transaction ends.
+ */
+function* lockClaimedSteps(q: Q, claim: ExecutionClaim, now?: number): Steps<Execution | null> {
+  const row = yield* lockExecutionSteps(q, claim.id);
+  if (!row || !isOpenExecution(row.state) || row.starts !== claim.starts) return null;
+  return (yield* isJobCurrentSteps(q, claim.job, now)) ? row : null;
+}
+
+/* Invariant: Called in the transaction that saves the command, so no answer can come before it. False means that this
+ * control plane may not send, and the caller has to roll the command back.
+ */
 export function* awayExecutionSteps(
   q: Q,
-  id: string,
+  claim: ExecutionClaim,
   sent: { dispatchId: string; until: number },
+  now: number,
 ): Steps<boolean> {
-  const row = yield* lockExecutionSteps(q, id);
-  if (!row || row.state !== "working") return false;
+  const row = yield* lockClaimedSteps(q, claim, now);
+  if (row?.state !== "working") return false;
   const { execution: e } = q.t;
   yield* q.exec(
     q.orm
       .update(e)
       .set({ state: "away", dispatchId: sent.dispatchId, deadlineAt: sent.until, reason: null })
-      .where(eq(e.id, id)),
+      .where(eq(e.id, row.id)),
   );
   return true;
 }
@@ -300,26 +316,33 @@ export function* beginExecutionSteps(
     yield* endExecutionSteps(q, row, "failed", now, { lost, reason: "It never came to an end." });
     return null;
   }
-  const begun = { state: "working" as const, lost, deadlineAt: now + row.limitMs };
+  const starts = row.starts + 1;
+  const begun = { state: "working" as const, lost, starts, deadlineAt: now + row.limitMs };
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set(begun).where(eq(e.id, id)));
   return { ...row, ...begun };
 }
 
 function* parkSteps(q: Q, job: Job, id: string, runAt: number, now: number) {
-  return yield* parkLeasedJobSteps(q, job, { runAt, payload: { execution: id }, attempts: 0, now });
+  return yield* parkLeasedJobSteps(q, job, {
+    runAt,
+    payload: { execution: id },
+    attempts: 0,
+    now,
+    renew: true,
+  });
 }
 
 /* Invariant: False when somebody else has the job by now, or the execution was cancelled. That outcome is dropped. */
 export function* saveExecutionSteps(
   q: Q,
-  job: Job,
-  id: string,
+  claim: ExecutionClaim,
   came: ExecutionOutcome | { failed: string; again: boolean },
   now: number,
 ): Steps<boolean> {
-  const row = yield* lockExecutionSteps(q, id);
-  if (!row || !isOpenExecution(row.state) || !(yield* isJobCurrentSteps(q, job))) return false;
+  const { job, id } = claim;
+  const row = yield* lockClaimedSteps(q, claim);
+  if (!row) return false;
   if (row.state === "away") return yield* parkSteps(q, job, id, row.deadlineAt!, now);
   if (came === "away") {
     yield* endExecutionSteps(q, row, "failed", now, { reason: "It was sent to nobody." });

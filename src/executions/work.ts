@@ -1,6 +1,7 @@
 import type { Clock } from "../core";
 import { errorSummary } from "../core";
 import {
+  awayExecutionSteps,
   beginExecutionSteps,
   emitJobReady,
   enqueueJobOnceSteps,
@@ -14,15 +15,22 @@ import {
   type ExecutionOutcome,
   type Job,
   type JobLoop,
+  type Q,
+  type Steps,
 } from "../db";
 import { journalCaught } from "../journal";
 
 /* Why: Nothing happened and another try is no use, such as a request that was refused. */
 export class Refused extends Error {}
 
+/* Invariant: Marks the execution as sent, in the transaction that saves the command. It throws when another control plane
+ * took the execution over, so the command is rolled back with it.
+ */
+export type SendExecution = (q: Q, sent: { dispatchId: string; until: number }) => Steps<void>;
+
 /* Invariant: The code that does one kind of execution. */
 export type ExecutionKind = {
-  run(execution: Execution, signal: AbortSignal): Promise<ExecutionOutcome>;
+  run(execution: Execution, signal: AbortSignal, send: SendExecution): Promise<ExecutionOutcome>;
   /* Invariant: Wakes the one who asked. It can come twice, so it reads the state and never counts. */
   ended?(execution: Execution): Promise<void>;
 };
@@ -51,17 +59,22 @@ export async function workOnExecution(
   const id = executionId(job);
   const execution = await store.transaction((q) => beginExecutionSteps(q, job, id, clock.now()));
   if (!execution) return emitJobReady(store);
+  const claim = { job, id, starts: execution.starts };
+  const send: SendExecution = function* (q, sent) {
+    if (!(yield* awayExecutionSteps(q, claim, sent, clock.now())))
+      throw new Error("Another control plane has this execution now.");
+  };
   const kind = kinds[execution.kind];
-  let came: Parameters<typeof saveExecutionSteps>[3];
+  let came: Parameters<typeof saveExecutionSteps>[2];
   try {
     if (!kind) throw new Refused(`Nothing here can do ${execution.kind}.`);
     const limit = AbortSignal.timeout(execution.limitMs);
-    came = await kind.run(execution, AbortSignal.any([signal, limit]));
+    came = await kind.run(execution, AbortSignal.any([signal, limit]), send);
   } catch (error) {
     if (!(error instanceof Refused)) journalCaught(error, "executions.run", null, id);
     came = { failed: errorSummary(error), again: !(error instanceof Refused) };
   }
-  await store.transaction((q) => saveExecutionSteps(q, job, id, came, clock.now()));
+  await store.transaction((q) => saveExecutionSteps(q, claim, came, clock.now()));
   emitJobReady(store);
 }
 
