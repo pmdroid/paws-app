@@ -1190,6 +1190,38 @@ describe("MCP endpoint over direct requests", () => {
       await expectInvalidToken(world, tokens.access_token);
     });
 
+    test("a member added again has to connect again", async () => {
+      const before = await connect(world);
+      for (const active of [false, true])
+        await syncWorkspaceMember(world.db, {
+          workspaceId: WORKSPACE,
+          userId: USER,
+          role: "member",
+          active,
+          teamIds: [TEAM],
+          now: START + 1,
+        });
+      await expectInvalidToken(world, before.access_token);
+      const refreshed = await postForm(world, "/oauth/token", {
+        grant_type: "refresh_token",
+        refresh_token: before.refresh_token,
+        client_id: before.clientId,
+      });
+      expect(refreshed.status).toBe(400);
+      expect(await refreshed.json()).toMatchObject({ error: "invalid_grant" });
+
+      const signedIn = await issueWorkspaceSession(world.db, {
+        workspaceId: WORKSPACE,
+        userId: USER,
+        now: START,
+      });
+      world.cookie = workspaceSessionCookie(signedIn.token).split(";")[0]!;
+      world.csrf = signedIn.session.csrfToken;
+      const after = await connect(world);
+      await expectServed(world, after.access_token);
+      await expectInvalidToken(world, before.access_token);
+    });
+
     test("a member who loses a team loses its repositories at once", async () => {
       const tokens = await connect(world);
       const client = await sdkClient(world, tokens.access_token);
