@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { RunAgentOptions, RunAgentResult } from "../src/acp";
-import { evidencePath, runCloseoutGate } from "../src/closeout";
+import { evidencePath, runCloseoutGate, type Reviewer } from "../src/closeout";
 import {
   beginImplementRun,
   deletePluginPackageSteps,
@@ -86,6 +86,12 @@ function named<Row extends { id: string }>(items: readonly Row[]) {
   return { look: row("look"), proof: row("visual-proof") };
 }
 
+const NO_REVIEW: Reviewer = {
+  async review() {
+    throw new Error("There is no review");
+  },
+};
+
 const POLICY = `specVersion: "0.1"
 retry:
   maxFailedAttemptsPerItem: 3
@@ -98,7 +104,20 @@ items:
 `;
 
 /* Why: A real repository, Closeout file, database and plugin. Only the machine with the browser is made up. */
-async function closeout(kind: string, config: object, evidence?: string) {
+async function closeout(
+  kind: string,
+  config: object,
+  evidence?: string,
+  {
+    more = "    after: [visual-proof]\n",
+    files = {},
+    reviewer = NO_REVIEW,
+  }: {
+    more?: string;
+    files?: Record<string, string>;
+    reviewer?: Reviewer;
+  } = {},
+) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -125,8 +144,9 @@ async function closeout(kind: string, config: object, evidence?: string) {
   const policy = POLICY.replace("KIND", kind).replace("CONFIG", JSON.stringify(config));
   write(repo, {
     ".agents/closeout.yaml": evidence
-      ? policy.replace("items:\n", `items:\n${evidence}`) + "    after: [visual-proof]\n"
+      ? policy.replace("items:\n", `items:\n${evidence}`) + more
       : policy,
+    ...files,
   });
   git("add", ".");
   git("commit", "-qm", "policy");
@@ -227,11 +247,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
       head,
       candidate: { session: "s", model: "m", provider: "p" },
       pawsHome,
-      reviewer: {
-        async review() {
-          throw new Error("There is no review");
-        },
-      },
+      reviewer,
       verifyStages: stages,
       published: () => publishedEvidence(db, item.id),
     });
@@ -783,6 +799,100 @@ test("the packed Agent pictures check asks about the files the agent recorded fo
     return result.look?.stage?.approval?.show.map(({ kind, title }) => `${kind} ${title}`);
   }
 }, 60_000);
+
+test("the packed High-risk files check asks about its own files, keeps an answer while they stay the same, and goes by clean reviews only where the policy says so", async () => {
+  const review = `  - id: security-review
+    kind: review
+    gate: beforePR
+    skill: .agents/skills/security/SKILL.md
+    failOn: P1
+    independence:
+      differentSession: true
+      differentModel: true
+`;
+  let severity: "P2" | "P3" | null = null;
+  const setup = async (byReviews: boolean) => {
+    const work = await closeout(
+      "high-risk",
+      { approve_when_reviews_are_clean: byReviews },
+      review,
+      {
+        more: '    paths: ["src/auth/**"]\n    after: [security-review]\n',
+        files: { ".agents/skills/security/SKILL.md": "Review the change.\n" },
+        reviewer: {
+          async review(request) {
+            return {
+              ...{ session: "review", model: "review", provider: "review" },
+              findings: severity
+                ? [
+                    {
+                      severity,
+                      location: "src/auth/session.ts:1",
+                      explanation: "Long session",
+                      evidence: request.itemId ?? "review",
+                    },
+                  ]
+                : [],
+            };
+          },
+        },
+      },
+    );
+    const file = await packed(work.db, join(root, "packages/plugin-high-risk"));
+    expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+    const paws = await start(work.db);
+    const look = async () =>
+      (
+        await work.check(paws, () => {
+          throw new Error("The check opened a page");
+        })
+      ).look!;
+    return { ...work, look };
+  };
+  const shown = (look: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["look"]>>) =>
+    look.stage?.approval?.show.map((entry) => (entry.kind === "text" ? entry.text : entry.kind));
+
+  const manual = await setup(false);
+  manual.next({ "README.md": "one" });
+  expect(await manual.look()).toMatchObject({ state: "skipped" });
+  const at = manual.next({ "src/auth/session.ts": "ttl = 60", "src/shop.ts": "shop" });
+  const asked = await manual.look();
+  expect(asked.state).toBe("missing");
+  expect(shown(asked)).toEqual(["src/auth/session.ts (added)"]);
+  await manual.db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.visualReview).values({
+        ...{ questionId: "q-1", itemId: "item", checkId: "look", evidenceIds: [], createdAt: NOW },
+        ...{ outcome: "accepted", answeredBy: "ada", answeredAt: NOW, headCommit: at },
+        approval: asked.stage!.approval,
+      }),
+    ),
+  );
+  expect(await manual.look()).toMatchObject({ state: "passed" });
+  manual.next({ "src/shop.ts": "a fix elsewhere" });
+  expect(await manual.look()).toMatchObject({ state: "passed" });
+  manual.next({ "src/auth/session.ts": "ttl = 5" });
+  expect(await manual.look()).toMatchObject({ state: "missing" });
+  manual.next({ "src/auth/session.ts": "ttl = 60" });
+  expect(await manual.look()).toMatchObject({ state: "passed" });
+  manual.next({ "src/auth/other.ts": "other" });
+  expect(shown(await manual.look())).toEqual([
+    "src/auth/other.ts (added)\nsrc/auth/session.ts (added)",
+  ]);
+
+  const automatic = await setup(true);
+  automatic.next({ "src/auth/session.ts": "ttl = 60" });
+  severity = "P3";
+  expect(await automatic.look()).toMatchObject({ state: "passed" });
+  severity = "P2";
+  automatic.next({ "src/auth/session.ts": "ttl = 90" });
+  const found = await automatic.look();
+  expect(found.state).toBe("missing");
+  expect(shown(found)).toEqual([
+    "src/auth/session.ts (added)",
+    "security-review reported a P2 finding.",
+  ]);
+}, 120_000);
 
 test("the packed Security scan runs only its own programs in a Closeout, sends a new secret back and blocks when one fails", async () => {
   const work = await closeout("security-scan", {});

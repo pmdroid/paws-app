@@ -801,7 +801,7 @@ async function gate(db: Db, head: string) {
     publicUrl: PUBLIC_URL,
     samePatch: async () => false,
     contents: (paths) => trustedContents(repo, head, paths),
-    onHumanApproval: (approval) => seen.push(approval),
+    onHumanApproval: (given) => seen.push(given),
   });
   return { result, by: seen[0] ?? null };
 }
