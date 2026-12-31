@@ -7,10 +7,11 @@ import {
   upsertMcpClientSteps,
   type Db,
 } from "../src/db";
-import { RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE } from "../src/mcp";
+import { RUNTIME_READ_SCOPE, WORK_WRITE_SCOPE } from "../src/outside-requests";
 import { handleMcpConnectionsRequest } from "../src/mcp-oauth/connections";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const NOW = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -58,6 +59,7 @@ async function seed() {
     });
     const grant = (id: string, userId: string, expiresAt: number) =>
       createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id,
         workspaceId: "ws",
         userId,
@@ -76,6 +78,7 @@ async function seed() {
       ["bob-write", "bob"],
     ] as const)
       yield* createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id,
         workspaceId: "ws",
         userId,
@@ -158,6 +161,7 @@ describe("MCP connections API", () => {
     const active = connections.find((entry) => entry.id === "ada-active")!;
     expect(active).toEqual({
       id: "ada-active",
+      address: MCP_ADDRESS,
       label: "ada laptop",
       client: "Claude Code",
       scopes: ["paws:read"],

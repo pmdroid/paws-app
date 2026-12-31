@@ -24,7 +24,10 @@ type FileRequest = Pick<
   "id" | "itemId" | "action" | "fileId" | "mediaType" | "sizeBytes"
 > & { untrustedName: string | null; connectionId: string; requestedAt: string };
 type Expected = {
-  connections: { connections: McpConnectionView[] };
+  connections: {
+    connections: McpConnectionView[];
+    plugins: { address: string; label: string; state: "running" | "off" | "settings_missing" }[];
+  };
   revoke: { revoked: true };
   repositories: { startRepositories: string[] };
   starts: { startRequests: Start[] };
@@ -59,6 +62,7 @@ const request: McpRequestView = {
 };
 const connection: McpConnectionView = {
   id: "grant",
+  address: "/requests/mcp-access",
   label: "Agent",
   client: "test",
   scopes: ["read"],
@@ -74,7 +78,10 @@ const connection: McpConnectionView = {
 const start = { itemId: "item", connectionId: "grant", requestedAt: at };
 const preApprovals: McpPreApprovalRow[] = [{ repository, action: "pause", createdAt: 1 }];
 const examples = {
-  connections: { connections: [connection] },
+  connections: {
+    connections: [connection],
+    plugins: [{ address: "/requests/mcp-access", label: "MCP access", state: "running" as const }],
+  },
   revoke: { revoked: true },
   repositories: { startRepositories: [repository] },
   starts: { startRequests: [{ ...start, version: 1 }] },

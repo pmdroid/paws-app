@@ -206,6 +206,7 @@ async function addedThroughMcp(h: MergeHarnessPg, itemId = "ENG-1") {
       metadataFetchedAt: 0,
     });
     yield* createMcpGrantSteps(q, {
+      address: "/requests/mcp-access",
       id: "G1",
       workspaceId: "ws-mcp",
       userId: "user-agent",

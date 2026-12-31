@@ -25,13 +25,9 @@ import {
   WORK_FILE_OBSERVER,
   type WorkFileStorage,
 } from "../work-files";
+import type { MemberFileAdded, MemberFileRemoved } from "../plugins";
 import type { RuntimeAuthorization } from "./access";
-import {
-  MCP_ATTACHMENT_LIMITS,
-  type AddAttachmentResult,
-  type DeleteAttachmentResult,
-  type RuntimeReadScope,
-} from "./contract";
+import { MCP_ATTACHMENT_LIMITS, type RuntimeReadScope } from "./contract";
 
 export type FileWriteRefusal = { error: "not_found" | "refused" | "too_large"; message: string };
 
@@ -40,11 +36,11 @@ export interface AttachmentWriter {
     scope: RuntimeReadScope,
     input: { workId: string; name: string; contentBase64: string; idempotencyKey: string },
     origin: string | null,
-  ): Promise<AddAttachmentResult | FileWriteRefusal>;
+  ): Promise<MemberFileAdded | FileWriteRefusal>;
   remove(
     scope: RuntimeReadScope,
     input: { id: string; idempotencyKey: string },
-  ): Promise<DeleteAttachmentResult | FileWriteRefusal>;
+  ): Promise<MemberFileRemoved | FileWriteRefusal>;
 }
 
 export const FILE_WORK_NOT_FOUND = "No work item with that id is visible to this connection.";
@@ -170,7 +166,7 @@ export function createLiveAttachmentWriter(options: {
     row: McpFileWriteRow,
     item: WorkItemRecord | null,
     origin: string | null,
-  ): AddAttachmentResult {
+  ): MemberFileAdded {
     return {
       status: statusOf(row, item !== null && item.state !== "proposed"),
       id: row.status === "applied" ? row.fileId : null,

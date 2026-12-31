@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { WorkControlReceiptSchema } from "../mcp";
+import { WorkControlReceiptSchema } from "../outside-requests";
 import { route, errorBody, type RouteContract } from "../http-contract";
 
 const DecisionBody = z.object({ id: z.string().min(1).max(64) }).strict();

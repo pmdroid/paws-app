@@ -1,7 +1,7 @@
 export const routes: readonly string[] = `
 /.well-known/oauth-authorization-server
 /.well-known/oauth-protected-resource
-/.well-known/oauth-protected-resource/mcp
+/.well-known/oauth-protected-resource/requests/:plugin
 /api/mcp-connections
 /api/mcp-connections/file-requests
 /api/mcp-connections/file-requests/decide
@@ -14,11 +14,11 @@ export const routes: readonly string[] = `
 /api/mcp-requests
 /api/mcp-requests/approve
 /api/mcp-requests/refuse
-/mcp
 /oauth/authorize
 /oauth/register
 /oauth/revoke
 /oauth/token
+/requests/:plugin
 `
   .trim()
   .split("\n");

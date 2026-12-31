@@ -27,10 +27,11 @@ import {
   createLiveWorkWriter,
   decideMcpStart,
   type RuntimeReadScope,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { workspaceWebhookDeliverer } from "../src/workspace-webhooks";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -107,6 +108,7 @@ async function seedStore(db: Db) {
   for (const userId of ["ada", "bo", "ob"])
     await db.transaction((q) =>
       createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id: `grant-${userId}`,
         workspaceId: "workspace",
         userId,

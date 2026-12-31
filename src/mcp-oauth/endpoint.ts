@@ -16,21 +16,19 @@ import {
   type Db,
   type McpGrantRow,
 } from "../db";
+import type { RequestPlugin, SignedInRequests } from "../extensions";
 import {
-  createRuntimeMcpHandler,
+  createMember,
   MCP_ATTACHMENT_LIMITS,
-  MCP_PATH,
   MCP_SCOPES,
   RUNTIME_READ_SCOPE,
-  runtimeAuthInfo,
   type AttachmentStore,
   WORK_CONTROL_SCOPE,
-  WORK_CONTROL_TOOLS,
   WORK_WRITE_SCOPE,
   type RuntimeReader,
   type WorkControl,
   type WorkWriter,
-} from "../mcp";
+} from "../outside-requests";
 import { createBodyReader, JsonBodyError, readBoundedJson } from "../webhook-body";
 import { createRateLimiter, requestWorkspaceSession, type RateLimiter } from "../workspace";
 import {
@@ -63,6 +61,10 @@ export const MCP_OAUTH_PATHS = {
   register: "/oauth/register",
 } as const;
 
+/* Invariant: Each plugin that answers requests has its own address, and a connection is good for one of them. */
+const REQUESTS_PATH = "/requests/";
+export const addressOf = (name: string) => `${REQUESTS_PATH}${name}`;
+
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const CODE_MS = MINUTE_MS;
@@ -79,22 +81,23 @@ export interface McpEndpointOptions {
   signInPath: string;
   /* Invariant: The configured https origin, or null when Paws runs without workspace sign-in. */
   origin: () => string | null;
+  /* Invariant: The plugins that answer requests from outside. Paws checks the sign-in and the member first. */
+  plugins: SignedInRequests;
   reader: RuntimeReader;
   files?: AttachmentStore;
-  /* Invariant: Adds and starts work for connections granted the write scope. Without it, no write tools. */
+  /* Invariant: Adds and starts work for connections granted the write scope. */
   writer?: WorkWriter;
-  /* Invariant: Asks to pause, resume and stop work for connections granted the control scope. Without it the control scope is not offered and there are no control tools. */
+  /* Invariant: Asks to pause, resume and stop work for connections granted the control scope. Without it the control scope is not offered. */
   control?: WorkControl;
   registrationKey: Buffer;
   now?: () => number;
   fetchClientMetadata?: FetchClientMetadata;
-  /* Invariant: Longest one MCP request may run before Paws answers 504. */
+  /* Invariant: Longest one request may run before Paws answers 504. */
   callTimeoutMs?: number;
 }
 
 export interface McpEndpoint {
   handle(request: Request, client: { ip: string | null }): Promise<Response | null>;
-  close(): Promise<void>;
 }
 
 type Limits = Record<
@@ -130,8 +133,8 @@ function tooMany(retryAfterSeconds: number): Response {
 
 export function isMcpOAuthPath(path: string): boolean {
   return (
-    path === MCP_PATH ||
-    path === `${MCP_OAUTH_PATHS.protectedResource}${MCP_PATH}` ||
+    path.startsWith(REQUESTS_PATH) ||
+    path.startsWith(`${MCP_OAUTH_PATHS.protectedResource}${REQUESTS_PATH}`) ||
     (Object.values(MCP_OAUTH_PATHS) as string[]).includes(path)
   );
 }
@@ -146,48 +149,11 @@ async function readForm(request: Request): Promise<URLSearchParams | null> {
   return new URLSearchParams(text);
 }
 
-async function callsControlTool(request: Request): Promise<boolean> {
-  if (request.method !== "POST") return false;
-  let body: unknown;
-  try {
-    body = await readBoundedJson(request.clone() as Request, MCP_ATTACHMENT_LIMITS.maxBodyBytes);
-  } catch (caught) {
-    if (caught instanceof JsonBodyError || caught instanceof SyntaxError) return false;
-    throw caught;
-  }
-  return (Array.isArray(body) ? body : [body]).some((message: unknown) => {
-    if (typeof message !== "object" || message === null) return false;
-    const { method, params } = message as { method?: unknown; params?: { name?: unknown } };
-    return (
-      method === "tools/call" &&
-      typeof params?.name === "string" &&
-      Object.hasOwn(WORK_CONTROL_TOOLS, params.name)
-    );
-  });
-}
-
 export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   const { store } = options;
   const now = options.now ?? Date.now;
   const fetchMetadata = options.fetchClientMetadata ?? fetchClientMetadataDocument;
   const callTimeoutMs = options.callTimeoutMs ?? 15_000;
-  const handlerOptions = {
-    reader: options.reader,
-    ...(options.writer === undefined ? {} : { writer: options.writer }),
-    ...(options.control === undefined ? {} : { control: options.control }),
-    now: () => new Date(now()),
-    ...(options.files === undefined
-      ? {}
-      : {
-          attachments: { store: options.files, origin: options.origin, secretsIn: pawsTokensIn },
-        }),
-    takeWrite: (grantId: string) => limits.write.take(grantId),
-  };
-  const handler = createRuntimeMcpHandler(handlerOptions);
-  const writeHandler = createRuntimeMcpHandler({
-    ...handlerOptions,
-    maxRequestBodyBytes: MCP_ATTACHMENT_LIMITS.maxBodyBytes,
-  });
   const supportedScopes: readonly string[] = MCP_SCOPES.filter(
     (name) => name !== WORK_CONTROL_SCOPE || options.control !== undefined,
   );
@@ -204,18 +170,22 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     write: createRateLimiter({ name: "mcp-write", limit: 30, windowMs: MINUTE_MS }, now),
   };
 
-  function resourceOf(origin: string): string {
-    return `${origin}${MCP_PATH}`;
+  const notFound = () =>
+    json({ error: "not_found", error_description: "No plugin answers at this address." }, 404);
+
+  /* Why: A client that names no address can only mean the one plugin there is. */
+  function pluginAt(address: string | null) {
+    const plugins = options.plugins.list();
+    if (address === null) return plugins.length === 1 ? plugins[0]! : null;
+    return plugins.find(({ name }) => addressOf(name) === address) ?? null;
   }
 
-  function resourceMetadataUrl(origin: string): string {
-    return `${origin}${MCP_OAUTH_PATHS.protectedResource}${MCP_PATH}`;
-  }
-
-  function protectedResource(origin: string): Response {
+  function protectedResource(origin: string, path: string): Response {
+    const plugin = pluginAt(path.slice(MCP_OAUTH_PATHS.protectedResource.length) || null);
+    if (plugin === null) return notFound();
     return json(
       {
-        resource: resourceOf(origin),
+        resource: `${origin}${addressOf(plugin.name)}`,
         authorization_servers: [origin],
         scopes_supported: [...supportedScopes],
         bearer_methods_supported: ["header"],
@@ -273,7 +243,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     redirectUri: string;
     state: string | null;
     codeChallenge: string;
-    resource: string;
+    plugin: RequestPlugin;
     write: boolean;
     control: boolean;
   };
@@ -326,13 +296,17 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       return fail("invalid_scope", `Only ${supportedScopes.join(" and ")} are available.`);
     const write = scopes.includes(WORK_WRITE_SCOPE);
     const control = scopes.includes(WORK_CONTROL_SCOPE);
-    const resource = params.get("resource") ?? resourceOf(origin);
-    if (resource !== resourceOf(origin))
-      return fail("invalid_target", "The resource must be this Paws MCP endpoint.");
+    const resource = params.get("resource");
+    const plugin =
+      resource === null || resource.startsWith(`${origin}${REQUESTS_PATH}`)
+        ? pluginAt(resource?.slice(origin.length) ?? null)
+        : null;
+    if (plugin === null)
+      return fail("invalid_target", "The resource must be the address of a plugin in this Paws.");
     if (state !== null && state.length > 1024) return fail("invalid_request", "state is too long.");
     return {
       ok: true,
-      value: { clientId, redirectUri, state, codeChallenge, resource, write, control },
+      value: { clientId, redirectUri, state, codeChallenge, plugin, write, control },
       client,
     };
   }
@@ -367,6 +341,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     );
     if (checked instanceof Response) return checked;
     const { value, client } = checked;
+    const address = addressOf(value.plugin.name);
     const repositories = await store.run((q) =>
       memberRepositoriesSteps(q, principal.workspaceId, principal.userId),
     );
@@ -377,7 +352,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       redirect_uri: value.redirectUri,
       code_challenge: value.codeChallenge,
       code_challenge_method: "S256",
-      resource: value.resource,
+      resource: `${origin}${address}`,
       scope: [
         RUNTIME_READ_SCOPE,
         ...(value.write ? [WORK_WRITE_SCOPE] : []),
@@ -388,6 +363,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const consent = (error?: string) =>
       consentPage({
         clientName: client.name,
+        pluginLabel: value.plugin.label,
         clientHost:
           client.kind === "cimd" ? new URL(client.clientId).host : "a dynamically registered app",
         redirectUri: value.redirectUri,
@@ -441,6 +417,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
           workspaceId: principal.workspaceId,
           userId: principal.userId,
           clientId: client.clientId,
+          address,
           label,
           scopes: [
             RUNTIME_READ_SCOPE,
@@ -457,7 +434,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
           grantId,
           redirectUri: value.redirectUri,
           codeChallenge: value.codeChallenge,
-          resource: value.resource,
+          resource: `${origin}${address}`,
           expiresAt: at + CODE_MS,
         });
         yield* auditWorkspaceAccessSteps(tx, {
@@ -553,7 +530,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
         grant.clientId !== clientId ||
         result.redirectUri !== (form.get("redirect_uri") ?? "") ||
         !pkceMatches(verifier, result.codeChallenge) ||
-        (form.get("resource") ?? resourceOf(origin)) !== result.resource
+        (form.get("resource") ?? result.resource) !== result.resource
       )
         return oauthError("invalid_grant", "The code doesn't match this request.");
       return issueTokens(grant, at);
@@ -567,8 +544,8 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       if (grant === null || grant.clientId !== clientId)
         return oauthError("invalid_grant", "The refresh token belongs to another app.");
       const resource = form.get("resource");
-      if (resource !== null && resource !== resourceOf(origin))
-        return oauthError("invalid_target", "The resource must be this Paws MCP endpoint.");
+      if (resource !== null && resource !== `${origin}${grant.address}`)
+        return oauthError("invalid_target", "The resource must be the one this app connected to.");
       const access = newPawsToken("access");
       const refresh = newPawsToken("refresh");
       const accessExpiresAt = Math.min(at + ACCESS_MS, grant.expiresAt);
@@ -666,14 +643,14 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
   }
 
   function challenge(
-    origin: string,
+    resource: Readonly<{ origin: string; address: string }>,
     status: 401 | 403,
     error?: string,
     description?: string,
     scope = scopeList,
   ) {
     const parts = [
-      `resource_metadata="${resourceMetadataUrl(origin)}"`,
+      `resource_metadata="${resource.origin}${MCP_OAUTH_PATHS.protectedResource}${resource.address}"`,
       `scope="${scope}"`,
       ...(error === undefined ? [] : [`error="${error}"`]),
       ...(description === undefined ? [] : [`error_description="${description}"`]),
@@ -683,7 +660,12 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     });
   }
 
-  async function mcp(request: Request, origin: string, ip: string | null) {
+  /* Security: Every check runs before the plugin is called, and the plugin gets the member's work through Paws, never the token. */
+  async function signedIn(request: Request, origin: string, ip: string | null) {
+    const address = new URL(request.url).pathname;
+    const plugin = pluginAt(address);
+    if (plugin === null) return notFound();
+    const resource = { origin, address };
     const sentOrigin = request.headers.get("origin");
     if (sentOrigin !== null && sentOrigin !== origin)
       return json({ error: "forbidden", error_description: "Origin not allowed." }, 403);
@@ -694,7 +676,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const match = /^Bearer ([A-Za-z0-9_-]{43}|paws(?:at|rt)_[A-Za-z0-9_-]{49})$/.exec(header);
     const unauthenticated = (description: string, error?: string) => {
       limits.unauthenticated.record(ip ?? "unknown");
-      return challenge(origin, 401, error, description);
+      return challenge(resource, 401, error, description);
     };
     const blocked = limits.unauthenticated.check(ip ?? "unknown");
     if (!blocked.allowed) return tooMany(blocked.retryAfterSeconds);
@@ -712,11 +694,11 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       found.expiresAt <= at
     )
       return unauthenticated("The token is unknown, expired or revoked.", "invalid_token");
-    const decision = await authorizeMcpGrant(store, found.grantId, at);
+    const decision = await authorizeMcpGrant(store, found.grantId, at, address);
     if (!decision.ok) {
       if (decision.reason === "insufficient_scope")
         return challenge(
-          origin,
+          resource,
           403,
           "insufficient_scope",
           "This connection can't read runtime state.",
@@ -729,41 +711,45 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
     const write = decision.scope.write === true;
     const bodyLimit = write ? MCP_ATTACHMENT_LIMITS.maxBodyBytes : MCP_BODY_LIMIT;
     if (declaredOver(request, bodyLimit)) return tooLarge();
-    let bounded = request;
+    let body: Uint8Array<ArrayBuffer> | undefined;
     if (request.body !== null) {
-      const body = await readMcpBody(request, bodyLimit, callTimeoutMs);
-      if (body instanceof Response)
-        return body.status === 413
+      const read = await readMcpBody(request, bodyLimit, callTimeoutMs);
+      if (read instanceof Response)
+        return read.status === 413
           ? tooLarge()
           : json({ error: "unreadable", error_description: "The request could not be read." }, 400);
-      bounded = new Request(request.url, {
+      body = new Uint8Array(read);
+    }
+    const member = createMember(decision.scope, {
+      reader: options.reader,
+      ...(options.writer === undefined ? {} : { writer: options.writer }),
+      ...(options.control === undefined ? {} : { control: options.control }),
+      ...(options.files === undefined
+        ? {}
+        : {
+            attachments: { store: options.files, origin: options.origin, secretsIn: pawsTokensIn },
+          }),
+      takeWrite: (grantId) => limits.write.take(grantId),
+      now: () => new Date(now()),
+    });
+    const answer = await options.plugins.answer(
+      { workspaceId: decision.scope.workspaceId, name: plugin.name, member },
+      new Request(request.url, {
         method: request.method,
         headers: request.headers,
-        body: new Uint8Array(body),
-      });
-    }
-    if (
-      options.control !== undefined &&
-      !(decision.scope.scopes ?? []).includes(WORK_CONTROL_SCOPE) &&
-      (await callsControlTool(bounded))
-    )
-      return challenge(
-        origin,
-        403,
-        "insufficient_scope",
-        "This connection can't pause, resume or stop work.",
-        `${RUNTIME_READ_SCOPE} ${WORK_CONTROL_SCOPE}`,
-      );
-    const timeout = AbortSignal.timeout(callTimeoutMs);
-    const call = (write ? writeHandler : handler).fetch(bounded, {
-      authInfo: runtimeAuthInfo(decision.scope, new Date(found.expiresAt)),
-    });
-    const expired = new Promise<Response>((resolve) => {
-      timeout.addEventListener("abort", () =>
-        resolve(json({ error: "timeout", error_description: "Paws took too long." }, 504)),
-      );
-    });
-    return Promise.race([call, expired]);
+        ...(body === undefined ? {} : { body }),
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(callTimeoutMs)]),
+      }),
+    );
+    if (answer === null) return notFound();
+    if (answer instanceof Response) return answer;
+    return challenge(
+      resource,
+      403,
+      "insufficient_scope",
+      "This connection can't pause, resume or stop work.",
+      `${RUNTIME_READ_SCOPE} ${WORK_CONTROL_SCOPE}`,
+    );
   }
 
   return {
@@ -775,19 +761,16 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
       if (url.origin !== origin)
         return json({ error: "forbidden", error_description: "Use the configured origin." }, 403);
       const path = url.pathname;
-      if (path === MCP_PATH) return mcp(request, origin, client.ip);
+      if (path.startsWith(REQUESTS_PATH)) return signedIn(request, origin, client.ip);
       if (request.method === "OPTIONS") return new Response(null, { status: 204 });
       if (path === MCP_OAUTH_PATHS.authorizationServer) return authorizationServer(origin);
-      if (path.startsWith(MCP_OAUTH_PATHS.protectedResource)) return protectedResource(origin);
+      if (path.startsWith(MCP_OAUTH_PATHS.protectedResource))
+        return protectedResource(origin, path);
       if (path === MCP_OAUTH_PATHS.authorize) return authorize(request, origin, client.ip);
       if (path === MCP_OAUTH_PATHS.token) return token(request, origin, client.ip);
       if (path === MCP_OAUTH_PATHS.revoke) return revoke(request);
       if (path === MCP_OAUTH_PATHS.register) return register(request, client.ip);
       return null;
-    },
-    close: async () => {
-      await handler.close();
-      await writeHandler.close();
     },
   };
 }

@@ -129,7 +129,10 @@ test("a local owner saves the GitHub App on the GitHub page without signing in t
   }
 });
 
-function answerHosted(role: "admin" | "member") {
+function answerHosted(
+  role: "admin" | "member",
+  mcp: { connections: object[]; plugins: object[] } = { connections: [], plugins: [] },
+) {
   globalThis.fetch = (async (input: string) => {
     if (input === "/api/auth/session")
       return Response.json({
@@ -143,7 +146,7 @@ function answerHosted(role: "admin" | "member") {
     if (input.startsWith("/api/settings/issue-sources"))
       return Response.json({ sources: [{ source: "linear", label: "Linear", linked: true }] });
     if (input === "/api/settings/plugins") return Response.json({ entries: [linearEntry] });
-    if (input === "/api/mcp-connections") return Response.json({ connections: [] });
+    if (input === "/api/mcp-connections") return Response.json(mcp);
     return Response.json({ configured: false });
   }) as unknown as typeof fetch;
 }
@@ -176,6 +179,50 @@ for (const role of ["admin", "member"] as const)
     );
     showWorkspaceSettingsPage("plugins");
     expect(document.querySelector<HTMLElement>("#connections-settings")!.hidden).toBe(true);
+  });
+
+const ADDRESS = "/requests/acme-access";
+const NOT_INSTALLED = "The plugin that answers this client isn't installed.";
+
+for (const { state, says, connect } of [
+  { state: "running", says: null, connect: `Add http://127.0.0.1:8787${ADDRESS} as an MCP server` },
+  {
+    state: "off",
+    says: "Acme access is turned off in this workspace, so this client gets no answers.",
+    connect: "Acme access is turned off in this workspace, so no client can connect to it.",
+  },
+  {
+    state: "settings_missing",
+    says: "Acme access still needs its settings, so this client gets no answers.",
+    connect: "Acme access still needs its settings, so no client can connect to it.",
+  },
+  { state: null, says: NOT_INSTALLED, connect: "No plugin answers clients from outside yet." },
+])
+  test(`Connections says why a client gets no answers: ${state ?? "not installed"}`, async () => {
+    answerHosted("member", {
+      connections: [
+        {
+          id: "laptop",
+          address: ADDRESS,
+          label: "Laptop",
+          client: "Claude Code",
+          scopes: ["paws:read"],
+          repositories: null,
+          createdAt: "2026-12-01T10:00:00.000Z",
+          expiresAt: "2027-12-01T10:00:00.000Z",
+          lastUsedAt: null,
+          revokedAt: null,
+          state: "active",
+        },
+      ],
+      plugins: state ? [{ address: ADDRESS, label: "Acme access", state }] : [],
+    });
+    expect(await initializeWorkspaceAccess(() => "connections")).toBe(true);
+    const row = () => document.querySelector<HTMLElement>('[data-connection="laptop"]');
+    await waitFor(() => row() !== null);
+    expect(row()!.querySelector("[data-plugin-problem]")?.textContent ?? null).toBe(says);
+    expect(row()!.querySelector("[data-revoke]")).not.toBeNull();
+    expect(document.querySelector("#mcp-add")!.textContent).toContain(connect);
   });
 
 test("Connections says when there is nothing to connect yet", async () => {

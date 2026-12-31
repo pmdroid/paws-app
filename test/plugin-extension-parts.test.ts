@@ -49,6 +49,7 @@ test("the manifest names every part, and only then does the extension start", as
   expect(partsOf(parsePluginManifest(new TextEncoder().encode(JSON.stringify(manifest))))).toEqual({
     check: false,
     programs: [],
+    requests: false,
     events: ["branch.checked", "review.completed"],
     tools: [
       { name: "find_note", changes: false },
@@ -127,6 +128,8 @@ test("parts that don't fit together are refused at the install", () => {
   for (const [change, needs, says] of [
     [{}, ["data", "tools.write", "shell"], "This one asks for shell."],
     [{}, ["data", "data", "tools.write"], "each once"],
+    [{}, ["data", "issues", "tools.write", "requests"], "needs requests and has that function"],
+    [{ requests: true }, ["data", "issues", "tools.write"], "both or neither"],
     [{}, ["data"], "needs tools.write"],
     [{}, ["tools.write"], "lists its collections"],
     [{}, ["data", "tools.write", "browser"], "Only a check can use"],
@@ -242,6 +245,7 @@ test("a part that Paws doesn't run is refused", () => {
     [{ timers: {} }, "can't hold timers"],
     [{ definition: { ...(whole.definition as object), label: "x" } }, "can't hold label"],
     [{ check: { run() {} } }, "needs a configSchema"],
+    [{ requests: {} }, "Its requests isn't a function"],
     [{ on: { "branch.deleted": () => {} } }, 'no event "branch.deleted"'],
     [{ agent: { ...agent, hooks: {} } }, "can't hold hooks"],
     [

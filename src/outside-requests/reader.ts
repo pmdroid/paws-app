@@ -4,7 +4,7 @@ import type { RuntimeReadScope } from "./contract";
 type StatusItem = IssueDetailResponse["issue"];
 type IssueListItem = IssueListResponse["issues"][number];
 
-/* Invariant: One work item as the dashboard already reads it: the list fields plus whatever of the full item the reader has. The MCP tools project these; they never read another state machine. */
+/* Invariant: One work item as the dashboard already reads it: the list fields plus whatever of the full item the reader has. Requests from outside see a projection of these; they never read another state machine. */
 export type WorkFacts = IssueListItem & Partial<Omit<StatusItem, keyof IssueListItem>>;
 export type IssueDetail = Pick<IssueDetailResponse, "blocks" | "verdicts" | "followUps"> & {
   issue: WorkFacts;
@@ -34,7 +34,7 @@ export interface CapacityFacts {
   }[];
 }
 
-/* Why: Read access the MCP tools use. Every call takes the scope the request was authorized for; a reader returns only work that scope can see and `null` for anything else, so a tool can never tell a hidden item from a missing one. Readers are read-only: no reconcile, no dispatch, no tracker, GitHub or runner call. */
+/* Why: Read access of a request from outside. Every call takes the scope the request was authorized for; a reader returns only work that scope can see and `null` for anything else, so an answer can never tell a hidden item from a missing one. Readers are read-only: no reconcile, no dispatch, no tracker, GitHub or runner call. */
 export interface RuntimeReader {
   listWork(scope: RuntimeReadScope): Promise<{ generatedAt: string; items: WorkFacts[] }>;
   getWork(scope: RuntimeReadScope, id: string): Promise<IssueDetail | null>;

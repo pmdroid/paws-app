@@ -18,6 +18,7 @@ import {
   type Db,
 } from "../src/db";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const opened: PgliteTestDb[] = [];
 afterEach(async () => {
@@ -64,6 +65,7 @@ async function connect(open: () => Promise<PgliteTestDb>): Promise<Db> {
 function grant(db: Db, id: string, userId = "U1", now = NOW, expiresAt = NOW + 90 * DAY) {
   return db.run((q) =>
     createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       id,
       workspaceId: W,
       userId,
@@ -125,6 +127,7 @@ describePglite((open) => {
       clientId: CLIENT,
       clientName: "Example client",
       label: "Connection G1",
+      address: MCP_ADDRESS,
       scopes: ["paws:read"],
       repositories: null,
       startRepositories: [],

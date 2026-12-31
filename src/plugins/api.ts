@@ -907,6 +907,7 @@ export type * from "./vm-api";
 export type * from "./stage-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
+export type * from "./member";
 export { extension } from "./extension";
 export {
   helper,
