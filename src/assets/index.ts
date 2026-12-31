@@ -32,10 +32,7 @@ export function assetPath(
   return join(root, name);
 }
 
-export function childArgs(
-  name: "ask-team-mcp" | "process-anchor" | "plugin-host",
-  source: string,
-): string[] {
+export function childArgs(name: "ask-team-mcp" | "process-anchor", source: string): string[] {
   return compiled() ? [`__${name}`] : ["--no-env-file", "--config=/dev/null", source];
 }
 
