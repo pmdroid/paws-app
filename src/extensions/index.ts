@@ -37,6 +37,7 @@ import { createHelperRunner } from "./helper-run";
 import { branchFacts, createEvents, type BranchFacts } from "./events";
 import { createOwnExtensions, type CreateIssue } from "./own";
 import { branchEvent, choosesPlugin, createOwnEvents, type OwnEvent } from "./own-events";
+import { createOwnRequests, requestPart } from "./own-requests";
 import { createOwnTools, toolAnswer, toolDescription, type OwnTools } from "./own-tools";
 
 export { bounded } from "./bounded";
@@ -611,6 +612,7 @@ export function createExtensions(
   const events = createOwnEvents(store, own, stop);
   const ownTools = createOwnTools(store, own);
   let current = extensionsOf(store, dir, plugins, ownTools, stop);
+  const takeRequest = createOwnRequests(own, stop);
   const runHelper = createHelperRunner({
     host: { store, secretsDir: dir },
     own,
@@ -632,7 +634,11 @@ export function createExtensions(
     inspectRepository: (...input: Parameters<Running["inspectRepository"]>) =>
       current.inspectRepository(...input),
     details: (...input: Parameters<Running["details"]>) => current.details(...input),
-    webhook: (...input: Parameters<Running["webhook"]>) => current.webhook(...input),
+    webhook: async (workspaceId: string, name: string, request: Request) =>
+      (await current.webhook(workspaceId, name, request)) ??
+      (await takeRequest(workspaceId, name, request)) ??
+      new Response(null, { status: 401 }),
+    takesRequests: (name: string) => requestPart(own, name) !== undefined,
     poll: () => current.poll(),
     deliverEvent: events.deliver,
     async codeHostEvent(

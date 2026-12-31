@@ -27,7 +27,8 @@ export type ShownPlugin = Readonly<{
 }>;
 
 /* Security: What an extension may do, so an admin sees it before the install. */
-export function partsOf({ kind, check, events, agent, data, page, helper, needs }: PluginManifest) {
+export function partsOf(manifest: PluginManifest) {
+  const { kind, check, events, agent, data, page, helper, request, needs } = manifest;
   if (kind !== "extension") return;
   return {
     check: check !== undefined,
@@ -37,6 +38,7 @@ export function partsOf({ kind, check, events, agent, data, page, helper, needs 
     data: (data ?? []).map(({ name }) => name),
     page: page?.title ?? null,
     helper: helper ? { reads: helper.reads, tools: helper.tools === true } : null,
+    request: request === true,
     start: needs.includes("start"),
   };
 }

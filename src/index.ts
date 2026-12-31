@@ -2572,7 +2572,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     : null,
               };
             return !networkSetup.policy &&
-              kind === "event-source" &&
+              (kind === "event-source" ||
+                (kind === "extension" && extensions.takesRequests(name!))) &&
               webhookOrigin &&
               webhookReceivers.webhooks()
               ? {

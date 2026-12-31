@@ -142,6 +142,7 @@ These plugins have their own packages:
 | Rust                      | `packages/plugin-language-rust`       | `@pmdroid/paws-plugin-language-rust`       |
 | Ruby                      | `packages/plugin-language-ruby`       | `@pmdroid/paws-plugin-language-ruby`       |
 | Findings                  | `packages/plugin-findings`            | `@pmdroid/paws-plugin-findings`            |
+| Triage                    | `packages/plugin-triage`              | `@pmdroid/paws-plugin-triage`              |
 | Rulecheck                 | `packages/plugin-rulecheck`           | `@pmdroid/paws-plugin-rulecheck`           |
 | Sentry                    | `packages/plugin-sentry`              | `@pmdroid/paws-plugin-sentry`              |
 | Hoot                      | `packages/plugin-hoot`                | `@pmdroid/paws-plugin-hoot`                |
@@ -480,6 +481,24 @@ on: {
 - An event can arrive more than once, and in another order. `meta.id` is the same each time, so use it, or a finding's `key`, to do things once.
 - Long work without an `await` stops all of Paws, also other plugins. After 30 seconds [Paws turns the plugin off](#when-a-plugin-keeps-paws-from-working).
 - When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
+
+### Take signed messages
+
+```ts
+request: async (paws, { headers, body, receivedAtMs }) => {
+  const key = await paws.secret("signing-key");
+  if (!key || !isSigned(headers, body, receivedAtMs, key)) return { verified: false };
+  await remember(JSON.parse(new TextDecoder().decode(body)));
+  return { verified: true };
+},
+```
+
+- With `copy: [{ id: "webhook-url", label: "Webhook URL" }]` in the settings, your plugin's page shows the address that the other service sends to.
+- Anyone can send a message to this address. Check the signature and the time first, over the exact bytes in `body`, and save nothing before that.
+- Without a valid signature, return `{ verified: false }`. The sender then gets 401, the same as when your plugin is off or its settings are missing.
+- When you throw, the sender gets 503, so most services send the message again. The same message can arrive twice at once, so use its id as the key of the row.
+- A message may be 1 MiB, and you have 20 seconds for it. It belongs to no repository, so rows that you add have no work.
+- What the message says can come from a stranger. Show it to a person before anything starts from it.
 
 ### Give agents tools
 
@@ -976,6 +995,43 @@ Name `findings` in `plugins` in `.agents/paws.yaml`, or turn on **Use by default
 You see the findings of all work that you may see. If a review sees a finding again, its row changes and also links to that work. Paws deletes a finding when it didn't change for 180 days.
 
 Under **File issues automatically**, an admin can choose severities for which Paws files an issue without asking. If an admin also turns on [Allow changes](#allow-a-plugin-to-change-things), the coding agent can file what it notices outside its task.
+
+## Triage support tickets
+
+Install **Triage** to turn support tickets from Pylon into work. A ticket with a tag that you choose appears on the page **Triage** in the menu. A [background helper](configuration.md#background-helpers) reads it, looks for the cause and writes a plan. Nothing starts until an admin presses **Go**. Only admins see the page.
+
+**Workspace › Plugins › Triage** lists what the plugin works with, and what is still missing:
+
+- **Background helpers** write the plans. The text of each ticket goes to the provider that you choose there. Without them, tickets still arrive and you write the plan yourself.
+- **Datadog** and **Sentry** are optional. With them a plan can look at logs, traces and errors through your [read-only MCP servers](#connect-a-read-only-mcp-server). Each has a prepared entry, and you add the key. Check there that the tools and the address fit your account.
+
+### Connect Pylon
+
+1. Under **Workspace › Plugins › Triage**, enter the repositories that a plan can choose from, such as `acme/web`, and save. Copy the **Webhook URL**.
+2. In Pylon, create a webhook with the method POST and that address. Pylon shows its secret once. Save it in Paws as **Webhook secret**.
+3. In Pylon, create a trigger for new and changed issues that have the tag `engineering-review`, or the tag you entered in Paws. As its action, choose to send a webhook, with this payload:
+
+```json
+{
+  "id": "{{ issue.id }}",
+  "number": "{{ issue.number }}",
+  "title": "{{ issue.title }}",
+  "body": "{{ issue.body }}",
+  "link": "{{ issue.link }}",
+  "tags": "{{ issue.tags }}"
+}
+```
+
+Leave names, email addresses and accounts out of the payload. Paws doesn't need them.
+
+### Decide about a ticket
+
+- **Go** shows the title, the plan, the points under **Done when** and the repository. Check that they hold no customer details, because only these four leave Triage. A coding agent then starts at once.
+- **Edit plan** lets you write or correct the plan. A ticket that was **Unclear** is **Ready** afterwards.
+- **Plan again** asks the helper once more.
+- **Dismiss** closes the ticket on this page. Pylon doesn't hear about it.
+
+When a waiting ticket changes in Pylon, its old plan goes and the helper writes a new one. After **Go** or **Dismiss**, a change in Pylon does nothing here. Paws deletes a ticket when it didn't change for 90 days.
 
 ## Suggest Closeout rules
 

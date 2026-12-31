@@ -148,6 +148,7 @@ export const ExtensionManifest = {
     })
     .optional(),
   helper: z.strictObject({ reads: z.string(), tools: z.literal(true).optional() }).optional(),
+  request: z.literal(true).optional(),
 };
 const Parts = z.strictObject(ExtensionManifest);
 export type ExtensionManifestParts = z.infer<typeof Parts>;
@@ -210,13 +211,13 @@ export function extensionPartsProblem(
   id: string,
   needs: readonly string[],
   hasCheck: boolean,
-  { events, agent, data, page, helper }: ExtensionManifestParts,
+  { events, agent, data, page, helper, request }: ExtensionManifestParts,
 ): string | null {
   const unknown = needs.filter((need) => !Object.hasOwn(NEEDS, need));
   if (unknown.length || new Set(needs).size !== needs.length)
     return `An extension can only need ${Object.keys(NEEDS).join(", ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`;
   const tools = agent?.tools ?? [];
-  const other = data ?? page ?? helper;
+  const other = data ?? page ?? helper ?? request;
   if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !other)
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
@@ -249,7 +250,7 @@ const others = (value: Readonly<Record<string, unknown>>, known: readonly string
   Object.keys(value).filter((name) => !known.includes(name));
 
 const HOLDS: Readonly<Record<string, readonly string[]>> = {
-  "The extension": ["definition", "check", "on", "agent", "data", "page", "helper"],
+  "The extension": ["definition", "check", "on", "agent", "data", "page", "helper", "request"],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
     ...["configSchema", "settings", "hosts", "worksWith"],
@@ -261,7 +262,7 @@ const HOLDS: Readonly<Record<string, readonly string[]>> = {
 
 /* Security: A part that Paws doesn't run must be refused. Otherwise an admin would think that it runs. */
 export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>): string | null {
-  const { definition, check, on, agent, data, page, helper } = plugin;
+  const { definition, check, on, agent, data, page, helper, request } = plugin;
   const parts = { "The extension": plugin, "Its definition": definition };
   for (const [name, part] of Object.entries({
     ...parts,
@@ -285,6 +286,8 @@ export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>)
     if (typeof ask !== "function" || typeof save !== "function")
       return "Its helper needs the functions ask and save.";
   }
+  if (request !== undefined && typeof request !== "function")
+    return "Its request isn't a function.";
   if (on !== undefined) {
     if (!holds(on)) return "Its events aren't an object.";
     const odd = Object.keys(on).find(
@@ -333,6 +336,7 @@ export function partsOfExtension({
   data,
   page,
   helper,
+  request,
 }: Extension): ExtensionManifestParts {
   const { tools = {}, skills = {} } = agent ?? {};
   const { buttons, ...rest } = page ?? {};
@@ -380,6 +384,7 @@ export function partsOfExtension({
         }
       : {}),
     ...(helper ? { helper: { reads: helper.reads, tools: helper.tools } } : {}),
+    ...(request ? { request: true } : {}),
   };
   // Why: The manifest is JSON, so a key without a value must not make the two differ.
   return JSON.parse(JSON.stringify(parts));

@@ -36,6 +36,7 @@ type Parts = {
   data: string[];
   page: string | null;
   helper: { reads: string; tools: boolean } | null;
+  request: boolean;
   start: boolean;
 };
 type Preview = Manifest & {
@@ -87,7 +88,8 @@ function detail(plugin: Installed): string {
   return [`${parts.join(" · ")}.`, plugin.detection].filter(Boolean).join(" ");
 }
 
-function abilities({ check, events, tools, skills, data, page, helper, start }: Parts): string[] {
+function abilities(parts: Parts): string[] {
+  const { check, events, tools, skills, data, page, helper, request, start } = parts;
   const changes = tools.some((tool) => tool.changes);
   const list = tools.map((tool) => tool.name + (tool.changes ? " (changes things)" : ""));
   return [
@@ -100,6 +102,7 @@ function abilities({ check, events, tools, skills, data, page, helper, start }: 
     page !== null && `It adds the page “${page}”.`,
     helper !== null &&
       `The model of the background helpers reads its ${helper.reads}${helper.tools ? " and uses the tools of the MCP servers that helpers may use" : ""}.`,
+    request && "It takes signed messages from another service at its own address.",
     start && "Can start work when a person presses a button.",
   ].filter((line) => line !== false);
 }

@@ -57,6 +57,7 @@ test("the manifest names every part, and only then does the extension start", as
     data: ["notes"],
     page: "Notes",
     helper: null,
+    request: false,
     start: false,
   });
   const installed = await start();

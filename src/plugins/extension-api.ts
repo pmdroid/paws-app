@@ -1,4 +1,9 @@
-import type { JsonValue, PluginSettingsDeclaration } from "./api";
+import type {
+  IssueWebhookRequest,
+  JsonValue,
+  PluginDefinition,
+  PluginSettingsDeclaration,
+} from "./api";
 import type {
   EventMeta,
   ExtensionEventName,
@@ -132,6 +137,8 @@ type Definition<N extends readonly ExtensionNeed[]> = Readonly<{
   settings?: PluginSettingsDeclaration;
   /* Security: The only sites that a link on the plugin's page may open. */
   hosts?: readonly string[];
+  /* Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page. */
+  worksWith?: PluginDefinition["worksWith"];
 }>;
 
 type CheckPart<N extends readonly ExtensionNeed[]> = Readonly<{
@@ -141,6 +148,9 @@ type CheckPart<N extends readonly ExtensionNeed[]> = Readonly<{
     input: CheckInput,
   ): Promise<Verdict>;
 }>;
+
+/* Invariant: The message as it arrived. `body` holds the exact bytes, because a signature covers those. */
+export type SignedRequest = IssueWebhookRequest;
 
 /* Invariant: One plugin with at least one part. Paws runs every part it holds, and refuses a part that it doesn't know. */
 export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> = Readonly<{
@@ -163,6 +173,8 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   page?: ExtensionPage<N>;
   /* Why: Reads one row with the model of the background helpers and answers a question about it. */
   helper?: ExtensionHelper<N>;
+  /* Security: Takes the messages that another service sends to the plugin's own address. Anyone can send one, so it checks the signature first and answers a wrong one with `verified: false`. */
+  request?: (paws: Paws<N>, message: SignedRequest) => Promise<Readonly<{ verified: boolean }>>;
 }>;
 
 export type CheckExtension<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> =
