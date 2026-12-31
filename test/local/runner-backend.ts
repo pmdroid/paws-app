@@ -383,17 +383,11 @@ export async function probeRunnerBackend(
   };
   /* Why: A cancelled turn is over once its runner confirms the cancel. */
   const letGo = async (turn: Promise<unknown>) => {
-    let over = false;
-    const ended = turn
-      .catch(() => undefined)
-      .finally(() => {
-        over = true;
-      });
-    while (!over) {
-      await drainCancels(runnerId);
-      await delay(1);
-    }
-    await ended;
+    const ended = turn.then(
+      () => true,
+      () => true,
+    );
+    while (!(await Promise.race([ended, delay(1, false)]))) await drainCancels(runnerId);
   };
   let sequence = 0;
   const finishRuns = async () => {
