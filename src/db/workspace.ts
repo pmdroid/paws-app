@@ -2,6 +2,7 @@ import { startOnboardingSteps } from "./onboarding";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { type Q, type Db } from "./db";
 import { anyWorkspaceSteps } from "./github-activation-reads";
+import { revokeMemberMcpGrantsSteps } from "./mcp-connections";
 import { deleteMemberPluginValuesSteps } from "./plugin-scoped-values";
 import { endRevokedRunnerAuthoritySteps } from "./runner-lease";
 import type { workspaceSession } from "./schema-pg";
@@ -113,13 +114,6 @@ export function* standaloneWorkspaceSteps(q: Q) {
 
 export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | null> {
   return store.run((q) => standaloneWorkspaceSteps(q));
-}
-
-export async function workspaceForOrganization(
-  store: Db,
-  organizationId: string,
-): Promise<WorkspaceRecord | null> {
-  return store.run((q) => workspaceForOrganizationSteps(q, organizationId));
 }
 
 type WorkspaceUserInput = { id: string; linearUserId: string; name: string; email: string };
@@ -235,6 +229,7 @@ export function* syncWorkspaceMemberSteps(q: Q, input: WorkspaceMemberSync) {
   if (!input.active) {
     yield* endRevokedRunnerAuthoritySteps(q, input.now);
     yield* deleteMemberPluginValuesSteps(q, input.workspaceId, input.userId);
+    yield* revokeMemberMcpGrantsSteps(q, { ...input, reason: "member_removed" });
   }
   const memberTeams = and(
     eq(workspaceUserTeam.workspaceId, input.workspaceId),
@@ -590,14 +585,6 @@ export function* oldestWorkspaceNameSteps(q: Q) {
     q.orm.select({ name: w.name }).from(w).orderBy(asc(w.createdAt)).limit(1),
   );
   return row?.name ?? null;
-}
-
-export function* workspaceOrganizationIdsSteps(q: Q, limit: number) {
-  const { workspace: w } = q.t;
-  const rows = yield* q.all(
-    q.orm.select({ id: w.linearOrganizationId }).from(w).orderBy(asc(w.id)).limit(limit),
-  );
-  return rows.flatMap((row) => (row.id === null ? [] : [row.id]));
 }
 
 export function* listWorkspaceIdsSteps(q: Q) {

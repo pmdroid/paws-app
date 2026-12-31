@@ -88,6 +88,42 @@ describe("a plugin's own process", () => {
     });
   });
 
+  test("a request from outside and its answer cross whole, and the request ends with its signal", async () => {
+    const { plugin } = await start(
+      `requests: async ({ member }, request) => {
+        if (request.method === "GET") return new Promise((_done, stop) => request.signal.addEventListener("abort", () => stop(new Error("ended"))));
+        const { title } = await request.json();
+        const work = await member.work.add({ title });
+        return Response.json({ work, url: request.url, may: member.may, kept: request.headers.get("mcp-session") }, { status: 201, headers: { "x-own": "1" } });
+      }`,
+    );
+    const { requests } = plugin as unknown as { requests: Fn };
+    const member = { may: { change: true }, work: { add: async (work: object) => work } };
+    const url = "https://paws.example.com/requests/sample";
+    const answer = (await requests(
+      { member },
+      new Request(url, {
+        method: "POST",
+        headers: { "mcp-session": "a" },
+        body: '{"title":"Fix"}',
+      }),
+    )) as Response;
+    expect(answer).toBeInstanceOf(Response);
+    expect([answer.status, answer.headers.get("x-own")]).toEqual([201, "1"]);
+    expect(await answer.json()).toEqual({
+      ...{ work: { title: "Fix" }, url, may: { change: true }, kept: "a" },
+    });
+    const leaving = new AbortController();
+    const waiting = requests({ member }, new Request(url, { signal: leaving.signal }));
+    leaving.abort();
+    expect((await failure(waiting))?.message).toBe("Plugin call interrupted.");
+  });
+
+  test("a plugin with parts for workflows doesn't stay in a process of its own", async () => {
+    const { process: own, plugin } = await start(`workflows: { steps: { look: { run() {} } } }`);
+    expect([own.of, plugin]).toEqual(["extension", null] as never);
+  });
+
   test("a collection goes by its name, and a function can't be sent", async () => {
     const { plugin } = await start(
       `...(() => { const notes = { name: "notes", version: 2, schema: {}, convert: (value, from) => ({ ...value, from }) };

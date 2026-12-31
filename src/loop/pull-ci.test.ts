@@ -156,8 +156,16 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
     busy: async () => false,
     threads: (_, prNumber) =>
       readReviewThreads({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
-    leaveMergeQueue: (_, prNumber) =>
-      leaveGitHubMergeQueue({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
+    leaveMergeQueue: async (_, prNumber) => {
+      const left = await leaveGitHubMergeQueue({
+        client,
+        owner: "acme",
+        repo: "one",
+        prNumber,
+        tokenProvider,
+      });
+      return left === "left" ? "removed" : left;
+    },
     pullHead: async () => state.pullHead,
     fixRoundLimit: () => syncSteps(() => state.limit),
     closeoutFindings: async () => {
@@ -194,6 +202,7 @@ async function setup(wait: PullFeedbackWait = { quietMs: 60_000, maxMs: 300_000 
       }),
     readPull: async () => null,
     dependencyHold: () => syncSteps(() => null),
+    hostOf: unused("hostOf"),
     mergeLane: async () => "",
     voice: {
       thought: () => syncSteps(() => {}),

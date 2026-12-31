@@ -196,11 +196,20 @@ test("the check says what an extension does, and marks the tools that change thi
       skills: ["triage"],
       data: ["notes"],
       page: "Findings",
-      helper: { reads: "notes", tools: true },
-      start: true,
       signals: true,
       servers: true,
+      triggers: ["A new ticket"],
+      steps: [
+        { title: "Look for the same", by: "code", outside: false },
+        { title: "Write a plan", by: "helper", outside: false },
+        { title: "Look into the code", by: "agent", outside: false },
+        { title: "Answer the ticket", by: "code", outside: true },
+      ],
     },
+  );
+  expect(text()).toContain("Workflows can start with: A new ticket.");
+  expect(text()).toContain(
+    "Steps for workflows: Look for the same, Write a plan (asks the background helpers), Look into the code (uses a coding agent on a virtual machine), Answer the ticket (changes something outside of Paws).",
   );
   expect(text()).toContain("It checks finished work.");
   expect(text()).toContain("It runs gitleaks 8.30.1, without internet access.");
@@ -210,10 +219,6 @@ test("the check says what an extension does, and marks the tools that change thi
   expect(text()).toContain("Skills for the coding agent: triage.");
   expect(text()).toContain("It keeps data in Paws: notes.");
   expect(text()).toContain("It adds the page “Findings”.");
-  expect(text()).toContain(
-    "The model of the background helpers reads its notes and uses the tools",
-  );
-  expect(text()).toContain("Can start work when a person presses a button.");
   expect(text()).toContain("It proposes or starts work from what it hears.");
   expect(text()).toContain("It gives agents tools from the MCP servers that an admin adds");
 });

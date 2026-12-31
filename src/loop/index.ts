@@ -1,5 +1,5 @@
+export { deliveryKinds } from "./delivery-kinds";
 export { languageRepositoryReader } from "./language-repositories";
-export { highRiskPathsFileAt } from "./candidate-risk";
 export {
   KEEPALIVE_MS,
   LINEAR_STALE_MS,
@@ -47,9 +47,9 @@ export {
 } from "./merge-jobs";
 export { itemCiJob } from "./item-ci";
 export { repositoryCommentFilter, type PullCommentFilter } from "./pull-comments";
-export { restart, halt, askSteps } from "./operations";
-export { decideLinkAsk } from "./link-ask";
-export { runnerWaitQuestionSteps } from "./runner-wait";
+export { restart, askSteps } from "./operations";
+
+export { closeoutRunnerWaitSteps, runnerWaitQuestionSteps } from "./closeout-runner-wait";
 export {
   pendingVisualReviewSteps,
   cancelVisualReviewQuestionSteps,
@@ -71,12 +71,7 @@ export {
   startSuggestionTurn,
   withDecisions,
 } from "./suggested-findings";
-export {
-  askRiskApproval,
-  riskApprovalFor,
-  riskGateOn,
-  RISK_GATE_NEEDS_PUBLIC_URL,
-} from "./risk-approval";
+export { riskApprovalFor, riskGateOn, RISK_GATE_NEEDS_PUBLIC_URL } from "./risk-approval";
 
 export { RiskDisplayReader } from "./risk-display";
 export { HOST_DISK_FULL_THOUGHT } from "./disk-full";
@@ -90,4 +85,9 @@ export { closeoutRouteFor } from "./closeout-route";
 
 export { pluginSettings } from "./plugin-inputs";
 export { installStage, type StageHost } from "./stage-context";
-export { BUILTIN_VERIFY_STAGES, verifyRegistrations, verifyStageInfo } from "./verify-stages";
+export {
+  BUILTIN_VERIFY_STAGES,
+  STAGE_OFF,
+  verifyRegistrations,
+  verifyStageInfo,
+} from "./verify-stages";

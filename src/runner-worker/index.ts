@@ -179,8 +179,7 @@ import {
   parseRecallRequest,
   parseRememberOperations,
   RunnerHelperResultSchema,
-  RUNNER_PROBE_DIRECTORY,
-  type RunnerProbeResult,
+  type RunnerLookResult,
   AGENT_SIGNED_OUT,
   agentNotReadyMessage,
   HOST_TOOL_LIMITS,
@@ -198,7 +197,8 @@ import {
   type RunnerRecallRequest,
   type RunnerRememberOperation,
 } from "../runner-protocol";
-import { checkoutProbeWorktree, probeOutcome } from "./probe-checkout";
+import { lookTurn } from "./look";
+import { checkoutLookWorktree } from "./look-checkout";
 
 import { AGENT_SESSION_MAX_BYTES } from "../agent-sessions";
 import { excludeRunnerInputs } from "./input-exclude";
@@ -284,7 +284,7 @@ export const CONVERSATION_RESULT_MARGIN_MS = 30_000;
 const CONVERSATION_PREAMBLE =
   "A person wrote about this item. This turn is read-only: read the checkout and answer with the reply tool. Edits, commits and pushes are refused. Call start_work only when the person asked for a change or agreed to one; it ends this turn, and a work turn resumes this session with edits allowed. Its plan holds at most 4,000 characters: summarize what you will change and point at the person's messages instead of quoting them. Never claim to have changed code in this turn.";
 
-const START_WORK_GRACE_MS = 500;
+const TURN_END_GRACE_MS = 500;
 
 export const HANDOVER_COMMIT_MESSAGE =
   "Save work in progress to hand the session to another runner";
@@ -512,81 +512,65 @@ function withoutWriteBits(path: string): void {
   chmodSync(path, info.mode & 0o7555);
 }
 
-export function commandRepositories(
+export function runRepositories(
   command: RunnerCommand,
   emit: (event: { type: "repository"; requestId: string; repository: string }) => void,
   answer: Parameters<typeof remoteTools>[2] | undefined,
   signal: AbortSignal | undefined,
-  worktree: string,
+  root: string,
   published: (() => readonly HelperRepository[]) | undefined,
-): { addRepository?: NonNullable<RunAgentOptions["addRepository"]>; preload(): void } {
+): NonNullable<RunAgentOptions["addRepository"]> | undefined {
   const copied = new Map<string, string>();
-  const run = command.type === "run";
   const copy = (added: HelperRepository) => {
-    const target = join(worktree, "repositories", added.repository);
+    const target = join(root, "repositories", added.repository);
     mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     cpSync(added.path, target, { recursive: true, force: false, errorOnExist: true });
-    if (run) withoutWriteBits(target);
+    withoutWriteBits(target);
     copied.set(added.repository, added.commit);
   };
   const done = (repository: string) => ({
-    text: `Added at ${run ? join(worktree, "repositories", repository) : `repositories/${repository}`} (commit ${copied.get(repository)}).`,
+    text: `Added at ${join(root, "repositories", repository)} (commit ${copied.get(repository)}).`,
   });
-  const consult = command.type === "helper" && command.purpose === "consult";
-  const preloaded = consult ? command.repositories : [];
-  if (
-    (command.type === "run" ? !command.addRepositories : !preloaded) ||
-    (!answer && !consult) ||
-    !published
-  )
-    return { preload() {} };
-  const preload = () => {
-    for (const added of published())
-      if (preloaded?.includes(added.repository) && !copied.has(added.repository)) copy(added);
-  };
-  if (consult || !answer) return { preload };
+  if (command.type !== "run" || !command.addRepositories || !answer || !published) return undefined;
   const asked = new Set<string>();
-  return {
-    preload,
-    async addRepository(input) {
-      const parsed = RunnerRepositoryNameSchema.safeParse(input);
-      if (!parsed.success) return { text: "Pass repository as owner/name.", isError: true };
-      const repository = parsed.data;
-      const refused = { text: `Paws could not add ${repository}.`, isError: true };
-      if (copied.has(repository)) return done(repository);
-      if (
-        !asked.has(repository) &&
-        new Set([...asked, ...copied.keys()]).size >= RUNNER_HELPER_REPOSITORIES
-      )
-        return refused;
-      asked.add(repository);
-      const requestId = randomUUID();
-      emit({ type: "repository", requestId, repository });
-      let decoded: { path?: unknown; commit?: unknown; error?: unknown };
-      try {
-        decoded = JSON.parse(
-          (await answer(requestId, signal ?? new AbortController().signal)).answer,
-        );
-      } catch (error) {
-        journalCaught(error, "runner-worker.addRepository.answer", null);
-        return refused;
-      }
-      if (typeof decoded.error === "string") return { text: decoded.error, isError: true };
-      const added = published().find(
-        (entry) =>
-          entry.repository === repository &&
-          entry.commit === decoded.commit &&
-          entry.path === decoded.path,
+  return async (input) => {
+    const parsed = RunnerRepositoryNameSchema.safeParse(input);
+    if (!parsed.success) return { text: "Pass repository as owner/name.", isError: true };
+    const repository = parsed.data;
+    const refused = { text: `Paws could not add ${repository}.`, isError: true };
+    if (copied.has(repository)) return done(repository);
+    if (
+      !asked.has(repository) &&
+      new Set([...asked, ...copied.keys()]).size >= RUNNER_HELPER_REPOSITORIES
+    )
+      return refused;
+    asked.add(repository);
+    const requestId = randomUUID();
+    emit({ type: "repository", requestId, repository });
+    let decoded: { path?: unknown; commit?: unknown; error?: unknown };
+    try {
+      decoded = JSON.parse(
+        (await answer(requestId, signal ?? new AbortController().signal)).answer,
       );
-      if (!added) return refused;
-      try {
-        copy(added);
-      } catch (error) {
-        journalCaught(error, "runner-worker.addRepository.copy", null);
-        return refused;
-      }
-      return done(repository);
-    },
+    } catch (error) {
+      journalCaught(error, "runner-worker.addRepository.answer", null);
+      return refused;
+    }
+    if (typeof decoded.error === "string") return { text: decoded.error, isError: true };
+    const added = published().find(
+      (entry) =>
+        entry.repository === repository &&
+        entry.commit === decoded.commit &&
+        entry.path === decoded.path,
+    );
+    if (!added) return refused;
+    try {
+      copy(added);
+    } catch (error) {
+      journalCaught(error, "runner-worker.addRepository.copy", null);
+      return refused;
+    }
+    return done(repository);
   };
 }
 
@@ -701,7 +685,7 @@ export interface RunnerWorkerResult {
   text?: string;
   replies?: string[];
   startWork?: string;
-  probe?: RunnerProbeResult;
+  look?: RunnerLookResult;
   login?: {
     agent: string;
     authenticated: boolean;
@@ -1136,6 +1120,7 @@ function refuseSignIn(
   };
   if (command.type === "login_check")
     result.login = { agent, authenticated: false, method: "none" };
+  if (command.type === "helper" && command.look) result.text = "";
   closeSync(options.resume ? appendJournal(options.outputDirectory) : createJournal(options));
   replaceOutputFile(options, "result.json", JSON.stringify(result));
   return result;
@@ -1172,8 +1157,7 @@ async function executeParsedCommand(
   }
   const repository = command.type === "run" || command.type === "review" || checks;
   const talk = command.type === "helper" ? command.conversation : undefined;
-  const probeWrite = command.type === "helper" ? command.probe : undefined;
-  let probeMain: string | undefined;
+  const look = command.type === "helper" ? command.look : undefined;
   const phase =
     repository && options.resume !== true
       ? startPhaseClock({
@@ -1194,7 +1178,7 @@ async function executeParsedCommand(
   };
   if (
     ![options.outputDirectory, options.workRoot, options.home].every(isAbsolute) ||
-    (repository || probeWrite !== undefined) !== (options.repositoryBundle !== undefined) ||
+    (repository || !!look) !== (options.repositoryBundle !== undefined) ||
     (options.repositoryBlobs !== undefined && !repository)
   )
     throw new Error("Invalid runner worker configuration");
@@ -1313,10 +1297,18 @@ async function executeParsedCommand(
   const replies = new Map<string, number>();
   const sentReplies: string[] = [];
   let startWorkPlan: string | undefined;
-  const workStart = new AbortController();
+  const turnOver = new AbortController();
+  const endTurnSoon = (item: string, source: string) =>
+    void delay(TURN_END_GRACE_MS).then(() => {
+      writeJournal(`item ${item} run ${job.executionId} interrupt source=${source} followUp=none`);
+      turnOver.abort(FOLLOW_UP_INTERRUPTION);
+    });
   let githubRead: GitHubReadConfig | undefined;
   let runTemp: string | undefined;
   const redaction = new AccountRedaction();
+  const withoutSecrets = (text: string) => redactAgentText(redaction.text(text));
+  const looking =
+    look && lookTurn(look, () => endTurnSoon(job.executionId, "answer"), withoutSecrets);
   const envByTarget = targetEnvironments(command, options.inputs?.inputFiles ?? []);
   const runValues = Object.values(envByTarget).flatMap((env) => Object.values(env));
   redaction.remember(runValues);
@@ -1568,8 +1560,9 @@ async function executeParsedCommand(
           .split("\n")
           .filter(Boolean))
           await invokeGit(["-C", worktree, "update-ref", "-d", ref]);
-    } else if (probeWrite) {
-      probeMain = await checkoutProbeWorktree(options.repositoryBundle!, worktree, invokeGit);
+    } else if (look) {
+      const { repositoryBundle } = options;
+      await checkoutLookWorktree(repositoryBundle!, worktree, invokeGit, look.commit);
     } else if (talk) {
       let info;
       try {
@@ -1583,19 +1576,14 @@ async function executeParsedCommand(
       mkdirSync(worktree, { mode: 0o700 });
     }
     if (repository) await excludeInputs(worktree, INPUT_DIRECTORY);
-    const repositories = commandRepositories(
+    const addRepository = runRepositories(
       command,
       emit,
       options.answer,
       options.signal,
-      command.type === "run" ? addedRepositoriesRoot(options.workRoot, job.executionId) : worktree,
+      addedRepositoriesRoot(options.workRoot, job.executionId),
       options.helperRepositories,
     );
-    try {
-      repositories.preload();
-    } catch (error) {
-      journalCaught(error, "runner-worker.preload", null);
-    }
     let inputFiles = options.inputs?.inputFiles ?? [];
     if (command.type === "run" || command.type === "review") {
       const descriptors = command.inputFiles ?? [];
@@ -2085,14 +2073,8 @@ async function executeParsedCommand(
             },
           }
         : {}),
-      hostAccess:
-        !provider &&
-        !(
-          command.type === "helper" &&
-          ["probe_distill", "probe_write", "consult"].includes(command.purpose)
-        ),
+      hostAccess: !provider && !(command.type === "helper" && command.purpose === "probe_distill"),
       ...(command.type === "helper" && command.purpose === "probe_distill" ? { sandbox: {} } : {}),
-      ...(probeWrite ? { sandbox: { writable: RUNNER_PROBE_DIRECTORY } } : {}),
       skillsRoot,
       env: agentEnv,
       agentSecretEnv: envByTarget.agent,
@@ -2122,7 +2104,18 @@ async function executeParsedCommand(
               ...(databaseTurn ? { model: databaseTurn.model(command.profile.model) } : {}),
             },
       role: command.type === "review" ? "reviewer" : "implementer",
-      readOnly: command.type !== "run" && !probeWrite,
+      readOnly: command.type !== "run" && !look,
+      ...(look
+        ? {
+            timeoutMs: Math.max(
+              1,
+              Math.min(
+                look.minutes * 60_000,
+                command.expiresAt - Date.now() - CONVERSATION_RESULT_MARGIN_MS,
+              ),
+            ),
+          }
+        : {}),
       checkpoint: command.type === "run" && command.checkpoint !== false,
       closeoutStopLimits: command.type === "run" ? command.closeoutStopLimits : undefined,
       ...(command.type === "run" && command.closeoutCheckResults
@@ -2173,8 +2166,9 @@ async function executeParsedCommand(
           }
         : {}),
       ...commandTools(command, emit, options.answer, options.signal),
-      ...(repositories.addRepository ? { addRepository: repositories.addRepository } : {}),
-      captureReply: command.type === "review" || command.type === "helper",
+      ...(looking ? { hostTools: looking.tools } : {}),
+      ...(addRepository ? { addRepository } : {}),
+      captureReply: command.type === "review" || (command.type === "helper" && !look),
       prepareOnly: !repository && command.type !== "helper",
       itemId: repository ? command.itemId : (talk?.itemId ?? job.executionId),
       runId: job.executionId,
@@ -2237,7 +2231,7 @@ async function executeParsedCommand(
           if (talk && event.type === "session_update" && event.update.sessionUpdate === "tool_call")
             reviewText = "";
           if (
-            (command.type === "review" || command.type === "helper") &&
+            (command.type === "review" || (command.type === "helper" && !look)) &&
             event.type === "session_update" &&
             event.update.sessionUpdate === "agent_message_chunk" &&
             event.update.content.type === "text"
@@ -2255,6 +2249,7 @@ async function executeParsedCommand(
             // Why: An agent only knows its own maker's prices, not what this provider charges.
             if (cost != null && !route) sessionCost = cost;
           }
+          looking?.see(event);
           emit({ type: "acp", event: compactAcpEvent(event) });
           waits.observe(event);
           if (event.type === "progress") {
@@ -2389,12 +2384,7 @@ async function executeParsedCommand(
         ? {
             async start(plan) {
               startWorkPlan ??= plan;
-              void delay(START_WORK_GRACE_MS).then(() => {
-                writeJournal(
-                  `item ${agent.itemId} run ${agent.runId} interrupt source=start_work followUp=none`,
-                );
-                workStart.abort(FOLLOW_UP_INTERRUPTION);
-              });
+              endTurnSoon(agent.itemId, "start_work");
             },
           }
         : undefined,
@@ -2795,11 +2785,12 @@ async function executeParsedCommand(
       }
     };
     const current: RunAgentOptions =
-      handover || checkpoints || questionEndsTurn || talk
+      handover || checkpoints || questionEndsTurn || talk || look
         ? {
             ...agent,
             signal: AbortSignal.any([
-              ...(talk ? [lifetime.signal, workStart.signal] : []),
+              ...(talk ? [lifetime.signal] : []),
+              ...(talk || look ? [turnOver.signal] : []),
               ...(handover ? [interrupt.signal] : []),
               ...(checkpoints ? [halt.signal] : []),
               ...(questionEndsTurn ? [questionEnd.signal] : []),
@@ -2912,8 +2903,15 @@ async function executeParsedCommand(
     clearTimeout(lifetimeTimer);
     if (lifetime.signal.aborted && !options.signal?.aborted)
       run = { ...run, stopReason: "timeout", timedOut: true, cancelled: false, interrupted: false };
-    else if (workStart.signal.aborted && !options.signal?.aborted)
+    else if (turnOver.signal.aborted && !options.signal?.aborted)
       run = { ...run, stopReason: "end_turn", cancelled: false, interrupted: false };
+    const looked = options.signal?.aborted ? undefined : looking?.result();
+    /* Invariant: An answer that Paws took counts, however the turn ended after it. */
+    if (looked) {
+      const { errorMessage: _error, timeLimitMs: _limit, ...clean } = run;
+      const over = { stopReason: "end_turn" as const, timedOut: false, authRequired: false };
+      run = { ...clean, ...over, cancelled: false, interrupted: false };
+    }
     watch.abort();
     const interrupted = (await handover) === true;
     // Invariant: A checkpoint in progress finishes before the turn's own commit and result.
@@ -3020,26 +3018,7 @@ async function executeParsedCommand(
       run: reportedRun,
     };
     if (command.type === "helper") result.text = reviewText;
-    if (probeWrite && !run.errorMessage)
-      try {
-        probeMain ??= (
-          await invokeGit(["-C", worktree, "rev-parse", "--verify", "refs/remotes/origin/main"])
-        ).trim();
-        result.probe = await probeOutcome({
-          worktree,
-          fetched: probeMain,
-          path: probeWrite.path,
-          text: reviewText,
-          git: invokeGit,
-        });
-      } catch (error) {
-        run.errorMessage = workerFailure(
-          "verify",
-          error,
-          undefined,
-          agentKeys(agentEnv.HOME ?? home),
-        );
-      }
+    if (looked) result.look = looked;
     if (sentReplies.length) result.replies = sentReplies.map((text) => redaction.text(text));
     if (startWorkPlan) result.startWork = redaction.text(startWorkPlan);
     if (command.type === "login_check") {
@@ -3281,7 +3260,7 @@ async function executeParsedCommand(
               text: true,
               replies: true,
               startWork: true,
-              probe: true,
+              look: true,
             })
               .strip()
               .parse(reportedRun),
@@ -3312,12 +3291,14 @@ async function executeParsedCommand(
       !checks &&
       !full &&
       !shownAsIs &&
+      !look &&
       (!repository || failurePhase === "checkout" || failurePhase === "mise")
     )
       throw error;
     const result: RunnerWorkerResult = {
       executionId: job.executionId,
       commandId: command.id,
+      ...(look ? { text: "" } : {}),
       run: {
         role: command.type === "review" ? "reviewer" : "implementer",
         stopReason: "error",
@@ -3368,7 +3349,9 @@ async function installCommandRuntimes(
   const runtimes =
     command.type === "run" || command.type === "review" || command.type === "checks"
       ? (command.runtimes ?? [])
-      : [];
+      : command.type === "helper"
+        ? (command.look?.runtimes ?? [])
+        : [];
   if (!runtimes.length) return { binPaths: [] };
   const result = await installRuntimes({
     runtimes,
@@ -3537,11 +3520,9 @@ export async function runRunnerWorker(options: {
             ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
             : {}),
         }
-      : job.command.type === "helper" && job.command.repositories
-        ? { helperRepositories: () => runnerHelperRepositories(spool, options.executionId) }
-        : job.command.type === "helper" && job.command.purpose === "probe_write"
-          ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
-          : {}),
+      : job.command.type === "helper" && job.command.look
+        ? { repositoryBundle: runnerRepositoryBundlePath(spool, options.executionId) }
+        : {}),
     outputDirectory,
     workRoot: options.workRoot,
     home: options.home,

@@ -36,7 +36,7 @@ import {
   WORK_CONTROL_SCOPE,
   type WorkControl,
   type WorkControlReceipt,
-} from "../mcp";
+} from "../outside-requests";
 import type { WorkspacePrincipal } from "../workspace";
 
 type Principal = Pick<WorkspacePrincipal, "workspaceId" | "userId">;
@@ -197,7 +197,7 @@ export function createMcpWorkControl(options: McpWorkControlOptions): McpWorkCon
           sessionIds: reach.sessionIds,
           expected: {
             version: row.expectedVersion,
-            currentRunId: row.runId,
+            runId: row.runId,
           },
         })
       : "not_found";
@@ -272,7 +272,7 @@ export function createMcpWorkControl(options: McpWorkControlOptions): McpWorkCon
           repository: target ? reach!.repository : null,
           state: target?.item.state ?? null,
           expectedVersion: call.expectedVersion,
-          runId: target?.item.currentRunId ?? null,
+          runId: target?.runId ?? null,
           sessionGeneration: null,
           status: refusal === null ? "requested" : "refused",
           reason: refusal,

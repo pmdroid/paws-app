@@ -16,11 +16,12 @@ import {
   GITHUB_UNCONFIRMED,
   type ReadRepositoryAccess,
   type RuntimeReadScope,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { handleWorkRequest, WORK_PROPOSALS_PATH } from "../src/work-start";
 import type { WorkspacePrincipal } from "../src/workspace";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -105,6 +106,7 @@ async function openStore(): Promise<Db> {
   for (const userId of ["ada", "bo"])
     await db.transaction((q) =>
       createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id: `grant-${userId}`,
         workspaceId: "workspace",
         userId,

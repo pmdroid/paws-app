@@ -82,15 +82,37 @@ export function waitingMessage(ids: readonly string[]): string {
 /* Why: Only Closeout runs plugin checks and reviews, and only Paws sees published evidence. The run that
    holds the other commands can't answer for a command behind one of these, so it gets a run of its own. */
 export function commandsBehind(items: readonly Item[]): string[] {
-  const kinds = new Map(items.map((item) => [item.id, item.kind]));
+  return [...commandGates(items)].flatMap(([id, gates]) => (gates.length > 0 ? [id] : []));
+}
+
+/* Why: What a command waits for, directly or not, and that isn't a command itself. */
+function commandGates(items: readonly Item[]): Map<string, string[]> {
+  const commands = new Set(items.flatMap(({ id, kind }) => (kind === "command" ? [id] : [])));
   const before = prerequisites(items);
-  return items
-    .filter(
-      (item) =>
-        item.kind === "command" &&
-        [...(before.get(item.id) ?? [])].some((id) => kinds.get(id) !== "command"),
-    )
-    .map((item) => item.id);
+  return new Map(
+    [...commands].map((id) => [
+      id,
+      [...before.get(id)!].filter((earlier) => !commands.has(earlier)).toSorted(),
+    ]),
+  );
+}
+
+/* Invariant: Commands of one set wait for the same plugin checks and reviews. Closeout starts over with more of those
+ * passed than before, and only the same sets find their saved answers. The set with the fewest comes first, so nothing in
+ * it waits for a command of another set.
+ */
+export function oneSet(items: readonly Item[], free: readonly string[]): string[] {
+  const gates = commandGates(items);
+  const [first] = free
+    .flatMap((id) => (gates.has(id) ? [gates.get(id)!] : []))
+    .toSorted((a, b) => a.length - b.length);
+  const kept = new Set<string>();
+  for (const { id, after = [] } of afterOrder(items, (item) => item)) {
+    const mine = gates.get(id);
+    const waits = after.some((earlier) => free.includes(earlier) && !kept.has(earlier));
+    if (free.includes(id) && !waits && (!mine || String(mine) === String(first))) kept.add(id);
+  }
+  return free.filter((id) => kept.has(id));
 }
 
 type AfterView = { rows: readonly DecisionItem[]; bypassed: ReadonlySet<string>; empty: boolean };

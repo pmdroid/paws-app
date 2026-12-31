@@ -3,7 +3,6 @@ import { runner } from "./candidate-ci-shards";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createAccountManagement } from "../../src/account-management";
-import { runAgent } from "../../src/acp";
 import * as data from "../../src/db";
 import {
   createFakeIssueVmDriver,
@@ -55,7 +54,6 @@ export default {
     },
   }),
   remoteExecution: (db) => ({
-    agentForSession: () => runAgent,
     agentForItem: (itemId) =>
       cloneRunnerPg(
         { owner: "acme", repo: "widgets" },

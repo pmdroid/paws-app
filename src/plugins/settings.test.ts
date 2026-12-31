@@ -195,7 +195,7 @@ test("each form gets only its own settings, and runs get the workspace's", () =>
   expect(() => run({ nickname: "Ada" })).toThrow("unknown setting");
 });
 
-test("an extension's form opens before its first required value is saved", () => {
+test("an extension's form opens, and work starts, before its first required value is saved", () => {
   const required = pluginSettings({
     schemaVersion: 1,
     scope: "workspace",
@@ -207,7 +207,16 @@ test("an extension's form opens before its first required value is saved", () =>
     resolvePluginInputs(registry, saved, undefined, mode);
   expect(read({})).toEqual([]);
   expect(() => read({ "extension:sample": {} })).toThrow('Check "Team"');
-  expect(() => read({}, "run")).toThrow("invalid workspace configuration");
+  expect(read({}, "run")).toEqual([]);
+  expect(() => read({ "extension:sample": {} }, "run")).toThrow("invalid workspace configuration");
+});
+
+test("work leaves out an extension nobody saved, even one that needs no values", () => {
+  const extension = definePlugin({ ...base, kind: "extension", settings });
+  const registry = createPluginRegistry([{ definition: extension }]);
+  expect(resolvePluginInputs(registry, {})).toEqual([]);
+  expect(resolvePluginInputs(registry, {}, undefined, "settings")).toHaveLength(1);
+  expect(resolvePluginInputs(registry, { "extension:sample": {} })).toHaveLength(1);
 });
 
 test("a check with settings still has its own rules for what the Closeout policy passes to it", () => {

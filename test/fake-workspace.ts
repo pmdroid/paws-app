@@ -28,10 +28,6 @@ export function workspaceDispatchPg(
   return dispatch(db, { ...options, admission: workspaceAdmission(db) });
 }
 
-export function joinFakeWorkspacePg(db: Db, delegationId: string): Promise<void> {
-  return db.run((q) => joinFakeWorkspaceSteps(q, delegationId, false));
-}
-
 const open = (q: Q) => notInArray(q.t.workItem.state, ["completed", "merged", "cancelled"]);
 
 const present = (q: Q) =>
@@ -47,7 +43,7 @@ const present = (q: Q) =>
       ),
   );
 
-function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void> {
+export function* joinFakeWorkspaceSteps(q: Q, id: string, byItem: boolean): Steps<void> {
   const item = q.t.workItem;
   const delegationId = byItem
     ? (yield* q.one(q.orm.select({ id: item.delegationId }).from(item).where(eq(item.id, id))))?.id

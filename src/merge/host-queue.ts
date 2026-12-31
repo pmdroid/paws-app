@@ -42,7 +42,7 @@ function settled(entry: QueueEntry): QueueMergeResult | null {
 export async function mergeThroughHostQueue(
   lane: StateLane,
   head: string,
-  options: { queued: boolean; cache?: QueueCache; beforeEnqueue(): Promise<void> },
+  options: { queued: boolean; cache?: QueueCache; beforeEnqueue(): Promise<AbortSignal> },
 ): Promise<QueueMergeResult> {
   if (await lane.isCancelled()) return CANCELLED;
   await lane.authorize?.();
@@ -106,7 +106,7 @@ async function enter(
   lane: StateLane,
   state: ChangeState,
   queue: HostMergeQueue,
-  beforeEnqueue: () => Promise<void>,
+  beforeEnqueue: () => Promise<AbortSignal>,
 ): Promise<QueueMergeResult> {
   const publishedAt = (await lane.publishedAt?.(state.change.head.commit)) ?? null;
   const decision = decideMerge({ way: "queue", state, publishedAt, now: lane.now() });
@@ -123,9 +123,13 @@ async function enter(
       recheckAt: lane.now() + MERGES_UNKNOWN_RECHECK_MS,
     };
   if (await lane.isCancelled()) return CANCELLED;
-  await beforeEnqueue();
+  const call = await beforeEnqueue();
   if (await lane.isCancelled()) return CANCELLED;
-  const entered = await queue.enter(decision.ready, { signal: lane.signal });
+  const signal = AbortSignal.any([lane.signal, call]);
+  const entered = await queue.enter(decision.ready, { signal }).catch((error: unknown) => {
+    if (lane.signal.aborted || !call.aborted) throw error;
+    return { known: false, reason: "GitHub didn't answer in time." } as const;
+  });
   if (!entered.known) {
     const message = entered.reason.replace(/^GitHub didn't show the merge queue: /, "");
     return { outcome: /refused to add/i.test(message) ? "blocked" : "unreadable", message };

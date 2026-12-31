@@ -3,24 +3,23 @@ import { afterEach, expect, test } from "bun:test";
 import { createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { JOB_KIND, type Checkpoint } from "../src/core";
 import {
+  applyWorkItemEvent,
   beginImplementRun,
   bindWorkItemRepository,
-  claimRun,
   getWorkItem,
   insertQueuedItem,
   listJobs,
   registerInstance,
-  RUN_TAKEOVER_JOB,
-  runOwner,
   stopInstance,
   writeSecretSteps,
   type Db,
 } from "../src/db";
 import { questionEffects, worktreeBranch } from "../src/loop";
 import { startFakeS3 } from "./fake-s3";
+import { holdItemJob, leaseJobTo } from "./held-job";
 import { tempHome } from "./helpers";
 import { installPackagedPlugin } from "./packaged-plugin";
 import { pgliteServer } from "./pglite";
@@ -210,7 +209,7 @@ async function saveApp(db: Db, home: string) {
 const jobsOf = async (db: Db, queue: string) =>
   (await listJobs(db)).filter((job) => job.queue === queue);
 
-test("a web replaced after acknowledging and a killed run owner lose no accepted work, files or deliveries", async () => {
+test("a web replaced after acknowledging and a killed worker lose no accepted work, files or deliveries", async () => {
   const s3 = startFakeS3();
   cleanups.push(() => s3.stop());
   const server = await pgliteServer({});
@@ -244,13 +243,18 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   });
   branch = worktreeBranch((await getWorkItem(db, "acme-1"))!);
   const { run } = await beginImplementRun(db, "acme-1", now, checkpoint);
+  await applyWorkItemEvent(db, "acme-1", "lease_expired", { now });
   const placeholder = await registerInstance(db, {
     role: "worker",
     host: "acme",
     version: null,
     now,
   });
-  await claimRun(db, run.id, placeholder.id);
+  const resumed = { runId: run.id, freshSession: true, checkpoint, reason: "process_restart" };
+  const work = await holdItemJob(db, "acme-1", {
+    ...{ by: placeholder.id, now, until: now + 600_000 },
+    ...{ queue: JOB_KIND.resume, payload: resumed },
+  });
   const firstWeb = await spawnPaws("web", shared);
   const ci = await post(firstWeb, ciUpdate("acme-github-1"));
   await lose(firstWeb);
@@ -261,8 +265,8 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   });
 
   const workers = [await spawnPaws("worker", shared), await spawnPaws("worker", shared)] as const;
-  const [owner, survivor] = workers;
-  await claimRun(db, run.id, owner.instance);
+  const [owner] = workers;
+  await leaseJobTo(db, work, owner.instance, now + 600_000);
   await stopInstance(db, placeholder.id, Date.now());
   await spawnPaws("web", shared);
   await waitFor(async () => (await jobsOf(db, JOB_KIND.ciHistory))[0]?.status === "done", {
@@ -280,18 +284,9 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
   const resumesBeforeKill = (await resumes()).length;
   const killedAt = Date.now();
   await lose(owner);
-  await seed(db, (q) =>
-    q.orm
-      .update(q.t.job)
-      .set({ runAt: Date.now() })
-      .where(and(eq(q.t.job.queue, RUN_TAKEOVER_JOB), eq(q.t.job.status, "pending"))),
-  );
-  await waitFor(async () => (await runOwner(db, run.id)) !== owner.instance, {
-    what: "a surviving worker to take over the killed worker's run",
-    timeoutMs: 60_000,
-  });
+  await leaseJobTo(db, work, owner.instance, Date.now());
   await waitFor(async () => (await resumes()).some((job) => job.status === "done"), {
-    what: "the surviving worker to run the takeover's resume job",
+    what: "the surviving worker to go on with the killed worker's job",
     observe: async () => JSON.stringify(await jobsOf(db, JOB_KIND.resume)),
     timeoutMs: 60_000,
   });
@@ -318,13 +313,12 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
     if (/ \/(api\.github\.com\/repos|api\.linear\.app)\//.test(call))
       externalCalls[call] = (externalCalls[call] ?? 0) + 1;
   const evidence = {
-    runOwner: (await runOwner(db, run.id)) === survivor.instance ? "survivor" : "other",
     recoveryAttempts: (await getWorkItem(db, "acme-1"))?.recoveryAttempts,
     resumesBeforeKill,
     resume: (await resumes()).map((job) => ({
       status: job.status,
       attempts: job.attempts,
-      afterKill: job.createdAt >= killedAt,
+      afterKill: job.finishedAt! >= killedAt,
     })),
     githubDeliveries: deliveries.map((row) => row.id),
     ciHistory: {
@@ -342,10 +336,9 @@ test("a web replaced after acknowledging and a killed run owner lose no accepted
       `${JSON.stringify(evidence, null, 2)}\n`,
     );
   expect(evidence).toEqual({
-    runOwner: "survivor",
-    recoveryAttempts: 1,
-    resumesBeforeKill: 0,
-    resume: [{ status: "done", attempts: 1, afterKill: true }],
+    recoveryAttempts: 0,
+    resumesBeforeKill: 1,
+    resume: [{ status: "done", attempts: 2, afterKill: true }],
     githubDeliveries: ["acme-github-1"],
     ciHistory: {
       jobs: 1,
@@ -388,8 +381,7 @@ test("losing two workers on local work asks once and the answer queues one resum
   if (!started.ok) throw Error(started.refusal.message);
   const { id, sessionId } = started.item;
   expect(started.item.sessionKey).toBeNull();
-  const { run } = await beginImplementRun(db, id, now, checkpoint);
-  await claimRun(db, run.id, owner.instance);
+  await beginImplementRun(db, id, now, checkpoint);
   await lose(owner);
   const next = await spawnPaws("worker", shared);
   await waitFor(async () => (await getWorkItem(db, id))?.recoveryAttempts === 1, {

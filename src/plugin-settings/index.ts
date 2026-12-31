@@ -9,11 +9,11 @@ export {
   vmPluginValuesSteps,
   type PluginValues,
   type StartupPluginSettings,
-  type StoredPluginSettings,
 } from "./rows";
 export {
   checkScopedPluginSettingsSteps,
   readScopedPluginSettingsSteps,
   saveScopedPluginSettingsSteps,
 } from "./scoped";
+export { bindingName, pluginSetUpSteps } from "./set-up";
 export { sessionOf, trackerSessionReader } from "./tracker-session";

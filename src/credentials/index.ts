@@ -4,7 +4,6 @@ export {
   saveSecret,
   removeSecret,
   secretFileExists,
-  uncopiedSecretFile,
   storedSecrets,
   refreshStoredSecrets,
   openSecret,
@@ -22,5 +21,4 @@ export {
   readAgentCredentialSteps,
   savedProviderKeySteps,
   writeAgentCredentialSteps,
-  type AgentCredential,
 } from "./agent-accounts";

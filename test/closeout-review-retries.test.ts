@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { addReview, decision, fixesLeft, run, validate, type Finding } from "../src/closeout-spec";
+import { addReview } from "./add-review";
+import { decision, fixesLeft, run, validate, type Finding } from "../src/closeout-spec";
 
 const skill = ".agents/skills/review/SKILL.md";
 const candidate = { session: "implementer", model: "implementer", provider: "fixture" };

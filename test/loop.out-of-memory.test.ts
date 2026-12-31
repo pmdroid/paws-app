@@ -79,9 +79,6 @@ async function killedTurn(failure: { errorMessage: string; failureReason?: "out_
     retryBaseMs: 10,
     journal: (line) => journalLines.push(line),
     remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
-      },
       agentForItem() {
         return cloneRunnerPg(
           repository,

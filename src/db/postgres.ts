@@ -24,6 +24,7 @@ async function pgliteOptions() {
   };
 }
 import { SQL } from "bun";
+import { sql } from "drizzle-orm";
 import { drizzle, type BunSQLDatabase } from "drizzle-orm/bun-sql";
 import { migrate } from "drizzle-orm/bun-sql/migrator";
 import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglite";
@@ -39,9 +40,20 @@ export type PostgresDb = BunSQLDatabase<typeof pgSchema> & { $client: SQL };
 
 export type PgliteDb = PgliteDatabase<typeof pgSchema> & { $client: PGlite };
 
-async function migratePostgres(db: PostgresDb): Promise<void> {
-  await refuseOlderDatabase(db);
-  await migrate(db, { migrationsFolder: PG_MIGRATIONS_FOLDER });
+/* Invariant: Several control planes may start at once. One updates the database, the others wait and find it done.
+ * Why: After an error the caller closes the connections, which gives the lock back. */
+async function migratePostgres({ $client }: PostgresDb): Promise<void> {
+  const client = await $client.reserve();
+  const db = drizzle({ client, schema: pgSchema });
+  const key = sql`hashtextextended(${"migrations"}, 0)`;
+  try {
+    await db.execute(sql`SELECT pg_advisory_lock(${key})`);
+    await refuseOlderDatabase(db);
+    await migrate(db, { migrationsFolder: PG_MIGRATIONS_FOLDER });
+    await db.execute(sql`SELECT pg_advisory_unlock(${key})`);
+  } finally {
+    client.release();
+  }
 }
 
 async function migrateOwnPglite(db: PgliteDb): Promise<void> {

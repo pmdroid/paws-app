@@ -18,7 +18,7 @@ import { isLocalNetworkIp, isPrivateAddress } from "../network";
 import { readBody, send } from "../http-contract";
 import { journalCaught } from "../journal";
 import { SETUP_PROVIDERS } from "../plugins";
-import { bindingName } from "../settings";
+import { bindingName } from "../plugin-settings";
 import { networkContracts, savedNetwork } from "./network-setup/http-contracts";
 import type { WebhookReceivers } from "./webhook-server";
 import { inspectNetwork } from "./network-inspect";

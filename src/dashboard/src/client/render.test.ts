@@ -98,6 +98,23 @@ describe("status views", () => {
       expect(html).not.toContain("Closeout is verifying this candidate.");
     }
   });
+  test("stopped work says what a person has to look at", () => {
+    const snapshot = fullStatusFixture();
+    const item = snapshot.items.find(({ id }) => id === "ENG-102")!;
+    const reason = "Paws can't see whether pull request #7 merged. Look at it on the code host.";
+    Object.assign(item, { state: "stopped", runId: null });
+    snapshot.runs = snapshot.runs.filter(({ itemId }) => itemId !== item.id);
+    snapshot.verdicts = snapshot.verdicts.filter(({ itemId }) => itemId !== item.id);
+    snapshot.questions = snapshot.questions.filter(({ itemId }) => itemId !== item.id);
+    item.timeline = [
+      {
+        ...{ at: "2026-10-09T20:58:00.000Z", kind: "transition", from: "merge_queue" },
+        ...{ to: "cancelled", event: "cancel", reason, actor: "Ada" },
+      },
+    ];
+    const page = render(model({ snapshot, route: { view: "issues", id: item.id } })).content;
+    expect(page.slice(0, page.indexOf("History"))).toContain(esc(reason));
+  });
   test("artifact links use the selected engine and wait for completed checks", () => {
     const snapshot = fullStatusFixture();
     const verdict = snapshot.verdicts[0];

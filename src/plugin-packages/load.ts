@@ -142,13 +142,17 @@ export async function startPlugin(
 /* Invariant: A plugin with its own process ends it through `retire`, after its running calls. */
 export type StartedPlugin = Readonly<{ plugin: LoadedPlugin; retire(): void }>;
 
-/* Security: Only the plugin's own process runs its code. Null when the code is of another kind than the general one, which Paws runs itself. */
+/* Why: Paws reads the schemas of workflow steps and asks some of their functions without waiting, so a plugin with such steps runs inside Paws, under the guard. */
+export const hasOwnProcess = ({ kind, workflows }: Pick<PluginManifest, "kind" | "workflows">) =>
+  kind === "extension" && workflows === undefined;
+
+/* Security: Only the plugin's own process runs its code. Null when the code can't run there, because it is of another kind than the general one or has parts for workflows. */
 export async function startExtension(
   options: Parameters<typeof startPluginProcess>[0],
 ): Promise<StartedPlugin | null> {
   const { of, plugin, retire } = await startPluginProcess(options);
   try {
-    if (of === "extension") return { plugin: checkedPlugin(plugin), retire };
+    if (of === "extension" && plugin !== null) return { plugin: checkedPlugin(plugin), retire };
   } catch (error) {
     retire();
     throw error;
@@ -354,10 +358,12 @@ export async function loadPluginPackage(
     onEnd?: (reason: string) => void;
   } = {},
 ): Promise<StartedPlugin> {
-  if (manifest.kind === "extension") {
+  if (hasOwnProcess(manifest)) {
     const started = await startExtension({ name: manifest.package, code, loadMs, onEnd });
     if (!started)
-      throw new PluginPackageError("The plugin's code and its manifest differ in: kind.");
+      throw new PluginPackageError(
+        "The plugin's code and its manifest differ in: kind or workflows.",
+      );
     const extension = started.plugin as Extension;
     const problem =
       definitionProblem(extension.definition, manifest) ?? partsProblem(extension, manifest);
@@ -372,7 +378,9 @@ export async function loadPluginPackage(
     manifest.kind === "vm-provider" ? vm : null,
     manifest.kind === "network" ? network : undefined,
   );
-  const problem = definitionProblem(plugin.definition, manifest);
+  const problem =
+    definitionProblem(plugin.definition, manifest) ??
+    (manifest.kind === "extension" ? partsProblem(plugin as Extension, manifest) : null);
   if (problem) throw new PluginPackageError(problem);
   return { plugin, retire: () => undefined };
 }

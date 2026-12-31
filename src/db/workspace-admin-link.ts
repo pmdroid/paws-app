@@ -2,8 +2,6 @@ import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Q } from "./db";
 import { auditWorkspaceAccessSteps, workspaceMemberUsableWhere } from "./workspace";
 
-export type AdminLinkMember = { workspaceId: string; userId: string; name: string; email: string };
-
 /* Invariant: The admins who can sign in now. The owner of a local Paws is not one: nobody signs in there. */
 export function* signedInAdminsSteps(q: Q) {
   const { workspaceMember: m, workspaceUser: u, workspace: w } = q.t;

@@ -106,4 +106,5 @@ const STATUS = {
   not_proposed: 409,
   approval: 409,
   changed: 409,
+  flow: 409,
 } as const;

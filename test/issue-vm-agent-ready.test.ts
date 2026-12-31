@@ -33,6 +33,7 @@ import {
 import { setJournalSink } from "../src/journal";
 import { createFakeAgentProvider } from "../src/plugins";
 import { readAgentList, type RunnerInstalledAgent } from "../src/runner-protocol";
+import { itemRunnerVerdictsSteps } from "../src/runner-placement";
 import { createRunnerWork, providerProgramPin } from "../src/runner-work";
 import { tempStore } from "./pglite";
 import { CURRENT_RUNNER_RELEASE, seed, withoutForeignKeys } from "./pglite-fixtures";
@@ -185,6 +186,11 @@ async function world(agent: string = AGENT) {
         .values({ ...row, generation: 1, runnerFence: 0, commandId: "command" }),
     );
   };
+  const verdict = async () => {
+    const asked = { itemId: "item", agent: AGENT, now: clock.t };
+    const found = await db.run((q) => itemRunnerVerdictsSteps(q, db, asked));
+    return found?.runners.find(({ id }) => id === runnerId);
+  };
   const finish = () =>
     seed(opened.db, (q) =>
       q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, "item")),
@@ -193,6 +199,7 @@ async function world(agent: string = AGENT) {
     ...{
       nextTurn,
       finish,
+      verdict,
       occupy,
       deleter,
       runnerId,
@@ -291,6 +298,19 @@ test("an agent that can't be installed fails the VM at its start limit with the 
   });
   expect((await w.paid())[0]).toBeGreaterThan(14 * 60_000);
   expect(await w.replace()).toMatchObject([{ outcome: "not_needed", oldDeleted: true }]);
+});
+
+test("a runner still installing the agent is worth waiting for, one that failed isn't", async () => {
+  const w = await world();
+  const refused = async (rows: RunnerInstalledAgent[]) => {
+    await w.report(rows);
+    return w.verdict();
+  };
+  expect(await refused([])).toMatchObject({
+    ...{ code: "installing", rejection: "Installing Sample agent 2.0.0" },
+  });
+  expect(await refused([failed(w.target)])).toMatchObject({ code: "other" });
+  expect((await refused([installed(w.target)]))?.code).toBe("not_signed_in");
 });
 
 test.each([

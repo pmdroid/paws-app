@@ -9,8 +9,6 @@ export {
   FINDING_ISSUE_PATH,
   FOLLOW_UP_DISMISS_PATH,
   FOLLOW_UP_START_PATH,
-  ISSUES_API_PATH,
-  issuePath,
   parseIssueDetailResponse,
   parseIssueListResponse,
 } from "./src/contract";
@@ -37,12 +35,33 @@ export {
 export type {
   PluginField,
   PluginPage,
-  PluginPageHelper,
   PluginPageProblem,
   PluginPageRow,
+  PluginWork,
   PluginPressEntry,
   PluginPressRequest,
   PluginPressResponse,
   PluginPressResult,
-  PluginWork,
 } from "./src/plugin-pages";
+export {
+  WORKFLOW_MACHINES,
+  WORKFLOW_RUN_STATES,
+  WORKFLOW_STEP_STATES,
+  WORKFLOWS_API_PATH,
+} from "./src/workflows";
+export type {
+  WorkflowAsk,
+  WorkflowFile,
+  WorkflowForm,
+  WorkflowMachineAsk,
+  WorkflowPress,
+  WorkflowPressResponse,
+  WorkflowRunLine,
+  WorkflowRunPage,
+  WorkflowRunsResponse,
+  WorkflowRunStep,
+  WorkflowSettingsResponse,
+  WorkflowShown,
+  WorkflowsResponse,
+  WorkflowTeamRequest,
+} from "./src/workflows";

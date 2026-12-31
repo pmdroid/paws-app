@@ -1,10 +1,5 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
-import {
-  insertIssueVmSteps,
-  recordRunnerAgentsSteps,
-  setIssueVmRunnerSteps,
-  type ProbeProfile,
-} from "../src/db";
+import { insertIssueVmSteps, recordRunnerAgentsSteps, setIssueVmRunnerSteps } from "../src/db";
 import { createRunnerHealth } from "../src/runner-health";
 import { createRunnerModels } from "../src/runner-models";
 import {
@@ -25,8 +20,6 @@ export const MODELS: Record<string, string[]> = {
   claude: ["sonnet", "opus"],
   codex: ["gpt-6-luna", "gpt-6.2-sol"],
 };
-export const OPUS: ProbeProfile = { agent: "claude", model: "opus" };
-export const SOL: ProbeProfile = { agent: "codex", model: "gpt-6.2-sol" };
 
 /* Why: The services are wired as `openRunnerServices` wires them. Nothing here runs a periodic pass by itself. */
 export async function probedVms() {

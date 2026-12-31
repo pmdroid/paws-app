@@ -374,40 +374,6 @@ export async function getLinearSessionAccess(
   return store.run((q) => getLinearSessionAccessSteps(q, sessionId));
 }
 
-type LinearAppIdentity = { oauthClientId: string | null; organizationId: string | null };
-
-export function* isLinearAppRevokedSteps(q: Q, input: LinearAppIdentity): Steps<boolean> {
-  return yield* unrestoredSteps(q, input.organizationId, input.oauthClientId);
-}
-
-export async function isLinearAppRevoked(store: Db, input: LinearAppIdentity): Promise<boolean> {
-  return store.run((q) => isLinearAppRevokedSteps(q, input));
-}
-
-function* unrestoredSteps(
-  q: Q,
-  organizationId: string | null,
-  oauthClientId: string | null,
-): Steps<boolean> {
-  const { linearAppRevocation } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(linearAppRevocation)
-      .where(
-        and(
-          organizationId === null
-            ? undefined
-            : eq(linearAppRevocation.organizationId, organizationId),
-          oauthClientId === null ? undefined : eq(linearAppRevocation.oauthClientId, oauthClientId),
-          isNull(linearAppRevocation.restoredAfter),
-        ),
-      )
-      .limit(1),
-  );
-  return row !== undefined;
-}
-
 type LinearInstallationRestore = LinearInstallationScope & {
   generation: number;
   grantStartedAtMs: number;

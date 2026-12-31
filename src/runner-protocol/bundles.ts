@@ -49,7 +49,6 @@ export const RunBundleFinishSchema = z.discriminatedUnion("kind", [
 ]);
 export type RunBundleChunk = z.infer<typeof RunBundleChunkSchema>;
 export type RunBundleFinish = z.infer<typeof RunBundleFinishSchema>;
-export type RunBundleRunFinish = Exclude<RunBundleFinish, { kind: "rebase" }>;
 
 const receipt = {
   id: z.string().min(1).max(128),

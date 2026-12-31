@@ -1,4 +1,4 @@
-export { holdsExecution, isBlockerSatisfied } from "../../core";
+export { isBlockerSatisfied } from "../../core";
 
 import { journalCaught } from "./journal";
 import { readTimeCost, type StatusTimeCost } from "./time-cost-contract";
@@ -155,6 +155,7 @@ export interface StatusItem {
   currentPhase?: StatusCurrentPhase;
   origin?: StatusItemOrigin;
   start?: StatusItemStart;
+  flow?: StatusItemFlow;
   relations?: StatusWorkRelations;
 }
 
@@ -184,6 +185,17 @@ export const START_STATES = ["requested", "started"] as const;
 export type StatusItemStart =
   | { state: "requested"; requestedAt: string }
   | { state: "started"; owner: string; startedAt: string };
+
+export const FLOW_WHYS = ["label", "team default", "default", "shipped"] as const;
+
+/* Invariant: The flow of an issue and why it took it. `waits` is null once the agent began. */
+export interface StatusItemFlow {
+  run: string;
+  title: string;
+  file: string | null;
+  why: (typeof FLOW_WHYS)[number];
+  waits: { step: string; reason: string | null }[] | null;
+}
 
 export const PHASE_KINDS = ["working", "waiting", "attention", "inactive", "unknown"] as const;
 export type PhaseKind = (typeof PHASE_KINDS)[number];
@@ -280,7 +292,8 @@ export interface StatusVisualReview {
   feedback: string | null;
   marks?: { id: string; evidenceId: string }[];
   carried?: StatusVisualReviewCarry[];
-  approval?: { question: string; items: StatusApprovalItem[]; draw: boolean };
+  /* Invariant: The approval also holds for later commits in which each of `files` keeps its content. */
+  approval?: { question: string; items: StatusApprovalItem[]; draw: boolean; files?: string[] };
 }
 
 export const APPROVAL_ITEM_KINDS = ["image", "video", "compare", "text", "preview"] as const;
@@ -504,6 +517,8 @@ export interface StatusCheck {
   lastActivityAt?: string | null;
   waiting?: StatusCheckWait | null;
   lastAction?: string | null;
+  /* Invariant: The newest run of a review, for its transcript. */
+  runId?: string;
   id: string;
   kind: CheckKind;
   state: CheckState;
@@ -695,6 +710,7 @@ export const MERGE_WAIT_REASONS = [
   "branch_update",
   "closeout",
   "rate_limit",
+  "flow",
 ] as const;
 export type MergeWaitReason = (typeof MERGE_WAIT_REASONS)[number];
 export const MERGE_ORDERS = ["queue", "ci-green"] as const;
@@ -750,7 +766,7 @@ export interface StatusProject {
 export const GENERATED_AT_HEADER = "Paws-Generated-At";
 
 export const RISK_TIERS = ["high", "normal"] as const;
-export const RISK_LISTS = ["settings", "file", "built-in"] as const;
+export const RISK_LISTS = ["settings", "file", "built-in", "rule-files"] as const;
 export type RiskTier = (typeof RISK_TIERS)[number];
 export type RiskList = (typeof RISK_LISTS)[number];
 
@@ -760,7 +776,7 @@ export interface StatusRiskPath {
 }
 
 export interface StatusItemRisk {
-  automaticApproval?: string;
+  approval?: string;
   tier: RiskTier | null;
   head: string | null;
   base: string | null;
@@ -1553,6 +1569,24 @@ function readStart(input: unknown, path: string): StatusItemStart {
     : { state, owner: text(body, "owner", path), startedAt: dateString(body, "startedAt", path) };
 }
 
+export function readFlow(input: unknown, path: string): StatusItemFlow {
+  const body = object(input, path);
+  return {
+    run: text(body, "run", path),
+    title: text(body, "title", path),
+    file: nullableText(body, "file", path),
+    why: oneOf(string(body, "why", path), FLOW_WHYS, `${path}.why`),
+    waits:
+      body.waits === null
+        ? null
+        : array(body, "waits", path).map((entry, index) => {
+            const at = `${path}.waits[${index}]`;
+            const one = object(entry, at);
+            return { step: text(one, "step", at), reason: nullableText(one, "reason", at) };
+          }),
+  };
+}
+
 function readOverviewIssue(input: unknown, path: string): OverviewIssue {
   const body = object(input, path);
   const optional = <K extends string, T>(key: K, read: (entry: unknown, at: string) => T) =>
@@ -1683,15 +1717,6 @@ function readOverviewQuestion(input: unknown, path: string): OverviewQuestion {
 export const NEEDS_INPUT_API_PATH = "/api/needs-input";
 
 const NEEDS_INPUT_WAITS = ["question", "rounds", "closeout", "start", "risk"] as const;
-
-export interface NeedsInputEntry {
-  questionId: string | null;
-  itemId: string;
-  itemKey: string;
-  title: string;
-  wait: (typeof NEEDS_INPUT_WAITS)[number];
-  askedAt: number;
-}
 
 export type NeedsInputResponse = z.infer<(typeof needsInputContract.responses)[200]>;
 
@@ -2021,9 +2046,7 @@ function readItemRisk(input: unknown): StatusItemRisk | null {
       };
     }),
     securityReview,
-    ...(typeof body.automaticApproval === "string"
-      ? { automaticApproval: body.automaticApproval }
-      : {}),
+    ...(typeof body.approval === "string" ? { approval: body.approval } : {}),
   };
 }
 
@@ -2626,6 +2649,7 @@ function readItem(input: unknown, index: number): StatusItem {
     ...readCurrentPhase(body, path),
     ...(body.origin === undefined ? {} : { origin: readOrigin(body.origin, `${path}.origin`) }),
     ...(body.start === undefined ? {} : { start: readStart(body.start, `${path}.start`) }),
+    ...(body.flow === undefined ? {} : { flow: readFlow(body.flow, `${path}.flow`) }),
     ...(body.relations === undefined
       ? {}
       : { relations: readWorkRelations(body.relations, `${path}.relations`) }),
@@ -2793,6 +2817,7 @@ function readApproval(input: unknown, path: string): NonNullable<StatusVisualRev
   return {
     question: text(body, "question", path),
     draw: boolean(body, "draw", path),
+    ...(body.files === undefined ? {} : { files: stringArray(body, "files", path) }),
     items: array(body, "items", path).map((entry, at): StatusApprovalItem => {
       const where = `${path}.items[${at}]`;
       const item = object(entry, where);

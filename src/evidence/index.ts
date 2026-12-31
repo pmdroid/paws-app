@@ -1,4 +1,4 @@
-export { createEvidenceStore, EVIDENCE_LIMITS, EvidenceRejectedError, evidencePath } from "./store";
+export { createEvidenceStore, EvidenceRejectedError, evidencePath } from "./store";
 export type { EvidenceInput, EvidenceStore, EvidenceStoreOptions } from "./store";
 export { handleEvidenceRequest, isEvidenceFilePath, parseRange } from "./route";
 export { mediaKind, sniffMedia } from "./media";

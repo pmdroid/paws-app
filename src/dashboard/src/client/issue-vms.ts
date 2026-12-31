@@ -60,7 +60,8 @@ export type IssueVmRow = Pick<StatusIssueVm, "provider" | "state" | "phase" | "d
   providerVmId?: string | null;
   stateSince: number;
   failure: string | null;
-  identifier: string;
+  /* Invariant: Null for the VM of a workflow. Its title is the step. */
+  identifier: string | null;
   title: string;
   memberName: string | null;
   own?: boolean;
@@ -97,7 +98,11 @@ export function issueVmsMarkup(
         (vm.phase ?? vm.state) === "creating"
           ? `${state} · ${durationLabel(now - vm.stateSince)}`
           : state;
-      const issue = routeHref({ view: "issues", id: vm.identifier });
+      const name = `<span class="lin-id">${esc(vm.identifier ?? "Workflow")}</span> ${esc(vm.title)}`;
+      const work =
+        vm.identifier === null
+          ? `<span class="work-title">${name}</span>`
+          : `<a class="work-title" href="${esc(routeHref({ view: "issues", id: vm.identifier }))}">${name}</a>`;
       const provider = issueVmProviderLabel(vm);
       const details = [
         vm.memberName ?? "Unknown member",
@@ -109,7 +114,7 @@ export function issueVmsMarkup(
         vm.installed === false
           ? recoveryNote(vm)
           : (vm.detail ?? (failed ? vm.failure?.split(/\r?\n/, 1)[0] : null));
-      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name"><a class="work-title" href="${esc(issue)}"><span class="lin-id">${esc(vm.identifier)}</span> ${esc(vm.title)}</a><span class="runner-facts">${esc(details.join(" · "))}${vm.runnerId ? ` · <a href="${esc(routeHref({ view: "runners", id: vm.runnerId }))}">Runner</a>` : ""}</span>${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
+      return `<li class="ds-row runner-vm">${detailGlyph(glyph)}<div class="runner-row-name">${work}<span class="runner-facts">${esc(details.join(" · "))}${vm.runnerId ? ` · <a href="${esc(routeHref({ view: "runners", id: vm.runnerId }))}">Runner</a>` : ""}</span>${detail ? `<span class="runner-note${failed ? " bad" : ""}">${esc(detail)}</span>` : ""}</div><span class="runner-state${failed ? " bad" : ""}">${esc(label)}</span></li>`;
     })
     .join("");
   if (!rows && !message) return "";

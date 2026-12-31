@@ -20,12 +20,15 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "agent-pictures",
     "ci-main",
     "findings",
+    "high-risk",
     "mcp",
+    "mcp-access",
     "page-speed",
+    "pylon",
     "screenshots",
     "security-scan",
     "sentry",
-    "triage",
+    "workflows",
   ],
 };
 
@@ -145,6 +148,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "extension",
+    id: "high-risk",
+    label: "High-risk files",
+    package: "@pmdroid/paws-plugin-high-risk",
+    release: null,
+  },
+  {
+    kind: "extension",
     id: "agent-pictures",
     label: "Agent pictures",
     package: "@pmdroid/paws-plugin-agent-pictures",
@@ -159,9 +169,16 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
   },
   {
     kind: "extension",
-    id: "triage",
-    label: "Triage",
-    package: "@pmdroid/paws-plugin-triage",
+    id: "workflows",
+    label: "Workflows",
+    package: "@pmdroid/paws-plugin-workflows",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "pylon",
+    label: "Pylon",
+    package: "@pmdroid/paws-plugin-pylon",
     release: null,
   },
   {
@@ -183,6 +200,13 @@ export const MOVED_PLUGINS: readonly MovedPlugin[] = [
     id: "mcp",
     label: "MCP servers",
     package: "@pmdroid/paws-plugin-mcp",
+    release: null,
+  },
+  {
+    kind: "extension",
+    id: "mcp-access",
+    label: "MCP access",
+    package: "@pmdroid/paws-plugin-mcp-access",
     release: null,
   },
   {

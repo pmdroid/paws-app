@@ -154,7 +154,11 @@ const ELIGIBLE_REFUSAL_CODES: Partial<Record<EligibleRunnerReason, PlacementRefu
   paused: "paused",
 };
 
-export function eligibleRefusalCode(reason: EligibleRunnerReason): PlacementRefusalCode {
+export function eligibleRefusalCode({
+  reason,
+  program,
+}: Pick<EligibleRunner, "reason" | "program">): PlacementRefusalCode {
+  if (reason === "program-unavailable" && program && !program.error) return "installing";
   return ELIGIBLE_REFUSAL_CODES[reason] ?? "other";
 }
 

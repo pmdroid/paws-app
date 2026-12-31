@@ -22,9 +22,6 @@ export async function probeExecutionChanges(
   let portJoined = false;
   let cancelReceipts = 0;
   const remote = {
-    agentForSession: () => {
-      throw new Error("Unexpected helper call");
-    },
     agentForItem:
       () =>
       async (options: RunAgentOptions): Promise<RunAgentResult> => {
@@ -94,6 +91,7 @@ export async function probeExecutionChanges(
     const resumed = await orchestrator.resumeItem(id);
     const pendingJobs = (await listJobs(db))
       .filter((job) => job.status === "pending")
+      .filter((job) => (job.payload as { itemId?: string }).itemId === id)
       .map(({ queue, payload }) => ({ queue, payload }));
     observe(
       "resume preserves branch checkpoint and supplies its context to fresh dispatch",

@@ -78,7 +78,7 @@ export const WORKSPACE_PAGES = [
       "Merges at once in a lane",
       "When main moved before the merge",
       "CI fix attempts",
-      "High-risk approval",
+      "Changes to rule files",
       "Conflict-prone files",
       "Pull request checks",
       "Issues without a project",
@@ -275,11 +275,6 @@ export function setSettingsAdmin(admin: boolean): void {
   if (settingsAdmin === admin) return;
   settingsAdmin = admin;
   pagesChanged();
-}
-
-export function onSettingsRoleChange(listener: () => void, signal: AbortSignal): void {
-  settingsRoleListeners.add(listener);
-  signal.addEventListener("abort", () => settingsRoleListeners.delete(listener), { once: true });
 }
 
 export function subscribeSettingsPages(listener: () => void): () => void {

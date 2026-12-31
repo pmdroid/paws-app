@@ -1,3 +1,4 @@
+import { BUILT_IN_HIGH_RISK_GLOBS } from "../core";
 import { DEFAULT_IGNORED_COMMENT_BOTS } from "./merge";
 import type { RepositoryConfig, RepositoryRulecheck, RepositoryVm } from "./parse";
 import type { RepositoryConfigReader } from "./read";
@@ -46,6 +47,10 @@ export function resolveRepositoryMergeSettings(file: RepositoryConfig | undefine
     packages: merge?.packages ?? [],
     parallelFiles: merge?.parallelFiles ?? [],
     highRiskPaths: merge?.highRiskPaths ?? [],
+    // Security: A missing or unreadable file asks a person about every folder.
+    ruleFilesForPerson: BUILT_IN_HIGH_RISK_GLOBS.filter(
+      (glob) => merge?.ruleFiles?.[glob] !== "checks",
+    ),
     reviewApps: merge?.reviewApps ?? [],
     ignoreCommentBots: merge?.ignoreCommentBots ?? [...DEFAULT_IGNORED_COMMENT_BOTS],
     ignoreCommentMarkers: merge?.ignoreCommentMarkers ?? [],

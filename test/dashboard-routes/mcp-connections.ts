@@ -45,7 +45,7 @@ export const MCP_CONNECTIONS_ROUTES: RouteEntry[] = [
 const MCP_PUBLIC = "the MCP endpoint and its OAuth sign-in; tools need a bearer token";
 
 export const MCP_ENDPOINT_ROUTES: RouteEntry[] = [
-  api("POST", "/mcp", "canonical", "src/mcp-oauth", {
+  api("POST", "/requests/:plugin", "canonical", "src/mcp-oauth", {
     via: null,
     unprobed: "answers only on the configured workspace origin with a bearer token",
     publicReason: MCP_PUBLIC,
@@ -55,11 +55,17 @@ export const MCP_ENDPOINT_ROUTES: RouteEntry[] = [
     unprobed: "served only on the configured workspace origin",
     publicReason: MCP_PUBLIC,
   }),
-  api("GET", "/.well-known/oauth-protected-resource/mcp", "canonical", "src/mcp-oauth", {
-    via: null,
-    unprobed: "served only on the configured workspace origin",
-    publicReason: MCP_PUBLIC,
-  }),
+  api(
+    "GET",
+    "/.well-known/oauth-protected-resource/requests/:plugin",
+    "canonical",
+    "src/mcp-oauth",
+    {
+      via: null,
+      unprobed: "served only on the configured workspace origin",
+      publicReason: MCP_PUBLIC,
+    },
+  ),
   api("GET", "/.well-known/oauth-authorization-server", "canonical", "src/mcp-oauth", {
     via: null,
     unprobed: "served only on the configured workspace origin",

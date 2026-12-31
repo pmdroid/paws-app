@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { ZodError } from "zod";
+import { addReview } from "../../test/add-review";
+import { memoryReceipts } from "../../test/verify-receipts";
 import { RunnerCommandRejectedError } from "../core";
 import { createCloseoutGate } from "./gate";
 import {
@@ -15,7 +17,6 @@ import {
 } from "./run";
 import type { Reviewer, ReviewRequest } from "./reviewer";
 import {
-  addReview,
   reviewRecordsSince,
   reviewRequirements,
   type CloseoutProgressStep,
@@ -418,14 +419,12 @@ describe("closeout gate", () => {
     }
   });
 
-  for (const [failures, message, outcome, calls] of [
-    [2, "Rate limited", "accepted", 3],
-    [2, "Invalid review findings: acme JSON Parse error", "accepted", 3],
-    [9, "Rate limited", "blocked", 4],
-    [9, "Invalid review findings: acme JSON Parse error", "blocked", 4],
-    [9, "ACP connection closed", "blocked", 1],
-  ] as const) {
-    test(`a reviewer that fails ${failures} times with "${message}" ends ${outcome} after ${calls} calls`, async () => {
+  for (const message of [
+    "Rate limited",
+    "Invalid review findings: acme JSON Parse error",
+    "ACP connection closed",
+  ])
+    test(`a reviewer that fails with "${message}" is a fault of the reviewer`, async () => {
       const repo = await originRepo({
         ".agents/closeout.yaml": policy([reviewItem("adversarial-review")], 5),
         ".agents/skills/adversarial-review/SKILL.md": SKILL,
@@ -438,25 +437,20 @@ describe("closeout gate", () => {
         head: repo.head,
         candidate: candidate(),
         pawsHome: repo.pawsHome,
-        reviewRetryDelaysMs: [0, 0, 0],
         reviewer: {
           async review() {
             reviews += 1;
-            if (reviews <= failures) throw new Error(message);
-            return { session: "codex-session", model: "codex", provider: "openai", findings: [] };
+            throw new Error(message);
           },
         },
       });
-      expect(result.outcome).toBe(outcome);
-      expect(reviews).toBe(calls);
+      expect(result.outcome).toBe("blocked");
+      expect(reviews).toBe(1);
       expect(result.reviewerFault).toBe(
-        outcome === "blocked"
-          ? `reviewer failed for adversarial-review: ${message.startsWith("Invalid review findings") ? "review output unreadable: " : ""}${message}`
-          : undefined,
+        `reviewer failed for adversarial-review: ${message.startsWith("Invalid review findings") ? "review output unreadable: " : ""}${message}`,
       );
       await repo.cleanup();
     });
-  }
 
   test("a head with no commits beyond its base accepts without running the review", async () => {
     const repo = await originRepo({
@@ -515,7 +509,6 @@ describe("closeout gate", () => {
           head: repo.head,
           candidate: candidate(),
           pawsHome: repo.pawsHome,
-          reviewRetryDelaysMs: [0, 0, 0],
           reviewer: {
             async review() {
               reviews += 1;
@@ -1274,6 +1267,7 @@ test("verify receipts bind the candidate, stage version and current scenario, ev
     let version = "1";
     let edit = false;
     const registry: import("../closeout-spec").VerifyStages = {
+      receipts: memoryReceipts(),
       async resolve(id, config) {
         expect(id).toBe("flow");
         expect(config).toEqual({ browser: "web" });
@@ -1340,6 +1334,7 @@ test("a passing verify stage cannot override a failing required command", async 
       pawsHome: repo.pawsHome,
       reviewer: throwingReviewer(),
       verifyStages: {
+        receipts: memoryReceipts(),
         async resolve() {
           return {
             displayName: "Flow",

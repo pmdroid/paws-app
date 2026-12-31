@@ -133,7 +133,7 @@ After setup, consecutive command checks with `parallel: true` run together, up t
 
 ### Choose the order
 
-Commands and plugin checks run in the order of the file. Reviews follow them, except a review with `parallel: true`, which starts at once. Add `after` to a check that needs others to pass first:
+Commands and plugin checks run in the order of the file. Reviews follow them. A review with `parallel: true` doesn't wait for their results. It lines up together with them and also runs when one of them fails. Add `after` to a check that needs others to pass first:
 
 ```yaml
 items:
@@ -156,6 +156,15 @@ items:
 - A named check that is skipped because no changed file matches its `paths`, or whose failure someone bypassed, holds nothing back.
 - Checks with `parallel: true` still wait for the ones they name.
 - A command behind a plugin check, a review or evidence can't run during the agent's turn, so Closeout runs it afterwards. With `review_first`, a `fast` command behind one that isn't `fast` doesn't hold the turn either.
+
+### How checks and reviews run
+
+A runner gets one command of a work item at a time, because its checks and reviews share one checkout. The command checks of the repository are one command together, and each review is one of its own. The next command starts when the runner is done with the one before it, so two reviews of the same work run one after the other. While it waits for a runner, Closeout takes no slot from other work, and it goes on after Paws restarts.
+
+A review that breaks off, for example because its agent crashed, runs up to three times: again after 10 seconds, and once more after another 40 seconds. After that the review has failed, Closeout shows the reason, and the next Closeout asks for it again. Findings are a result, so they never start another try.
+
+- When an agent account reaches its usage limit, the review goes on with another account that may do it, or waits until the limit ends. That doesn't count as a try.
+- When an agent account is signed out, the next try uses another account. If the workspace pays with a key that was refused, the review waits for an admin to renew it, and that doesn't count as a try.
 
 ### Choose checks for each kind of work
 
@@ -288,6 +297,26 @@ Some plugin checks ask a person when they need a decision. To have a person deci
 ```
 
 The pull request waits until someone approves the files that the check saved. A check that fails goes back to the agent without asking. Leave `approval` out to let the check decide when to ask. It has no effect on other kinds of check.
+
+### High-risk files
+
+High-risk files is an optional [check from a plugin](plugins.md#write-a-check) that asks a person about the files that matter most to you, before the pull request opens. Install it under **Workspace › Plugins**, then add a check to `.agents/closeout.yaml` on main:
+
+```yaml
+- id: high-risk
+  kind: high-risk
+  gate: beforePR
+  paths: ["src/auth/**", ".agents/**"]
+  after: [security-review, independent-review]
+  config:
+    approve_when_reviews_are_clean: false
+```
+
+- `paths` lists the files to ask about. Work that changes none of them skips the check. The request lists exactly the changed files that match, including added, deleted and renamed ones.
+- An approval holds for later commits as long as the same files match with the same content. When one of them changes again or another one joins, the check asks again.
+- With `approve_when_reviews_are_clean: true`, the check passes without a person if every review under `after` ran for this commit, passed and reported nothing worse than P3. Otherwise it asks and names the review that didn't decide.
+- A rule file that a person approved here isn't asked about again before the merge. When clean reviews decided, Paws still [asks about rule files](#choose-who-approves-rule-files).
+- If the plugin is missing, turned off or fails, the pull request doesn't open and the check says why.
 
 ### Page speed
 
@@ -485,6 +514,8 @@ merge:
   packages: [apps/*, packages/*]
   parallel_files: [bun.lock]
   high_risk_paths: [src/auth/**]
+  rule_files:
+    ".rulecheck/**": checks
   review_apps: [acme-review]
   ignore_comment_bots: ["codecov[bot]"]
   ignore_comment_markers: ["<!-- deploy preview -->"]
@@ -495,13 +526,30 @@ merge:
 
 - `packages` lists up to 100 package roots such as `apps/*` inside the repository. Defaults to none.
 - `parallel_files` lists exact paths, without globs, that the overlap check does not hold work for. Defaults to none.
-- `high_risk_paths` lists globs for high-risk files. Defaults to none.
+- `high_risk_paths` lists globs for high-risk files. No routing rule fits work that changes one, so the usual agents and every check run. After a conflict fix all checks run again too. It asks nobody: for that, add the [High-risk files check](#high-risk-files). Defaults to none.
+- `rule_files` says who approves changes to Paws' own rule files. See [Choose who approves rule files](#choose-who-approves-rule-files).
 - `review_apps` lists up to 100 GitHub App slugs, such as `acme-review`, whose reviews and comments Paws follows and whose checks on the head it waits for before acting on review feedback. A bot's login is its slug plus `[bot]`, so `acme-review` matches `acme-review[bot]`, in any case. Defaults to none, so no bot's feedback reaches the agent. A bot also in `ignore_comment_bots` is ignored.
 - `ignore_comment_bots` lists up to 100 bot logins whose pull request comments never restart the item. Defaults to common status bots such as `codecov[bot]` and `linear[bot]`.
 - `ignore_comment_markers` lists up to 100 one-line markers of at most 200 characters. A comment containing one never restarts the item. Defaults to none.
 - `suggested_findings` is `off`, `next_turn` (default) or `own_turn`.
 - `comment_quiet_seconds` is how long Paws waits after the latest pull request comment or changes-requested review before it sends what it collected to the agent in one fix round. Defaults to 60.
 - `comment_max_wait_seconds` sends them anyway this long after the first one, even while comments keep coming. Defaults to 300, and a value below `comment_quiet_seconds` waits the quiet time. Both are whole seconds from 0 to 3600 and apply to the next comment.
+
+#### Choose who approves rule files
+
+A person approves each change to `.agents/**`, `.paws/**` and `.rulecheck/**` before the merge, because these files decide how Paws works on the repository. `merge.rule_files` can leave one of the three folders to the checks:
+
+```yaml
+merge:
+  rule_files:
+    ".agents/**": person
+    ".rulecheck/**": checks
+```
+
+- `person` is the default, also for a folder that isn't listed. With `checks`, the change merges like any other once Closeout accepts it.
+- Paws reads the choice from main, so a pull request can't change the rule for itself.
+- A change to this choice always needs a person, whatever it says.
+- Work that came in from outside still needs a person for the exact commit.
 
 An invalid value in `merge` invalidates the whole file. The error names the key. A missing or invalid file means the defaults above.
 

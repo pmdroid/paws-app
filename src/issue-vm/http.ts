@@ -121,7 +121,7 @@ export async function handleIssueVmListRequest(
       });
       if (personal)
         return {
-          identifier: row.identifier,
+          identifier: row.identifier!,
           title: row.title,
           state: row.state,
           stateSince: row.stateSince,

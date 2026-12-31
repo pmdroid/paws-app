@@ -22,6 +22,7 @@ const TRANSIENT_ERROR_NAMES = new Set([
   "RemoteStartUnverified",
   "HostDiskFullError",
   "CheckpointLookupFailed",
+  "CloseoutWaiting",
 ]);
 
 const TRANSIENT_CODES = new Set([
@@ -199,6 +200,45 @@ export class RunnerCapacityWait extends Error {
     this.runnerIds = runnerIds;
   }
 }
+
+/* Invariant: Nothing failed. Closeout asked for these executions and goes on when they ended, on any control plane. */
+export class CloseoutWaiting extends Error {
+  override readonly name = "CloseoutWaiting";
+  constructor(readonly executions: readonly string[]) {
+    super("Closeout waits for its checks and reviews.");
+  }
+}
+
+/* Invariant: Nothing failed. The agent's turn runs without this control plane, or it can't start yet, and the item's job
+ * goes on at `lookAt`, or earlier when something happened. `kept` is what the next look needs, and the job saves it.
+ */
+export class TurnAway extends Error {
+  override readonly name = "TurnAway";
+  constructor(
+    readonly turn: FollowedTurn | PausedTurn,
+    readonly lookAt: number,
+  ) {
+    super(
+      turn.execution === undefined
+        ? "The agent's next turn waits."
+        : "The agent's turn runs on its runner.",
+    );
+  }
+}
+
+export type FollowedTurn = {
+  execution: string;
+  kept: Record<string, unknown>;
+  loop?: Record<string, unknown>;
+};
+
+/* Invariant: No turn of this run is open. The next one waits for an account or for another runner. */
+export type PausedTurn = {
+  execution?: undefined;
+  run: string;
+  kept: Record<string, unknown>;
+  loop?: Record<string, unknown>;
+};
 
 export class RunnerModelUnavailable extends RunnerCapacityWait {
   constructor(

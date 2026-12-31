@@ -1,9 +1,7 @@
 {
-  "packages/plugin-linear/src/linear/context.ts": "Webhook context cases in test/linear-context.test.ts",
   "packages/plugin-linear/src/linear/fake-agent-issues.ts": "Fake tracker issues in integration tests",
   "packages/plugin-linear/src/linear/fake.ts": "Scripted tracker for tests and the capacity exercise",
   "packages/plugin-linear/src/linear/index.ts": "Tracker imports for tests and scripts/demo-reset.ts",
-  "packages/plugin-linear/src/linear/issue-lifecycle.ts": "Lifecycle and rate budget cases in test/linear-issue-lifecycle.test.ts and test/linear-budget.test.ts",
   "src/acp/testing/fake-agent.ts": "Scripted ACP test agent",
   "src/acp/testing/fake-inference.ts": "Scripted ACP test agent",
   "src/acp/testing/script.ts": "Scripted ACP test agent",
@@ -12,14 +10,10 @@
   "src/closeout-spec/policy/index.ts": "Closeout test imports",
   "src/closeout-spec/run/index.ts": "Closeout test imports",
   "src/dashboard/build.ts": "Dashboard build script",
+  "src/dashboard/src/client/page-ui.tsx": "Simulated browser in the dashboard's page tests",
   "src/dashboard/src/client/plugin-page-ui.tsx": "Simulated browser in src/dashboard/src/client/live-plugin-page-ui.test.tsx",
   "src/dashboard/src/client/react-roots.ts": "React test cleanup",
-  "src/dashboard/src/client/settle-react.ts": "PAS-2826",
+  "src/dashboard/src/client/settle-react.ts": "Waits for React updates in dashboard client tests",
   "src/dashboard/test/fixtures.ts": "Dashboard fixtures and UI verification",
-  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification",
-  "src/rulecheck-shadow/closeout.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/compare.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/index.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/receipt.ts": "Used by scripts/rulecheck-shadow.ts",
-  "src/rulecheck-shadow/report.ts": "Used by scripts/rulecheck-shadow.ts"
+  "src/dashboard/test/issue-records.ts": "Dashboard fixtures and UI verification"
 }

@@ -120,7 +120,7 @@ export async function waitWithoutAwake(
   state: RunnerWaitState,
 
   itemId: string,
-  reason: "ci" | "runner" | "backoff",
+  reason: "ci" | "backoff",
   ms: number,
   signal?: AbortSignal,
   sleep?: (ms: number) => Promise<void>,

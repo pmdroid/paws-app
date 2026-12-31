@@ -38,6 +38,7 @@ import {
   FolderGit2,
   Briefcase,
   Stamp,
+  Workflow,
 } from "lucide-react";
 import { parseRoute, routePath, routerBase, type Route } from "./route";
 import { NAVIGATION, pageTitle, visiblePage } from "./navigation";
@@ -86,9 +87,11 @@ import { localWorkspace, workspaceReader, hasProjects } from "./workspace-identi
 import { SidebarFlyoutItem } from "./sidebar-flyout";
 import { SettingsSubmenu } from "./settings-search";
 
+const NEEDS_PEOPLE: readonly Route["view"][] = ["issues", "approvals", "workflows"];
 const ICONS = {
   overview: Inbox,
   issues: CircleCheckBig,
+  workflows: Workflow,
   approvals: Stamp,
   mergeQueue: GitMerge,
   runners: Server,
@@ -388,7 +391,9 @@ export function Navigation({
                   <SidebarMenuLink
                     title={pageTitle(view)}
                     to={routePath({ view, id: null } as Route)}
-                    active={route.view === view}
+                    active={
+                      route.view === view || (view === "workflows" && route.view === "workflowRun")
+                    }
                     onClick={onNavigate}
                   >
                     <Icon className="size-4 shrink-0" aria-hidden="true" />
@@ -396,7 +401,7 @@ export function Navigation({
                     {count > 0 && (
                       <span
                         className="ds-nav-count"
-                        data-attention={view === "issues" || view === "approvals" || undefined}
+                        data-attention={NEEDS_PEOPLE.includes(view) || undefined}
                         aria-label={`${count} waiting`}
                       >
                         {count}
@@ -575,6 +580,14 @@ export function Breadcrumb({
             <span className="truncate" aria-current="page">
               {detail?.entityId ?? "Request"}
             </span>
+          </>
+        ) : route.view === "workflowRun" ? (
+          <>
+            <Link to={routePath({ view: "workflows" })}>{title}</Link>
+            <span aria-hidden="true" className="ds-crumb-sep">
+              /
+            </span>
+            <span aria-current="page">Run</span>
           </>
         ) : detail && route.view === "issues" ? (
           <>

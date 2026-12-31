@@ -7,13 +7,11 @@ import { and, asc, eq, like, sql } from "drizzle-orm";
 import {
   applyWorkItemEvent,
   beginImplementRun,
-  bindInstance,
   claimNextJob,
-  claimRun,
-  commandDeliveryQueue,
   completeJob,
   enqueueCommandJob,
   failJob,
+  getJob,
   getWorkItem,
   insertQueuedItem,
   registerInstance,
@@ -32,6 +30,7 @@ import {
 } from "../src/questions";
 import { createExecutionControlsFixturePg } from "./local/execution-controls";
 import { pgliteServer, tempStore } from "./pglite";
+import { holdItemJob } from "./held-job";
 import { openQuestionPg } from "./questions";
 import { insertWorkStartSteps, seed } from "./pglite-fixtures";
 
@@ -93,9 +92,8 @@ test("controls accepted on a web replica reach the owning worker once, even when
     const worker = opened.store;
     const now = Date.now();
     const owner = await registerInstance(web, { role: "worker", host: "o", version: null, now });
-    const applying = await registerInstance(web, { role: "worker", host: "b", version: null, now });
-    bindInstance(worker, applying.id);
-    await claimRun(web, fixture.runId, owner.id);
+    const until = now + 60 * LEASE_EXPIRED_MS;
+    const held = await holdItemJob(web, "controlled", { by: owner.id, now, until });
     const workerControls = createExecutionControls({
       db: worker,
       bus: fixture.orchestrator.bus,
@@ -151,7 +149,8 @@ test("controls accepted on a web replica reach the owning worker once, even when
     expect(await workerControls.runQueued(reclaimed!)).toBe("applied");
     expect(await completeJob(worker, reclaimed!, claimedAt + LEASE_EXPIRED_MS)).toBe(true);
     expect((await getWorkItem(web, "controlled"))!.state).toBe("paused");
-    expect(await jobs(web, commandDeliveryQueue(owner.id))).toHaveLength(1);
+    const taken = await getJob(web, held);
+    expect(taken).toMatchObject({ status: "cancelled", lockedBy: null });
     expect(await workerControls.runQueued(lost!)).toBe("stale");
     expect(await work()).toBe("stale");
     expect(await audits(web, "execution.pause")).toHaveLength(1);

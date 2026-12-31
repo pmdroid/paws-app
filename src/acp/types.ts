@@ -1,5 +1,11 @@
 import type { AccountRedaction } from "./account-redaction";
-import type { AcceptanceSnapshot, GitCommitIdentity, GitCommitPolicy } from "../core";
+import type {
+  AcceptanceSnapshot,
+  FollowedTurn,
+  GitCommitIdentity,
+  GitCommitPolicy,
+  PausedTurn,
+} from "../core";
 import type { InferenceRoute, RunnerCommand, RunnerResult } from "../runner-protocol";
 import type { AgentInputFile } from "./input-files";
 import type {
@@ -105,6 +111,10 @@ export interface RunAgentOptions {
   // Why: A private folder that the runner made for this turn.
   turnHome?: string;
   turnRecoveries?: number | undefined;
+  /* Invariant: The turn that this job already sent. It is looked at, and not sent again. */
+  follows?: FollowedTurn | PausedTurn;
+  /* Invariant: The turn it follows ended badly, and what comes next no longer reads its end. */
+  turnOver?(): Promise<void>;
   beforeRecovery?: () => Promise<void>;
   onAgentProcessState?: (state: "running" | "closeout" | "exited") => void;
   repository?: string;
@@ -116,12 +126,6 @@ export interface RunAgentOptions {
   resolveProfile?: () => Promise<TurnProfile | undefined>;
   readOnly?: boolean;
   sandbox?: { writable?: string };
-  checkToolHead?: string;
-  checkRunnerId?: string;
-  checksCommand?: Pick<
-    Extract<RunnerCommand, { type: "checks" }>,
-    "rulecheckMode" | "testRetries" | "tool" | "browser"
-  >;
   closeoutChecks?: Extract<RunnerCommand, { type: "run" }>["closeoutChecks"];
   closeoutStopLimits?: Extract<RunnerCommand, { type: "run" }>["closeoutStopLimits"];
   closeoutCheckResults?: Extract<RunnerCommand, { type: "run" }>["closeoutCheckResults"];
@@ -129,7 +133,6 @@ export interface RunAgentOptions {
   closeoutRulesFirst?: boolean;
   fromCi?: readonly string[];
   carried?: readonly string[];
-  testNeed?: () => Promise<{ checks: readonly string[]; cpus: number; memoryGb: number } | null>;
   closeoutFocus?: CloseoutFocus;
   closeoutRoute?: CloseoutRoute;
   pullRequestDraft?: PullRequestDraft;

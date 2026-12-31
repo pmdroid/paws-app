@@ -45,7 +45,7 @@ import {
   type PluginGuard,
 } from "../plugin-guard";
 import type { MovedPluginInUse } from "./install";
-import { loadPluginPackage, type StartedPlugin } from "./load";
+import { hasOwnProcess, loadPluginPackage, type StartedPlugin } from "./load";
 import {
   isOwnPackage,
   PluginPackageError,
@@ -468,7 +468,7 @@ export async function startInstalledPlugins(options: {
       if (stopped?.sha256 === sha256) return record(whyTurnedOff(stopped), true);
       const build = { package: name, sha256 };
       // Why: A plugin in its own process can't keep Paws from working, so the guard must not suspect it.
-      const guard = row.kind === "extension" ? undefined : options.guard;
+      const guard = hasOwnProcess(row.manifest as PluginManifest) ? undefined : options.guard;
       const began = guard?.starting(build);
       try {
         loaded = await load(row);

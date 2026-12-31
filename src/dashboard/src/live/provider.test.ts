@@ -19,6 +19,7 @@ import {
   LINK_ASK_DECISIONS,
   insertQueuedItem,
   insertRun,
+  startExecutionSteps,
   reviewFindingKey,
   saveReviewFindingIssue,
   joinMergeQueue,
@@ -1857,7 +1858,7 @@ describe("live status provider", () => {
         { path: "src/auth/session.ts", lists: ["settings", "file"] },
       ],
       securityReview: { state: "passed", detail: null, head },
-      automaticApproval: "Manual approval required",
+      approval: "Manual approval required",
     });
     expect((await provider.issue("ENG-12"))?.risk).toMatchObject({
       tier: "normal",
@@ -1968,16 +1969,29 @@ describe("live status provider", () => {
     await applyWorkItemEvent(db, item.id, "turn_ended");
     await withoutForeignKeys(db);
     await seedRunner(db, "box", { lastSeenAt: now + 180_000 });
-    await seedCommand(db, `command-${run.id}`, { runnerId: "box", runId: run.id, kind: "review" });
-    await seedWork(db, run.id, "box");
-    const identity = {
-      taskId: item.id,
-      base: "d".repeat(40),
-      head: "c".repeat(40),
-      policyDigest: "sha256:policy",
-      policyPath: ".agents/closeout.yaml",
-    };
-    const review = async (state: CloseoutStepWrite["state"], at: number, extra = {}) =>
+    const review = await insertRun(db, { itemId: item.id, now, kind: "review", agent: "claude" });
+    const work = { runnerId: "box", runId: review.id };
+    await seedCommand(db, `command-${review.id}`, { ...work, kind: "review" });
+    const execution = await db.transaction((q) =>
+      startExecutionSteps(
+        q,
+        {
+          ...{ workspaceId: "acme", team: null, kind: "runner", input: {}, changes: false },
+          key: `review:${item.id}:commit:independent-review:1:first`,
+          ...{ allowedBy: null, limitMs: 1 },
+        },
+        now,
+      ),
+    );
+    const commit = { base: "d".repeat(40), head: "c".repeat(40), policyDigest: "sha256:policy" };
+    await seed(db, (q) =>
+      q.orm
+        .insert(q.t.workExecution)
+        .values({ executionId: execution, itemId: item.id, purpose: "review", ...commit }),
+    );
+    await seedWork(db, review.id, "box", { executionId: execution });
+    const identity = { taskId: item.id, ...commit, policyPath: ".agents/closeout.yaml" };
+    const step = async (state: CloseoutStepWrite["state"], at: number, extra = {}) =>
       await upsertCloseoutStep(
         db,
         item.id,
@@ -2004,10 +2018,10 @@ describe("live status provider", () => {
         },
         at,
       );
-    await review("running", now);
+    await step("running", now);
     await seed(db, (q) =>
       q.orm.insert(q.t.runnerEvent).values({
-        runId: run.id,
+        runId: review.id,
         generation: 1,
         sequence: 1,
         receivedAt: now,
@@ -2031,7 +2045,7 @@ describe("live status provider", () => {
       waiting: null,
     });
     expect(JSON.stringify(detail)).not.toContain("private");
-    await db.run((q) => endRunnerWorkSteps(q, run.id, 1, now));
+    await db.run((q) => endRunnerWorkSteps(q, review.id, 1, now));
     await enqueueJob(db, {
       queue: "run.reverify",
       payload: { itemId: item.id, capacityWait: { since: now, attempt: 0, runnerIds: ["box"] } },
@@ -2055,8 +2069,8 @@ describe("live status provider", () => {
       agent: "codex",
       resetsAt: reset,
     });
-    await review("passed", now + 200_000, { durationMs: 180_000, tokens: 52_000 });
-    await review("passed", now + 900_000);
+    await step("passed", now + 200_000, { durationMs: 180_000, tokens: 52_000 });
+    await step("passed", now + 900_000);
     await finishCloseoutProgress(db, item.id, identity, "accepted", now + 900_000);
     const check = (
       await createLiveStatusProvider(db, {
@@ -2067,7 +2081,7 @@ describe("live status provider", () => {
       expect(check).not.toHaveProperty(field);
     expect(check?.elapsedMs).toBe(180_000);
     expect(check?.tokens).toBe(52_000);
-    await review("running", now + 950_000);
+    await step("running", now + 950_000);
     const rerun = (
       await createLiveStatusProvider(db, {
         now: () => new Date(now + 960_000),

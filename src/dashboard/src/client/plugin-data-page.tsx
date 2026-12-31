@@ -11,7 +11,6 @@ import {
   type PluginRowResponse,
 } from "../plugin-pages";
 import { RowButtons } from "./plugin-page-buttons";
-import { RowHelper } from "./plugin-page-helper";
 import { pluginPageRequest, type Answer, type Problem } from "./plugin-page-requests";
 import { FieldValue, fieldLabel, isLong, optionsOf, Time, WorkLink } from "./plugin-page-values";
 import { routeHref } from "./route";
@@ -303,7 +302,7 @@ function OpenRow({
     if (press) changed(Number(id), press.row);
     reload();
   };
-  /* Why: A helper changes the row on its own, so the list takes over what the details found. */
+  /* Why: A plugin can change the row on its own, so the list takes over what the details found. */
   const found = answer && "value" in answer ? answer.value.row : null;
   const tell = useRef(changed);
   tell.current = changed;
@@ -340,7 +339,6 @@ function OpenRow({
               </Button>
             </p>
           )}
-          <RowHelper {...{ plugin, reload }} row={answer.value.row} />
           <RowButtons
             {...{ plugin, changed: pressed }}
             buttons={answer.value.page.buttons}

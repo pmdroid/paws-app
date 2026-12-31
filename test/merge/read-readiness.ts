@@ -11,10 +11,6 @@ export const head = "a".repeat(40);
 export const main = "b".repeat(40);
 
 type Comment = { author: { login: string }; body: string; url?: string };
-export type Thread = {
-  isResolved: boolean;
-  comments?: { totalCount: number; nodes: Comment[] };
-} | null;
 
 export type ReadinessInput = {
   client: GitHubClient;

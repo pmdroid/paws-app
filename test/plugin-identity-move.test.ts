@@ -1,3 +1,4 @@
+import { bindingName } from "../src/plugin-settings";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,6 @@ import {
   updateSettingSteps,
   type Db,
 } from "../src/db";
-import { bindingName } from "../src/settings";
 import { storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";

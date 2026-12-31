@@ -98,8 +98,12 @@ export function* issueVmMemberSpendSteps(
 
 export type IssueVmSpendRequest = Pick<
   IssueVm,
-  "workspaceId" | "memberUserId" | "provider" | "spec" | "provisionedSize"
-> & { at: number };
+  "workspaceId" | "provider" | "spec" | "provisionedSize"
+> & {
+  /* Invariant: The member whose own limits count too, or null for a VM that the workspace pays for. */
+  memberUserId: string | null;
+  at: number;
+};
 
 const refused = (message: string) =>
   ({ ok: false, reason: "spend_limit", message }) satisfies IssueVmSpendCheck;
@@ -116,8 +120,9 @@ export function* issueVmSpendCheckSteps(q: Q, input: IssueVmSpendRequest) {
     return refused(
       "The issue VM provider’s price is unknown. Check the provider before starting or waking a VM.",
     );
-  const own = yield* issueVmMemberSpendSteps(q, input);
-  if (own.spentUsd === null || own.spentUsd >= own.monthlyLimitUsd)
+  const { memberUserId } = input;
+  const own = memberUserId && (yield* issueVmMemberSpendSteps(q, { ...input, memberUserId }));
+  if (own && (own.spentUsd === null || own.spentUsd >= own.monthlyLimitUsd))
     return refused(
       "The member this work runs for has reached their monthly cloud VM limit. An admin can change it in Workspace › Virtual machines.",
     );

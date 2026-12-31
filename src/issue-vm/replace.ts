@@ -26,7 +26,12 @@ import {
 import { deleteWithDeadline } from "./delete";
 import { journal } from "../journal";
 import { issueVmAdmissionSteps, type IssueVmAdmission } from "./admission";
-import { issueVmStopFailure, scheduleIssueVmAdvanceSteps, type IssueVmDriver } from "./lifecycle";
+import {
+  issueVmOwner,
+  issueVmStopFailure,
+  scheduleIssueVmAdvanceSteps,
+  type IssueVmDriver,
+} from "./lifecycle";
 import { recordIssueVmSteps, revokeIssueVmRunnerSteps } from "./records";
 import type { NewVmRunner } from "./runner-release";
 
@@ -131,8 +136,11 @@ export function createIssueVmReplacer(
   function replace(failed: IssueVm) {
     const at = now();
     return store.transaction(function* (q): Steps<IssueVmReplacement> {
-      const item = yield* getWorkItemSteps(q, failed.itemId);
-      const latest = yield* latestItemIssueVmSteps(q, failed.itemId);
+      const { itemId } = failed;
+      // Invariant: An execution never gets a second VM.
+      if (itemId === null) return { failed: failed.id, outcome: "not_needed" };
+      const item = yield* getWorkItemSteps(q, itemId);
+      const latest = yield* latestItemIssueVmSteps(q, itemId);
       if (
         item === null ||
         ENDED_ITEM_STATES.includes(item.state) ||
@@ -147,7 +155,7 @@ export function createIssueVmReplacer(
         at,
       });
       if (!admission.ok) return { failed: failed.id, outcome: "waiting", refusal: admission };
-      const { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec } = failed;
+      const { workspaceId, memberUserId, provider, hostRunnerId, spec } = failed;
       const fields = { workspaceId, itemId, memberUserId, provider, hostRunnerId, spec, now: at };
       const vm = yield* recordIssueVmSteps(q, fields);
       if (failed.want === "asleep")
@@ -173,7 +181,7 @@ export function createIssueVmReplacer(
     const at = now();
     await store.transaction(function* (q) {
       yield* revokeIssueVmRunnerSteps(q, failed, at);
-      if (!keepRow) yield* markFailedIssueVmGoneSteps(q, { id: failed.id, now: at });
+      if (!keepRow) yield* markFailedIssueVmGoneSteps(q, { ...failed, now: at });
     });
   }
 
@@ -185,17 +193,18 @@ export function createIssueVmReplacer(
     if (driver.retireInsteadOfSleep || driver.placementProblem) {
       const at = now();
       const retiring = await store.transaction((q) => retireForReplacementSteps(q, failed, at));
-      if (retiring) journal(`issue_vm_deleting vm=${failed.id} item=${failed.itemId} from=failed`);
+      if (retiring)
+        journal(`issue_vm_deleting vm=${failed.id} ${issueVmOwner(failed)} from=failed`);
       return null;
     }
     const replaced = await replace(failed);
     if (replaced.outcome === "waiting")
       journal(
-        `issue_vm_replacement_waiting vm=${failed.id} item=${failed.itemId} reason=${replaced.refusal.reason}`,
+        `issue_vm_replacement_waiting vm=${failed.id} ${issueVmOwner(failed)} reason=${replaced.refusal.reason}`,
       );
     if (replaced.outcome === "replaced")
       journal(
-        `issue_vm_replaced vm=${failed.id} item=${failed.itemId} by=${replaced.vm} session=${replaced.session?.generation ?? "none"}`,
+        `issue_vm_replaced vm=${failed.id} ${issueVmOwner(failed)} by=${replaced.vm} session=${replaced.session?.generation ?? "none"}`,
       );
     try {
       await removeOld(failed, driver, replaced.outcome === "waiting");

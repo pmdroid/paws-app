@@ -1,6 +1,6 @@
 export { readAlerts, sharedCheckFailures } from "./alerts";
 export { agentQuotaExhausted, workspaceKeyAlerts } from "./alerts";
-export type { Alert, AlertSeverity } from "./alerts";
+export type { Alert } from "./alerts";
 export {
   createDeployLagCheck,
   deployLagUnavailable,

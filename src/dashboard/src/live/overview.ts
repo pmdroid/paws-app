@@ -2,6 +2,7 @@ import { mergeWaitsSteps } from "../../../db";
 import {
   isNativeWorkItem,
   itemRepositoryNamesSteps,
+  itemWorkRunsSteps,
   itemActivityFactsForItemsSteps,
   listCiRerunsForItemsSteps,
   latestSessionMessagesSteps,
@@ -122,9 +123,7 @@ export async function readOverview(
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
   const itemsByRef = latestByDependencyRef(visible, facts);
   const jobs = await store.run((q) => listMergeJobsForItemsSteps(q, shownIds));
-  const reads = await store.run((q) =>
-    overviewReadsSteps(q, shown, itemsByRef, storedRuns, nowMs, jobs),
-  );
+  const reads = await store.run((q) => overviewReadsSteps(q, shown, itemsByRef, nowMs, jobs));
   const context: IssueContext = {
     reads,
     options,
@@ -187,14 +186,11 @@ function* overviewReadsSteps(
   q: Q,
   records: readonly WorkItemRecord[],
   itemsByRef: ReadonlyMap<string, WorkItemRecord>,
-  storedRuns: ReadonlyMap<string, readonly StoredRun[]>,
   now: number,
   jobs: readonly Job[],
 ) {
   const ids = records.map((record) => record.id);
-  const currents = records.flatMap(
-    (record) => storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId)?.id ?? [],
-  );
+  const works = yield* itemWorkRunsSteps(q, records);
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
   const waits = yield* mergeWaitsSteps(
@@ -202,10 +198,14 @@ function* overviewReadsSteps(
     records.map((row) => row.id),
   );
   return {
+    works,
     agentName: (agent: string) => agentName(q, agent),
     waits,
     mergeStatuses: yield* mergeStatusesSteps(q, records, jobs, waits),
-    pauses: yield* usagePausesSteps(q, currents),
+    pauses: yield* usagePausesSteps(
+      q,
+      [...works.values()].flatMap((runId) => runId ?? []),
+    ),
     reviews: yield* listVisualReviewsForItemsSteps(q, ids),
     edges,
     items: itemsByRef,
@@ -220,7 +220,7 @@ function* overviewReadsSteps(
     ),
     active: yield* runnerWorkActiveForRunsSteps(
       q,
-      records.flatMap((record) => (record.state === "running" ? (record.currentRunId ?? []) : [])),
+      records.flatMap((record) => (record.state === "running" ? (works.get(record.id) ?? []) : [])),
     ),
   };
 }
@@ -250,8 +250,9 @@ function overviewIssue(
 ): OverviewIssue {
   const { reads, nowMs } = context;
   const id = publicId(record);
-  const current = context.storedRuns.get(record.id)?.find((run) => run.id === record.currentRunId);
-  const paused = current ? reads.pauses.get(current.id) : undefined;
+  const work = reads.works.get(record.id) ?? "";
+  const current = context.storedRuns.get(record.id)?.find((run) => run.id === work);
+  const paused = reads.pauses.get(work);
   const pause = paused ? usagePauseOf(reads, paused, context.generatedAt) : null;
   const reviews = reads.reviews.get(record.id) ?? [];
   const last = reviews.at(-1);
@@ -272,7 +273,7 @@ function overviewIssue(
     reads.events.get(record.id) ?? [],
     reads.reruns.get(record.id) ?? [],
   );
-  const active = record.currentRunId === null ? undefined : reads.active.get(record.currentRunId);
+  const active = reads.active.get(work);
   const doing = doingFrom(
     record,
     {

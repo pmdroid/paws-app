@@ -7,6 +7,7 @@ import { workContext } from "./overview-rail";
 import { GridRow } from "./ui/design";
 import { gridRow, groupHeader, statusGlyph } from "./ui/design-markup";
 import { esc } from "./format";
+import { flowHref, waitText } from "./issue-flow";
 
 type Controller = ReturnType<typeof createNewWork>;
 type Entry = ProposedWork & { repo: string };
@@ -120,14 +121,20 @@ export function BacklogRow({
         {priority.charAt(0).toUpperCase() + priority.slice(1)} priority
       </span>
       <span className="overview-action">
-        <button
-          type="button"
-          aria-label={"Start " + entry.key}
-          className="overview-wait-link"
-          onClick={() => work.openProposal(entry.itemId, "start")}
-        >
-          <Play size={12} /> Start
-        </button>
+        {entry.flow ? (
+          <a className="overview-wait-link" href={flowHref(entry.flow)}>
+            {waitText(entry.flow)}
+          </a>
+        ) : (
+          <button
+            type="button"
+            aria-label={"Start " + entry.key}
+            className="overview-wait-link"
+            onClick={() => work.openProposal(entry.itemId, "start")}
+          >
+            <Play size={12} /> Start
+          </button>
+        )}
       </span>
       <button
         type="button"
@@ -190,11 +197,15 @@ export function listBacklog(work: Controller) {
           '">' +
           esc(detail) +
           "</span>",
-        '<span role="cell" class="issue-action"><button ' +
-          button +
-          'class="btn sm" aria-label="Start ' +
-          id +
-          '" data-action="backlog-start">Start</button></span>',
+        '<span role="cell" class="issue-action">' +
+          (entry.flow
+            ? '<a href="' + esc(flowHref(entry.flow)) + '">' + esc(waitText(entry.flow)) + "</a>"
+            : "<button " +
+              button +
+              'class="btn sm" aria-label="Start ' +
+              id +
+              '" data-action="backlog-start">Start</button>') +
+          "</span>",
         '<span role="cell" class="issue-age"><button ' +
           button +
           'data-action="backlog-edit" aria-label="Edit backlog item ' +

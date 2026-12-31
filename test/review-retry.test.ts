@@ -26,6 +26,8 @@ const request = {
   itemId: "independent-review",
   base: "a".repeat(40),
   head: "b".repeat(40),
+  policyDigest: `sha256:${"c".repeat(64)}`,
+  round: 1,
   candidate: { session: "implementer", model: "implementer-model", provider: "fixture" },
 };
 
@@ -62,14 +64,6 @@ function reviewer(outcomes: RunAgentResult[], signal?: AbortSignal, before: AcpE
   return { review, runs };
 }
 
-test("a review cut short without a Paws cancellation runs once more", async () => {
-  const { review, runs } = reviewer([cancelled, finished]);
-  const result = await review.review(request);
-  expect(result).toMatchObject({ findings: [], requestedThrough: "North" });
-  expect(runs).toHaveLength(2);
-  expect(new Set(runs).size).toBe(2);
-});
-
 test("a review Paws cancelled is not retried", async () => {
   const controller = new AbortController();
   controller.abort();
@@ -78,18 +72,12 @@ test("a review Paws cancelled is not retried", async () => {
   expect(runs).toHaveLength(1);
 });
 
-test("a review cancelled twice still fails", async () => {
-  const { review, runs } = reviewer([cancelled, cancelled]);
-  await expect(review.review(request)).rejects.toThrow("Review did not complete: cancelled");
-  expect(runs).toHaveLength(2);
-});
-
-test("a review cancelled twice after a refused tool call names the tool", async () => {
-  const { review, runs } = reviewer([cancelled, cancelled], undefined, [refusal]);
+test("a review cut short after a refused tool call names the tool", async () => {
+  const { review, runs } = reviewer([cancelled, finished], undefined, [refusal]);
   await expect(review.review(request)).rejects.toThrow(
     "The reviewer stopped after Paws refused its tool call `run_terminal_command` (path is outside the worktree), so the change was not reviewed.",
   );
-  expect(runs).toHaveLength(2);
+  expect(runs).toHaveLength(1);
 });
 
 test("a refused tool call does not fail a review that finishes", async () => {

@@ -1,26 +1,29 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { CloseoutWaiting, storableJson } from "../core";
 import { journalCaught } from "../journal";
 import {
   APPROVAL_LIMITS,
   approvalDigest,
   approvalFiles,
+  changesDigest,
   ApprovalRefused,
   parseApproval,
 } from "./approval";
-import { countedEvidence } from "./evaluate/evaluate";
+import { CARRIED_PREFIX, countedEvidence } from "./evaluate/evaluate";
 import { canonicalJson, sha256Text } from "./policy/canonical";
 import { parseFindings } from "./review/findings";
 import type {
   Approval,
   ApprovalItem,
+  ChangedContent,
   DecisionDocument,
   DecisionItem,
+  EvidenceRecord,
   Finding,
   PublishedEvidence,
   ResolvedPolicy,
   ResolvedVerify,
+  ReviewRecord,
+  Severity,
 } from "./types";
 
 export const VERIFY_INPUTS_CHANGED = "Verifier inputs changed during Closeout";
@@ -39,23 +42,61 @@ export type AcceptedEvidence =
   | { state: "unavailable"; reason: string }
   | { state: "ready"; ids: readonly string[] };
 
+export type ChangedFile = ChangedContent & { change: "added" | "changed" | "removed" };
+
+/* Invariant: `severities` holds every finding on the list, also those that don't block. Null means that there is no list to read, which never means that nothing was found. */
+export type ReviewOutcomeRow = {
+  id: string;
+  state: "passed" | "skipped" | "not_passed";
+  carried: boolean;
+  severities: readonly Severity[] | null;
+};
+
+/* Security: What the check may know about this commit besides evidence: its own matched files, and the reviews that it runs after. */
+type CommitFacts = {
+  changes(): Promise<readonly ChangedFile[]>;
+  reviews(): readonly ReviewOutcomeRow[];
+};
+
+export type VerifySources = {
+  changes(item: ResolvedVerify): Promise<readonly ChangedFile[]>;
+  records: readonly EvidenceRecord[];
+};
+
 type Stage = {
   displayName: string;
   implementationVersion: string;
   inputDigests: Readonly<Record<string, string>>;
   /* Why: Its result depends on the agent's own files, so other files need a new run. */
   readsEvidence?: boolean;
-  approved?(head: string, digest: string): Promise<boolean>;
+  readsReviews?: boolean;
+  /* Why: Its approval also counts for a later commit whose matched files have the same content. */
+  readsChanges?: boolean;
+  approved?(head: string, digest: string, changes?: string): Promise<boolean>;
   /* Invariant: Stays the same when the preview only stops, and changes with another run or address. */
   preview?(): Promise<string | null>;
   describe?(evidence: readonly Ref[]): Promise<ApprovalItem[]>;
   run(
-    candidate: { base: string; head: string; policyDigest: string; itemId: string },
+    candidate: {
+      base: string;
+      head: string;
+      policyDigest: string;
+      itemId: string;
+      binding: string;
+    },
     accepted: (checkId: string) => AcceptedEvidence,
+    facts: CommitFacts,
   ): Promise<StageVerdict>;
 };
 
+/* Invariant: `key` is everything the verdict rests on, so a receipt counts only for exactly that. */
+export type VerifyReceipt = { key: string; verdict: unknown };
+
 export interface VerifyStages {
+  receipts: {
+    read(binding: string): Promise<VerifyReceipt | null>;
+    keep(binding: string, receipt: VerifyReceipt): Promise<void>;
+  };
   /* Invariant: `hold` says why the stage can't run. The check then blocks, and is never skipped. */
   resolve(
     stageId: string,
@@ -71,6 +112,7 @@ function binding(
   item: ResolvedVerify,
   stage: Stage,
   accepted: (checkId: string) => AcceptedEvidence,
+  facts: CommitFacts,
 ) {
   if (
     !stage.implementationVersion.trim() ||
@@ -87,10 +129,14 @@ function binding(
     ...(stage.readsEvidence
       ? { evidence: (item.after ?? []).map((id) => [id, accepted(id)]) }
       : {}),
+    ...(stage.readsReviews ? { reviews: facts.reviews() } : {}),
   });
 }
 
-function validate(verdict: StageVerdict): StageVerdict {
+/* Why: The result is kept in the database, and a plugin that cuts a text can leave half of an emoji. */
+export const checkedVerdict = (verdict: StageVerdict) => storableJson(knownVerdict(verdict));
+
+function knownVerdict(verdict: StageVerdict): StageVerdict {
   switch (verdict.kind) {
     case "blocked":
       if (verdict.reason.trim()) return { kind: "blocked", reason: verdict.reason };
@@ -116,17 +162,6 @@ function validate(verdict: StageVerdict): StageVerdict {
   throw new Error("Invalid verifier result");
 }
 
-async function readReceipt(file: string, key: string): Promise<StageVerdict | undefined> {
-  try {
-    const record = JSON.parse(await readFile(file, "utf8"));
-    if (record.key !== key) return;
-    return validate(record.verdict);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-}
-
 /* Security: A check reads only evidence that it runs after, so a result never rests on files that arrive later. */
 function acceptedEvidence(
   decision: DecisionDocument,
@@ -149,6 +184,35 @@ function acceptedEvidence(
       return notRead(`Paws can't read a file of ${checkId}`);
     return { state: "ready", ids: files.map(({ id }) => id!) };
   };
+}
+
+function reviewResults(
+  decision: DecisionDocument,
+  policy: ResolvedPolicy,
+  after: readonly string[],
+  records: readonly EvidenceRecord[],
+): ReviewOutcomeRow[] {
+  const reviews = policy.items.filter(
+    (item) => item.kind === "review" && item.gate === decision.gate && after.includes(item.id),
+  );
+  return reviews.map(({ id }) => {
+    const row = decision.items.find((entry) => entry.id === id && entry.kind === "review");
+    const record = records.find(
+      (entry): entry is ReviewRecord =>
+        entry.recordType === "review" &&
+        entry.itemId === id &&
+        entry.base === decision.base &&
+        entry.head === decision.head &&
+        entry.policyDigest === policy.digest &&
+        entry.attempt === row?.attempt,
+    );
+    return {
+      id,
+      state: row?.state === "passed" || row?.state === "skipped" ? row.state : "not_passed",
+      carried: record?.carried !== undefined || row?.message.startsWith(CARRIED_PREFIX) === true,
+      severities: record ? record.findings.map((finding) => finding.severity) : null,
+    };
+  });
 }
 
 const ALWAYS_QUESTION = "The check passed. Is the result right?";
@@ -182,11 +246,11 @@ export async function verifyItems(
   decision: DecisionDocument,
   policy: ResolvedPolicy,
   registry: VerifyStages | undefined,
-  root: string | undefined,
   execute?: string,
   published: readonly PublishedEvidence[] = [],
+  sources?: VerifySources,
 ): Promise<void> {
-  if (!registry || !root || policy.source === "none" || !decision.candidate.task) return;
+  if (!registry || policy.source === "none" || !decision.candidate.task) return;
   const task = decision.candidate.task;
   // Invariant: Re-read the binding after the verifier finishes, and again with the final decision. A scenario can change while a check runs.
   const checks: (() => Promise<void>)[] = [];
@@ -206,17 +270,27 @@ export async function verifyItems(
         continue;
       }
       const accepted = acceptedEvidence(decision, policy, item.after ?? [], published);
-      const key = binding(identity, item, stage, accepted);
-      const folder = join(root, "verify");
-      const file = join(folder, sha256Text(key) + ".json");
-      const saved = await readReceipt(file, key);
+      let changed: Promise<readonly ChangedFile[]> | undefined;
+      const facts: CommitFacts = {
+        changes() {
+          if (!sources) throw new Error("The changed files of this commit can't be read here");
+          return (changed ??= sources.changes(item));
+        },
+        reviews: () => reviewResults(decision, policy, item.after ?? [], sources?.records ?? []),
+      };
+      const key = binding(identity, item, stage, accepted, facts);
+      const bound = sha256Text(key);
+      const receipt = await registry.receipts.read(bound);
+      const saved =
+        receipt?.key === key ? checkedVerdict(receipt.verdict as StageVerdict) : undefined;
       const result =
         saved ??
         (execute !== undefined
-          ? validate(
+          ? checkedVerdict(
               await stage.run(
-                { base, head, itemId: item.id, policyDigest: policy.digest },
+                { base, head, itemId: item.id, policyDigest: policy.digest, binding: bound },
                 accepted,
+                facts,
               ),
             )
           : undefined);
@@ -245,20 +319,12 @@ export async function verifyItems(
             row.message = now.hold;
             return;
           }
-          if (binding(identity, item, now, accepted) !== key) {
+          if (binding(identity, item, now, accepted, facts) !== key) {
             row.state = "stale";
             row.message = VERIFY_INPUTS_CHANGED;
             return;
           }
-          if (!saved) {
-            await mkdir(folder, { recursive: true, mode: 0o700 });
-            const tmp = file + "." + randomUUID();
-            await writeFile(tmp, JSON.stringify({ key, verdict: result }), {
-              mode: 0o600,
-              flag: "wx",
-            });
-            await rename(tmp, file);
-          }
+          if (!saved) await registry.receipts.keep(bound, { key, verdict: result });
           const approval =
             result.kind === "needs_approval"
               ? { question: result.question, show: result.show, draw: result.draw }
@@ -275,13 +341,38 @@ export async function verifyItems(
               { question, show, ...(draw ? { draw } : {}) },
               preview,
             );
-            const approved = (await now.approved?.(head, digest)) === true;
+            // Invariant: Only what the check itself asked. A repository that always wants a person gets one for every commit.
+            const files =
+              now.readsChanges && result.kind === "needs_approval"
+                ? (await facts.changes()).map(({ path, content }) => ({ path, content }))
+                : [];
+            const { implementationVersion, inputDigests } = now;
+            const { stageId, config } = item;
+            const lasting = changesDigest(
+              {
+                task,
+                id: item.id,
+                stageId,
+                config,
+                implementationVersion,
+                build: inputDigests.build ?? null,
+              },
+              approval,
+              files,
+            );
+            const approved = (await now.approved?.(head, digest, lasting)) === true;
             row.state = approved ? "passed" : "missing";
             row.message = approved ? "Approved in Paws" : question;
             row.stage = {
               ...info,
               evidence: approvalFiles(show),
-              approval: { question, show, ...(draw ? { draw } : {}), digest },
+              approval: {
+                question,
+                show,
+                ...(draw ? { draw } : {}),
+                digest,
+                ...(lasting ? { changes: { digest: lasting, files } } : {}),
+              },
               ...(approved ? {} : { visualReview: true }),
             };
             return;
@@ -303,6 +394,7 @@ export async function verifyItems(
         }
       });
     } catch (error) {
+      if (error instanceof CloseoutWaiting) throw error;
       unavailable(row, error, task);
     }
   }

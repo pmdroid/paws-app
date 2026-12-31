@@ -1,3 +1,4 @@
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,14 +6,14 @@ import { join } from "node:path";
 import { listOutbox, OutboxDispatcher, setPluginChangesSteps } from "../src/db";
 import { createExtensions, type OwnEvent } from "../src/extensions";
 import { createOwnExtensions } from "../src/extensions/own";
-import { turnOnAgainSteps } from "../src/plugin-guard";
+import { createPluginGuard, turnOnAgainSteps } from "../src/plugin-guard";
 import { pluginState, startInstalledPlugins } from "../src/plugin-packages";
 import { buildPluginPackage } from "../src/plugin-packages/build";
 import type { PluginStart } from "../src/plugin-packages/startup";
 import { createPluginPageRoute } from "../src/plugin-pages";
-import type { Extension } from "../src/plugins";
+import type { Extension, PluginMember } from "../src/plugins";
 import { repositoryFile } from "./extension-site";
-import { storePlugin } from "./packaged-plugin";
+import { installPackagedPlugin, storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seedWork } from "./plugin-rows-fixture";
 import { waitFor } from "./wait-for";
@@ -215,4 +216,49 @@ test("a button changes its row from the plugin's process, and a crash leaves the
   expect((await press("crash", 2)).result.kind).toBe("uncertain");
   expect((await press("rename", 2, { title: "Again" })).result.kind).toBe("saved");
   expect(await stored()).toMatchObject([{ title: "Again" }]);
+}, 60_000);
+
+test("MCP access answers a member's program from its own process, and Workflows runs under the guard", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "paws-own-process-"));
+  const { db, close } = await tempStore();
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }), close);
+  await seedWork(db);
+  for (const name of ["mcp-access", "workflows"]) await installPackagedPlugin(db, name);
+  const guard = createPluginGuard({ command: null });
+  const guarded: string[] = [];
+  const watch: typeof guard.watch = (plugin, about) => {
+    guarded.push(about.package);
+    return guard.watch(plugin, about);
+  };
+  const plugins = await startInstalledPlugins({
+    ...{ store: db, folder: dir, off: false },
+    guard: { ...guard, watch },
+  });
+  const running = () => plugins.ownExtensions!;
+  expect(running()).toHaveLength(2);
+  expect(guarded).toEqual(["@pmdroid/paws-plugin-workflows"]);
+  const { signedIn } = createExtensions(db, dir, [], running);
+  const capacity = {
+    generatedAt: "2026-12-31T00:00:00.000Z",
+    evidence: { state: "fresh", observedAt: null },
+    ...{ slots: null, runners: { online: 2, total: 3 }, accounts: [] },
+    waiting: { slot: 1, quota: 0, runner: 0 },
+  };
+  const member = {
+    may: { change: false, control: false },
+    ...{ work: {}, files: {}, capacity: async () => capacity },
+  } as unknown as PluginMember;
+  const client = new Client({ name: "paws-test", version: "0.0.1" });
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("http://127.0.0.1/requests/mcp-access"), {
+      fetch: async (url, init) =>
+        (await signedIn.answer(
+          { workspaceId: "w", name: "mcp-access", member },
+          new Request(url.toString(), init),
+        )) as Response,
+    }),
+  );
+  const answer = await client.callTool({ name: "get_capacity", arguments: {} });
+  await client.close();
+  expect(answer.structuredContent).toEqual(capacity);
 }, 60_000);

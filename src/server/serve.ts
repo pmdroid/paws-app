@@ -37,7 +37,7 @@ import {
   createLiveRuntimeReader,
   createLiveWorkWriter,
   type ReadRepositoryAccess,
-} from "../mcp";
+} from "../outside-requests";
 import {
   createMcpWorkControl,
   handleMcpWritesRequest,
@@ -56,6 +56,7 @@ import { connectCodeHost } from "./code-host-connect";
 import type { ServerCodeHost } from "./code-host-webhook";
 import { answerWebhook } from "./webhook-server";
 import type { DoctorCheck } from "../doctor";
+import type { SignedInRequests } from "../extensions";
 import { recordDuration } from "../metrics";
 import { observeRequest, type RequestMetrics } from "./request-metrics";
 import type { createRepositoryChecksHandler } from "../repository-checks";
@@ -313,16 +314,18 @@ export type ServerOptions = {
     request: Request,
     access: { principal: WorkspacePrincipal; sessionIds: readonly string[] },
   ) => Promise<Response | null>;
+  workflows?: ServerOptions["pluginPages"];
   hostname?: string;
   port?: number;
   linearWebhookReady?: () => Promise<boolean>;
   codeHost?: ServerCodeHost;
   linearPath?: { route(request: Request): Promise<Response> };
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
+  /* Invariant: The plugins that answer signed-in requests from outside. */
+  signedInRequests?: SignedInRequests;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: Pick<IssueSources, "list" | "callback" | "identity" | "identities">;
   riskApproval?: (itemId: string) => Promise<{ head: string; detail: string } | null>;
-  riskSettingsChanged?: () => void;
   webhooks?: boolean | (() => boolean);
   db?: Db;
   store?: Db;
@@ -467,7 +470,8 @@ export function startServer(options: ServerOptions = {}): TlsServer {
   }
   let mcpEndpoint: McpEndpoint | undefined;
   function mcp(): McpEndpoint | null {
-    if (!workspaceAccess?.signIn || !store) return null;
+    const plugins = options.signedInRequests;
+    if (!workspaceAccess?.signIn || !store || !plugins) return null;
     if (mcpEndpoint === undefined) {
       const access = workspaceAccess;
       const env = options.statusEnv ?? process.env;
@@ -476,6 +480,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
       mcpEndpoint = createMcpEndpoint({
         store,
         signInPath: "/auth/github",
+        plugins,
         ...(control ? { control } : {}),
         origin: () => access.origin,
         reader: createLiveRuntimeReader({
@@ -548,6 +553,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           health,
           ...(codeHost ? { codeHost } : {}),
           eventWebhook: options.eventWebhook,
+          ...(options.signedInRequests ? { signedInRequests: options.signedInRequests } : {}),
           ...(options.issueIntake ? { issueIntake: options.issueIntake } : {}),
           ...(options.issueSources ? { issueSources: options.issueSources } : {}),
           issueVmDebug: options.issueVmDebug,
@@ -556,7 +562,6 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           pluginSetup: options.pluginSetup,
           ...(options.dashboardNow ? { dashboardNow: options.dashboardNow } : {}),
           riskApproval: options.riskApproval,
-          riskSettingsChanged: options.riskSettingsChanged,
           webhooks,
           csrfToken,
           ip,
@@ -590,6 +595,7 @@ export function startServer(options: ServerOptions = {}): TlsServer {
           ...(options.needsInput ? { needsInput: options.needsInput } : {}),
           ...(options.findingIssues ? { findingIssues: options.findingIssues } : {}),
           ...(options.pluginPages ? { pluginPages: options.pluginPages } : {}),
+          ...(options.workflows ? { workflows: options.workflows } : {}),
           ...(options.issueStarts ? { issueStarts: options.issueStarts } : {}),
           ...(options.agentSettings
             ? { agentSettings: { ...options.agentSettings, csrfToken } }
@@ -721,6 +727,7 @@ type Secrets = {
   needsInput?: ServerOptions["needsInput"];
   findingIssues?: ServerOptions["findingIssues"];
   pluginPages?: ServerOptions["pluginPages"];
+  workflows?: ServerOptions["workflows"];
   codeHost?: ServerCodeHost;
   issueIntake?: Pick<IssueIntake, "handleWebhook">;
   issueSources?: ServerOptions["issueSources"];
@@ -730,9 +737,9 @@ type Secrets = {
   networkSetup?: ServerOptions["networkSetup"];
   pluginSetup?: ServerOptions["pluginSetup"];
   riskApproval?: ServerOptions["riskApproval"];
-  riskSettingsChanged?: ServerOptions["riskSettingsChanged"];
   webhooks: () => boolean;
   eventWebhook?: (workspace: string, name: string, request: Request) => Promise<Response>;
+  signedInRequests?: ServerOptions["signedInRequests"];
   csrfToken: string;
   issueStarts?: IssueStarts;
   agentSettings?: ServerOptions["agentSettings"] & { csrfToken: string };
@@ -967,6 +974,7 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
           store,
           principal: access.principal,
           now: Date.now,
+          ...(secrets.signedInRequests ? { plugins: secrets.signedInRequests } : {}),
           ...(secrets.readRepositoryAccess ? { readRepository: secrets.readRepositoryAccess } : {}),
         });
         if (response !== null) return response;
@@ -1135,10 +1143,10 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
         });
         if (response !== null) return response;
       }
-      const page = await secrets.pluginPages?.(request, {
-        principal: access.principal,
-        sessionIds,
-      });
+      const viewer = { principal: access.principal, sessionIds };
+      const page =
+        (await secrets.pluginPages?.(request, viewer)) ??
+        (await secrets.workflows?.(request, viewer));
       if (page) return page;
     }
   }
@@ -1506,7 +1514,6 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       (await handleMergeSettingsRequest(request, {
         ...shared,
         ...(principal === undefined ? {} : { role: principal.role }),
-        ...(secrets.riskSettingsChanged ? { changed: secrets.riskSettingsChanged } : {}),
         ...(secrets.store
           ? {
               hotFiles: (rule) => secrets.store!.run((q) => hotFilesSteps(q, Date.now(), rule)),

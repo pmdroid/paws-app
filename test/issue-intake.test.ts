@@ -819,6 +819,52 @@ describe("issue intake authorisation", () => {
     expect(provider.statuses).toEqual([]);
     expect(provider.sessionLinks).toEqual([]);
   });
+
+  test("a start that waits for a yes puts its link on the issue, and counts also when that fails", async () => {
+    await seedWorkspace();
+    const url = "https://paws.example/issues/item-1";
+    const { intake, calls } = await makeIntake({ start: async () => ({ kind: "waits", url }) });
+    const hand = async (externalId: string) => {
+      provider.addIssue({ externalId, key: externalId.toUpperCase(), title: "Do it" });
+      const event = provider.record({ externalId, event: "start_requested", actorId: "actor-1" });
+      await intake.handleWebhook("fake", provider.deliver([event]).request);
+      await intake.drain();
+      return (await storedEvent(event.eventId))?.outcome;
+    };
+    expect(await hand("iss-1")).toBe("handled");
+    const link = { externalId: "iss-1", url, title: "This waits for a yes in Paws." };
+    expect(provider.sessionLinks).toEqual([link]);
+    provider.failures.set("postSessionLink", [new Error("The tracker is down.")]);
+    expect(await hand("iss-2")).toBe("handled");
+    expect(provider.sessionLinks).toEqual([link]);
+    expect(calls.start).toHaveLength(2);
+  });
+
+  test("a refusal that the issue has to say goes there once for each reason, and stays a refusal when that fails", async () => {
+    await seedWorkspace();
+    provider.addIssue({ externalId: "iss-1", key: "FAKE-1", title: "Do it" });
+    const url = "https://paws.example/dashboard/workflows";
+    let reason = "Two flows fit.";
+    const { intake } = await makeIntake({ start: async () => ({ kind: "refused", reason, url }) });
+    const hand = async () => {
+      const event = provider.record({
+        ...{ externalId: "iss-1", event: "start_requested", actorId: "actor-1" },
+      });
+      await intake.handleWebhook("fake", provider.deliver([event]).request);
+      await intake.drain();
+      return refusal(event.eventId);
+    };
+    expect(await hand()).toBe(reason);
+    reason = "A flow is wrong.";
+    expect(await hand()).toBe(reason);
+    expect(provider.sessionLinks.map(({ title }) => title)).toEqual(["Two flows fit.", reason]);
+    expect(new Set(provider.sessionLinks.map((link) => link.url)).size).toBe(2);
+    expect(provider.sessionLinks.every((link) => link.url.startsWith(`${url}#`))).toBe(true);
+    provider.failures.set("postSessionLink", [new Error("The tracker is down.")]);
+    expect(await hand()).toBe(reason);
+    expect(provider.sessionLinks).toHaveLength(2);
+    expect(provider.statuses).toEqual([]);
+  });
 });
 
 describe("issue intake outcomes", () => {

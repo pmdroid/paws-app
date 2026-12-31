@@ -105,15 +105,17 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
         profiles: jsonField(runProfile.snapshot, "profiles"),
       })
       .from(v)
-      .innerJoin(item, eq(item.id, v.itemId))
+      .leftJoin(item, eq(item.id, v.itemId))
       .leftJoin(run, eq(run.id, item.currentRunId))
       .leftJoin(runProfile, eq(runProfile.runId, item.currentRunId))
       .where(
         and(
           runnerId === undefined ? undefined : eq(v.runnerId, runnerId),
           inArray(v.state, ["creating", "awake"]),
-          inArray(item.state, ["queued", "running"]),
-          eq(item.cancelRequested, 0),
+          or(
+            and(isNotNull(v.executionId), isNull(v.releasedAt)),
+            and(inArray(item.state, ["queued", "running"]), eq(item.cancelRequested, 0)),
+          ),
         ),
       )
       .orderBy(item.createdAt, item.id),
@@ -137,8 +139,8 @@ export function* issueVmModelTargetsSteps(q: Q, runnerId?: string) {
 }
 
 /* Security: The agents whose sign-ins the runner of an issue VM may get: its item's implementer and
- * reviewer. The item's agent can read the runner's token, so it could fetch any other one that Paws
- * hands to that runner. Null for a runner that isn't an issue VM.
+ * reviewer, or the agent of its execution. That agent can read the runner's token, so it could fetch any other one that
+ * Paws hands to that runner. Null for a runner that isn't an issue VM.
  */
 export function* issueVmItemAgentsSteps(q: Q, runnerId: string): Steps<ReadonlySet<string> | null> {
   const { runner: r, issueVm: v, workItem: item, run, runProfile } = q.t;
@@ -157,19 +159,21 @@ export function* issueVmItemAgentsSteps(q: Q, runnerId: string): Steps<ReadonlyS
         reviewerNamedAt: jsonField(runProfile.snapshot, "reviewerNamedAt"),
       })
       .from(v)
-      .innerJoin(item, eq(item.id, v.itemId))
+      .leftJoin(item, eq(item.id, v.itemId))
       .leftJoin(run, eq(run.id, item.currentRunId))
       .leftJoin(runProfile, eq(runProfile.runId, item.currentRunId))
       .where(and(eq(v.runnerId, runnerId), isNull(v.releasedAt))),
   );
   for (const { itemId, spec, runAgent, profiles, reviewerNamedAt } of rows) {
     const saved = profiles === null ? {} : (JSON.parse(profiles) as RunProbeProfiles);
-    const answer = yield* answeredItemQuestionSteps(
-      q,
-      itemId,
-      REVIEWER_MODEL_REASON,
-      Number(reviewerNamedAt ?? 0),
-    );
+    const answer =
+      itemId &&
+      (yield* answeredItemQuestionSteps(
+        q,
+        itemId,
+        REVIEWER_MODEL_REASON,
+        Number(reviewerNamedAt ?? 0),
+      ));
     for (const agent of [
       spec?.probeAgent,
       ...(spec?.probeProfiles ?? []).map((profile) => profile.agent),

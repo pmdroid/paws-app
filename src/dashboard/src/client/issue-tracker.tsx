@@ -21,7 +21,13 @@ import {
   Unlink,
   type LucideIcon,
 } from "lucide-react";
-import type { IssueDetailResponse, StatusIssueVm, StatusRun, StatusVerdict } from "../contract";
+import type {
+  IssueDetailResponse,
+  StatusActivity,
+  StatusIssueVm,
+  StatusRun,
+  StatusVerdict,
+} from "../contract";
 import { pastAgentName } from "./agents";
 
 type Stage = "queue" | "setup" | "agent" | "checks" | "merge" | "finish";
@@ -343,9 +349,14 @@ export function issueProgress(
   return renderToStaticMarkup(<Tracker current={current} merge={merge} />);
 }
 
-export function hasConversation(snapshot: IssueDetailResponse, run?: StatusRun) {
+export function hasConversation(
+  snapshot: IssueDetailResponse,
+  run?: StatusRun,
+  transcript: readonly StatusActivity[] = [],
+) {
   return !!(
     run?.activity?.some((a) => a.kind !== "system") ||
+    transcript.length ||
     snapshot.questions.length ||
     snapshot.session?.activities.length ||
     snapshot.session?.questions.length

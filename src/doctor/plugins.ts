@@ -196,8 +196,6 @@ export function createPluginCheckCache(options: { ttlMs?: number; now?: () => nu
   };
 }
 
-export type PluginCheckCache = ReturnType<typeof createPluginCheckCache>;
-
 const stamp = (at: number) => new Date(at).toISOString();
 const slug = (name: string) =>
   name

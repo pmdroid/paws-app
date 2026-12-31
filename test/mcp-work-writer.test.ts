@@ -27,10 +27,11 @@ import {
   createLiveWorkWriter,
   decideMcpStart,
   type RuntimeReadScope,
-} from "../src/mcp";
+} from "../src/outside-requests";
 import { workspaceWebhookDeliverer } from "../src/workspace-webhooks";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -107,6 +108,7 @@ async function seedStore(db: Db) {
   for (const userId of ["ada", "bo", "ob"])
     await db.transaction((q) =>
       createMcpGrantSteps(q, {
+        address: MCP_ADDRESS,
         id: `grant-${userId}`,
         workspaceId: "workspace",
         userId,
@@ -221,7 +223,8 @@ test("each add_work call leaves one audit record with ids and a fixed code only"
           action: q.t.workspaceAccessAudit.action,
           subject: q.t.workspaceAccessAudit.subject,
         })
-        .from(q.t.workspaceAccessAudit),
+        .from(q.t.workspaceAccessAudit)
+        .orderBy(q.t.workspaceAccessAudit.id),
     ),
   );
   const writes = rows

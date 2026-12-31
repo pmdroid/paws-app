@@ -8,7 +8,6 @@ import { routes as closeoutArtifactRoutes } from "./request-routes/closeout-arti
 import { routes as costsRoutes } from "./request-routes/costs";
 import { routes as evidenceRoutes } from "./request-routes/evidence";
 import { routes as executionControlsRoutes } from "./request-routes/execution-controls";
-import { routes as fixRecordsRoutes } from "./request-routes/fix-records";
 import { routes as issuesRoutes } from "./request-routes/issues";
 import { routes as linearRoutes } from "./request-routes/linear";
 import { routes as linkAsksRoutes } from "./request-routes/link-asks";
@@ -32,11 +31,11 @@ import { routes as runsRoutes } from "./request-routes/runs";
 import { routes as sessionRoutes } from "./request-routes/session";
 import { routes as settingsRoutes } from "./request-routes/settings";
 import { routes as setupRoutes } from "./request-routes/setup";
-import { routes as statusRoutes } from "./request-routes/status";
 import { routes as stuckWorkRoutes } from "./request-routes/stuck-work";
 import { routes as visualReviewChangesRoutes } from "./request-routes/visual-review-changes";
 import { routes as vmHostsRoutes } from "./request-routes/vm-hosts";
 import { routes as workRoutes } from "./request-routes/work";
+import { routes as workflowsRoutes } from "./request-routes/workflows";
 import { routes as workspacesRoutes } from "./request-routes/workspaces";
 
 const ROUTES = [
@@ -48,7 +47,6 @@ const ROUTES = [
   ...costsRoutes,
   ...evidenceRoutes,
   ...executionControlsRoutes,
-  ...fixRecordsRoutes,
   ...issuesRoutes,
   ...linearRoutes,
   ...linkAsksRoutes,
@@ -72,11 +70,11 @@ const ROUTES = [
   ...sessionRoutes,
   ...settingsRoutes,
   ...setupRoutes,
-  ...statusRoutes,
   ...stuckWorkRoutes,
   ...visualReviewChangesRoutes,
   ...vmHostsRoutes,
   ...workRoutes,
+  ...workflowsRoutes,
   ...workspacesRoutes,
 ].map((pattern) => ({ pattern, parts: pattern.split("/") }));
 

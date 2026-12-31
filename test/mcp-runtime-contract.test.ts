@@ -1,13 +1,10 @@
-import { describe, expect, test } from "bun:test";
 import {
   GetWorkOutput,
   ListWorkOutput,
-  STALE_AFTER_MS,
   WorkSummarySchema,
-  executionOf,
-  summaryOf,
-  waitOf,
-} from "../src/mcp";
+} from "../packages/plugin-mcp-access/src/contract";
+import { describe, expect, test } from "bun:test";
+import { STALE_AFTER_MS, executionOf, summaryOf, waitOf } from "../src/outside-requests";
 import { EXAMPLES, NOW } from "./mcp-runtime-fixtures";
 
 const now = NOW.getTime();
@@ -15,7 +12,7 @@ const now = NOW.getTime();
 describe("runtime MCP contract examples", () => {
   test("queued work waits for a slot and is not executing", () => {
     const work = summaryOf(EXAMPLES.queued, now);
-    expect(WorkSummarySchema.parse(work)).toEqual(work);
+    expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
     expect(work.engine.state).toBe("queued");
     expect(work.execution).toMatchObject({ state: "waiting", proof: null, runner: null });
     expect(work.wait).toMatchObject({ kind: "slot" });
@@ -32,7 +29,7 @@ describe("runtime MCP contract examples", () => {
       },
       now,
     );
-    expect(WorkSummarySchema.parse(work)).toEqual(work);
+    expect<unknown>(WorkSummarySchema.parse(work)).toEqual(work);
     expect(work.execution).toMatchObject({ state: "waiting", proof: null });
     expect(work.wait).toEqual({
       kind: "runner",

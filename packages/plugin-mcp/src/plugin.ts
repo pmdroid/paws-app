@@ -28,7 +28,7 @@ const serverValues = z.strictObject({
     .max(3)
     .meta({
       title: "Roles",
-      description: "Helper means the background helper models that plugins use.",
+      description: "Helper means the background helper in the steps of workflows.",
       uniqueItems: true,
     }),
   data_may_leave_item: z.boolean().optional().meta({ title: "Data may leave item" }),

@@ -448,6 +448,7 @@ export async function handlePullComments(
   const pullNumber = open.at(-1)?.pullNumber ?? ci!.pullNumber;
   if (item.state === "merge_queue") {
     const queue = await caps.leaveMergeQueue(item, pullNumber);
+    if (queue === "queued") return "wait";
     if (queue === "merged" || queue === "closed") {
       await store.run(function* (q) {
         const comments = yield* pendingPullCommentsSteps(q, itemId);

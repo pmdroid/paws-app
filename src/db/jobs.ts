@@ -177,9 +177,8 @@ export function claimWhere(
   const raw = drizzleSql.raw;
   const itemId = `COALESCE(${jsonTextSql("candidate.payload", "itemId")}, '')`;
   const heldItemId = `COALESCE(${jsonTextSql("held.payload", "itemId")},'')`;
-  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)}
-  AND (${jsonTextSql("candidate.payload", "capacityWait")} IS NULL OR EXISTS
-    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued'))) OR
+  const needsReservation = `((candidate.queue = ${sqlLiteral(JOB_KIND.start)} AND NOT EXISTS
+    (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state<>'queued')) OR
   (candidate.queue = ${sqlLiteral(JOB_KIND.resume)} AND EXISTS
     (SELECT 1 FROM work_item mine WHERE mine.id=${itemId} AND mine.state='queued')))`;
   const reservation = `EXISTS (SELECT 1 FROM scheduler_admission a JOIN work_item mine ON mine.id=a.item_id
@@ -377,8 +376,9 @@ export async function enqueueCommandJob(store: Db, job: NewJob & { jobKey: strin
   if (armed) emitJobReady(store);
 }
 
-export function* getJobSteps(q: Q, id: number) {
-  const row = yield* q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, id)));
+export function* getJobSteps(q: Q, id: number, lock = false) {
+  const jobs = q.orm.select().from(q.t.job).where(eq(q.t.job.id, id));
+  const row = yield* q.one(lock ? jobs.for("update") : jobs);
   return row === undefined ? null : mapJob(q, row);
 }
 
@@ -477,6 +477,9 @@ function claimJobQuery(q: Q, options: ClaimOptions) {
       lockedBy: workerId,
       lockedUntil: now + leaseMs,
       attempts: drizzleSql`${job.attempts} + 1`,
+      // Why: A job whose control plane died goes on where that one left the item, like a job that failed.
+      itemVersion: drizzleSql`CASE WHEN ${job.status} = 'running'
+        THEN ${itemVersionOf(drizzleSql`${job.payload}`)} ELSE ${job.itemVersion} END`,
     })
     .where(
       and(
@@ -649,8 +652,9 @@ export function* releaseJobKeySteps(q: Q, job: Job) {
   return (yield* updateLeasedSteps(q, job, { jobKey: null })) > 0;
 }
 
-export function* isJobCurrentSteps(q: Q, job: Job, now?: number) {
-  const current = yield* getJobSteps(q, job.id);
+/* Invariant: With `lock` nobody else claims the job before this transaction is over. Lock the item first. */
+export function* isJobCurrentSteps(q: Q, job: Job, now?: number, lock = false) {
+  const current = yield* getJobSteps(q, job.id, lock);
   return (
     current?.status === "running" &&
     (now === undefined || (current.lockedUntil ?? 0) > now) &&
@@ -775,7 +779,17 @@ export function extendJobLease(
 export function* parkLeasedJobSteps(
   q: Q,
   job: Job,
-  input: { runAt: number; payload: unknown; attempts: number; now: number },
+  input: {
+    runAt: number;
+    payload: unknown;
+    attempts: number;
+  } & (
+    | { now: number }
+    /* Why: The next claim can come before this handler has returned, and it must not look like the same one.
+     * Invariant: The caller has locked what the job works on, so a lease that ran out is good until somebody takes it.
+     */
+    | { renew: true }
+  ),
 ) {
   const { runAt } = q.t.job;
   const earlier = drizzleSql`LEAST(${runAt}, ${input.runAt})`;
@@ -787,14 +801,81 @@ export function* parkLeasedJobSteps(
         status: "pending",
         runAt: drizzleSql`CASE WHEN ${runAt} > ${job.runAt} THEN ${earlier} ELSE ${input.runAt} END`,
         attempts: Math.max(0, input.attempts),
+        ...("renew" in input ? { activationId: drizzleSql`nextval('job_activation_seq')` } : {}),
         lockedBy: null,
         lockedUntil: null,
         payload: input.payload,
         itemVersion: itemVersionOf(drizzleSql`${q.t.job.payload}`),
       },
-      gt(q.t.job.lockedUntil, input.now),
+      "now" in input ? gt(q.t.job.lockedUntil, input.now) : undefined,
     )) > 0
   );
+}
+
+/* Invariant: The holder goes on with another payload, also when it dies right after this. */
+export function* saveLeasedPayloadSteps(q: Q, job: Job, payload: unknown): Steps<boolean> {
+  return (yield* updateLeasedSteps(q, job, { payload })) > 0;
+}
+
+/* Invariant: Closes the job of one execution that the caller has locked, whoever holds the job. It needs no lease,
+ * because the end of an execution and the end of its job are one transaction.
+ */
+export function* closeExecutionJobSteps(q: Q, executionId: string, now: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ status: "done", finishedAt: now, lockedBy: null, lockedUntil: null })
+      .where(
+        and(
+          eq(job.jobKey, executionJobKey(executionId)),
+          inArray(job.status, ["pending", "running"]),
+        ),
+      ),
+  );
+}
+
+/* Invariant: The caller has locked the execution. A control plane that already has the job sees the new time itself. */
+export function* moveExecutionJobSteps(q: Q, executionId: string, runAt: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ runAt })
+      .where(and(eq(job.jobKey, executionJobKey(executionId)), eq(job.status, "pending"))),
+  );
+}
+
+/* Invariant: Takes this one job now, also before its time. Null while another control plane has it. */
+export function* claimExecutionJobSteps(
+  q: Q,
+  executionId: string,
+  now: number,
+  leaseMs = DEFAULT_LEASE_MS,
+): Steps<Job | null> {
+  const { job } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .update(job)
+      .set({
+        status: "running",
+        lockedBy: `paws:${randomUUID()}`,
+        lockedUntil: now + leaseMs,
+        attempts: drizzleSql`${job.attempts} + 1`,
+      })
+      .where(
+        and(
+          eq(job.jobKey, executionJobKey(executionId)),
+          or(eq(job.status, "pending"), and(eq(job.status, "running"), lte(job.lockedUntil, now))),
+        ),
+      )
+      .returning(),
+  );
+  return row === undefined ? null : mapJob(q, row);
+}
+
+export function executionJobKey(executionId: string): string {
+  return `execution:${executionId}`;
 }
 
 export async function parkLeasedJob(
@@ -836,24 +917,24 @@ export function* noteJobErrorSteps(q: Q, id: number, error: unknown) {
   );
 }
 
-export function* cancelLostStartSteps(q: Q, itemId: string, owner: string, now: number) {
+/* Why: A resume takes the place of what a control plane that is gone had claimed. */
+export function* cancelLostTurnJobsSteps(q: Q, itemId: string, now: number) {
   const { job } = q.t;
   yield* q.exec(
     q.orm
       .update(job)
       .set({
         status: "cancelled",
-        lastError: "owner_gone",
+        lastError: "control_plane_gone",
         lockedBy: null,
         lockedUntil: null,
         finishedAt: now,
       })
       .where(
         and(
-          eq(job.queue, JOB_KIND.start),
+          inArray(job.queue, [JOB_KIND.start, JOB_KIND.resume]),
           eq(job.status, "running"),
           eq(jobItemId(q), itemId),
-          drizzleSql`split_part(${job.lockedBy}, ':', 1) = ${owner}`,
         ),
       ),
   );

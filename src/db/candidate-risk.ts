@@ -60,14 +60,6 @@ export function* getCandidateRiskSteps(q: Q, itemId: string, head: string) {
   return row ? fromRow(q, row) : null;
 }
 
-export async function getCandidateRisk(
-  store: Db,
-  itemId: string,
-  head: string,
-): Promise<CandidateRisk | null> {
-  return store.run((q) => getCandidateRiskSteps(q, itemId, head));
-}
-
 export function* latestCandidateRiskSteps(q: Q, itemId: string) {
   const { candidateRisk } = q.t;
   const row = yield* q.one(

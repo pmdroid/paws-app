@@ -899,18 +899,6 @@ export function* reactivateIdleDrainedRunnerSteps(
   return true;
 }
 
-export function* runRunnerNameSteps(q: Q, runId: string) {
-  const { runner, runnerWork } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ name: runner.name })
-      .from(runnerWork)
-      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
-      .where(eq(runnerWork.runId, runId)),
-  );
-  return row?.name ?? null;
-}
-
 export function* runRunnerNamesSteps(q: Q, runIds: readonly string[]) {
   const { runner, runnerWork } = q.t;
   const rows = yield* q.all(
@@ -939,7 +927,18 @@ export async function runRunnerAvailability(
 }
 
 export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAvailability | null> {
-  const { runner, runnerWork } = q.t;
+  const { runnerWork } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ runnerId: runnerWork.runnerId })
+      .from(runnerWork)
+      .where(eq(runnerWork.runId, runId)),
+  );
+  return row ? yield* runnerAvailabilitySteps(q, row.runnerId) : null;
+}
+
+export function* runnerAvailabilitySteps(q: Q, runnerId: string): Steps<RunnerAvailability | null> {
+  const { runner } = q.t;
   const row = yield* q.one(
     q.orm
       .select({
@@ -949,9 +948,8 @@ export function* runRunnerAvailabilitySteps(q: Q, runId: string): Steps<RunnerAv
         revokedAt: runner.revokedAt,
         lastSeenAt: runner.lastSeenAt,
       })
-      .from(runnerWork)
-      .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
-      .where(eq(runnerWork.runId, runId)),
+      .from(runner)
+      .where(eq(runner.id, runnerId)),
   );
   if (!row) return null;
   const { revokedAt, ...availability } = row;
@@ -1042,34 +1040,6 @@ export function* runnerStandingSteps(q: Q, runnerId: string) {
       .where(eq(runner.id, runnerId)),
   );
   return row ?? null;
-}
-
-export function* runnerOwnerSteps(q: Q, runnerId: string) {
-  const { runner } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ workspaceId: runner.workspaceId, userId: runner.ownerUserId })
-      .from(runner)
-      .where(eq(runner.id, runnerId)),
-  );
-  return row ?? null;
-}
-
-export function* recentRunnersSteps(q: Q, seenAfter: number) {
-  const { runner } = q.t;
-  return yield* q.all(
-    q.orm
-      .select({ id: runner.id, workspaceId: runner.workspaceId })
-      .from(runner)
-      .where(
-        and(
-          eq(runner.status, "active"),
-          isNull(runner.revokedAt),
-          gt(runner.lastSeenAt, seenAfter),
-        ),
-      )
-      .orderBy(desc(runner.lastSeenAt), runner.id),
-  );
 }
 
 export type UsableRunner = {
@@ -1230,17 +1200,6 @@ export function* lastSuccessfulImplementationSteps(q: Q, itemId: string) {
       )
       .orderBy(desc(u.endedAt), usageNewest(q))
       .limit(1),
-  );
-  return row ?? null;
-}
-
-export function* runnerAgentQuotaSteps(q: Q, runnerId: string, agent: string) {
-  const { runnerAgentPolicy: p } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ cooldownUntil: p.cooldownUntil, quotaState: p.quotaState })
-      .from(p)
-      .where(and(eq(p.runnerId, runnerId), eq(p.agent, agent))),
   );
   return row ?? null;
 }
@@ -1447,18 +1406,6 @@ export function* recordRunnerSignInsSteps(
       .set({ signInsLeft: [...left], signInsAt: at })
       .where(eq(r.id, runnerId)),
   );
-}
-
-export function* runnerNameAndOwnerSteps(q: Q, id: string) {
-  const { runner: r, workspaceUser: u } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ name: r.name, ownerName: u.name })
-      .from(r)
-      .leftJoin(u, eq(u.id, r.ownerUserId))
-      .where(eq(r.id, id)),
-  );
-  return row ?? null;
 }
 
 export function* enabledRunnerIdsSteps(q: Q) {

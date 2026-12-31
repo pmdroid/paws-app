@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import {
   boundPlacementAccounts,
   boundHeartbeat,
@@ -165,7 +166,10 @@ async function fixture() {
           teardownConfirmedAt: clock,
         }),
       );
-    const attempt = backend.forItem(id)({
+    const attempt = followTurn(
+      backend,
+      id,
+    )({
       profile: { agent: "codex", model: "model" },
       role: "implementer",
       itemId: id,

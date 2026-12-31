@@ -5,7 +5,6 @@ import { FakeClock, JOB_KIND } from "../core";
 import {
   JobLoop,
   mergeWaitsSteps,
-  beginMergeCall,
   mergeCallInFlight,
   bindWorkItemRepository,
   claimNextJob,
@@ -44,6 +43,7 @@ import {
 import { questionEffects } from "./question-effects";
 import { worktreeBranch } from "./sources";
 import { tempStore } from "../../test/pglite";
+import { beginMergeCall } from "../../test/merge-calls";
 
 const opened: (() => Promise<void>)[] = [];
 

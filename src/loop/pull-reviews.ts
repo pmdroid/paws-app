@@ -26,6 +26,7 @@ import {
 import type { StoredReviewFinding } from "../closeout";
 import { feedbackSeenSteps } from "./feedback-seen";
 import { feedbackNoticeSteps } from "./fix-round-notice";
+import type { QueueEntry } from "../plugins";
 import { askSteps, restartSteps } from "./operations";
 import {
   commentDigest,
@@ -117,13 +118,10 @@ export function* itemForBranchSteps(
   return null;
 }
 
-/* Why: What the code host said about taking a change out of its merge queue. */
-type LeftMergeQueue = "left" | "not_queued" | "merged" | "closed";
-
 export type PullReviewCapabilities = {
   now(): number;
   busy(item: WorkItemRecord): Promise<boolean>;
-  leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<LeftMergeQueue>;
+  leaveMergeQueue(item: WorkItemRecord, pullNumber: number): Promise<QueueEntry["state"]>;
   pullHead(item: WorkItemRecord, pullNumber: number): Promise<string | null>;
   threads(item: WorkItemRecord, pullNumber: number): Promise<OpenThreads>;
   pullConflict?(item: WorkItemRecord, pullNumber: number): Promise<PullConflict | null>;
@@ -169,6 +167,7 @@ export async function handlePullReview(
   }
   if (item.state === "merge_queue") {
     const queue = await caps.leaveMergeQueue(item, review.pullNumber);
+    if (queue === "queued") return "wait";
     if (queue === "merged" || queue === "closed") {
       await store.run((q) => settlePullReviewSteps(q, reviewId, "dropped", caps.now()));
       return "dropped";

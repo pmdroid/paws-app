@@ -976,7 +976,7 @@ export async function readAlerts(
         id: `issue_vm_delete_failing:${id}`,
         severity: "warning",
         title: `${provider} issue VM ${id} could not be deleted and may still cost money`,
-        detail: `The VM for ${itemId}: Paws released its item and budget place after the delete failed ${deleteFailures} times, and keeps retrying. The VM may still exist at ${provider} and cost money.${failure ? ` Last error: ${failure}` : ""}`,
+        detail: `The VM for ${itemId ?? "a workflow"}: Paws released its ${itemId ? "item and " : ""}budget place after the delete failed ${deleteFailures} times, and keeps retrying. The VM may still exist at ${provider} and cost money.${failure ? ` Last error: ${failure}` : ""}`,
         since: releasedAt ?? stateAt,
       }),
     ),

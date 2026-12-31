@@ -162,7 +162,9 @@ function journeyBase(
         step: lastFrom(item),
         tone: "failed",
         headline: "Stopped",
-        reason: "Execution stopped with nothing to ask.",
+        reason:
+          item.timeline?.findLast(({ event }) => event === "pause" || event === "cancel")?.reason ??
+          "Execution stopped with nothing to ask.",
       };
     case "awaiting_input":
     case "needs_human":

@@ -4,7 +4,6 @@ export {
   createFakeCheckRuns,
   createFakeGitData,
   createFakeMergeQueue,
-  createFakePullRequestArtifactAttachments,
   createFakePullRequestArtifacts,
   createFakeReviewThreads,
   createFetchGitHubClient,
@@ -23,7 +22,6 @@ export {
   type FakeReviewThread,
   type GitHubBinding,
   type GitHubClient,
-  uploadPullRequestArtifactAttachment,
 } from "../packages/plugin-github/src/github";
 export { memberGitHubCommit } from "../packages/plugin-github/src/helpers";
 export {

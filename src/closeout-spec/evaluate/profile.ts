@@ -14,7 +14,6 @@ export type CloseoutRoute = {
 export type RoutedChange = {
   paths: readonly string[] | null | undefined;
   lines: number | undefined;
-  baseHighRiskGlobs: readonly string[] | undefined;
 };
 
 export const PROFILE_KEPT_ALL_CODE = "profile-skipped-nothing";
@@ -63,10 +62,10 @@ export function applyProfile<
 }
 
 function unfit(route: CloseoutRoute, change: RoutedChange): string | undefined {
-  const { paths, lines, baseHighRiskGlobs } = change;
-  if (paths == null || lines === undefined || baseHighRiskGlobs === undefined)
+  const { paths, lines } = change;
+  if (paths == null || lines === undefined)
     return "The changed files could not be compared with the route.";
-  const fit = routeFits(route, { paths, lines }, [...route.highRiskGlobs, ...baseHighRiskGlobs]);
+  const fit = routeFits(route, { paths, lines }, route.highRiskGlobs);
   return fit.fits ? undefined : fit.reason;
 }
 

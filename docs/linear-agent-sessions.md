@@ -1,6 +1,6 @@
 # Follow work in Linear
 
-Delegate an issue to the Paws app after [setting up your workspace](workspace-access.md). Use [repository selection](repository-selection.md) to choose where it runs.
+Delegate an issue to the Paws app after [setting up your workspace](workspace-access.md). Use [repository selection](repository-selection.md) to choose where it runs, and an [issue flow](issue-flows.md) to choose what happens with it, such as asking a person before the agent starts.
 
 Each issue has its own agent session. A parent issue's sub-issues run in dependency order, with a session for each one. Follow the session for progress, questions, results and the pull request link. The dashboard's issue page shows the work history and current run.
 

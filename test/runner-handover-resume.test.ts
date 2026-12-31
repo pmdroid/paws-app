@@ -1,3 +1,5 @@
+import { followTurn } from "./followed-turn";
+import { checksSender, type SentChecks } from "./checks-sender";
 import { runnerAgentRules } from "../src/plugins";
 import { boundHeartbeat, boundAccountSteps } from "./bound-runner-account";
 import { answeredCandidate } from "./published-candidate";
@@ -14,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { AgentProfile } from "../src/config";
 import { inferenceModels } from "./inference-catalogue";
 import { JOB_KIND, PawsShutdown, RunnerCapacityWait } from "../src/core";
@@ -23,9 +25,7 @@ import { setJournalSink } from "../src/journal";
 import { createAgentSessions, createFakeAgentSessionObjects } from "../src/agent-sessions";
 import {
   bindAgentAccount,
-  bindingAccountHealthSteps,
   createAgentAccount,
-  removeAgentAccount,
   beginImplementRun,
   bindLinearSessionTask,
   bindWorkItemRepository,
@@ -40,6 +40,7 @@ import {
   putWorkspaceUser,
   recordAccountObservation,
   recordLinearInstallation,
+  setCurrentRun,
   type Db,
   type Q,
 } from "../src/db";
@@ -494,55 +495,49 @@ async function setup() {
       | "answered"
       | "open"
       | "stale"
-      | "waiting"
       | ((request: { question: string }, signal: AbortSignal) => Promise<{ answer: string }>),
     hostTools?: RunAgentOptions["hostTools"],
     addRepositories?: true,
   ) {
     const stop = new AbortController();
-    const running = backend
-      .forItem(record.id)({
-        profile: { agent: "claude", model: "model" },
-        role: "implementer",
-        itemId: `display-${record.id}`,
-        runId: record.runId,
-        prompt: "Implement fixture",
-        worktreePath: join(root, "workspace"),
-        pawsRoot: root,
-        networkGit: async () => "",
-        signal: stop.signal,
-        ...(hostTools ? { hostTools } : {}),
-        ...(addRepositories ? { addRepositories } : {}),
-        ...(question
-          ? {
-              askTeam: {
-                async ask(request: { question: string }) {
-                  if (question === "stale") throw new Error("Question owner is stale");
-                  if (question === "waiting")
-                    return await new Promise<never>((_, reject) =>
-                      stop.signal.addEventListener("abort", () => reject(stop.signal.reason), {
-                        once: true,
-                      }),
-                    );
-                  if (typeof question === "function") return question(request, stop.signal);
-                  await insertQuestion(db, {
-                    itemId: record.id,
-                    runId: record.runId,
-                    sessionId: `session-${record.id}`,
-                    body: request.question,
-                    status: question,
-                    ...(question === "answered" ? { answer: "Use the default." } : {}),
-                  });
-                  return { answer: "Use the default." };
-                },
+    const running = followTurn(
+      backend,
+      record.id,
+    )({
+      profile: { agent: "claude", model: "model" },
+      role: "implementer",
+      itemId: `display-${record.id}`,
+      runId: record.runId,
+      prompt: "Implement fixture",
+      worktreePath: join(root, "workspace"),
+      pawsRoot: root,
+      networkGit: async () => "",
+      signal: stop.signal,
+      ...(hostTools ? { hostTools } : {}),
+      ...(addRepositories ? { addRepositories } : {}),
+      ...(question
+        ? {
+            askTeam: {
+              async ask(request: { question: string }) {
+                if (question === "stale") throw new Error("Question owner is stale");
+                if (typeof question === "function") return question(request, stop.signal);
+                await insertQuestion(db, {
+                  itemId: record.id,
+                  runId: record.runId,
+                  sessionId: `session-${record.id}`,
+                  body: request.question,
+                  status: question,
+                  ...(question === "answered" ? { answer: "Use the default." } : {}),
+                });
+                return { answer: "Use the default." };
               },
-            }
-          : {}),
-        onEvent(event) {
-          if (event.type === "progress") notices.push(event.text);
-        },
-      })
-      .catch((error: unknown) => error);
+            },
+          }
+        : {}),
+      onEvent(event) {
+        if (event.type === "progress") notices.push(event.text);
+      },
+    }).catch((error: unknown) => error);
     turns.add({ stop, running });
     return { running, stop };
   }
@@ -726,42 +721,6 @@ test("a handed-over session continues on the second runner from its WIP commit, 
   expect(notices.some((notice) => notice.startsWith("Waiting"))).toBe(false);
 });
 
-test("a reviewer after a moved session never carries the implementer's native session", async () => {
-  const { runners } = context;
-  const { record, wip, running } = await context.handOverTurn();
-  const onB = (await context.next(runners.b)) as RunCommand;
-  expect(onB.restoreSession).toBeDefined();
-  await context.events(onB, runners.b, [{ type: "session_restore", restored: true }]);
-  await context.submit(onB, runners.b, { candidateSha: wip });
-  await running;
-  const stop = new AbortController();
-  const reviewing = context.backend
-    .forItem(record.id)({
-      profile: { agent: "claude", model: "other" },
-      role: "reviewer",
-      readOnly: true,
-      itemId: `display-${record.id}`,
-      runId: `rev-${record.id}-1`,
-      prompt: "Review fixture",
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      signal: stop.signal,
-    })
-    .catch((error: unknown) => {
-      console.error(error);
-      return error;
-    });
-  let review: RunnerCommand | null = null;
-  for (let index = 0; index < 50 && !review; index++)
-    review = (await context.next(runners.a, 20)) ?? (await context.next(runners.b, 20)) ?? null;
-  stop.abort();
-  await reviewing;
-  for (const runner of [runners.a, runners.b]) while (await context.next(runner, 20));
-  expect(review?.type).toBe("review");
-  expect(review).not.toHaveProperty("restoreSession");
-  expect(review).not.toHaveProperty("resumeSessionId");
-});
-
 test("with no eligible runner the session waits quietly and moves when one fits", async () => {
   const { db, runners } = context;
   const { onA, wip, notices, running } = await context.handOverTurn(() =>
@@ -919,33 +878,37 @@ test("a question that cannot be asked keeps the turn's work as a WIP commit befo
   expect((await getWorkItem(db, record.id))?.checkpoint?.wipCommit).toBe(wip);
 });
 
-test("a Paws shutdown while the run waits on its question keeps the turn's work before the cancel", async () => {
+test("a Paws shutdown after the agent asked leaves its turn alone, and the next control plane takes the answer", async () => {
   const { db, runners } = context;
   const record = await context.item();
   await setRunner(db, runners.b, { status: "paused" });
-  const { running, stop } = context.turn(record, [], "waiting");
+  const ask = async (request: { question: string }) => {
+    await insertQuestion(db, {
+      itemId: record.id,
+      runId: record.runId,
+      sessionId: record.sessionKey,
+      body: request.question,
+      status: "open",
+    });
+    return { answer: "Question posted to the team. End your turn now." };
+  };
+  const { running, stop } = context.turn(record, [], ask);
   const onA = (await context.next(runners.a)) as RunCommand;
   await context.events(onA, runners.a, [
     { type: "question", text: "Which delimiter?", options: [] },
   ]);
-  await until(() =>
-    db.run((q) =>
-      q.one(
-        q.orm
-          .select({ runId: q.t.runnerWork.runId })
-          .from(q.t.runnerWork)
-          .where(and(eq(q.t.runnerWork.runId, onA.runId), gt(q.t.runnerWork.consumedSequence, 0))),
-      ),
-    ),
-  );
+  await until(() => openedQuestion(db, record.runId));
+  await until(() => context.results.answered(onA.runId, onA.generation, 1));
   await setWorkItem(db, record.id, { state: "awaiting_input" });
   stop.abort(new PawsShutdown());
-  expect(await context.next(runners.a)).toMatchObject({ type: "checkpoint", runId: onA.runId });
+  await running;
+  expect(await context.next(runners.a, 50)).toBeNull();
   const wip = "b".repeat(40);
   await context.events(onA, runners.a, [{ type: "checkpoint", reason: "stop", sha: wip }]);
-  expect(await context.next(runners.a)).toMatchObject({ type: "cancel", runId: onA.runId });
-  await running;
+  await context.submit(onA, runners.a, { candidateSha: context.base });
+  expect(await context.turn(record, [], ask).running).toMatchObject({ stopReason: "end_turn" });
   expect((await getWorkItem(db, record.id))?.checkpoint?.wipCommit).toBe(wip);
+  expect(await openedQuestion(db, record.runId)).toBeTruthy();
 });
 
 test("after a restart the handed-over run still avoids the runner it left and waits", async () => {
@@ -984,47 +947,24 @@ test("a checks command after a handover waits for a busy runner's slot and recor
     q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
   );
   await setWorkItem(db, record.id, { state: "verifying" });
-  const checksRunId = `checks-command-${record.id}-1`;
-  const checks = (signal: AbortSignal) =>
-    context.backend
-      .forItem(record.id)({
-        profile: { agent: "claude", model: null },
-        role: "implementer",
-        itemId: `display-${record.id}`,
-        runId: checksRunId,
-        prompt: "",
-        checksCommand: { rulecheckMode: "shadow" },
-        checkpoint: false,
-        mainSha: context.base,
-        worktreePath: join(context.root, "workspace"),
-        pawsRoot: context.root,
-        networkGit: async () => "",
-        signal,
-      })
-      .catch((error: unknown) => error);
-  expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
+  const ask = await checksSender({ store: db, work: () => context.work, now: () => context.now });
+  const checks = await ask(record.id, { base: context.base, head: context.base });
+  const waiting = { state: "waiting", reason: "Waiting for a free slot on runner A" };
+  expect(await checks.try()).toMatchObject(waiting);
 
   await setRunner(db, runners.a, { status: "paused" });
-  expect(await checks(new AbortController().signal)).toBeInstanceOf(RunnerCapacityWait);
+  expect(await checks.try()).toMatchObject({ state: "waiting" });
   await setRunner(db, runners.a, { status: "active" });
   await context.submit(onA, runners.a, { candidateSha: context.base });
   expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
   await endRun(db, other.runId);
-  const placed = checks(new AbortController().signal);
-  let command = await context.next(runners.a);
-  while (command?.type !== "checks") command = await context.next(runners.a);
-  expect(command).toMatchObject({ type: "checks", runId: record.runId });
-
-  await context.submit(command as unknown as RunCommand, runners.a, {});
-  expect(await placed).toMatchObject({ stopReason: "end_turn" });
+  await checksOn(runners.a, checks);
+  expect((await getWorkItem(db, record.id))?.currentRunId).toBe(record.runId);
 });
 
 async function sizedChecks(
   sizes: { a: number; b: number },
-  body: (
-    record: Awaited<ReturnType<typeof context.item>>,
-    checks: () => Promise<unknown>,
-  ) => Promise<void>,
+  body: (record: Awaited<ReturnType<typeof context.item>>, checks: SentChecks) => Promise<void>,
 ) {
   const { db, runners } = context;
   const setHost = (runnerId: string, cpuCount: number | null) =>
@@ -1041,24 +981,9 @@ async function sizedChecks(
   await setHost(runners.a, sizes.a);
   await setHost(runners.b, sizes.b);
   await setWorkItem(db, record.id, { state: "verifying" });
-  const checks = () =>
-    context.backend
-      .forItem(record.id)({
-        profile: { agent: "claude", model: null },
-        role: "implementer",
-        itemId: `display-${record.id}`,
-        runId: `checks-command-${record.id}-sized`,
-        prompt: "",
-        checksCommand: { rulecheckMode: "shadow" },
-        testNeed: async () => ({ checks: ["test"], cpus: 4, memoryGb: 8 }),
-        checkpoint: false,
-        mainSha: context.base,
-        worktreePath: join(context.root, "workspace"),
-        pawsRoot: context.root,
-        networkGit: async () => "",
-        signal: new AbortController().signal,
-      })
-      .catch((error: unknown) => error);
+  const ask = await checksSender({ store: db, work: () => context.work, now: () => context.now });
+  const need = { checks: ["test"], cpus: 4, memoryGb: 8 };
+  const checks = await ask(record.id, { base: context.base, head: context.base }, { need });
   try {
     await body(record, checks);
   } finally {
@@ -1073,12 +998,12 @@ async function nextChecks(runnerId: string) {
   return command as unknown as RunCommand;
 }
 
-async function checksOn(runnerId: string, runId: string, placed: Promise<unknown>) {
-  const command = await Promise.race([nextChecks(runnerId), placed]);
-  expect(command).toMatchObject({ type: "checks", runId });
-  await context.submit(command as RunCommand, runnerId, {});
-  expect(await placed).toMatchObject({ stopReason: "end_turn" });
-  return command as RunCommand;
+async function checksOn(runnerId: string, checks: SentChecks) {
+  expect(await checks.try()).toMatchObject({ state: "away" });
+  const command = await nextChecks(runnerId);
+  await context.submit(command, runnerId, {});
+  expect(await checks.read()).toMatchObject({ state: "done" });
+  return command;
 }
 
 test("a checks command on a runner too small for the test check waits for and runs on one that fits", async () => {
@@ -1093,16 +1018,14 @@ test("a checks command on a runner too small for the test check waits for and ru
     await db.run((q) =>
       q.exec(q.orm.update(q.t.run).set({ status: "active" }).where(eq(q.t.run.id, record.runId))),
     );
-    const waited = await checks();
-    expect(waited).toBeInstanceOf(RunnerCapacityWait);
-    expect((waited as RunnerCapacityWait).runnerIds).toEqual(
-      expect.arrayContaining([runners.a, runners.b]),
-    );
+    const { state, reason } = await checks.try();
+    expect(state).toBe("waiting");
+    expect(reason).toBe("Waiting for a free slot on runner B");
     expect(await context.next(runners.a, 1)).toBeNull();
     await context.submit(onB, runners.b, { candidateSha: context.base });
     expect(await busy.running).toMatchObject({ stopReason: "end_turn" });
     await endRun(db, other.runId);
-    await checksOn(runners.b, record.runId, checks());
+    await checksOn(runners.b, checks);
   });
 });
 
@@ -1124,7 +1047,7 @@ test("a checks command moved for test capacity leaves the scheduler slot and the
           }),
         ),
       );
-      const { id } = await checksOn(runners.b, record.runId, checks());
+      const { id } = await checksOn(runners.b, checks);
       const row = await db.run((q) =>
         q.one(q.orm.select().from(q.t.job).where(eq(q.t.job.id, jobId))),
       );
@@ -1164,8 +1087,8 @@ test.each([
   const lines: string[] = [];
   const restore = setJournalSink((line) => lines.push(line));
   try {
-    await sizedChecks({ a: b === 16 ? 16 : 4, b }, async (record, checks) => {
-      await checksOn(context.runners.a, record.runId, checks());
+    await sizedChecks({ a: b === 16 ? 16 : 4, b }, async (_record, checks) => {
+      await checksOn(context.runners.a, checks);
     });
     expect(lines.filter((line) => line.includes("Closeout check test needs"))).toEqual(
       largest
@@ -1436,23 +1359,22 @@ test("different text while a question is open still fails as overlapping questio
   const { runners } = context;
   const record = await context.item();
   await setRunner(context.db, runners.b, { status: "paused" });
-  let release!: (answer: { answer: string }) => void;
-  const turn = context.turn(
-    record,
-    [],
-    async (_, signal) =>
-      new Promise((resolve, reject) => {
-        release = resolve;
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      }),
-  );
+  const turn = context.turn(record, [], async (request) => {
+    await insertQuestion(context.db, {
+      itemId: record.id,
+      runId: record.runId,
+      sessionId: record.sessionKey,
+      body: request.question,
+      status: "open",
+    });
+    return { answer: "Question posted" };
+  });
   const command = (await context.next(runners.a)) as RunCommand;
   await context.events(command, runners.a, [
     { type: "question", text: "Which delimiter?", options: [] },
     { type: "question", text: "Which encoding?", options: [] },
   ]);
   expect(await context.next(runners.a)).toMatchObject({ type: "cancel" });
-  release({ answer: "Unused after cancellation" });
   expect(String(await turn.running)).toContain("overlapping questions");
 });
 
@@ -1510,8 +1432,8 @@ test("a replay attaches to a question already stored by an earlier attachment", 
 });
 
 for (const [owner, change] of [
-  ["is cancelled", { cancelRequested: 1 }],
-  ["has no current run", { currentRunId: null }],
+  ["is cancelled", (db: Db, id: string) => setWorkItem(db, id, { cancelRequested: 1 })],
+  ["has no current run", (db: Db, id: string) => setCurrentRun(db, id, null, context.now)],
 ] as const) {
   test(`a replay gets no answer when the item ${owner}, before or after attaching`, async () => {
     for (const whileAttached of [false, true]) {
@@ -1526,12 +1448,16 @@ for (const [owner, change] of [
         status: "open",
       });
       let asks = 0;
-      const turn = context.turn(record, [], async () => {
+      const turn = context.turn(record, [], async (request) => {
+        const { id: itemId, runId, sessionKey: sessionId } = record;
+        await db.transaction((q) =>
+          askSteps(q, { itemId, runId, sessionId }, "agent", request.question),
+        );
         asks++;
         return { answer: "Never asked." };
       });
       const command = (await context.next(runners.a)) as RunCommand;
-      const stale = () => setWorkItem(db, record.id, change);
+      const stale = () => change(db, record.id);
       await context.events(command, runners.a, [
         { type: "question", text: "Which delimiter?", options: [] },
       ]);
@@ -1575,38 +1501,12 @@ test("a replay fails as stale when the open question belongs to an earlier sessi
   expect(await questionAnswers(db, record.runId)).toEqual([]);
 });
 
-function startReview(record: { id: string }, attempt: number) {
-  const stop = new AbortController();
-  const running = context.backend
-    .forItem(record.id)({
-      profile: { agent: "claude", model: "other" },
-      role: "reviewer",
-      readOnly: true,
-      itemId: `display-${record.id}`,
-      runId: `rev-${record.id}-${attempt}`,
-      prompt: "Review fixture",
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      signal: stop.signal,
-    })
-    .catch((error: unknown) => error);
-  return { stop, running };
-}
-
 async function liveBinding(runnerId: string) {
   const binding = (await listAgentBindings(context.db, context.workspaceId)).find(
     (row) => row.runnerId === runnerId && row.removedAt === null,
   )!;
   context.accountBindings.add(binding.id);
   return { accountId: binding.accountId, bindingId: binding.id };
-}
-
-async function nextReview(runnerId: string) {
-  for (let index = 0; index < 50; index++) {
-    const command = await context.next(runnerId, 20);
-    if (command?.type === "review") return command;
-  }
-  return undefined;
 }
 
 function toolchainQuestionResult(command: RunCommand, candidateSha: string) {
@@ -1688,84 +1588,6 @@ test("a candidate without the agent is refused when the turn did not end on a qu
   ).rejects.toThrow("Runner result command binding is invalid.");
 });
 
-test("a review after the session's account was removed starts fresh on the remaining account", async () => {
-  const { db, runners } = context;
-  const record = await context.item();
-  await setRunner(db, runners.b, { status: "paused" });
-  const implementing = context.turn(record, []);
-  const onA = (await context.next(runners.a)) as RunCommand;
-  await context.submit(onA, runners.a, { candidateSha: context.base });
-  await implementing.running;
-  await setRunner(db, runners.b, { status: "active" });
-  const removed = await liveBinding(runners.a);
-  await removeAgentAccount(db, {
-    workspaceId: context.workspaceId,
-    accountId: removed.accountId,
-    now: context.now,
-  });
-  await bindFixtureAccounts(db, runners.b, "claude");
-  const remaining = await liveBinding(runners.b);
-  await context.work.heartbeat(runners.b);
-  const { stop, running } = startReview(record, 1);
-  const onB = await nextReview(runners.b);
-  stop.abort();
-  await running;
-  expect(onB).toBeDefined();
-  expect(onB?.account?.bindingId).toBe(remaining.bindingId);
-  expect(onB).not.toHaveProperty("resumeSessionId");
-  expect(onB).not.toHaveProperty("restoreSession");
-});
-
-test("a review that reports Not logged in marks its binding auth-required and moves to the other runner", async () => {
-  const { db, runners } = context;
-  const record = await context.item();
-  const signedOut = await liveBinding(runners.a);
-  await liveBinding(runners.b);
-  await setRunner(db, runners.b, { status: "paused" });
-  const { stop, running } = startReview(record, 1);
-  const onA = await nextReview(runners.a);
-  expect(onA).toBeDefined();
-  await setRunner(db, runners.b, { status: "active" });
-  await context.results.submit({
-    runnerId: runners.a,
-    runId: onA!.runId,
-    generation: onA!.generation,
-    token: (
-      await context.work.issueGrant({
-        runnerId: runners.a,
-        runId: onA!.runId,
-        commandId: onA!.id,
-        generation: onA!.generation,
-      })
-    ).token,
-    result: {
-      executionId: workspaceId(),
-      commandId: onA!.id,
-      account: onA!.account,
-      role: "reviewer",
-      stopReason: "error",
-      errorMessage:
-        "/opt/paws-runner/bin/claude -p --resume exited 1: Not logged in · Please run /login",
-      timedOut: false,
-      cancelled: false,
-      authRequired: false,
-      agentExited: true,
-    },
-  });
-  const onB = await nextReview(runners.b);
-  stop.abort();
-  await running;
-  expect(onB).toBeDefined();
-  expect(onB?.account?.bindingId).not.toBe(signedOut.bindingId);
-  const health = await db.run((q) => bindingAccountHealthSteps(q, signedOut.bindingId));
-  expect(health.map((row) => row.state)).toContain("auth_required");
-  await removeAgentAccount(db, {
-    workspaceId: context.workspaceId,
-    accountId: signedOut.accountId,
-    now: context.now,
-  });
-});
-
 // Why: A signed-in plan pays before a key, so every Claude account of the owner changes with it.
 function setAccounts(values: Partial<Q["t"]["agentAccount"]["$inferInsert"]>) {
   return context.db.run((q) =>
@@ -1778,22 +1600,23 @@ async function firstJob(profile: AgentProfile, notices: string[] = []) {
   const record = await context.item();
   await setRunner(context.db, runners.b, { status: "paused" });
   const stop = new AbortController();
-  const running = context.backend
-    .forItem(record.id)({
-      profile,
-      role: "implementer",
-      itemId: `display-${record.id}`,
-      runId: record.runId,
-      prompt: "Implement fixture",
-      worktreePath: join(context.root, "workspace"),
-      pawsRoot: context.root,
-      networkGit: async () => "",
-      signal: stop.signal,
-      onEvent(event) {
-        if (event.type === "progress") notices.push(event.text);
-      },
-    })
-    .catch((error: unknown) => error);
+  const running = followTurn(
+    context.backend,
+    record.id,
+  )({
+    profile,
+    role: "implementer",
+    itemId: `display-${record.id}`,
+    runId: record.runId,
+    prompt: "Implement fixture",
+    worktreePath: join(context.root, "workspace"),
+    pawsRoot: context.root,
+    networkGit: async () => "",
+    signal: stop.signal,
+    onEvent(event) {
+      if (event.type === "progress") notices.push(event.text);
+    },
+  }).catch((error: unknown) => error);
   // Why: This test holds no real key, so a stand-in takes the place of the stored one.
   const job = (await context.next(runners.a, Infinity, {
     version: 1,

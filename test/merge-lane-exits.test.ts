@@ -5,10 +5,8 @@ import { askSteps } from "../src/loop";
 import {
   applyWorkCommand,
   applyWorkItemEvent,
-  beginMergeCall,
   completeMergedItem,
   drainCommands,
-  endMergeCall,
   enqueueJob,
   getWorkItem,
   insertQueuedItem,
@@ -21,6 +19,7 @@ import {
   submitCommand,
 } from "../src/db";
 import { tempStore } from "./pglite";
+import { beginMergeCall, endMergeCall } from "./merge-calls";
 
 async function setup() {
   const { db, close } = await tempStore();

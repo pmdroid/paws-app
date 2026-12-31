@@ -5,7 +5,8 @@ import { jsonText } from "./json-text";
 import { lastRunCandidateSteps, PUBLISH_BUNDLE_JOB, publishBundleJobKey } from "./run-bundles";
 import { runnerLeaseCutoff } from "./runner-lease";
 import { runnerResultForCommandSteps } from "./runner-results";
-import { closeRunnerTurnWaitSteps } from "./runner-turn-waits";
+import { runnerWorkAssignmentSteps } from "./runner-work";
+import { endTurnSteps, lockOpenTurnSteps } from "./turn-executions";
 import { workspaceMemberUsableWhere } from "./workspace";
 
 export function* runnerNameSteps(q: Q, runnerId: string): Steps<string | null> {
@@ -80,24 +81,6 @@ export function* runnerLoadSteps(
   return row && row.load1 !== null && row.cpuCount !== null
     ? { name: row.name, load1: row.load1, cpuCount: row.cpuCount }
     : null;
-}
-
-export function* runnerOnlineSteps(q: Q, runnerId: string, seenAfter: number): Steps<boolean> {
-  const { runner } = q.t;
-  const row = yield* q.one(
-    q.orm
-      .select({ one: sql`1` })
-      .from(runner)
-      .where(
-        and(
-          eq(runner.id, runnerId),
-          eq(runner.status, "active"),
-          isNull(runner.revokedAt),
-          gt(runner.lastSeenAt, seenAfter),
-        ),
-      ),
-  );
-  return row !== undefined;
 }
 
 export function* leasedRunnerWorkCommandSteps(q: Q, runId: string, leaseCutoff: number) {
@@ -381,8 +364,10 @@ export function* endLostRunnerWorkSteps(
   generation: number,
   at: number,
   recover = true,
+  reason = "The runner lost the work.",
 ): Steps<boolean> {
   if (recover && (yield* awaitLostPublicationSteps(q, runId, generation, at))) return true;
+  const turn = yield* lockOpenTurnSteps(q, runId);
   const { runnerWork: work, runnerWorkGrant: grant } = q.t;
   yield* q.exec(
     q.orm
@@ -390,8 +375,9 @@ export function* endLostRunnerWorkSteps(
       .set({ endedAt: at, lostAt: sql`COALESCE(${work.lostAt}, ${at})` })
       .where(and(eq(work.runId, runId), eq(work.generation, generation), isNull(work.endedAt))),
   );
-  yield* closeRunnerTurnWaitSteps(q, runId, generation, "cancelled", "Runner work was lost", at);
   yield* q.exec(q.orm.delete(grant).where(eq(grant.runId, runId)));
+  if ((yield* runnerWorkAssignmentSteps(q, runId))?.generation === generation)
+    yield* endTurnSteps(q, turn, { failed: reason }, at);
   return false;
 }
 

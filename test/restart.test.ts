@@ -6,7 +6,6 @@ import {
   getWorkItem,
   insertQueuedItem,
   putWorkspaceUser,
-  runOwner,
   type Db,
 } from "../src/db";
 import { createShutdown, handleRestart, startAgain, watchForRestart } from "../src/restart";
@@ -138,7 +137,7 @@ test("every process on the database restarts with the new plugin, and running wo
   expect((await listing()).needsRestart).toBe(true);
   const now = Date.now();
   await insertQueuedItem(db, { id: "acme-1", sessionKey: "acme-1-session", now });
-  const { run } = await beginImplementRun(db, "acme-1", now, {
+  await beginImplementRun(db, "acme-1", now, {
     phase: "running",
     wipCommit: "wip",
     turn: 1,
@@ -163,7 +162,6 @@ test("every process on the database restarts with the new plugin, and running wo
     plugins: [{ version: "1.1.0", state: "running" }],
   });
   expect((await getWorkItem(db, "acme-1"))!.state).not.toBe("needs_human");
-  expect(before.live).not.toContain((await runOwner(db, run.id)) ?? "");
   expect(worker.said()).toContain("another process of this Paws was asked to");
   for (const { proc } of [web, worker]) {
     proc.kill("SIGTERM");

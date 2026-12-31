@@ -53,6 +53,7 @@ import {
   type RunnerRebase,
 } from "../../src/merge/advance";
 import type { CodeHost } from "../../src/plugins";
+import { joinFakeWorkspaceSteps } from "../fake-workspace";
 import type { RiskApproval } from "../../src/merge/mergeable";
 import { gitHubRepository } from "../../packages/plugin-github/src/host";
 import { mergePublication, mergePull } from "../../src/loop/merge-host";
@@ -215,10 +216,12 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     packages: [] as string[],
     risk: (_head: string): RiskApproval => "not_required",
     riskAsked: [] as string[],
+    sameRiskRules: () => true,
     lanes: new Map<string, string>(),
     parallel: 1,
     blockedBy: new Map<string, string[]>(),
     handMerged: new Map<number, string>(),
+    closedByHand: new Set<number>(),
     handMergeSeenAfter: 0,
     mergeReadUnknown: false,
     dropMergeResponse: false,
@@ -292,6 +295,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         body.data.repository.pullRequest.baseRef.target.oid = await baseTip();
         if (state.handMerged.has(variables.number))
           (body.data.repository.pullRequest as { state: string }).state = "MERGED";
+        else if (state.closedByHand.has(variables.number))
+          (body.data.repository.pullRequest as { state: string }).state = "CLOSED";
         return { status: 200, body };
       }
       if (state.upToDateRule && req.method === "GET" && req.path.includes("/rules/branches/main"))
@@ -511,7 +516,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       title: `${id} change`,
       body: "",
       user: { login: "paws[bot]", type: "Bot" },
-      state: merged === undefined ? "open" : "closed",
+      state: merged === undefined && !state.closedByHand.has(number) ? "open" : "closed",
       merged: merged !== undefined,
       merged_at: merged === undefined ? null : "2026-01-02T00:00:00Z",
       merge_commit_sha: merged ?? null,
@@ -564,6 +569,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     const head = await git(worktree, "rev-parse", "HEAD");
     const base = await git(worktree, "rev-parse", "origin/main");
     await insertQueuedItem(store, { id, now: clock.now(), sessionKey: `ses-${id}` });
+    await store.transaction((q) => joinFakeWorkspaceSteps(q, id, true));
     const { run } = await beginImplementRun(store, id, clock.now());
     await enterMergeQueue(store, id, {
       phase: "merge_queue",
@@ -714,6 +720,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         flush: async () => {},
       },
       openPull: async (current) => openPull(item, current),
+      hostOf: () => openPull(item, { checkpoint: null } as WorkItemRecord).host,
       publish: async (current) => {
         publishedIds.push(current.id);
         const gitExec: GitExec = async (args, gitOptions) => {
@@ -721,8 +728,9 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
           state.gitCwds.push(gitOptions.cwd);
           return defaultGitExec()(args, gitOptions);
         };
+        const head = options.storedCandidates && (await getItemCandidate(store, id))?.sha;
         return mergePublication(
-          openPull(item, current),
+          { ...openPull(item, current), ...(head ? { head } : {}) },
           gitHubRepository({ ...binding, gitExec }, target),
           {
             worktree: mirror ?? item.worktree,
@@ -767,6 +775,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       mirrorsOff: () => options.githubMirrors === false,
       assertReady: async () => {},
       riskApproval: async (_, published) => state.risk(published.head),
+      sameRiskRules: async () => () => syncSteps(() => state.sameRiskRules()),
       askRiskApproval: async (_, published) => {
         state.riskAsked.push(published.head);
         return { kind: "asked" };
@@ -797,10 +806,14 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     lines.push({ kind, body });
   }
 
-  async function pass(id: string, jobPayload?: Record<string, unknown>): Promise<MergeStep> {
+  async function pass(
+    id: string,
+    jobPayload?: Record<string, unknown>,
+    plane = store,
+  ): Promise<MergeStep> {
     jobId += 1;
     const payload = jobPayload ?? payloads.get(id)!;
-    const step = await advanceMerge(store, { itemId: id, payload, jobId }, capabilities(id));
+    const step = await advanceMerge(plane, { itemId: id, payload, jobId }, capabilities(id));
     if (step.kind === "wait" && step.githubReview) {
       const queue = "native-review-" + jobId;
       await enqueueJob(store, { queue, payload, now: clock.now() });
@@ -837,6 +850,10 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
 
   return {
     clock,
+    hostOf: (id: string) => {
+      const item = { ...items.get(id)! };
+      return () => openPull(item, { checkpoint: null } as WorkItemRecord).host;
+    },
     github,
     root,
     bare,

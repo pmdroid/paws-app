@@ -3,10 +3,13 @@
 type Path = readonly string[];
 type Fn = (...args: unknown[]) => unknown;
 
+type Carried = { headers: [string, string][]; body: Uint8Array<ArrayBuffer> | null };
 /* Invariant: What a message can't hold as plain data stands beside it, with its place in the value. */
 export type Held = Readonly<{ at: Path }> &
   Readonly<
     | { kind: "file"; bytes: Uint8Array<ArrayBuffer>; type: string }
+    | ({ kind: "request"; url: string; method: string } & Carried)
+    | ({ kind: "response"; status: number } & Carried)
     | { kind: "function" | "clock" | "signal" }
     /* Why: The other side knows its own object by one of the functions in it. */
     | { kind: "given"; by: string }
@@ -22,7 +25,7 @@ export type ToPlugin =
   | Readonly<{ kind: "refusal"; ask: number; error: Failure }>
   | Readonly<{ kind: "ping" }>;
 export type FromPlugin =
-  /* Why: Only the general kind runs here. Of any other kind, Paws learns no more than its name. */
+  /* Why: Only the general kind runs here, and only without parts for workflows. Of any other plugin, Paws learns no more than its kind. */
   | Readonly<{ kind: "loaded"; of: string; plugin: Packed | null }>
   | Readonly<{ kind: "failed"; why: "no_function" | "settings" | "error"; error: Failure }>
   | Readonly<{ kind: "ask"; call: number; ask: number; target: string; args: Packed }>
@@ -41,6 +44,11 @@ type Hold = {
   /* Invariant: For an object that came from the other side with a function in it. It goes back as the very same object. */
   given?(value: object): string | undefined;
 };
+
+const carried = async (from: Request | Response): Promise<Carried> => ({
+  headers: [...from.headers],
+  body: from.body === null ? null : new Uint8Array(await from.arrayBuffer()),
+});
 
 /* Invariant: Copies the value before it waits for the first file, so a later change by the sender isn't sent. */
 export async function pack(value: unknown, hold?: Hold): Promise<Packed> {
@@ -75,6 +83,18 @@ export async function pack(value: unknown, hold?: Hold): Promise<Packed> {
       );
       return null;
     }
+    if (from instanceof Request) {
+      if (!hold?.signal) return refuse("a request");
+      hold.signal(from.signal);
+      const { url, method } = from;
+      held.push(carried(from).then((rest) => ({ at, kind: "request", url, method, ...rest })));
+      return null;
+    }
+    if (from instanceof Response) {
+      const { status } = from;
+      held.push(carried(from).then((rest) => ({ at, kind: "response", status, ...rest })));
+      return null;
+    }
     if (Array.isArray(from)) return from.map((entry, i) => copy(entry, [...at, String(i)], from));
     // Why: A date, a map or bytes arrive as they are.
     if (WHOLE.some((kind) => from instanceof kind) || ArrayBuffer.isView(from)) return from;
@@ -100,6 +120,11 @@ export function unpack(
     const last = path.pop()!;
     const parent = path.reduce((from, key) => from[key] as Record<string, unknown>, root);
     if (entry.kind === "file") parent[last] = new Blob([entry.bytes], { type: entry.type });
+    else if (entry.kind === "request") {
+      const { url, method, headers, body } = entry;
+      parent[last] = new Request(url, { method, headers, body, signal: make.signal?.() ?? null });
+    } else if (entry.kind === "response")
+      parent[last] = new Response(entry.body, { status: entry.status, headers: entry.headers });
     else if (entry.kind === "clock") parent[last] = Date.now;
     else if (entry.kind === "signal") parent[last] = make.signal?.();
     else if (entry.kind === "given") parent[last] = make.given?.(entry.by);

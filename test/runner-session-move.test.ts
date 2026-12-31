@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -302,7 +303,10 @@ async function setup() {
     const record = await item();
     const notices: string[] = [];
     const turn = () =>
-      backend.forItem(record.id)({
+      followTurn(
+        backend,
+        record.id,
+      )({
         profile: { agent: options.agent ?? "claude", model: "model" },
         role: "implementer",
         itemId: `display-${record.id}`,
@@ -609,7 +613,10 @@ async function mergeQueueItemOnFullRunner(snapshot = false) {
   await exec(sql`UPDATE runner SET status='paused' WHERE id=${runners.b}`);
   const record = await context.item();
   const turn = (options: { checkpoint?: false } = {}) =>
-    backend.forItem(record.id)({
+    followTurn(
+      backend,
+      record.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: `display-${record.id}`,
@@ -759,7 +766,10 @@ test("a held start shows its step with an unchanged since and leaves no row howe
   );
   const rows = () => db.run((q) => itemPhaseObservationsSteps(q, [record.id]));
   const turn = () =>
-    context.backend.forItem(record.id)({
+    followTurn(
+      context.backend,
+      record.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: `display-${record.id}`,

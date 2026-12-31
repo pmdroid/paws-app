@@ -44,6 +44,7 @@ export type RepositoryMerge = {
   packages?: string[];
   parallelFiles?: string[];
   highRiskPaths?: string[];
+  ruleFiles?: NonNullable<z.infer<typeof repositoryMergeSchema>["rule_files"]>;
   reviewApps?: string[];
   ignoreCommentBots?: string[];
   ignoreCommentMarkers?: string[];
@@ -278,6 +279,7 @@ function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): Repositor
     packages: data.packages,
     parallelFiles: data.parallel_files,
     highRiskPaths: data.high_risk_paths,
+    ruleFiles: data.rule_files,
     reviewApps: data.review_apps,
     ignoreCommentBots: data.ignore_comment_bots,
     ignoreCommentMarkers: data.ignore_comment_markers,
@@ -286,6 +288,13 @@ function repositoryMerge(data: z.infer<typeof repositoryMergeSchema>): Repositor
     commentMaxWaitSeconds: data.comment_max_wait_seconds,
   };
   return Object.fromEntries(Object.entries(keys).filter(([, value]) => value !== undefined));
+}
+
+/* Security: The choice of who approves Paws' own rule files, in a form that two versions of the file can be compared by. Null when the file doesn't load, so a broken file never reads as unchanged. */
+export function ruleFileChoice(text: string): string | null {
+  const file = parseRepositoryConfig(text);
+  if (file.error !== undefined) return null;
+  return JSON.stringify(Object.entries(file.merge?.ruleFiles ?? {}).sort());
 }
 
 export function invalidRepositoryConfig(reason: string): RepositoryConfig {

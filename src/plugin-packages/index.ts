@@ -1,10 +1,10 @@
-export { liveAgents, type LiveAgents } from "./agents";
+export { liveAgents } from "./agents";
 export { activeCatalog } from "./catalog";
 export { packPluginPackage } from "./build";
 export { fieldKind, skillFiles } from "./extension-parts";
 export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
-export { automaticInstallBlockedSteps, createPluginPackages } from "./install";
+export { createPluginPackages } from "./install";
 export type { PluginManifest } from "./manifest";
 export { stopPluginProcesses } from "./extension-process";
 export { createNamedPluginInstall } from "./named";

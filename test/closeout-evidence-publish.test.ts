@@ -88,7 +88,7 @@ async function setup() {
         command: process.execPath,
         args: [resolve(import.meta.dir, "../src/acp/testing/fake-agent.ts"), trace, script],
         env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home },
-        publishArtifact: await createEvidenceArtifactPublisher({
+        publishArtifact: createEvidenceArtifactPublisher({
           store: db,
           evidence: {
             save: (input) =>
@@ -100,7 +100,6 @@ async function setup() {
           },
           publicUrl: "https://paws.example/",
           itemId: "item",
-          sessionId: "session",
           linear: createWorkFileArtifactPublisher({
             store: db,
             storage: {

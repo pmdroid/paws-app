@@ -1,5 +1,5 @@
 import { markedReadySteps, pullDraftSteps, type Db } from "../db";
-import type { MergePublication, MergeStep } from "../merge";
+import { mayGoOn, type MergePublication, type MergeStep } from "../merge";
 import { readyValue } from "../git";
 import type { FailedCiCheck } from "../merge";
 import { judgeChangeCi, readChangeCi } from "./change-ci";
@@ -91,6 +91,7 @@ export async function waitForReady(
   }
   if (!unsupported) {
     await published.authorize?.();
+    await store.transaction(mayGoOn(itemId, { at: "pull", head }));
     const result = readyValue(await host.changes.markReady(change, call));
     if (result === "closed") return { kind: "obsolete" };
     const updated = readyValue(await host.changes.read(change, call));

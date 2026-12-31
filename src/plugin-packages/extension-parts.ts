@@ -8,7 +8,9 @@ import {
   type ExtensionEventName,
   type ExtensionNeed,
   type JsonValue,
+  type Need,
   type PluginSettingsDeclaration,
+  type WorkflowKit,
 } from "../plugins";
 
 export const MAX_SKILLS = 20;
@@ -24,16 +26,20 @@ const CHECK_NEEDS: Readonly<Record<CheckNeed, true>> = {
   compare: true,
   progress: true,
   agentEvidence: true,
+  changes: true,
+  reviews: true,
   programs: true,
 };
+const STEP_NEEDS: Readonly<Record<Need, true>> = { work: true, quality: true };
 const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   ...CHECK_NEEDS,
+  ...STEP_NEEDS,
   data: true,
   issues: true,
-  helper: true,
-  start: true,
   signals: true,
+  workflows: true,
   "tools.write": true,
+  requests: true,
 };
 
 const schema = z.record(z.string(), z.json());
@@ -46,6 +52,12 @@ export const isSkillPath = (path: string) =>
   path.length <= 200 &&
   /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(path) &&
   !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git");
+
+const partName = z.string().regex(/^[a-z][a-z0-9-]{0,29}$/);
+const contractName = z
+  .string()
+  .regex(/^(?:(?:approved|handed|passed) )?[a-z][a-z0-9-]{0,49}@\d{1,4}$/);
+const byName = unique<{ name: string }>(({ name }) => name);
 
 const isInside = (file: { path: string }, folder: { path: string }) =>
   file.path.toLowerCase().startsWith(`${folder.path.toLowerCase()}/`);
@@ -151,10 +163,40 @@ export const ExtensionManifest = {
         .optional(),
     })
     .optional(),
-  helper: z.strictObject({ reads: z.string(), tools: z.literal(true).optional() }).optional(),
   request: z.literal(true).optional(),
+  requests: z.literal(true).optional(),
   health: z.literal(true).optional(),
   details: z.literal(true).optional(),
+  workflows: z
+    .strictObject({
+      triggers: z
+        .array(
+          z.strictObject({
+            ...{ name: partName, title: words(80), gives: contractName },
+            settings: schema.optional(),
+          }),
+        )
+        .max(20)
+        .refine(...byName),
+      steps: z
+        .array(
+          z.strictObject({
+            ...{ name: partName, title: words(80), gives: contractName },
+            takes: z
+              .array(z.strictObject({ name: field, contract: contractName, many: z.boolean() }))
+              .max(10)
+              .refine(...byName),
+            needs: z.array(z.enum(["work", "quality"])).max(2),
+            by: z.enum(["code", "helper", "agent"]),
+            outside: z.literal(true).optional(),
+            settings: schema.optional(),
+          }),
+        )
+        .max(50)
+        .refine(...byName),
+    })
+    .refine(({ triggers, steps }) => triggers.length + steps.length > 0, "It has no part.")
+    .optional(),
   repositoryEvent: z
     .string()
     .regex(/^[a-z][a-z0-9_]{0,63}$/)
@@ -166,7 +208,7 @@ export const extensionPartNames = Object.keys(
   ExtensionManifest,
 ) as readonly (keyof ExtensionManifestParts)[];
 
-const SHOWN_AS = ["time", "link", "work", "repository"] as const;
+const SHOWN_AS = ["time", "link", "work"] as const;
 export type FieldKind = "text" | "choice" | "boolean" | "number" | (typeof SHOWN_AS)[number];
 type Field = Readonly<Record<string, unknown>>;
 
@@ -246,6 +288,27 @@ function serversProblem(settings: PluginSettingsDeclaration | undefined) {
     : "An extension with servers needs one workspace setting that lists them, and a secret for each entry of it.";
 }
 
+/* Security: Only Paws gives what a person approved and what passed Closeout. A plugin with such a step could get around both. */
+const RESERVED = /^(?:approved|handed|passed) |^merged@/;
+
+function workflowsProblem(needs: readonly string[], { workflows }: ExtensionManifestParts) {
+  const { triggers = [], steps = [] } = workflows ?? {};
+  if (needs.includes("workflows") !== triggers.length > 0)
+    return "An extension that starts workflows needs workflows and lists its triggers, both or neither.";
+  const used = new Set<string>(steps.flatMap((step) => step.needs));
+  if (Object.keys(STEP_NEEDS).some((need) => needs.includes(need) !== used.has(need)))
+    return "An extension needs exactly what its workflow steps read, such as work or quality.";
+  const taken = [...triggers, ...steps].find(({ gives }) => RESERVED.test(gives));
+  if (taken) return `Only Paws itself can give ${taken.gives}, not "${taken.name}".`;
+  const wild = steps.find(
+    ({ outside, takes }) =>
+      outside && !takes.some(({ contract }) => contract.startsWith("approved ")),
+  );
+  return wild
+    ? `The step "${wild.name}" changes something outside of Paws, so it has to take something approved.`
+    : null;
+}
+
 /* Security: An admin approves what the manifest says, so its parts and its needs have to agree. */
 export function extensionPartsProblem(
   id: string,
@@ -255,12 +318,12 @@ export function extensionPartsProblem(
   settings: PluginSettingsDeclaration | undefined,
   parts: ExtensionManifestParts,
 ): string | null {
-  const { events, agent, data, page, helper, request } = parts;
+  const { events, agent, data, page, request, requests, workflows } = parts;
   const unknown = needs.filter((need) => !Object.hasOwn(NEEDS, need));
   if (unknown.length || new Set(needs).size !== needs.length)
     return `An extension can only need ${Object.keys(NEEDS).join(", ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`;
   const tools = agent?.tools ?? [];
-  const other = data ?? page ?? helper ?? request ?? agent?.servers;
+  const other = data ?? page ?? request ?? requests ?? workflows ?? agent?.servers;
   if (!hasCheck && !events?.length && !tools.length && !agent?.skills.length && !other)
     return "An extension needs at least one part, such as a check, a tool or a page.";
   if (!hasCheck && needs.some((need) => Object.hasOwn(CHECK_NEEDS, need)))
@@ -269,10 +332,10 @@ export function extensionPartsProblem(
     return "A check that runs programs needs programs and lists them under tools, both or neither.";
   if (needs.includes("data") !== (data !== undefined))
     return "An extension that keeps data needs data and lists its collections, both or neither.";
-  if (needs.includes("helper") !== (helper !== undefined))
-    return "An extension that asks a helper model needs helper and says what it reads, both or neither.";
-  if (needs.includes("start") && !page?.buttons?.length)
-    return "Only an extension with a button on its page can need start.";
+  if (needs.includes("requests") !== (requests !== undefined))
+    return "An extension that answers requests from outside needs requests and has that function, both or neither.";
+  const flows = workflowsProblem(needs, parts);
+  if (flows) return flows;
   const signals = signalsProblem(needs.includes("signals"), settings, parts);
   if (signals) return signals;
   const servers = agent?.servers ? serversProblem(settings) : null;
@@ -284,8 +347,6 @@ export function extensionPartsProblem(
   if (long) return `The tool name ${id}__${long.name} is longer than 40 characters.`;
   const broken = data?.find((entry) => !isObject(entry.schema) || !compiles(entry.schema));
   if (broken) return `The rows of "${broken.name}" need a strict object as their schema.`;
-  if (helper && !data?.some(({ name }) => name === helper.reads))
-    return `Its helper reads "${helper.reads}", which isn't one of its collections.`;
   if (!page) return null;
   const shown = data?.find(({ name }) => name === page.shows);
   return shown
@@ -300,8 +361,8 @@ const others = (value: Readonly<Record<string, unknown>>, known: readonly string
 
 const HOLDS: Readonly<Record<string, readonly string[]>> = {
   "The extension": [
-    ...["definition", "check", "on", "agent", "data", "page", "helper", "request"],
-    ...["health", "details"],
+    ...["definition", "check", "on", "agent", "data", "page", "request"],
+    ...["requests", "health", "details", "workflows"],
   ],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
@@ -310,12 +371,60 @@ const HOLDS: Readonly<Record<string, readonly string[]>> = {
   "Its check": ["run"],
   "Its agent part": ["tools", "skills", "servers"],
   "Its servers": ["catalog", "call"],
-  "Its helper": ["reads", "tools", "answer", "ask", "save"],
+  "Its workflows part": ["triggers", "steps"],
 };
+
+const isContract = (value: unknown) =>
+  holds(value) &&
+  typeof value.name === "string" &&
+  holds(value.schema) &&
+  typeof value.schema.safeParse === "function";
+const STEP = ["title", "takes", "gives", "settings", "choices", "needs", "outside"];
+const WAYS = ["run", "ask", "agent"];
+
+function workflowShapeProblem(kit: Readonly<Record<string, unknown>>): string | null {
+  const { triggers = {}, steps = {} } = kit;
+  if (!holds(triggers) || !holds(steps)) return "Its triggers and steps have to be objects.";
+  for (const [name, part] of Object.entries({ ...triggers, ...steps })) {
+    const { gives, settings } = holds(part) ? part : ({} as Readonly<Record<string, unknown>>);
+    if (!isContract(gives)) return `"${name}" has to name a contract that it gives.`;
+    if (settings !== undefined && !(holds(settings) && typeof settings.safeParse === "function"))
+      return `The settings of "${name}" have to be a zod object.`;
+  }
+  for (const [name, trigger] of Object.entries(triggers)) {
+    const extra = others(trigger as Readonly<Record<string, unknown>>, [
+      "title",
+      "gives",
+      "settings",
+    ]);
+    if (extra.length) return `The trigger "${name}" can't hold ${extra.join(", ")}.`;
+  }
+  for (const [name, one] of Object.entries(steps)) {
+    const step = one as Readonly<Record<string, unknown>>;
+    const extra = others(step, [...STEP, ...WAYS]);
+    if (extra.length) return `The step "${name}" can't hold ${extra.join(", ")}.`;
+    if (WAYS.filter((way) => step[way] !== undefined).length !== 1)
+      return `The step "${name}" has to have one of run, ask and agent.`;
+    if (step.run !== undefined && typeof step.run !== "function")
+      return `The run of the step "${name}" isn't a function.`;
+    for (const way of ["ask", "agent"]) {
+      const part = step[way];
+      if (part === undefined) continue;
+      if (!holds(part) || typeof part.question !== "function" || typeof part.settle !== "function")
+        return `The step "${name}" needs the functions question and settle.`;
+    }
+    if (
+      !holds(step.takes) ||
+      !Object.values(step.takes).every((p) => holds(p) && isContract(p.contract))
+    )
+      return `The inputs of the step "${name}" have to be made with one() or many().`;
+  }
+  return null;
+}
 
 /* Security: A part that Paws doesn't run must be refused. Otherwise an admin would think that it runs. */
 export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>): string | null {
-  const { definition, check, on, agent, data, page, helper } = plugin;
+  const { definition, check, on, agent, data, page, workflows } = plugin;
   const { servers } = (holds(agent) ? agent : {}) as { servers?: unknown };
   const parts = { "The extension": plugin, "Its definition": definition };
   for (const [name, part] of Object.entries({
@@ -323,7 +432,7 @@ export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>)
     ...(check === undefined ? {} : { "Its check": check }),
     ...(agent === undefined ? {} : { "Its agent part": agent }),
     ...(servers === undefined ? {} : { "Its servers": servers }),
-    ...(helper === undefined ? {} : { "Its helper": helper }),
+    ...(workflows === undefined ? {} : { "Its workflows part": workflows }),
   })) {
     if (!holds(part)) return `${name} isn't an object.`;
     const extra = others(part, HOLDS[name]!);
@@ -334,16 +443,11 @@ export function extensionShapeProblem(plugin: Readonly<Record<string, unknown>>)
     return "A check needs a configSchema, and an extension without a check has none.";
   if (check !== undefined && typeof (check as { run?: unknown }).run !== "function")
     return "Its check has no function run.";
-  if (helper !== undefined) {
-    const { answer, ask, save } = helper as Readonly<Record<string, unknown>>;
-    if (!holds(answer) || !isObject(answer) || !compiles(answer))
-      return "Its helper needs a strict object as the schema of its answer.";
-    if (typeof ask !== "function" || typeof save !== "function")
-      return "Its helper needs the functions ask and save.";
-  }
-  for (const name of ["request", "health", "details"])
+  for (const name of ["request", "requests", "health", "details"])
     if (plugin[name] !== undefined && typeof plugin[name] !== "function")
       return `Its ${name} isn't a function.`;
+  const flows = workflows === undefined ? null : workflowShapeProblem(workflows as never);
+  if (flows) return flows;
   if (servers !== undefined) {
     const { catalog, call } = servers as Readonly<Record<string, unknown>>;
     if (typeof catalog !== "function" || typeof call !== "function")
@@ -390,6 +494,25 @@ const bytesOf = (text: string) => Buffer.from(text, "utf8");
 export const skillFiles = (files: string | Readonly<Record<string, string>>) =>
   typeof files === "string" ? { "SKILL.md": files } : files;
 
+const settingsOf = (settings: z.ZodObject | undefined) =>
+  settings ? { settings: z.toJSONSchema(settings, { io: "input", unrepresentable: "any" }) } : {};
+
+const workflowPartsOf = ({ triggers = {}, steps = {} }: WorkflowKit) => ({
+  triggers: Object.entries(triggers).map(([name, { title, gives, settings }]) => ({
+    ...{ name, title, gives: gives.name },
+    ...settingsOf(settings),
+  })),
+  steps: Object.entries(steps).map(([name, step]) => ({
+    ...{ name, title: step.title, gives: step.gives.name, needs: [...step.needs] },
+    takes: Object.entries(step.takes).map(([port, { contract, many }]) => ({
+      ...{ name: port, contract: contract.name, many },
+    })),
+    by: step.agent ? "agent" : step.ask ? "helper" : "code",
+    ...(step.outside ? { outside: true } : {}),
+    ...settingsOf(step.settings),
+  })),
+});
+
 /* Invariant: The manifest's words for the parts that the code holds. Building writes them, and loading compares them. */
 export function partsOfExtension({
   definition: { repositoryEvent },
@@ -397,10 +520,11 @@ export function partsOfExtension({
   agent,
   data,
   page,
-  helper,
   request,
+  requests,
   health,
   details,
+  workflows,
 }: Extension): ExtensionManifestParts {
   const { tools = {}, skills = {}, servers } = agent ?? {};
   const { buttons, ...rest } = page ?? {};
@@ -448,10 +572,11 @@ export function partsOfExtension({
           },
         }
       : {}),
-    ...(helper ? { helper: { reads: helper.reads, tools: helper.tools } } : {}),
     ...(request ? { request: true } : {}),
+    ...(requests ? { requests: true } : {}),
     ...(health ? { health: true } : {}),
     ...(details ? { details: true } : {}),
+    ...(workflows ? { workflows: workflowPartsOf(workflows) } : {}),
     ...(repositoryEvent ? { repositoryEvent } : {}),
   };
   // Why: The manifest is JSON, so a key without a value must not make the two differ.

@@ -8,6 +8,7 @@ import type {
   StatusCloseoutAttempt,
   StatusVerdict,
 } from "../contract";
+import { dashboardPath } from "../../../dashboard-links";
 import { parseEngineUrl } from "./format";
 import { detailGlyph } from "./issue-detail";
 import { liveCheckDetails } from "./closeout-activity";
@@ -423,6 +424,12 @@ function output(
         : `<p class="issue-meta"${hidden}>${emptyMessage}</p>`;
     })
     .join("");
+}
+
+export function transcriptHref(runId: string, engineUrl: string | null): string {
+  const path = dashboardPath(`/runs/${encodeURIComponent(runId)}/transcript`);
+  const engine = parseEngineUrl(engineUrl ?? "");
+  return engine === null ? path : new URL(path, engine).href;
 }
 
 function artifactLink(

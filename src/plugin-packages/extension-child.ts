@@ -66,9 +66,13 @@ async function load({ code, apiVersion }: Extract<ToPlugin, { kind: "load" }>) {
         network: { readSecret: async () => null, settings: async () => ({}) },
         vm: { readKey: async () => null, vmId: async () => null },
       }),
-    )) as { definition?: { kind?: unknown }; data?: unknown } | null | undefined;
+    )) as
+      | { definition?: { kind?: unknown }; data?: unknown; workflows?: unknown }
+      | null
+      | undefined;
     const of = String(plugin?.definition?.kind);
-    if (of !== "extension") return send({ kind: "loaded", of, plugin: null });
+    if (of !== "extension" || plugin!.workflows !== undefined)
+      return send({ kind: "loaded", of, plugin: null });
     if (Array.isArray(plugin!.data)) collections = new Set(plugin!.data);
     const described = await pack(plugin, {
       function: (name, fn, owner) => functions.set(name, { run: fn, owner }),

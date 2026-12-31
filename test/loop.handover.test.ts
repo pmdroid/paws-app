@@ -126,9 +126,6 @@ async function handOver(options: {
     repositories: [{ ...repository, remoteUrl: layout.bare }],
     retryBaseMs: 10,
     remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
-      },
       agentForItem() {
         return cloneRunnerPg(
           repository,

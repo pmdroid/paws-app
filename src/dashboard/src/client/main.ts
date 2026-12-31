@@ -60,6 +60,7 @@ import type { LaneFilter } from "./merge-queue";
 import { mergeQueueShortcut, mergeRows, toggleMergeRow } from "./merge-queue-rows";
 import { routePath, matchRoute, parseRoute, routerBase, routeResource, type Route } from "./route";
 import { livePoll, PAGE_POLL_MS } from "./poll";
+import { syncRunTranscript } from "./run-transcript";
 import { createPageLoader, errorText } from "./page-loader";
 import {
   settingsAreEditable,
@@ -75,7 +76,7 @@ import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-id
 import { createNewWork } from "./new-work";
 import { pluginPageTitle, subscribePluginPages } from "./plugin-page-links";
 import { NEW_WORK_PANEL } from "./work-panel";
-import { createApprovalCount, createNeedsInput } from "./needs-input";
+import { createApprovalCount, createNeedsInput, createWorkflowCount } from "./needs-input";
 import { createRunnerPresence, type RunnerPresence } from "./runner-presence";
 import { createExecutionControls, sendExecutionControl } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
@@ -110,7 +111,7 @@ import {
   workspaceName,
   workspaceReader,
 } from "./workspace";
-import { questionTarget } from "./question-link";
+import { itemLinkTarget, questionTarget } from "./question-link";
 
 const RUNNER_PRESENCE_POLL_MS = 60_000;
 
@@ -131,6 +132,7 @@ const costsPage = lazyPage(async () => (await import("./costs-page")).CostsPage)
 const onboardingPage = lazyPage(async () => (await import("./setup-checks")).Onboarding);
 const projectsPage = lazyPage(async () => import("./projects-page"));
 const pluginPage = lazyPage(async () => (await import("./plugin-data-page")).PluginDataPage);
+const workflowPages = lazyPage(() => import("./workflows-page"));
 const repositoriesPage = lazyPage(
   async () => (await import("./repositories-page")).RepositoriesPage,
 );
@@ -158,6 +160,10 @@ const needsInput = createNeedsInput((list) => {
   if (currentRoute().view === "issues") paint();
 });
 const approvalCount = createApprovalCount((approvals) => shell.setCounts({ approvals }));
+const workflowCount = createWorkflowCount((workflows) => shell.setCounts({ workflows }));
+livePoll(() => {
+  if (workspaceReady) void workflowCount.refresh(currentEngine());
+}, PAGE_POLL_MS);
 let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
@@ -395,6 +401,14 @@ async function refresh(): Promise<boolean> {
   );
   if (loaded === "stale" || loaded === "signed-out") return false;
   if (loaded === "applied") {
+    const key = itemLinkTarget(route, page.issue);
+    if (key !== null) {
+      const { search, hash } = router.state.location;
+      void router.navigate(routePath({ view: "issues", id: key }) + search + hash, {
+        replace: true,
+      });
+      return false;
+    }
     phase = "ready";
     error = null;
   } else {
@@ -402,6 +416,7 @@ async function refresh(): Promise<boolean> {
     phase = "error";
   }
   paint();
+  void syncRunTranscript(paint);
   schedule();
   return loaded === "applied";
 }
@@ -446,6 +461,7 @@ function readerChanged(): void {
   closeout.filing = {};
   needsInput.reset();
   approvalCount.reset();
+  workflowCount.reset();
   runnerPresence.reset();
   phase = "loading";
   error = null;
@@ -852,7 +868,9 @@ function paint(): void {
                 ? repositoriesPage
                 : route.view === "page"
                   ? pluginPage
-                  : null;
+                  : route.view === "workflows" || route.view === "workflowRun"
+                    ? workflowPages
+                    : null;
   lazy?.load();
   const board = showsBoard(route, router.state.location.search);
   const browserList =
@@ -868,6 +886,8 @@ function paint(): void {
     route.view === "projects" ||
     route.view === "costs" ||
     route.view === "page" ||
+    route.view === "workflows" ||
+    route.view === "workflowRun" ||
     route.view === "repositories";
   if (!ownPage) pageRenderer.load();
   const evidence = evidencePage.value;
@@ -1071,20 +1091,44 @@ function paint(): void {
                           void router.navigate(routePath(route) + search, { replace: true }),
                       }),
                     }
-                  : ((ownPage || browserList
-                      ? null
-                      : pageRenderer.value?.render({
+                  : (route.view === "workflows" || route.view === "workflowRun") &&
+                      workflowPages.value
+                    ? {
+                        top: "",
+                        banner: "",
+                        title: "Paws status · Workflows",
+                        content:
+                          route.view === "workflowRun"
+                            ? createElement(workflowPages.value.WorkflowRun, {
+                                key: `${workspaceReader()} ${route.id}`,
+                                id: route.id,
+                              })
+                            : createElement(workflowPages.value.WorkflowsPage, {
+                                key: workspaceReader(),
+                                tab: route.tab ?? "runs",
+                                admin: settingsAreEditable(),
+                                search: router.state.location.search,
+                                show: (search: string) =>
+                                  void router.navigate(routePath(route) + search, {
+                                    replace: true,
+                                  }),
+                              }),
+                      }
+                    : ((ownPage || browserList
+                        ? null
+                        : pageRenderer.value?.render({
+                            ...model,
+                            backlog:
+                              route.view === "issues" && !route.id ? listBacklog(newWork) : "",
+                          })) ?? {
+                        top: "",
+                        banner: renderBanner(model),
+                        title: "Paws status",
+                        content: renderPending({
                           ...model,
-                          backlog: route.view === "issues" && !route.id ? listBacklog(newWork) : "",
-                        })) ?? {
-                      top: "",
-                      banner: renderBanner(model),
-                      title: "Paws status",
-                      content: renderPending({
-                        ...model,
-                        phase: chunkFailed ? "error" : "loading",
-                      }),
-                    });
+                          phase: chunkFailed ? "error" : "loading",
+                        }),
+                      });
   const data = pageData();
   const shown =
     route.view === "evidence" && page.evidence?.evidence.id === route.id

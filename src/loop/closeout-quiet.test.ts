@@ -107,7 +107,6 @@ test("a held review with continuous output stops once across restart and an expl
     const check = () =>
       checkCloseout(opened.store, {
         now: clock.now(),
-        checksActivity: () => ({ running: true, since: clock.now() }),
         cancel: async (itemId) => {
           expect((await getJob(opened.store, job))?.status).toBe("cancelled");
           cancelled.push(itemId);
@@ -176,7 +175,7 @@ test("completed steps extend the limit, silent retries do not, and a two-hour co
   const { db, close } = await tempStore();
   try {
     const clock = new FakeClock(Date.now() + 1000);
-    const ids = ["steady", "silent", "long", "new-result", "check-result"];
+    const ids = ["steady", "silent", "long", "new-result"];
     for (const id of ids) {
       await verify(db, id, clock.now());
       await step(
@@ -190,14 +189,6 @@ test("completed steps extend the limit, silent retries do not, and a two-hour co
     const check = () =>
       checkCloseout(db, {
         now: clock.now(),
-        checksActivity: (id) =>
-          id === "long"
-            ? undefined
-            : {
-                running: true,
-                since: clock.now(),
-                resultAt: id === "check-result" ? clock.now() - minute : undefined,
-              },
         cancel: async (id) => {
           cancelled.push(id);
         },
@@ -265,7 +256,6 @@ test("the repository limit reaches model and failed runner waits but protects bu
     const cancelled: string[] = [];
     const options = {
       limits: async () => ({ closeout_quiet_minutes: 30 }),
-      checksActivity: () => ({ running: true, since: clock.now() }),
       waiting: async (id: { id: string }) => id.id === "offline",
       cancel: async (id: string) => {
         cancelled.push(id);
@@ -446,7 +436,6 @@ test("only a current busy runner wait can shield a quiet verification", async ()
     const cancelled: string[] = [];
     await checkCloseout(db, {
       now: clock.now(),
-      checksActivity: () => ({ since: clock.now(), running: true }),
       cancel: async (id) => {
         cancelled.push(id);
       },

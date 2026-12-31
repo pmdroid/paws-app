@@ -60,13 +60,15 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
       head: attempt.head,
       policyDigest: attempt.policyDigest,
       itemId: "widget-check",
+      binding: "e".repeat(64),
     };
     const none = () => ({ state: "skipped" as const });
+    const facts = { changes: async () => [], reviews: () => [] };
     const resolved = await usable(stages, name, { count: 7 });
     expect(resolved.displayName).toBe("Widget audit");
     expect(resolved.inputDigests.scenario).toBe(scenario);
-    expect((await resolved.run(candidate, none)).kind).toBe("pass");
-    await expect(resolved.run({ ...candidate, head: "c".repeat(40) }, none)).rejects.toThrow(
+    expect((await resolved.run(candidate, none, facts)).kind).toBe("pass");
+    await expect(resolved.run({ ...candidate, head: "c".repeat(40) }, none, facts)).rejects.toThrow(
       "Obsolete verifier candidate",
     );
     scenario = "2".repeat(64);
@@ -93,7 +95,7 @@ test("verify registration pins trusted inputs and refuses invalid configuration,
         },
       },
     });
-    expect(await (await usable(withEvidence, name)).run(candidate, none)).toMatchObject({
+    expect(await (await usable(withEvidence, name)).run(candidate, none, facts)).toMatchObject({
       kind: "pass",
       evidence: [{ id: "ev" }],
     });
@@ -193,10 +195,14 @@ test("a check reads only the agent's files of its own work item and commit, in t
     const read = async (accepted: AcceptedEvidence) => {
       const { base, head, policyDigest } = attempt;
       const check = await usable(stages, plugin.definition.name);
-      await check.run({ base, head, policyDigest, itemId: "look" }, (id) => {
-        expect(id).toBe("visual-proof");
-        return accepted;
-      });
+      await check.run(
+        { base, head, policyDigest, itemId: "look", binding: "e".repeat(64) },
+        (id) => {
+          expect(id).toBe("visual-proof");
+          return accepted;
+        },
+        { changes: async () => [], reviews: () => [] },
+      );
       return seen.pop();
     };
     const ready = (...ids: string[]) => read({ state: "ready", ids });

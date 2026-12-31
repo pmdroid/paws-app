@@ -3,6 +3,7 @@ import * as db from "../../src/db";
 import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
 import { STARTER, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const TITLE = "This item reached its agent spend budget.";
 const turns: number[] = [];
@@ -32,7 +33,7 @@ items:
       agentForItem:
         (...args: Parameters<typeof base.agentForItem>) =>
         async (options) => {
-          if (options.role === "implementer" && !options.prepareOnly && !options.checksCommand) {
+          if (options.role === "implementer" && !options.prepareOnly && !checksOf(options)) {
             const [item] = await db.listWorkItems(store);
             const amount = turns.push(turns.length * 60) === 1 ? 60 : 0;
             await store.transaction((q) =>

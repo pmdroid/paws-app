@@ -39,7 +39,6 @@ export type BoatTransport = Omit<VmSnapshots, "isPlanRefusal"> & {
 
 export { BOAT_ENDPOINT, createBoat, hasBoatCode } from "./client";
 export type { BoatOptions };
-export type BoatVmPlugin = ReturnType<typeof createBoatVmPlugin>;
 
 // Why: Boat's provider-only policy keeps the empty allowlist and has no outbound setting.
 const BOAT_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };

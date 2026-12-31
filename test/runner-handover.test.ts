@@ -1,3 +1,4 @@
+import { followTurn } from "./followed-turn";
 import { runnerAgentRules } from "../src/plugins";
 import { answeredCandidate } from "./published-candidate";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -242,7 +243,10 @@ async function setup() {
     stopped = false,
   ) {
     const notices: string[] = [];
-    const running = backend.forItem(record.id)({
+    const running = followTurn(
+      backend,
+      record.id,
+    )({
       profile: { agent: "claude", model: "model" },
       role: "implementer",
       itemId: `display-${record.id}`,
@@ -643,7 +647,10 @@ test("a restarted turn whose saved work cannot be fetched fails instead of start
     baseSha: context.base,
     wipCommit: lost,
   });
-  const running = context.backend.forItem(record.id)({
+  const running = followTurn(
+    context.backend,
+    record.id,
+  )({
     profile: { agent: "claude", model: "model" },
     role: "implementer",
     itemId: `display-${record.id}`,

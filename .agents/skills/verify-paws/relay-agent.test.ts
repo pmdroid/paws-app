@@ -67,7 +67,7 @@ for (const estimates of [[0.18], [], [0, 0.18]]) {
         });
         expect(result.stopReason, result.errorMessage).toBe("end_turn");
         expect(result.identity).toEqual({ session: "trial", provider: "openrouter", model });
-        expect(evidenceModel(result.identity, "opus")).toBeNull();
+        expect(evidenceModel(result.identity, "opus")).toBe(model);
         expect(tokens).toEqual(estimates.map(() => 12));
         expect(costs).toEqual([]);
         const observed = JSON.parse(readFileSync(trace, "utf8"));

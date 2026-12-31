@@ -16,7 +16,7 @@ import {
 } from "../src/db";
 import { saveAndStartSplitChildrenSteps, saveFollowUpsSteps } from "../src/follow-ups";
 import { riskApprovalFor } from "../src/loop";
-import { createLiveWorkWriter } from "../src/mcp";
+import { createLiveWorkWriter } from "../src/outside-requests";
 import { handleSessionMessage, SESSION_MESSAGE_PATH } from "../src/session-controls";
 import {
   approveWork,
@@ -28,6 +28,7 @@ import {
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
 import { openedPull, ruleCollection, type Pull } from "./rule-collection-fixture";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const openStores: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -84,6 +85,7 @@ async function openStore(): Promise<Db> {
   );
   await db.transaction((q) =>
     createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       ...ADA,
       id: "grant",
       clientId: "client",

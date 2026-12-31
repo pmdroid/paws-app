@@ -84,6 +84,12 @@ export function* endVmAllocationSteps(
   yield* q.exec(q.orm.update(t).set(input).where(eq(t.vmId, vmId)));
 }
 
+/* Invariant: The workspace pays for the VM of an execution, so it never counts toward its member's own limits. */
+export function memberIssueVmWhere(q: Q, memberUserId: string) {
+  const { issueVm: v } = q.t;
+  return and(eq(v.memberUserId, memberUserId), isNull(v.executionId));
+}
+
 export function* vmAllocationIntervalsSteps(
   q: Q,
   input: { workspaceId: string; memberUserId?: string; from: number; to: number },
@@ -102,7 +108,7 @@ export function* vmAllocationIntervalsSteps(
       .where(
         and(
           eq(v.workspaceId, input.workspaceId),
-          input.memberUserId === undefined ? undefined : eq(v.memberUserId, input.memberUserId),
+          input.memberUserId === undefined ? undefined : memberIssueVmWhere(q, input.memberUserId),
           lte(a.startedAt, input.to),
           or(isNull(a.endedAt), gte(a.endedAt, input.from)),
         ),

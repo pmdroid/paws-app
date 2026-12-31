@@ -1,6 +1,12 @@
 import type { RecordedApproval } from "../core";
 
-export type { Approval, ApprovalFile, ApprovalItem, RecordedApproval } from "../core";
+export type {
+  Approval,
+  ApprovalFile,
+  ApprovalItem,
+  ChangedContent,
+  RecordedApproval,
+} from "../core";
 
 export const SPEC_VERSION = "0.1" as const;
 
@@ -211,8 +217,6 @@ export type PolicyFile = {
   sha256: string;
 };
 
-export type PolicySource = "repo" | "none";
-
 export type RerunCiMode = "all" | "failed";
 
 export type RerunPolicy = {
@@ -374,19 +378,6 @@ export type ResolvedPolicyAbsent = {
 };
 
 export type ResolvedPolicy = ResolvedPolicyPresent | ResolvedPolicyAbsent;
-
-export type PolicyIdentity = {
-  specVersion: SpecVersion;
-  files: PolicyFile[];
-  items: ResolvedRequirement[];
-  setup?: ResolvedSetup[];
-  // Why: Omitted when there are no rules, so a policy without rules keeps its digest.
-  rules?: ResolvedRule[];
-  retry?: RetryPolicy;
-  rerun?: RerunPolicy;
-  review_first?: ReviewFirstPolicy;
-  profiles?: PolicyProfiles;
-};
 
 export type PolicyLoadResult =
   | { ok: true; policy: ResolvedPolicy }
@@ -607,6 +598,8 @@ export type ReviewRequest = {
   base: string;
   head: string;
   policyDigest: string;
+  /* Invariant: The number that this review gets when it is recorded, so the same round asks only once. */
+  round: number;
   worktree: string;
   earlier?: readonly EarlierFinding[];
 };

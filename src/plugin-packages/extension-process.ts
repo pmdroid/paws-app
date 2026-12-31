@@ -55,7 +55,7 @@ export async function stopPluginProcesses(): Promise<void> {
 }
 
 export type PluginProcess = Readonly<{
-  /* Invariant: The kind that the code says. `plugin` is null for each kind but the general one. */
+  /* Invariant: The kind that the code says. `plugin` is null for each kind but the general one, and for one with parts for workflows. */
   of: string;
   /* Why: What the plugin returned. Each function in it calls the same one in the plugin's process. */
   plugin: unknown;

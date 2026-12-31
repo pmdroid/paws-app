@@ -13,7 +13,7 @@ import { boundPlacementAccounts } from "./bound-runner-account";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { boundGitHubHost } from "../packages/plugin-github/src/host";
 import { FakeClock } from "../src/core";
@@ -36,21 +36,13 @@ import { createRunnerResults } from "../src/runner-results";
 import { createRunnerWork } from "../src/runner-work";
 import { dispatch } from "../src/scheduler";
 import { workspaceId } from "../src/workspace";
+import { localGitRemotes } from "./local-git-remote";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
 
 const GITHUB_URL = "https://github.com/acme/fixture.git";
 const REPOSITORY = { owner: "acme", repo: "fixture", remoteUrl: GITHUB_URL };
-const gitConfig = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"] as const;
-const previousGitConfig = gitConfig.map((key) => process.env[key]);
-
-afterAll(() => {
-  gitConfig.forEach((key, index) => {
-    const value = previousGitConfig[index];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  });
-});
+const readLocally = localGitRemotes();
 
 test("with mirrors off a runner run starts from the stored candidate and never clones a mirror", async () => {
   const root = mkdtempSync(join(tmpdir(), "paws-stored-candidate-"));
@@ -83,11 +75,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   await git(["-C", source, "commit", "-m", "Fixture"]);
   await git(["clone", "--bare", source, origin]);
   await git(["--git-dir", origin, "config", "uploadpack.allowFilter", "true"]);
-  Object.assign(process.env, {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: `url.${origin}.insteadOf`,
-    GIT_CONFIG_VALUE_0: GITHUB_URL,
-  });
+  readLocally(GITHUB_URL, origin);
 
   const { db, close } = await tempStore();
   const now = Date.now();
@@ -217,11 +205,12 @@ test("with mirrors off a runner run starts from the stored candidate and never c
       return { command: "/forbidden-local-agent", args: [] };
     },
     remoteExecution: {
-      agentForSession() {
-        throw new Error("This fixture does not request a routing helper");
-      },
       agentForItem(itemId) {
-        return (options) => backend.forItem(itemId)({ ...options, networkGit: git });
+        return (options) =>
+          backend.forItem(itemId)({
+            ...options,
+            networkGit: (args) => git(args.map((arg) => (arg === GITHUB_URL ? origin : arg))),
+          });
       },
     },
   });
@@ -231,6 +220,7 @@ test("with mirrors off a runner run starts from the stored candidate and never c
   const handled = new Set<string>();
   const runner = (async () => {
     while (!sim.stopped) {
+      clock.advance(Math.max(0, Date.now() - clock.now()));
       await work.heartbeat(runnerId);
       for (const envelope of await work.commands(runnerId)) {
         const command = envelope.payload as RunnerCommand;

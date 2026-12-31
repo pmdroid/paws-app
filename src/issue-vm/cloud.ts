@@ -24,7 +24,7 @@ import type { PreparedVmAdapter } from "./own-vms";
 import { createPreparedIssueVms, type PreparedSnapshots } from "./prepared-vms";
 import { createRemoteIssueVms, type RemoteVmAdapter } from "./remote-vms";
 import { createProviderIssueVmDriver, IssueVmCreateAbandonedError } from "./driver";
-import type { IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
+import { tellIssueVmPhaseSteps, type IssueVmDriver, type IssueVmPhaseObserver } from "./lifecycle";
 import { vmPluginValuesSteps } from "../plugin-settings";
 import type { SetupVmPlugin, VmProviderPlugin } from "../plugins";
 import { installedVmDriver, verifyRemoteWake, type InstalledVmDrivers } from "./plugin-driver";
@@ -153,7 +153,7 @@ export function createCloudIssueVmDrivers(
       });
       if (options.onPhase) {
         const vm = yield* issueVmByIdSteps(q, vmId);
-        if (vm) yield* options.onPhase(q, vm.itemId, now());
+        if (vm) yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, now());
       }
     });
   }
@@ -190,7 +190,7 @@ export function createCloudIssueVmDrivers(
         issueVmId: id,
       });
       yield* markIssueVmTokenMintedSteps(q, { id, now: at });
-      if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+      yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
     });
     return token;
   }

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { createOwnExtensions } from "../src/extensions/own";
 import { createPluginPackages, shownPlugins, startInstalledPlugins } from "../src/plugin-packages";
 import { partsOf } from "../src/plugin-packages/shown";
@@ -12,6 +13,16 @@ import {
 } from "../src/plugin-packages/extension-parts";
 import { parsePluginManifest } from "../src/plugin-packages/manifest";
 import type { Extension, PluginSettingsDeclaration } from "../src/plugins";
+import {
+  approved,
+  contract,
+  Message,
+  one,
+  step,
+  trigger,
+  type WorkflowKit,
+} from "../src/plugins/api";
+import { examplePlugin } from "./workflow-plugins";
 import plugin from "./fixtures/plugin-notes/src/index";
 import { installNotes, notesPlugin } from "./notes-plugin";
 import { storePlugin } from "./packaged-plugin";
@@ -49,6 +60,7 @@ test("the manifest names every part, and only then does the extension start", as
   expect(partsOf(parsePluginManifest(new TextEncoder().encode(JSON.stringify(manifest))))).toEqual({
     check: false,
     programs: [],
+    requests: false,
     events: ["branch.checked", "review.completed"],
     tools: [
       { name: "find_note", changes: false },
@@ -57,11 +69,11 @@ test("the manifest names every part, and only then does the extension start", as
     skills: ["file-notes"],
     data: ["notes"],
     page: "Notes",
-    helper: null,
     request: false,
-    start: false,
     signals: false,
     servers: false,
+    triggers: [],
+    steps: [],
   });
   const installed = await start();
   const listed = await createPluginPackages({ store: db, registry: {} as never }).list();
@@ -127,6 +139,8 @@ test("parts that don't fit together are refused at the install", () => {
   for (const [change, needs, says] of [
     [{}, ["data", "tools.write", "shell"], "This one asks for shell."],
     [{}, ["data", "data", "tools.write"], "each once"],
+    [{}, ["data", "issues", "tools.write", "requests"], "needs requests and has that function"],
+    [{ requests: true }, ["data", "issues", "tools.write"], "both or neither"],
     [{}, ["data"], "needs tools.write"],
     [{}, ["tools.write"], "lists its collections"],
     [{}, ["data", "tools.write", "browser"], "Only a check can use"],
@@ -242,6 +256,7 @@ test("a part that Paws doesn't run is refused", () => {
     [{ timers: {} }, "can't hold timers"],
     [{ definition: { ...(whole.definition as object), label: "x" } }, "can't hold label"],
     [{ check: { run() {} } }, "needs a configSchema"],
+    [{ requests: {} }, "Its requests isn't a function"],
     [{ on: { "branch.deleted": () => {} } }, 'no event "branch.deleted"'],
     [{ agent: { ...agent, hooks: {} } }, "can't hold hooks"],
     [
@@ -253,4 +268,52 @@ test("a part that Paws doesn't run is refused", () => {
     [{ page: { ...(whole.page as object), buttons: { go: { label: "Go" } } } }, "no function run"],
   ] as const)
     expect(extensionShapeProblem({ ...whole, ...change })).toContain(says);
+});
+
+test("only Paws gives what a person approved or what passed Closeout", () => {
+  const refused = (name: string, where: "steps" | "triggers" = "steps") => {
+    const gives = contract(name as `${string}@1`, z.unknown());
+    const made =
+      where === "steps" ? step([], { ...giving, gives }) : trigger({ title: "T", gives });
+    const given = partsOfExtension(examplePlugin("odd", { [where]: { it: made } }));
+    return extensionPartsProblem(
+      "odd",
+      where === "steps" ? [] : ["workflows"],
+      false,
+      0,
+      undefined,
+      given,
+    );
+  };
+  const giving = { title: "T", takes: {}, run: async () => ({ gives: 1 }) };
+  for (const name of [
+    "approved proposal@1",
+    "handed work@1",
+    "passed change@1",
+    "passed pull@1",
+    "merged@1",
+  ])
+    for (const where of ["steps", "triggers"] as const)
+      expect(refused(name, where)).toBe(`Only Paws itself can give ${name}, not "it".`);
+  for (const name of ["evidence@1", "unmerged@1"])
+    expect([refused(name), refused(name, "triggers")]).toEqual([null, null]);
+});
+
+test("a step that changes something outside takes something approved", () => {
+  const post = (takes: NonNullable<WorkflowKit["steps"]>[string]["takes"]) =>
+    extensionPartsProblem(
+      ...(["odd", [], false, 0, undefined] as const),
+      partsOfExtension(
+        examplePlugin("odd", {
+          steps: {
+            post: step([], {
+              ...{ title: "T", takes, gives: Message, outside: true },
+              run: async () => ({ gives: { title: "", text: "" } }),
+            }),
+          },
+        }),
+      ),
+    );
+  expect(post({ it: one(Message) })).toContain('The step "post" changes something outside of Paws');
+  expect(post({ it: one(approved(Message)) })).toBeNull();
 });

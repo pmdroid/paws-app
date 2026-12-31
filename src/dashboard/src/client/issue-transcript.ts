@@ -40,6 +40,7 @@ export interface TranscriptPreviewInput {
   setupAt?: number;
   checks?: string;
   session?: StatusSessionTimeline;
+  transcript?: readonly StatusActivity[];
   filters: readonly TranscriptGroup[];
 }
 
@@ -165,12 +166,46 @@ function filterControls(input: TranscriptPreviewInput): string {
 
 type ChatEntry = { entry: StatusActivity; key: string; author?: string };
 
-function conversation({ run, session, questions }: TranscriptPreviewInput): ChatEntry[] {
-  const entries: ChatEntry[] = (run?.activity ?? []).map((entry, index) => ({
-    entry,
-    key: `transcript:${run!.id}:${index}`,
-  }));
-  if (!session) return entries;
+const TURN_END = "Agent turn ended";
+
+function transcriptEntries(
+  transcript: readonly StatusActivity[],
+  runId: string,
+  said: Set<string>,
+): ChatEntry[] {
+  return transcript.flatMap((entry, index) =>
+    entry.kind === "elicitation" || said.has(entry.text.trim())
+      ? []
+      : [
+          {
+            entry:
+              entry.kind === "system" && !entry.text.startsWith(TURN_END)
+                ? { ...entry, kind: "thought" as const }
+                : entry,
+            key: `run-transcript:${runId}:${index}`,
+          },
+        ],
+  );
+}
+
+function conversation({
+  run,
+  session,
+  questions,
+  transcript = [],
+}: TranscriptPreviewInput): ChatEntry[] {
+  const said = new Set([
+    ...(run?.activity ?? []).map((entry) => entry.text.trim()),
+    ...(session?.activities ?? []).map((post) => post.body.trim()),
+  ]);
+  const entries: ChatEntry[] = [
+    ...(run?.activity ?? []).map((entry, index) => ({
+      entry,
+      key: `transcript:${run!.id}:${index}`,
+    })),
+    ...transcriptEntries(transcript, run?.id ?? "", said),
+  ];
+  if (!session) return entries.sort((a, b) => Date.parse(a.entry.at) - Date.parse(b.entry.at));
   const known = new Set(entries.map(({ entry }) => entry.at + "\n" + entry.text.trim()));
   for (const [i, post] of session.activities.entries()) {
     if (known.has(post.at + "\n" + post.body.trim())) continue;

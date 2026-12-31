@@ -8,6 +8,7 @@ import {
   beginImplementRun,
   bindLinearSessionTask,
   claimNextJob,
+  completeJob,
   completeMergedItem,
   consumeWorkspaceBootstrap,
   deferWorkItem,
@@ -42,7 +43,6 @@ import { linkReviewers, permissionCalls, reviewer } from "./linked-reviewers";
 import {
   EXECUTION_QUEUES,
   HOUR,
-  JOB_LEASE_MS,
   MINUTE,
   World,
   leaseRunnerWork,
@@ -104,7 +104,7 @@ describe("combined recovery scenarios", () => {
           jobKey,
           now: w.now,
         });
-      expect((await getJob(w.db, first))?.status).toBe("running");
+      expect((await getJob(w.db, first))?.status).toBe("cancelled");
       expect(await second()).toBe(first);
       expect(await getJob(w.db, first)).toMatchObject({
         status: "pending",
@@ -332,20 +332,21 @@ describe("combined recovery scenarios", () => {
     }
   });
 
-  test("clock discontinuity: a dead job's lease that looks live after the clock steps back never runs a second agent", async () => {
+  test("clock discontinuity: a dead job whose lease looks live after the clock steps back gives way to one agent", async () => {
     const w = await World.seeded(["running"]);
     try {
+      const dead = (await itemJobs(w, "running")).find((job) => job.status === "running")!;
       await w.crash();
       w.advance(-HOUR);
+      expect(dead.lockedUntil).toBeGreaterThan(w.now);
       await w.start();
+      expect((await getJob(w.db, dead.id))?.status).toBe("cancelled");
+      expect(await completeJob(w.db, dead, w.now)).toBe(false);
       const execution = [JOB_KIND.start, JOB_KIND.resume, JOB_KIND.reverify];
-      expect(await claimNextJob(w.db, { now: w.now, queues: execution })).toBeNull();
-      await w.settle();
-      expect(await claimNextJob(w.db, { now: w.now, queues: execution })).toBeNull();
-      w.advance(HOUR + JOB_LEASE_MS);
-      const claimed = await claimNextJob(w.db, { now: w.now, queues: execution });
-      expect(claimed?.queue).toBe(JOB_KIND.resume);
-      expect(await claimNextJob(w.db, { now: w.now, queues: execution })).toBeNull();
+      const claim = () => claimNextJob(w.db, { now: w.now, queues: execution });
+      expect((await claim())?.queue).toBe(JOB_KIND.resume);
+      expect(await claim()).toBeNull();
+      expect(await liveExecution(w, "running")).toHaveLength(1);
       expect((await factsOf(w.db, "running")).recoveryAttempts).toBe(1);
     } finally {
       await w.close();

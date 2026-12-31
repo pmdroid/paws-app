@@ -333,8 +333,7 @@
   .ds-issue-crumbs {
     gap: var(--s-1);
   }
-  .ds-issue-crumbs:not(:has(.issue-key))
-    :is(.ds-crumb, .ds-crumb-sep):not(:has(+ code[aria-current])) {
+  .ds-issue-crumbs:not(:has(.issue-key)) :is(.ds-crumb, .ds-crumb-sep):not(:has(+ [aria-current])) {
     display: none;
   }
   .ds-topbar #issue-view-toggle {

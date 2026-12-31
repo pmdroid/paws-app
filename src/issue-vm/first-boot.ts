@@ -19,7 +19,12 @@ import type { VmLifecycleReporter, VmProviderPlugin, VmRunnerBootstrap } from ".
 import { RUNNER_ONLINE_MS } from "../runner-placement";
 import { workspaceId, workspaceSecret, workspaceTokenHash } from "../workspace";
 import { IssueVmCreateAbandonedError } from "./driver";
-import type { IssueVmCall, IssueVmDriver, IssueVmPhaseObserver } from "./lifecycle";
+import {
+  tellIssueVmPhaseSteps,
+  type IssueVmCall,
+  type IssueVmDriver,
+  type IssueVmPhaseObserver,
+} from "./lifecycle";
 import { createIssueVmProgressReporter } from "./provider-progress";
 import {
   confirmedIssueVmQuote,
@@ -193,7 +198,7 @@ export function createFirstBootIssueVmDriver(options: FirstBootOptions): IssueVm
           size,
         });
         yield* markIssueVmTokenMintedSteps(q, { id, now: at });
-        if (options.onPhase) yield* options.onPhase(q, vm.itemId, at);
+        yield* tellIssueVmPhaseSteps(q, options.onPhase, vm, at);
         return {
           size,
           issuanceId: newIssuanceId,

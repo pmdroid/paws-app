@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { runAgent, type RunAgentOptions } from "../../src/acp";
@@ -7,9 +7,8 @@ import { JOB_KIND, systemClock, FakeClock } from "../../src/core";
 import {
   JobLoop,
   getJob,
-  setIssueVmRunnerSteps,
-  latestItemIssueVmSteps,
   beginImplementRun,
+  dropWorkResultsSteps,
   OutboxDispatcher,
   getRun,
   enqueueJob,
@@ -28,12 +27,6 @@ import {
   getRunProfileSteps,
   saveRunProfileSteps,
 } from "../../src/db";
-import {
-  createIssueVmSweep,
-  createFakeIssueVmDriver,
-  recordIssueVmSteps,
-  markIssueVmAwakeSteps,
-} from "../../src/issue-vm";
 import { findOpenQuestion } from "../../src/questions";
 import {
   fakeMergeReadiness,
@@ -47,31 +40,19 @@ import { tempStore } from "../pglite";
 import { seed } from "../pglite-fixtures";
 import { forGitHub } from "../github-repository";
 import { saveSchedulingContext } from "../scheduling-context";
-import {
-  askedQuestions,
-  attachTestWork,
-  postedTexts,
-  startTestWork,
-  TEST_STARTER,
-  TEST_WORKSPACE,
-  testIssue,
-} from "../start-work";
+import { attachTestWork, startTestWork, testIssue } from "../start-work";
+import { checksOf } from "../closeout-runner";
 
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
   "error",
   "cancelled",
-  "runner-wait",
-  "runner-replacement",
-  "reassigned",
-  "stale",
   "merge",
   "unavailable",
   "crashed-implementation",
   "crashed-review",
   "start-lease",
   "resume-lease",
-  "reverify-lease",
   "rebase",
   "rebase-failing",
   "rebase-unreachable",
@@ -161,10 +142,10 @@ export async function probeRunnerOrchestration(
     const repository = { owner: "acme", repo: "fixture", remoteUrl: origin };
     const leaseScenario = scenario.endsWith("-lease");
     const initialLease = scenario === "start-lease" || scenario === "resume-lease";
-    const replaceVm = scenario === "runner-replacement";
-    const runnerWait = scenario === "runner-wait" || replaceVm;
     const clock =
-      leaseScenario || mergeDependencyYield || runnerWait ? new FakeClock(Date.now()) : systemClock;
+      leaseScenario || mergeDependencyYield || scenario === "error"
+        ? new FakeClock(Date.now())
+        : systemClock;
     const jobs = new JobLoop(db, clock, leaseScenario ? { leaseMs: 300 } : {});
     const outbox = new OutboxDispatcher(db, systemClock);
     const calls: {
@@ -184,7 +165,7 @@ export async function probeRunnerOrchestration(
     let originalRunId = "";
     let originalProfile: unknown = null;
     const storedProfile = (runId: string) => db.run((q) => getRunProfileSteps(q, runId));
-    let reviewRunId = "";
+    let reviewedRunId = "";
     let replacementRunId = "";
     let reclaimedJobId = 0;
     let replacementTick: Promise<unknown> | undefined;
@@ -218,24 +199,13 @@ export async function probeRunnerOrchestration(
       assert(clock instanceof FakeClock);
       clock.advance(30001);
       replacementTick = other.tick();
-      if (owned.queue === JOB_KIND.start) {
-        assert.equal(await replacementTick, null);
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.job)
-            .set({ lockedBy: "replacement:claim" })
-            .where(eq(q.t.job.id, owned.id)),
-        );
-        replacementRunId = (await listWorkItems(db))[0]!.currentRunId!;
-      } else {
-        await Promise.race([
-          started,
-          Bun.sleep(10_000).then(() => {
-            throw new Error("Replacement could not claim job");
-          }),
-        ]);
-        assert.notEqual((await getJob(db, owned.id))?.lockedBy, owned.lockedBy);
-      }
+      await Promise.race([
+        started,
+        Bun.sleep(10_000).then(() => {
+          throw new Error("Replacement could not claim job");
+        }),
+      ]);
+      assert.notEqual((await getJob(db, owned.id))?.lockedBy, owned.lockedBy);
       reclaimedJobId = owned.id;
       await Promise.race([
         new Promise<void>((resolve) => {
@@ -249,159 +219,6 @@ export async function probeRunnerOrchestration(
       leaseAborted = signal.aborted;
       assert(leaseAborted);
     }
-    const waitReason = replaceVm
-      ? "Waiting: the issue VM's runner is paused."
-      : "Waiting: runner goldbox is paused. Resume it on the Runners page.";
-    const vm = (itemId: string) => db.run((q) => latestItemIssueVmSteps(q, itemId));
-    const attachVm = (itemId: string, runnerId: string) =>
-      db.transaction(function* (q) {
-        const now = clock.now();
-        const id = yield* recordIssueVmSteps(q, {
-          itemId,
-          workspaceId: TEST_WORKSPACE,
-          memberUserId: TEST_STARTER,
-          provider: "boat",
-          spec: { vcpus: 2, memoryGb: 4, diskGb: null, packages: [] },
-          now,
-        });
-        yield* setIssueVmRunnerSteps(q, { id, runnerId });
-        yield* markIssueVmAwakeSteps(q, { id, now });
-      });
-    let runnerResumed = false;
-    let runnerWatch: Promise<void> | undefined;
-    async function pauseTaskRunner(runId: string) {
-      const now = clock.now();
-      await seed(
-        db,
-        (q) =>
-          q.orm.insert(q.t.runner).values({
-            id: "runner-1",
-            workspaceId: TEST_WORKSPACE,
-            ownerUserId: TEST_STARTER,
-            name: "goldbox",
-            status: "paused",
-            createdAt: now,
-            lastSeenAt: now,
-          }),
-        (q) =>
-          q.orm.insert(q.t.runnerWork).values({
-            runId,
-            runnerId: "runner-1",
-            workspaceId: TEST_WORKSPACE,
-            generation: 1,
-            runnerFence: 0,
-            commandId: `cmd-${runId}`,
-            leaseUntil: now + 600_000,
-            lastSequence: 0,
-            ...(replaceVm ? { endedAt: now, teardownConfirmedAt: now } : {}),
-          }),
-      );
-    }
-    let parked: { resolve(): void; reject(error: unknown): void } | undefined;
-    let onPark: (() => void) | undefined;
-    let watchFailed: { error: unknown } | undefined;
-    function runnerWaitSleep(ms: number) {
-      if (watchFailed) return Promise.reject(watchFailed.error);
-      if (runnerResumed) return Promise.resolve();
-      assert(clock instanceof FakeClock);
-      clock.advance(ms);
-      return new Promise<void>((resolve, reject) => {
-        parked = { resolve, reject };
-        onPark?.();
-        onPark = undefined;
-      });
-    }
-    async function poll() {
-      if (!parked) await new Promise<void>((resolve) => (onPark = resolve));
-    }
-    function release() {
-      const current = parked!;
-      parked = undefined;
-      current.resolve();
-    }
-    async function until(label: string, check: () => boolean | Promise<boolean>) {
-      for (let polls = 0; polls < 1_000; polls++) {
-        await poll();
-        if (await check()) return;
-        release();
-      }
-      throw new Error(`The runner wait polled 1000 times before ${label}`);
-    }
-    const closeoutSteps = (itemId: string, running: boolean) =>
-      db.run((q) =>
-        q.all(
-          q.orm
-            .select({
-              id: q.t.closeoutStep.stepId,
-              attempt: q.t.closeoutStep.attempt,
-              detail: q.t.closeoutStep.detail,
-            })
-            .from(q.t.closeoutStep)
-            .innerJoin(
-              q.t.closeoutProgress,
-              eq(q.t.closeoutProgress.id, q.t.closeoutStep.progressId),
-            )
-            .where(
-              and(
-                eq(q.t.closeoutProgress.itemId, itemId),
-                running ? eq(q.t.closeoutStep.state, "running") : undefined,
-              ),
-            ),
-        ),
-      );
-    async function watchRunnerWait(itemId: string) {
-      const waiting = () => closeoutSteps(itemId, true);
-      const thoughts = async () =>
-        (await postedTexts(db)).filter(({ body }) => body === waitReason).length;
-      await until("the waiting step shows its reason", async () =>
-        (await waiting()).some((step) => step.detail === waitReason),
-      );
-      assert.equal(
-        calls.filter((call) => call.checks).length,
-        0,
-        "no checks are sent to a paused runner",
-      );
-      await until("the team is asked about the unavailable runner", async () =>
-        Boolean(await findOpenQuestion(db, sessionId)),
-      );
-      const question = (await findOpenQuestion(db, sessionId))!;
-      if (replaceVm) {
-        const head = (await getWorkItem(db, itemId))?.checkpoint?.wipCommit;
-        assert(head);
-        assert(question.body.includes(head.slice(0, 8)), question.body);
-        assert.deepEqual(question.options, ["Retry in a new VM", "Keep waiting"]);
-        assert.equal(await orchestrator.answerQuestion("Retry in a new VM", sessionId), "answered");
-        assert.equal((await vm(itemId))?.state, "deleting");
-        release();
-        return;
-      }
-      assert(question.body.includes("Runner goldbox has been unavailable"), question.body);
-      assert.deepEqual(question.options, ["Keep waiting"]);
-      assert((await askedQuestions(db)).some(({ id }) => id === question.id));
-      assert.equal(await orchestrator.answerQuestion("Keep waiting", sessionId), "answered");
-      await until("the answer is recorded", async () => !(await findOpenQuestion(db, sessionId)));
-      assert.equal((await getWorkItem(db, itemId))?.state, "verifying");
-      await until("the next unanswered reminder", async () =>
-        Boolean(await findOpenQuestion(db, sessionId)),
-      );
-      const held = await waiting();
-      assert(held.some((step) => step.detail === waitReason && step.attempt <= 1));
-      assert.equal(calls.filter((call) => call.checks).length, 0);
-      assert.equal(await thoughts(), 1, "one thought for the wait");
-      runnerResumed = true;
-      await seed(db, (q) =>
-        q.orm
-          .update(q.t.runner)
-          .set({ status: "active", lastSeenAt: clock.now() })
-          .where(eq(q.t.runner.id, "runner-1")),
-      );
-      release();
-      observe("Closeout waits for a paused runner and asks after the wait limit", true, {
-        steps: held,
-        question: question.body,
-      });
-    }
-    let changed = false;
     let laterDispatches = 0;
     let pull = { title: "", body: "", head: "", base: "main" };
     const tipOf = (branch: string) =>
@@ -434,9 +251,6 @@ export async function probeRunnerOrchestration(
           }
         : {}),
       ...(mergeDependencyYield ? { scheduling: async () => ({}) } : {}),
-      ...(runnerWait
-        ? { runnerWait: { pollMs: 20, askAfterMs: 300, sleep: runnerWaitSleep } }
-        : {}),
       ...(merging
         ? {
             githubForRepository: forGitHub(() => ({
@@ -512,9 +326,6 @@ export async function probeRunnerOrchestration(
         return { command: "/forbidden-local-agent", args: [] };
       },
       remoteExecution: {
-        agentForSession() {
-          throw new Error("This fixture does not request a routing helper");
-        },
         agentForItem(itemId) {
           return cloneRunnerPg(
             { owner: "acme", repo: "fixture" },
@@ -528,10 +339,11 @@ export async function probeRunnerOrchestration(
               }
               if (reverifying) laterDispatches++;
               const item = (await getWorkItem(db, itemId))!;
-              assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
+              const checks = checksOf(options) !== undefined;
+              if (!checks && !reviewing)
+                assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
               assert.notEqual(options.closeoutChecks, "policy");
               assert.notEqual(options.closeoutChecks, "rulecheck");
-              const checks = options.checksCommand !== undefined;
               calls.push({
                 role: options.role,
                 prepare: !!options.prepareOnly,
@@ -544,8 +356,6 @@ export async function probeRunnerOrchestration(
               if (unavailable) throw new Error("fixture remote transport unavailable");
               if (checks) {
                 assert.equal(options.role, "implementer");
-                if (runnerWait) assert(runnerResumed, "checks wait until the runner resumes");
-                assert(options.closeoutPolicy);
                 if (scenario === "rebase-unreachable" && reverifying)
                   throw new Error("fixture runner is offline");
                 const head = await git(["-C", options.worktreePath, "rev-parse", "HEAD"]);
@@ -650,50 +460,14 @@ export async function probeRunnerOrchestration(
               const reviewer = options.role === "reviewer";
               const answer = mergeDependencyYield && itemId === blockerId;
               if (!reviewer && !options.prepareOnly) implementationCount++;
-              if (runnerWait && !reviewer && !options.prepareOnly && implementationCount === 1) {
-                await pauseTaskRunner(item.currentRunId!);
-                if (replaceVm) await attachVm(item.id, "runner-1");
-                runnerWatch = watchRunnerWait(item.id).catch((error: unknown) => {
-                  watchFailed = { error };
-                  parked?.reject(error);
-                  throw error;
-                });
-              }
               if (reverifying && reviewing) {
                 assert.equal(item.state, "verifying");
-                assert.notEqual(item.currentRunId, originalRunId);
-                assert.equal((await getRun(db, item.currentRunId!))?.kind, "recheck");
-                reviewRunId = item.currentRunId!;
+                reviewedRunId = item.currentRunId!;
                 if (implementationCount === 2)
-                  assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
-                if (scenario === "reverify-lease") await reclaim(options.signal);
+                  assert.deepEqual(await storedProfile(reviewedRunId), originalProfile);
                 if (scenario === "error")
                   throw new Error("fixture remote verification unavailable");
-                if (!changed) {
-                  changed = true;
-                  if (scenario === "cancelled") await applyWorkItemEvent(db, item.id, "cancel");
-                  if (scenario === "reassigned") {
-                    const replacement = await insertRun(db, {
-                      itemId: item.id,
-                      kind: "review",
-                      status: "active",
-                      now: clock.now(),
-                    });
-                    await setCurrentRun(db, item.id, replacement.id);
-                  }
-                  if (scenario === "stale") {
-                    const snapshot = (await storedProfile(reviewRunId)) as {
-                      candidate: { model: string };
-                    };
-                    snapshot.candidate.model = "unexpected-candidate";
-                    await seed(db, (q) =>
-                      q.orm
-                        .update(q.t.runProfile)
-                        .set({ snapshot })
-                        .where(eq(q.t.runProfile.runId, reviewRunId)),
-                    );
-                  }
-                }
+                if (scenario === "cancelled") await applyWorkItemEvent(db, item.id, "cancel");
               }
               writeFileSync(
                 script,
@@ -805,53 +579,6 @@ export async function probeRunnerOrchestration(
         });
       }
       await jobs.tick();
-      if (runnerWait) await runnerWatch;
-      if (replaceVm) {
-        assert(clock instanceof FakeClock);
-        const waiting = (await getWorkItem(db, startedId))!;
-        const head = waiting.checkpoint?.wipCommit;
-        assert(head);
-        const pending = (await listJobs(db)).filter((job) => job.status === "pending");
-        assert.equal(waiting.state, "verifying");
-        assert.equal(await findOpenQuestion(db, sessionId), null);
-        const retry = pending.find((j) => j.queue === JOB_KIND.reverify);
-        assert(retry, JSON.stringify(pending));
-        await createIssueVmSweep(db, {
-          drivers: { boat: createFakeIssueVmDriver() },
-          now: () => clock.now(),
-        })();
-        assert.equal((await vm(startedId))?.state, "deleted");
-        await seed(db, (q) =>
-          q.orm.insert(q.t.runner).values({
-            id: "runner-2",
-            workspaceId: TEST_WORKSPACE,
-            ownerUserId: TEST_STARTER,
-            name: "Replacement",
-            status: "active",
-            createdAt: clock.now(),
-            lastSeenAt: clock.now(),
-          }),
-        );
-        await attachVm(startedId, "runner-2");
-        clock.advance(Math.max(0, retry.runAt - clock.now()));
-        originalRunId = waiting.currentRunId!;
-        runnerResumed = true;
-        reverifying = true;
-        assert.equal((await jobs.tick([retry.queue]))?.id, retry.id);
-        assert.deepEqual(checkedHeads, [head]);
-        assert.equal((await vm(startedId))?.runnerId, "runner-2");
-        assert.equal((await getWorkItem(db, startedId))?.state, "merge_queue");
-        assert.equal(await findOpenQuestion(db, sessionId), null);
-        observe("Closeout checks the saved commit again after VM replacement", true, { head });
-        continue;
-      }
-      if (runnerWait)
-        await seed(db, (q) =>
-          q.orm
-            .update(q.t.runnerWork)
-            .set({ endedAt: clock.now(), teardownConfirmedAt: clock.now() })
-            .where(isNull(q.t.runnerWork.endedAt)),
-        );
       if (!initialLease && (await listWorkItems(db))[0]?.state === "queued") {
         await orchestrator.reconcileExecution();
         await jobs.tick([JOB_KIND.resume]);
@@ -899,17 +626,6 @@ export async function probeRunnerOrchestration(
       }
       assert.equal((await getRun(db, item.currentRunId!))?.status, "ended");
       assert.equal(existsSync(join(home, "local-agent")), false);
-      if (runnerWait) {
-        await runnerWatch;
-        assert.equal(await findOpenQuestion(db, sessionId), null);
-        const steps = await closeoutSteps(item.id, false);
-        assert(steps.every((step) => step.detail !== waitReason));
-        observe("resuming the runner continues Closeout without using an attempt", true, {
-          state: item.state,
-          checks: calls.filter((call) => call.checks).length,
-        });
-        continue;
-      }
       if (!unavailable) {
         originalRunId = item.currentRunId!;
         originalProfile = await storedProfile(originalRunId);
@@ -1002,6 +718,15 @@ export async function probeRunnerOrchestration(
           recursive: true,
           force: true,
         });
+        await db.transaction((q) =>
+          dropWorkResultsSteps(
+            q,
+            item.id,
+            `review:${item.id}:`,
+            "The fixture asks again",
+            clock.now(),
+          ),
+        );
         reverifying = true;
         const accepted = item.checkpoint?.wipCommit;
         let movedMain = "";
@@ -1023,6 +748,13 @@ export async function probeRunnerOrchestration(
               now: clock.now(),
             });
         assert.equal((await tickWithRestartsPg(jobs, orchestrator, db))?.id, reverifyId);
+        /* Why: A review that failed is asked again a little later. */
+        if (scenario === "error")
+          for (let tries = 0; tries < 3; tries++) {
+            assert(clock instanceof FakeClock);
+            clock.advance(40_000);
+            await jobs.tick();
+          }
         if (rebase) {
           assert.equal((await getWorkItem(db, item.id))?.state, "verifying");
           assert.equal(
@@ -1050,7 +782,7 @@ export async function probeRunnerOrchestration(
           if (scenario === "rebase-unreachable" || scenario === "rebase-empty-report") {
             assert.equal(verified.state, "awaiting_input");
             assert.equal(reverifyChecks.length, 1);
-            assert.equal(reviewRunId, "");
+            assert.equal(reviewedRunId, "");
             assert(question);
             assert(question.body.includes("The Closeout checks could not run on the runner"));
             assert(
@@ -1075,7 +807,7 @@ export async function probeRunnerOrchestration(
             await git(["-C", source, "merge-base", "--is-ancestor", movedMain, rebased]);
             assert.equal(reverifyChecks.length, 1);
             assert.equal(reverifyChecks.at(-1)!.mainSha, movedMain);
-            assert.notEqual(reviewRunId, "");
+            assert.notEqual(reviewedRunId, "");
             if (scenario === "rebase-failing") {
               const fixes = calls.filter(
                 (call) =>
@@ -1094,11 +826,15 @@ export async function probeRunnerOrchestration(
           });
         } else if (scenario === "merge") {
           assert.equal(verified.state, "merged");
-          assert.equal(reviewRunId, "");
+          assert.equal(reviewedRunId, "");
           assert.equal(laterDispatches, 0);
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           assert.equal(
-            (await listJobs(db)).filter((job) => job.queue === JOB_KIND.reverify).length,
+            (await listJobs(db)).filter(
+              (job) =>
+                job.queue === JOB_KIND.reverify &&
+                (job.status === "pending" || job.status === "running"),
+            ).length,
             0,
           );
           assert.equal((await listRuns(db, item.id)).length, 1);
@@ -1121,35 +857,14 @@ export async function probeRunnerOrchestration(
               jobStatus: (await listJobs(db)).find((job) => job.id === reverifyId)?.status,
             },
           );
-        } else if (scenario === "reverify-lease") {
-          assert(leaseAborted);
-          assert.equal(verified.currentRunId, replacementRunId);
-          assert.equal(verified.state, "verifying");
-          assert.equal((await getRun(db, replacementRunId))?.status, "active");
-          assert.equal((await getRun(db, reviewRunId))?.status, "ended");
-          assert.equal((await getJob(db, reclaimedJobId))?.status, "running");
-          observe(
-            "selected verification transport aborts on job reclaim without accepting stale result: " +
-              scenario,
-            true,
-            {
-              state: verified.state,
-              replacementRunId,
-              reviewRunId,
-              job: await getJob(db, reclaimedJobId),
-              leaseAborted,
-            },
-          );
         } else if (crashed) {
           assert(laterDispatches > 0);
-          assert.notEqual(reviewRunId, "");
-          assert.equal(verified.currentRunId, reviewRunId);
+          assert.notEqual(reviewedRunId, "");
+          assert.equal(reviewedRunId, foreignRunId);
+          assert.equal(verified.currentRunId, foreignRunId);
           assert.equal(verified.state, "merge_queue");
           assert.equal((await getRun(db, foreignRunId))?.status, "lost");
-          assert.equal((await getRun(db, reviewRunId))?.status, "ended");
-          assert.equal((await getRun(db, reviewRunId))?.kind, "recheck");
-          assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
-          assert.equal((await listRuns(db, item.id)).length, scenario === "crashed-review" ? 3 : 2);
+          assert.equal((await listRuns(db, item.id)).length, scenario === "crashed-review" ? 2 : 1);
           assert.equal((await listJobs(db)).find((job) => job.id === reverifyId)?.status, "done");
           observe(
             "orphaned active lifetime is closed and reverified after startup recovery: " + scenario,
@@ -1162,8 +877,8 @@ export async function probeRunnerOrchestration(
             },
           );
         } else {
-          assert.notEqual(reviewRunId, "");
-          assert.equal((await getRun(db, reviewRunId))?.status, "ended");
+          assert.notEqual(reviewedRunId, "");
+          assert.equal(reviewedRunId, originalRunId);
           assert.equal((await getRun(db, originalRunId))?.status, "ended");
           if (scenario === "success") {
             assert.equal(
@@ -1173,23 +888,15 @@ export async function probeRunnerOrchestration(
             );
             assert.equal(verified.state, "merge_queue");
             assert(laterDispatches > 0);
-            assert.deepEqual(await storedProfile(reviewRunId), originalProfile);
           } else if (scenario === "error") assert.equal(verified.state, "awaiting_input");
-          else if (scenario === "cancelled") assert.equal(verified.state, "cancelled");
-          else {
-            assert.equal(verified.state, "verifying");
-            if (scenario === "reassigned") {
-              assert.notEqual(verified.currentRunId, reviewRunId);
-              assert.equal((await getRun(db, verified.currentRunId!))?.status, "active");
-            }
-          }
-          assert.equal((await listRuns(db, item.id)).length, scenario === "reassigned" ? 3 : 2);
+          else assert.equal(verified.state, "cancelled");
+          assert.equal((await listRuns(db, item.id)).length, 1);
           observe(
             `later remote reverify preserves candidate and owns only its lifetime: ${scenario}`,
             true,
             {
               originalRunId,
-              reviewRunId,
+              reviewedRunId,
               currentRunId: verified.currentRunId,
               state: verified.state,
               jobStatus: (await listJobs(db)).find((job) => job.id === reverifyId)?.status,

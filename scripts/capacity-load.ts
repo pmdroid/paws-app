@@ -170,7 +170,6 @@ async function worker(name: string, origin: string, url: string) {
         },
         remoteExecution: {
           slotFree: async () => true,
-          agentForSession: () => (options) => turn(options, '{"mode":"answer"}', false),
           agentForItem: () => (options) => turn(options, "Done.", true),
         },
       });

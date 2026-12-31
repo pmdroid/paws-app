@@ -1,18 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { RunAgentOptions, RunAgentResult } from "../src/acp";
-import { evidencePath, runCloseoutGate } from "../src/closeout";
+import type { RunAgentResult } from "../src/acp";
+import { runCloseoutGate, type Reviewer } from "../src/closeout";
 import {
   beginImplementRun,
   deletePluginPackageSteps,
@@ -28,7 +20,7 @@ import { ULID_PATTERN } from "../src/core";
 import { createEvidenceStore } from "../src/evidence";
 import { publishedEvidence } from "../src/loop/artifacts";
 import type { StageHost } from "../src/loop/stage-context";
-import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
+import { stageBrowserPages, pathsIn, type PageChecks } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
 import type { ApprovalItem, CheckExtension, FileRef } from "../src/plugins/api";
 import { missingStage, runPluginCli, startInstalledPlugins } from "../src/plugin-packages";
@@ -86,6 +78,12 @@ function named<Row extends { id: string }>(items: readonly Row[]) {
   return { look: row("look"), proof: row("visual-proof") };
 }
 
+const NO_REVIEW: Reviewer = {
+  async review() {
+    throw new Error("There is no review");
+  },
+};
+
 const POLICY = `specVersion: "0.1"
 retry:
   maxFailedAttemptsPerItem: 3
@@ -98,7 +96,20 @@ items:
 `;
 
 /* Why: A real repository, Closeout file, database and plugin. Only the machine with the browser is made up. */
-async function closeout(kind: string, config: object, evidence?: string) {
+async function closeout(
+  kind: string,
+  config: object,
+  evidence?: string,
+  {
+    more = "    after: [visual-proof]\n",
+    files = {},
+    reviewer = NO_REVIEW,
+  }: {
+    more?: string;
+    files?: Record<string, string>;
+    reviewer?: Reviewer;
+  } = {},
+) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -125,15 +136,16 @@ async function closeout(kind: string, config: object, evidence?: string) {
   const policy = POLICY.replace("KIND", kind).replace("CONFIG", JSON.stringify(config));
   write(repo, {
     ".agents/closeout.yaml": evidence
-      ? policy.replace("items:\n", `items:\n${evidence}`) + "    after: [visual-proof]\n"
+      ? policy.replace("items:\n", `items:\n${evidence}`) + more
       : policy,
+    ...files,
   });
   git("add", ".");
   git("commit", "-qm", "policy");
   git("push", "-q", "origin", "HEAD:main");
   const base = git("rev-parse", "HEAD");
-  const next = (files: Record<string, string> = {}) => {
-    write(repo, files);
+  const next = (added: Record<string, string> = {}) => {
+    write(repo, added);
     git("add", ".");
     git("commit", "--allow-empty", "-qm", "work");
     git("push", "-q", "origin", "HEAD:main");
@@ -142,7 +154,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
   let head = next();
   const row = await insertQueuedItem(db, { id: "item", branchName: "paws/look" });
   const { item } = await beginImplementRun(db, row.id, 1);
-  const visits: NonNullable<NonNullable<RunAgentOptions["checksCommand"]>["browser"]>[] = [];
+  const visits: NonNullable<PageChecks["browser"]>[] = [];
   const saved: { displayName: string; source: Blob }[] = [];
   const reports = createEvidenceStore({ store: db, root: join(at, "evidence") });
   const signal = new AbortController();
@@ -168,7 +180,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
       signal: signal.signal,
       async assertCurrent() {},
       async reportProgress() {},
-      ...(tools ? { tools } : {}),
+      ...(tools ? { tools: () => ({ ...tools, async drop() {} }) } : {}),
       missing: async (id) => missingStage(installed, await db.run(pluginPackagesSteps), id),
       off: async () =>
         (await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id))).off.includes(off)
@@ -227,23 +239,19 @@ async function closeout(kind: string, config: object, evidence?: string) {
       head,
       candidate: { session: "s", model: "m", provider: "p" },
       pawsHome,
-      reviewer: {
-        async review() {
-          throw new Error("There is no review");
-        },
-      },
+      reviewer,
       verifyStages: stages,
       published: () => publishedEvidence(db, item.id),
     });
     if (!result.decision?.items.length) throw new Error(JSON.stringify(result).slice(0, 1500));
     return { outcome: result.outcome, ...named(result.decision.items) };
   }
-  const receipts = () => {
-    const dir = join(evidencePath("ENG-1", pawsHome), "verify");
-    return readdirSync(dir).map(
-      (name) => JSON.parse(JSON.parse(readFileSync(join(dir, name), "utf8")).key).inputDigests,
-    );
-  };
+  const receipts = async () =>
+    (
+      await db.run((q) =>
+        q.all(q.orm.select({ key: q.t.verifyReceipt.key }).from(q.t.verifyReceipt)),
+      )
+    ).map(({ key }) => JSON.parse(key).inputDigests);
   async function turn(enabled: boolean) {
     const { revision } = await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id));
     const change = { id: `extension:${kind}`, enabled, expectedRevision: revision };
@@ -271,7 +279,7 @@ async function closeout(kind: string, config: object, evidence?: string) {
   }
   return {
     ...{ db, check, receipts, visits, saved, signal, turn, record },
-    next: (files?: Record<string, string>) => (head = next(files)),
+    next: (added?: Record<string, string>) => (head = next(added)),
   };
 }
 
@@ -403,7 +411,7 @@ test("an author outside this repository writes a check with the package alone, a
   expect(work.visits).toMatchObject([{ on: "head", paths: ["/", "/about"] }]);
   // Why: The other process finds the receipt of the same build, so it doesn't look again.
   expect((await check(second, () => [200, ""])).outcome).toBe("accepted");
-  expect(work.receipts()).toMatchObject([{ build: stored!.sha256 }]);
+  expect(await work.receipts()).toMatchObject([{ build: stored!.sha256 }]);
 
   // Why: An author may rebuild one version. What an older build found says nothing about the new one.
   writeFileSync(join(author, "index.ts"), TITLES.replace("no title", "no title at all"));
@@ -783,6 +791,100 @@ test("the packed Agent pictures check asks about the files the agent recorded fo
     return result.look?.stage?.approval?.show.map(({ kind, title }) => `${kind} ${title}`);
   }
 }, 60_000);
+
+test("the packed High-risk files check asks about its own files, keeps an answer while they stay the same, and goes by clean reviews only where the policy says so", async () => {
+  const review = `  - id: security-review
+    kind: review
+    gate: beforePR
+    skill: .agents/skills/security/SKILL.md
+    failOn: P1
+    independence:
+      differentSession: true
+      differentModel: true
+`;
+  let severity: "P2" | "P3" | null = null;
+  const setup = async (byReviews: boolean) => {
+    const work = await closeout(
+      "high-risk",
+      { approve_when_reviews_are_clean: byReviews },
+      review,
+      {
+        more: '    paths: ["src/auth/**"]\n    after: [security-review]\n',
+        files: { ".agents/skills/security/SKILL.md": "Review the change.\n" },
+        reviewer: {
+          async review(request) {
+            return {
+              ...{ session: "review", model: "review", provider: "review" },
+              findings: severity
+                ? [
+                    {
+                      severity,
+                      location: "src/auth/session.ts:1",
+                      explanation: "Long session",
+                      evidence: request.itemId ?? "review",
+                    },
+                  ]
+                : [],
+            };
+          },
+        },
+      },
+    );
+    const file = await packed(work.db, join(root, "packages/plugin-high-risk"));
+    expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+    const paws = await start(work.db);
+    const look = async () =>
+      (
+        await work.check(paws, () => {
+          throw new Error("The check opened a page");
+        })
+      ).look!;
+    return { ...work, look };
+  };
+  const shown = (look: Awaited<ReturnType<Awaited<ReturnType<typeof setup>>["look"]>>) =>
+    look.stage?.approval?.show.map((entry) => (entry.kind === "text" ? entry.text : entry.kind));
+
+  const manual = await setup(false);
+  manual.next({ "README.md": "one" });
+  expect(await manual.look()).toMatchObject({ state: "skipped" });
+  const at = manual.next({ "src/auth/session.ts": "ttl = 60", "src/shop.ts": "shop" });
+  const asked = await manual.look();
+  expect(asked.state).toBe("missing");
+  expect(shown(asked)).toEqual(["src/auth/session.ts (added)"]);
+  await manual.db.run((q) =>
+    q.exec(
+      q.orm.insert(q.t.visualReview).values({
+        ...{ questionId: "q-1", itemId: "item", checkId: "look", evidenceIds: [], createdAt: NOW },
+        ...{ outcome: "accepted", answeredBy: "ada", answeredAt: NOW, headCommit: at },
+        approval: asked.stage!.approval,
+      }),
+    ),
+  );
+  expect(await manual.look()).toMatchObject({ state: "passed" });
+  manual.next({ "src/shop.ts": "a fix elsewhere" });
+  expect(await manual.look()).toMatchObject({ state: "passed" });
+  manual.next({ "src/auth/session.ts": "ttl = 5" });
+  expect(await manual.look()).toMatchObject({ state: "missing" });
+  manual.next({ "src/auth/session.ts": "ttl = 60" });
+  expect(await manual.look()).toMatchObject({ state: "passed" });
+  manual.next({ "src/auth/other.ts": "other" });
+  expect(shown(await manual.look())).toEqual([
+    "src/auth/other.ts (added)\nsrc/auth/session.ts (added)",
+  ]);
+
+  const automatic = await setup(true);
+  automatic.next({ "src/auth/session.ts": "ttl = 60" });
+  severity = "P3";
+  expect(await automatic.look()).toMatchObject({ state: "passed" });
+  severity = "P2";
+  automatic.next({ "src/auth/session.ts": "ttl = 90" });
+  const found = await automatic.look();
+  expect(found.state).toBe("missing");
+  expect(shown(found)).toEqual([
+    "src/auth/session.ts (added)",
+    "security-review reported a P2 finding.",
+  ]);
+}, 120_000);
 
 test("the packed Security scan runs only its own programs in a Closeout, sends a new secret back and blocks when one fails", async () => {
   const work = await closeout("security-scan", {});

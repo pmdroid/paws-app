@@ -1,7 +1,9 @@
 import { mergeWaitsSteps, clearWaitSteps } from "../db";
 import { journal, journalCaught } from "../journal";
-import { hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
+import { errorSummary, hostAddress, mergeQueueLine, sleep, type RepositoryBinding } from "../core";
 import {
+  askDeliverySteps,
+  MERGE_EXECUTION,
   clearPullCiFailuresSteps,
   emitJobReady,
   getItemPullRequestSteps,
@@ -27,6 +29,7 @@ import {
   recordPullCiFailureSteps,
   recordRebaseReturnSteps,
   resetOtherLaneCiFailuresSteps,
+  sawInHostQueueSteps,
   settlePullCiFailuresSteps,
   syncSteps,
   wakeMergesBehindSteps,
@@ -34,13 +37,16 @@ import {
   type CiRound,
   type CiRoundCheck,
   type Db,
+  type MergeCame,
   type MergeWaitMarkKind,
   type PullFeedbackWait,
   type Q,
   type Steps,
   type WorkItemRecord,
 } from "../db";
+import { actHere, ExecutionTaken } from "../executions";
 import type { ChangeRef, CodeHost } from "../plugins";
+import { LOOK_MS, PENDING_MERGE, pendingMergeOutcome, type HostOf } from "./call";
 import { readReview } from "./host";
 import { githubQueueLine, mergeThroughHostQueue, type QueueCache } from "./host-queue";
 import type { OwnComment, PullCi, PullMergeable, Readiness } from "./readiness";
@@ -56,6 +62,7 @@ import {
   type MergeRestart,
   type MergeReturnReason,
 } from "./returns";
+import type { HostPlace } from "./leave-queue";
 import type { MergeStep } from "./step";
 import { UNREADABLE_REVIEW, ciWaitVerification, githubQueueWatch, type MergeWait } from "./wait";
 
@@ -271,6 +278,7 @@ export type OrderCapabilities = {
   sleep?(ms: number): Promise<void>;
   countRead?: StateLane["countRead"];
   readPull(item: WorkItemRecord, pullNumber: number): Promise<PullMergeable | null>;
+  hostOf: HostOf;
   /* Invariant: Null when the task's Linear dependencies let it merge. Otherwise the identifiers
    * of the blockers it waits for, empty when none can be named. A held task takes no place in the
    * queue.
@@ -484,6 +492,7 @@ export async function reviewBeforeGit(
   merge: MergeContext,
   open: MergePull,
   enqueues: () => Promise<boolean>,
+  leave: HostPlace["leave"],
 ): Promise<MergeStep | null> {
   const { repository, pull, head } = open;
   const review = await readReview(open, head);
@@ -498,6 +507,8 @@ export async function reviewBeforeGit(
     };
   if (review !== "required" && review !== "changes_requested") return null;
   const name = `${repository.owner}/${repository.repo}`;
+  const still = await leave({ repository: name, ...pull });
+  if (still) return still;
   const wait = await reviewWait(merge, review, name, { ...pull, head });
   if (wait === undefined) return { kind: "obsolete" };
   return "kind" in wait ? wait : { kind: "wait", ...wait };
@@ -506,7 +517,7 @@ export async function reviewBeforeGit(
 export async function waitConflict(
   merge: MergeContext,
   prNumber: number,
-  waiting: { for: "a review" | "CI"; main?: string },
+  waiting: { for: "a review" | "CI" | "its workflow"; main?: string },
 ): Promise<Extract<MergeStep, { kind: "returned" | "asked" }> | null> {
   const { store, item, caps } = merge;
   const read = await caps.readPull(item, prNumber);
@@ -592,6 +603,9 @@ export async function mergeThroughGitHubQueue(
   merge: MergeContext,
   payload: unknown,
   published: MergePull,
+  /* Security: Throws in the transaction that starts the call when the pull request may not go in any more. */
+  mayEnter: (q: Q) => Steps<void>,
+  leave: HostPlace["leave"],
   cache?: QueueCache,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
@@ -615,22 +629,48 @@ export async function mergeThroughGitHubQueue(
     now: caps.now,
     signal,
   };
+  let sent = false;
+  const entry = {
+    ...{ itemId: item.id, repository: name, number: pull.number, url: pull.url, head },
+    queue: true as const,
+  };
+  const act = actHere(store, caps, (q) => askDeliverySteps(q, MERGE_EXECUTION, entry, caps.now()));
+  const unknown = (reason: string) => act.end({ later: caps.now() + LOOK_MS, reason });
   const result = await mergeThroughHostQueue(lane, head, {
     queued: watch.queued,
     ...(cache ? { cache } : {}),
-    beforeEnqueue: () =>
-      store.transaction((q) =>
-        enqueueWorkspaceWebhookSteps(q, {
+    beforeEnqueue: async () => {
+      sent = true;
+      return act.begin(function* (q) {
+        yield* mayEnter(q);
+        yield* enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
           url: pullUrl(repository, pull),
           pullNumber: pull.number,
           head,
           now: caps.now(),
-        }),
-      ),
+        });
+      });
+    },
+  }).catch(async (error: unknown) => {
+    await unknown(errorSummary(error));
+    if (error instanceof ExecutionTaken) return null;
+    throw error;
   });
+  if (!result) return pendingMergeOutcome();
+  const lost = sent && result.outcome === "unreadable";
+  if (lost) await unknown(PENDING_MERGE);
+  else {
+    const { outcome } = result;
+    const merged = outcome === "merged";
+    const came: MergeCame = merged ? { merged, commit: result.sha } : { merged, outcome };
+    await act.end({ result: came });
+    if (outcome === "queued" && !sent)
+      await store.transaction((q) => sawInHostQueueSteps(q, entry, caps.now()));
+  }
   if (await caps.stopped()) return { kind: "obsolete" };
+  if (lost) return pendingMergeOutcome();
   if (
     (result.outcome === "queued" || result.outcome === "merged") &&
     (await store.run((q) => mergeWaitsSteps(q, [item.id]))).get(item.id)?.reason === "github_review"
@@ -638,14 +678,19 @@ export async function mergeThroughGitHubQueue(
     await markMergeWait(store, item.id, head, "review_ended", caps.now());
     await store.transaction((q) => clearWaitSteps(q, item.id, "github_review", caps.now()));
   }
-  if (result.outcome === "queued" && !watch.queued)
+  /* Why: Paws can also learn from a look that the pull request is in the queue. */
+  const joined = watch.position === undefined;
+  if (result.outcome === "queued" && joined)
     await markMergeWait(store, item.id, head, "enqueued", caps.now());
   /* Invariant: The review job may take the pull request out of GitHub's queue meanwhile; that
    * removal is the review's, not a person's or a failed check's.
    */
   if (result.outcome !== "merged") {
     const held = await reviewHold(store, item.id, caps.now(), await caps.feedbackWait(item));
-    if (held) return held;
+    if (held) {
+      const entered = result.outcome === "queued";
+      return (await leave({ repository: name, ...pull, entered })) ?? held;
+    }
   }
   switch (result.outcome) {
     case "no_queue":
@@ -665,7 +710,7 @@ export async function mergeThroughGitHubQueue(
     }
     case "queued": {
       const line = githubQueueLine(name, result.position);
-      if (!watch.queued)
+      if (joined)
         await store.run((q) =>
           caps.voice.status(
             q,

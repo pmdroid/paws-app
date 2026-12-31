@@ -51,17 +51,6 @@ export async function loadPolicy(input: LoadPolicyInput): Promise<PolicyLoadOutc
   };
 }
 
-export function loadTreePolicy(root: string): PolicyLoadOutcome {
-  const loaded = loadHomePolicy(root);
-  if (!loaded.ok) return blocked("repo", loaded.message);
-  if (loaded.absent) return { ok: true, policy: ABSENT_POLICY, warnings: [] };
-  return {
-    ok: true,
-    policy: present("repo", loaded.policy),
-    warnings: policyWarnings(loaded.policy),
-  };
-}
-
 export type PolicyFilesLoad =
   | { ok: true; absent: true }
   | {

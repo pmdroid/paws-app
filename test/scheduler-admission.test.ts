@@ -439,7 +439,7 @@ test("an item in merge_queue whose merge job is gone fails closed into a re-veri
     await pickUpWork(db, now);
     await workspaceDispatch(db, { now });
     assert.equal((await getWorkItem(db, merging))?.state, "verifying");
-    const job = await claimNextJob(db, { now });
+    const job = await claimNextJob(db, { now, queues: [JOB_KIND.reverify] });
     assert.equal(job?.queue, JOB_KIND.reverify);
     assert.deepEqual(job?.payload, {
       itemId: merging,

@@ -1,5 +1,5 @@
 import { untilAborted } from "../core";
-import type { IssueVmDriver } from "./lifecycle";
+import { issueVmOwner, type IssueVmDriver } from "./lifecycle";
 import { configFromSections, issueVmSettings } from "../config";
 import {
   ISSUE_VM_DELETE_MAX_FAILURES,
@@ -121,7 +121,7 @@ export function createIssueVmDeleter(
       return;
     }
     if (await move(begun, { state: "deleted", failure: null, deadlineAt: null }, now()))
-      journal(`issue_vm_deleted vm=${vm.id} item=${vm.itemId}`);
+      journal(`issue_vm_deleted vm=${vm.id} ${issueVmOwner(vm)}`);
   }
 
   return {
@@ -158,7 +158,7 @@ export function createIssueVmDeleter(
         return moved;
       });
       for (const { vm, old } of claimed) {
-        journal(`issue_vm_deleting vm=${vm.id} item=${vm.itemId} from=${vm.state}`);
+        journal(`issue_vm_deleting vm=${vm.id} ${issueVmOwner(vm)} from=${vm.state}`);
         if (old)
           journal(
             `issue_vm_recycled vm=${vm.id} reason=agent agent=${old.agent} had=${old.had} current=${old.current}`,

@@ -77,23 +77,15 @@ async function run(
   button: PageButton,
   row: StoredPluginRow,
   { id, form, button: name }: PluginPressRequest,
-  userId: string,
   values: Parameters<PageOptions["extensions"]["pawsOf"]>[1]["values"],
 ): Promise<PluginPressResult> {
   const secrets: string[] = [];
   const signal = AbortSignal.timeout(pressMs);
   const place = { repository: row.scope || null };
   const collection = installed.extension.data!.find(({ name: one }) => one === of.collection)!;
-  /* Security: Work starts only with this very object, once, and only while the button runs. */
-  let press: Press | null = null;
-  const take = (shown: unknown) => {
-    if (press === null || shown !== press) return null;
-    press = null;
-    return { userId, collection, key: row.rowKey, revision: row.revision };
-  };
   const paws = extensions.pawsOf(
     installed,
-    { workspaceId: of.workspaceId, place, values, signal, take },
+    { workspaceId: of.workspaceId, place, values, signal },
     secrets,
   );
   const { data } = paws as unknown as { data: DataPart };
@@ -106,7 +98,7 @@ async function run(
         signal.throwIfAborted();
         return data.change(collection, row.rowKey, row.revision, patch);
       };
-      press = Object.freeze({ id, row: seen, form, change });
+      const press: Press = Object.freeze({ id, row: seen, form, change });
       return resultOf(await button.run(paws, press), secrets);
     });
   } catch (error) {
@@ -115,8 +107,6 @@ async function run(
     const reason = signal.aborted ? "too slow" : ended ? "process ended" : "failed";
     journal(`plugin page press failed plugin=${of.plugin} button=${name} result=${reason}`);
     return signal.aborted || ended ? UNCERTAIN : FAILED;
-  } finally {
-    press = null;
   }
 }
 
@@ -195,7 +185,7 @@ export async function pressButton(
     return first;
   });
   if (!started) return answer((await pastResult()) ?? UNCERTAIN);
-  const result = await run(options, open, button, row, request, userId, ready.values);
+  const result = await run(options, open, button, row, request, ready.values);
   await store.run((q) => finishPluginPressSteps(q, workspaceId, id, result));
   return answer(result);
 }

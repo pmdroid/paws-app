@@ -2,21 +2,19 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { and, eq, gt, isNotNull } from "drizzle-orm";
-import { JOB_KIND, type Checkpoint } from "../src/core";
+import { eq, isNotNull } from "drizzle-orm";
+import { type Checkpoint } from "../src/core";
 import {
   beginImplementRun,
-  claimRun,
+  getJob,
   getWorkItem,
   insertQueuedItem,
-  listJobs,
   roleComponents,
-  runOwner,
-  RUN_TAKEOVER_JOB,
   type Db,
   type InstanceRole,
 } from "../src/db";
 import { startFakeS3 } from "./fake-s3";
+import { holdItemJob, jobHolder, leaseJobTo } from "./held-job";
 import { tempHome } from "./helpers";
 import { pgliteServer } from "./pglite";
 import { waitFor } from "./wait-for";
@@ -116,7 +114,7 @@ describe("role components", () => {
   }
 
   async function holders(store: Db) {
-    const [jobs, outbox, runs, reservations] = await Promise.all([
+    const [jobs, outbox, reservations] = await Promise.all([
       store.run((q) =>
         q.all(
           q.orm
@@ -136,20 +134,12 @@ describe("role components", () => {
       store.run((q) =>
         q.all(
           q.orm
-            .selectDistinct({ id: q.t.run.ownerInstance })
-            .from(q.t.run)
-            .where(isNotNull(q.t.run.ownerInstance)),
-        ),
-      ),
-      store.run((q) =>
-        q.all(
-          q.orm
             .selectDistinct({ id: q.t.runnerReservation.instanceId })
             .from(q.t.runnerReservation),
         ),
       ),
     ]);
-    return [...jobs, ...outbox, ...runs, ...reservations].map(({ id }) => id!);
+    return [...jobs, ...outbox, ...reservations].map(({ id }) => id!);
   }
 
   test("each role starts only its own components; all starts both", () => {
@@ -158,7 +148,7 @@ describe("role components", () => {
     expect(roleComponents("all")).toEqual({ web: true, worker: true });
   });
 
-  test("web beside two workers with empty homes holds no lease, and a killed worker's run moves to the other once", async () => {
+  test("web beside two workers with empty homes holds no lease, and a killed worker's job moves to the other once", async () => {
     const store = database.store;
     const first = await start("worker", "0.0.0.0");
     const second = await start("worker", "0.0.0.0");
@@ -180,15 +170,16 @@ describe("role components", () => {
 
     const now = Date.now();
     await insertQueuedItem(store, { id: "acme-1", sessionKey: "acme-1-session", now });
-    const { run } = await beginImplementRun(store, "acme-1", now, checkpoint);
-    await claimRun(store, run.id, first.id);
+    await beginImplementRun(store, "acme-1", now, checkpoint);
+    const held = { by: first.id, now, until: now + 600_000 };
+    const job = await holdItemJob(store, "acme-1", held);
 
     const seen = new Set<string>();
     const sample = async () => {
       for (const id of await holders(store)) seen.add(id);
     };
     await sample();
-    expect(seen.has(first.id)).toBe(true);
+    expect([...seen].some((id) => id.startsWith(first.id))).toBe(true);
 
     web.proc.kill("SIGTERM");
     expect(await web.proc.exited).toBe(0);
@@ -198,42 +189,19 @@ describe("role components", () => {
     const dashboard = await fetch(`${web.url}/dashboard`);
     expect(dashboard.status).toBe(200);
     expect(await dashboard.text()).toContain("Paws");
-    expect(await runOwner(store, run.id)).toBe(first.id);
+    expect(await jobHolder(store, job)).toBe(first.id);
 
     first.proc.kill("SIGKILL");
     await first.proc.exited;
-    await takeoverNow(store);
+    await leaseJobTo(store, job, first.id, Date.now());
     await waitFor(
       async () => {
         await sample();
-        return (await runOwner(store, run.id)) === second.id;
+        return (await getJob(store, job))!.attempts > 1;
       },
-      { timeoutMs: 20_000, what: "the second worker to take over the run" },
+      { timeoutMs: 20_000, what: "the second worker to claim the job" },
     );
-    await takeoverNow(store);
-    await waitFor(
-      async () => {
-        await sample();
-        const takeover = await store.run((q) =>
-          q.one(
-            q.orm
-              .select({ runAt: q.t.job.runAt })
-              .from(q.t.job)
-              .where(and(eq(q.t.job.jobKey, RUN_TAKEOVER_JOB), eq(q.t.job.status, "pending"))),
-          ),
-        );
-        return (takeover?.runAt ?? 0) > Date.now();
-      },
-      { timeoutMs: 20_000, what: "the second takeover pass" },
-    );
-
-    expect((await getWorkItem(store, "acme-1"))!.recoveryAttempts).toBe(1);
-    const resumes = (await listJobs(store)).filter(
-      (job) =>
-        job.queue === JOB_KIND.resume && (job.payload as { itemId?: string }).itemId === "acme-1",
-    );
-    expect(resumes).toHaveLength(1);
-    expect(await runOwner(store, run.id)).toBe(second.id);
+    expect((await getWorkItem(store, "acme-1"))!.recoveryAttempts).toBe(0);
     expect((await fetch(`${web.url}/dashboard`)).status).toBe(200);
 
     expect(seen.has(replaced.id)).toBe(false);
@@ -256,21 +224,3 @@ describe("role components", () => {
     expect((await health(all.url)).checks.jobProgress?.reason).not.toBe("not_observed");
   }, 40_000);
 });
-
-function takeoverNow(store: Db) {
-  const now = Date.now();
-  return store.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.job)
-        .set({ runAt: now })
-        .where(
-          and(
-            eq(q.t.job.jobKey, RUN_TAKEOVER_JOB),
-            eq(q.t.job.status, "pending"),
-            gt(q.t.job.runAt, now),
-          ),
-        ),
-    ),
-  );
-}

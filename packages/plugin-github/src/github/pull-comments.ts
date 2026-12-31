@@ -11,13 +11,6 @@ export type MergedPull = {
   mergeCommitSha: string | null;
 };
 
-export type PullComment = {
-  author: string | null;
-  body: string;
-  url: string;
-  createdAt: string;
-};
-
 type ReadInput = {
   client: GitHubClient;
   owner: string;
@@ -103,58 +96,6 @@ export async function readMergedPullsSince(
     if (older || listed.body.length < 100) return { pulls, complete: true };
   }
   return { pulls, complete: false };
-}
-
-export async function readMergedPull(
-  input: ReadInput & { number: number },
-): Promise<MergedPull | null> {
-  const token = await acquireOperationToken(input, "pr");
-  const read = await input.client.request({
-    method: "GET",
-    path: repoApiPath(input.owner, input.repo, `/pulls/${input.number}`),
-    token,
-    ...(input.signal ? { signal: input.signal } : {}),
-  });
-  if (read.status === 404) return null;
-  if (read.status !== 200)
-    throw new Error(`GitHub pull request read failed: status ${read.status}`);
-  return mergedPull(read.body);
-}
-
-export async function readPullComments(
-  input: ReadInput & { number: number },
-): Promise<PullComment[]> {
-  const token = await acquireOperationToken(input, "pr");
-  const comments: PullComment[] = [];
-  for (let page = 1; page <= MAX_PAGES; page += 1) {
-    input.signal?.throwIfAborted();
-    const listed = await input.client.request({
-      method: "GET",
-      path: repoApiPath(
-        input.owner,
-        input.repo,
-        `/issues/${input.number}/comments?per_page=100&page=${page}`,
-      ),
-      token,
-      ...(input.signal ? { signal: input.signal } : {}),
-    });
-    if (listed.status !== 200 || !Array.isArray(listed.body))
-      throw new Error(`GitHub pull request comments read failed: status ${listed.status}`);
-    for (const comment of listed.body as unknown[]) {
-      const body = field(comment, "body");
-      const url = field(comment, "html_url");
-      if (body === null || url === null) continue;
-      const user = (comment as { user?: { login?: unknown } | null }).user;
-      comments.push({
-        author: typeof user?.login === "string" ? user.login : null,
-        body,
-        url,
-        createdAt: field(comment, "created_at") ?? "",
-      });
-    }
-    if (listed.body.length < 100) return comments;
-  }
-  throw new Error("GitHub pull request has too many comments");
 }
 
 function mergedPull(value: unknown): MergedPull | null {

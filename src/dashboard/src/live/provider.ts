@@ -6,6 +6,7 @@ import {
   itemIssueVmStatusSteps,
 } from "../../../issue-vm";
 import { effectiveItemLimits } from "../../../config";
+import { itemFlowSteps } from "../../../issue-flows";
 import { readIssueTimeCost } from "./time-cost-reads";
 import { issueCheckLogPath } from "../contract";
 import { journalCaught } from "../journal";
@@ -122,9 +123,12 @@ import {
   type LinkAskSpend,
   LINK_ASK_DECISIONS,
   itemVisibleWith,
+  itemWorkRunsSteps,
+  itemCommandsSteps,
+  type ItemCommand,
   isNativeWorkItem,
 } from "../../../db";
-import { withCheckActivity, type CheckActivityReaders } from "./check-activity";
+import { withCheckActivity, withReviewRuns, type CheckActivityReaders } from "./check-activity";
 import { followUpsFor } from "./follow-ups";
 import { sessionTimelineSteps } from "./session";
 import { splitFor, splitParentFor } from "./issue-split";
@@ -834,7 +838,7 @@ async function readItemDetail(
       classifiedAt: null,
       paths: [],
       securityReview: null,
-      automaticApproval: "Manual approval required",
+      approval: "Manual approval required",
     };
   }
   const env = options.env ?? process.env;
@@ -1067,9 +1071,9 @@ async function itemRisk(
     paths: (stored?.paths ?? []).map((path) => ({ path, lists: lists.get(path) ?? [] })),
     securityReview,
     ...(display
-      ? { automaticApproval: display.detail }
+      ? { approval: display.detail }
       : stored?.tier === "high"
-        ? { automaticApproval: "Manual approval required" }
+        ? { approval: "Manual approval required" }
         : {}),
   };
 }
@@ -1380,7 +1384,7 @@ async function readIssueScope(
       ? await listedRecords(store, visible, facts, now.getTime(), listChanged, {
           includeArchived: true,
         })
-      : visible.filter((record) => publicId(record) === only);
+      : visible.filter((record) => publicId(record) === only || record.id === only);
   if (records.length === 0)
     return {
       scope: emptyScope(now, options.project),
@@ -1411,7 +1415,8 @@ async function readIssueScope(
   const storedRuns = new Map<string, StoredRun[]>();
   for (const run of listedRuns)
     storedRuns.set(run.itemId, [...(storedRuns.get(run.itemId) ?? []), run]);
-  const runs = await runsFor(records, storedRuns, rows, generatedAt, store);
+  const commands = issuesOnly ? [] : await store.run((q) => itemCommandsSteps(q, ids));
+  const runs = await runsFor(records, storedRuns, commands, rows, generatedAt, store);
   const queue = new Map((await listQueuePositions(store)).map((entry) => [entry.itemId, entry]));
   const queues = await store.run((q) => listMergeQueuesSteps(q));
   const merging = mergePlaces(queues, visible);
@@ -1457,7 +1462,7 @@ async function readIssueScope(
       reads.events.get(record.id) ?? [],
       reads.reruns.get(record.id) ?? [],
     );
-    const active = record.currentRunId === null ? undefined : reads.active.get(record.currentRunId);
+    const active = reads.active.get(reads.works.get(record.id) ?? "");
     const doing = doingFrom(
       record,
       {
@@ -1472,6 +1477,7 @@ async function readIssueScope(
     );
     const ownerId = facts.get(record.id)?.ownerId;
     const relations = reads.relations.get(record.id) ?? null;
+    const flow = reads.flows.get(record.id);
     items.push({
       ...item,
       ...(issuesOnly && ownerId != null ? { ownerId } : {}),
@@ -1480,6 +1486,7 @@ async function readIssueScope(
       ...history,
       ...doing,
       ...(relations === null ? {} : { relations }),
+      ...(flow ? { flow } : {}),
       stageTimes: stageTimesOf(record),
     });
   }
@@ -1545,19 +1552,22 @@ async function readIssueScope(
       env,
       only === undefined ? undefined : (options.pawsHome ?? env.PAWS_HOME),
     )) {
+      const own = commands.filter((command) => command.itemId === record.id);
+      const linked = withReviewRuns(found, own);
       const live =
         record.state === "verifying" || record.state === "running"
           ? await withCheckActivity(
               store,
               record,
-              found,
+              linked,
+              own,
               progressFor(record, progress)?.updatedAt ?? null,
               reads.activity.get(record.id)!,
               (head) => ciUrl(record.id, "candidate", head),
               now.getTime(),
               options.checkActivity,
             )
-          : found;
+          : linked;
       const verdict = runId === undefined ? live : { ...live, runId };
       verdicts.push(
         only === undefined
@@ -1837,8 +1847,10 @@ function* itemReadsSteps(
   const trail = yield* reviewTrailSteps(q, ids, now);
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
-  const running = records.flatMap((record) => record.currentRunId ?? []);
+  const works = yield* itemWorkRunsSteps(q, records);
+  const running = [...works.values()].flatMap((runId) => runId ?? []);
   return {
+    works,
     agentName: (agent: string) => agentName(q, agent),
     trackerLabels: q.trackerLabels,
     ...trail,
@@ -1862,8 +1874,21 @@ function* itemReadsSteps(
     relations: withRelations
       ? yield* relationsForRecordsSteps(q, records, visibleIds, viewerId)
       : new Map<string, StatusWorkRelations>(),
+    flows: withRelations ? yield* flowsSteps(q, records) : new Map<string, StatusItem["flow"]>(),
     archiveEligible: yield* archiveEligibleItemIdsSteps(q, records, viewer ?? null),
   };
+}
+
+function* flowsSteps(
+  q: Q,
+  records: readonly WorkItemRecord[],
+): Steps<Map<string, StatusItem["flow"]>> {
+  const found = new Map<string, StatusItem["flow"]>();
+  for (const { id, issue } of records) {
+    const flow = issue ? yield* itemFlowSteps(q, id) : null;
+    if (flow) found.set(id, { ...flow, waits: flow.waits && [...flow.waits] });
+  }
+  return found;
 }
 
 const EDITABLE_RELATION_STATES = new Set(["proposed", "queued", "failed", "manual"]);
@@ -1947,7 +1972,7 @@ function usageWaitOf(
   record: WorkItemRecord,
   queue: ReadonlyMap<string, QueuePosition>,
 ): Pick<StatusItem, "usageWait"> {
-  const pause = record.currentRunId === null ? undefined : reads.pauses.get(record.currentRunId);
+  const pause = reads.pauses.get(reads.works.get(record.id) ?? "");
   const held = record.state === "queued" ? queue.get(record.id)?.waitingFor : null;
   const wait = pause
     ? { agent: pause.agent, until: pause.resetsAt ?? pause.resumeAt }
@@ -2276,6 +2301,9 @@ function visualReviewsOf(
             approval: {
               question: review.approval.question,
               draw: review.approval.draw === true,
+              ...(review.approval.changes
+                ? { files: review.approval.changes.files.map((file) => file.path) }
+                : {}),
               items: approvalItems(
                 review.approval.show,
                 review.outcome === null ? reads.previews.get(record.id) : undefined,
@@ -2319,6 +2347,7 @@ function githubQueueOf(job: Job | undefined): StatusGitHubQueue | undefined {
 async function runsFor(
   records: readonly WorkItemRecord[],
   attempts: ReadonlyMap<string, readonly StoredRun[]>,
+  commands: readonly ItemCommand[],
   rows: readonly OutboxRow[],
   generatedAt: string,
   store: Db,
@@ -2361,6 +2390,7 @@ async function runsFor(
       reads.turns.get(itemId) ?? [],
       record,
       stored,
+      commands.filter((command) => command.itemId === itemId && command.purpose === "review"),
       activityRows.for(record, stored),
       generatedAt,
     );
@@ -3262,6 +3292,7 @@ async function mergeQueueFor(store: Db, input: MergeQueueInput) {
             : wait?.reason === "branch_update" ||
                 wait?.reason === "review" ||
                 wait?.reason === "rate_limit" ||
+                wait?.reason === "flow" ||
                 wait?.reason === "ahead"
               ? wait.reason
               : "ci";
@@ -3601,6 +3632,7 @@ function activityFor(
   turns: readonly StoredLinearTurn[],
   record: WorkItemRecord,
   stored: readonly StoredRun[],
+  reviews: readonly ItemCommand[],
   rows: readonly OutboxRow[],
   generatedAt: string,
 ): StatusActivity[] {
@@ -3633,6 +3665,18 @@ function activityFor(
             : `${run.kind === "review" ? "Review" : "Implementation"} started with ${reads.agentName(run.agent)}.`,
       },
     });
+  // Why: One review can take several commands: a question again after a bad answer, or another try.
+  const rounds = new Set<string>();
+  for (const { round, check, agent, startedAt } of reviews)
+    if (rounds.size !== rounds.add(round).size)
+      lines.push({
+        at: startedAt,
+        line: {
+          at: iso(startedAt, generatedAt),
+          kind: "system",
+          text: `Review ${check} started with ${reads.agentName(agent)}.`,
+        },
+      });
   return lines.sort((left, right) => left.at - right.at).map((entry) => entry.line);
 }
 

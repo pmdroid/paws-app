@@ -161,6 +161,13 @@ export function* jobInstanceElsewhereSteps(q: Q, selfId: string | undefined, now
   return live.some((entry) => entry.id !== selfId && roleRunsJobs(entry.role));
 }
 
+/* Why: A process of this host that is gone counts as gone at once, not only after its heartbeat is old. */
+export function* otherPlaneWorksSteps(q: Q, self: string, now: number) {
+  const gone = yield* ownerGoneSteps(q, self, now);
+  const live = yield* liveInstancesSteps(q, now);
+  return live.some(({ id, role }) => id !== self && roleRunsJobs(role) && !gone(id));
+}
+
 export function* newerMigrationsElsewhereSteps(q: Q, selfId: string, now: number) {
   const live = yield* liveInstancesSteps(q, now);
   const own = live.find((entry) => entry.id === selfId)?.migrationCount ?? null;

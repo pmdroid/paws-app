@@ -907,16 +907,8 @@ export type * from "./vm-api";
 export type * from "./stage-api";
 export type * from "./extension-api";
 export type * from "./extension-parts";
+export type * from "./member";
 export { extension } from "./extension";
-export {
-  helper,
-  type Answered,
-  type ExtensionHelper,
-  type HelperPart,
-  type HelperQuestion,
-  type HelperStart,
-} from "./helper";
-export type { Plan, StartPart } from "./start";
 export {
   button,
   page,
@@ -926,6 +918,7 @@ export {
   type Press,
   type Pressed,
 } from "./page";
+export * from "./workflow-parts";
 export {
   collection,
   type Collection,

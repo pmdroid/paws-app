@@ -1,4 +1,4 @@
-import { VERIFY_INPUTS_CHANGED, verifyItems, type VerifyStages } from "./verify";
+import { VERIFY_INPUTS_CHANGED, verifyItems, type ChangedFile, type VerifyStages } from "./verify";
 import { PolicyReadUnavailable, type PolicyReadError } from "./policy/git";
 import { journalCaught } from "../journal";
 import { parseRepositoryConfig, REPOSITORY_CONFIG_PATH } from "../repository-config";
@@ -8,6 +8,7 @@ import {
   commandsBehind,
   earlyCommands,
   freeChecks,
+  oneSet,
   markWaiting,
   openAfter,
 } from "./policy/after";
@@ -36,14 +37,13 @@ import {
   loadRootFilesAt,
   loadPolicy,
   loadPolicyFiles,
-  loadTreePolicy,
   treeFiles,
   type PolicyFilesLoad,
   type RootFilesLoad,
 } from "./policy/load";
 import type { GitBlob, GitReader } from "./policy/git";
 import { recheckDigest } from "./policy/canonical";
-import { anyPathMatches } from "./policy/paths";
+import { anyPathMatches, matchedPaths } from "./policy/paths";
 import { PUBLIC_POLICY_PATH, type TreePolicy } from "./policy/resolve";
 import { changesPolicyInput } from "./policy/inputs";
 import { isPreExisting, type ChangedLines } from "./review/changed";
@@ -59,7 +59,6 @@ import {
   changedLineRanges,
   changedLines,
   changedPaths as diffPaths,
-  highRiskGlobsAt,
   DIFF_OUTPUT_BYTES,
   git,
   resolveCommit,
@@ -101,8 +100,8 @@ import {
   type RerunPolicy,
   type RetryPolicy,
   type ReviewRecord,
+  type ReviewRequest,
   type ReviewResult,
-  type Reviewer,
   type Severity,
   type TestResources,
   type TestSelect,
@@ -194,9 +193,7 @@ export type RunRequest = {
   onWithheld?: (id: string) => void;
 };
 
-export type ReviewIntake = Reviewer;
-
-export type AddReviewInput = {
+export type PrepareReviewInput = {
   checkoutExclusions?: readonly string[];
   repo: string;
   base: string;
@@ -205,7 +202,6 @@ export type AddReviewInput = {
   task?: string;
   itemId: string;
   candidate: CandidateIdentity;
-  reviewer: ReviewIntake;
   evidenceDir?: string;
   retryBaseline?: readonly string[];
   trust?: EvaluateTrust;
@@ -214,6 +210,13 @@ export type AddReviewInput = {
 };
 
 export type AddReviewResult = { ok: true; record: ReviewRecord } | { ok: false; message: string };
+
+/* Invariant: The reviewer works between the two, also for hours and on another control plane. `record` judges again
+ * whether the review still counts.
+ */
+export type PreparedReview =
+  | { ok: true; request: ReviewRequest; record(reviewed: ReviewResult): Promise<AddReviewResult> }
+  | { ok: false; message: string };
 
 export function createGitReader(
   options: { env?: NodeJS.ProcessEnv; fetchTimeoutMs?: number; remoteTimeoutMs?: number } = {},
@@ -420,6 +423,49 @@ export async function trustedChangedPaths(
     : { ok: false, message: `changed paths are unavailable: ${read.stderr.split("\n")[0]}` };
 }
 
+/* Invariant: The mode and object of each path at a commit, or "removed" where the commit has no such file. */
+export async function trustedContents(
+  repo: string,
+  commit: string,
+  paths: readonly string[],
+): Promise<Map<string, string>> {
+  const input = { repo, git: gitReader };
+  const listed = await filled(input, () => gitReader.listBlobs(repo, commit, ""));
+  if (!listed.ok)
+    throw new PolicyReadUnavailable(
+      `could not list the files of ${commit.slice(0, 7)}`,
+      listed.retryAfterMs,
+    );
+  const entries = new Map(listed.blobs.map((entry) => [entry.path, entry]));
+  return new Map(
+    paths.map((path) => {
+      const entry = entries.get(path);
+      return [path, entry ? `${entry.mode}:${entry.object}` : "removed"];
+    }),
+  );
+}
+
+async function changedFiles(
+  repo: string,
+  base: string,
+  head: string,
+  item: { paths?: readonly string[]; except?: readonly string[] },
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<ChangedFile[]> {
+  const changed = await trustedChangedPaths(repo, base, head, env);
+  if (!changed.ok) throw new Error(changed.message);
+  const paths = matchedPaths(item, changed.paths);
+  const before = await trustedContents(repo, base, paths);
+  const after = await trustedContents(repo, head, paths);
+  return paths.map((path) => {
+    const [from, content] = [before.get(path)!, after.get(path)!];
+    // Security: Git says that this path changed. A file that neither commit shows is one Paws can't read, not one that is gone.
+    if (from === content) throw new Error(`${path} changed, but its content can't be read`);
+    const change = from === "removed" ? "added" : content === "removed" ? "removed" : "changed";
+    return { path, change, content };
+  });
+}
+
 export function checkoutPolicyFiles(repo: string, commit: string): Promise<PolicyFilesLoad> {
   return loadPolicyFiles({ repo, git: readerAt({ ...mirrorReader, ...localGitReader }, commit) });
 }
@@ -565,14 +611,49 @@ export async function trustedMainFile(
   return file.ok ? { ...file, commit: main.commit } : file;
 }
 
-export function workspacePolicyFiles(root: string): PolicyFilesLoad {
-  return treeFiles(root);
+export type MainFolder =
+  | {
+      ok: true;
+      commit: string;
+      files: readonly Readonly<{ path: string; object: string; text: string }>[];
+    }
+  | ({ ok: false; message: string } & PolicyReadError);
+const MOST_FILES = 200;
+const MOST_BYTES = 32 * 1024;
+
+/* Invariant: Every file of one folder at the commit that origin/main has now. */
+export async function trustedMainFolder(
+  repo: string,
+  folder: string,
+  remote?: GitReader,
+): Promise<MainFolder> {
+  const reader = remote ?? gitReader;
+  if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
+  const input = { repo, git: readerAt(reader, undefined) };
+  const main = await confirmedOriginMain(input);
+  if (!main.ok) return main;
+  const unreadable = { ok: false, message: `could not read ${folder} on origin/main` } as const;
+  const listed = await filled(input, () => input.git.listBlobs(repo, main.commit, folder));
+  if (!listed.ok) return unreadable;
+  const blobs = listed.blobs.filter(
+    ({ mode, path }) => mode.startsWith("100") && path.endsWith(".yaml"),
+  );
+  if (blobs.length > MOST_FILES)
+    return { ok: false, message: `${folder} has more than ${MOST_FILES} files.` };
+  const files = [];
+  for (const { object, path } of blobs) {
+    const read = await filled(input, () => input.git.readBlob(repo, object));
+    if (!read.ok) return unreadable;
+    if (read.bytes.byteLength > MOST_BYTES)
+      return { ok: false, message: `${path} is larger than ${MOST_BYTES / 1024} KB.` };
+    files.push({ path, object, text: Buffer.from(read.bytes).toString("utf8") });
+  }
+  return { ok: true, commit: main.commit, files };
 }
 
-export function validateTree(root: string): ValidateResult {
-  const loaded = loadTreePolicy(root);
-  if (!loaded.ok) return { ok: false, message: loaded.message };
-  return presentValidate(loaded.policy, loaded.warnings);
+export function workspacePolicyFiles(root: string): PolicyFilesLoad {
+  return treeFiles(root);
 }
 
 export async function validate(repo: string): Promise<ValidateResult> {
@@ -648,7 +729,7 @@ export async function policyChecks(
   change?: PreviewChange,
 ): Promise<PolicyChecks> {
   const loaded = await loadOrigin(repo, [], gitReader, commit);
-  return viewChecks({ repo, git: gitReader }, commit, loaded, change);
+  return viewChecks(loaded, change);
 }
 
 type OrderedCheck = { id: string; kind: "command" | "verify"; after?: string[] };
@@ -1085,6 +1166,35 @@ export async function readMainPolicy(
   };
 }
 
+export type NeededStage = { check: string; stage: string };
+
+/* Invariant: Only the plugin checks that every change needs. One that a path, a profile or a person decides isn't here. */
+export async function neededStages(
+  repo: string,
+  main: string,
+  reader: GitReader = mirrorReader,
+): Promise<NeededStage[]> {
+  const input = { repo, git: reader };
+  const loaded = await filled(input, () => loadCommitPolicy(input, main));
+  if (!loaded.ok) {
+    if (loaded.kind === "unavailable")
+      throw new PolicyReadUnavailable(loaded.message, loaded.retryAfterMs, PUBLIC_POLICY_PATH);
+    return [];
+  }
+  const { items = [], profiles = {} } = loaded.policy ?? {};
+  const skipped = new Set(Object.values(profiles).flatMap(({ skip }) => skip ?? []));
+  return items.flatMap((item) =>
+    item.kind !== "verify" ||
+    "supported" in item ||
+    item.paths ||
+    item.except ||
+    item.optional ||
+    skipped.has(item.id)
+      ? []
+      : [{ check: item.id, stage: item.stageId }],
+  );
+}
+
 async function lastPolicyChange(repo: string, main: string): Promise<string | null> {
   const logged = await git(
     repo,
@@ -1239,7 +1349,7 @@ export async function preExistingFindings<T extends Finding>(
   return findings.filter((finding) => isPreExisting(finding, changed));
 }
 
-export async function addReview(input: AddReviewInput): Promise<AddReviewResult> {
+export async function prepareReview(input: PrepareReviewInput): Promise<PreparedReview> {
   const loaded = await loadOrigin(
     input.repo,
     input.checkoutExclusions,
@@ -1283,7 +1393,9 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     },
     env,
   );
-  const reviewed = await input.reviewer.review({
+  const slot = { policyDigest: policy.digest, head: resolved.head, itemId: input.itemId };
+  const round = await createEvidenceStore({ root: evidenceDir }).nextAttempt(slot);
+  const request: ReviewRequest = {
     checkoutExclusions: input.checkoutExclusions,
     item,
     candidate,
@@ -1292,9 +1404,10 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
     policyDigest: policy.digest,
     skillFiles: policy.skillFiles,
     worktree: input.repo,
+    round,
     ...(earlier.length > 0 ? { earlier } : {}),
-  });
-  return withRetryLock(evidenceDir, policy.retry !== undefined, async () => {
+  };
+  const save = async (reviewed: ReviewResult): Promise<AddReviewResult> => {
     const current = await finish(
       input,
       policy,
@@ -1308,24 +1421,20 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
       return { ok: false, message: row?.message ?? current.message ?? "review is blocked" };
     }
     const evidence = createEvidenceStore({ root: evidenceDir });
-    const attempt = await evidence.nextAttempt({
-      policyDigest: policy.digest,
-      head: resolved.head,
-      itemId: input.itemId,
-    });
+    const attempt = await evidence.nextAttempt(slot);
     const record = toReviewRecord(
       input,
       item.id,
       resolved.base,
       resolved.head,
-      policy.digest,
+      slot.policyDigest,
       attempt,
       reviewed,
     );
     try {
       await evidence.add(record);
     } catch (error) {
-      journalCaught(error, "facade.addReview.add", input.itemId);
+      journalCaught(error, "facade.prepareReview.save", input.itemId);
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, message };
     }
@@ -1344,7 +1453,13 @@ export async function addReview(input: AddReviewInput): Promise<AddReviewResult>
       };
     }
     return { ok: true, record: written };
-  });
+  };
+  return {
+    ok: true,
+    request,
+    record: (reviewed) =>
+      withRetryLock(evidenceDir, policy.retry !== undefined, () => save(reviewed)),
+  };
 }
 
 async function earlierRounds(
@@ -1401,7 +1516,7 @@ export function checksToRunNow(
   document: DecisionDocument,
   bypassed: readonly BypassedChecks[],
 ): string[] {
-  return freeChecks(checks, due, afterView({ bypassed }, document));
+  return oneSet(checks, freeChecks(checks, due, afterView({ bypassed }, document)));
 }
 
 /* Invariant: Plugin checks and commands share one order: `after` first, then the order in the file.
@@ -1495,15 +1610,13 @@ async function profiled<P extends ResolvedPolicy | TreePolicy>(
   if (input.route === undefined || ("source" in policy && policy.source === "none"))
     return { ok: true as const, policy, note: undefined };
   const env = scrubCommandEnv(input.env);
-  const [diff, lines, baseHighRiskGlobs] = await Promise.all([
+  const [diff, lines] = await Promise.all([
     trustedChangedPaths(input.repo, base, head, input.env),
     changedLines(input.repo, base, head, env),
-    highRiskGlobsAt(input.repo, base, env),
   ]);
   return applyProfile(policy, input.route, {
     paths: diff.ok ? diff.paths : undefined,
     lines,
-    baseHighRiskGlobs,
   });
 }
 
@@ -1585,7 +1698,10 @@ async function finish(
     input.trust,
   );
   if (result.items.some((item) => item.kind === "verify" && item.state === "unsupported")) {
-    await verifyItems(result, policy, input.verifyStages, input.evidenceDir, execute, published);
+    await verifyItems(result, policy, input.verifyStages, execute, published, {
+      records: snapshot.records,
+      changes: (item) => changedFiles(input.repo, base, head, item, input.env),
+    });
   }
   if (chosen.note !== undefined)
     result.warnings.push({ code: PROFILE_KEPT_ALL_CODE, message: chosen.note });
@@ -1911,7 +2027,7 @@ async function loadOrigin(
 }
 
 function toReviewRecord(
-  input: AddReviewInput,
+  input: PrepareReviewInput,
   itemId: string,
   base: string,
   head: string,
@@ -1987,8 +2103,12 @@ function parseLsTree(bytes: Buffer, wholeTree = false): GitBlob[] | undefined {
     if (wholeTree && path === undefined) continue;
     if (meta === undefined || path === undefined || path.length === 0) return undefined;
     const [mode, kind, object] = meta.split(" ");
-    if (wholeTree && kind === "commit") continue;
-    if (kind !== "blob" || mode === undefined || object === undefined || !isBlobSha(object)) {
+    if (
+      (kind !== "blob" && !(wholeTree && kind === "commit")) ||
+      mode === undefined ||
+      object === undefined ||
+      !isBlobSha(object)
+    ) {
       return undefined;
     }
     blobs.push({ mode, object: object.toLowerCase(), path });

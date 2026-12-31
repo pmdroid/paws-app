@@ -7,7 +7,6 @@ import {
   approveCloseoutBypassChecksSteps,
   auditWorkspaceAccessSteps,
   closeLinkAskSteps,
-  commandInstance,
   delegatedLinearUserIdSteps,
   emitJobReady,
   enqueueJobOnceSteps,
@@ -444,7 +443,6 @@ function* stopRiskAskSteps(
       (yield* getWorkItemSteps(q, item.id))!,
       input.actor.name,
       now,
-      commandInstance(store),
       notifications,
     ))
   )

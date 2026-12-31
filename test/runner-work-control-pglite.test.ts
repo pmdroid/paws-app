@@ -91,6 +91,7 @@ describeSharedPglite((store) => {
       lastSequence: 0,
       endedAt: null,
       lostAt: null,
+      executionId: null,
     });
     expect(await db.run((q) => runnerWorkAssignmentSteps(q, "missing"))).toBeNull();
     const rows = await db.run((q) => openRunnerAssignmentsSteps(q, "box"));

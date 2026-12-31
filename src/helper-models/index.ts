@@ -187,7 +187,7 @@ export async function manageHelpers(request: Request, principal: WorkspacePrinci
   }
 }
 
-type Purpose = "classify" | "select_repository" | "probe_distill" | "plugin";
+type Purpose = "classify" | "select_repository" | "probe_distill" | "workflow";
 type Input = {
   workspaceId: string;
   purpose: Purpose;
@@ -196,9 +196,9 @@ type Input = {
   /* Why: A run of several steps counts what each of them used, also a step without an answer. */
   spent?: (tokens: number) => void;
 };
-/* Why: A plugin's helper reads long texts and writes long answers. */
-const PLUGIN_STEP_MS = 60_000;
-const PLUGIN_ANSWER_TOKENS = 8192;
+/* Why: A workflow's step reads long texts and writes long answers. */
+const LONG_STEP_MS = 60_000;
+const LONG_ANSWER_TOKENS = 8192;
 type Result<T> =
   | { answer: T }
   | {
@@ -233,8 +233,8 @@ export async function callHelper(
   input: Input & { schema?: z.ZodType },
 ): Promise<Result<unknown>> {
   const { workspaceId, purpose, prompt, schema, signal } = input;
-  const plugin = purpose === "plugin";
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(plugin ? PLUGIN_STEP_MS : 30000)]);
+  const long = purpose === "workflow";
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(long ? LONG_STEP_MS : 30000)]);
   const call = await admit(host, workspaceId, purpose, signal, deadline);
   if (call.reason) return { reason: call.reason };
   const { key, route, usage } = call;
@@ -245,7 +245,7 @@ export async function callHelper(
     const request = {
       model: route.model,
       prompt,
-      maxOutputTokens: plugin ? PLUGIN_ANSWER_TOKENS : 4096,
+      maxOutputTokens: long ? LONG_ANSWER_TOKENS : 4096,
       signal: deadline,
       ...(schema && { schema: z.toJSONSchema(schema, { io: "input", target: "draft-7" }) }),
     };

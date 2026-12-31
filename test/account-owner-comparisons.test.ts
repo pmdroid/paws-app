@@ -43,7 +43,7 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/runner-eligibility.ts": { count: 1, why: "credit: a member's own usage" },
   "db/runner-health-reads.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/runner-setup-hold.ts": { count: 1, why: "credit: whose waiting work to check" },
-  "db/runners.ts": { count: 7, why: "permission: the runner owner's membership, teams and name" },
+  "db/runners.ts": { count: 6, why: "permission: the runner owner's membership, teams and name" },
   "db/setup-facts.ts": { count: 1, why: "credit: a member's own work" },
   "db/storage-snapshots.ts": { count: 1, why: "permission: the runner owner is still a member" },
   "db/wait-record.ts": {
@@ -57,6 +57,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/workspace-revocation.ts": {
     count: 4,
     why: "permission: what a removed member leaves behind",
+  },
+  "db/workspace-work.ts": {
+    count: 1,
+    why: "credit: work that already covers a report belongs to a member of this workspace",
   },
   "runner-control/control.ts": { count: 1, why: "permission: a member manages their own runners" },
   "vm-hosts/http.ts": { count: 1, why: "permission: who may change a machine" },

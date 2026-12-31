@@ -14,9 +14,11 @@ const api = {
   },
   "/api/settings/plugins": { entries: [linearEntry, jiraEntry, gitHubEntry()] },
   "/api/mcp-connections": {
+    plugins: [{ address: "/requests/mcp-access", label: "MCP access", state: "running" }],
     connections: [
       {
         id: "laptop",
+        address: "/requests/mcp-access",
         label: "Aisha's laptop",
         client: "Claude Code",
         scopes: ["paws:read", "paws:work:write"],
@@ -31,6 +33,7 @@ const api = {
       },
       {
         id: "old",
+        address: "/requests/mcp-access",
         label: "Reporting script",
         client: null,
         scopes: ["paws:read"],

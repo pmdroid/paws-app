@@ -157,8 +157,16 @@ async function setup() {
     threads: (_, prNumber) =>
       readReviewThreads({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
     pullHead: async () => null,
-    leaveMergeQueue: (_, prNumber) =>
-      leaveGitHubMergeQueue({ client, owner: "acme", repo: "one", prNumber, tokenProvider }),
+    leaveMergeQueue: async (_, prNumber) => {
+      const left = await leaveGitHubMergeQueue({
+        client,
+        owner: "acme",
+        repo: "one",
+        prNumber,
+        tokenProvider,
+      });
+      return left === "left" ? "removed" : left;
+    },
     fixRoundLimit: () => syncSteps(() => 3),
     closeoutFindings: async () => [],
     session: (item) => item.sessionKey,
@@ -440,11 +448,11 @@ describe("Paws replies to every handed-off comment", () => {
     expect(replies.replies).toEqual([
       {
         threadId: "RT_0",
-        body: `**Fixed** in abcdef1. Sort descending by score, with a test.\n\n${REVIEW_REPLY_MARKER}`,
+        body: `**Fixed** in abcdef1. Sort descending by score, with a test.\n\n<!-- paws-review-reply:1 -->\n${REVIEW_REPLY_MARKER}`,
       },
       {
         threadId: "RT_1",
-        body: `**Not changed.** The tenant is already part of the key prefix.\n\n${REVIEW_REPLY_MARKER}`,
+        body: `**Not changed.** The tenant is already part of the key prefix.\n\n<!-- paws-review-reply:2 -->\n${REVIEW_REPLY_MARKER}`,
       },
     ]);
     expect(replies.resolved).toEqual(["RT_0"]);
@@ -562,6 +570,73 @@ describe("Paws replies to every handed-off comment", () => {
     expect(reads).toEqual([7]);
     expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
   });
+
+  test.each(["reply", "resolve", "comment"] as const)(
+    "Paws that dies in its %s call posts nothing twice and still resolves the thread",
+    async (dies) => {
+      const { db, github, replies } = await setup();
+      const row = { pullNumber: 7, author: "pascal", excerpt: "Fix the sorting." };
+      await recordReplyTargets(
+        db,
+        "eng-1",
+        "restart-dies",
+        [
+          { ...row, number: 1, target: "thread", commentId: 9001, threadId: "RT_0" },
+          { ...row, number: 2, target: "conversation", commentId: 9003, threadId: null },
+        ],
+        1_000,
+      );
+      await report(db, "R1 fixed: Sort descending.\nR2 not changed: A fresh read is required.");
+      const { changes, threads } = replies.host;
+      const list: HostThreads["list"] = async () => {
+        const thread = hostThread("RT_0", [[9001, false]]);
+        const written = replies.replies.map(({ body }) => ({ ...thread.comments[0]!, body }));
+        return { known: true, value: [{ ...thread, comments: [...thread.comments, ...written] }] };
+      };
+      const died = Promise.withResolvers<"died">();
+      const dead = () => {
+        died.resolve("died");
+        return new Promise<never>(() => {});
+      };
+      const fake: ReviewReplyHost["host"] = {
+        changes: {
+          ...changes,
+          comment: async (change, body) => {
+            const answer = await changes.comment(change, body);
+            return dies === "comment" ? dead() : answer;
+          },
+        },
+        threads: {
+          list,
+          reply: async (change, threadId, body) => {
+            const answer = await threads.reply(change, threadId, body);
+            return dies === "reply" ? dead() : answer;
+          },
+          resolve: async (change, threadId) =>
+            dies === "resolve" ? dead() : threads.resolve(change, threadId),
+        },
+      };
+      const input = { itemId: "eng-1", pullNumber: 7, now: () => 3_000 };
+      expect(
+        await Promise.race([
+          postReviewReplies(db, { ...input, head: "abcdef1234567890" }, { ...github, host: fake }),
+          died.promise,
+        ]),
+      ).toBe("died");
+
+      expect(
+        await postReviewReplies(
+          db,
+          { ...input, head: "9999999234567890" },
+          { ...github, host: { changes, threads: { ...threads, list } } },
+        ),
+      ).toBe(dies === "comment" ? 0 : 1);
+      expect(replies.replies).toHaveLength(1);
+      expect(replies.comments).toHaveLength(1);
+      expect(replies.resolved).toEqual(["RT_0"]);
+      expect(await db.run((q) => unpostedReviewRepliesSteps(q, "eng-1", 7))).toEqual([]);
+    },
+  );
 
   const listing =
     (answer: Known<readonly HostThread[]>): HostThreads["list"] =>

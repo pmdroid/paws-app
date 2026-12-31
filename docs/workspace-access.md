@@ -73,7 +73,7 @@ When a proxy in front of Paws terminates HTTPS, such as a Render web service, se
 
 An admin [invites a GitHub login](setup-without-an-issue-source.md#invites) as `member` or `admin`. The invited person opens the dashboard and selects **Sign in with GitHub**. Their first sign-in uses the invitation. Paws recognizes their account even if they change their GitHub login.
 
-In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners. You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
+In **Workspace › Members**, an admin can filter active or revoked members, change roles, revoke access or restore it. Before revoking access, review the runners and work that will stop. Restoring access doesn't restore runners or [MCP connections](#mcp-connections). You can't revoke your own access or remove the last active admin. **Workspace › Audit history** records changes.
 
 Paws keeps your GitHub no-reply address and uses it for work you start unless you choose another account or remove the link in [Settings › Connections](github-app.md#credit-link). Paws never needs your private email address.
 
@@ -133,6 +133,6 @@ An admin [chooses repositories on the GitHub plugin's page](github-app.md#choose
 
 ## MCP connections
 
-An MCP client connects to `/mcp` after a member signs in to Paws and allows it on the consent page. A connection always reads the work the member can see (`paws:runtime:read`). When the client also asks for `paws:work:write`, the consent page shows a separate box; the connection can change work only if the member ticks it.
+With the [MCP access plugin](mcp.md) installed, an MCP client connects to `/requests/mcp-access` after a member signs in to Paws and allows it on the consent page. A connection always reads the work the member can see (`paws:runtime:read`). When the client also asks for `paws:work:write`, the consent page shows a separate box; the connection can change work only if the member ticks it.
 
 With that permission the `set_dependencies` tool replaces the work items that one work item waits for. Give the work item's key and `depends_on`, a list of up to 20 work item keys; an empty list clears them. Only the member who added the work can change it, and once it has started only the member who started it. Each blocker must be a work item on a repository the connection can read. Paws refuses a set that would make a work item wait for itself, directly or through others, with `dependency_cycle`, and finished work with `work_finished`. It refuses work that came from an issue with `managed_relation`: change what blocks that work in the issue's source. A missing key and work out of reach both answer `not_found`. Paws starts the work once every blocker has merged, or completed when it only answers. Every call, accepted or refused, is recorded in the workspace access audit.

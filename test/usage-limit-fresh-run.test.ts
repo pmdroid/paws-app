@@ -24,7 +24,7 @@ import {
 } from "../src/db";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
-import { UsageLimitPause } from "../src/runner-backend";
+import { UsageLimitPause } from "../src/executions";
 import { quotaOnlyRefusal } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { bindFixtureRepository, seed as seedRows } from "./pglite-fixtures";
@@ -101,7 +101,7 @@ async function fixture(frozen: object = codex, agent = "codex", agents?: typeof 
   );
   const item = async () => (await getWorkItem(db, queued.id))!;
   const pause = (ms: number, quotaOnly = true) =>
-    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, undefined, quotaOnly);
+    new UsageLimitPause(agent, clock.now() + ms, clock.now() + ms, null, quotaOnly);
   const job = { id: 1, queue: JOB_KIND.resume, payload: { itemId: queued.id, runId: run.id } };
   return {
     db,

@@ -23,7 +23,7 @@ const vm = z.object({
   operation: nullable,
   spec: spec.nullable(),
   failure: nullable,
-  identifier: text,
+  identifier: nullable,
   title: text,
   memberName: nullable,
   hostRunnerName: nullable,
@@ -69,7 +69,7 @@ const members = z.object({
   failingDeletes: z.array(
     z.object({
       id: text,
-      itemId: text,
+      itemId: nullable,
       memberUserId: text,
       provider: text,
       failure: nullable,

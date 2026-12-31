@@ -34,16 +34,7 @@ type ExeDevTransport = {
   execVm(name: string, command: string, options?: { timeoutMs?: number }): Promise<VmExecResult>;
 };
 
-export {
-  createExeDev,
-  DEFAULT_TIMEOUT_MS,
-  EXE_DEV_ENDPOINT,
-  EXE_DEV_EXEC_LIMIT_MS,
-  type ExeDevFetch,
-} from "./client";
-export { isExeDevPoolName } from "./commands";
-export type { ExeDev } from "./types";
-export type ExeDevVmPlugin = ReturnType<typeof createExeDevVmPlugin>;
+export { createExeDev } from "./client";
 
 // Why: exe.dev offers no outbound setting, and its web proxy lets nobody in until a VM is shared.
 const EXE_DEV_NETWORK: VmNetwork = { inbound: "closed", outbound: "open" };

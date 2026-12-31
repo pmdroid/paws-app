@@ -9,7 +9,6 @@ import { drizzle } from "drizzle-orm/pglite";
 import {
   aggregateAgentCostsSteps,
   applyWorkItemEvent,
-  commandDeliveryQueue,
   enqueueJob,
   ensureCloseoutProgress,
   finishCloseoutProgress,
@@ -301,7 +300,7 @@ describe("Postgres drizzle-kit migrations", () => {
         await insertQueuedItem(store, { id });
         await applyWorkItemEvent(store, id, event);
         await enqueueJob(store, {
-          queue: commandDeliveryQueue("old-owner"),
+          queue: "core.command.deliver:old-owner",
           payload: { command: { type: "stop", itemId: id, source: "linear", requestedAt: 1 } },
           now: 1,
         });

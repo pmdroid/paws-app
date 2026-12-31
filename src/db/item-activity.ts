@@ -4,6 +4,7 @@ import { type Q } from "./db";
 import { runnerCapacityWait, type WorkItemRecord } from "./items";
 import { jsonField } from "./json-text";
 import { RUNNER_ONLINE_MS, runnerLeaseCutoff } from "./runner-lease";
+import { itemWorkRunsSteps } from "./turn-executions";
 import { usagePausesSteps, type UsagePause } from "./usage-pause";
 
 export type ItemActivityFacts = {
@@ -29,9 +30,10 @@ export function* itemActivityFactsForItemsSteps(
   items: readonly Pick<WorkItemRecord, "id" | "currentRunId" | "version">[],
   now: number,
 ) {
-  const { waitRecord, job, runner, runnerWork } = q.t;
+  const { waitRecord, job, runner, runnerWork, workExecution } = q.t;
   const itemIds = items.map((item) => item.id);
-  const runIds = items.flatMap((item) => (item.currentRunId === null ? [] : [item.currentRunId]));
+  const works = yield* itemWorkRunsSteps(q, items);
+  const runIds = [...works.values()].filter((runId) => runId !== null);
   const work = new Map(
     (yield* q.all(
       q.orm
@@ -45,6 +47,21 @@ export function* itemActivityFactsForItemsSteps(
         .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
         .where(inArray(runnerWork.runId, runIds)),
     )).map((row) => [row.runId, row]),
+  );
+  const executions = new Map(
+    (yield* q.all(
+      q.orm
+        .select({
+          itemId: workExecution.itemId,
+          name: runner.name,
+          endedAt: runnerWork.endedAt,
+          leaseUntil: runnerWork.leaseUntil,
+        })
+        .from(workExecution)
+        .innerJoin(runnerWork, eq(runnerWork.executionId, workExecution.executionId))
+        .innerJoin(runner, eq(runner.id, runnerWork.runnerId))
+        .where(and(inArray(workExecution.itemId, itemIds), isNull(runnerWork.endedAt))),
+    )).map((row) => [row.itemId, row]),
   );
   const jobs = yield* q.all(
     q.orm
@@ -121,18 +138,19 @@ export function* itemActivityFactsForItemsSteps(
       else if (waits === "runner") slotWait ??= { since: null, runners: [] };
       else if (claimed && !waits) liveJob = true;
     }
-    const current = item.currentRunId === null ? undefined : work.get(item.currentRunId);
-    const live =
-      current !== undefined &&
-      current.endedAt === null &&
-      current.leaseUntil > runnerLeaseCutoff(now);
+    const runId = works.get(item.id)!;
+    const current = runId === null ? undefined : work.get(runId);
+    const execution = executions.get(item.id);
+    const live = [current, execution].find(
+      (row) => row && row.endedAt === null && row.leaseUntil > runnerLeaseCutoff(now),
+    );
     facts.set(item.id, {
-      liveRunner: live ? current.name : null,
-      pinnedRunner: current?.name ?? null,
+      liveRunner: live?.name ?? null,
+      pinnedRunner: current?.name ?? execution?.name ?? null,
       liveJob,
       ciWaitSince,
       slotWait,
-      usagePause: item.currentRunId === null ? null : (pauses.get(item.currentRunId) ?? null),
+      usagePause: runId === null ? null : (pauses.get(runId) ?? null),
       heldSince: held.get(item.id) ?? null,
     });
   }

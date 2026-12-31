@@ -1,14 +1,16 @@
-import type { Db, Q, Steps } from "../db";
+import { readSecretSteps, type Db, type Q, type Steps } from "../db";
 import {
   pluginIdOf,
   readPluginSettingsSteps,
   savePluginSettingsSteps,
   type PluginValues,
+  bindingName,
 } from "../plugin-settings";
 import {
   checkPluginInputs,
   createPluginRegistry,
   PluginConfigError,
+  PluginNotSetUp,
   resolvePluginInputs,
   runSettingsOf,
   settingNames,
@@ -103,6 +105,10 @@ export function pluginSettings(
       }
     });
   }
+  async function savedSecret(pluginId: string, slot: string, kind: string) {
+    const name = bindingName(await workspaceId(), pluginId, slot, kind);
+    return !!(await store.run((q) => readSecretSteps(q, name)))?.value;
+  }
   async function updatedInput(old: PluginInputs, installation: PluginInstallation) {
     const { pluginId, mainCommit, provenanceByKey } = old;
     // Security: The repository's values were read from its trusted main branch when the run started.
@@ -174,25 +180,36 @@ export function pluginSettings(
       const trusted = file && trustedPluginOverrides(file);
       if (trusted && trusted.commit !== file?.mainCommit)
         throw new PluginConfigError("Plugin settings require matching main");
-      // Invariant: Before selection validate explicit overrides. Only the chosen agent belongs to the run.
+      // Invariant: Only the chosen agent belongs to the run. Every other plugin reads its own settings when it is called, so it can't hold up a run, set up or not.
       const selected = (id: string) =>
-        !isProvider(id) &&
-        (!isAgent(id) || agent === undefined || id === "agent-provider:" + agent);
-      const required = (id: string) => selected(id) || Object.hasOwn(trusted?.values ?? {}, id);
-      const wanted = installations.filter(({ definition }) => required(pluginIdOf(definition)));
-      const installed = createPluginRegistry(wanted);
-      const others = agent ? await providerInputs(trusted) : undefined;
-      if (!installed.list().length) {
-        if (trusted) resolvePluginInputs(installed, {}, { ...trusted, source: "trusted-main" });
-        return others;
-      }
-      const inputs = resolvePluginInputs(
-        installed,
-        valuesOf(await saved(wanted, true)),
-        trusted && { ...trusted, source: "trusted-main" },
+        isAgent(id) && (agent === undefined || id === "agent-provider:" + agent);
+      const resolved = async (part: readonly PluginInstallation[], ids: readonly string[]) =>
+        resolvePluginInputs(
+          createPluginRegistry(part),
+          valuesOf(await saved(part, true)),
+          trusted && {
+            commit: trusted.commit,
+            source: "trusted-main",
+            values: Object.fromEntries(ids.map((id) => [id, trusted.values[id]])),
+          },
+        );
+      const installed = (id: string) =>
+        installations.filter(({ definition }) => pluginIdOf(definition) === id);
+      const overridden = Object.keys(trusted?.values ?? {});
+      for (const id of overridden.filter((name) => !selected(name) || !installed(name).length))
+        try {
+          await resolved(installed(id), [id]);
+        } catch (error) {
+          // Why: What a repository changes is checked for its own mistakes. A plugin that an admin didn't finish is none.
+          if (!(error instanceof PluginNotSetUp)) throw error;
+        }
+      const own = installations.filter(({ definition }) => selected(pluginIdOf(definition)));
+      const inputs = await resolved(
+        own,
+        overridden.filter((id) => own.some(({ definition }) => pluginIdOf(definition) === id)),
       );
-      const frozen = inputs.filter(({ pluginId }) => selected(pluginId));
-      return frozen.length || others ? [...frozen, ...(others ?? [])] : undefined;
+      const others = agent ? await providerInputs(trusted) : undefined;
+      return inputs.length || others ? [...inputs, ...(others ?? [])] : undefined;
     },
     async launch(
       itemId: string,
@@ -205,11 +222,8 @@ export function pluginSettings(
       const id = "agent-provider:" + agent;
       // Why: Another agent's settings stay saved for a switch back to it, but they can't hold up this run.
       const own = inputs.filter(
-        ({ pluginId }) =>
-          // Why: A run never reads a tracker's settings, so a tracker without its package can't stop it.
-          !pluginId.startsWith("issue-provider:") &&
-          !isProvider(pluginId) &&
-          (agent === undefined || !isAgent(pluginId) || pluginId === id),
+        // Why: A run that started before other plugins were left out still has theirs saved.
+        ({ pluginId }) => isAgent(pluginId) && (agent === undefined || pluginId === id),
       );
       const installed = createPluginRegistry(installations);
       const definition = agent ? installed.resolveInstalled("agent-provider", agent) : undefined;
@@ -217,11 +231,10 @@ export function pluginSettings(
         (input) => input.pluginId === id && definition && pluginInputOutdated(installed, input),
       );
       const check = (checked: PluginInputs[]) =>
-        checkPluginInputs(
-          installed,
-          checked,
-          async (slotId, slot, kind) =>
-            (await host?.granted?.(itemId, slotId, slot, kind)) ?? false,
+        checkPluginInputs(installed, checked, async (slotId, slot, kind) =>
+          host?.granted
+            ? host.granted(itemId, slotId, slot, kind)
+            : savedSecret(slotId, slot, kind),
         );
       await check(own.filter((input) => input !== old));
       if (!old || !definition || working) return inputs;

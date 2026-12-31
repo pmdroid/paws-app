@@ -8,8 +8,11 @@ import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup
 const PATH = "/api/mcp-connections";
 const WRITE_SCOPE = "paws:work:write";
 
+type Plugin = { address: string; label: string; state: "running" | "off" | "settings_missing" };
+
 type Connection = {
   id: string;
+  address: string;
   label: string;
   client: string | null;
   scopes: string[];
@@ -58,11 +61,25 @@ function startForm(startable: readonly string[], advance: readonly string[]): st
   return `<form data-start-form hidden><fieldset><legend class="ds-hint">Approve starts in advance in</legend><div>${choices}</div></fieldset><div class="row"><button class="btn primary" type="submit">Save</button><button class="btn" type="button" data-cancel>Cancel</button></div></form>`;
 }
 
-function connectionRow(connection: Connection): string {
+const PLUGIN_PROBLEM = {
+  off: "is turned off in this workspace",
+  settings_missing: "still needs its settings",
+} as const;
+
+/* Why: A connection stays listed while its plugin is gone, so a member can see why its client gets no answer and can still revoke it. */
+function pluginProblem(address: string, plugins: readonly Plugin[]): string | null {
+  const plugin = plugins.find((entry) => entry.address === address);
+  if (!plugin) return "The plugin that answers this client isn't installed.";
+  if (plugin.state === "running") return null;
+  return `${plugin.label} ${PLUGIN_PROBLEM[plugin.state]}, so this client gets no answers.`;
+}
+
+function connectionRow(connection: Connection, plugins: readonly Plugin[]): string {
   const active = connection.state === "active";
   const write = connection.scopes.includes(WRITE_SCOPE);
   const advance = connection.startRepositories ?? [];
   const startable = connection.startableRepositories ?? [];
+  const problem = active ? pluginProblem(connection.address, plugins) : null;
   const canEditStarts = write && active && startable.length > 0;
   const facts: [string, string][] = [
     [
@@ -96,18 +113,27 @@ function connectionRow(connection: Connection): string {
           ? "All repositories you can see"
           : connection.repositories.join(", "),
     },
-    `${settingsStatus(active ? "ok" : "off", STATE_LABEL[connection.state])}${actions}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}`,
+    `${settingsStatus(active && problem === null ? "ok" : "off", STATE_LABEL[connection.state])}${problem === null ? "" : `<p class="ds-hint" data-plugin-problem>${esc(problem)}</p>`}${actions}<details id="mcp-access-${esc(connection.id)}"><summary>Access details</summary>${settingsFacts(facts)}</details>${canEditStarts ? startForm(startable, advance) : ""}`,
   )}</div>`;
 }
 
-function connectRow(origin: string, empty: boolean): string {
-  const endpoint = `${origin}/mcp`;
+function connectHint(origin: string, { address, label, state }: Plugin): string {
+  if (state !== "running")
+    return `<p class="ds-hint">${esc(label)} ${PLUGIN_PROBLEM[state]}, so no client can connect to it.</p>`;
+  const endpoint = esc(`${origin}${address}`);
+  return `<p class="ds-hint">Add <code>${endpoint}</code> as an MCP server in your client, then sign in when it asks. In Claude Code, run <code>claude mcp add --transport http paws ${endpoint}</code>.</p>`;
+}
+
+function connectRow(origin: string, empty: boolean, plugins: readonly Plugin[]): string {
+  const hints = plugins.length
+    ? plugins.map((plugin) => connectHint(origin, plugin)).join("")
+    : '<p class="ds-hint">No plugin answers clients from outside yet. An admin installs one under Settings › Plugins.</p>';
   return settingsRow(
     {
       label: "Connect a client",
       help: "Connected MCP clients can read Paws. Clients with permission to add work can also request a start.",
     },
-    `${empty ? '<p class="ds-hint">No connections yet.</p>' : ""}<p class="ds-hint">Add <code>${esc(endpoint)}</code> as an MCP server in your client, then sign in when it asks. In Claude Code, run <code>claude mcp add --transport http paws ${esc(endpoint)}</code>.</p>`,
+    `${empty ? '<p class="ds-hint">No connections yet.</p>' : ""}${hints}`,
   );
 }
 
@@ -143,16 +169,16 @@ export function initializeMcpConnections(
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) throw new Error(`MCP connections request failed (${response.status}).`);
-    return (await response.json()) as { connections?: Connection[] };
+    return (await response.json()) as { connections?: Connection[]; plugins?: Plugin[] };
   }
 
-  function show(connections: Connection[], status = "") {
+  function show(connections: Connection[], plugins: readonly Plugin[], status = "") {
     report?.(connections);
     paint(
       connections.length
-        ? connections.map(connectionRow).join("") +
-            `<details id="mcp-add"><summary>Connect a client</summary>${connectRow(window.location.origin, false)}</details>`
-        : connectRow(window.location.origin, true),
+        ? connections.map((connection) => connectionRow(connection, plugins)).join("") +
+            `<details id="mcp-add"><summary>Connect a client</summary>${connectRow(window.location.origin, false, plugins)}</details>`
+        : connectRow(window.location.origin, true, plugins),
       status,
     );
     const feedback = section.querySelector<HTMLElement>('[role="status"]')!;
@@ -216,7 +242,7 @@ export function initializeMcpConnections(
   async function load(status = "") {
     try {
       const data = await request("GET");
-      show(data.connections ?? [], status);
+      show(data.connections ?? [], data.plugins ?? [], status);
     } catch (error) {
       report?.(null);
       journalCaught(error, "mcp-connections-settings.load", null);

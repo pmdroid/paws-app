@@ -2,8 +2,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { CommandBus, JOB_KIND } from "../src/core";
 import {
   applyWorkItemEvent,
-  beginMergeCall,
-  endMergeCall,
   drainCommands,
   getWorkItem,
   listJobs,
@@ -19,6 +17,7 @@ import { closeClosedIssueTasks, issueClosedResponse } from "../src/loop";
 import { saveAndStartWork } from "../src/work-start";
 import { tempStore } from "./pglite";
 import { TEST_STARTER, TEST_WORKSPACE, postedTexts, seedTestWorkspace } from "./start-work";
+import { beginMergeCall, endMergeCall } from "./merge-calls";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

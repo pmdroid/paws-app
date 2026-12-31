@@ -8,7 +8,6 @@ import {
   mcpClientSteps,
   mcpGrantSteps,
   mcpTokenSteps,
-  pruneMcpConnectionsSteps,
   revokeMcpGrantSteps,
   revokeMcpTokenSteps,
   revokeMemberMcpGrantsSteps,
@@ -17,7 +16,9 @@ import {
   upsertMcpClientSteps,
   type Db,
 } from "../src/db";
+import { pruneLoopQueues } from "../src/runner-work";
 import { describePglite, type PgliteTestDb } from "./pglite-fixtures";
+import { MCP_ADDRESS } from "./signed-in-plugins";
 
 const opened: PgliteTestDb[] = [];
 afterEach(async () => {
@@ -64,6 +65,7 @@ async function connect(open: () => Promise<PgliteTestDb>): Promise<Db> {
 function grant(db: Db, id: string, userId = "U1", now = NOW, expiresAt = NOW + 90 * DAY) {
   return db.run((q) =>
     createMcpGrantSteps(q, {
+      address: MCP_ADDRESS,
       id,
       workspaceId: W,
       userId,
@@ -125,6 +127,7 @@ describePglite((open) => {
       clientId: CLIENT,
       clientName: "Example client",
       label: "Connection G1",
+      address: MCP_ADDRESS,
       scopes: ["paws:read"],
       repositories: null,
       startRepositories: [],
@@ -364,45 +367,52 @@ describePglite((open) => {
     expect((await db.run((q) => mcpTokenSteps(q, "A3")))?.revokedAt).toBeNull();
   });
 
-  test("prune deletes codes and tokens expired more than a day ago", async () => {
+  test("the hourly cleanup deletes only codes and tokens that expired more than a day ago", async () => {
     const db = await connect(open);
     await grant(db, "G1");
-    for (const [hash, expiresAt] of [
-      ["C-old", NOW - DAY - 1],
-      ["C-new", NOW - DAY + 1],
-    ] as const) {
-      await db.run((q) =>
-        createMcpAuthCodeSteps(q, {
+    const times = [
+      ["old", NOW - DAY - 1],
+      ["recent", NOW - DAY + 1],
+      ["valid", NOW + 1],
+    ] as const;
+    await db.run(function* (q) {
+      for (const [hash, expiresAt] of times) {
+        yield* createMcpAuthCodeSteps(q, {
           codeHash: hash,
           grantId: "G1",
           redirectUri: "https://client.example/callback",
           codeChallenge: "challenge",
           resource: "https://paws.example/mcp",
           expiresAt,
-        }),
-      );
-    }
-    for (const [hash, expiresAt] of [
-      ["T-old", NOW - DAY - 1],
-      ["T-new", NOW - DAY + 1],
-    ] as const) {
-      await db.run((q) =>
-        insertMcpTokenSteps(q, {
-          tokenHash: hash,
-          grantId: "G1",
-          kind: "access",
-          expiresAt,
-          now: 0,
-        }),
-      );
-    }
-    await db.run((q) => pruneMcpConnectionsSteps(q, NOW));
-    expect(await db.run((q) => mcpTokenSteps(q, "T-old"))).toBeNull();
-    expect(await db.run((q) => mcpTokenSteps(q, "T-new"))).not.toBeNull();
-    const codes = await db.run((q) =>
-      q.all(q.orm.select({ hash: q.t.mcpAuthCode.codeHash }).from(q.t.mcpAuthCode)),
-    );
-    expect(codes.map((row) => row.hash)).toEqual(["C-new"]);
-    expect(await db.run((q) => mcpGrantSteps(q, "G1"))).not.toBeNull();
+        });
+        for (const kind of ["access", "refresh"] as const)
+          yield* insertMcpTokenSteps(q, {
+            tokenHash: `${hash}-${kind}`,
+            grantId: "G1",
+            kind,
+            expiresAt,
+            now: 0,
+          });
+      }
+    });
+    expect(await pruneLoopQueues({ store: db, now: NOW })).toMatchObject({
+      mcp_auth_code: 1,
+      mcp_token: 2,
+    });
+    const { mcpAuthCode, mcpToken } = await db.run(function* (q) {
+      const { mcpAuthCode: c, mcpToken: t } = q.t;
+      return {
+        mcpAuthCode: yield* q.all(q.orm.select({ hash: c.codeHash }).from(c).orderBy(c.codeHash)),
+        mcpToken: yield* q.all(q.orm.select({ hash: t.tokenHash }).from(t).orderBy(t.tokenHash)),
+      };
+    });
+    expect(mcpAuthCode.map((row) => row.hash)).toEqual(["recent", "valid"]);
+    expect(mcpToken.map((row) => row.hash)).toEqual([
+      "recent-access",
+      "recent-refresh",
+      "valid-access",
+      "valid-refresh",
+    ]);
+    expect((await db.run((q) => mcpGrantSteps(q, "G1")))?.revokedAt).toBeNull();
   });
 });

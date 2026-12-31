@@ -365,6 +365,7 @@ const visualReview = review.extend({
     .object({
       question: text,
       draw: flag,
+      files: z.array(text).optional(),
       items: z.array(
         z.discriminatedUnion("kind", [
           z.object({ kind: z.enum(["image", "video"]), title: text, evidenceId: text }),
@@ -404,6 +405,13 @@ const relations = z.object({
   canEdit: flag,
   reason: nullable,
 });
+const flow = z.object({
+  run: text,
+  title: text,
+  file: nullable,
+  why: z.enum(view.FLOW_WHYS),
+  waits: z.object({ step: text, reason: nullable }).array().nullable(),
+});
 const detailItem = issue
   .omit({ repository: true, workState: true, pullNumber: true, finishedAt: true })
   .extend({
@@ -439,6 +447,7 @@ const detailItem = issue
       ])
       .optional(),
     relations: relations.optional(),
+    flow: flow.optional(),
   });
 const runRoute = z.union([
   z.object({ none: text }),
@@ -505,6 +514,7 @@ const closeoutCheck = z.object({
   lastActivityAt: text.nullish(),
   waiting: checkWait.nullish(),
   lastAction: text.nullish(),
+  runId: text.optional(),
   id: text,
   kind: z.enum(view.CHECK_KINDS),
   state: checkState,
@@ -598,7 +608,7 @@ const verdict = z.object({
   reviews: z.array(z.object({ id: text, rounds: round.array() })).optional(),
 });
 const risk = z.object({
-  automaticApproval: optional,
+  approval: optional,
   tier: z.enum(view.RISK_TIERS).nullable(),
   head: nullable,
   base: nullable,

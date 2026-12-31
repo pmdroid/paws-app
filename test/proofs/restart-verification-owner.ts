@@ -3,7 +3,7 @@ import type { Proof } from "./harness";
 export default {
   covers: ["src/loop/orchestrator.ts", "src/db/runner-lease.ts"],
   summary:
-    "Restarted verification replaces silent runner work within one poll and still asks after twenty minutes of live ownership.",
+    "Verification after a restart ends the run that was left open, and a long check that is alive isn't interrupted.",
   agent: () => [],
   async run(proof) {
     const child = Bun.spawn(
@@ -12,7 +12,7 @@ export default {
         "test",
         "test/loop.closeout-stall.test.ts",
         "--test-name-pattern",
-        "a reverify after restart handles an active verifying run with (stale|silent) runner work|PAS-2017 live runner",
+        "a reverify after restart handles an active (verifying|merge_queue) run|a prolonged sibling ownership hold",
       ],
       { stdout: "pipe", stderr: "pipe" },
     );

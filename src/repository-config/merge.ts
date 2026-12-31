@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { HIGH_RISK_GLOBS_MAX, highRiskGlobError } from "../core";
+import { HIGH_RISK_GLOBS_MAX, highRiskGlobError, type RuleFileGlob } from "../core";
 
 const SUGGESTED_FINDINGS = ["off", "next_turn", "own_turn"] as const;
 export type SuggestedFindingsMode = (typeof SUGGESTED_FINDINGS)[number];
@@ -48,6 +48,8 @@ const highRiskGlobs = z
   .max(HIGH_RISK_GLOBS_MAX)
   .refine((list) => new Set(list).size === list.length, { message: "lists a path twice" });
 
+const ruleFileApproval = z.enum(["person", "checks"]);
+
 const parallelFilesSchema = z
   .array(z.string().regex(/^[^*?[\]\n\r]{1,1000}$/, "must be an exact path without globs"))
   .max(1000)
@@ -86,6 +88,13 @@ export const repositoryMergeSchema = z.strictObject({
     .max(100)
     .optional(),
   high_risk_paths: highRiskGlobs.optional(),
+  rule_files: z
+    .strictObject({
+      ".agents/**": ruleFileApproval.optional(),
+      ".paws/**": ruleFileApproval.optional(),
+      ".rulecheck/**": ruleFileApproval.optional(),
+    } satisfies Record<RuleFileGlob, unknown>)
+    .optional(),
   suggested_findings: z.enum(SUGGESTED_FINDINGS).optional(),
   parallel_files: parallelFilesSchema.optional(),
   comment_quiet_seconds: commentSeconds.optional(),

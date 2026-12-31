@@ -185,11 +185,11 @@ export function approvalLinkDetail(
   return `${checkId} asks about ${head.slice(0, 7)} and shows: ${listed.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`;
 }
 
-export function approvalGivenHandoff(checkId: string): string {
+export function approvalGivenHandoff(checkId: string, approval: RecordedApproval | null): string {
   return [
     "Handoff from the previous session.",
-    `A person approved what check ${checkId} showed. That counts for this one commit.`,
-    "Finish Closeout and open the pull request. Do not commit again unless you have to: Paws asks again for every new commit.",
+    `A person approved what check ${checkId} showed. ${approval?.changes ? "That counts as long as those files keep their content." : "That counts for this one commit."}`,
+    `Finish Closeout and open the pull request. Do not commit again unless you have to: Paws asks again ${approval?.changes ? "when one of those files changes" : "for every new commit"}.`,
   ].join("\n");
 }
 

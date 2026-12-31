@@ -17,12 +17,14 @@ import {
   unconfirmedRepositoryAccess,
   WORK_WRITE_SCOPE,
   type ReadRepositoryAccess,
-} from "../mcp";
+} from "../outside-requests";
 import type { WorkFileStorage } from "../work-files";
 import { JsonBodyError, jsonResponse } from "../webhook-body";
 import { readBody, send, type RouteContract } from "../http-contract";
 import { connectionContracts as routes } from "./http-contracts";
 import type { WorkspacePrincipal } from "../workspace";
+import type { SignedInRequests } from "../extensions";
+import { addressOf } from "./endpoint";
 import { authorizeMcpGrant } from "./grant-check";
 
 export const MCP_CONNECTIONS_API_PATH = routes.list.path;
@@ -39,6 +41,8 @@ type McpConnectionState = "active" | "expired" | "revoked";
 
 export type McpConnectionView = {
   id: string;
+  /* Invariant: The address of the plugin that this connection was made for. */
+  address: string;
   label: string;
   client: string | null;
   scopes: string[];
@@ -72,6 +76,7 @@ function connectionView(
   const active = row.revokedAt === null && row.expiresAt > now;
   return {
     id: row.id,
+    address: row.address,
     label: row.label,
     client: row.clientName,
     scopes: row.scopes,
@@ -93,6 +98,7 @@ export type McpConnectionsOptions = {
   store: Db;
   principal: WorkspacePrincipal;
   now: () => number;
+  plugins?: SignedInRequests;
   /* Invariant: Reads live whether the GitHub App can still read a repository. Without one, starts fail closed. */
   readRepository?: ReadRepositoryAccess;
   workFiles?: WorkFileStorage;
@@ -118,6 +124,11 @@ export async function handleMcpConnectionsRequest(
     });
     return send(routes.list, 200, {
       connections: rows.map((row) => connectionView(row, now, repositories)),
+      plugins: ((await options.plugins?.states(workspaceId)) ?? []).map(
+        ({ name, label, state }) => ({
+          ...{ address: addressOf(name), label, state },
+        }),
+      ),
     });
   }
   if (pathname === START_REPOSITORIES_PATH) return updateStartRepositories(request, options);

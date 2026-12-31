@@ -20,7 +20,6 @@ export {
 } from "./transport";
 export {
   PUBLICATION_STAGING_FAILURE,
-  publicationRemote,
   relayAccess,
   usePublicationRepositories,
 } from "./publication";

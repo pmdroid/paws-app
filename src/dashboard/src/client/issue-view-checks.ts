@@ -18,6 +18,7 @@ import {
   checkKey,
   shownAttempt,
   sectionOpen,
+  transcriptHref,
   type CloseoutView,
 } from "./closeout";
 import { liveCheckDetails } from "./closeout-activity";
@@ -125,6 +126,9 @@ export function issueViewChecks(
       const meta = [
         live ? liveCheckDetails(check, time, Date.now()) : "",
         typeof check.attempt === "number" && check.attempt > 1 ? `attempt ${check.attempt}` : "",
+        check.runId
+          ? `<a href="${esc(transcriptHref(check.runId, engineUrl))}" target="_blank" rel="noopener">Transcript</a>`
+          : "",
       ]
         .filter(Boolean)
         .join(" · ");

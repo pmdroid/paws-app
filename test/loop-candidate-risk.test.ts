@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { highRiskPathsFileAt } from "../src/loop";
-import { classifyPathsRisk } from "../src/loop/candidate-risk";
+import type { RuleFileGlob } from "../src/core";
+import { classifyPathsRisk, personFilesSteps } from "../src/loop/candidate-risk";
+import { parseRepositoryConfig, resolveRepositoryMergeSettings } from "../src/repository-config";
 import { tempHome } from "./helpers";
+import { tempStore } from "./pglite";
+import { seed } from "./pglite-fixtures";
 
 function repo() {
   const dir = tempHome();
@@ -31,105 +34,166 @@ function repo() {
   return { dir, write, commit, git };
 }
 
+const CONFIG = ".agents/paws.yaml";
+const EVERY: readonly RuleFileGlob[] = [".agents/**", ".paws/**", ".rulecheck/**"];
+const yaml = (merge = "") => `version: 1\n${merge}`;
+const choice = (list: string) => yaml(`merge:\n  rule_files:\n    ${list}\n`);
+
 async function classify(input: {
   git: (args: string[]) => Promise<string>;
   base: string;
   head: string;
-  settingsGlobs: readonly string[];
+  person?: readonly string[];
 }) {
   const changed = await input.git(["diff", "--name-only", "--no-renames", input.base, input.head]);
-  return classifyPathsRisk({ ...input, changed: changed.split("\n").filter(Boolean) });
+  return classifyPathsRisk({
+    ...input,
+    person: input.person ?? EVERY,
+    changed: changed.split("\n").filter(Boolean),
+  });
+}
+
+/* Why: One change from `before` to `after`; a null file is removed. */
+async function change(
+  before: Record<string, string>,
+  after: Record<string, string | null>,
+  person?: readonly string[],
+) {
+  const { dir, write, commit, git } = repo();
+  for (const [path, text] of Object.entries(before)) write(path, text);
+  const base = commit();
+  for (const [path, text] of Object.entries(after))
+    if (text === null) rmSync(join(dir, path));
+    else write(path, text);
+  return classify({ git, base, head: commit(), ...(person ? { person } : {}) });
 }
 
 describe("classifyPathsRisk", () => {
-  test("a candidate that changes no high-risk path is normal", async () => {
-    const { write, commit, git } = repo();
-    write("src/auth/session.ts", "a\n");
-    const base = commit();
-    write("docs/readme.md", "b\n");
-    const head = commit();
-    expect(await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).toEqual({
+  test("files outside Paws' rule folders never ask", async () => {
+    expect(await change({ "src/auth/a.ts": "a\n" }, { "src/auth/a.ts": "b\n" })).toEqual({
       tier: "normal",
       paths: [],
       matches: [],
     });
   });
 
-  test("settings globs and the base commit's file both add high-risk paths", async () => {
-    const { write, commit, git } = repo();
-    write(".paws/high-risk-paths", "# reviewed by a person\ninfra/**\n");
-    const base = commit();
-    write("src/auth/session.ts", "a\n");
-    write("infra/main.tf", "b\n");
-    write("src/loop/brief.ts", "c\n");
-    const head = commit();
-    expect(await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).toEqual({
-      tier: "high",
-      paths: ["infra/main.tf", "src/auth/session.ts"],
-      matches: [
-        { path: "infra/main.tf", lists: ["file"] },
-        { path: "src/auth/session.ts", lists: ["settings"] },
-      ],
-    });
+  test("without a choice each rule folder asks", async () => {
+    for (const path of [".agents/skills/x/SKILL.md", ".paws/notes", ".rulecheck/rules/a.rule.ts"])
+      expect(await change({}, { [path]: "a\n", "src/x.ts": "x\n" })).toEqual({
+        tier: "high",
+        paths: [path],
+        matches: [{ path, lists: ["built-in"] }],
+      });
   });
 
-  test("a candidate cannot remove its own paths from the file", async () => {
+  test("a folder that main leaves to the checks doesn't ask, the others still do", async () => {
+    const main = { [CONFIG]: choice('".rulecheck/**": checks') };
+    const person = [".agents/**", ".paws/**"] as const;
+    expect((await change(main, { ".rulecheck/a.rule.ts": "a\n" }, person)).tier).toBe("normal");
+    expect(
+      (await change(main, { ".rulecheck/a.rule.ts": "a\n", ".agents/a.md": "a\n" }, person)).paths,
+    ).toEqual([".agents/a.md"]);
+  });
+
+  test("a change that adds the choice asks", async () => {
+    expect(
+      (await change({ [CONFIG]: yaml() }, { [CONFIG]: choice('".agents/**": checks') })).matches,
+    ).toEqual([{ path: CONFIG, lists: ["built-in", "rule-files"] }]);
+    expect((await change({}, { [CONFIG]: choice('".agents/**": checks') })).paths).toEqual([
+      CONFIG,
+    ]);
+  });
+
+  const open = { [CONFIG]: choice('".agents/**": checks') };
+  const person = [".paws/**", ".rulecheck/**"] as const;
+  test.each([
+    ["widens it", choice('".agents/**": checks\n    ".rulecheck/**": checks')],
+    ["takes it back", choice('".agents/**": person')],
+    ["removes it", yaml()],
+    ["removes the file", null],
+    ["breaks the file", "version: 1\nmerge: [\n"],
+    ["names an unknown value", choice('".agents/**": nobody')],
+  ])("a change that %s asks although main leaves .agents to the checks", async (_, text) => {
+    expect((await change(open, { [CONFIG]: text }, person)).matches).toEqual([
+      { path: CONFIG, lists: ["rule-files"] },
+    ]);
+  });
+
+  test("a change elsewhere in the file doesn't ask when main leaves .agents to the checks", async () => {
+    const other = `${choice('".agents/**": checks')}  review_apps: ["review-bot"]\n`;
+    expect((await change(open, { [CONFIG]: other }, person)).tier).toBe("normal");
+  });
+
+  test("a config that becomes a link asks", async () => {
     const { dir, write, commit, git } = repo();
-    write(".paws/high-risk-paths", "infra/**\n");
+    write(CONFIG, open[CONFIG]!);
+    write("other.yaml", open[CONFIG]!);
     const base = commit();
-    rmSync(join(dir, ".paws/high-risk-paths"));
-    write("infra/main.tf", "b\n");
-    const head = commit();
-    expect(await classify({ git, base, head, settingsGlobs: [] })).toEqual({
-      tier: "high",
-      paths: [".paws/high-risk-paths", "infra/main.tf"],
-      matches: [
-        { path: ".paws/high-risk-paths", lists: ["built-in"] },
-        { path: "infra/main.tf", lists: ["file"] },
-      ],
-    });
+    rmSync(join(dir, CONFIG));
+    symlinkSync("../other.yaml", join(dir, CONFIG));
+    expect((await classify({ git, base, head: commit(), person })).paths).toEqual([CONFIG]);
   });
 
-  test("a path added by the candidate's own file does not count", async () => {
-    const { write, commit, git } = repo();
-    const base = commit();
-    write(".paws/high-risk-paths", "docs/**\n");
-    write("docs/a.md", "a\n");
-    const head = commit();
-    expect((await classify({ git, base, head, settingsGlobs: [] })).paths).toEqual([
-      ".paws/high-risk-paths",
-    ]);
-  });
-
-  test("a path both lists match names both", async () => {
-    const { write, commit, git } = repo();
-    write(".paws/high-risk-paths", "src/auth/**\n");
-    const base = commit();
-    write("src/auth/session.ts", "a\n");
-    const head = commit();
-    expect((await classify({ git, base, head, settingsGlobs: ["src/**/*.ts"] })).matches).toEqual([
-      { path: "src/auth/session.ts", lists: ["settings", "file"] },
-    ]);
-  });
-
-  test("moving a file out of a high-risk directory is high", async () => {
+  test("moving a file out of a rule folder asks", async () => {
     const { dir, write, commit, git } = repo();
-    write("src/auth/session.ts", "export const session = 1;\n");
+    write(".agents/skills/a.md", "export const session = 1;\n");
     const base = commit();
-    mkdirSync(join(dir, "src/other"), { recursive: true });
-    renameSync(join(dir, "src/auth/session.ts"), join(dir, "src/other/session.ts"));
-    const head = commit();
-    expect((await classify({ git, base, head, settingsGlobs: ["src/auth/**"] })).paths).toEqual([
-      "src/auth/session.ts",
-    ]);
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    renameSync(join(dir, ".agents/skills/a.md"), join(dir, "docs/a.md"));
+    expect((await classify({ git, base, head: commit() })).paths).toEqual([".agents/skills/a.md"]);
+  });
+});
+
+describe("merge.rule_files", () => {
+  const person = (text: string) =>
+    resolveRepositoryMergeSettings(parseRepositoryConfig(text)).ruleFilesForPerson;
+
+  test("a folder that isn't listed needs a person", () => {
+    expect(person(yaml())).toEqual([...EVERY]);
+    expect(resolveRepositoryMergeSettings(undefined).ruleFilesForPerson).toEqual([...EVERY]);
+    expect(person(choice('".rulecheck/**": checks'))).toEqual([".agents/**", ".paws/**"]);
+    expect(person(choice('".rulecheck/**": person'))).toEqual([...EVERY]);
   });
 
-  test("the repository file is read at a commit, and a commit without one has none", async () => {
-    const { write, commit, git } = repo();
-    const without = commit();
-    write(".paws/high-risk-paths", "# owners review these\nsrc/auth/**\n\n!docs/**\n");
-    const withFile = commit();
-    expect(await highRiskPathsFileAt(git, without)).toBeNull();
-    expect(await highRiskPathsFileAt(git, withFile)).toEqual(["src/auth/**"]);
+  test("a file that doesn't load asks for every folder", () => {
+    expect(person(`${choice('".agents/**": checks')}nope: 1\n`)).toEqual([...EVERY]);
   });
+
+  test.each([
+    ['"src/auth/**": checks', "/merge/rule_files"],
+    ['".agents/**": nobody', "/merge/rule_files/.agents~1**"],
+  ])("%s is refused with its place", (list, place) => {
+    expect(parseRepositoryConfig(choice(list)).error).toContain(place);
+  });
+});
+
+test("workflows of a configuration repository need a person, whatever its own file says", async () => {
+  const { db, close } = await tempStore();
+  try {
+    await seed(
+      db,
+      (q) => q.orm.insert(q.t.workspace).values({ id: "w", name: "Acme", createdAt: 1 }),
+      (q) =>
+        q.orm.insert(q.t.workflowSource).values({ workspaceId: "w", repository: "Acme/Config" }),
+    );
+    const { ruleFilesForPerson } = resolveRepositoryMergeSettings(
+      parseRepositoryConfig(choice('".paws/**": checks')),
+    );
+    const needs = async (name: string, path: string) =>
+      (
+        await change(
+          {},
+          { [path]: "a\n" },
+          await db.run((q) =>
+            personFilesSteps(q, { owner: "acme", repo: name }, ruleFilesForPerson),
+          ),
+        )
+      ).paths;
+    const flow = ".paws/workflows/support/default.yaml";
+    expect(await needs("config", flow)).toEqual([flow]);
+    expect(await needs("config", ".paws/notes")).toEqual([]);
+    expect(await needs("widgets", flow)).toEqual([]);
+  } finally {
+    await close();
+  }
 });

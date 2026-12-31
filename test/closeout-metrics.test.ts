@@ -19,6 +19,7 @@ import { workspaceAdmission } from "./fake-workspace";
 import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
+import { checksOf } from "./closeout-runner";
 
 const exec = promisify(execFile);
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
@@ -82,7 +83,7 @@ async function runScenario(commandFailure?: "lost" | "empty") {
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
-      checks.push(Boolean(options.checksCommand));
+      checks.push(Boolean(checksOf(options)));
       if (commandFailure === "lost") throw new Error("Runner work is fenced.");
       if (commandFailure === "empty")
         return {
@@ -147,7 +148,7 @@ async function runScenario(commandFailure?: "lost" | "empty") {
       client: githubClient(bare, github),
     })),
     launch,
-    remoteExecution: { agentForItem: () => runner, agentForSession: () => runAgent },
+    remoteExecution: { agentForItem: () => runner },
   });
   defaultRecorder.drain(Number.POSITIVE_INFINITY);
   try {
@@ -166,14 +167,12 @@ async function runScenario(commandFailure?: "lost" | "empty") {
   }
 }
 
-test("Closeout records agent turns per verification and checks runs without results", async () => {
+test("Closeout counts the checks that came back without results", async () => {
   const passedRows = await runScenario();
-  expect(passedRows.find((row) => row.name === "closeout.agent_turns")?.sum).toBe(0);
   expect(passedRows.find((row) => row.name === "closeout.checks_without_results")).toBeUndefined();
 
   for (const failure of ["lost", "empty"] as const) {
     const rows = await runScenario(failure);
-    expect(rows.find((row) => row.name === "closeout.agent_turns")?.sum).toBe(0);
     expect(rows.find((row) => row.name === "closeout.checks_without_results")?.count).toBe(1);
   }
 }, 60_000);

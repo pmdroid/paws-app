@@ -11,11 +11,12 @@ const PLAIN_WORDS = new Set([
   "ci-main",
   "cost-export",
   "findings",
+  "high-risk",
   "mcp",
   "page-speed",
   "screenshots",
   "security-scan",
-  "triage",
+  "workflows",
 ]);
 
 /* Invariant: `names` are what code calls a plugin ("opentelemetry"), `labels` what a person reads ("Honeycomb"). */

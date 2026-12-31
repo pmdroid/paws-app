@@ -28,7 +28,6 @@ export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-t
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
   closesIssue,
-  PAWS_KEY_MAX,
   PAWS_KEY_PREFIX,
   pawsKey,
   pawsKeyPrefixCandidates,
@@ -102,7 +101,7 @@ export { WORK_ITEM_EDGES, transition } from "./transition";
 export type { Checkpoint, RunKind, RunStatus } from "./types";
 export { FakeClock, systemClock, type Clock } from "./clock";
 export { sleep, untilAborted } from "./sleep";
-export { storable } from "./storable";
+export { mapText, storable, storableJson } from "./storable";
 export {
   DEFAULT_BACKOFF_BASE_MS,
   DEFAULT_BACKOFF_CAP_MS,
@@ -196,6 +195,10 @@ export {
   MAX_TRANSIENT_RETRIES,
   RUNNER_CAPACITY_WAIT_MS,
   RunnerCapacityWait,
+  CloseoutWaiting,
+  TurnAway,
+  type FollowedTurn,
+  type PausedTurn,
   RunnerModelUnavailable,
   type RunnerAccountLimit,
   ReviewerModelConflict,
@@ -241,15 +244,15 @@ export {
   BUILT_IN_HIGH_RISK_GLOBS,
   classifyRisk,
   HIGH_RISK_GLOBS_MAX,
-  HIGH_RISK_PATHS_FILE,
-  HIGH_RISK_PATHS_FILE_MAX_BYTES,
-  classifyRiskByList,
+  RULE_FILE_CHOICE_CHANGED,
+  WORKFLOW_FILES,
+  classifyRuleFiles,
   highRiskGlobError,
-  parseHighRiskPathsFile,
   riskCarryOverReason,
   riskLine,
   type RiskClassification,
   type RiskMatch,
+  type RuleFileGlob,
   type RiskTier,
 } from "./risk";
 export { routeFits } from "./route";
@@ -318,3 +321,4 @@ export * from "./waits";
 export * from "./hold-line";
 export * from "./approval";
 export { inertMarkdown } from "./inert-markdown";
+export * from "./occurrence";

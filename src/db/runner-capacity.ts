@@ -25,6 +25,7 @@ import { issueVmRunnersSteps } from "./issue-vms";
 import { runnerCapacityWait } from "./items";
 import { emitJobReady } from "./jobs";
 import { jsonField, jsonText } from "./json-text";
+import { wakePausedTurnsSteps } from "./paused-turns";
 import { schedulerRunnerSlotsSteps } from "./scheduling";
 import { runnerLeaseCutoff } from "./runner-lease";
 
@@ -43,7 +44,7 @@ const workPurposeSql = (helper: string) =>
 export const workHelperSql = (q: Q, helper: string): SQL => sql.raw(workPurposeSql(helper));
 
 const helperIssuedSql = (helper: string) =>
-  `${helper}.expires_at - CASE WHEN ${helper}.purpose IN ('probe_distill','probe_write') THEN ${runnerHelperLifetime("probe_distill")} ELSE ${runnerHelperLifetime("classify")} END`;
+  `${helper}.expires_at - CASE WHEN ${helper}.purpose = 'probe_distill' THEN ${runnerHelperLifetime("probe_distill")} ELSE ${runnerHelperLifetime("classify")} END`;
 
 export const laneHelperSql = (q: Q, helper: string, now: number): SQL =>
   sql.raw(
@@ -240,6 +241,10 @@ function* betweenCommandHoldersSteps(q: Q, runnerIds: string[], now: number) {
           inArray(r.status, ["active", "provisioning"]),
           sql`NOT ${teardownUnresolved}`,
           sql`NOT ${ciWaitingSql(q, "r")}`,
+          /* Why: A check of the same work has a run of its own, and it uses the slot that this run held. */
+          sql`NOT EXISTS(SELECT 1 FROM runner_work own JOIN run mine ON mine.id=own.run_id
+            WHERE mine.item_id=r.item_id AND mine.id<>w.run_id
+              AND own.runner_id=w.runner_id AND own.ended_at IS NULL)`,
           sql`NOT EXISTS(SELECT 1 FROM runner_execution_usage u WHERE u.run_id=w.run_id
             AND u.runner_id<>w.runner_id AND u.ended_at IS NOT NULL AND NOT EXISTS(
               SELECT 1 FROM runner_execution_usage mine WHERE mine.run_id=u.run_id
@@ -386,6 +391,7 @@ export function* wakeRunnerSlotWaitsSteps(q: Q, runnerId: string, now: number): 
   const owner = (yield* issueVmRunnersSteps(q)).find((vm) => vm.runnerId === runnerId)?.itemId;
   if (owner === "") return false;
   let woke = yield* wakeReviewerWaitsSteps(q, now, owner);
+  woke = (yield* wakePausedTurnsSteps(q, now, owner)) || woke;
   for (const row of parked) {
     const payload = JSON.parse(row.payload) as Record<string, unknown>;
     if (owner && payload.itemId !== owner) continue;

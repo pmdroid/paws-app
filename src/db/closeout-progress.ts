@@ -877,47 +877,6 @@ function clipUtf8(text: string, maxBytes: number): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-export function* setRunningCloseoutStepDetailSteps(
-  q: Q,
-  itemId: string,
-  head: string,
-  stepId: string,
-  detail: string | null,
-  now: number,
-) {
-  const { closeoutProgress, closeoutStep } = q.t;
-  const running = and(eq(closeoutStep.stepId, stepId), eq(closeoutStep.state, "running"));
-  const onHead = and(eq(closeoutProgress.itemId, itemId), eq(closeoutProgress.head, head));
-  yield* q.exec(
-    q.orm
-      .update(closeoutStep)
-      .set({ detail })
-      .where(
-        and(
-          running,
-          inArray(
-            closeoutStep.progressId,
-            q.orm.select({ id: closeoutProgress.id }).from(closeoutProgress).where(onHead),
-          ),
-        ),
-      ),
-  );
-  yield* q.exec(
-    q.orm
-      .update(closeoutProgress)
-      .set({ updatedAt: now })
-      .where(
-        and(
-          onHead,
-          inArray(
-            closeoutProgress.id,
-            q.orm.select({ id: closeoutStep.progressId }).from(closeoutStep).where(running),
-          ),
-        ),
-      ),
-  );
-}
-
 export function* failedCloseoutReviewsSteps(
   q: Q,
   itemId: string,

@@ -10,7 +10,7 @@ import {
   type RunnerRequestLabels,
 } from "../runner-control";
 import { startEnrollmentListener, type RunnerEnrollmentListener } from "./enrollment-listener";
-import { createRunnerResults } from "../runner-results";
+import { createRunnerResults, type SettleTurnSteps } from "../runner-results";
 import { createRunnerHelpers } from "../runner-helpers";
 import { takeRejectedFields, type RunnerCommandEnvelope } from "../runner-protocol";
 import { createRunnerHealth } from "../runner-health";
@@ -71,6 +71,7 @@ export type RunnerServiceOptions = {
   providerPilot?: Parameters<typeof createRunnerWork>[0]["providerPilot"];
   agents?: Parameters<typeof createRunnerWork>[0]["agents"];
   renewSignIn?: Parameters<typeof createRunnerWork>[0]["renewSignIn"];
+  settleTurnSteps?: SettleTurnSteps;
 };
 
 export type RunnerHttpOptions = {
@@ -118,7 +119,9 @@ export async function openRunnerServices(options: RunnerServiceOptions) {
     credentials: (runnerId, envelopes) => work.attachCredentials(runnerId, envelopes),
     now: options.now,
   });
-  const results = createRunnerResults({ store: options.db, work, now: options.now });
+  const results = createRunnerResults({
+    ...{ store: options.db, work, now: options.now, settleTurnSteps: options.settleTurnSteps },
+  });
   const health = createRunnerHealth({
     store: options.db,
     work,

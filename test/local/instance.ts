@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { systemClock, WORK_ITEM_STATES } from "../../src/core";
-import { createCloseoutGate } from "../../src/closeout";
 import { useGitReader } from "../../src/closeout-spec";
 import type { AgentProfiles } from "../../src/config";
 import {
@@ -220,7 +219,6 @@ async function scenario(
     home: process.env.HOME,
     repositories: [{ owner: "local", repo: "fixture", remoteUrl: bare }],
     issues: work,
-    closeoutGate: (gate) => createCloseoutGate({ ...gate, reviewRetryDelaysMs: [0, 0, 0] }),
     githubForRepository: forGitHub(() => ({
       appId: "",
       installationId: "",
