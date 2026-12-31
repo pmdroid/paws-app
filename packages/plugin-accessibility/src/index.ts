@@ -122,6 +122,7 @@ const check: Accessibility["check"] = {
                     ? "New problems found by the automatic check"
                     : "No new problems found by the automatic check",
                   axe: "4.14.1",
+                  browser: head[0]![0]!.browser,
                   results: report,
                 },
                 null,

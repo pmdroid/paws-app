@@ -204,7 +204,13 @@ async function closeout(kind: string, config: object, evidence?: string) {
                 browser.colorScheme,
               );
               const screenshotBase64 = picture ? Buffer.from(picture).toString("base64") : PNG;
-              rows.push({ path, status, result, screenshotBase64 });
+              rows.push({
+                path,
+                status,
+                result,
+                screenshotBase64,
+                browser: "Google Chrome 156.0.8078.4",
+              });
             }
             return browserReport(rows);
           },

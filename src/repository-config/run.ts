@@ -2,6 +2,7 @@ import { RunnerLivePreviewSchema, type RunnerLivePreview } from "../runner-proto
 import type { RepositoryConfig } from "./parse";
 
 export type RepositoryPreview = Omit<RunnerLivePreview, "timeLimitMinutes" | "expose"> & {
+  install?: string;
   time_limit_minutes?: number;
   expose?: "node_port" | "service";
   secrets?: string[];

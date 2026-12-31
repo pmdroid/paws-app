@@ -1459,6 +1459,7 @@ class RunnerPackage(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(built["opt/paws-runner/" + name].stat().st_mode), 0o755, name)
         self.assertIn("opt/paws-runner/src/runner-cli/main.ts", built)
         self.assertIn("opt/paws-runner/package.json", built)
+        self.assertIn("libnss3, ", built["DEBIAN/control"].read_text())
         for name in release.ASSETS | release.VM_HOST_ASSETS:
             if name.endswith((".service", ".socket", ".path")):
                 self.assertEqual(built["usr/lib/systemd/system/" + name].read_bytes(), b"synthetic reviewed release file", name)

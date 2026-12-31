@@ -1,24 +1,8 @@
 import { chromium } from "playwright-core";
-import { existsSync } from "node:fs";
-import type { RunnerBrowser } from "../../runner-protocol";
+import type { SandboxRequest } from "./index";
 
-const request = (await Bun.file("/scratch/request.json").json()) as Omit<
-  RunnerBrowser,
-  "scriptGzip"
-> & { script: string };
+const request = (await Bun.file("/scratch/request.json").json()) as SandboxRequest;
 const origin = `http://127.0.0.1:${request.preview.port}`;
-const mounts = [
-  "/usr",
-  "/bin",
-  "/lib",
-  "/lib64",
-  "/sbin",
-  "/etc/passwd",
-  "/etc/group",
-  "/etc/ld.so.cache",
-]
-  .filter((path) => existsSync(path))
-  .flatMap((path) => ["--ro-bind", path, path]);
 
 /* Security: An app shares the private loopback network with Chromium, not the browser's
  * process view, driver files or report directory. */
@@ -32,7 +16,6 @@ const app = Bun.spawn(
     "--die-with-parent",
     "--new-session",
     "--clearenv",
-    ...mounts,
     "--proc",
     "/proc",
     "--dev",
@@ -46,6 +29,7 @@ const app = Bun.spawn(
     "--ro-bind",
     "/driver/bun",
     "/tools/bun",
+    ...request.app.mounts,
     "--bind",
     "/work",
     "/work",
@@ -54,7 +38,7 @@ const app = Bun.spawn(
     "/home",
     "--setenv",
     "PATH",
-    "/tools:/usr/local/bin:/usr/bin:/bin",
+    request.app.path,
     "--setenv",
     "HOST",
     "127.0.0.1",
@@ -71,15 +55,33 @@ const app = Bun.spawn(
     "--",
     "/bin/sh",
     "-c",
-    request.preview.command,
+    `exec 2>&1\n${request.preview.command}`,
   ],
-  { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+  { env: { PATH: "/usr/bin:/bin" }, stdin: "ignore", stdout: "pipe", stderr: "ignore" },
 );
+let said = "";
+const reading = (async () => {
+  const decoder = new TextDecoder();
+  for await (const chunk of app.stdout)
+    said = (said + decoder.decode(chunk, { stream: true })).slice(-4096);
+})();
+
+class AppFailure extends Error {}
+
+async function appStopped(message: string): Promise<AppFailure> {
+  app.kill();
+  await app.exited;
+  await Promise.race([reading, Bun.sleep(1000)]);
+  return new AppFailure(`${message}\n${said}`.trim());
+}
+
 try {
   const deadline = Date.now() + 120_000;
   while (true) {
-    if (app.exitCode !== null || Date.now() >= deadline)
-      throw new Error("The trusted start command did not start an app.");
+    if (app.exitCode !== null)
+      throw await appStopped(`Its start command ended with exit code ${app.exitCode}.`);
+    if (Date.now() >= deadline)
+      throw await appStopped(`It did not answer on port ${request.preview.port} in 2 minutes.`);
     try {
       const result = await fetch(origin, { redirect: "manual", signal: AbortSignal.timeout(1000) });
       await result.body?.cancel();
@@ -88,14 +90,19 @@ try {
       await Bun.sleep(250);
     }
   }
-  const executablePath = [
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/google-chrome",
-  ].find((path) => existsSync(path));
-  if (!executablePath) throw new Error("Chromium is not installed.");
+  const { name, executable, archive } = request.browser;
+  if (archive) {
+    const unpacked = Bun.spawnSync(
+      ["/usr/bin/python3", "-I", "-m", "zipfile", "-e", archive.path, archive.folder],
+      { env: { PATH: "/usr/bin:/bin" } },
+    );
+    if (unpacked.exitCode !== 0)
+      throw new Error(`The browser could not be unpacked: ${unpacked.stderr.toString()}`);
+    // Why: Python's unzip drops the execute bit.
+    Bun.spawnSync(["/bin/chmod", "-R", "u+rwX,a+x", archive.folder]);
+  }
   const browser = await chromium.launch({
-    executablePath,
+    executablePath: executable,
     chromiumSandbox: true,
     headless: true,
     args: ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
@@ -105,7 +112,8 @@ try {
     const rows: unknown[] = [];
     let bytes = 0;
     for (const path of request.paths) {
-      if (app.exitCode !== null) throw new Error("The app stopped.");
+      if (app.exitCode !== null)
+        throw await appStopped(`It stopped with exit code ${app.exitCode} before ${path} opened.`);
       const context = await browser.newContext({
         viewport: request.viewport,
         colorScheme: request.colorScheme,
@@ -155,7 +163,13 @@ try {
           mask: request.ignoreSelectors?.map((selector) => page.locator(selector)),
         });
         if (screenshot.length > 2 * 1024 * 1024) throw new Error("A screenshot exceeds 2 MiB.");
-        const row = { path, status, result, screenshotBase64: screenshot.toString("base64") };
+        const row = {
+          path,
+          status,
+          result,
+          screenshotBase64: screenshot.toString("base64"),
+          browser: `${name} ${browser.version()}`,
+        };
         bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
         if (bytes > 10 * 1024 * 1024 - 2) throw new Error("Browser result exceeds 10 MiB.");
         rows.push(row);
@@ -167,6 +181,14 @@ try {
   } finally {
     await browser.close();
   }
+} catch (error) {
+  process.stdout.write(
+    JSON.stringify({
+      failed: error instanceof AppFailure ? "app" : "browser",
+      message: error instanceof Error ? error.message : String(error),
+    }),
+  );
+  process.exitCode = 1;
 } finally {
   app.kill();
   await app.exited;

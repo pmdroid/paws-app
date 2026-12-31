@@ -85,6 +85,7 @@ const pageSpeed: StagePlugin<Need> = {
     const samples = new Map(
       paths.map((path) => [path, { base: [] as (Sample | null)[], head: [] as Sample[] }]),
     );
+    let browser = "";
     for (let repetition = 0; repetition < 5; repetition++) {
       for (const on of ["base", "head"] as const) {
         const visits = await context.visitPages({
@@ -99,6 +100,7 @@ const pageSpeed: StagePlugin<Need> = {
         )
           return blocked("The browser returned an incomplete page measurement.");
         for (const visit of visits) {
+          browser = visit.browser;
           const target = samples.get(visit.path);
           if (!target) return blocked("The browser returned an unexpected page.");
           if (on === "base" && (visit.status === 404 || visit.status === 410)) {
@@ -128,7 +130,7 @@ const pageSpeed: StagePlugin<Need> = {
     const evidence = [
       await context.storeEvidence({
         displayName: "Page speed measurements.json",
-        source: new Blob([JSON.stringify({ limits, pages: results }, null, 2)], {
+        source: new Blob([JSON.stringify({ browser, limits, pages: results }, null, 2)], {
           type: "application/json",
         }),
       }),

@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { sealedCheckCommand } from "../sealed-launch";
 import { RunnerBrowserSchema, RunnerCommandSchema } from "../../runner-protocol";
 import { browserSandboxArgs } from "./index";
+import { BrowserCheckFailure } from "./failure";
+import { installSandboxArgs } from "./install";
 import { assertIsolatedCheckGuest, trustedCheckInstall } from "../isolated-guest";
 
 const browser = {
@@ -19,6 +21,7 @@ const browser = {
 
 test("only relative pages, capped script and bounded viewport are accepted", () => {
   expect(RunnerBrowserSchema.safeParse(browser).success).toBe(true);
+  expect(RunnerBrowserSchema.safeParse({ ...browser, install: "bun install" }).success).toBe(true);
   const checks = {
     id: "command",
     runnerId: "runner",
@@ -48,6 +51,8 @@ test("only relative pages, capped script and bounded viewport are accepted", () 
 
   for (const value of [
     { ...browser, paths: ["//outside.example"] },
+    { ...browser, install: "" },
+    { ...browser, install: "bun install\nid" },
     { ...browser, paths: Array.from({ length: 21 }, (_, i) => `/${i}`) },
     { ...browser, scriptGzip: "a".repeat(250_001) },
     { ...browser, viewport: { width: 10000, height: 900 } },
@@ -57,7 +62,11 @@ test("only relative pages, capped script and bounded viewport are accepted", () 
 });
 
 test("outer namespace mounts only named runtime, work and report paths", () => {
-  const args = browserSandboxArgs("/checkout", "/bun", "/playwright");
+  const args = browserSandboxArgs(
+    "/checkout",
+    { bun: "/bun", playwright: "/playwright", child: "/child.ts" },
+    { binPaths: [] },
+  );
   expect(args).toContain("--unshare-all");
   expect(args).toContain("--die-with-parent");
   expect(args).toContain("--clearenv");
@@ -68,55 +77,143 @@ test("outer namespace mounts only named runtime, work and report paths", () => {
   expect(args).toContain("/driver/node_modules/playwright-core");
 });
 
+test("the install step has a network but no home, account, driver or git settings to change", () => {
+  const checkout = mkdtempSync(join(tmpdir(), "paws-install-args-"));
+  try {
+    mkdirSync(join(checkout, ".git"));
+    const args = installSandboxArgs(checkout, "/bun", { binPaths: ["/runtimes/node/bin"] });
+    expect(args).not.toContain("--unshare-all");
+    expect(args).not.toContain("--unshare-net");
+    expect(args).toContain("--unshare-pid");
+    expect(args).toContain("--clearenv");
+    expect(args.join(" ")).toContain("--tmpfs /home");
+    expect(args.join(" ")).toContain(`--ro-bind ${checkout}/.git /work/.git`);
+    expect(args[args.indexOf("PATH") + 1]).toStartWith("/runtimes/node/bin:/tools:");
+    for (const path of ["/var/lib/paws-agent", "/var/lib/paws-runner", "/etc/paws-runner", "/run"])
+      expect(args).not.toContain(path);
+    expect(args.some((value) => value.startsWith("/driver"))).toBe(false);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
+});
+
+test("a failure keeps the end of the output, without secrets", () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  const { message } = new BrowserCheckFailure("It failed.", `${"x".repeat(5000)} ${token} last`);
+  expect(message).toStartWith("It failed.\n…");
+  expect(message).toEndWith("last");
+  expect(message).not.toContain(token);
+  expect(message.length).toBeLessThan(3600);
+  expect(new BrowserCheckFailure("It failed.").message).toBe("It failed.");
+});
+
 /* Why: Ordinary CI cannot reliably start the namespace. The release rehearsal explicitly
  * selects this test on the target Linux worker. */
 test.skipIf(Bun.env.PAWS_VERIFY_BROWSER_SANDBOX !== "1")(
-  "real app cannot read host files or driver files, and the isolated page is measured",
+  "a real app is installed with a network, starts without one, and its page is measured",
   async () => {
     const { runBrowser } = await import("./index");
     const root = mkdtempSync(join(tmpdir(), "paws-browser-proof-"));
     const outside = join(root, "outside");
     const work = join(root, "work");
+    const runtimes = join(root, "runtimes");
+    const host = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("host") });
+    const left = `${process.pid}31`;
     try {
-      await Bun.write(outside, "synthetic-account-marker");
-      mkdirSync(work);
-      for (const on of ["base", "head"] as const) {
-        writeFileSync(
-          join(work, "app.ts"),
-          `
-          import { existsSync } from "node:fs";
-          const exposed = [${JSON.stringify(outside)}, "/scratch/request.json", "/driver/child.ts"]
-            .some((path) => existsSync(path));
-          Bun.serve({ hostname: "127.0.0.1", port: 8081, fetch: () =>
-            new Response("other origin", { headers: { "Access-Control-Allow-Origin": "*" } }) });
-          Bun.serve({ hostname: "127.0.0.1", port: 8080, fetch: () =>
-            new Response("<html><body>${on}-" + (exposed ? "exposed" : "private") + "</body></html>",
-            { headers: { "Content-Type": "text/html" } }) });
-        `,
-        );
+      writeFileSync(outside, "synthetic-account-marker");
+      mkdirSync(join(work, ".git"), { recursive: true });
+      mkdirSync(join(work, "greeting"));
+      mkdirSync(join(runtimes, "tool/bin"), { recursive: true });
+      writeFileSync(join(runtimes, "tool/bin/pinned-tool"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      writeFileSync(
+        join(work, "package.json"),
+        JSON.stringify({ name: "proof", dependencies: { greeting: "file:./greeting" } }),
+      );
+      writeFileSync(
+        join(work, "greeting/package.json"),
+        JSON.stringify({ name: "greeting", version: "1.0.0", main: "index.js" }),
+      );
+      writeFileSync(join(work, "greeting/index.js"), 'module.exports = "installed";');
+      writeFileSync(
+        join(work, "install.ts"),
+        `
+        import { existsSync, writeFileSync } from "node:fs";
+        const fetched = await (await fetch("${host.url}")).text();
+        let git = "read-only";
+        try { writeFileSync("/work/.git/config", "planted"); git = "changed"; } catch {}
+        writeFileSync("/work/seen.json", JSON.stringify({
+          fetched, git, outside: existsSync(${JSON.stringify(outside)}) }));
+      `,
+      );
+      const visit = (on: "base" | "head", preview: object, install?: string) => {
         const script = `(async () => {
           let other = "blocked";
           try { other = await (await fetch("http://127.0.0.1:8081/")).text(); } catch {}
           return { body: document.body.textContent, other };
         })()`;
-        const bytes = await runBrowser(
+        return runBrowser(
           RunnerBrowserSchema.parse({
             ...browser,
             on,
-            preview: { command: "bun --no-env-file --config=/dev/null app.ts", port: 8080 },
+            preview: { port: 8080, ...preview },
+            ...(install ? { install } : {}),
             scriptGzip: Buffer.from(Bun.gzipSync(Buffer.from(script))).toString("base64"),
           }),
-          work,
-          AbortSignal.timeout(180_000),
+          {
+            cwd: work,
+            store: Bun.env.PAWS_VERIFY_BROWSER_STORE ?? join(root, "store"),
+            runtimes: { folder: runtimes, binPaths: [join(runtimes, "tool/bin")] },
+            signal: AbortSignal.timeout(180_000),
+          },
+        );
+      };
+      for (const on of ["base", "head"] as const) {
+        writeFileSync(
+          join(work, "app.ts"),
+          `
+          import { existsSync, readFileSync, writeFileSync } from "node:fs";
+          import greeting from "greeting";
+          const exposed = [${JSON.stringify(outside)}, "/scratch/request.json", "/driver/child.ts"]
+            .some((path) => existsSync(path));
+          let host = "unreachable";
+          try { host = await (await fetch("${host.url}")).text(); } catch {}
+          let git = "read-only";
+          try { writeFileSync("/work/.git/config", "planted"); git = "changed"; } catch {}
+          const seen = readFileSync("/work/seen.json", "utf8");
+          Bun.serve({ hostname: "127.0.0.1", port: 8081, fetch: () =>
+            new Response("other origin", { headers: { "Access-Control-Allow-Origin": "*" } }) });
+          Bun.serve({ hostname: "127.0.0.1", port: 8080, fetch: () =>
+            new Response("<html><body>" + [
+              "${on}", exposed ? "exposed" : "private", greeting, host, git, seen,
+            ].join(" ") + "</body></html>", { headers: { "Content-Type": "text/html" } }) });
+        `,
+        );
+        const bytes = await visit(
+          on,
+          { command: "pinned-tool && bun --no-env-file --config=/dev/null app.ts" },
+          `pinned-tool && (sleep ${left} &) && bun install && bun install.ts`,
         );
         const [page] = JSON.parse(bytes.toString());
         expect(page.status).toBe(200);
-        expect(page.result).toEqual({ body: `${on}-private`, other: "blocked" });
+        expect(page.result).toEqual({
+          body: `${on} private installed unreachable read-only {"fetched":"host","git":"read-only","outside":false}`,
+          other: "blocked",
+        });
+        expect(page.browser).toMatch(/^(Google Chrome|Chrome Headless Shell) \d+\./);
         expect(Buffer.from(page.screenshotBase64, "base64").subarray(0, 8).toString("hex")).toBe(
           "89504e470d0a1a0a",
         );
+        expect(Bun.spawnSync(["pgrep", "-f", `^sleep ${left}$`]).stdout.toString()).toBe("");
       }
+      const start = { command: "bun app.ts" };
+      await expect(visit("head", start, "echo no such package; exit 3")).rejects.toThrow(
+        "The install command failed with exit code 3.\nno such package",
+      );
+      await expect(visit("head", { command: "echo no config; exit 4" })).rejects.toThrow(
+        /The app did not start for the page check\.\n.*exit code 4\.\nno config/,
+      );
     } finally {
+      await host.stop(true);
       rmSync(root, { force: true, recursive: true });
     }
   },

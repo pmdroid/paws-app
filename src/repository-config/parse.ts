@@ -63,7 +63,7 @@ export type RepositoryConfig = import("../closeout-spec").PolicyReadError &
     rulecheck?: RepositoryRulecheck;
     probes?: RepositoryProbe[];
     closeout?: RepositoryCloseout;
-    browser_check?: { command: string; port: number };
+    browser_check?: { command: string; port: number; install?: string };
     limits?: RepositoryLimits;
     merge?: RepositoryMerge;
     splits?: RepositorySplits;
@@ -84,7 +84,7 @@ type ConfigDocument = RunConfiguration & {
   rulecheck?: RepositoryRulecheck;
   probes?: RepositoryProbe[];
   closeout?: RepositoryCloseout;
-  browser_check?: { command: string; port: number };
+  browser_check?: { command: string; port: number; install?: string };
   limits?: RepositoryLimits;
   merge?: unknown;
   splits?: unknown;
@@ -252,7 +252,11 @@ export function parseRepositoryConfig(
     ...(value.preview
       ? {
           preview: value.preview,
-          browser_check: { command: value.preview.command, port: value.preview.port },
+          browser_check: {
+            command: value.preview.command,
+            port: value.preview.port,
+            ...(value.preview.install ? { install: value.preview.install } : {}),
+          },
         }
       : value.browser_check
         ? { browser_check: value.browser_check }
