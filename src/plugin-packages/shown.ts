@@ -28,8 +28,8 @@ export type ShownPlugin = Readonly<{
 
 /* Security: What an extension may do, so an admin sees it before the install. */
 export function partsOf(manifest: PluginManifest) {
-  const { kind, check, tools, events, agent, data, page, helper, request, requests, needs } =
-    manifest;
+  const { kind, check, tools, events, agent, data, page, helper, needs } = manifest;
+  const { request, requests, workflows } = manifest;
   if (kind !== "extension") return;
   return {
     check: check !== undefined,
@@ -47,6 +47,10 @@ export function partsOf(manifest: PluginManifest) {
     requests: requests === true,
     start: needs.includes("start"),
     signals: needs.includes("signals"),
+    triggers: (workflows?.triggers ?? []).map(({ title }) => title),
+    steps: (workflows?.steps ?? []).map(({ title, by, outside }) => ({
+      ...{ title, by, outside: outside === true },
+    })),
     servers: agent?.servers === true,
   };
 }

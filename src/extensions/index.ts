@@ -20,7 +20,12 @@ import { bindingName, type PluginCheckRun } from "../settings";
 import type { InstalledExtension } from "../plugin-packages";
 import { bounded } from "./bounded";
 import { createHelperRunner } from "./helper-run";
-import { createOwnExtensions, type CreateIssue, type OwnExtensions } from "./own";
+import {
+  createOwnExtensions,
+  type CreateIssue,
+  type OwnExtensions,
+  type StartWorkflows,
+} from "./own";
 import {
   branchEvent,
   branchFacts,
@@ -38,7 +43,7 @@ export { bounded } from "./bounded";
 export { createHelperRunner } from "./helper-run";
 export { PLUGIN_HELPER_JOB, startHelperRun, type HelperStop } from "./helper-start";
 export { createPluginIssues } from "./issues";
-export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
+export type { CreateIssue, OwnExtensions, Owner, Place, StartWorkflows } from "./own";
 export type { RequestPlugin, SignedInRequests } from "./signed-in";
 export type { OwnEvent } from "./own-events";
 
@@ -358,8 +363,9 @@ export function createExtensions(
   createIssue?: CreateIssue,
   /* Why: Aborts when Paws stops, so plugin work that hangs doesn't hold up the stop. */
   stop: AbortSignal = new AbortController().signal,
+  startWorkflows?: StartWorkflows,
 ) {
-  const own = createOwnExtensions(store, dir, installed, createIssue);
+  const own = createOwnExtensions(store, dir, installed, createIssue, startWorkflows);
   const events = createOwnEvents(store, own, stop);
   const ownTools = createOwnTools(store, own);
   let current = extensionsOf(store, dir, plugins, own, ownTools);

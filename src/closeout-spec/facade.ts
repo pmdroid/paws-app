@@ -607,6 +607,47 @@ export async function trustedMainFile(
   return file.ok ? { ...file, commit: main.commit } : file;
 }
 
+export type MainFolder =
+  | {
+      ok: true;
+      commit: string;
+      files: readonly Readonly<{ path: string; object: string; text: string }>[];
+    }
+  | ({ ok: false; message: string } & PolicyReadError);
+const MOST_FILES = 200;
+const MOST_BYTES = 32 * 1024;
+
+/* Invariant: Every file of one folder at the commit that origin/main has now. */
+export async function trustedMainFolder(
+  repo: string,
+  folder: string,
+  remote?: GitReader,
+): Promise<MainFolder> {
+  const reader = remote ?? gitReader;
+  if (reader === mirrorReader && !statSync(repo, { throwIfNoEntry: false })?.isDirectory())
+    return { ok: false, message: `${repo} is not cloned` };
+  const input = { repo, git: readerAt(reader, undefined) };
+  const main = await confirmedOriginMain(input);
+  if (!main.ok) return main;
+  const unreadable = { ok: false, message: `could not read ${folder} on origin/main` } as const;
+  const listed = await filled(input, () => input.git.listBlobs(repo, main.commit, folder));
+  if (!listed.ok) return unreadable;
+  const blobs = listed.blobs.filter(
+    ({ mode, path }) => mode.startsWith("100") && path.endsWith(".yaml"),
+  );
+  if (blobs.length > MOST_FILES)
+    return { ok: false, message: `${folder} has more than ${MOST_FILES} files.` };
+  const files = [];
+  for (const { object, path } of blobs) {
+    const read = await filled(input, () => input.git.readBlob(repo, object));
+    if (!read.ok) return unreadable;
+    if (read.bytes.byteLength > MOST_BYTES)
+      return { ok: false, message: `${path} is larger than ${MOST_BYTES / 1024} KB.` };
+    files.push({ path, object, text: Buffer.from(read.bytes).toString("utf8") });
+  }
+  return { ok: true, commit: main.commit, files };
+}
+
 export function workspacePolicyFiles(root: string): PolicyFilesLoad {
   return treeFiles(root);
 }

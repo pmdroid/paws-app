@@ -3,8 +3,12 @@ import {
   expireHelperRunsSteps,
   expirePluginPressesSteps,
   expirePluginRowsSteps,
+  failedCheckCountsSteps,
+  findWorkByWordsSteps,
   readSecretSteps,
+  reviewFindingCountsSteps,
   workspacePluginSwitchesSteps,
+  type Counted,
   type Db,
   type Q,
   type Steps,
@@ -16,10 +20,14 @@ import {
   entrySlot,
   type IssueAnswer,
   type DataPart,
+  type Event,
   type JsonValue,
   type NewIssue,
   type Paws,
   type PluginDefinition,
+  type Need as StepNeed,
+  type StepParts,
+  type Thing,
   type ToolServer,
   type WorkParts,
 } from "../plugins";
@@ -40,7 +48,13 @@ export type CreateIssue = (
   issue: NewIssue,
   signal: AbortSignal,
 ) => Promise<IssueAnswer>;
-type Values = Readonly<Record<string, JsonValue>>;
+/* Security: Paws fills in the workspace and the plugin, so a plugin starts only its own triggers. */
+export type StartWorkflows = (
+  owner: Owner,
+  trigger: string,
+  event: Event,
+) => Promise<readonly string[]>;
+export type Values = Readonly<Record<string, JsonValue>>;
 /* Invariant: What an extension runs with now. A saved change of its settings raises the revision. */
 export type Ready = Readonly<{ values: Values; revision: number }>;
 export type NotReady = "off" | "settings_missing";
@@ -54,6 +68,11 @@ const readsOnly = (part: DataPart): DataPart => ({
 const DAY = 86_400_000;
 const PRESS_DAYS = 180;
 const HELPER_RUN_DAYS = 30;
+const MOST_WORDS = 12;
+/* Why: Short words stand in every title, so they show nothing. */
+const rareWords = (text: string) => [
+  ...new Set(text.toLowerCase().match(/[\p{L}\p{N}_-]{5,40}/gu) ?? []),
+].slice(0, MOST_WORDS);
 const PRUNE_AT_ONCE = 1_000;
 
 export const ownerOf = (
@@ -75,6 +94,7 @@ export function createOwnExtensions(
   dir: string,
   running: () => readonly InstalledExtension[],
   createIssue?: CreateIssue,
+  startWorkflows?: StartWorkflows,
 ) {
   async function ready(
     workspaceId: string,
@@ -142,6 +162,13 @@ export function createOwnExtensions(
           return startHelperRun(store, owner, { collection: helper.reads, scope, key });
         },
       }),
+      workflows: () => ({
+        start: async (trigger, event) => {
+          if (readOnly) return onlyReads();
+          signal.throwIfAborted();
+          return (await startWorkflows?.(owner, trigger, event)) ?? [];
+        },
+      }),
       signals: () =>
         readOnly
           ? { report: onlyReads }
@@ -203,6 +230,60 @@ export function createOwnExtensions(
       }
     return gone;
   }
-  return { list: running, ready, pawsOf, prune };
+  /* Security: What a step of a workflow gets. It holds the parts that the plugin and the step both ask for, and only the
+   * repositories of its workflow. */
+  function stepHostOf(
+    installed: InstalledExtension,
+    call: Readonly<{
+      workspaceId: string;
+      values: Values;
+      signal: AbortSignal;
+      repositories: readonly string[];
+      needs: readonly StepNeed[];
+    }>,
+    secrets: string[],
+  ) {
+    const { workspaceId, values, signal, repositories, needs } = call;
+    const place = { repository: null };
+    const paws = pawsOf(installed, { workspaceId, place, values, signal }, secrets);
+    const counted = (rows: readonly Counted[]): Thing[] =>
+      rows.map(({ title, group, count }) => ({ title, count, ...(group ? { group } : {}) }));
+    const parts: StepParts = {
+      work: {
+        async find(text) {
+          signal.throwIfAborted();
+          const words = rareWords(text);
+          const rows = await store.run((q) =>
+            findWorkByWordsSteps(q, { workspaceId, repositories, words }),
+          );
+          return rows.map(({ id, title, url, group }) => ({
+            ...{ title: title.slice(0, 300), work: id },
+            ...(url ? { link: url } : {}),
+            ...(group ? { group } : {}),
+          }));
+        },
+      },
+      quality: {
+        failedChecks: async (from, to) =>
+          counted(
+            await store.run((q) =>
+              failedCheckCountsSteps(q, { workspaceId, repositories, from, to }),
+            ),
+          ),
+        findings: async (from, to) =>
+          counted(
+            await store.run((q) =>
+              reviewFindingCountsSteps(q, { workspaceId, repositories, from, to }),
+            ),
+          ),
+      },
+    };
+    const allowed = needs.filter((need) => installed.extension.definition.needs.includes(need));
+    return Object.freeze({
+      ...{ settings: paws.settings, secret: paws.secret, signal, now: Date.now, repositories },
+      ...Object.fromEntries(allowed.map((need) => [need, Object.freeze(parts[need])])),
+    });
+  }
+  return { list: running, ready, pawsOf, stepHostOf, prune };
 }
 export type OwnExtensions = ReturnType<typeof createOwnExtensions>;

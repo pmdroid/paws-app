@@ -34,6 +34,7 @@ const TYPES = [
   "start",
   "page",
   "store",
+  "workflow-parts",
   "connected-app",
   "language-api",
   "vm-api",

@@ -28,6 +28,7 @@ export const SHIPPED_PLUGIN_IDS: Readonly<Record<PluginDefinition["kind"], reado
     "security-scan",
     "sentry",
     "triage",
+    "workflows",
   ],
 };
 

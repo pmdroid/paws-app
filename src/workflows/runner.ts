@@ -1,0 +1,364 @@
+import { createHash } from "node:crypto";
+import {
+  addWorkflowRunSteps,
+  cancelExecutionSteps,
+  executionsSteps,
+  isOpenExecution,
+  lockNewestWorkflowRunSteps,
+  lockWorkflowRunSteps,
+  retryExecutionSteps,
+  saveWorkflowRunSteps,
+  startExecutionSteps,
+  type Execution,
+  type Q,
+  type Steps,
+  type WorkflowRunRow,
+  type WorkflowStepRow,
+} from "../db";
+import type { Call, Event, Step } from "../plugins";
+import { list, ways, type Definition, type Kit } from "./definition";
+import { settle, stateOf, type RunState } from "./next";
+
+export type Run = WorkflowRunRow<Definition>;
+export type AnyCall = Call<any, any>;
+/* Invariant: What an admin set for the team. It is asked before each machine. */
+export type Machines = "off" | "ask" | "automatic";
+export type With = Readonly<{ kit: Kit; machines: Machines; now: number }>;
+export type StepInput = Readonly<{ run: string; step: string; hint?: string }>;
+
+export const STEP = "step";
+export const LOOK = "look";
+export const DECISION = "paws/decision";
+const LIMIT_MS = 5 * 60_000;
+const NO_MACHINES = "This team may not use virtual machines for workflows.";
+
+export const fits = (settings: Readonly<Record<string, unknown>>, { about }: Event) =>
+  Object.entries(settings).every(([name, value]) =>
+    Array.isArray(value) ? value.includes(about[name]) : about[name] === value,
+  );
+
+export const contentOf = (gives: unknown) =>
+  createHash("sha256")
+    .update(JSON.stringify(gives) ?? "")
+    .digest("hex");
+
+export const runState = (run: Pick<Run, "closed" | "definition" | "steps">): RunState =>
+  run.closed ?? stateOf(run.definition, run.steps);
+
+const decided = ({ definition, steps }: Run) =>
+  Object.entries(definition.steps).some(
+    ([id, { use }]) => use === DECISION && steps[id]?.state === "done",
+  );
+
+const put = (run: Run, id: string, row: WorkflowStepRow): Run => ({
+  ...run,
+  steps: { ...run.steps, [id]: row },
+});
+
+const takesOf = (run: Run, id: string) =>
+  Object.fromEntries(
+    Object.entries(run.definition.steps[id]!.takes).map(([port, ref]) => {
+      const values = list(ref)
+        .filter((one) => one === "trigger" || run.steps[one]!.state === "done")
+        .map((one) => (one === "trigger" ? run.input : run.steps[one]!.gives));
+      return [port, typeof ref === "string" ? values[0] : values];
+    }),
+  );
+
+/* Why: A `many` port gets a list, also when the file names only one step. */
+const shaped = (step: Step, takes: Readonly<Record<string, unknown>>) =>
+  Object.fromEntries(
+    Object.entries(step.takes).map(([name, { many }]) => {
+      const value = takes[name];
+      return [name, many && !Array.isArray(value) ? (value === undefined ? [] : [value]) : value];
+    }),
+  );
+
+export function callOf(kit: Kit, run: Run, id: string): AnyCall {
+  const own = run.definition.steps[id]!;
+  const step = kit.steps.get(own.use)!;
+  const missing = Object.values(own.takes)
+    .flatMap(list)
+    .flatMap((ref) => {
+      const { state, reason } = run.steps[ref] ?? {};
+      if (!reason || (state !== "failed" && state !== "skipped")) return [];
+      return [`${kit.steps.get(run.definition.steps[ref]!.use)?.title ?? ref}: ${reason}`];
+    });
+  return {
+    key: `${run.id}:${id}`,
+    subject: run.subject,
+    missing,
+    takes: shaped(step, takesOf(run, id)),
+    settings: step.settings?.parse(own.with) ?? {},
+  };
+}
+
+/* Invariant: How a step ended, once its execution did. */
+function ending(kit: Kit, run: Run, id: string, execution: Execution | undefined): WorkflowStepRow {
+  const row = run.steps[id]!;
+  if (!execution || isOpenExecution(execution.state)) return row;
+  const { reason, result, state } = execution;
+  if (state === "unclear") return { ...row, state, reason: reason ?? "" };
+  if (state !== "done") return { ...row, state: "failed", reason: reason ?? "" };
+  const step = kit.steps.get(run.definition.steps[id]!.use);
+  let came = result;
+  if (step?.agent) {
+    const answer = step.agent.answer.safeParse(result);
+    if (!answer.success)
+      return { ...row, state: "failed", reason: "The agent's answer doesn't fit its form." };
+    came = step.agent.settle(answer.data, callOf(kit, run, id), run.definition.repositories);
+  }
+  const { gives, choice } = came as { gives: unknown; choice?: string };
+  const { reason: _, ...rest } = row;
+  return { ...rest, state: "done", gives, ...(choice ? { choice } : {}) };
+}
+
+function* startStep(q: Q, { kit, machines, now }: With, run: Run, id: string): Steps<Run> {
+  const { use } = run.definition.steps[id]!;
+  const step = kit.steps.get(use);
+  const row = run.steps[id]!;
+  if (use === DECISION) return put(run, id, { ...row, state: "asking" });
+  if (!step)
+    return put(run, id, { ...row, state: "failed", reason: `No installed plugin has the step ${use}.` });
+  let limitMs = LIMIT_MS;
+  if (step.agent) {
+    if (machines === "off") return put(run, id, { ...row, state: "failed", reason: NO_MACHINES });
+    /* Security: A machine costs money before anybody pressed Start work, so at first a person starts each one. */
+    if (machines === "ask" && !row.by) return put(run, id, { ...row, state: "asking" });
+    const { settings } = callOf(kit, run, id);
+    limitMs = step.agent.where(settings, run.definition.repositories).minutes * 60_000;
+  }
+  const input: StepInput = { run: run.id, step: id, ...(row.hint ? { hint: row.hint } : {}) };
+  const by = row.by ?? null;
+  const execution = row.execution
+    ? yield* retryExecutionSteps(q, row.execution, by, now, input)
+    : yield* startExecutionSteps(
+        q,
+        {
+          workspaceId: run.workspaceId,
+          team: run.team,
+          kind: step.agent ? LOOK : STEP,
+          key: `workflow:${run.id}:${id}`,
+          input,
+          changes: !!step.outside,
+          allowedBy: by,
+          limitMs,
+        },
+        now,
+      );
+  return put(run, id, { ...row, state: "running", execution });
+}
+
+/* Invariant: Called with the lock of the run. Takes in what ended and starts what can start, as often as anybody likes. */
+function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
+  const waiting = Object.values(changed.steps).flatMap(({ state, execution }) =>
+    state === "running" && execution ? [execution] : [],
+  );
+  const came = new Map((yield* executionsSteps(q, waiting)).map((one) => [one.id, one]));
+  let run = changed;
+  for (const [id, { state, execution }] of Object.entries(changed.steps))
+    if (state === "running" && execution)
+      run = put(run, id, ending(context.kit, run, id, came.get(execution)));
+  for (;;) {
+    const now = settle(run.definition, run.steps);
+    const steps = Object.entries(run.steps).map(([id, row]) => [id, { ...row, ...now[id] }]);
+    run = { ...run, steps: Object.fromEntries(steps) };
+    const ready = Object.keys(run.steps).filter((id) => run.steps[id]!.state === "ready");
+    if (!ready.length) break;
+    for (const id of ready) run = yield* startStep(q, context, run, id);
+  }
+  const state = runState(run);
+  yield* saveWorkflowRunSteps(q, was, { ...run, state }, context.now);
+  return { ...run, state };
+}
+
+export function* advanceSteps(q: Q, context: With, runId: string): Steps<Run | null> {
+  const run = yield* lockWorkflowRunSteps<Definition>(q, runId);
+  if (!run || run.endedAt !== null) return null;
+  return yield* moveSteps(q, context, run, run);
+}
+
+function* cancelAllSteps(q: Q, { steps }: Run, reason: string, now: number): Steps<void> {
+  for (const { execution, state } of Object.values(steps))
+    if (execution && state === "running") yield* cancelExecutionSteps(q, execution, reason, now);
+}
+
+export function* endRunSteps(
+  q: Q,
+  run: Run,
+  closed: "stopped" | "replaced",
+  reason: string,
+  now: number,
+): Steps<void> {
+  yield* cancelAllSteps(q, run, reason, now);
+  yield* saveWorkflowRunSteps(q, run, { ...run, closed, state: closed }, now);
+}
+
+export type Place = Pick<Run, "workspaceId" | "workflow" | "team" | "definition" | "commit"> &
+  Partial<Pick<Run, "itemId" | "why">>;
+
+const TRIES = 5;
+/* Invariant: The same event again gives the run that it already started. Other content replaces a run that nobody decided yet. */
+export function* beginSteps(
+  q: Q,
+  context: With,
+  at: Place,
+  trigger: string,
+  event: Pick<Event, "key" | "gives">,
+): Steps<string> {
+  const { workspaceId, workflow } = at;
+  const subject = `${trigger.split("/")[0]}:${event.key}`;
+  const content = contentOf(event.gives);
+  for (let count = 0; count < TRIES; count++) {
+    const last = yield* lockNewestWorkflowRunSteps<Definition>(q, { workspaceId, workflow, subject });
+    if (last && (last.content === content || decided(last))) return last.id;
+    if (last && last.endedAt === null)
+      yield* endRunSteps(q, last, "replaced", "A newer version came.", context.now);
+    const run = yield* addWorkflowRunSteps<Definition>(
+      q,
+      {
+        ...at,
+        itemId: at.itemId ?? null,
+        why: at.why ?? null,
+        ...{ subject, trigger, content, input: event.gives, version: (last?.version ?? 0) + 1 },
+      },
+      Object.keys(at.definition.steps),
+      context.now,
+    );
+    if (run) return (yield* moveSteps(q, context, run, run)).id;
+  }
+  throw new Error("Other control planes kept starting this workflow");
+}
+
+/* Invariant: `seen` is the revision that the person looked at. An old page changes nothing. */
+export type Pressing = Readonly<{ workspaceId: string; runId: string; by: string; seen: number }>;
+export type Pressed = Readonly<{ kind: "saved" } | { kind: "refused"; reason: string }>;
+const refused = (reason: string): Pressed => ({ kind: "refused", reason });
+
+/* Security: Every change by a person goes through here. `refusal` says whether this person may still change this run. */
+export function* personSteps(
+  q: Q,
+  context: With,
+  who: Pressing,
+  refusal: (q: Q, run: Run) => Steps<string | null>,
+  how: (q: Q, run: Run) => Steps<Run | string>,
+): Steps<Pressed> {
+  const run = yield* lockWorkflowRunSteps<Definition>(q, who.runId);
+  if (run?.workspaceId !== who.workspaceId) return refused("This run doesn't exist.");
+  const no = yield* refusal(q, run);
+  if (no) return refused(no);
+  if (run.endedAt !== null) return refused("This run is closed.");
+  if (run.revision !== who.seen) return refused("The run went on. Look at it again.");
+  const next = yield* how(q, run);
+  if (typeof next === "string") return refused(next);
+  if (next.closed) yield* endRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
+  else yield* moveSteps(q, context, run, next);
+  return { kind: "saved" };
+}
+
+type How = (q: Q, run: Run) => Steps<Run | string>;
+const plainly = (how: (run: Run) => Run | string): How =>
+  function* (_q, run) {
+    return how(run);
+  };
+
+const shownBy = (kit: Kit, run: Run, shown: string) =>
+  shown === "trigger"
+    ? kit.triggers.get(run.trigger)?.gives
+    : kit.steps.get(run.definition.steps[shown]?.use ?? "")?.gives;
+
+export type Decision = Readonly<{ choice: string; value: unknown; belongsTo?: unknown }>;
+
+/* Invariant: The first press counts. */
+export const decide = ({ kit, now }: With, id: string, by: string, given: Decision): How =>
+  plainly((run) => {
+    const own = run.definition.steps[id];
+    if (own?.use !== DECISION) return "There is nothing to decide here.";
+    if (run.steps[id]!.state !== "asking") return "Somebody already decided this.";
+    const { choices = {} } = own.with as { choices?: Readonly<Record<string, string>> };
+    const { choice, belongsTo } = given;
+    if (!Object.hasOwn(choices, choice)) return "This choice isn't in the workflow.";
+    const from = shownBy(kit, run, own.takes.show as string);
+    const read = from?.schema.safeParse(given.value);
+    if (!read?.success) return "The text doesn't fit its form.";
+    const value = read.data;
+    for (const step of Object.values(run.definition.steps)) {
+      if (!ways(step.when).some((one) => one.step === id && one.choice === choice)) continue;
+      for (const { contract, full } of Object.values(kit.steps.get(step.use)?.takes ?? {})) {
+        const empty = full.find((name) => !(value as Readonly<Record<string, unknown>>)?.[name]);
+        if (contract.approves && empty) return `"${empty}" is still empty.`;
+      }
+    }
+    const gives = { value, by, at: now, ...(belongsTo ? { belongsTo } : {}) };
+    return put(run, id, { ...run.steps[id]!, state: "done", choice, by, gives });
+  });
+
+/* Security: Starts the virtual machine of a step, or goes on without it. This doesn't approve any work. */
+export const machine = (id: string, by: string, go: boolean): How =>
+  plainly((run) => {
+    const row = run.steps[id];
+    if (row?.state !== "asking" || run.definition.steps[id]!.use === DECISION)
+      return "There is no virtual machine to start here.";
+    if (go) return put(run, id, { ...row, by, state: "ready" });
+    return put(run, id, { ...row, by, state: "skipped", reason: "A person went on without it." });
+  });
+
+/* Invariant: Asks the helper once more for what a decision shows. The old text can't be approved any more. */
+export const again = ({ kit }: With, id: string, by: string, hint?: string): How =>
+  plainly((run) => {
+    const own = run.definition.steps[id];
+    const shown = own?.takes.show as string;
+    const step = run.definition.steps[shown];
+    if (
+      own?.use !== DECISION ||
+      run.steps[id]!.state !== "asking" ||
+      !step ||
+      !kit.steps.get(step.use)?.ask
+    )
+      return "There is no text to write again here.";
+    const { execution, gives } = run.steps[shown]!;
+    const open = put(run, shown, {
+      ...{ state: "open", gives, by },
+      ...(execution ? { execution } : {}),
+      ...(hint ? { hint } : {}),
+    });
+    return put(open, id, { state: "open" });
+  });
+
+/* Why: When the helper is off, at its limit or failed, a person writes the text. A decision still comes after it. */
+export const write = ({ kit, now }: With, id: string, by: string, value: unknown): How =>
+  function* (q, run) {
+    const { steps } = run.definition;
+    const step = steps[id] && kit.steps.get(steps[id].use);
+    const shown = Object.values(steps).some(
+      ({ use, takes }) => use === DECISION && takes.show === id,
+    );
+    const { execution, state } = run.steps[id] ?? {};
+    const [held] = execution ? yield* executionsSteps(q, [execution]) : [];
+    const waits = held?.state === "waiting";
+    const free =
+      state === "failed" || (state === "running" && waits) || (state === "open" && !steps[id]!.when);
+    if (!step?.ask || step.choices || !shown || !free) return "This text can't be written by hand now.";
+    const text = step.gives.schema.safeParse(value);
+    if (!text.success) return "The text doesn't fit its form.";
+    if (waits) yield* cancelExecutionSteps(q, held.id, "A person wrote the text.", now);
+    return put(run, id, {
+      ...{ state: "done", by, gives: text.data },
+      ...(execution ? { execution } : {}),
+    });
+  };
+
+/* Security: After an unclear end only a person can say that it worked, and the step keeps who said so. */
+export const retry = ({ kit }: With, id: string, by: string, worked?: { gives: unknown }): How =>
+  plainly((run) => {
+    const row = run.steps[id];
+    if (row?.state !== "failed" && row?.state !== "unclear") return "This step didn't fail.";
+    const { choice: _choice, reason: _reason, ...rest } = row;
+    if (!worked) return put(run, id, { ...rest, state: "ready", by });
+    if (row.state !== "unclear") return "Paws knows that this step didn't work.";
+    const gives = kit.steps.get(run.definition.steps[id]!.use)?.gives.schema.safeParse(worked.gives);
+    if (!gives?.success) return "The result doesn't fit its form.";
+    return put(run, id, { ...rest, state: "done", by, gives: gives.data });
+  });
+
+export const close: How = plainly((run) => ({ ...run, closed: "stopped" }));

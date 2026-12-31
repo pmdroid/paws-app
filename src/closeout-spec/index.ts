@@ -147,6 +147,8 @@ export {
   trustedKnownMain,
   trustedFirstFileAt,
   trustedMainFile,
+  trustedMainFolder,
+  type MainFolder,
   validate,
   validateTree,
   workspacePolicyFiles,

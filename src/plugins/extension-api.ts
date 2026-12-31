@@ -20,6 +20,7 @@ import type { ExtensionHelper } from "./helper";
 import type { PluginMember } from "./member";
 import type { ExtensionPage } from "./page";
 import type { Collection } from "./store";
+import type { Need, WorkflowKit } from "./workflow-parts";
 
 export type Side = "base" | "head";
 
@@ -158,7 +159,8 @@ export type Verdict =
   | { kind: "send_back"; findings: readonly CheckFinding[]; evidence: readonly FileRef[] }
   | { kind: "blocked"; reason: string };
 
-export type ExtensionNeed = CheckNeed | keyof WorkParts | "tools.write" | "requests";
+/* Invariant: `Need` is what a step of a workflow may read. Only its steps get it. */
+export type ExtensionNeed = CheckNeed | keyof WorkParts | Need | "tools.write" | "requests";
 
 /* Invariant: Holds the declared needs and nothing else, besides the plugin's own settings and secrets. A check has its own parts. */
 export type Paws<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> = Readonly<
@@ -240,13 +242,18 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   page?: ExtensionPage<N>;
   /* Why: Reads one row with the model of the background helpers and answers a question about it. */
   helper?: ExtensionHelper<N>;
-  /* Security: Takes the messages that another service sends to the plugin's own address. Anyone can send one, so it checks the signature first and answers a wrong one with `verified: false`. */
-  request?: (paws: Paws<N>, message: SignedRequest) => Promise<Readonly<{ verified: boolean }>>;
+  /* Security: Takes the messages that another service sends to the plugin's own address. Anyone can send one, so it checks the signature first and answers a wrong one with `verified: false`. `refused` tells a sender with a right signature why nothing starts. */
+  request?: (
+    paws: Paws<N>,
+    message: SignedRequest,
+  ) => Promise<Readonly<{ verified: boolean; refused?: string }>>;
   /* Security: Answers the requests that a member's own program sends to `/requests/<plugin name>`, after Paws checked its sign-in. The request has no token, cookie or address of the caller, and of the answer only the status, the content type and a JSON or event-stream body go out. */
   requests?: (
     paws: Paws<N> & Readonly<{ member: PluginMember }>,
     request: Request,
   ) => Promise<Response | NeedsControl>;
+  /* Why: Triggers and steps for the files in `.paws/workflows/`. */
+  workflows?: WorkflowKit;
   /* Why: The rows that Check on the plugin's page shows. It can only read. */
   health?: (paws: Paws<N>) => Promise<readonly ExtensionCheck[]>;
   /* Why: What the plugin can say today about work that came from its own report. It can only read. */

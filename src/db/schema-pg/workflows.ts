@@ -1,0 +1,129 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  foreignKey,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { execution } from "./executions";
+import { workItem } from "./items";
+import { jsonb } from "./types";
+import { workspace } from "./workspace";
+
+/* Security: Only an admin picks the repository that holds the workflow files. */
+export const workflowSource = pgTable("workflow_source", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id),
+  repository: text().notNull(),
+  commit: text(),
+  readAt: bigint("read_at", { mode: "number" }),
+  problem: text(),
+});
+
+/* Security: Only an admin saves these. A file can use what its team has, and can't change it. */
+export const workflowTeam = pgTable(
+  "workflow_team",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    name: text().notNull(),
+    people: jsonb().$type<string[]>().notNull(),
+    repositories: jsonb().$type<string[]>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
+);
+
+export const workflowFile = pgTable(
+  "workflow_file",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    /* Invariant: `team/name`, or only the name for a file that counts for every team. */
+    workflow: text().notNull(),
+    team: text(),
+    path: text().notNull(),
+    object: text().notNull(),
+    text: text().notNull(),
+    /* Invariant: The newest version that was right, or null if there never was one. */
+    definition: jsonb(),
+    goodObject: text("good_object"),
+    commit: text(),
+    problem: text(),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.workflow] })],
+);
+
+export const workflowRun = pgTable(
+  "workflow_run",
+  {
+    id: text().primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id),
+    workflow: text().notNull(),
+    team: text(),
+    /* Invariant: What the run is about, the same in every workflow that it started. */
+    subject: text().notNull(),
+    /* Invariant: Counts the runs of one workflow for one subject. Only the newest can go on. */
+    version: integer().notNull(),
+    trigger: text().notNull(),
+    /* Invariant: The file as it was at the start. A later change doesn't touch this run. */
+    definition: jsonb().notNull(),
+    commit: text(),
+    input: jsonb().notNull(),
+    content: text().notNull(),
+    itemId: text("item_id").references(() => workItem.id),
+    why: text(),
+    closed: text().$type<"stopped" | "replaced">(),
+    state: text()
+      .$type<"running" | "waiting" | "stopped" | "done" | "replaced">()
+      .notNull(),
+    revision: integer().notNull().default(0),
+    createdAt: bigint("created_at", { mode: "number" }).notNull(),
+    updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+    endedAt: bigint("ended_at", { mode: "number" }),
+  },
+  (table) => [
+    uniqueIndex("workflow_run_version").on(
+      table.workspaceId,
+      table.workflow,
+      table.subject,
+      table.version,
+    ),
+    uniqueIndex("workflow_run_open_item").on(table.itemId).where(sql`ended_at IS NULL`),
+    index("workflow_run_newest").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+export const workflowStep = pgTable(
+  "workflow_step",
+  {
+    runId: text("run_id").notNull(),
+    name: text().notNull(),
+    state: text()
+      .$type<
+        "open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear"
+      >()
+      .notNull(),
+    executionId: text("execution_id").references(() => execution.id),
+    /* Invariant: The last result. It stays readable while the step runs again. */
+    gives: jsonb(),
+    choice: text(),
+    reason: text(),
+    hint: text(),
+    by: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.runId, table.name] }),
+    foreignKey({ columns: [table.runId], foreignColumns: [workflowRun.id] }).onDelete("cascade"),
+    index("workflow_step_execution").on(table.executionId),
+  ],
+);

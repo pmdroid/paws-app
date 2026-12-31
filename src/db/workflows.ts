@@ -1,0 +1,480 @@
+import { and, asc, count, desc, eq, exists, gte, inArray, isNull, lt, notExists, notInArray, or, sql } from "drizzle-orm";
+import { ulid } from "../core";
+import type { Q, Steps } from "./db";
+import type { workflowFile, workflowRun, workflowSource, workflowStep, workflowTeam } from "./schema-pg";
+
+type RunRow = typeof workflowRun.$inferSelect;
+type StepRowOf = typeof workflowStep.$inferSelect;
+export type WorkflowSource = typeof workflowSource.$inferSelect;
+export type WorkflowFileRow = typeof workflowFile.$inferSelect;
+export type WorkflowTeam = Omit<typeof workflowTeam.$inferSelect, "workspaceId">;
+
+export type WorkflowStepRow = {
+  state: StepRowOf["state"];
+  choice?: string;
+  /* Invariant: The newest execution of this step. It knows the errors, the limit and the cost. */
+  execution?: string;
+  /* Invariant: The last result. It stays readable while the step runs again. */
+  gives?: unknown;
+  reason?: string;
+  /* Invariant: What a person added for the helper with "Plan again". */
+  hint?: string;
+  /* Invariant: Who started the virtual machine, went on without it or wrote the result. */
+  by?: string;
+};
+
+export type WorkflowRunState = RunRow["state"];
+export type WorkflowRunHead = {
+  id: string;
+  workspaceId: string;
+  workflow: string;
+  team: string | null;
+  subject: string;
+  version: number;
+  trigger: string;
+  commit: string | null;
+  itemId: string | null;
+  why: string | null;
+  closed: "stopped" | "replaced" | null;
+  state: WorkflowRunState;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+};
+export type WorkflowRunRow<D = unknown> = WorkflowRunHead & {
+  definition: D;
+  input: unknown;
+  content: string;
+  steps: Readonly<Record<string, WorkflowStepRow>>;
+};
+
+const boxed = (value: unknown) => ({ value: value ?? null });
+const unboxed = (value: unknown) => (value as { value?: unknown } | null)?.value;
+
+function mapStep(row: StepRowOf): WorkflowStepRow {
+  const { state, choice, executionId, gives, reason, hint, by } = row;
+  return {
+    state,
+    ...(choice === null ? {} : { choice }),
+    ...(executionId === null ? {} : { execution: executionId }),
+    ...(gives === null ? {} : { gives: unboxed(gives) }),
+    ...(reason === null ? {} : { reason }),
+    ...(hint === null ? {} : { hint }),
+    ...(by === null ? {} : { by }),
+  };
+}
+
+function* mapRunSteps<D>(q: Q, row: RunRow): Steps<WorkflowRunRow<D>> {
+  const { workflowStep: s } = q.t;
+  const steps = yield* q.all(q.orm.select().from(s).where(eq(s.runId, row.id)));
+  return {
+    ...row,
+    definition: row.definition as D,
+    input: unboxed(row.input),
+    steps: Object.fromEntries(steps.map((step) => [step.name, mapStep(step)])),
+  };
+}
+
+export function* workflowRunSteps<D>(q: Q, id: string): Steps<WorkflowRunRow<D> | null> {
+  const { workflowRun: r } = q.t;
+  const row = yield* q.one(q.orm.select().from(r).where(eq(r.id, id)));
+  return row ? yield* mapRunSteps<D>(q, row) : null;
+}
+
+/* Invariant: The first lock of everything that changes a run. */
+export function* lockWorkflowRunSteps<D>(q: Q, id: string): Steps<WorkflowRunRow<D> | null> {
+  const { workflowRun: r } = q.t;
+  const row = yield* q.one(q.orm.select().from(r).where(eq(r.id, id)).for("update"));
+  return row ? yield* mapRunSteps<D>(q, row) : null;
+}
+
+export function* lockNewestWorkflowRunSteps<D>(
+  q: Q,
+  of: { workspaceId: string; workflow: string; subject: string },
+): Steps<WorkflowRunRow<D> | null> {
+  const { workflowRun: r } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select()
+      .from(r)
+      .where(
+        and(
+          eq(r.workspaceId, of.workspaceId),
+          eq(r.workflow, of.workflow),
+          eq(r.subject, of.subject),
+        ),
+      )
+      .orderBy(desc(r.version))
+      .limit(1)
+      .for("update"),
+  );
+  return row ? yield* mapRunSteps<D>(q, row) : null;
+}
+
+export type NewWorkflowRun = Pick<
+  WorkflowRunRow,
+  | "workspaceId"
+  | "workflow"
+  | "team"
+  | "subject"
+  | "version"
+  | "trigger"
+  | "definition"
+  | "commit"
+  | "input"
+  | "content"
+  | "itemId"
+  | "why"
+>;
+
+/* Invariant: Null when another control plane was first with this version. */
+export function* addWorkflowRunSteps<D>(
+  q: Q,
+  input: NewWorkflowRun,
+  names: readonly string[],
+  now: number,
+): Steps<WorkflowRunRow<D> | null> {
+  const { workflowRun: r, workflowStep: s } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .insert(r)
+      .values({
+        ...input,
+        definition: input.definition ?? {},
+        input: boxed(input.input),
+        id: ulid(now),
+        state: "running",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoNothing({ target: [r.workspaceId, r.workflow, r.subject, r.version] })
+      .returning(),
+  );
+  if (!row) return null;
+  if (names.length)
+    yield* q.exec(
+      q.orm.insert(s).values(names.map((name) => ({ runId: row.id, name, state: "open" as const }))),
+    );
+  return yield* mapRunSteps<D>(q, row);
+}
+
+/* Invariant: Called with the lock of the run. It writes only the steps that changed. */
+export function* saveWorkflowRunSteps(
+  q: Q,
+  before: WorkflowRunRow,
+  after: Pick<WorkflowRunRow, "steps" | "closed" | "state">,
+  now: number,
+): Steps<boolean> {
+  const { workflowRun: r, workflowStep: s } = q.t;
+  let changed = before.closed !== after.closed || before.state !== after.state;
+  for (const [name, row] of Object.entries(after.steps)) {
+    if (JSON.stringify(row) === JSON.stringify(before.steps[name])) continue;
+    changed = true;
+    yield* q.exec(
+      q.orm
+        .update(s)
+        .set({
+          state: row.state,
+          choice: row.choice ?? null,
+          executionId: row.execution ?? null,
+          gives: row.gives === undefined ? null : boxed(row.gives),
+          reason: row.reason ?? null,
+          hint: row.hint ?? null,
+          by: row.by ?? null,
+        })
+        .where(and(eq(s.runId, before.id), eq(s.name, name))),
+    );
+  }
+  if (!changed) return false;
+  const ended = after.closed !== null || after.state === "done";
+  yield* q.exec(
+    q.orm
+      .update(r)
+      .set({
+        closed: after.closed,
+        state: after.state,
+        revision: before.revision + 1,
+        updatedAt: now,
+        endedAt: ended ? (before.endedAt ?? now) : null,
+      })
+      .where(eq(r.id, before.id)),
+  );
+  return true;
+}
+
+export type WorkflowRunFilter = {
+  workspaceId: string;
+  /* Security: The teams that the person may see, or null for an admin. */
+  teams: readonly string[] | null;
+  workflow?: string;
+  before?: string;
+  limit: number;
+};
+export function* workflowRunHeadsSteps(q: Q, filter: WorkflowRunFilter): Steps<WorkflowRunHead[]> {
+  const { workflowRun: r } = q.t;
+  if (filter.teams && !filter.teams.length) return [];
+  const { definition: _d, input: _i, content: _c, ...head } = columnsOf(q);
+  return yield* q.all(
+    q.orm
+      .select(head)
+      .from(r)
+      .where(
+        and(
+          eq(r.workspaceId, filter.workspaceId),
+          filter.teams ? inArray(r.team, [...filter.teams]) : undefined,
+          filter.workflow ? eq(r.workflow, filter.workflow) : undefined,
+          filter.before ? lt(r.id, filter.before) : undefined,
+        ),
+      )
+      .orderBy(desc(r.id))
+      .limit(filter.limit),
+  );
+}
+function columnsOf(q: Q) {
+  const { workflowRun: r } = q.t;
+  return {
+    id: r.id,
+    workspaceId: r.workspaceId,
+    workflow: r.workflow,
+    team: r.team,
+    subject: r.subject,
+    version: r.version,
+    trigger: r.trigger,
+    definition: r.definition,
+    commit: r.commit,
+    input: r.input,
+    content: r.content,
+    itemId: r.itemId,
+    why: r.why,
+    closed: r.closed,
+    state: r.state,
+    revision: r.revision,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    endedAt: r.endedAt,
+  };
+}
+
+/* Why: A plugin that is gone or changed must not leave a run that nobody hears of. */
+export function* openWorkflowRunIdsSteps(q: Q, workspaceId: string): Steps<string[]> {
+  const { workflowRun: r } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ id: r.id })
+      .from(r)
+      .where(and(eq(r.workspaceId, workspaceId), isNull(r.endedAt)))
+      .orderBy(asc(r.id)),
+  );
+  return rows.map(({ id }) => id);
+}
+
+export function* workflowSourceSteps(q: Q, workspaceId: string): Steps<WorkflowSource | null> {
+  const { workflowSource: s } = q.t;
+  return (yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)))) ?? null;
+}
+export function* workflowSourcesSteps(q: Q): Steps<WorkflowSource[]> {
+  return yield* q.all(q.orm.select().from(q.t.workflowSource));
+}
+
+/* Why: Another repository has other files, so none of the old ones stays. Runs keep their own copy. */
+export function* saveWorkflowSourceSteps(
+  q: Q,
+  workspaceId: string,
+  repository: string | null,
+): Steps<void> {
+  const { workflowSource: s, workflowFile: f } = q.t;
+  const held = yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"));
+  if ((held?.repository ?? null) === repository) return;
+  yield* q.exec(q.orm.delete(f).where(eq(f.workspaceId, workspaceId)));
+  if (repository === null) {
+    yield* q.exec(q.orm.delete(s).where(eq(s.workspaceId, workspaceId)));
+    return;
+  }
+  const fresh = { repository, commit: null, readAt: null, problem: null };
+  yield* q.exec(
+    q.orm
+      .insert(s)
+      .values({ workspaceId, ...fresh })
+      .onConflictDoUpdate({ target: s.workspaceId, set: fresh }),
+  );
+}
+
+/* Invariant: False when an admin picked another repository since the read began. */
+export function* saveWorkflowReadSteps(
+  q: Q,
+  read: {
+    workspaceId: string;
+    repository: string;
+    commit: string | null;
+    problem: string | null;
+    /* Invariant: Null keeps the files, since a repository that can't be read says nothing about them. */
+    files: readonly Omit<WorkflowFileRow, "workspaceId" | "createdAt">[] | null;
+  },
+  now: number,
+): Steps<boolean> {
+  const { workflowSource: s, workflowFile: f } = q.t;
+  const { workspaceId, commit, problem, files } = read;
+  const held = yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"));
+  if (held?.repository !== read.repository) return false;
+  yield* q.exec(
+    q.orm
+      .update(s)
+      .set({ commit: commit ?? held.commit, readAt: now, problem })
+      .where(eq(s.workspaceId, workspaceId)),
+  );
+  if (!files) return true;
+  const names = files.map(({ workflow }) => workflow);
+  yield* q.exec(
+    q.orm
+      .delete(f)
+      .where(
+        and(eq(f.workspaceId, workspaceId), names.length ? notInArray(f.workflow, names) : undefined),
+      ),
+  );
+  for (const file of files)
+    yield* q.exec(
+      q.orm
+        .insert(f)
+        .values({ workspaceId, ...file, createdAt: now })
+        .onConflictDoUpdate({ target: [f.workspaceId, f.workflow], set: { ...file } }),
+    );
+  return true;
+}
+
+export function* workflowFilesSteps(q: Q, workspaceId: string): Steps<WorkflowFileRow[]> {
+  const { workflowFile: f } = q.t;
+  return yield* q.all(
+    q.orm.select().from(f).where(eq(f.workspaceId, workspaceId)).orderBy(asc(f.workflow)),
+  );
+}
+
+export function* workflowTeamsSteps(q: Q, workspaceId: string): Steps<WorkflowTeam[]> {
+  const { workflowTeam: t } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ name: t.name, people: t.people, repositories: t.repositories })
+      .from(t)
+      .where(eq(t.workspaceId, workspaceId))
+      .orderBy(asc(t.name)),
+  );
+}
+export function* saveWorkflowTeamSteps(q: Q, workspaceId: string, team: WorkflowTeam): Steps<void> {
+  const { workflowTeam: t } = q.t;
+  yield* q.exec(
+    q.orm
+      .insert(t)
+      .values({ workspaceId, ...team })
+      .onConflictDoUpdate({ target: [t.workspaceId, t.name], set: team }),
+  );
+}
+export function* removeWorkflowTeamSteps(q: Q, workspaceId: string, name: string): Steps<void> {
+  const { workflowTeam: t } = q.t;
+  yield* q.exec(q.orm.delete(t).where(and(eq(t.workspaceId, workspaceId), eq(t.name, name))));
+}
+
+const fullName = (q: Q) => {
+  const { workItemRepository: p } = q.t;
+  return sql<string>`lower(${p.owner} || '/' || ${p.repo})`;
+};
+/* Security: The same as `ownerWorkspaceSteps`: the workspace that started the work, or else one of its owner. */
+const workspaceWork = (q: Q, workspaceId: string) => {
+  const { workItem: w, workStart: s, workspaceMember: m } = q.t;
+  const started = q.orm.select({ one: s.itemId }).from(s).where(eq(s.itemId, w.id));
+  const here = q.orm
+    .select({ one: s.itemId })
+    .from(s)
+    .where(and(eq(s.itemId, w.id), eq(s.workspaceId, workspaceId)));
+  const member = q.orm
+    .select({ one: m.userId })
+    .from(m)
+    .where(and(eq(m.userId, w.ownerUserId), eq(m.workspaceId, workspaceId)));
+  return or(exists(here), and(notExists(started), exists(member)));
+};
+const lower = (names: readonly string[]) => names.map((name) => name.toLowerCase());
+export type Counted = { title: string; group: string | null; count: number };
+
+/* Invariant: Only finished checks count, and reviews aren't checks. */
+export function* failedCheckCountsSteps(
+  q: Q,
+  of: { workspaceId: string; repositories: readonly string[]; from: number; to: number },
+): Steps<Counted[]> {
+  if (!of.repositories.length) return [];
+  const { closeoutStep: s, closeoutProgress: c, workItem: w, workItemRepository: p } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ title: s.stepId, group: w.teamName, count: count() })
+      .from(s)
+      .innerJoin(c, eq(c.id, s.progressId))
+      .innerJoin(w, eq(w.id, c.itemId))
+      .innerJoin(p, eq(p.itemId, w.id))
+      .where(
+        and(
+          workspaceWork(q, of.workspaceId),
+          inArray(fullName(q), lower(of.repositories)),
+          eq(s.state, "failed"),
+          sql`${s.kind} <> 'review'`,
+          gte(s.finishedAt, of.from),
+          lt(s.finishedAt, of.to),
+        ),
+      )
+      .groupBy(s.stepId, w.teamName)
+      .orderBy(desc(count()), asc(s.stepId))
+      .limit(100),
+  );
+}
+
+export function* reviewFindingCountsSteps(
+  q: Q,
+  of: { workspaceId: string; repositories: readonly string[]; from: number; to: number },
+): Steps<Counted[]> {
+  if (!of.repositories.length) return [];
+  const { reviewFinding: f, reviewFindingItem: i, workItem: w } = q.t;
+  return yield* q.all(
+    q.orm
+      .select({ title: f.bugClass, group: w.teamName, count: count() })
+      .from(i)
+      .innerJoin(f, eq(f.id, i.findingId))
+      .innerJoin(w, eq(w.id, i.itemId))
+      .where(
+        and(
+          workspaceWork(q, of.workspaceId),
+          inArray(sql`lower(${f.repository})`, lower(of.repositories)),
+          gte(i.seenAt, of.from),
+          lt(i.seenAt, of.to),
+        ),
+      )
+      .groupBy(f.bugClass, w.teamName)
+      .orderBy(desc(count()), asc(f.bugClass))
+      .limit(100),
+  );
+}
+
+export type FoundWork = { id: string; title: string; url: string | null; group: string | null };
+/* Why: A few rare words of the text have to stand in the title. That is enough to show a person what may be the same. */
+export function* findWorkByWordsSteps(
+  q: Q,
+  of: { workspaceId: string; repositories: readonly string[]; words: readonly string[] },
+): Steps<FoundWork[]> {
+  if (!of.repositories.length || !of.words.length) return [];
+  const { workItem: w, workItemRepository: p } = q.t;
+  const hits = sql<number>`(${sql.join(
+    of.words.map((word) => sql`(position(${word} in lower(${w.title})) > 0)::int`),
+    sql` + `,
+  )})`;
+  return yield* q.all(
+    q.orm
+      .select({ id: w.id, title: w.title, url: w.issueUrl, group: w.teamName })
+      .from(w)
+      .innerJoin(p, eq(p.itemId, w.id))
+      .where(
+        and(
+          workspaceWork(q, of.workspaceId),
+          inArray(fullName(q), lower(of.repositories)),
+          sql`${hits} >= ${Math.min(2, of.words.length)}`,
+        ),
+      )
+      .orderBy(desc(hits), desc(w.createdAt))
+      .limit(10),
+  );
+}

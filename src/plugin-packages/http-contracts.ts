@@ -70,6 +70,10 @@ const parts = z.object({
   requests: flag,
   start: flag,
   signals: flag,
+  triggers: text.array(),
+  steps: z
+    .object({ title: text, by: z.enum(["code", "helper", "agent"]), outside: flag })
+    .array(),
   servers: flag,
 });
 const answer = z.union([

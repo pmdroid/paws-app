@@ -63,6 +63,8 @@ test("the manifest names every part, and only then does the extension start", as
     start: false,
     signals: false,
     servers: false,
+    triggers: [],
+    steps: [],
   });
   const installed = await start();
   const listed = await createPluginPackages({ store: db, registry: {} as never }).list();
