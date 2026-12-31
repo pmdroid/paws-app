@@ -44,6 +44,8 @@ export function checkedResult(
   return came.choice === undefined ? { gives } : { gives, choice: came.choice };
 }
 
-/* Security: A secret that a plugin read must not get into a result, a page or the helper. */
+/* Security: A secret that a plugin read must not get into a result, a page or the helper. It goes before the check, since
+ * what stands in its place can be longer.
+ */
 export const withoutSecrets = <T>(value: T, secrets: readonly string[]): T =>
-  mapText(value, (text) => redactAgentText(text, secrets));
+  mapText(storableJson(value), (text) => redactAgentText(text, secrets));

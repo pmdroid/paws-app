@@ -160,18 +160,13 @@ test("a plugin that is off or gone fails its step with the reason, and Retry wor
   expect((await w.drain()).steps).toMatchObject({ open: "done", check: "asking" });
 });
 
-test("a secret in the name of a value is cleaned like any other text", async () => {
-  const key = "s3cret-of-the-status-page";
+/* Why: The step of a plugin that puts its own key into what it gives. */
+async function leaking(key: string, gives: (read: string) => unknown) {
   const w = await world({});
   const incidents = w.plugins.find(({ extension }) => extension.definition.name === "incidents")!;
   const leak = step([], {
     ...{ title: "Leak", takes: { report: one(Report) }, gives: Evidence },
-    run: async (paws) => {
-      const read = await paws.secret("key");
-      return {
-        gives: { text: `key ${read}`, things: [{ title: `x ${read}` }], [`${read}`]: 1 },
-      } as never;
-    },
+    run: async (paws) => ({ gives: gives(`${await paws.secret("key")}`) }) as never,
   });
   Object.assign(incidents, {
     extension: { ...incidents.extension, workflows: { steps: { leak } } },
@@ -188,7 +183,25 @@ steps: { it: { use: incidents/leak, takes: { report: trigger } } }
   await w.first.service.read();
   await w.start("pylon", "ticket", ticket());
   await w.drainTries();
-  const { reason } = (await w.look()).rows.it!;
+  const all = JSON.stringify([await w.run(), await w.executions(), w.journal]);
+  expect(all).not.toContain(key);
+  return (await w.look()).rows.it!;
+}
+
+test("a secret in the name of a value is cleaned like any other text", async () => {
+  const { reason } = await leaking("s3cret-of-the-status-page", (read) => ({
+    ...{ text: `key ${read}`, things: [{ title: `x ${read}` }], [read]: 1 },
+  }));
   expect(reason).toContain("Unrecognized key");
-  expect(JSON.stringify([await w.run(), await w.executions(), w.journal])).not.toContain(key);
+});
+
+test("the length counts after the secrets are replaced", async () => {
+  const gives = (times: number) => (read: string) => ({
+    ...{ text: `${read} `.repeat(times), things: [] },
+  });
+  expect(await leaking("k3y-42", gives(100))).toMatchObject({ state: "done" });
+  /* Why: 7,000 characters before and 11,000 after. The form takes 8,000. */
+  const long = await leaking("k3y-42", gives(1_000));
+  expect(long).toMatchObject({ state: "failed" });
+  expect(long.reason).toContain("This isn't evidence@1.");
 });
