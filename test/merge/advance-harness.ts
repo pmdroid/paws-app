@@ -216,6 +216,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     packages: [] as string[],
     risk: (_head: string): RiskApproval => "not_required",
     riskAsked: [] as string[],
+    sameRiskRules: () => true,
     lanes: new Map<string, string>(),
     parallel: 1,
     blockedBy: new Map<string, string[]>(),
@@ -773,6 +774,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       mirrorsOff: () => options.githubMirrors === false,
       assertReady: async () => {},
       riskApproval: async (_, published) => state.risk(published.head),
+      sameRiskRules: async () => () => syncSteps(() => state.sameRiskRules()),
       askRiskApproval: async (_, published) => {
         state.riskAsked.push(published.head);
         return { kind: "asked" };
@@ -847,7 +849,10 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
 
   return {
     clock,
-    hostOf: (id: string) => capabilities(id).hostOf,
+    hostOf: (id: string) => {
+      const item = { ...items.get(id)! };
+      return () => openPull(item, { checkpoint: null } as WorkItemRecord).host;
+    },
     github,
     root,
     bare,

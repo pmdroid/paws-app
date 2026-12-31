@@ -229,6 +229,44 @@ describe("the call to GitHub's merge queue", () => {
     });
   });
 
+  test("rules that change between the risk and the call keep it out", async () => {
+    const { h, queue, item } = await open();
+    h.state.sameRiskRules = () => false;
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "policy", reread: true });
+    expect(await mergeOf(h.db, item.id)).toBeNull();
+    expect(queue.enqueued).toEqual([]);
+  });
+
+  test("it leaves the queue when a person has to approve the commit now", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    h.state.risk = () => "missing";
+    const payload = { itemId: item.id, githubQueue: { queued: true, position: 1 } };
+    expect(await h.pass(item.id, payload)).toEqual({ kind: "asked" });
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect(h.state.riskAsked).toEqual([item.accepted]);
+  });
+
+  test("it leaves the queue when Closeout doesn't accept the commit any more", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    await h.db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ acceptedHead: null })));
+    const payload = { itemId: item.id, githubQueue: { queued: true, position: 1 } };
+    expect(await h.pass(item.id, payload)).toEqual({ kind: "returned" });
+    expect(queue.isQueued(item.pull)).toBe(false);
+    expect((await getWorkItem(h.db, item.id))?.state).toBe("verifying");
+  });
+
+  test("one that the queue merged a moment ago counts as merged", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    queue.merge(item.pull, "queue-merge-sha");
+    h.state.risk = () => "missing";
+    const payload = { itemId: item.id, githubQueue: { queued: true, position: 1 } };
+    expect(await h.pass(item.id, payload)).toEqual({ kind: "merged" });
+    expect(h.state.riskAsked).toEqual([]);
+  });
+
   test("a commit that Closeout didn't accept never goes in", async () => {
     const { h, queue, item } = await open();
     await h.db.run((q) => q.exec(q.orm.update(q.t.workItem).set({ acceptedHead: "a".repeat(40) })));

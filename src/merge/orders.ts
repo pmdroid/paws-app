@@ -598,6 +598,8 @@ export async function mergeThroughGitHubQueue(
   merge: MergeContext,
   payload: unknown,
   published: MergePull,
+  /* Security: Throws in the transaction that starts the call when the pull request may not go in any more. */
+  mayEnter: (q: Q) => Steps<void>,
   cache?: QueueCache,
 ): Promise<MergeStep | "no_queue"> {
   const { store, item, caps } = merge;
@@ -641,16 +643,17 @@ export async function mergeThroughGitHubQueue(
     ...(cache ? { cache } : {}),
     beforeEnqueue: async () => {
       sent = true;
-      return act.begin((q) =>
-        enqueueWorkspaceWebhookSteps(q, {
+      return act.begin(function* (q) {
+        yield* mayEnter(q);
+        yield* enqueueWorkspaceWebhookSteps(q, {
           type: "pull_request.ready",
           itemId: item.id,
           url: pullUrl(repository, pull),
           pullNumber: pull.number,
           head,
           now: caps.now(),
-        }),
-      );
+        });
+      });
     },
   }).catch(async (error: unknown) => {
     await unknown(errorSummary(error));

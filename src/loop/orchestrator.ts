@@ -1157,6 +1157,8 @@ type MergeRun = {
   payload: unknown;
   jobId: number;
   publicationCandidate?: { sha: string; baseSha: string };
+  /* Security: The files that needed a person when this pass told the risk. */
+  personFiles?: string[];
   signal?: AbortSignal;
   repository?: Promise<RepositoryBinding | null>;
   /* Why: The sign-in that Paws checks before every call of this merge. */
@@ -7219,6 +7221,13 @@ export class Orchestrator {
           await this.flush(published.signal);
           return { kind: "asked" };
         },
+        sameRiskRules: async ({ repository }) => {
+          const { ruleFilesForPerson } = await this.repositoryMerge(itemId, repository);
+          return function* (q) {
+            const files = yield* personFilesSteps(q, repository, ruleFilesForPerson);
+            return !run.personFiles || Bun.deepEquals(files, run.personFiles);
+          };
+        },
         mergedOutsideLane: (item) => this.mergedOutsideLane(item, run),
         policyFixAttempts: (item) => this.fixRoundLimit(item),
         ciRerunLimit: async (item) => (await this.repositoryLimits(item.id))?.ci_reruns,
@@ -7416,6 +7425,7 @@ export class Orchestrator {
       risk,
       changed,
       range: classified,
+      person,
     } = await this.classifyRisk(
       item,
       worktree,
@@ -7424,6 +7434,7 @@ export class Orchestrator {
       live.controller.signal,
       ref,
     );
+    if (person) run.personFiles = person;
     if (await this.stopped(item.id)) return { kind: "obsolete" };
     if (
       await this.routeScopeReturned(item, worktree, repository, {
@@ -7788,6 +7799,7 @@ export class Orchestrator {
     risk: RiskClassification | null;
     changed: string[] | null;
     range?: { base: string; head: string; stored: boolean };
+    person?: string[];
   }> {
     try {
       return await this.classifyHeadRisk(item, worktree, repository, candidate, ref);
@@ -7809,6 +7821,7 @@ export class Orchestrator {
     risk: RiskClassification;
     changed: string[];
     range: { base: string; head: string; stored: boolean };
+    person: string[];
   }> {
     const run = (args: string[]) => git(["-C", worktree, ...args]);
     const range = this.storedCandidates() ? await this.storedCandidateRange(item, ref) : null;
@@ -7826,13 +7839,14 @@ export class Orchestrator {
       range !== null,
     );
     const recordedAt = this.now();
+    const person = await this.personFiles(item.id, repository);
     const risk = await classifyPathsRisk({
       git: run,
       base,
       head,
       changed,
       ...(choiceChanged === undefined ? {} : { choiceChanged }),
-      person: await this.personFiles(item.id, repository),
+      person,
     });
     await this.store.run((q) =>
       saveCandidateRiskSteps(q, {
@@ -7845,7 +7859,7 @@ export class Orchestrator {
         classifiedAt: this.now(),
       }),
     );
-    return { risk, changed, range: { base, head, stored: range !== null } };
+    return { risk, changed, range: { base, head, stored: range !== null }, person };
   }
 
   private async riskPaths(

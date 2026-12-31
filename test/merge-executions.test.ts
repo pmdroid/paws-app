@@ -359,6 +359,21 @@ describe("the merge execution", () => {
     expect(await mergeOf(h.db, item.id)).toMatchObject({ input: { head: newer } });
   });
 
+  test("rules that change between the risk and the merge call stop the merge", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    const sent = watch(h, (send) => send());
+    h.state.sameRiskRules = () => {
+      h.state.risk = () => "missing";
+      return false;
+    };
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "policy", reread: true });
+    expect(await mergeOf(h.db, item.id)).toBeNull();
+    expect(await h.pass(item.id)).toEqual({ kind: "asked" });
+    expect(h.state.riskAsked).toEqual([item.accepted]);
+    expect(sent).toEqual([]);
+  });
+
   test("a closed pull request isn't merged, and a reopened one only with the accepted commit", async () => {
     const h = await open();
     const item = await h.addItem("ENG-1");
