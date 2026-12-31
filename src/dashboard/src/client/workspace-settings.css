@@ -13,7 +13,6 @@
   line-height: 30px;
   letter-spacing: -0.04em;
 }
-.workspace-detail .settings-head .settings-lede,
 .ws-layout > aside p {
   font-size: var(--t-body);
   line-height: 1.6;
@@ -69,7 +68,6 @@
     .settings-perf-wide,
     textarea,
     table,
-    .settings-inline,
     :where(.ds-controls > div:not(.settings-number))
   ) {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);

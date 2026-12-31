@@ -475,13 +475,10 @@ function clock(iso: string): string {
   return new Date(iso).toISOString().slice(11, 19);
 }
 
-function phaseStarts(
-  attempt: StatusIssueVmAttempt | undefined,
-  waitStart: string | null,
-): (string | null)[] {
-  if (!attempt) return [waitStart, null, null, null, null, null, null, null];
+function phaseStarts(attempt: StatusIssueVmAttempt | undefined): (string | null)[] {
+  if (!attempt) return [null, null, null, null, null, null, null, null];
   return [
-    waitStart,
+    null,
     attempt.requestedAt,
     attempt.createdAt,
     attempt.packagesAt,
@@ -499,7 +496,7 @@ export function issueVmPageView(input: PageInput): IssueVmPageView | null {
   const waiting = issueVm?.phase === "waiting";
   const latest = waiting ? undefined : attempts.at(-1);
   const failed = latest?.state === "failed";
-  const starts = phaseStarts(latest, null);
+  const starts = phaseStarts(latest);
   const recorded = starts.findLastIndex((start) => start !== null);
   const index = waiting
     ? 0

@@ -117,34 +117,6 @@ async function withFullFileCount(
   }
 }
 
-export async function planTestSelection(
-  input: Pick<TestContext, "item" | "cwd" | "base" | "head" | "env">,
-): Promise<TestSelection | null> {
-  const { cwd, base, head, env } = input;
-  const { dir } = input.item;
-  const adapter = adapterFor(input.item.select.runner);
-  const reason = selectionUnavailable(input.item.select.runner, dir);
-  if (reason) return { mode: "full", reasons: [reason] };
-  if (dir !== undefined && !adapter.plansInDir)
-    return { mode: "full", reasons: [dirReason(input.item)] };
-  try {
-    const plan = await adapter.plan({
-      ...input,
-      dir: dir === undefined ? cwd : join(cwd, dir),
-      reportDir: tmpdir(),
-      deadline: Date.now() + input.item.timeoutSeconds * 1000,
-      changes: () => testChanges(cwd, base, head, env),
-      readAtBase: (path) => readAt(cwd, base, path, env),
-      readAtHead: (path) => readAt(cwd, head, path, env),
-      snapshot: (commit, read) => snapshotAt(cwd, commit, env, read),
-    });
-    return plan.problem === undefined ? plan.selection : null;
-  } catch (error) {
-    journalCaught(error, "tests.planTestSelection", input.item.id);
-    return null;
-  }
-}
-
 export function missingDir(checkout: string, dir: string | undefined, head: string) {
   if (dir === undefined || statSync(join(checkout, dir), { throwIfNoEntry: false })?.isDirectory())
     return undefined;

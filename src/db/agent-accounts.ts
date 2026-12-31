@@ -375,33 +375,6 @@ export async function setAgentAccountEnabled(
   return store.transaction((q) => setAgentAccountEnabledSteps(q, input));
 }
 
-export function* setAgentAccountConcurrencySteps(
-  q: Q,
-  input: { workspaceId: string; accountId: string; concurrency: number | null; now: number },
-) {
-  const { agentAccount } = q.t;
-  if (
-    input.concurrency !== null &&
-    (!Number.isSafeInteger(input.concurrency) || input.concurrency < 1 || input.concurrency > 64)
-  )
-    throw new AgentAccountError("invalid", "Agent account concurrency must be 1 to 64");
-  const row = yield* liveAccountSteps(q, input.workspaceId, input.accountId);
-  yield* q.exec(
-    q.orm
-      .update(agentAccount)
-      .set({ concurrency: input.concurrency, updatedAt: input.now })
-      .where(eq(agentAccount.id, row.id)),
-  );
-  return input.concurrency;
-}
-
-export async function setAgentAccountConcurrency(
-  store: Db,
-  input: { workspaceId: string; accountId: string; concurrency: number | null; now: number },
-): Promise<number | null> {
-  return store.transaction((q) => setAgentAccountConcurrencySteps(q, input));
-}
-
 export function* removeAgentAccountSteps(
   q: Q,
   input: { workspaceId: string; accountId: string; now: number },

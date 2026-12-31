@@ -59,14 +59,13 @@ function dueOvertime(candidate: OvertimeIssueVm, at: number): Overtime | undefin
 /* Invariant: Both limits come from what Paws itself recorded. What the VM says about its work never moves them. */
 export function createIssueVmOvertime(
   store: Db,
-  options: { drivers: IssueVmDrivers; now?: () => number; answerMs?: number },
+  options: { drivers: IssueVmDrivers; now?: () => number },
 ) {
   const now = options.now ?? Date.now;
-  const answerMs = options.answerMs ?? ANSWER_MS;
   const askedAt = new Map<string, number>();
 
   async function ask(vm: IssueVm, driver: IssueVmDriver): Promise<IssueVmFound> {
-    const signal = AbortSignal.timeout(answerMs);
+    const signal = AbortSignal.timeout(ANSWER_MS);
     const call = { generation: vm.generation, providerState: vm.providerState, signal };
     const late = Promise.withResolvers<never>();
     signal.addEventListener("abort", () =>

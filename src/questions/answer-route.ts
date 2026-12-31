@@ -47,8 +47,6 @@ export type QuestionAnswer = (input: {
   questionId: string;
   answer: string;
   answeredBy: string;
-  answeredByName: string;
-  note?: string;
 }) => Promise<"answered" | "rejected">;
 
 export type QuestionAnswerOptions = {
@@ -68,7 +66,7 @@ type Permission =
   | { status: "waiting" }
   | { status: "not_answerable" }
   | { status: "refused"; subject: string }
-  | { status: "allowed"; linearUserId: string; name: string };
+  | { status: "allowed"; linearUserId: string };
 
 async function answerPermission(
   store: Db,
@@ -100,7 +98,7 @@ async function answerPermission(
     ))
   )
     return refused;
-  return { status: "allowed", linearUserId: answeredBy, name: member.name };
+  return { status: "allowed", linearUserId: answeredBy };
 }
 
 export const pawsAnswererId = (userId: string): string => `paws:${userId}`;
@@ -145,7 +143,6 @@ export async function applyQueuedAnswer(
     questionId,
     answer,
     answeredBy: permission.linearUserId,
-    answeredByName: permission.name,
   });
   if (result === "answered") return result;
   return (await store.run((q) => getQuestionSteps(q, questionId)))?.status === "open"
@@ -223,7 +220,6 @@ export async function handleQuestionAnswer(
     questionId,
     answer,
     answeredBy: permission.linearUserId,
-    answeredByName: permission.name,
   });
   if (result === "answered") return send(contract, 200, { ok: true });
   return send(contract, 409, { error: NOT_WAITING });

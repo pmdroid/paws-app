@@ -148,7 +148,6 @@ export async function answerOpenQuestion(
     questionId: open.id,
     answer,
     answeredBy: TEST_STARTER,
-    answeredByName: "Ada",
   });
 }
 

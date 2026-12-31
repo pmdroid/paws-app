@@ -75,7 +75,6 @@ async function fixture() {
         questionId: question.id,
         answer: body,
         answeredBy: "owner",
-        answeredByName: "Owner",
       }),
     ).toBe("answered");
   };

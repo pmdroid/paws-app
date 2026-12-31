@@ -1,5 +1,4 @@
-import { and, desc, eq, like, lt, or } from "drizzle-orm";
-import { pluginIssueWhere } from "./linear-project-issues";
+import { and, eq, like, lt } from "drizzle-orm";
 import { type Db, type Q, type Steps } from "./db";
 import { personMergeKey, markPersonMergeSteps, hootWriteKey } from "./person-merge";
 import { readSettingForUpdateSteps, readSettingSteps } from "./settings";
@@ -75,37 +74,6 @@ export function reserveHootWrite(store: Db, id: string, digest: string) {
         .onConflictDoNothing(),
     );
     return (yield* readSettingSteps(q, key)) === digest;
-  });
-}
-
-export async function hootItemState(
-  store: Db,
-  scope: { organizationId: string; teamId: string; projectId: string; id: string },
-) {
-  return store.run(function* (q) {
-    const { linearSession, workItem, workspace, workStart } = q.t;
-    const row = yield* q.one(
-      q.orm
-        .select({ state: workItem.state })
-        .from(workItem)
-        .leftJoin(linearSession, eq(linearSession.sessionId, workItem.sessionKey))
-        .leftJoin(workStart, eq(workStart.itemId, workItem.id))
-        .leftJoin(workspace, eq(workspace.id, workStart.workspaceId))
-        .where(
-          or(
-            and(
-              eq(workItem.linearIssueId, scope.id),
-              eq(workItem.projectId, scope.projectId),
-              eq(linearSession.organizationId, scope.organizationId),
-              eq(linearSession.teamId, scope.teamId),
-            ),
-            pluginIssueWhere(q, scope),
-          ),
-        )
-        .orderBy(desc(workItem.createdAt), desc(workItem.id))
-        .limit(1),
-    );
-    return row?.state ?? null;
   });
 }
 

@@ -943,7 +943,6 @@ export function* cancelLostTurnJobsSteps(q: Q, itemId: string, now: number) {
 type CancelOpenJobsInput = {
   reason: string;
   now?: number;
-  exceptId?: number;
   itemId?: string;
   mergeLane?: boolean;
 };
@@ -953,7 +952,6 @@ export function* cancelOpenJobsSteps(q: Q, input: CancelOpenJobsInput) {
   const now = input.now ?? Date.now();
   const itemId = input.itemId ?? null;
   const merge = input.mergeLane === true ? 1 : 0;
-  const exceptId = input.exceptId ?? null;
   if (itemId === null && merge === 0) return 0;
   const rows = yield* q.all(
     q.orm
@@ -969,7 +967,6 @@ export function* cancelOpenJobsSteps(q: Q, input: CancelOpenJobsInput) {
         and(
           inArray(job.status, ["pending", "running"]),
           ne(job.queue, "core.command"),
-          exceptId === null ? undefined : ne(job.id, exceptId),
           or(
             itemId === null ? undefined : eq(jobItemId(q), itemId),
             merge === 1 ? drizzleSql.raw(mergeLaneSql("job")) : undefined,

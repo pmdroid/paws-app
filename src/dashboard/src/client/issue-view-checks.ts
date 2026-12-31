@@ -147,8 +147,7 @@ export function issueViewChecks(
         : progress.kind === "stale"
           ? `Ran on ${attempt.headSha?.slice(0, 7) ?? "an older revision"}; the current revision is checked again.`
           : "";
-      const notes = (lead: string) =>
-        `${lead}${meta ? `<p class="issue-fold-note">${meta}</p>` : ""}${guidance ? `<p class="issue-fold-note" data-check-guidance>${esc(guidance)}</p>` : ""}`;
+      const notes = `${meta ? `<p class="issue-fold-note">${meta}</p>` : ""}${guidance ? `<p class="issue-fold-note" data-check-guidance>${esc(guidance)}</p>` : ""}`;
       const head = summary(detailGlyph(GLYPHS[progress.kind]), label(check), end);
       const id = checkAnchor(attempt.number, check.id, verdict.itemId);
       const open = selected?.id === check.id;
@@ -156,7 +155,7 @@ export function issueViewChecks(
         open && !liveOutput
           ? foldOutput(verdict, attempt, check, view, engineUrl, context.evidence)
           : "";
-      return `<details class="issue-fold" role="listitem" id="${id}" data-check-progress="${progress.kind}"${open ? " open" : ""}><summary data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" data-open="${open}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}>${head}</summary>${open ? `<div class="issue-fold-body">${notes("")}${output}</div>` : ""}</details>${open ? "" : detail}`;
+      return `<details class="issue-fold" role="listitem" id="${id}" data-check-progress="${progress.kind}"${open ? " open" : ""}><summary data-action="issue-check-select" data-item="${esc(verdict.itemId)}" data-attempt="${attempt.number}" data-check="${esc(check.id)}" data-open="${open}"${open && liveOutput ? ' aria-controls="issue-live-output"' : ""}>${head}</summary>${open ? `<div class="issue-fold-body">${notes}${output}</div>` : ""}</details>${open ? "" : detail}`;
     })
     .join("");
   const attempts =

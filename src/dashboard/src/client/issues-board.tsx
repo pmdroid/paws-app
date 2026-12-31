@@ -4,14 +4,14 @@ import type { OverviewIssue, OverviewResponse, SetupResponse } from "../contract
 import { needsYou, statusDetail, finishedAt, overviewRow, DONE_STATES } from "./overview-view";
 import { Search, Plus } from "lucide-react";
 import { NEW_WORK_PANEL } from "./work-panel";
-import type { OverviewTools } from "./overview-rail";
 import type { createNewWork } from "./new-work";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { renderSetupChecklist } from "./setup-checklist";
 import { renderIntakeAlerts } from "./intake";
 import { renderPushOutages } from "./push-outage";
 import { workspaceReader } from "./workspace-identity";
-type BoardTools = Omit<OverviewTools, "newWork" | "control"> & {
+type BoardTools = {
+  focusSearch: (input: HTMLInputElement | null) => void | (() => void);
   newWork: ReturnType<typeof createNewWork>;
   control:
     | ((

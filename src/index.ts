@@ -166,9 +166,7 @@ import {
   type WorkItemRecord,
   type IssueVmProvider,
   type Q,
-  runnerHasCapacitySteps,
   workspaceMemberSteps,
-  enabledRunnerIdsSteps,
   CLOSEOUT_POLICY_REFRESH,
   enqueueCloseoutPolicyRefresh,
   githubConnectionSteps,
@@ -1770,13 +1768,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         refusedTool: async (review) =>
           readRefusedTool(store, (await remote).coordinator.work, review),
         publishCommit: (input) => publishCheckedCommit({ store, commits: itemCommits }, input),
-        slotFree: () =>
-          store.run(function* (q) {
-            const now = Date.now();
-            for (const host of yield* enabledRunnerIdsSteps(q))
-              if (yield* runnerHasCapacitySteps(q, host.id, now)) return true;
-            return false;
-          }),
         agentForItem: (itemId, onDispatch) => async (input) => {
           input.signal?.throwIfAborted();
           await ready;
@@ -2898,7 +2889,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           ? {
               remoteFollowUp: async (itemId: string, body: string, key?: string) =>
                 (await runnerReady)?.results.deliverFollowUp(itemId, body, key) ?? false,
-              runnerPlacement: placement,
               ownerHasRunner: (q: Q, itemId: string, use: AgentUse, now: number) =>
                 itemOwnerHasEligibleRunnerSteps(q, { itemId, ...use, now }),
               itemRunners: (

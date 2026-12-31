@@ -92,7 +92,6 @@ type PruneOptions = {
   store: Db;
   now?: number;
   signal?: AbortSignal;
-  onBatch?: (deleted: number) => void;
 };
 
 async function drain(options: PruneOptions, cutoff: number, steps: PruneSteps) {
@@ -101,7 +100,6 @@ async function drain(options: PruneOptions, cutoff: number, steps: PruneSteps) {
     options.signal?.throwIfAborted();
     const changes = await options.store.transaction((q) => steps(q, cutoff, BATCH));
     if (!changes) return deleted;
-    options.onBatch?.(changes);
     deleted += changes;
     await yieldToLoop();
   }

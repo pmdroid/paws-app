@@ -25,13 +25,9 @@ type Cached = {
 
 export function createRuntimeLists(
   reader: RuntimeListReader,
-  options: {
-    journal?: (line: string) => void;
-    sleep?: (ms: number) => Promise<void>;
-  } = {},
+  options: { journal?: (line: string) => void } = {},
 ) {
   const cache = new Map<string, Cached>();
-  const sleep = options.sleep ?? ((ms: number) => Bun.sleep(ms));
   return {
     async read(
       itemId: string,
@@ -55,7 +51,7 @@ export function createRuntimeLists(
         failure = load.message;
         const delay = RUNTIME_READ_RETRY_MS[attempt];
         if (delay === undefined || (!main.ok && main.absent)) break;
-        await sleep(delay);
+        await Bun.sleep(delay);
       }
       if (sameRun && cached.unread) return { runtimes: [], notices: [] };
       options.journal?.(`runtimes item=${itemId} run=${runId} unread error=${failure}`);

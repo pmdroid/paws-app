@@ -1,6 +1,6 @@
 import { pawsSessionIdOf } from "./item-key";
 import { and, asc, count, desc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
-import { IN_FLIGHT_ITEM_STATES, JOB_KIND } from "../core";
+import { JOB_KIND } from "../core";
 import { type Db, type Q, type Steps } from "./db";
 import { mergeLaneSql } from "./jobs";
 import { advanceOutboxSessionSteps } from "./outbox";
@@ -199,59 +199,6 @@ export async function bindLinearSessionTask(
   await store.transaction((q) => bindLinearSessionTaskSteps(q, sessionId, delegationId, options));
 }
 
-function* activateLinearItemSteps(q: Q, sessionId: string, itemId: string): Steps<void> {
-  const { linearSession, workItem } = q.t;
-  const session = yield* getLinearSessionSteps(q, sessionId);
-  const item = yield* q.one(
-    q.orm
-      .select({ delegationId: workItem.delegationId, sessionKey: workItem.sessionKey })
-      .from(workItem)
-      .where(eq(workItem.id, itemId)),
-  );
-  if (
-    !session ||
-    !item ||
-    (session.delegationId !== null && session.delegationId !== item.delegationId)
-  )
-    throw new Error("Linear task route changed");
-  if (session.activeItemId && session.activeItemId !== itemId) {
-    const previous = yield* q.one(
-      q.orm
-        .select({ id: workItem.id })
-        .from(workItem)
-        .where(
-          and(
-            eq(workItem.id, session.activeItemId),
-            inArray(workItem.state, [...IN_FLIGHT_ITEM_STATES]),
-          ),
-        ),
-    );
-    if (previous) throw new Error("Previous Linear task is still active");
-  }
-  if (item.sessionKey && item.sessionKey !== sessionId)
-    throw new Error("Active task cannot be rerouted to another Linear session");
-  yield* q.exec(
-    q.orm
-      .update(linearSession)
-      .set({ activeItemId: itemId })
-      .where(eq(linearSession.sessionId, sessionId)),
-  );
-  yield* q.exec(
-    q.orm
-      .update(workItem)
-      .set({ sessionKey: sessionId, sessionId: pawsSessionIdOf(sessionId) })
-      .where(eq(workItem.id, itemId)),
-  );
-}
-
-export async function activateLinearItem(
-  store: Db,
-  sessionId: string,
-  itemId: string,
-): Promise<void> {
-  await store.transaction((q) => activateLinearItemSteps(q, sessionId, itemId));
-}
-
 type SessionWorkItem = { id: string; delegationId: string; state: string };
 
 export function* workItemForSessionSteps(q: Q, sessionId: string): Steps<SessionWorkItem | null> {
@@ -300,67 +247,6 @@ export async function delegatedLinearUserId(store: Db, itemId: string): Promise<
   return store.run((q) => delegatedLinearUserIdSteps(q, itemId));
 }
 
-type LinearTurnInput = {
-  eventKey: string;
-  activityId: string | null;
-  sessionId: string;
-  actorId: string | null;
-  body: string;
-  payload: string;
-  createdAtMs: number;
-  now?: number;
-};
-
-function* recordLinearTurnSteps(q: Q, input: LinearTurnInput): Steps<StoredLinearTurn> {
-  const { linearTurn } = q.t;
-  yield* ensureLinearSessionSteps(q, { sessionId: input.sessionId, now: input.now });
-  yield* q.exec(
-    q.orm
-      .insert(linearTurn)
-      .values({
-        eventKey: input.eventKey,
-        activityId: input.activityId,
-        sessionId: input.sessionId,
-        actorId: input.actorId,
-        body: input.body,
-        payload: JSON.parse(input.payload),
-        createdAtMs: input.createdAtMs,
-        receivedAt: input.now ?? Date.now(),
-      })
-      .onConflictDoNothing(),
-  );
-  const row = (yield* q.one(
-    q.orm
-      .select()
-      .from(linearTurn)
-      .where(
-        or(
-          eq(linearTurn.eventKey, input.eventKey),
-          sql`${linearTurn.activityId} = ${input.activityId}`,
-        ),
-      ),
-  ))!;
-  if (row.sessionId !== input.sessionId)
-    throw new Error("Linear activity belongs to another session");
-  if (!row.actorId && input.actorId) {
-    yield* q.exec(
-      q.orm
-        .update(linearTurn)
-        .set({ actorId: input.actorId })
-        .where(eq(linearTurn.eventKey, row.eventKey)),
-    );
-    row.actorId = input.actorId;
-  }
-  return mapTurn(row);
-}
-
-export async function recordLinearTurn(
-  store: Db,
-  input: LinearTurnInput,
-): Promise<StoredLinearTurn> {
-  return store.transaction((q) => recordLinearTurnSteps(q, input));
-}
-
 export function* listPendingLinearTurnsSteps(q: Q, sessionId: string): Steps<StoredLinearTurn[]> {
   const { linearTurn } = q.t;
   const rows = yield* q.all(
@@ -397,15 +283,6 @@ export function* applyLinearTurnsSteps(
           ),
         ),
     );
-}
-
-export async function applyLinearTurns(
-  store: Db,
-  sessionId: string,
-  eventKeys: readonly string[],
-  itemId: string,
-): Promise<void> {
-  await store.transaction((q) => applyLinearTurnsSteps(q, sessionId, eventKeys, itemId));
 }
 
 export function* getLinearSessionGenerationSteps(q: Q, sessionId: string): Steps<number> {

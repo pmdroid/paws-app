@@ -232,7 +232,6 @@ test("an option answered in Paws restarts the item once", async () => {
         questionId: question.id,
         answer: "Add script alias",
         answeredBy: "paws:user-1",
-        answeredByName: "Sam",
       }),
     ).toBe("rejected");
     expect(await resumes(db)).toEqual(restarted);
@@ -284,7 +283,6 @@ test("two people answering at once answer the question once", async () => {
         questionId: question.id,
         answer,
         answeredBy,
-        answeredByName: answeredBy,
       });
     const outcomes = await Promise.all([
       send(OPTIONS[1]!, "paws:user-1"),

@@ -46,12 +46,8 @@ function* outdatedAgentSteps(q: Q, vm: IssueVm): Steps<Outdated> {
   return null;
 }
 
-export async function deleteWithDeadline(
-  driver: IssueVmDriver,
-  vm: IssueVm,
-  deleteMs = ISSUE_VM_DELETE_MS,
-) {
-  const signal = AbortSignal.timeout(deleteMs);
+export async function deleteWithDeadline(driver: IssueVmDriver, vm: IssueVm) {
+  const signal = AbortSignal.timeout(ISSUE_VM_DELETE_MS);
   try {
     await untilAborted(signal, () =>
       driver.delete(vm.id, { generation: vm.generation, providerState: vm.providerState, signal }),
@@ -68,15 +64,9 @@ export function createIssueVmDeleter(
   options: {
     drivers: IssueVmDrivers;
     now?: () => number;
-    deleteMs?: number;
-    retryMs?: number;
-    slowRetryMs?: number;
   },
 ): IssueVmDeleter {
   const now = options.now ?? Date.now;
-  const deleteMs = options.deleteMs ?? ISSUE_VM_DELETE_MS;
-  const retryMs = options.retryMs ?? ISSUE_VM_DELETE_RETRY_MS;
-  const slowRetryMs = options.slowRetryMs ?? ISSUE_VM_DELETE_SLOW_RETRY_MS;
 
   const move = (vm: IssueVm, set: IssueVmMove, at: number) =>
     store.transaction(function* (q) {
@@ -93,13 +83,20 @@ export function createIssueVmDeleter(
   async function attempt(vm: IssueVm) {
     const driver = driverFor(vm);
     if (!driver) {
-      await move(vm, { failure: missing(vm), deadlineAt: now() + retryMs }, now());
+      await move(vm, { failure: missing(vm), deadlineAt: now() + ISSUE_VM_DELETE_RETRY_MS }, now());
       return;
     }
-    if (!(await move(vm, { deadlineAt: now() + deleteMs + retryMs }, now()))) return;
+    if (
+      !(await move(
+        vm,
+        { deadlineAt: now() + ISSUE_VM_DELETE_MS + ISSUE_VM_DELETE_RETRY_MS },
+        now(),
+      ))
+    )
+      return;
     const begun = { ...vm, generation: vm.generation + 1 };
     try {
-      await deleteWithDeadline(driver, begun, deleteMs);
+      await deleteWithDeadline(driver, begun);
     } catch (error) {
       const failure = errorText(error).slice(0, MAX_FAILURE);
       const at = now();
@@ -111,7 +108,7 @@ export function createIssueVmDeleter(
       const set: IssueVmMove = {
         failure,
         deleteFailures,
-        deadlineAt: at + (stuck ? slowRetryMs : retryMs),
+        deadlineAt: at + (stuck ? ISSUE_VM_DELETE_SLOW_RETRY_MS : ISSUE_VM_DELETE_RETRY_MS),
         ...(stuck && (vm.releasedAt ?? null) === null ? { releasedAt: at } : {}),
       };
       if (await move(begun, set, at))

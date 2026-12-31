@@ -167,10 +167,6 @@
   margin-left: 6px;
   cursor: pointer;
 }
-.op-table-wrap {
-  max-width: 100%;
-  overflow-x: auto;
-}
 .op-table {
   width: 100%;
   white-space: nowrap;
@@ -330,9 +326,6 @@
   border-left: var(--hair);
   padding-left: clamp(18px, 2.3vw, 44px);
   overflow-wrap: anywhere;
-}
-.op-actions {
-  margin: 16px 0;
 }
 .op-session {
   display: grid;
@@ -583,7 +576,7 @@
   font-size: var(--t-meta);
   color: var(--g7);
 }
-.op-page :where(.line, .op-actions) svg {
+.op-page :where(.line) svg {
   width: 16px;
   height: 16px;
   flex: none;
@@ -631,9 +624,6 @@
 .op-page .op-table thead tr,
 .op-page .op-table tbody tr {
   border: 0;
-}
-.op-page .op-table-wrap {
-  max-width: 100%;
 }
 .op-page .op-table td small {
   white-space: normal;
@@ -991,7 +981,6 @@
 .op-runners .op-summary dd {
   line-height: 18px;
 }
-.op-runners .op-actions:empty,
 .op-runners .runner-actions:empty {
   display: none;
 }

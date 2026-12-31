@@ -24,21 +24,17 @@ export function runnerOnline(runner: SeenRunner, now: number): boolean {
   return runner.status !== "revoked" && seen !== undefined && now - seen <= RUNNER_OFFLINE_MS;
 }
 
-export function createRunnerPresence(
-  changed: (presence: RunnerPresence | null) => void,
-  fetchImpl: (path: string, init: RequestInit) => Promise<Response> = (path, init) =>
-    fetch(path, init),
-) {
+export function createRunnerPresence(changed: (presence: RunnerPresence | null) => void) {
   let token = 0;
   return {
     reset() {
       token++;
       changed(null);
     },
-    async refresh(now: () => number = Date.now) {
+    async refresh() {
       const at = ++token;
       try {
-        const response = await fetchImpl("/api/runners", {
+        const response = await fetch("/api/runners", {
           cache: "no-store",
           headers: { Accept: "application/json" },
         });
@@ -49,7 +45,7 @@ export function createRunnerPresence(
         const { runners } = (await response.json()) as { runners: Runner[] };
         if (at !== token) return;
         const known = runners.filter((runner) => runner.status !== "revoked");
-        const time = now();
+        const time = Date.now();
         const online = known.filter((runner) => runnerOnline(runner, time)).length;
         const rows = known.map((runner) => {
           const state = runnerState(runner, time);

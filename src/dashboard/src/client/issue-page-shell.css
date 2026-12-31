@@ -56,9 +56,6 @@
 .issue-layout .issue-code {
   display: none;
 }
-.issue-layout .issue-detail-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-}
 .issue-layout #issue-rail-toggle {
   margin-inline-start: auto;
 }
@@ -128,18 +125,6 @@
   font-weight: 500;
 }
 
-/* The summary slot carries the work's origin line and the time and cost meter. */
-.issue-layout .issue-summary {
-  color: var(--g7);
-  font-size: var(--t-meta);
-}
-.issue-layout .issue-summary:not(:has(> :not([hidden]))) {
-  display: none;
-}
-.issue-layout .issue-summary .issue-origin {
-  margin-top: var(--s-2);
-}
-
 /* Stage strip: hairlines above and below, 38px items, the current one underlined in the accent. */
 .issue-layout .issue-vm-stages {
   display: flex;
@@ -151,9 +136,6 @@
   border-block: 1px solid var(--g3);
   color: var(--g7);
   list-style: none;
-}
-.issue-layout .issue-summary:has(> :not([hidden])) + .issue-steps .issue-vm-stages {
-  margin-top: 0;
 }
 .issue-layout .issue-vm-stages > li {
   display: flex;
@@ -243,16 +225,6 @@
   margin: 0;
   text-align: right;
 }
-.issue-layout .issue-diffstat {
-  margin: 0;
-  font: var(--t-meta) / 1.65 var(--font-mono);
-}
-.issue-layout .issue-diffstat [data-diff="add"] {
-  color: var(--ok);
-}
-.issue-layout .issue-diffstat [data-diff="del"] {
-  color: var(--bad);
-}
 
 /* Agent transcript heading row and its Full transcript button. */
 .issue-layout .issue-transcript-title {
@@ -339,12 +311,6 @@
   .ds-topbar #issue-view-toggle {
     padding-inline: 5px;
   }
-}
-.issue-layout .issue-decision-link {
-  color: var(--wait-text);
-}
-.issue-layout .issue-decision-link:hover {
-  text-decoration: underline;
 }
 
 .issue-layout .issue-intro {
@@ -447,27 +413,6 @@
 .issue-layout[data-issue-status="done"] .issue-status {
   color: var(--ok-text);
 }
-.issue-layout a.issue-decision-link {
-  text-decoration: none;
-}
-.issue-layout .issue-detail-toggle {
-  display: inline-flex;
-  align-items: center;
-  color: var(--g7);
-  border-radius: var(--radius-s);
-  font: 500 var(--t-body) var(--font-sans);
-  cursor: pointer;
-  height: 28px;
-  padding: 0;
-  gap: 6px;
-  background: none;
-  border: none;
-  box-shadow: none;
-}
-.issue-layout .issue-detail-toggle:hover {
-  background: none;
-  color: var(--g9);
-}
 .issue-layout #issue-request-toggle {
   position: relative;
   margin-left: 6px;
@@ -489,9 +434,6 @@
     .issue-summary:has(> .issue-meter:not([open])):not(:has(.issue-origin))
   ) {
   display: none;
-}
-.issue-layout .issue-summary .issue-meter[open] {
-  margin-top: 0;
 }
 .issue-layout .issue-conversation .issue-transcript-title {
   font-size: 16px;
@@ -604,10 +546,6 @@ body:has(.issue-dialog[open]) {
     margin-top: 10px;
     gap: 14px;
     font-size: var(--t-meta);
-  }
-  .issue-layout .issue-detail-toggle {
-    font-size: var(--t-meta);
-    min-height: 28px;
   }
   .issue-headline:has(#execution-controls:not([hidden])) {
     flex-wrap: wrap;

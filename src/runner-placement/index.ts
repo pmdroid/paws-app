@@ -39,8 +39,6 @@ export type EligibleRunner = {
   ownerId: string;
   isolation: string;
   quotaState: string;
-  cooldownUntil: number;
-  virtualFinish: number;
   lastUsedAt: number;
   resolvedModel: string | null;
   eligible: boolean;

@@ -402,7 +402,6 @@ export async function createNetworkSetup(options: {
       trust: deployment.PAWS_RUNNER_CA_PATH ? "Installed CA" : "System roots",
       activeRunner: source.PAWS_RUNNER_ENROLLMENT_URL ?? dynamicRunner,
       activeWebhook: externalEnabled ? external : online ? (active?.origin ?? null) : null,
-      webhookPort: source.PAWS_WEBHOOK_PORT ? Number(source.PAWS_WEBHOOK_PORT) : null,
       runnerManaged,
       webhookManaged,
       restart: started.revision !== state.revision,

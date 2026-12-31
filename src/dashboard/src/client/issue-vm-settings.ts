@@ -504,10 +504,10 @@ export function createIssueVmSettings() {
     }`;
   };
 
-  const vmSizeLines = (id: string, label = "") => {
+  const vmSizeLines = (id: string) => {
     const size = spend && usualSize(spend, id);
     return size && size.hourlyUsd !== null
-      ? `<p>${label ? `${esc(label)} ` : ""}${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
+      ? `<p>${catalogSize(size)}</p><p>${perHour(size.hourlyUsd)}</p>`
       : "";
   };
   const orderRow = () => {

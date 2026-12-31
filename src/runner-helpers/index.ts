@@ -100,7 +100,7 @@ export class HelperFencedError extends Error {
 }
 export class RunnerHelperBusyError extends Error {
   override readonly name = "RunnerHelperBusyError";
-  constructor(readonly heldRunnerId?: string) {
+  constructor() {
     super("Runner is busy");
   }
 }

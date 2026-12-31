@@ -514,7 +514,6 @@ export async function askAboutSlowCi(
   itemId: string,
   input: { checks: string; now: number },
 ): Promise<boolean> {
-  // Invariant: The read and the ask stay in one synchronous pass on SQLite, as before.
   return await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId);
     if (!item || item.cancelRequested || item.state !== "merge_queue") return false;

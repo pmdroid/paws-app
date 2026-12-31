@@ -37,8 +37,7 @@
   overflow: hidden;
   isolation: isolate;
 }
-.guide-rail:after,
-.guide-scene {
+.guide-rail:after {
   content: "";
   position: absolute;
   bottom: 0;
@@ -48,14 +47,10 @@
 
   z-index: -1;
 }
-.guide-rail:has(.guide-scene):after {
-  content: none;
-}
 .guide-rail:after {
   background: url("./onboarding.svg") center/cover;
 }
-.dark .guide-rail:after,
-.dark .guide-scene {
+.dark .guide-rail:after {
   filter: brightness(0.76) saturate(0.85);
 }
 .guide-brand,
@@ -299,8 +294,7 @@
   margin-bottom: 8px;
 }
 @media (max-height: 700px) {
-  .guide-rail:after,
-  .guide-scene {
+  .guide-rail:after {
     opacity: 0.5;
     transform: translateY(40%);
   }
@@ -361,8 +355,7 @@
   }
   .guide-step i svg,
   .guide-step:before,
-  .guide-rail:after,
-  .guide-scene {
+  .guide-rail:after {
     display: none;
   }
   .guide-step:not(:disabled) i {
@@ -550,20 +543,6 @@
   font-size: 15px;
   font-weight: 600;
   margin: 0;
-}
-.guide-runner {
-  display: grid;
-  gap: 6px;
-  margin-top: 18px;
-  font-size: 14px;
-  font-weight: 550;
-}
-.guide-runner select {
-  background: var(--g0);
-  padding: 8px 12px;
-  border: 1px solid var(--g4);
-  border-radius: 7px;
-  font-weight: 400;
 }
 @media (min-width: 761px) {
   .guide-rail:has(.guide-step:nth-child(7)) .guide-step {

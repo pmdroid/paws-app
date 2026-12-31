@@ -45,7 +45,6 @@ export type Asked = { status: "asked" | "queued"; question: StoredQuestion };
 
 export type QuestionReply = {
   sessionId: string;
-  expectedQuestionId?: string;
   deliveryId: string;
   body: string;
   answeredBy: string;
@@ -141,11 +140,7 @@ export function* answerSteps(
   if (yield* questionReplyConsumedSteps(q, reply.sessionId, reply.deliveryId))
     return { status: "duplicate" };
   const open = yield* findOpenQuestionSteps(q, reply.sessionId);
-  if (
-    open === null ||
-    (reply.expectedQuestionId !== undefined && open.id !== reply.expectedQuestionId)
-  )
-    return { status: "unasked" };
+  if (open === null) return { status: "unasked" };
   const answered = yield* answerQuestionSteps(q, open.id, {
     answer: selectedOption(open.options, reply.body) ?? reply.body,
     answeredBy: reply.answeredBy,

@@ -113,7 +113,6 @@ export type IssueVmDriver = {
 };
 
 export type IssueVmRequest = {
-  registry?: import("../config").VmRegistry;
   workspaceId: string;
   itemId: string;
   memberUserId: string;

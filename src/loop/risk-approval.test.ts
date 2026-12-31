@@ -1303,29 +1303,6 @@ test("only an admin or who started this piece decides, not who started the work 
   expect(await exactly(db, heads.s)).toBe("approved");
 });
 
-test("a listed answerer's tracker reply never approves outside work", async () => {
-  const { db, question } = await mcpAsked();
-  await db.run((q) =>
-    q.exec(
-      q.orm
-        .update(q.t.linkAsk)
-        .set({ answerers: [ada] })
-        .where(eq(q.t.linkAsk.questionId, question.id)),
-    ),
-  );
-  const reply = await decideLinkAsk(db, {
-    questionId: question.id,
-    decision: "approve",
-    note: null,
-    answeredBy: ada,
-    actor: starter,
-    eventKey: "reply",
-    now: NOW + 100,
-  });
-  expect(reply).toBe("forbidden");
-  expect(await approval(db, heads.s)).toBe("missing");
-});
-
 test("more sources than the step limit don't hold ordinary work", async () => {
   const wide = await derived("ROOT");
   for (let i = 0; i < 33; i++) {

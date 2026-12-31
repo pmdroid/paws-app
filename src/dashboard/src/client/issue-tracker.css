@@ -256,26 +256,3 @@
     padding-right: 4px;
   }
 }
-.issue-review .review-play {
-  color: var(--accent-fg);
-  gap: 6px;
-}
-.issue-review .review-play svg {
-  fill: currentColor;
-  width: 12px;
-  height: 12px;
-}
-@media (max-width: 390px) {
-  .issue-review .review-pages:has(.review-play) {
-    gap: 2px;
-  }
-  .issue-review .review-pages:has(.review-play) :is(a, button) {
-    padding-inline: 5px;
-    white-space: nowrap;
-  }
-}
-@media (max-width: 319px), (min-width: 831px) and (max-width: 950px) {
-  .issue-review .review-play span {
-    display: none;
-  }
-}

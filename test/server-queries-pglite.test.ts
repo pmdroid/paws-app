@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   distinctWorkspaceRepositoriesSteps,
-  enabledRunnerIdsSteps,
   firstWorkspaceIdSteps,
   listWorkspaceIdsSteps,
   oldestWorkspaceNameSteps,
@@ -60,7 +59,7 @@ describePglite((open) => {
     }
   });
 
-  test("repository and runner reads", async () => {
+  test("repository reads", async () => {
     const { db, close } = await open();
     try {
       await withoutForeignKeys(db);
@@ -76,71 +75,6 @@ describePglite((open) => {
         "acme/a",
         "acme/b",
       ]);
-      const runner =
-        (id: string, name: string, status = "active") =>
-        (q: Q) =>
-          q.orm
-            .insert(q.t.runner)
-            .values({ id, workspaceId: "w1", ownerUserId: "ada", name, status, createdAt: 0 });
-      await seed(
-        db,
-        runner("r1", "beta"),
-        runner("r2", "alpha"),
-        runner("r3", "gamma"),
-        runner("r4", "paused", "paused"),
-        (q) =>
-          q.orm.insert(q.t.runner).values({
-            id: "r5",
-            workspaceId: "w1",
-            ownerUserId: "ada",
-            name: "revoked",
-            status: "active",
-            revokedAt: 1,
-            createdAt: 0,
-          }),
-        (q) =>
-          q.orm
-            .insert(q.t.workspaceUser)
-            .values({ id: "ada", githubId: 1, name: "Ada", email: "a@x" }),
-        (q) => q.orm.insert(q.t.runnerAgentPolicy).values({ runnerId: "r1", agent: "codex" }),
-        (q) =>
-          q.orm.insert(q.t.agentAccount).values([
-            {
-              id: "a1",
-              workspaceId: "w1",
-              agent: "codex",
-              label: "on",
-              createdAt: 0,
-              updatedAt: 0,
-            },
-            {
-              id: "a3",
-              workspaceId: "w1",
-              agent: "codex",
-              label: "off",
-              enabled: 0,
-              createdAt: 0,
-              updatedAt: 0,
-            },
-          ]),
-        (q) =>
-          q.orm.insert(q.t.agentAccountBinding).values(
-            [
-              ["b1", "a1", "r1"],
-              ["b3", "a3", "r3"],
-            ].map(([id, accountId, runnerId]) => ({
-              id: id!,
-              workspaceId: "w1",
-              accountId: accountId!,
-              agent: "codex",
-              runnerId: runnerId!,
-              quotaScope: "account",
-              createdAt: 0,
-            })),
-          ),
-      );
-      const enabled = await db.run((q) => enabledRunnerIdsSteps(q));
-      expect(enabled.map((row) => row.id).sort()).toEqual(["r1", "r2", "r3"]);
     } finally {
       await close();
     }

@@ -12,7 +12,6 @@ import {
   insertQueuedItem,
   putWorkspaceUser,
   recordLinearInstallation,
-  revokeLinearInstallation,
   getLinearSessionAccess,
   syncWorkspaceMember,
   saveCheckpoint,
@@ -22,6 +21,7 @@ import { createRunnerPlacement, type PlacementRequest } from "../../src/runner-p
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../../src/workspace";
 import type { RunnerResult } from "../../src/runner-protocol";
 import { and, count, eq, ne, isNotNull, sql } from "drizzle-orm";
+import { revokeLinearApp } from "../linear-access";
 import { offerFixtureModels, seed } from "../pglite-fixtures";
 import { tempStore } from "../pglite";
 
@@ -518,12 +518,7 @@ export async function probeRunnerPlacement(
     observe("Provider observations and attributed execution usage persist", true, {
       persisted: true,
     });
-    await revokeLinearInstallation(db, {
-      eventKey: "placement-revocation",
-      organizationId: "org",
-      oauthClientId: "app-client",
-      createdAtMs: ++installationObservation,
-    });
+    await revokeLinearApp(db, { organizationId: "org", oauthClientId: "app-client" });
     await assert.rejects(ids(), /Runner (?:task|session authority) is unavailable/);
     assert.equal(await getLinearSessionAccess(db, "session"), "revoked");
     observe("App revocation fences selection", true, {

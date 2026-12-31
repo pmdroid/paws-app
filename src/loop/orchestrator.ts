@@ -20,7 +20,7 @@ import {
   type ProfileRole,
   usesKeySteps,
 } from "./item-reads";
-import { itemOwnerScopeSteps, type RunnerPlacement } from "../runner-placement";
+import { itemOwnerScopeSteps } from "../runner-placement";
 import {
   pendingRestartHandoffSteps,
   type CloseoutWait,
@@ -319,7 +319,6 @@ import {
 } from "../acp";
 import {
   DEFAULT_QUEUE_START_TIMEOUT_HOURS,
-  REVIEW_WAIT_MAX_SECONDS,
   loadSettings,
   storedExperimental,
   effectiveItemLimits,
@@ -1056,7 +1055,6 @@ export type OrchestratorOptions = {
   remoteExecution?: {
     dispatchOnAssignment?: boolean;
     cancelItem?(itemId: string): Promise<void>;
-    slotFree?(): Promise<boolean>;
     agentForItem(
       itemId: string,
       onDispatch?: (q: Q, runId: string, runnerName: string) => Steps<void>,
@@ -1075,7 +1073,7 @@ export type OrchestratorOptions = {
   admission?: ItemAdmission;
   journal?: (line: string) => void;
   scheduling?: () => Promise<Pick<SchedulerOptions, "ownerCap">>;
-  /* Invariant: Whether the item's owner has a runner they may use for this agent. False keeps a queued item out of the slot line and its start timeout. Null when it cannot tell. SQLite only. */
+  /* Invariant: Whether the item's owner has a runner they may use for this agent. False keeps a queued item out of the slot line and its start timeout. Null when it cannot tell. */
   ownerHasRunner?: (
     q: Q,
     itemId: string,
@@ -1109,8 +1107,6 @@ export type OrchestratorOptions = {
     now: number,
     repository?: RepositoryBinding,
   ) => Steps<ItemRunnerVerdictsOutcome | null>;
-  /* Why: Waiting checks can move to another runner they fit on. */
-  runnerPlacement?: Pick<RunnerPlacement, "previewSteps">;
   onRunnerHostRefusals?: (refusals: readonly RunnerHostRefusal[], now: number) => void;
   issueVm?: (
     q: Q,
@@ -1197,11 +1193,9 @@ export class Orchestrator {
   private readonly runStartHeads = new Map<string, string>();
   private releasingBlocks: Promise<void> | null = null;
   private readonly live = new Map<string, LiveOperation>();
-  private readonly stopEvents = new Map<string, Promise<void>>();
   private readonly sessionEvents = new Map<string, Promise<void | boolean>>();
   private executionPass: Promise<void> | null = null;
   private executionAgain = false;
-  private readonly heldFlushes = new Set<ReturnType<typeof setTimeout>>();
   private readonly handMergeSweep: HandMergeSweep = { after: null, journaled: new Map() };
   private readonly leasedJobs = new Map<string, Job>();
   private readonly jobContexts = new Map<string, JobContext>();
@@ -1336,14 +1330,11 @@ export class Orchestrator {
     const owned = [...this.live.values()];
     for (const live of owned) live.controller.abort(new PawsShutdown());
     const joined = await Promise.allSettled([...owned.map((live) => live.done)]);
-    for (const held of this.heldFlushes) clearTimeout(held);
-    this.heldFlushes.clear();
     await this.flushPosts();
     await Promise.allSettled([
       ...(this.executionPass === null ? [] : [this.executionPass]),
       ...this.repositoryPasses,
       ...this.sessionEvents.values(),
-      ...this.stopEvents.values(),
     ]);
     await this.flushPosts();
     if ((await this.store.run((q) => listBlockedConversationsSteps(q))).length > 0)
@@ -2514,14 +2505,10 @@ export class Orchestrator {
     }
   }
 
-  private async holdForRunnerSetup(
-    item: WorkItemRecord,
-    need: RunnerSetupNeed,
-    handoff?: string,
-  ): Promise<boolean> {
+  private async holdForRunnerSetup(item: WorkItemRecord, need: RunnerSetupNeed): Promise<boolean> {
     const now = this.now();
     const held = await this.store.transaction((q) =>
-      this.holdForRunnerSetupSteps(q, item, need, now, handoff),
+      this.holdForRunnerSetupSteps(q, item, need, now),
     );
     if (held) emitJobReady(this.store);
     return held;
@@ -2584,7 +2571,6 @@ export class Orchestrator {
     item: WorkItemRecord,
     need: RunnerSetupNeed,
     now: number,
-    handoff = "Retry runner setup.",
   ): Steps<boolean> {
     const current = yield* getWorkItemSteps(q, item.id);
     if (
@@ -2598,7 +2584,11 @@ export class Orchestrator {
       if (run && (run.status === "active" || run.status === "provisioning"))
         yield* markRunSteps(q, run.id, "lost", now);
     }
-    yield* restartSteps(q, current, { reason: "follow_up", body: handoff, now });
+    yield* restartSteps(q, current, {
+      reason: "follow_up",
+      body: "Retry runner setup.",
+      now,
+    });
     yield* this.recordRunnerSetupHoldSteps(q, current, need, now, current.currentRunId);
     return true;
   }
@@ -9602,7 +9592,6 @@ export class Orchestrator {
   private async noteRunnerSetup(
     itemIds: readonly string[],
     missingAccounts: ReadonlyMap<string, AgentSignInNeed>,
-    handoff?: string,
   ): Promise<void> {
     const now = this.now();
     for (const id of itemIds) {
@@ -9615,7 +9604,7 @@ export class Orchestrator {
         continue;
       }
       if (missing && item.state === "running") {
-        await this.holdForRunnerSetup(item, missing, handoff);
+        await this.holdForRunnerSetup(item, missing);
         continue;
       }
       if (item.state !== "queued") continue;
@@ -10680,7 +10669,6 @@ export class Orchestrator {
   }
 
   private async beginLive(itemId: string, key: string) {
-    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
     if (this.live.has(key)) await this.releaseStaleOperations([key]);
     if (this.live.has(key)) throw new Error("Run already has an owned live operation");
     const authority = this.jobContexts.get(itemId);
@@ -10692,7 +10680,6 @@ export class Orchestrator {
     const live: LiveOperation = {
       itemId,
       authority,
-      version: item?.version ?? 0,
       controller,
       progress: null as string | null,
       done: new Promise<void>((resolve) => {
@@ -10954,11 +10941,10 @@ export class Orchestrator {
     return await this.store.run((q) => itemDelegationIssueIdSteps(q, item.id));
   }
 
-  private async flush(signal?: AbortSignal, session?: string | null): Promise<void> {
+  private async flush(signal?: AbortSignal): Promise<void> {
     await this.flushPosts();
     const claimed = new Set<number>();
-    const needed = (row: OutboxRow) =>
-      session ? row.orderingKey === session : claimed.has(row.id);
+    const needed = (row: OutboxRow) => claimed.has(row.id);
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), this.options.outboxWaitMs ?? OUTBOX_WAIT_MS);
     const stop = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
@@ -11354,8 +11340,6 @@ export class Orchestrator {
     questionId: string;
     answer: string;
     answeredBy: string;
-    answeredByName: string;
-    note?: string;
   }): Promise<"answered" | "rejected"> {
     const waiting = async () => {
       if (this.shuttingDown) return null;
@@ -13063,8 +13047,7 @@ export class Orchestrator {
       admissionProfilesSteps: (q, item, onBlocked) =>
         this.admissionProfilesSteps(q, item, onBlocked),
       readRepositoryAdmission: (item) => this.readRepositoryAdmission(item),
-      noteRunnerSetup: (itemIds, missing, handoff) =>
-        this.noteRunnerSetup(itemIds, missing, handoff),
+      noteRunnerSetup: (itemIds, missing) => this.noteRunnerSetup(itemIds, missing),
     };
   }
 
@@ -13125,7 +13108,6 @@ export function attachOrchestrator(options: OrchestratorOptions): Orchestrator {
 type LiveOperation = {
   itemId: string;
   authority: JobContext | undefined;
-  version: number;
   controller: AbortController;
   progress: string | null;
   refreshCloseout?: () => Promise<void>;
@@ -13328,7 +13310,6 @@ function feedbackWaitOf(wait: CommentWait): PullFeedbackWait {
   return {
     quietMs: wait.quietSeconds * 1000,
     maxMs: wait.maxWaitSeconds * 1000,
-    reviewMaxMs: REVIEW_WAIT_MAX_SECONDS * 1000,
   };
 }
 

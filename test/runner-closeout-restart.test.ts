@@ -8,7 +8,7 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
-import { and, count, eq, isNotNull } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { git, type AcpEvent, type RunAgentOptions } from "../src/acp";
 import { PawsShutdown, RunnerCapacityWait } from "../src/core";
 import {
@@ -266,12 +266,12 @@ async function fixture(
       events.push(event);
     },
   });
-  const checks = (signal: AbortSignal, commit = head): RunAgentOptions => ({
+  const checks = (signal: AbortSignal): RunAgentOptions => ({
     ...common(signal),
     role: "implementer",
-    runId: `checks-item-${commit.slice(0, 7)}-1`,
+    runId: `checks-item-${head.slice(0, 7)}-1`,
     profile: { agent: "claude", model: null },
-    prompt: `Run the Closeout checks at ${commit}.`,
+    prompt: `Run the Closeout checks at ${head}.`,
     mainSha: base,
     networkGit: async (args) => {
       const target = args.at(-1)!;
@@ -337,22 +337,6 @@ async function fixture(
     until,
     commandCount,
     consumed,
-    cancelAcknowledged: async () =>
-      (
-        await db.run((q) =>
-          q.all(
-            q.orm
-              .select({ id: q.t.runnerCommand.id })
-              .from(q.t.runnerCommand)
-              .where(
-                and(
-                  eq(q.t.runnerCommand.kind, "cancel"),
-                  isNotNull(q.t.runnerCommand.acknowledgedAt),
-                ),
-              ),
-          ),
-        )
-      ).length > 0,
     get db() {
       return db;
     },
@@ -646,33 +630,6 @@ test("a delivered Closeout result has only one backend importer", async () => {
     }
     expect(await ended(f)).not.toBeNull();
     expect(f.placed).toHaveLength(1);
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
-test("a kept Closeout command for another head is cancelled and the checks are placed again", async () => {
-  const f = await fixture();
-  try {
-    const stale = await shutDownMidCommand(f, (signal) => f.checks(signal, "b".repeat(40)));
-    await restartWithRunnerHolding(f);
-
-    const attempt = () =>
-      followTurn(f.services.backend, f.item.id)(f.checks(new AbortController().signal));
-    const resumed = attempt().catch(async (error: unknown) => {
-      if (!(error instanceof RunnerCapacityWait)) throw error;
-      await f.until(() => f.cancelAcknowledged());
-      return attempt();
-    });
-    await f.until(() => f.placed.length === 2);
-    expect(await f.commandCount("cancel")).toBe(1);
-    const placed = f.placed[1]!;
-    expect(placed.type === "run" ? placed.prompt : undefined).toBe(
-      `Run the Closeout checks at ${f.head}.`,
-    );
-    expect(placed.generation).toBe(stale.generation + 1);
-    await f.finish(placed, { candidateSha: f.head, closeoutReport: REPORT });
-    expect(await resumed).toMatchObject({ closeoutReport: REPORT });
   } finally {
     await f.close();
   }

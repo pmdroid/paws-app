@@ -23,8 +23,6 @@ export function* eligibleRunnerRowsSteps(
         revokedAt: r.revokedAt,
         isolation: r.isolation,
         quotaState: sql<string>`COALESCE(${a.quotaState}, 'ok')`,
-        cooldownUntil: sql<number>`COALESCE(${a.cooldownUntil}, 0)`.mapWith(Number),
-        virtualFinish: sql<number>`COALESCE(${a.virtualFinish}, 0)`.mapWith(Number),
         lastUsedAt: sql<number>`COALESCE(${a.lastUsedAt}, 0)`.mapWith(Number),
         resolvedModel: a.resolvedModel,
       })

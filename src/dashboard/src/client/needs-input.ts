@@ -8,10 +8,7 @@ import {
 import { journalCaught } from "../journal";
 import { WORKFLOWS_API_PATH, type WorkflowsWaitingResponse } from "../workflows";
 
-export function createNeedsInput(
-  changed?: (list: NeedsInputResponse | null) => void,
-  fetchImpl: (url: URL, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
-) {
+export function createNeedsInput(changed?: (list: NeedsInputResponse | null) => void) {
   const saving = new Set<string>();
   let token = 0;
   let current: NeedsInputResponse | null = null;
@@ -30,7 +27,7 @@ export function createNeedsInput(
         const url = new URL(NEEDS_INPUT_API_PATH + "/seen", engine);
         url.searchParams.set("itemId", itemId);
         url.searchParams.set("endedAt", String(result.endedAt));
-        const response = await fetchImpl(url, {
+        const response = await fetch(url, {
           method: "POST",
           headers: { "x-paws-csrf": csrf },
           keepalive: true,
@@ -48,7 +45,7 @@ export function createNeedsInput(
     async refresh(engine: string) {
       const at = ++token;
       try {
-        const response = await fetchImpl(new URL(NEEDS_INPUT_API_PATH, engine), {
+        const response = await fetch(new URL(NEEDS_INPUT_API_PATH, engine), {
           cache: "no-store",
           headers: { Accept: "application/json" },
         });

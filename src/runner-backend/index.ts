@@ -303,7 +303,6 @@ export function createRemoteAgentRunner(options: {
     sha: string,
   ) => Promise<StoredCheckpoint | null>;
   now?: () => number;
-  mono?: () => number;
   pollIntervalMs?: number;
   silentRunMs?: number;
   hungRunMs?: number;
@@ -314,7 +313,7 @@ export function createRemoteAgentRunner(options: {
 }) {
   const { store, work, results, health } = options;
   const now = options.now ?? Date.now;
-  const mono = options.mono ?? systemClock.mono;
+  const { mono } = systemClock;
   const interval = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const lookMs = options.pollIntervalMs ?? LOOK_MS;
   const silentRunMs = options.silentRunMs ?? DEFAULT_SILENT_RUN_MS;
@@ -419,11 +418,8 @@ export function createRemoteAgentRunner(options: {
     }
     return null;
   }
-  /* Why: The open work a runner kept for the item. A Closeout review or check run passes its
-   * prompt, which names the heads it covers: it attaches only to the same command, and cancels
-   * other open work no attempt here is reading so it can be placed again.
-   */
-  async function attachedWork(itemId: string, closeoutPrompt?: string, readPrompt?: string) {
+  /* Why: The open work a runner kept for the item. */
+  async function attachedWork(itemId: string) {
     const runId = await store.run(function* (q) {
       const item = yield* getWorkItemSteps(q, itemId);
       return item && (yield* itemWorkRunSteps(q, item));
@@ -433,41 +429,24 @@ export function createRemoteAgentRunner(options: {
     if (!row) return undefined;
     const command = RunnerCommandSchema.parse(savedRunnerCommand(row.envelope));
     if (command.type !== "run") return undefined;
-    const sameCloseout =
-      command.prompt === closeoutPrompt ||
-      (command.githubRead === true &&
-        readPrompt !== undefined &&
-        command.prompt === `${closeoutPrompt}\n\n${readPrompt}`);
-    const stale = closeoutPrompt !== undefined && !sameCloseout;
     const acquired = await store.transaction(function* (q) {
-      const issuedAt = now();
       if (
         !(yield* reserveRunnerSlotSteps(q, {
           runId,
           runnerId: row.runnerId,
           instanceId,
-          now: issuedAt,
+          now: now(),
         }))
       )
         throw new RunnerCapacityWait([row.runnerId]);
       const current = yield* attachableRunnerWorkCommandSteps(q, runId, now());
-      const same =
+      if (
         current?.generation === row.generation &&
         Bun.deepEquals(current.ended, row.ended) &&
         (row.ended === null ||
-          (!stale && (yield* reopenPublishedRunnerWorkSteps(q, runId, row.generation, row.ended))));
-      if (same && !stale) return true;
-      if (same && !row.published)
-        yield* work.enqueueSteps(q, {
-          id: randomUUID(),
-          runnerId: row.runnerId,
-          workspaceId: row.workspaceId,
-          issuedAt,
-          expiresAt: issuedAt + 60_000,
-          type: "cancel",
-          runId,
-          generation: row.generation,
-        });
+          (yield* reopenPublishedRunnerWorkSteps(q, runId, row.generation, row.ended)))
+      )
+        return true;
       yield* releaseRunnerReservationSteps(q, runId, instanceId);
       return false;
     });
@@ -624,12 +603,7 @@ export function createRemoteAgentRunner(options: {
         const kept = (follows?.kept ?? {}) as Partial<KeptTurn>;
         const attached = input.prepareOnly
           ? undefined
-          : ((follows && (await followedWork(itemId, follows))) ??
-            (await attachedWork(
-              itemId,
-              closeoutWork ? input.prompt : undefined,
-              input.githubRead?.prompt,
-            )));
+          : ((follows && (await followedWork(itemId, follows))) ?? (await attachedWork(itemId)));
         const starting =
           attached || input.prepareOnly || !runId ? undefined : startPhase(input, runId);
         let phaseWrites: Promise<void> = Promise.resolve();

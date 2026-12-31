@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   auditWorkspaceAccess,
   consumeWorkspaceBootstrap,
-  changeLinearTeamAccess,
   bindWorkItemRepository,
   insertQueuedItem,
   putWorkspaceUser,
@@ -24,6 +23,7 @@ import {
   WORKSPACE_COOKIE,
   type WorkspaceAccess,
 } from "../../src/workspace";
+import { setLinearTeamAccess } from "../linear-access";
 import { tempStore } from "../pglite";
 
 export async function probeWorkspaceAuthorization(
@@ -538,16 +538,8 @@ export async function probeWorkspaceAuthorization(
       { status: demotedWrite.status },
     );
     await updateMember(ownerId, { role: "admin" });
-    await changeLinearTeamAccess(db, {
-      eventKey: "fixture-team-removal",
-      organizationId: "org",
-      oauthClientId: "client",
-      appUserId: "app",
-      createdAtMs: now + 1,
-      canAccessAllPublicTeams: true,
-      addedTeamIds: [],
-      removedTeamIds: ["team-a"],
-    });
+    const app = { organizationId: "org", oauthClientId: "client", appUserId: "app" };
+    await setLinearTeamAccess(db, { ...app, teamId: "team-a" }, 0);
     const withdrawn = (await (
       await fetch(`${origin}/api/issues`, { headers: headers(owner) })
     ).json()) as typeof ownerIssues;

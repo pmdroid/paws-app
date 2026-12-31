@@ -600,7 +600,6 @@ export type ProofContext = {
     questionId: string;
     answer: string;
     answeredBy: string;
-    answeredByName: string;
   }): Promise<"answered" | "rejected">;
   sendFromPaws(
     body: string,

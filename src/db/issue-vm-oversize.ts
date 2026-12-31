@@ -2,11 +2,9 @@ import { and, eq } from "drizzle-orm";
 import type { Q } from "./db";
 import type { issueVmOversize } from "./schema-pg/issue-vms";
 
-export function* listIssueVmOversizeSteps(q: Q, workspaceId: string, repository?: string) {
+export function* listIssueVmOversizeSteps(q: Q, workspaceId: string) {
   const table = q.t.issueVmOversize;
-  const scoped = eq(table.workspaceId, workspaceId);
-  const where = repository === undefined ? scoped : and(scoped, eq(table.repository, repository));
-  return yield* q.all(q.orm.select().from(table).where(where));
+  return yield* q.all(q.orm.select().from(table).where(eq(table.workspaceId, workspaceId)));
 }
 
 export function* upsertIssueVmOversizeSteps(q: Q, row: typeof issueVmOversize.$inferInsert) {

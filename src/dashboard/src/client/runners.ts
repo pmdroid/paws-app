@@ -580,7 +580,7 @@ function lineRailMarkup(
   const target = runner ?? line;
   const canPause = view.pauses && line.status !== "revoked";
   const controls = `<div class="row runner-actions">${canPause ? `<span class="op-toggle">${icon(target.status === "active" ? "Pause" : "Play")}${pauseMarkup(target, { manages: view.pauses, busy: view.busy })}</span>` : ""}${view.manages && target.status === "active" ? `<button class="btn" data-runner-status="draining" data-runner="${id}" data-focus="status:${id}:draining"${view.busy ? " disabled" : ""}>Drain</button>` : ""}</div>`;
-  const advanced = `<div class="row runner-actions">${copyMarkup(line.id)}${view.manages ? removeMarkup(line.id, "Disconnect this runner and stop accepting its work.", view.busy) : ""}</div>`;
+  const advanced = `<div class="row runner-actions">${copyMarkup(line.id)}${view.manages ? removeMarkup(line.id, view.busy) : ""}</div>`;
   // Why: The rail shows only VM hosts. Their issue VMs install the agents and runtimes, the host none, so a Software tab would stay empty.
   const tabs = ["Resources", "Access"];
   const active = view.tab ?? "Resources";
@@ -792,12 +792,12 @@ export function runnerActionsMarkup(
     runner.status !== "draining"
       ? `<button class="btn" data-runner-status="draining" data-runner="${id}" data-focus="status:${id}:draining"${disabled}>Drain</button>`
       : "";
-  return `${drain}${copy}${removeMarkup(runner.id, "Disconnect this runner and stop accepting its work.", state.busy)}`;
+  return `${drain}${copy}${removeMarkup(runner.id, state.busy)}`;
 }
 
-function removeMarkup(runnerId: string, effect: string, busy: boolean): string {
+function removeMarkup(runnerId: string, busy: boolean): string {
   const id = esc(runnerId);
-  return `<details data-details="revoke:${id}"><summary data-focus="revoke:${id}">Remove</summary><p>${effect}</p><button class="btn destructive" data-runner-status="revoked" data-runner="${id}" data-focus="status:${id}:revoked"${busy ? " disabled" : ""}>Remove runner</button></details>`;
+  return `<details data-details="revoke:${id}"><summary data-focus="revoke:${id}">Remove</summary><p>Disconnect this runner and stop accepting its work.</p><button class="btn destructive" data-runner-status="revoked" data-runner="${id}" data-focus="status:${id}:revoked"${busy ? " disabled" : ""}>Remove runner</button></details>`;
 }
 
 function copyMarkup(runnerId: string): string {
@@ -1141,7 +1141,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
     const expired = enrollment !== null && enrollment.expiresAt <= now;
     const command =
       enrollment?.config && !expired
-        ? `<p>Run this command on the Linux machine to enroll it as a workspace VM host.</p><pre class="mono" id="runner-enroll-command">${esc(hostEnrollmentCommand({ ...enrollment, config: enrollment.config }, false))}</pre><div class="between"><p class="muted">The token expires at ${esc(new Date(enrollment.expiresAt).toLocaleTimeString())} and works once.</p><button class="btn" data-runner-enroll-copy data-focus="enroll-copy">Copy command</button></div>`
+        ? `<p>Run this command on the Linux machine to enroll it as a workspace VM host.</p><pre class="mono" id="runner-enroll-command">${esc(hostEnrollmentCommand({ ...enrollment, config: enrollment.config }))}</pre><div class="between"><p class="muted">The token expires at ${esc(new Date(enrollment.expiresAt).toLocaleTimeString())} and works once.</p><button class="btn" data-runner-enroll-copy data-focus="enroll-copy">Copy command</button></div>`
         : enrollment && !expired
           ? '<p role="alert" class="err">Paws has no public HTTPS address for runners. Set PAWS_PUBLIC_URL and restart Paws.</p>'
           : expired
@@ -1152,17 +1152,12 @@ export function createRunners(report?: (value: ViewStatus) => void) {
     const body = `<form id="runner-enrollment" class="flex min-w-0 flex-col gap-3">${name}<p class="muted">Each repository asks for the size of its issue VMs in <code>.agents/paws.yaml</code>.</p>${submit}</form>${command}`;
     return `<dialog id="runner-add-dialog" aria-labelledby="runner-add-heading"><div class="dialog-body"><div class="between"><h2 id="runner-add-heading">Add a machine</h2><button class="btn" data-runner-add-close data-focus="add-close">Close</button></div>${alert}${KVM}${body}</div></dialog>`;
   }
-  async function api<T>(
-    path: string,
-    body?: unknown,
-    timeoutMs = 15_000,
-    method = "POST",
-  ): Promise<T> {
+  async function api<T>(path: string, body?: unknown): Promise<T> {
     if (!available) throw new Error("Connect to your Paws dashboard to see runners.");
     const response = await fetch(path, {
-      method: body === undefined ? "GET" : method,
+      method: body === undefined ? "GET" : "POST",
       cache: "no-store",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(15_000),
       headers:
         body === undefined
           ? {}
@@ -1666,7 +1661,7 @@ export function createRunners(report?: (value: ViewStatus) => void) {
     });
     root!.querySelector("[data-runner-enroll-copy]")?.addEventListener("click", () => {
       if (!enrollment?.config) return;
-      const value = hostEnrollmentCommand({ ...enrollment, config: enrollment.config }, false);
+      const value = hostEnrollmentCommand({ ...enrollment, config: enrollment.config });
       void Promise.resolve()
         .then(() => navigator.clipboard.writeText(value))
         .then(

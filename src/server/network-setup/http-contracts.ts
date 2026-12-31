@@ -28,7 +28,6 @@ const view = z.object({
   trust: z.string(),
   activeRunner: z.string().nullable(),
   activeWebhook: z.string().nullable(),
-  webhookPort: z.number().nullable(),
   runnerManaged: z.boolean(),
   webhookManaged: z.boolean(),
   restart: z.boolean(),

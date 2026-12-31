@@ -153,7 +153,7 @@ export function* applyCommandRowsSteps(
         if (!(yield* haltSteps(tx1, item, now))) throw new Error("Stop owner changed");
         yield* applyWorkItemEventSteps(tx1, item.id, "cancel", {
           now,
-          reason: said(options.cancelReason, lost) || undefined,
+          reason: lost || undefined,
         });
       });
     } catch (caughtError1) {
@@ -264,7 +264,6 @@ export function* applyCommandRowsSteps(
 }
 
 type CommandOptions = {
-  cancelReason?: string;
   keepPullRequest?: boolean;
   responseOnly?: boolean;
   closePullRequest?: { comment: string };

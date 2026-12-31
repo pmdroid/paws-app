@@ -70,7 +70,6 @@ async function setup() {
       questionId,
       answer: text,
       answeredBy: "human-1",
-      answeredByName: "Ada",
     });
   return { db, close, item, question, orchestrator, answer };
 }
@@ -267,7 +266,6 @@ test("a reply to the review wait question restarts the item that waits in the me
         questionId: asked.question.id,
         answer: "Ada reviews it tomorrow, use shorter names until then",
         answeredBy: "human-1",
-        answeredByName: "Ada",
       }),
     ).toBe("answered");
     expect((await getQuestion(db, asked.question.id))?.status).toBe("answered");

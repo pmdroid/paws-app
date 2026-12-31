@@ -27,7 +27,6 @@ type Status = {
   trust: string;
   activeRunner: string | null;
   activeWebhook: string | null;
-  webhookPort: number | null;
   runnerManaged: boolean;
   webhookManaged: boolean;
   restart: boolean;

@@ -14,19 +14,14 @@ function readSysctl(path: string): string | null {
   }
 }
 
-export function helperSandboxFailure(
-  account: { name: string; uid: number },
-  host: { exists?: (path: string) => boolean; read?: (path: string) => string | null } = {},
-): string | null {
-  const exists = host.exists ?? existsSync;
-  const read = host.read ?? readSysctl;
+export function helperSandboxFailure(account: { name: string; uid: number }): string | null {
   const failures: string[] = [];
   const manager = `user.slice/user-${account.uid}.slice/user@${account.uid}.service`;
-  if (![`/sys/fs/cgroup/${manager}`, `/sys/fs/cgroup/systemd/${manager}`].some(exists))
+  if (![`/sys/fs/cgroup/${manager}`, `/sys/fs/cgroup/systemd/${manager}`].some(existsSync))
     failures.push(
       `${account.name} has no running systemd user manager; run sudo loginctl enable-linger ${account.name}.`,
     );
-  const refusing = REFUSING_SYSCTLS.find(([path, value]) => read(path) === value);
+  const refusing = REFUSING_SYSCTLS.find(([path, value]) => readSysctl(path) === value);
   if (refusing)
     failures.push(
       `The kernel refuses unprivileged user namespaces (${refusing[0].slice("/proc/sys/".length).replaceAll("/", ".")}=${refusing[1]}).`,

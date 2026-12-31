@@ -237,12 +237,10 @@ function viewIssues(
   const selected = id ? list.issues.find((item) => item.id === id) : undefined;
   if (id && !selected)
     return `${pageHeading("issues")}<div class="empty">Issue not found. Choose an issue from the list.</div>${entityPicker(
-      "Issue",
       list.issues.map((item) => ({
         value: routeHref({ view: "issues", id: item.id }),
         label: `${item.id} · ${item.title}`,
       })),
-      "",
     )}`;
   if (selected) return issuePending();
 
@@ -478,10 +476,10 @@ function issueRow(
   );
 }
 
-function issueLinks(ids: readonly string[], separator = ""): string {
+function issueLinks(ids: readonly string[]): string {
   return ids
     .map((id) => `<a href="${routeHref({ view: "issues", id })}">${esc(id)}</a>`)
-    .join(separator);
+    .join(", ");
 }
 
 export function inboxConversation(snapshot: IssueDetailResponse, view: CloseoutView) {
@@ -1121,36 +1119,29 @@ function issueProperties(
   item: StatusItem,
   run: StatusRun | undefined,
   time: string | null,
-  layoutChecks?: string,
 ): string {
-  const layout = layoutChecks !== undefined;
   const pull = item.pr && safeHref(item.pr.url);
   const external = (url: string, label: string) =>
     `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`;
   const relations: [string, string][] = [];
-  if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
-  if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
+  if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks)]);
+  if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers)]);
   const links: [string, string][] = [];
   const source = sourceHref(item);
-  if (source && item.source && !layout)
-    links.push([esc(item.source.label), external(source, item.id)]);
-  if (pull && item.pr && !layout)
+  if (source && item.source) links.push([esc(item.source.label), external(source, item.id)]);
+  if (pull && item.pr)
     links.push([esc(codeHostLabel() ?? "Code host"), external(pull, `PR #${item.pr.number}`)]);
   const session = sessionLink(item);
   if (session) links.push(["Session", session]);
-  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties"${layout ? ' data-issue-slot="rail"' : ""}>
-    ${layoutChecks ?? ""}<h2>Properties</h2>${factList([
-      ...(layout
-        ? []
-        : [
-            [
-              "Status",
-              item.mergePhase === "ci"
-                ? waitingCiStatus()
-                : detailGlyph(item.state, true) +
-                  (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
-            ] as const,
-          ]),
+  return `<aside class="issue-rail bg-[var(--g1)] px-4 py-6 [&_.issue-facts-grid]:block [&_.issue-facts-grid>div]:grid [&_.issue-facts-grid>div]:grid-cols-[88px_minmax(0,1fr)] [&_.issue-facts-grid>div]:pb-2" aria-label="Issue properties">
+    <h2>Properties</h2>${factList([
+      [
+        "Status",
+        item.mergePhase === "ci"
+          ? waitingCiStatus()
+          : detailGlyph(item.state, true) +
+            (item.mergeQueue ? ` · #${item.mergeQueue.position}` : ""),
+      ],
       ["Project", esc(item.project?.name ?? "No project")],
       ["Repository", `<code>${esc(snapshot.project.repo)}</code>`],
       [
@@ -1179,7 +1170,7 @@ function issueProperties(
     ])}
     ${relations.length ? `<h2>Relations</h2>${factList(relations)}` : ""}
     ${timeInState(item.stateTimes)}
-    ${layout && !links.length ? "" : `<h2>Links</h2>${factList(links)}`}${linkButtons(item.links.filter((link) => link.href !== item.pr?.url))}
+    <h2>Links</h2>${factList(links)}${linkButtons(item.links.filter((link) => link.href !== item.pr?.url))}
     </aside>`;
 }
 
@@ -1243,8 +1234,8 @@ function issueRail(
         item.source?.label ?? (item.origin ? "MCP" : "Paws"),
       );
   const relations: [string, string][] = [];
-  if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks, ", ")]);
-  if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers, ", ")]);
+  if (snapshot.blocks.length) relations.push(["Blocks", issueLinks(snapshot.blocks)]);
+  if (item.blockers.length) relations.push(["Blocked by", issueLinks(item.blockers)]);
   const sessionText = sessionLink(item);
   const session = sessionText
     ? `<h2>Links</h2><dl class="issue-run-details"><dt>Session</dt><dd>${sessionText}</dd></dl>`
@@ -1269,7 +1260,7 @@ function sessionLink({ session, source }: StatusItem): string {
   const link = href
     ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>`
     : "";
-  const shared = session.shared.length ? `shared with ${issueLinks(session.shared, ", ")}` : "";
+  const shared = session.shared.length ? `shared with ${issueLinks(session.shared)}` : "";
   return [link, shared].filter(Boolean).join(" ");
 }
 
@@ -1488,7 +1479,6 @@ function historySection(
   const details = `${
     run
       ? `${stateTimeBar(item.stateTimes)}${activityActions(
-          null,
           run.links.filter((link) => !item.links.some((shown) => shown.href === link.href)),
         )}${activityLog(`activity-${run.id}`, run)}`
       : ""
@@ -1606,20 +1596,12 @@ function queueNotice(item: StatusItem): string {
   return `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${item.queue.position}</span><div><h3 id="queue-${esc(item.id)}">${esc(queueHeading(item.queue))}</h3>${detail}</div></section>`;
 }
 
-function activityActions(transcriptLink: string | null, links: StatusLink[]): string {
-  const transcript =
-    transcriptLink === null
-      ? ""
-      : `<a class="btn" href="${esc(transcriptLink)}" target="_blank" rel="noopener">Open full agent transcript</a>`;
-  const buttons = transcript + linkButtons(links);
+function activityActions(links: StatusLink[]): string {
+  const buttons = linkButtons(links);
   return buttons ? `<div class="row wrap">${buttons}</div>` : "";
 }
 
-function entityPicker(
-  label: string,
-  choices: { value: string; label: string }[],
-  selected: string,
-): string {
+function entityPicker(choices: { value: string; label: string }[]): string {
   if (!choices.length) return "";
-  return `<label class="entity-picker"><span>${label}</span><select data-route-picker aria-label="${label}">${selected ? "" : '<option value="">Choose a result</option>'}${choices.map((choice) => `<option value="${esc(choice.value)}"${choice.value === selected ? " selected" : ""}>${esc(choice.label)}</option>`).join("")}</select></label>`;
+  return `<label class="entity-picker"><span>Issue</span><select data-route-picker aria-label="Issue"><option value="">Choose a result</option>${choices.map((choice) => `<option value="${esc(choice.value)}">${esc(choice.label)}</option>`).join("")}</select></label>`;
 }

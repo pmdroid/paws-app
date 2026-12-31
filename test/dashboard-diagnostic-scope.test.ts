@@ -2,13 +2,13 @@ import { expect, test } from "bun:test";
 import {
   putWorkspaceUser,
   recordPushOutage,
-  revokeLinearInstallation,
   sessionRepositoriesAllowedSteps,
   syncWorkspaceMember,
   workspaceSessionIds,
 } from "../src/db";
 import { startServer } from "../src/server";
 import { createWorkspaceAccess, issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
+import { revokeLinearApp } from "./linear-access";
 import { seed as insert } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 
@@ -174,12 +174,7 @@ test("a member's overview, merge queue and issue list hold only their teams' dia
       now: Date.now() + 1,
     });
     expect(repositories(await read("/api/overview", member))).toEqual([]);
-    await revokeLinearInstallation(db, {
-      eventKey: "revoke",
-      organizationId: "org",
-      oauthClientId: "fixture",
-      createdAtMs: 1,
-    });
+    await revokeLinearApp(db, { organizationId: "org", oauthClientId: "fixture" });
     expect(repositories(await read("/api/overview", admin))).toEqual([]);
     expect(await workspaceSessionIds(db, "workspace", "admin", "fixture")).toEqual([]);
   } finally {

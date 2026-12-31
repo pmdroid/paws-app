@@ -493,8 +493,8 @@ function linkAskDecisions(ask: LinkAsk): LinkAskDecisionName[] {
   return LINK_ASK_DECISIONS[ask.kind].filter((decision) => decision !== "split" || split);
 }
 
-export function emptyQuestionList(now = new Date()): QuestionListResponse {
-  return { source: "live", generatedAt: now.toISOString(), questions: [] };
+export function emptyQuestionList(): QuestionListResponse {
+  return { source: "live", generatedAt: new Date().toISOString(), questions: [] };
 }
 
 async function readMergeQueue(store: Db, options: LiveStatusOptions): Promise<MergeQueueResponse> {
@@ -709,23 +709,20 @@ async function readApproval(
   };
 }
 
-export function emptyApprovals(now = new Date()): ApprovalListResponse {
+export function emptyApprovals(): ApprovalListResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
+    generatedAt: new Date().toISOString(),
     project: projectOf([], undefined),
     approvals: [],
   };
 }
 
-export function emptyEvidenceList(
-  now = new Date(),
-  project?: LiveStatusOptions["project"],
-): EvidenceListResponse {
+export function emptyEvidenceList(): EvidenceListResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
-    project: projectOf([], project),
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
     evidence: [],
   };
 }
@@ -1187,14 +1184,11 @@ function summarizeEntry<T extends string | null | undefined>(value: T): T | stri
   return `${value.slice(0, 512)}… (open the check log for full text)`;
 }
 
-export function emptyMergeQueue(
-  now = new Date(),
-  project?: LiveStatusOptions["project"],
-): MergeQueueResponse {
+export function emptyMergeQueue(): MergeQueueResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
-    project: projectOf([], project),
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
     entries: [],
     history: [],
     issues: [],
@@ -1202,14 +1196,11 @@ export function emptyMergeQueue(
   };
 }
 
-export function emptyIssueList(
-  now = new Date(),
-  project?: LiveStatusOptions["project"],
-): IssueListResponse {
+export function emptyIssueList(): IssueListResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
-    project: projectOf([], project),
+    generatedAt: new Date().toISOString(),
+    project: projectOf([], undefined),
     issues: [],
   };
 }

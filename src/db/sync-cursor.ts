@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, inArray, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { type Db, type Q, type Steps } from "./db";
 import { jsonField } from "./json-text";
@@ -39,10 +39,9 @@ export async function setSyncCursor(store: Db, name: string, cursorMs: number): 
   return store.run((q) => setSyncCursorSteps(q, name, cursorMs));
 }
 
-export function* clearSyncCursorSteps(q: Q, name: string, through?: number) {
+export function* clearSyncCursorSteps(q: Q, name: string) {
   const cursor = q.t.syncCursor;
-  const cutoff = through === undefined ? undefined : lte(cursor.cursorMs, through);
-  yield* q.exec(q.orm.delete(cursor).where(and(eq(cursor.name, name), cutoff)));
+  yield* q.exec(q.orm.delete(cursor).where(eq(cursor.name, name)));
 }
 
 export function* pruneHandledInboxEventsSteps(q: Q, cutoff: number, limit: number): Steps<number> {

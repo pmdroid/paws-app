@@ -4,7 +4,6 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import {
-  activateLinearItem,
   applyWorkItemEvent,
   bindWorkItemRepository,
   getWorkItem,
@@ -36,7 +35,12 @@ export async function decisionFixture(root: string) {
   const fixture = await createExecutionControlsFixturePg(root, {
     database: { db: server.store, close: server.close },
   });
-  await activateLinearItem(fixture.db, "session-controlled", "controlled");
+  await seed(fixture.db, (q) =>
+    q.orm
+      .update(q.t.linearSession)
+      .set({ activeItemId: "controlled" })
+      .where(eq(q.t.linearSession.sessionId, "session-controlled")),
+  );
   await bindWorkItemRepository(fixture.db, "controlled", {
     owner: "fixture",
     repo: "allowed",

@@ -66,29 +66,16 @@ const reply = (body: string, deliveryId = "activity:ans") => ({
 const resumes = async (db: Db) =>
   (await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume);
 
-test("a reply pinned to the previous question never answers its replacement", async () => {
+test("a reply sent twice never answers the next question", async () => {
   const { db, asker } = await parked();
-  const first = await ask(db, asker, "agent", "First question", { now: NOW });
+  await ask(db, asker, "agent", "First question", { now: NOW });
   const second = await ask(db, asker, "agent", "Next question", { now: NOW + 1 });
-  const firstReply = {
-    ...reply("yes", "activity:first"),
-    expectedQuestionId: first.question.id,
-  };
+  const firstReply = reply("yes", "activity:first");
 
   expect((await answer(db, firstReply)).status).toBe("answered");
   expect((await answer(db, firstReply)).status).toBe("duplicate");
-  expect((await answer(db, { ...firstReply, deliveryId: "activity:stale" })).status).toBe(
-    "unasked",
-  );
   expect((await getQuestion(db, second.question.id))?.status).toBe("open");
-  expect(
-    (
-      await answer(db, {
-        ...reply("second answer", "activity:second"),
-        expectedQuestionId: second.question.id,
-      })
-    ).status,
-  ).toBe("answered");
+  expect((await answer(db, reply("second answer", "activity:second"))).status).toBe("answered");
 });
 
 test("an answered agent question restarts the same run with the handoff", async () => {
@@ -145,7 +132,7 @@ test.each(["clarification", "repository"] as const)(
 test("a redirecting answer resumes the task without a handoff job", async () => {
   const { db, asker } = await parked();
   await ask(db, asker, "agent", "Include archived rows?", { now: NOW });
-  const effects = questionEffects(db, { now: NOW + 100, redirect: true });
+  const effects = questionEffects(db, { now: NOW + 100 });
   expect((await answer(db, reply("parquet"), effects)).status).toBe("answered");
   expect((await getWorkItem(db, asker.itemId))?.state).toBe("queued");
   expect(await resumes(db)).toHaveLength(1);

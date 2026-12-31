@@ -10,7 +10,6 @@ const MERGE_CONFIG =
 
 export function hostEnrollmentCommand(
   enrollment: { token: string; name: string; config: object },
-  docker: boolean,
   prepareVersion?: string,
 ): string {
   if (prepareVersion !== undefined && !/^\d+\.\d+\.\d+$/.test(prepareVersion))
@@ -24,7 +23,7 @@ export function hostEnrollmentCommand(
       : [
           "{ sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-confdef --force-confold --configure -a || true; }",
         ]),
-    `sudo sh install.sh --runner ${docker ? "--docker-access" : "--no-docker-access"}${prepareVersion ? " --version=" + prepareVersion : ""}`,
+    `sudo sh install.sh --runner --no-docker-access${prepareVersion ? " --version=" + prepareVersion : ""}`,
     ...(prepareVersion
       ? [
           `grep -Fxq 'PAWS_RUNNER_VERSION=${prepareVersion}' /opt/paws-runner/deploy/issue-vm/image.env`,

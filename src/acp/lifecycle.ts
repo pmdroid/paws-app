@@ -132,17 +132,8 @@ function capped(entry: AcpConversationEntry): AcpConversationEntry {
   return { ...entry, body: `${head}…[${omitted} characters omitted]…${tail}` };
 }
 
-export function replayHistory(context: readonly AcpConversationEntry[], budget?: number): string {
-  const entries = context.map(capped);
-  if (budget === undefined) return JSON.stringify(withinBudget(entries));
-  const kept: AcpConversationEntry[] = [];
-  let remaining = budget - 1;
-  for (const entry of entries.toReversed()) {
-    remaining -= JSON.stringify(entry).length + 1;
-    if (remaining < 0) break;
-    kept.push(entry);
-  }
-  return JSON.stringify(kept.reverse());
+export function replayHistory(context: readonly AcpConversationEntry[]): string {
+  return JSON.stringify(withinBudget(context.map(capped)));
 }
 
 export function reconstructAcpPrompt(

@@ -17,7 +17,6 @@ import {
   lte,
   max,
   ne,
-  notExists,
   notInArray,
   or,
   sql,
@@ -411,44 +410,6 @@ export function* claimIssueVmCreateSteps(
       .where(where),
   );
   return { outcome: "claimed" };
-}
-
-export function* releaseIssueVmSteps(q: Q, input: { id: string; now: number }) {
-  const { issueVm: v, runnerWork: w, runnerHelper: h, runnerReservation: r } = q.t;
-  const { runnerCommand: c, runnerRepositoryCommand: rc } = q.t;
-  const { agentSessionSnapshot: snap } = q.t;
-  const used = [
-    q.orm
-      .select({ id: c.id })
-      .from(c)
-      .where(and(eq(c.runnerId, v.runnerId), isNotNull(c.runId))),
-    q.orm.select({ id: rc.id }).from(rc).where(eq(rc.runnerId, v.runnerId)),
-    q.orm.select({ id: snap.runId }).from(snap).where(eq(snap.runnerId, v.runnerId)),
-    q.orm.select({ id: w.runId }).from(w).where(eq(w.runnerId, v.runnerId)),
-    q.orm.select({ id: h.id }).from(h).where(eq(h.runnerId, v.runnerId)),
-    q.orm.select({ id: r.runId }).from(r).where(eq(r.runnerId, v.runnerId)),
-  ].map((rows) => notExists(rows));
-  const rows = yield* q.all(
-    q.orm
-      .update(v)
-      .set({
-        want: "asleep",
-        wantAt: sql`CASE WHEN ${v.want} = 'asleep' THEN ${v.wantAt} ELSE ${input.now}::bigint END`,
-        releasedAt: input.now,
-      })
-      .where(
-        and(
-          eq(v.id, input.id),
-          isNull(v.releasedAt),
-          or(
-            and(eq(v.state, "creating"), isNull(v.runnerId)),
-            and(eq(v.state, "awake"), isNotNull(v.runnerId), ...used),
-          ),
-        ),
-      )
-      .returning({ id: v.id }),
-  );
-  return rows.length > 0;
 }
 
 /* Invariant: The agents that a live VM's item needs now. The rest of its spec stays as it was made. */

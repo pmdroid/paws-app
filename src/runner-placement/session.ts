@@ -18,8 +18,6 @@ type SessionHolder = {
   agent: string;
   sessionId: string;
   bindingId: string | null;
-  runId: string;
-  model: string | null;
   account?: { accountId: string; bindingId: string };
 };
 
@@ -30,7 +28,7 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
       runnerId?: string;
       runId?: string;
       checkpoint?: boolean;
-      profile?: { agent?: string; model?: string | null };
+      profile?: { agent?: string };
       account?: { accountId: string; bindingId: string };
     };
     if (command.checkpoint === false) continue;
@@ -53,8 +51,6 @@ export function* sessionHolderSteps(q: Q, itemId: string): Steps<SessionHolder |
           agent: command.profile.agent,
           sessionId: result.sessionId,
           bindingId: command.account?.bindingId ?? null,
-          runId: command.runId,
-          model: command.profile.model ?? null,
           ...(command.account ? { account: command.account } : {}),
         }
       : undefined;

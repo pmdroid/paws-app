@@ -5,7 +5,6 @@ import {
   mergeLaneKey,
   parseConfigToml,
   readMergeSettings,
-  REVIEW_WAIT_MAX_SECONDS,
   storedMerge,
   useMemorySettings,
   writeMergePolicy,
@@ -51,7 +50,6 @@ describe("config.toml [merge]", () => {
     expect(mergeLaneKey(item("B", PAWS, "bob"))).toBe(`${PAWS}:bob`);
     expect(mergeLaneKey(item("C", null, "ann"))).toBe("C");
     expect(mergeLaneKey(item("D", PAWS, null))).toBe(`${PAWS}:`);
-    expect(REVIEW_WAIT_MAX_SECONDS).toBe(900);
   });
 
   test("unknown choices are rejected", () => {

@@ -1222,7 +1222,6 @@ test("Retry Closeout on a policy that did not load verifies the same head into t
         questionId: question.id,
         answer: "Retry Closeout",
         answeredBy: TEST_STARTER,
-        answeredByName: "Ada",
       }),
     ).toBe("answered");
     expect((await getWorkItem(f.db, item.id))?.state).toBe("verifying");

@@ -1,7 +1,6 @@
 import { isIssueSourceRateLimit } from "../core";
 import { isSessionActivityKind, recordSessionActivitySteps } from "./session-activity";
 import { itemTrackerSessionSteps } from "./tracker-session";
-import { journalCaught, journalItemId } from "../journal";
 import {
   and,
   asc,
@@ -101,7 +100,6 @@ const PROGRESS_SQL = (row: string) =>
 export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop";
 
 export type NewOutbox = {
-  deduplicateThought?: boolean;
   delivery?: OutboxDelivery;
   generation?: number;
   target: OutboxTarget;
@@ -712,33 +710,6 @@ export function* retryOutboxSteps(
   );
 }
 
-type DispatchOptions = OutboxClaimOptions & {
-  deliver?: (row: OutboxRow) => void;
-};
-
-export async function dispatchOutbox(
-  store: Db,
-  options: DispatchOptions = {},
-): Promise<OutboxRow[]> {
-  const claimed = await claimOutboxHeads(store, options);
-  const deliver = options.deliver;
-  if (deliver === undefined) return claimed;
-  for (const row of claimed) {
-    if (!(await store.run((q) => isOutboxCurrentSteps(q, row)))) {
-      await releaseOutboxLease(store, row);
-      continue;
-    }
-    try {
-      deliver(row);
-      await completeOutbox(store, row, options.now);
-    } catch (error) {
-      journalCaught(error, "outbox.dispatchOutbox.deliver", journalItemId(row.payload));
-      await retryOutbox(store, row, error, { now: options.now });
-    }
-  }
-  return claimed;
-}
-
 function coalescing(row: OutboxRow, options: { thoughts?: boolean }): { session: boolean } | null {
   if (row.target !== "linear" || row.orderingKey === null) return null;
   const session = row.op.startsWith("linear.session.") && mergeableSession(row);
@@ -1054,7 +1025,6 @@ function* insertOutboxSteps(q: Q, row: NewOutbox, ignore = false) {
     pawsOnly;
   const repeated =
     blocked ||
-    row.deduplicateThought === false ||
     (yield* q.one(
       q.orm
         .select({ one: sql`1` })

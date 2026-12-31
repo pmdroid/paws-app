@@ -166,10 +166,10 @@ async function readTrackerAlerts({ viewer, trackerAlerts }: LiveStatusOptions) {
   }));
 }
 
-export function emptyOverview(now = new Date()): OverviewResponse {
+export function emptyOverview(): OverviewResponse {
   return {
     source: "live",
-    generatedAt: now.toISOString(),
+    generatedAt: new Date().toISOString(),
     issues: [],
     questions: [],
     mergedTimes: null,
