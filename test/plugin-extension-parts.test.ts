@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { createOwnExtensions } from "../src/extensions/own";
 import { createPluginPackages, shownPlugins, startInstalledPlugins } from "../src/plugin-packages";
 import { partsOf } from "../src/plugin-packages/shown";
@@ -12,6 +13,16 @@ import {
 } from "../src/plugin-packages/extension-parts";
 import { parsePluginManifest } from "../src/plugin-packages/manifest";
 import type { Extension, PluginSettingsDeclaration } from "../src/plugins";
+import {
+  approved,
+  contract,
+  Message,
+  one,
+  step,
+  trigger,
+  type WorkflowKit,
+} from "../src/plugins/api";
+import { examplePlugin } from "./workflow-plugins";
 import plugin from "./fixtures/plugin-notes/src/index";
 import { installNotes, notesPlugin } from "./notes-plugin";
 import { storePlugin } from "./packaged-plugin";
@@ -259,4 +270,51 @@ test("a part that Paws doesn't run is refused", () => {
     [{ page: { ...(whole.page as object), buttons: { go: { label: "Go" } } } }, "no function run"],
   ] as const)
     expect(extensionShapeProblem({ ...whole, ...change })).toContain(says);
+});
+
+test("only Paws gives what a person approved or what passed Closeout", () => {
+  const problem = (name: string, where: "steps" | "triggers" = "steps") => {
+    const gives = contract(name as `${string}@1`, z.unknown());
+    const one = where === "steps" ? step([], { ...giving, gives }) : trigger({ title: "T", gives });
+    const parts = partsOfExtension(examplePlugin("odd", { [where]: { it: one } }));
+    return extensionPartsProblem(
+      "odd",
+      where === "steps" ? [] : ["workflows"],
+      false,
+      0,
+      undefined,
+      parts,
+    );
+  };
+  const giving = { title: "T", takes: {}, run: async () => ({ gives: 1 }) };
+  for (const name of [
+    "approved proposal@1",
+    "handed work@1",
+    "passed change@1",
+    "passed pull@1",
+    "merged@1",
+  ])
+    for (const where of ["steps", "triggers"] as const)
+      expect(problem(name, where)).toBe(`Only Paws itself can give ${name}, not "it".`);
+  for (const name of ["evidence@1", "unmerged@1"])
+    expect([problem(name), problem(name, "triggers")]).toEqual([null, null]);
+});
+
+test("a step that changes something outside takes something approved", () => {
+  const post = (takes: NonNullable<WorkflowKit["steps"]>[string]["takes"]) =>
+    extensionPartsProblem(
+      ...(["odd", [], false, 0, undefined] as const),
+      partsOfExtension(
+        examplePlugin("odd", {
+          steps: {
+            post: step([], {
+              ...{ title: "T", takes, gives: Message, outside: true },
+              run: async () => ({ gives: { title: "", text: "" } }),
+            }),
+          },
+        }),
+      ),
+    );
+  expect(post({ it: one(Message) })).toContain('The step "post" changes something outside of Paws');
+  expect(post({ it: one(approved(Message)) })).toBeNull();
 });
