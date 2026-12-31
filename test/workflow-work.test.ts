@@ -134,6 +134,25 @@ test("a start takes over what somebody else saved, with the text that this perso
   expect((await workOf(f, id)).item.title).toBe("Fix the cart");
 });
 
+test.each(["go", "later"])(
+  "a second workflow says so when the work was stopped (%s)",
+  async (first) => {
+    const f = await site(FILE, FILE);
+    const [one, two] = await f.start("a", plan());
+    await f.press(one!, "admin", first);
+    await f.work();
+    const [{ id }] = (await saved(f)) as [{ id: string }];
+    await f.db.run((q) =>
+      q.exec(q.orm.update(q.t.workItem).set({ state: "cancelled" }).where(eq(q.t.workItem.id, id))),
+    );
+    await f.press(two!, "member", "go");
+    await f.work();
+    expect((await f.runOf(two!)).steps.start).toMatchObject({
+      ...{ state: "failed", reason: expect.stringContaining("cancelled") },
+    });
+  },
+);
+
 test("a person starts saved work in the dashboard without another approval", async () => {
   const f = await site();
   const [run] = await f.start("a", plan());

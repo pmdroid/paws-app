@@ -51,6 +51,9 @@ export function workFor(store: Db, workspaceId: string, now: () => number): Work
       return { work: did.item.id, version: did.start.version };
     }
     const item = yield* getWorkItemSteps(q, known.itemId);
+    /* Why: One ticket gives one piece of work, so a stopped one must not look like a new start. */
+    if (item?.state === "cancelled")
+      return { refused: "The work for this was cancelled, so nothing starts." };
     if (!item || known.startedAt !== null || item.state !== "proposed")
       return { work: known.itemId };
     const did = yield* reviseWorkSteps(q, {
