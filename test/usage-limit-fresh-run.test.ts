@@ -24,7 +24,7 @@ import {
 } from "../src/db";
 import { useMemorySettings } from "../src/config";
 import { Orchestrator } from "../src/loop";
-import { UsageLimitPause } from "../src/runner-backend";
+import { UsageLimitPause } from "../src/executions";
 import { quotaOnlyRefusal } from "../src/runner-placement";
 import { dispatch } from "../src/scheduler";
 import { bindFixtureRepository, seed as seedRows } from "./pglite-fixtures";

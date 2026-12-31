@@ -22,7 +22,8 @@ import {
   recordIssueVmSteps,
   type FakeIssueVmDriver,
 } from "../src/issue-vm";
-import { planSessionRestoreSteps, sessionMoveNotice } from "../src/runner-backend/session-restore";
+import { planSessionRestoreSteps } from "../src/executions";
+import { sessionMoveNotice } from "../src/runner-backend/session-restore";
 import {
   describePglite,
   insertWorkItem,

@@ -1,5 +1,6 @@
 export default [
   "agent-sessions",
+  "executions",
   "repository-config",
   "scheduler",
   "journal",

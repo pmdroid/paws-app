@@ -7,12 +7,11 @@ import {
   failoverCallId,
   RetryableRunnerError,
   runWithFailover,
-  UsageLimitPause,
   MAX_RECOVERIES,
   type FailoverAttempt,
   type FailoverLedger,
-  type UsageLimit,
 } from "./failover";
+import { UsageLimitPause, type UsageLimit } from "../executions";
 
 const RESET = Date.parse("2026-10-21T18:00:00.000Z");
 
