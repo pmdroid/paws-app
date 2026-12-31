@@ -50,10 +50,6 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "permission: a shared answer can affect only the same member’s work in the same repository",
   },
-  "db/workflows.ts": {
-    count: 1,
-    why: "credit: work that already covers a report belongs to a member of this workspace",
-  },
   "db/workspace-pay-sign-outs.ts": {
     count: 1,
     why: "permission: a member's sign-in stays while work they pay for runs",
@@ -61,6 +57,10 @@ const NOT_BILLING: Record<string, { count: number; why: string }> = {
   "db/workspace-revocation.ts": {
     count: 4,
     why: "permission: what a removed member leaves behind",
+  },
+  "db/workspace-work.ts": {
+    count: 1,
+    why: "credit: work that already covers a report belongs to a member of this workspace",
   },
   "runner-control/control.ts": { count: 1, why: "permission: a member manages their own runners" },
   "vm-hosts/http.ts": { count: 1, why: "permission: who may change a machine" },
