@@ -24,7 +24,7 @@ const gave = (now: Now, id: string) => id === "trigger" || now[id]!.state === "d
 /* Why: Which open steps can start, and which never will. No clock and no database, so every case can be tested. */
 export function settle(definition: Definition, was: Now): Now {
   const now: Record<string, StepNow> = { ...was };
-  for (let moved = true; moved; ) {
+  for (let moved = true; moved;) {
     moved = false;
     for (const [id, step] of Object.entries(definition.steps)) {
       if (now[id]!.state !== "open") continue;

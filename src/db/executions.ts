@@ -1,4 +1,18 @@
-import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
 import {
@@ -91,6 +105,30 @@ export function* executionsSteps(q: Q, ids: readonly string[]): Steps<Execution[
       .from(e)
       .where(inArray(e.id, [...ids])),
   )).map(mapExecution);
+}
+
+/* Invariant: How many questions of today go before this one, also those that run now on another control plane. */
+export function* helperQuestionsBeforeSteps(
+  q: Q,
+  at: Readonly<{ workspaceId: string; id: string; since: number }>,
+): Steps<number> {
+  const { execution: e } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ asked: sql<number>`count(*)::int` })
+      .from(e)
+      .where(
+        and(
+          eq(e.workspaceId, at.workspaceId),
+          eq(e.kind, "ask"),
+          or(
+            and(gt(e.starts, 0), gte(e.endedAt, at.since), ne(e.id, at.id)),
+            and(eq(e.state, "working"), lt(e.id, at.id)),
+          ),
+        ),
+      ),
+  );
+  return row?.asked ?? 0;
 }
 
 /* Invariant: The lock order everywhere is the workflow run or the work item, then the execution, then its job. */

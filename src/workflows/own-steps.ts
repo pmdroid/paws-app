@@ -15,17 +15,22 @@ import {
 import { Anything } from "./definition";
 import { Refused } from "../executions";
 
+export type Plan = z.output<typeof Proposal.schema>;
+export type Did = Readonly<{ work: string } | { refused: string }>;
+
 /* Why: The only parts that live in Paws itself, because each one waits for a person, starts work or keeps the result. */
 export type Work = Readonly<{
-  /* Invariant: `saveWorkSteps` and `startWorkSteps` in src/work-start. The same key gives the same work. */
-  save(by: string, key: string, plan: z.output<typeof Proposal.schema>): Promise<{ work: string }>;
-  start(by: string, key: string, plan: z.output<typeof Proposal.schema>): Promise<{ work: string } | { refused: string }>;
+  /* Invariant: One subject gives one piece of work. So Save and then Start give one, and so do two workflows. */
+  save(by: string, subject: string, plan: Plan): Promise<Did>;
+  start(by: string, subject: string, plan: Plan): Promise<Did>;
 }>;
 const Handed = contract("work@1", z.strictObject({ work: z.string() }));
 const Nothing = contract("nothing@1", z.strictObject({}));
 const full = ["title", "problem", "accept", "repository"];
-/* Why: One key for the ticket, not for the run. So Save and then Start give one piece of work, and so do two workflows. */
-const workOf = (subject: string) => `workflow:${subject}`;
+const handed = (did: Did) => {
+  if ("refused" in did) throw new Refused(did.refused);
+  return { gives: did };
+};
 
 export const ownParts = (work: Work) =>
   ({
@@ -35,7 +40,11 @@ export const ownParts = (work: Work) =>
         gives: Period,
         settings: z.strictObject({
           every: z.enum(["day", "week"]).meta({ title: "Every" }),
-          at: z.string().regex(/^\d\d:\d\d$/).default("08:00").meta({ title: "At" }),
+          at: z
+            .string()
+            .regex(/^\d\d:\d\d$/)
+            .default("08:00")
+            .meta({ title: "At" }),
           day: z
             .enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])
             .default("monday")
@@ -61,19 +70,15 @@ export const ownParts = (work: Work) =>
         title: "Save the work for later",
         takes: { proposal: one(approved(Proposal), { full }) },
         gives: Handed,
-        run: async (_, { subject, takes: { proposal } }) => ({
-          gives: await work.save(proposal.by, workOf(subject), proposal.value),
-        }),
+        run: async (_, { subject, takes: { proposal } }) =>
+          handed(await work.save(proposal.by, subject, proposal.value)),
       }),
       "start-work": step([], {
         title: "Start the coding agent",
         takes: { proposal: one(approved(Proposal), { full }) },
         gives: Handed,
-        run: async (_, { subject, takes: { proposal } }) => {
-          const did = await work.start(proposal.by, workOf(subject), proposal.value);
-          if ("refused" in did) throw new Refused(did.refused);
-          return { gives: did };
-        },
+        run: async (_, { subject, takes: { proposal } }) =>
+          handed(await work.start(proposal.by, subject, proposal.value)),
       }),
       report: step([], {
         title: "Keep it as the result",

@@ -32,6 +32,18 @@ type ToolWork = Readonly<{
 const CALL_MS = 20_000;
 const CUT = "\n[Paws cut this answer because it was too long.]";
 
+/* Why: Half a character at the cut would be another character. */
+export function cutAnswer(text: string, most: number): string {
+  const bytes = Buffer.from(storable(text));
+  if (bytes.length <= most) return bytes.toString("utf8");
+  return (
+    bytes
+      .subarray(0, most - CUT.length)
+      .toString("utf8")
+      .replace(/\ufffd$/, "") + CUT
+  );
+}
+
 /* Security: The one way for a plugin's answer to an agent. */
 export function toolAnswer(
   answer: ToolAnswer,
@@ -39,10 +51,8 @@ export function toolAnswer(
   most: number = HOST_TOOL_LIMITS.answerBytes,
 ): Answer {
   const { text, isError } = typeof answer === "string" ? { text: answer } : answer;
-  const bytes = Buffer.from(storable(redactAgentText(String(text), secrets)));
-  const kept = bytes.subarray(0, most - CUT.length).toString("utf8");
   return {
-    text: bytes.length > most ? kept.replace(/\ufffd$/, "") + CUT : bytes.toString("utf8"),
+    text: cutAnswer(redactAgentText(String(text), secrets), most),
     isError: isError === true,
   };
 }

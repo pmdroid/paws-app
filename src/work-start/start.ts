@@ -429,6 +429,8 @@ export type ReviseWorkInput = {
   acceptanceCriteria?: string | null;
   repository?: string | null;
   proposedPriority?: ProposedPriority | null;
+  /* Security: Only for a person who just decided about this work in a workflow that they may use. */
+  decided?: true;
   now?: number;
 };
 
@@ -441,7 +443,8 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
   const actor = yield* actorRefusalSteps(q, input.actor);
   if (actor) return { ok: false, refusal: actor };
   const member = yield* workspaceMemberSteps(q, input.actor.workspaceId, input.actor.userId);
-  if (member === null || (member.role !== "admin" && saved.start.proposedBy !== input.actor.userId))
+  const others = input.decided || member?.role === "admin";
+  if (member === null || (!others && saved.start.proposedBy !== input.actor.userId))
     return refuse("actor", "Only the proposer or an admin can change this work.");
   if (input.expectedVersion !== undefined && input.expectedVersion !== saved.start.version)
     return refuse("changed", "The work changed after you looked at it. Check it again first.");
@@ -482,7 +485,7 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
       brief: workBrief(input.itemId, next),
       repository,
       ...(input.proposedPriority !== undefined ? { proposedPriority: input.proposedPriority } : {}),
-      actorId: input.actor.userId,
+      ...(input.decided ? {} : { actorId: input.actor.userId }),
     },
     expectedVersion,
   );
@@ -501,7 +504,9 @@ export function* reviseWorkSteps(q: Q, input: ReviseWorkInput): Steps<StartWorkR
       );
       if (
         latestMember === null ||
-        (latestMember.role !== "admin" && latest.start.proposedBy !== input.actor.userId)
+        (!input.decided &&
+          latestMember.role !== "admin" &&
+          latest.start.proposedBy !== input.actor.userId)
       )
         return refuse("actor", "Only the proposer or an admin can change this work.");
     }

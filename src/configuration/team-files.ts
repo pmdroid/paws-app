@@ -47,7 +47,8 @@ export function findFile(
 ) {
   const none = (reason: string) => ({ kind: "none" as const, reason });
   const one = taken.find((file) => file.id === id);
-  if (!one) return none(`There is no workflow ${id}. Its file would be .paws/${folder}/${id}.yaml.`);
+  if (!one)
+    return none(`There is no workflow ${id}. Its file would be .paws/${folder}/${id}.yaml.`);
   const team = one.team !== null && Object.hasOwn(teams, one.team) ? teams[one.team] : undefined;
   if (one.team !== null && !team) return none(`Paws has no team ${one.team}. An admin can add it.`);
   if (!one.good) return none(`The file of ${id} has never been right. ${one.problem}`);

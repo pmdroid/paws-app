@@ -1,0 +1,110 @@
+import type { GitReader, MainFolder } from "../closeout-spec";
+import type { Clock } from "../core";
+import {
+  emitJobReady,
+  workflowSourcesSteps,
+  workspacesWithWorkflowsSteps,
+  type Db,
+  type Execution,
+} from "../db";
+import type { ExecutionKinds } from "../executions";
+import type { OwnExtensions, StartWorkflows } from "../extensions";
+import type { HelperHost } from "../helper-models";
+import { journalCaught } from "../journal";
+import { askKind, type HELPER_LIMITS, type HelperTools } from "./helper-step";
+import { offeredKit } from "./kit";
+import { checkFilesAgain, readWorkflowFiles } from "./reading";
+import { stepKind } from "./run-step";
+import { advanceSteps, ASK, STEP, type StepInput, type With } from "./runner";
+import { startFromPlugin, startScheduled } from "./starting";
+import { workFor } from "./work";
+
+export type WorkflowOptions = Readonly<{
+  store: Db;
+  clock: Clock;
+  own: Pick<OwnExtensions, "list" | "ready" | "stepHostOf">;
+  /* Invariant: The folder with the workflows on the default branch of a repository. */
+  readFolder(repository: string): Promise<MainFolder>;
+  helper: Readonly<{
+    host: HelperHost;
+    tools: HelperTools;
+    openCode(signal: AbortSignal): { reader: GitReader; pathOf(repository: string): string };
+    limits?: Partial<typeof HELPER_LIMITS>;
+  }>;
+}>;
+
+export function createWorkflows({ store, clock, own, readFolder, helper }: WorkflowOptions) {
+  const now = () => clock.now();
+  const kitOf = (workspaceId: string) =>
+    offeredKit(own, workspaceId, workFor(store, workspaceId, now));
+  const contextOf = async (workspaceId: string): Promise<With> => ({
+    kit: await kitOf(workspaceId),
+    machines: "off",
+    now: now(),
+  });
+
+  async function ended({ workspaceId, input }: Execution): Promise<void> {
+    const context = await contextOf(workspaceId);
+    await store.transaction((q) => advanceSteps(q, context, (input as StepInput).run));
+    emitJobReady(store);
+  }
+
+  /* Why: One workspace or repository that breaks must not hold up the others. */
+  async function each(
+    name: string,
+    ids: readonly string[],
+    work: (id: string) => Promise<unknown>,
+  ) {
+    for (const id of ids) {
+      try {
+        await work(id);
+      } catch (error) {
+        journalCaught(error, `workflows.${name} ${id}`, null);
+      }
+    }
+  }
+  const sources = () => store.run(workflowSourcesSteps);
+
+  const kinds: ExecutionKinds = {
+    [STEP]: stepKind({ store, own, kitOf, ended }),
+    [ASK]: askKind({ store, kitOf, ended, now, ...helper }),
+  };
+  const start: StartWorkflows = async ({ workspaceId, plugin }, trigger, event) =>
+    startFromPlugin(
+      store,
+      await contextOf(workspaceId),
+      workspaceId,
+      `${plugin}/${trigger}`,
+      event,
+    );
+
+  return {
+    kinds,
+    start,
+    kitOf,
+    contextOf,
+    async read(): Promise<void> {
+      const ids = (await sources()).map(({ workspaceId }) => workspaceId);
+      await each("read", ids, async (id) =>
+        readWorkflowFiles(store, id, await kitOf(id), readFolder, now()),
+      );
+    },
+    async readsFrom(repository: string): Promise<boolean> {
+      const wanted = repository.toLowerCase();
+      return (await sources()).some((one) => one.repository.toLowerCase() === wanted);
+    },
+    async tick(): Promise<void> {
+      const ids = await store.run(workspacesWithWorkflowsSteps);
+      await each("schedule", ids, async (id) => startScheduled(store, await contextOf(id), id));
+    },
+    /* Invariant: Runs stay as they are. A step of a plugin that is gone fails with the reason, and Retry works once it is back. */
+    async pluginsChanged(): Promise<void> {
+      const ids = await store.run(workspacesWithWorkflowsSteps);
+      await each("plugins", ids, async (id) => {
+        const context = await contextOf(id);
+        await checkFilesAgain(store, id, context.kit, context.now);
+      });
+    },
+  };
+}
+export type Workflows = ReturnType<typeof createWorkflows>;

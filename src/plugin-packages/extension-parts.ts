@@ -56,7 +56,9 @@ export const isSkillPath = (path: string) =>
   !path.split("/").some((part) => part === "." || part === ".." || part.toLowerCase() === ".git");
 
 const partName = z.string().regex(/^[a-z][a-z0-9-]{0,29}$/);
-const contractName = z.string().regex(/^(?:(?:approved|handed|passed) )?[a-z][a-z0-9-]{0,49}@\d{1,4}$/);
+const contractName = z
+  .string()
+  .regex(/^(?:(?:approved|handed|passed) )?[a-z][a-z0-9-]{0,49}@\d{1,4}$/);
 const byName = unique<{ name: string }>(({ name }) => name);
 
 const isInside = (file: { path: string }, folder: { path: string }) =>
@@ -400,7 +402,11 @@ function workflowShapeProblem(kit: Readonly<Record<string, unknown>>): string | 
       return `The settings of "${name}" have to be a zod object.`;
   }
   for (const [name, trigger] of Object.entries(triggers)) {
-    const extra = others(trigger as Readonly<Record<string, unknown>>, ["title", "gives", "settings"]);
+    const extra = others(trigger as Readonly<Record<string, unknown>>, [
+      "title",
+      "gives",
+      "settings",
+    ]);
     if (extra.length) return `The trigger "${name}" can't hold ${extra.join(", ")}.`;
   }
   for (const [name, one] of Object.entries(steps)) {
@@ -417,7 +423,10 @@ function workflowShapeProblem(kit: Readonly<Record<string, unknown>>): string | 
       if (!holds(part) || typeof part.question !== "function" || typeof part.settle !== "function")
         return `The step "${name}" needs the functions question and settle.`;
     }
-    if (!holds(step.takes) || !Object.values(step.takes).every((p) => holds(p) && isContract(p.contract)))
+    if (
+      !holds(step.takes) ||
+      !Object.values(step.takes).every((p) => holds(p) && isContract(p.contract))
+    )
       return `The inputs of the step "${name}" have to be made with one() or many().`;
   }
   return null;

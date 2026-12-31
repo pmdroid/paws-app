@@ -14,7 +14,10 @@ const Way = z.string().regex(/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/);
 export const Definition = z.strictObject({
   title: z.string().min(1).max(100),
   /* Invariant: Any of these starts a run. All have to give the same contract. */
-  trigger: z.array(z.strictObject({ use: Use, with: Settings })).min(1).max(5),
+  trigger: z
+    .array(z.strictObject({ use: Use, with: Settings }))
+    .min(1)
+    .max(5),
   steps: z
     .record(
       z.string().regex(ID),
@@ -22,7 +25,9 @@ export const Definition = z.strictObject({
         use: Use,
         with: Settings,
         /* Invariant: A port gets what an earlier step gave, or what the trigger gave. */
-        takes: z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1).max(20)])).default({}),
+        takes: z
+          .record(z.string(), z.union([z.string(), z.array(z.string()).min(1).max(20)]))
+          .default({}),
         /* Invariant: `step.choice`: runs only when that step went this way. With a list, any of them is enough. */
         when: z.union([Way, z.array(Way).min(1).max(5)]).optional(),
         /* Invariant: A failure doesn't hold up the run. */
@@ -40,7 +45,8 @@ export type Kit = Readonly<{
   steps: ReadonlyMap<string, Step>;
 }>;
 
-export const list = (ref: string | readonly string[]) => (typeof ref === "string" ? [ref] : [...ref]);
+export const list = (ref: string | readonly string[]) =>
+  typeof ref === "string" ? [ref] : [...ref];
 /* Invariant: The way of an optional step that failed. Every other way is a choice of the step. */
 export const FAILED = "failed";
 export const ways = (when: string | readonly string[] = []) =>
@@ -64,7 +70,7 @@ const OWN = /^paws\//;
 /* Invariant: Every step that rests on this one, directly or through others. */
 export function after(definition: Definition, id: string): string[] {
   const found = new Set([id]);
-  for (let moved = true; moved; ) {
+  for (let moved = true; moved;) {
     moved = false;
     for (const [one, step] of Object.entries(definition.steps))
       if (!found.has(one) && before(step).some((need) => found.has(need))) moved = !!found.add(one);
@@ -110,12 +116,13 @@ export function problems(kit: Kit, definition: Definition): string[] {
 
   /* Why: A circle never ends, so look for it before anything follows the lines. */
   const left = new Map(Object.entries(steps).map(([id, one]) => [id, before(one)]));
-  for (let moved = true; moved; ) {
+  for (let moved = true; moved;) {
     moved = false;
     for (const [id, needs] of left)
       if (needs.every((need) => !left.has(need))) moved = left.delete(id);
   }
-  if (left.size) return [...found, `These steps wait for each other: ${[...left.keys()].join(", ")}.`];
+  if (left.size)
+    return [...found, `These steps wait for each other: ${[...left.keys()].join(", ")}.`];
 
   for (const [id, own] of Object.entries(steps)) {
     const say = (text: string) => found.push(`${id}: ${text}`);
@@ -142,11 +149,18 @@ export function problems(kit: Kit, definition: Definition): string[] {
         } else if (!fits(port.contract, from.replace(/^handed /, "")))
           say(`${name} needs ${port.contract.name}, but ${ref} gives ${from}.`);
         /* Security: The person has to choose exactly this way, and not only decide something. */
-        else if (port.contract.approves && !(own.when && ways(own.when).every(({ step }) => step === ref)))
+        else if (
+          port.contract.approves &&
+          !(own.when && ways(own.when).every(({ step }) => step === ref))
+        )
           say(`it needs "when: ${ref}." with the choice that runs it.`);
       }
     }
-    if (step.outside && !OWN.test(own.use) && !Object.values(step.takes).some(({ contract }) => contract.approves))
+    if (
+      step.outside &&
+      !OWN.test(own.use) &&
+      !Object.values(step.takes).some(({ contract }) => contract.approves)
+    )
       say(`${own.use} changes something outside of Paws, so it has to take something approved.`);
     for (const { step: from, choice } of ways(own.when)) {
       const source = steps[from];
@@ -160,7 +174,8 @@ export function problems(kit: Kit, definition: Definition): string[] {
     }
   }
   /* Invariant: Before the merge, a fix can bring a new commit, and every step after it runs again. */
-  const of = (name: string) => Object.keys(steps).filter((id) => givesOf(kit, definition, id) === name);
+  const of = (name: string) =>
+    Object.keys(steps).filter((id) => givesOf(kit, definition, id) === name);
   const final = new Set(of(Merged.name).flatMap((id) => after(definition, id)));
   for (const id of new Set(of(Changed.name).flatMap((id) => after(definition, id)))) {
     const { use } = steps[id]!;
@@ -175,13 +190,15 @@ const BLOCK = ["paws/implement", "paws/closeout", "paws/pull-request", "paws/mer
 export function outOfBlock({ steps }: Definition): string[] {
   const ids = BLOCK.map((use) => Object.keys(steps).filter((id) => steps[id]!.use === use));
   if (ids.every((one) => !one.length)) return [];
-  if (ids.some((one) => one.length !== 1)) return [`For now a flow needs each of these once: ${BLOCK.join(", ")}.`];
+  if (ids.some((one) => one.length !== 1))
+    return [`For now a flow needs each of these once: ${BLOCK.join(", ")}.`];
   const line = ids.flat();
   const found: string[] = [];
   for (const [id, step] of Object.entries(steps)) {
     const place = line.indexOf(id);
     for (const need of before(step).filter((one) => line.slice(0, 3).includes(one)))
-      if (line.indexOf(need) !== place - 1) found.push(`${id}: for now it can only follow the merge, not ${need}.`);
+      if (line.indexOf(need) !== place - 1)
+        found.push(`${id}: for now it can only follow the merge, not ${need}.`);
   }
   return found;
 }

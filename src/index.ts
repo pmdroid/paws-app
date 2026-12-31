@@ -76,7 +76,9 @@ import {
   resolveRepositoryMergeSettings,
   type RepositoryConfigReader,
 } from "./repository-config";
-import { useGitReader } from "./closeout-spec";
+import { trustedMainFolder, useGitReader } from "./closeout-spec";
+import { registerExecutions } from "./executions";
+import { createWorkflows, WORKFLOWS_FOLDER } from "./workflows";
 import { useEvidenceRecordObjects } from "./closeout-spec";
 import {
   closeoutRecordObjects,
@@ -134,6 +136,7 @@ import {
   parseGitHubRemote,
   cachedRepositoryPermission,
   isLocalRepository,
+  systemClock,
 } from "./core";
 import {
   workspaceMemberUsable,
@@ -341,6 +344,7 @@ import {
   BUILTIN_VERIFY_STAGES,
   verifyStageInfo,
   verifyRegistrations,
+  mainCommitRepository,
 } from "./loop";
 import { registerLiveness } from "./liveness";
 import {
@@ -578,6 +582,8 @@ const RUNNER_ADDRESS_MISSING =
   "Remote execution requires a runner address: an HTTPS dashboard at PAWS_PUBLIC_URL, PAWS_RUNNER_ENROLLMENT_URL, or a network plugin that gives this computer an address.";
 const LOOPBACK = "127.0.0.1";
 const SETTINGS_REFRESH_MS = 5_000;
+const WORKFLOWS_READ_JOB = "workflows.read";
+const WORKFLOWS_READ_EVERY_MS = 5 * 60_000;
 function checkStartup(envSource: EnvSource, execution: string | undefined) {
   const settings = startupSettings(envSource);
   const publicDashboard = envSource.PAWS_PUBLIC_DASHBOARD === "1";
@@ -1129,6 +1135,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     startup?: () => Promise<void>;
     run: (signal: AbortSignal) => Promise<unknown>;
   }[] = [];
+  periodic.push(
+    {
+      ...{ queue: WORKFLOWS_READ_JOB, everyMs: WORKFLOWS_READ_EVERY_MS, atStartup: true },
+      run: () => workflows.read(),
+    },
+    { queue: "workflows.schedule", everyMs: 60_000, run: () => workflows.tick() },
+  );
   const probeCollection = createProbeCollection({
     store,
     plugin: () => extensions.suggestions,
@@ -1882,7 +1895,24 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         `${runtime.publicUrl.replace(/\/+$/, "")}${dashboardIssuePath(itemId)}`,
     }),
     abort.signal,
+    (owner, trigger, event) => workflows.start(owner, trigger, event),
   );
+  const repositoryPath = (name: string) => {
+    const [owner, repo] = name.split("/");
+    return mirrorPath(paths.home, owner ?? "", repo ?? "");
+  };
+  const workflows = createWorkflows({
+    store,
+    clock: systemClock,
+    own: extensions.own,
+    readFolder: (name) =>
+      trustedMainFolder(repositoryPath(name), WORKFLOWS_FOLDER, repositoryReader),
+    helper: {
+      host: { store, secretsDir: paths.secretsDir },
+      tools: extensions.forHelper,
+      openCode: () => ({ reader: repositoryReader, pathOf: repositoryPath }),
+    },
+  });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {
       installations: [...vmPlugins.installations, ...stopped],
@@ -1900,6 +1930,13 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         )
       : undefined;
   await githubIssues?.start();
+  const readWorkflowsNow = async () => {
+    const id = await enqueueJobOnce(store, {
+      ...{ queue: WORKFLOWS_READ_JOB, jobKey: WORKFLOWS_READ_JOB },
+      ...{ recurringEveryMs: WORKFLOWS_READ_EVERY_MS, now: Date.now() },
+    });
+    await store.run((q) => runPendingJobNowSteps(q, id, Date.now()));
+  };
   const webhookReceivers: WebhookReceivers = {
     ...(codeHost && codeHostEngine && gitHub && setupPages
       ? {
@@ -1931,15 +1968,19 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                 for (const connection of await hostContext.connections.list())
                   if (connection.id === id) await setupPages.repositoriesChanged(connection);
               },
-              accept: (delivery) =>
-                acceptCodeHostDelivery(
+              accept: async (delivery) => {
+                const accepted = await acceptCodeHostDelivery(
                   store,
                   delivery,
                   Date.now(),
                   commentFilter,
                   (itemId, body) =>
                     orchestrator ? orchestrator.followUpRunningAgent(itemId, body) : false,
-                ),
+                );
+                const moved = mainCommitRepository(delivery);
+                if (moved && (await workflows.readsFrom(moved))) await readWorkflowsNow();
+                return accepted;
+              },
             },
           },
         }
@@ -1985,6 +2026,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     doctorCache.forget();
   });
   installedPlugins.onChange(() => shareProviderKeys(providerKeys));
+  installedPlugins.onChange(() => workflows.pluginsChanged());
   installedPlugins.onChange(() => refreshTelemetry?.());
   let currentCatalog = installedPlugins.modelCatalogs?.[0];
   installedPlugins.onChange(async () => {
@@ -3223,6 +3265,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           job.id,
         );
       });
+      await registerExecutions(store, created.jobs, systemClock, workflows.kinds, abort.signal);
       created.jobs.register(PLUGIN_HELPER_JOB, async (job, context) => {
         const signal = AbortSignal.any([context.signal, abort.signal]);
         await extensions.runHelper(job.payload, signal, job.id);

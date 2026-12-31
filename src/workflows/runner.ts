@@ -27,6 +27,7 @@ export type With = Readonly<{ kit: Kit; machines: Machines; now: number }>;
 export type StepInput = Readonly<{ run: string; step: string; hint?: string }>;
 
 export const STEP = "step";
+export const ASK = "ask";
 export const LOOK = "look";
 export const DECISION = "paws/decision";
 const LIMIT_MS = 5 * 60_000;
@@ -119,7 +120,11 @@ function* startStep(q: Q, { kit, machines, now }: With, run: Run, id: string): S
   const row = run.steps[id]!;
   if (use === DECISION) return put(run, id, { ...row, state: "asking" });
   if (!step)
-    return put(run, id, { ...row, state: "failed", reason: `No installed plugin has the step ${use}.` });
+    return put(run, id, {
+      ...row,
+      state: "failed",
+      reason: `No installed plugin has the step ${use}.`,
+    });
   let limitMs = LIMIT_MS;
   if (step.agent) {
     if (machines === "off") return put(run, id, { ...row, state: "failed", reason: NO_MACHINES });
@@ -137,7 +142,7 @@ function* startStep(q: Q, { kit, machines, now }: With, run: Run, id: string): S
         {
           workspaceId: run.workspaceId,
           team: run.team,
-          kind: step.agent ? LOOK : STEP,
+          kind: step.agent ? LOOK : step.ask ? ASK : STEP,
           key: `workflow:${run.id}:${id}`,
           input,
           changes: !!step.outside,
@@ -210,7 +215,11 @@ export function* beginSteps(
   const subject = `${trigger.split("/")[0]}:${event.key}`;
   const content = contentOf(event.gives);
   for (let count = 0; count < TRIES; count++) {
-    const last = yield* lockNewestWorkflowRunSteps<Definition>(q, { workspaceId, workflow, subject });
+    const last = yield* lockNewestWorkflowRunSteps<Definition>(q, {
+      workspaceId,
+      workflow,
+      subject,
+    });
     if (last && (last.content === content || decided(last))) return last.id;
     if (last && last.endedAt === null)
       yield* endRunSteps(q, last, "replaced", "A newer version came.", context.now);
@@ -251,7 +260,8 @@ export function* personSteps(
   if (run.revision !== who.seen) return refused("The run went on. Look at it again.");
   const next = yield* how(q, run);
   if (typeof next === "string") return refused(next);
-  if (next.closed) yield* endRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
+  if (next.closed)
+    yield* endRunSteps(q, run, next.closed, "Somebody stopped the run.", context.now);
   else yield* moveSteps(q, context, run, next);
   return { kind: "saved" };
 }
@@ -337,8 +347,11 @@ export const write = ({ kit, now }: With, id: string, by: string, value: unknown
     const [held] = execution ? yield* executionsSteps(q, [execution]) : [];
     const waits = held?.state === "waiting";
     const free =
-      state === "failed" || (state === "running" && waits) || (state === "open" && !steps[id]!.when);
-    if (!step?.ask || step.choices || !shown || !free) return "This text can't be written by hand now.";
+      state === "failed" ||
+      (state === "running" && waits) ||
+      (state === "open" && !steps[id]!.when);
+    if (!step?.ask || step.choices || !shown || !free)
+      return "This text can't be written by hand now.";
     const text = step.gives.schema.safeParse(value);
     if (!text.success) return "The text doesn't fit its form.";
     if (waits) yield* cancelExecutionSteps(q, held.id, "A person wrote the text.", now);
@@ -356,7 +369,9 @@ export const retry = ({ kit }: With, id: string, by: string, worked?: { gives: u
     const { choice: _choice, reason: _reason, ...rest } = row;
     if (!worked) return put(run, id, { ...rest, state: "ready", by });
     if (row.state !== "unclear") return "Paws knows that this step didn't work.";
-    const gives = kit.steps.get(run.definition.steps[id]!.use)?.gives.schema.safeParse(worked.gives);
+    const gives = kit.steps
+      .get(run.definition.steps[id]!.use)
+      ?.gives.schema.safeParse(worked.gives);
     if (!gives?.success) return "The result doesn't fit its form.";
     return put(run, id, { ...rest, state: "done", by, gives: gives.data });
   });

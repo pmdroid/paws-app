@@ -1,7 +1,28 @@
-import { and, asc, count, desc, eq, exists, gte, inArray, isNull, lt, notExists, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  notExists,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { ulid } from "../core";
 import type { Q, Steps } from "./db";
-import type { workflowFile, workflowRun, workflowSource, workflowStep, workflowTeam } from "./schema-pg";
+import type {
+  workflowFile,
+  workflowRun,
+  workflowSource,
+  workflowStep,
+  workflowTeam,
+} from "./schema-pg";
 
 type RunRow = typeof workflowRun.$inferSelect;
 type StepRowOf = typeof workflowStep.$inferSelect;
@@ -154,7 +175,9 @@ export function* addWorkflowRunSteps<D>(
   if (!row) return null;
   if (names.length)
     yield* q.exec(
-      q.orm.insert(s).values(names.map((name) => ({ runId: row.id, name, state: "open" as const }))),
+      q.orm
+        .insert(s)
+        .values(names.map((name) => ({ runId: row.id, name, state: "open" as const }))),
     );
   return yield* mapRunSteps<D>(q, row);
 }
@@ -256,22 +279,14 @@ function columnsOf(q: Q) {
   };
 }
 
-/* Why: A plugin that is gone or changed must not leave a run that nobody hears of. */
-export function* openWorkflowRunIdsSteps(q: Q, workspaceId: string): Steps<string[]> {
-  const { workflowRun: r } = q.t;
-  const rows = yield* q.all(
-    q.orm
-      .select({ id: r.id })
-      .from(r)
-      .where(and(eq(r.workspaceId, workspaceId), isNull(r.endedAt)))
-      .orderBy(asc(r.id)),
-  );
-  return rows.map(({ id }) => id);
-}
-
 export function* workflowSourceSteps(q: Q, workspaceId: string): Steps<WorkflowSource | null> {
   const { workflowSource: s } = q.t;
   return (yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)))) ?? null;
+}
+export function* workspacesWithWorkflowsSteps(q: Q): Steps<string[]> {
+  const { workflowFile: f } = q.t;
+  const rows = yield* q.all(q.orm.selectDistinct({ id: f.workspaceId }).from(f));
+  return rows.map(({ id }) => id);
 }
 export function* workflowSourcesSteps(q: Q): Steps<WorkflowSource[]> {
   return yield* q.all(q.orm.select().from(q.t.workflowSource));
@@ -284,7 +299,9 @@ export function* saveWorkflowSourceSteps(
   repository: string | null,
 ): Steps<void> {
   const { workflowSource: s, workflowFile: f } = q.t;
-  const held = yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"));
+  const held = yield* q.one(
+    q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"),
+  );
   if ((held?.repository ?? null) === repository) return;
   yield* q.exec(q.orm.delete(f).where(eq(f.workspaceId, workspaceId)));
   if (repository === null) {
@@ -315,7 +332,9 @@ export function* saveWorkflowReadSteps(
 ): Steps<boolean> {
   const { workflowSource: s, workflowFile: f } = q.t;
   const { workspaceId, commit, problem, files } = read;
-  const held = yield* q.one(q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"));
+  const held = yield* q.one(
+    q.orm.select().from(s).where(eq(s.workspaceId, workspaceId)).for("update"),
+  );
   if (held?.repository !== read.repository) return false;
   yield* q.exec(
     q.orm
@@ -329,7 +348,10 @@ export function* saveWorkflowReadSteps(
     q.orm
       .delete(f)
       .where(
-        and(eq(f.workspaceId, workspaceId), names.length ? notInArray(f.workflow, names) : undefined),
+        and(
+          eq(f.workspaceId, workspaceId),
+          names.length ? notInArray(f.workflow, names) : undefined,
+        ),
       ),
   );
   for (const file of files)

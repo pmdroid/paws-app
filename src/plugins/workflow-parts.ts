@@ -2,7 +2,11 @@ import { z } from "zod";
 
 /* Invariant: What a plugin needs to add a trigger or a step to workflows. It knows no workflow and no run. */
 
-export type Contract<T = unknown> = Readonly<{ name: string; schema: z.ZodType<T>; approves?: string }>;
+export type Contract<T = unknown> = Readonly<{
+  name: string;
+  schema: z.ZodType<T>;
+  approves?: string;
+}>;
 
 /* Invariant: The version stands in the name. Two steps fit together when the names are equal. */
 export const contract = <T>(name: `${string}@${number}`, schema: z.ZodType<T>): Contract<T> => ({
@@ -200,7 +204,10 @@ export const asks = <P extends Ports, G, A, S extends object = Record<never, nev
 
 type Agent<P extends Ports, G, S, A> = Readonly<{
   /* Invariant: Where it works and for how long. No repository means that the file has to name one. */
-  where(settings: S, repositories: readonly string[]): { repository: string | null; minutes: number };
+  where(
+    settings: S,
+    repositories: readonly string[],
+  ): { repository: string | null; minutes: number };
 }> &
   Omit<Ask<P, G, S, A>, "tools" | "code">;
 /* Invariant: A step for a coding agent in a checkout on a virtual machine of its own. It runs commands and checks, and Paws takes no commit from it. */

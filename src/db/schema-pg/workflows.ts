@@ -83,9 +83,7 @@ export const workflowRun = pgTable(
     itemId: text("item_id").references(() => workItem.id),
     why: text(),
     closed: text().$type<"stopped" | "replaced">(),
-    state: text()
-      .$type<"running" | "waiting" | "stopped" | "done" | "replaced">()
-      .notNull(),
+    state: text().$type<"running" | "waiting" | "stopped" | "done" | "replaced">().notNull(),
     revision: integer().notNull().default(0),
     createdAt: bigint("created_at", { mode: "number" }).notNull(),
     updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
@@ -98,7 +96,9 @@ export const workflowRun = pgTable(
       table.subject,
       table.version,
     ),
-    uniqueIndex("workflow_run_open_item").on(table.itemId).where(sql`ended_at IS NULL`),
+    uniqueIndex("workflow_run_open_item")
+      .on(table.itemId)
+      .where(sql`ended_at IS NULL`),
     index("workflow_run_newest").on(table.workspaceId, table.createdAt),
   ],
 );
@@ -109,9 +109,7 @@ export const workflowStep = pgTable(
     runId: text("run_id").notNull(),
     name: text().notNull(),
     state: text()
-      .$type<
-        "open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear"
-      >()
+      .$type<"open" | "ready" | "running" | "asking" | "done" | "skipped" | "failed" | "unclear">()
       .notNull(),
     executionId: text("execution_id").references(() => execution.id),
     /* Invariant: The last result. It stays readable while the step runs again. */

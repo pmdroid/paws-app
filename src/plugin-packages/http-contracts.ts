@@ -71,9 +71,7 @@ const parts = z.object({
   start: flag,
   signals: flag,
   triggers: text.array(),
-  steps: z
-    .object({ title: text, by: z.enum(["code", "helper", "agent"]), outside: flag })
-    .array(),
+  steps: z.object({ title: text, by: z.enum(["code", "helper", "agent"]), outside: flag }).array(),
   servers: flag,
 });
 const answer = z.union([

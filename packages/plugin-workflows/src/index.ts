@@ -65,15 +65,21 @@ const tryIt = works({
   }),
   agent: {
     where: ({ repository, minutes }, all) => ({
-      repository: all.find((one) => one === repository || (!repository && all.length === 1)) ?? null,
+      repository:
+        all.find((one) => one === repository || (!repository && all.length === 1)) ?? null,
       minutes,
     }),
-    answer: z.strictObject({ found: z.string().max(8000), ran: z.array(z.string().max(300)).max(50) }),
+    answer: z.strictObject({
+      found: z.string().max(8000),
+      ran: z.array(z.string().max(300)).max(50),
+    }),
     question: ({ takes: { report, notes }, settings }) => ({
       task: `Make this problem happen in the checkout and find its cause. Run the tests and checks you need. Don't fix it. ${settings.question}`,
       data: quote([asked(report), seen(notes)]),
     }),
-    settle: ({ found, ran }) => ({ gives: { text: found, things: ran.map((title) => ({ title })) } }),
+    settle: ({ found, ran }) => ({
+      gives: { text: found, things: ran.map((title) => ({ title })) },
+    }),
   },
 });
 
@@ -123,7 +129,10 @@ const failedChecks = step(["quality"], {
   takes: { period: one(Period) },
   gives: Evidence,
   run: async (paws, { takes: { period } }) => ({
-    gives: { text: "Failed checks", things: await paws.quality.failedChecks(period.from, period.to) },
+    gives: {
+      text: "Failed checks",
+      things: await paws.quality.failedChecks(period.from, period.to),
+    },
   }),
 });
 const findings = step(["quality"], {
@@ -136,12 +145,16 @@ const findings = step(["quality"], {
 });
 
 const lines = (things: readonly Thing[]) =>
-  things.map(({ title, count }) => `- ${title}${count === undefined ? "" : `: ${count}`}`).join("\n");
+  things
+    .map(({ title, count }) => `- ${title}${count === undefined ? "" : `: ${count}`}`)
+    .join("\n");
 const summary = step([], {
   title: "Put it into one text, by team",
   takes: { notes: many(Evidence) },
   gives: Message,
-  settings: z.strictObject({ title: z.string().max(200).default("Summary").meta({ title: "Title" }) }),
+  settings: z.strictObject({
+    title: z.string().max(200).default("Summary").meta({ title: "Title" }),
+  }),
   run: async (_, { takes: { notes }, settings }) => {
     const all = notes.flatMap(({ text, things }) =>
       things.map((thing) => ({ ...thing, title: `${text}, ${thing.title}` })),
@@ -166,7 +179,8 @@ const route = step([], {
   choices: ({ ways }) => [...Object.keys(ways), "other"],
   run: async (_, { takes: { report }, settings: { ways } }) => {
     const [choice = "other"] =
-      Object.entries(ways).find(([, all]) => report.severity && all.includes(report.severity)) ?? [];
+      Object.entries(ways).find(([, all]) => report.severity && all.includes(report.severity)) ??
+      [];
     return { gives: report, choice };
   },
 });
@@ -189,4 +203,3 @@ export default () =>
     },
     workflows,
   });
-

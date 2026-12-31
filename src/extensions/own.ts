@@ -70,9 +70,8 @@ const PRESS_DAYS = 180;
 const HELPER_RUN_DAYS = 30;
 const MOST_WORDS = 12;
 /* Why: Short words stand in every title, so they show nothing. */
-const rareWords = (text: string) => [
-  ...new Set(text.toLowerCase().match(/[\p{L}\p{N}_-]{5,40}/gu) ?? []),
-].slice(0, MOST_WORDS);
+const rareWords = (text: string) =>
+  [...new Set(text.toLowerCase().match(/[\p{L}\p{N}_-]{5,40}/gu) ?? [])].slice(0, MOST_WORDS);
 const PRUNE_AT_ONCE = 1_000;
 
 export const ownerOf = (

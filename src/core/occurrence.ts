@@ -1,6 +1,11 @@
 export type Frequency = "daily" | "weekly";
 export type Occurrence = { localDate: string; at: number };
-export type Recurrence = { frequency: Frequency; localTime: string; timeZone: string; weekday: number };
+export type Recurrence = {
+  frequency: Frequency;
+  localTime: string;
+  timeZone: string;
+  weekday: number;
+};
 type LocalTime = { hour: number; minute: number; text: string };
 
 function localParts(instant: number, timeZone: string) {
