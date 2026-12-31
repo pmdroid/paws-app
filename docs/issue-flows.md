@@ -2,7 +2,7 @@
 
 When you hand an issue to Paws, it takes a flow: the steps from the issue to the merge. Without any setup an agent works on it, Closeout checks the change, Paws opens a pull request and merges it once everything passed.
 
-You can change that with files in your configuration repository, the repository that holds the workflows of your workspace. They work the same for Linear, Jira and GitHub Issues.
+You can change that with files in your configuration repository, the repository that holds the workflows of your workspace. They work the same for Linear, Jira and GitHub Issues. Work that you write yourself under **New work** isn't an issue of a tracker, so it takes none of these files.
 
 ## Which flow an issue takes
 

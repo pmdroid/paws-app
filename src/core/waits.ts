@@ -82,6 +82,7 @@ export const CLOSEOUT_WAITS = {
     60,
   ),
   offline: closeout("The reviewer’s runner is offline", 60),
+  installing: closeout("The reviewer is being installed", 30),
   reviewer_paused: closeout("The reviewer’s runner is paused", 60),
   not_yours: closeout("The reviewer cannot use the available runners", 60),
   not_signed_in: closeout("The reviewer is not signed in", 60),

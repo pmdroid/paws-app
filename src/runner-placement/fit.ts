@@ -441,7 +441,7 @@ function* runnerVerdictsSteps(q: Q, input: ItemRunnerProfile) {
           runner.reason === "agent-not-signed-in" || runner.reason === "auth-expired"
             ? "sign-in"
             : null,
-          eligibleRefusalCode(runner.reason),
+          eligibleRefusalCode(runner),
         ),
       );
       continue;

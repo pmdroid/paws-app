@@ -40,7 +40,7 @@ test("the same ticket again changes nothing, and a changed one replaces the run 
   await w.drain();
   expect(await w.work()).toHaveLength(1);
 
-  /* The agent works from here on, so another change starts nothing. */
+  /* Why: The agent works from here on, so another change starts nothing. */
   expect(await w.start("pylon", "ticket", ticket("storefront", { text: "Third" }))).toEqual([
     second!,
   ]);
