@@ -1,7 +1,8 @@
 import { journalCaught } from "../journal";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ACTIVITY_KINDS, type StatusActivity, type TranscriptEntry } from "../contract";
+import type { StatusActivity, TranscriptEntry } from "../contract";
+import { parseTranscript } from "./run-transcript";
 import { initializeAppearance } from "./appearance";
 import { ansiToHtml } from "./ansi";
 import { Button } from "./ui/button";
@@ -74,24 +75,6 @@ function counted(count: number, noun: string): string {
 export function transcriptRunId(pathname: string): string | null {
   const match = /\/runs\/([A-Za-z0-9_-]{1,128})\/transcript\/?$/.exec(pathname);
   return match?.[1] ?? null;
-}
-
-export function parseTranscript(body: unknown): TranscriptEntry[] | null {
-  if (!Array.isArray(body)) return null;
-  const entries: TranscriptEntry[] = [];
-  for (const entry of body) {
-    if (
-      !entry ||
-      typeof entry.at !== "string" ||
-      !ACTIVITY_KINDS.includes(entry.kind) ||
-      typeof entry.text !== "string" ||
-      !Number.isInteger(entry.session) ||
-      entry.session < 1
-    )
-      return null;
-    entries.push({ at: entry.at, kind: entry.kind, text: entry.text, session: entry.session });
-  }
-  return entries;
 }
 
 interface TranscriptSession {

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { TranscriptEntry } from "../contract";
 import { runTranscript, syncRunTranscript } from "./run-transcript";
 
 const realFetch = globalThis.fetch;
@@ -15,7 +16,12 @@ function serve(body: unknown) {
   return urls;
 }
 
-const entry = { at: "2026-12-31T20:06:12.562Z", kind: "tool", text: "git status", session: 1 };
+const entry: TranscriptEntry = {
+  at: "2026-12-31T20:06:12.562Z",
+  kind: "tool",
+  text: "git status",
+  session: 1,
+};
 
 test("the issue page loads the transcript of the run it shows and repaints once it changes", async () => {
   const urls = serve([entry]);

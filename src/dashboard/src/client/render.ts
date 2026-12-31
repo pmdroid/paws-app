@@ -1,6 +1,7 @@
 import { localWorkspace } from "./workspace-identity";
 import { historyButton, issueTimestamp, originalRequest } from "./issue-details";
 import { issueProgress, hasConversation, progressHeader } from "./issue-tracker";
+import { runTranscript } from "./run-transcript";
 import { RULECHECK_RESULT_ID, RULECHECK_RESULT_LABEL } from "../rulecheck-report";
 import {
   ISSUE_GROUPS,
@@ -770,11 +771,13 @@ function issuePage(
     const requestKey =
       "issue-request:" + item.id + (waiting ? ":waiting" : ":run:" + (run?.id ?? item.attempts));
     const requestOpen = sectionOpen(closeout, requestKey, waiting);
+    const runEntries = run ? runTranscript(run.id) : [];
     const transcript =
-      !full && !asks && !hasConversation(snapshot, run)
+      !full && !asks && !hasConversation(snapshot, run, runEntries)
         ? ""
         : transcriptPreview({
             run,
+            transcript: runEntries,
             filters: transcriptFilters(),
             questions: asks,
             working: false,
