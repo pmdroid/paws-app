@@ -52,7 +52,7 @@ const imports = [...files, ...archives].map(
 );
 writeFileSync(
   entry,
-  `${imports.join("\n")}\nglobalThis.pawsEmbeddedPlugins = {${packs.join(",")}};\nglobalThis.pawsEmbeddedAssets = {${files.map((file, i) => `${JSON.stringify(file)}: a${i}`).join(",")}};\nif (process.argv[2] === "__ask-team-mcp") { await import("../src/acp/ask-team-mcp.ts"); } else if (process.argv[2] === "__process-anchor") { process.argv.splice(2, 1); await import("../src/process/process-anchor.ts"); } else { await import("../src/index.ts"); }\n`,
+  `${imports.join("\n")}\nglobalThis.pawsEmbeddedPlugins = {${packs.join(",")}};\nglobalThis.pawsEmbeddedAssets = {${files.map((file, i) => `${JSON.stringify(file)}: a${i}`).join(",")}};\nif (process.argv[2] === "__ask-team-mcp") { await import("../src/acp/ask-team-mcp.ts"); } else if (process.argv[2] === "__process-anchor") { process.argv.splice(2, 1); await import("../src/process/process-anchor.ts"); } else if (process.argv[2] === "__plugin-host") { await import("../src/plugin-packages/extension-child.ts"); } else { await import("../src/index.ts"); }\n`,
 );
 const version =
   process.env["PAWS_VERSION"] ??

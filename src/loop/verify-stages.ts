@@ -24,6 +24,7 @@ import {
   type CheckExtension,
   type JsonValue,
   missingStageNeeds,
+  PluginProcessEnded,
   reviewStage,
   type StageNeed,
   type StagePlugin,
@@ -307,6 +308,11 @@ export function closeoutStages(
             if (error instanceof ApprovalRefused) throw error;
             if (error instanceof StageToolBlocked)
               return { kind: "blocked" as const, reason: error.message };
+            if (error instanceof PluginProcessEnded)
+              return {
+                kind: "blocked" as const,
+                reason: `${candidate.itemId} didn't finish. ${error.message}`,
+              };
             journalCaught(error, "closeoutStages.run", item.id);
             const how = signal.aborted
               ? "was stopped before it finished"

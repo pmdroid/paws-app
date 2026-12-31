@@ -41,6 +41,7 @@ export {
   type SettingsEntry,
 } from "./settings";
 export { vmSettingsOf, vmSettingValues, wrongSetting } from "./vm-settings";
+export { PluginProcessEnded } from "./process-ended";
 export { isPluginSettingsError } from "./settings-schema";
 export { validSettings } from "./settings-check";
 export { BACKGROUND_HELPERS, workLineKey, worksWithProblem, type WorksWith } from "./works-with";

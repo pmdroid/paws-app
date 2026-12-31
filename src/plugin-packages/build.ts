@@ -8,7 +8,7 @@ import { PLUGIN_API_VERSION, type Extension, type PluginDefinition } from "../pl
 import { readPluginArchive, writePluginArchive } from "./archive";
 import { partsOfExtension } from "./extension-parts";
 import { bundledLicenses, PLUGIN_LICENSES } from "./licenses";
-import { startPlugin } from "./load";
+import { startExtension, startPlugin } from "./load";
 import {
   exactVersion,
   MAX_PLUGIN_BYTES,
@@ -122,7 +122,10 @@ export async function buildPluginPackage(folder: string, output = join(folder, "
   try {
     const built = join(scratch, "plugin.js");
     await writeFile(built, code);
-    const plugin = await startPlugin(built);
+    // Why: Only the code says of which kind it is, and it says so in a process of its own first.
+    const extension = await startExtension({ name: source.name, code });
+    extension?.retire();
+    const plugin = extension?.plugin ?? (await startPlugin(built));
     const definition: PluginDefinition = plugin.definition;
     refuseReserved(definition.kind, definition.name, source.name);
     if (definition.implementationVersion !== source.version)
