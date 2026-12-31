@@ -1,6 +1,5 @@
 import type {
   ItemState,
-  StatusApprovalItem,
   StatusItem,
   StatusQuestion,
   StatusEvidence,
@@ -92,7 +91,7 @@ export function visualReviewSection(
   const waiting = waitingVisualReview(item);
   const links = data.questions.find((question) => question.id === waiting?.questionId)?.links;
   const summary = waiting
-    ? `<div class="visual-review-summary"><h3>Waiting for ${esc(item.owner ?? "the person who started this work")} or a workspace admin · round ${waiting.round}</h3>${links?.length ? `<div class="row">${linkButtons(links)}</div>` : ""}${waiting.approval ? "" : `<div id="review-draw" data-question="${esc(waiting.questionId)}" hidden></div>`}</div>`
+    ? `<div class="visual-review-summary"><h3>Waiting for ${esc(item.owner ?? "the person who started this work")} or a workspace admin · round ${waiting.round}</h3>${links?.length ? `<div class="row">${linkButtons(links)}</div>` : ""}</div>`
     : last.state === "accepted" && carriedInFull(last)
       ? carriedSummary(data, reviews, last)
       : last.state === "accepted"
@@ -124,8 +123,7 @@ function carriedSummary(
 ): string {
   const from = carriedFrom(review)!;
   const source = reviews.find((entry) => entry.questionId === from.approvalId);
-  const similar = review.carried!.some((entry) => entry.match === "similar");
-  return `<div class="visual-review-summary"><h3>Carried over from ${esc(from.approvedBy)}'s approval${source ? ` in round ${source.round}` : ""} · ${esc(ago(from.approvedAt, data.generatedAt))}</h3><p>The new screenshots ${similar ? "look the same as" : "are identical to"} the ones ${esc(from.approvedBy)} accepted, so Paws didn't ask again. The pull request names the original approval.</p></div>`;
+  return `<div class="visual-review-summary"><h3>Carried over from ${esc(from.approvedBy)}'s approval${source ? ` in round ${source.round}` : ""} · ${esc(ago(from.approvedAt, data.generatedAt))}</h3><p>The new screenshots looked the same as the ones ${esc(from.approvedBy)} accepted, so Paws didn't ask again. The pull request names the original approval.</p></div>`;
 }
 
 function roundEntry(
@@ -176,9 +174,9 @@ function screenshotList(
     .map(({ latest: entry }) => {
       const carry = review.carried?.find((row) => row.evidenceId === entry.id);
       const standing = carry
-        ? `${carry.match === "identical" ? "Unchanged" : "Looks the same"} since ${carry.approvedBy}'s approval`
+        ? `Same as in ${carry.approvedBy}'s approval`
         : EVIDENCE_STATE[review.state];
-      return `<li><a class="evidence-thumb" data-issue-link href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(entry.displayName)}">${thumbnailMedia(entry, engineUrl)}</a><span class="evidence-meta">${esc(entry.displayName)} · ${esc(standing)}</span></li>${markedPicture(review, entry.id, entry.displayName, engineUrl)}`;
+      return `<li><a class="evidence-thumb${entry.copyDeletedAt ? " evidence-report" : ""}" data-issue-link href="${esc(evidencePageHref(entry.id))}" aria-label="${esc(entry.displayName)}">${thumbnailMedia(entry, engineUrl)}</a><span class="evidence-meta">${esc(entry.displayName)} · ${esc(standing)}</span></li>${markedPicture(review, entry.id, entry.displayName, engineUrl)}`;
     })
     .join("");
   return files ? `<ul class="evidence-more">${files}</ul>` : "";
@@ -201,17 +199,6 @@ function marksLabel(count: number): string {
   return count === 1 ? "1 mark" : `${count} marks`;
 }
 
-function reviewItems(data: ReviewFiles, review: StatusVisualReview): StatusApprovalItem[] {
-  if (review.approval) return review.approval.items;
-  const carried = new Set((review.carried ?? []).map((entry) => entry.evidenceId));
-  const files = review.evidenceIds.flatMap((id) =>
-    carried.has(id) ? [] : (data.evidence?.find((entry) => entry.id === id) ?? []),
-  );
-  return evidenceVersions(files).flatMap(({ latest: { kind, displayName, id } }) =>
-    kind === "report" ? [] : [{ kind, title: displayName, evidenceId: id }],
-  );
-}
-
 /* Security: Titles and texts come from a plugin, so they are only ever shown as escaped text. */
 function itemList(
   data: ReviewFiles,
@@ -224,6 +211,8 @@ function itemList(
     const entry = data.evidence?.find((row) => row.id === id);
     if (!entry)
       return `<li><span class="evidence-meta">${esc(title)} · No longer stored</span></li>`;
+    if (entry.copyDeletedAt)
+      return `<li><a class="evidence-thumb evidence-report" data-issue-link href="${esc(evidencePageHref(id))}" aria-label="${esc(`Open ${title}`)}">${thumbnailMedia(entry, engineUrl)}</a><span class="evidence-meta">${esc(title)}</span></li>${markedPicture(review, id, title, engineUrl)}`;
     const src = esc(evidenceFileUrl(id, engineUrl));
     const video = entry.kind === "video";
     const strokes = draw && !video ? drawnStrokes(review.questionId, id) : [];
@@ -243,7 +232,7 @@ function itemList(
   };
   const group = (title: string, body: string) =>
     `<li class="visual-review-group"><h3>${esc(title)}</h3>${body}</li>`;
-  const items = reviewItems(data, review)
+  const items = (review.approval?.items ?? [])
     .map((item) => {
       if (item.kind === "text")
         return group(item.title, `<div class="visual-review-text">${esc(item.text)}</div>`);
@@ -283,29 +272,14 @@ export interface AskedReview {
 export function askCard(data: ReviewFiles, asked: AskedReview, engineUrl: string | null): string {
   const { review, reviews, mayAnswer, stopItemId } = asked;
   const { approval } = review;
+  if (!approval) return "";
   const id = review.questionId;
   const commit = (review.commit ?? "").slice(0, 7);
   const code = `<span class="mono">${esc(commit)}</span>`;
-  const draw = mayAnswer && (approval?.draw ?? true);
-  const shown = reviewItems(data, review).length;
-  const lead = approval
-    ? `<p class="visual-review-question">${esc(approval.question)}</p>`
-    : `<p>Look at the ${shown === 1 ? "changed screen" : `${shown} changed screens`} of ${code}.</p>`;
-  const carriedNames = (review.carried ?? []).flatMap(
-    (entry) => data.evidence?.find((row) => row.id === entry.evidenceId)?.displayName ?? [],
-  );
+  const draw = mayAnswer && approval.draw;
   const past = reviews.filter((entry) => entry.checkId === review.checkId);
-  const earlier = approval
-    ? ""
-    : past
-        .filter((entry) => entry.questionId !== id)
-        .map((entry, index, list) => `<li>${earlierRound(entry, list[index + 1] ?? review)}</li>`)
-        .reverse()
-        .join("");
   const history =
-    approval && past.length > 1
-      ? `<h3>Earlier rounds</h3>${roundList(data, past, engineUrl, id)}`
-      : "";
+    past.length > 1 ? `<h3>Earlier rounds</h3>${roundList(data, past, engineUrl, id)}` : "";
   const count = drawnMarkCount(id);
   const busy = linkAskPending(id) ? ' disabled=""' : "";
   const owner = asked.owner
@@ -318,24 +292,5 @@ export function askCard(data: ReviewFiles, asked: AskedReview, engineUrl: string
   const form = mayAnswer
     ? `<form class="link-ask-form" data-visual-review-ask="${esc(id)}"><label class="field"><span>What to change</span><textarea name="note" rows="3" maxlength="10000">${esc(draft)}</textarea></label><div class="row wrap"><button class="btn primary" type="submit" name="decision" value="approve"${busy}>Approve ${esc(commit)}</button><button class="btn" type="submit" name="decision" value="changes"${busy}>Request changes${count ? ` (${marksLabel(count)})` : ""}</button>${stop}${draft ? `<button class="btn" type="button" data-discard-link-ask="${esc(id)}">Discard draft</button>` : ""}</div><p class="muted" role="status">${esc(linkAskMessage(id))}</p></form>`
     : "";
-  const covers = approval
-    ? `The approval covers commit ${code} and what this page shows. Any new commit asks again, a rebase too.`
-    : `The approval covers commit ${code} and these screenshots. A rebase that keeps the same patch keeps it; any other new commit asks again.`;
-  return `<section id="visual-review" class="visual-review visual-review-ask" aria-labelledby="visual-review-heading"><div class="visual-review-line"><h2 id="visual-review-heading">${approval ? "Approval" : "Visual review"}</h2>${statusGlyph({ state: "awaiting_input", label: mayAnswer ? "Needs you" : "Waiting" })}<span>${esc(review.checkId)}</span><span>Round ${review.round}</span><span class="evidence-mono">${esc(commit)}</span>${sent(data, review)}</div>${lead}${draw ? '<p class="muted">Draw on a picture to show what to change.</p>' : ""}${itemList(data, review, engineUrl, draw)}${carriedNames.length ? `<p class="muted">Unchanged since an earlier approval, so not asked again: ${esc(carriedNames.join(", "))}.</p>` : ""}${earlier ? `<ul class="visual-review-earlier" role="list">${earlier}</ul>` : ""}<p class="muted">${esc(owner)} and a workspace admin can answer${mayAnswer ? " here" : ""}.</p>${form}<p class="muted">${covers}</p>${history}</section>`;
-}
-
-function earlierRound(review: StatusVisualReview, next: StatusVisualReview): string {
-  const commit = review.commit
-    ? ` · <span class="mono">${esc(review.commit.slice(0, 7))}</span>`
-    : "";
-  const marks = review.marks?.length ?? 0;
-  const what =
-    review.state === "changes_requested"
-      ? `Changes requested${review.answeredBy ? ` by ${esc(review.answeredBy)}` : ""}${marks ? ` · ${marksLabel(marks)}` : ""}${next.commit ? `, addressed in <span class="mono">${esc(next.commit.slice(0, 7))}</span>` : ""}`
-      : review.state === "accepted"
-        ? `Accepted${review.answeredBy ? ` by ${esc(review.answeredBy)}` : ""}`
-        : review.state === "stale"
-          ? "Superseded by new commits"
-          : "Not answered; a new commit asked again";
-  return `<b>Round ${review.round}</b>${commit} · ${what}${review.feedback ? `<blockquote class="visual-review-feedback">${esc(review.feedback)}</blockquote>` : ""}`;
+  return `<section id="visual-review" class="visual-review visual-review-ask" aria-labelledby="visual-review-heading"><div class="visual-review-line"><h2 id="visual-review-heading">Approval</h2>${statusGlyph({ state: "awaiting_input", label: mayAnswer ? "Needs you" : "Waiting" })}<span>${esc(review.checkId)}</span><span>Round ${review.round}</span><span class="evidence-mono">${esc(commit)}</span>${sent(data, review)}</div><p class="visual-review-question">${esc(approval.question)}</p>${draw ? '<p class="muted">Draw on a picture to show what to change.</p>' : ""}${itemList(data, review, engineUrl, draw)}<p class="muted">${esc(owner)} and a workspace admin can answer${mayAnswer ? " here" : ""}.</p>${form}<p class="muted">The approval covers commit ${code} and what this page shows. Any new commit asks again, a rebase too.</p>${history}</section>`;
 }

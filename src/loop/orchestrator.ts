@@ -118,7 +118,7 @@ import {
   saveRunCommitPolicySteps,
 } from "../db";
 import type { CloseoutMonitor } from "./closeout-quiet";
-import { getItemPullRequestSteps, recordItemCandidateSteps } from "../db";
+import { getItemPullRequestSteps, previewApprovalsSteps, recordItemCandidateSteps } from "../db";
 import {
   forgetRecoveryAttemptSteps,
   nudgeJobRunAtSteps,
@@ -360,7 +360,6 @@ import {
   mainNarrowAfterLines,
   mainRerun,
   DEFAULT_NARROW_AFTER_LINES,
-  approvalsAtHead,
   fixChangedPaths,
   samePatch,
   commandsLeftOut,
@@ -384,7 +383,6 @@ import {
   pullRequestDraftKey,
   usesPullRequestDraft,
   type PullRequestDraft,
-  type ResolvedEvidence,
   type CandidateIdentity,
   type CiResult,
   type CiSource,
@@ -650,22 +648,13 @@ import {
   findAskedQuestionSteps,
   findOpenQuestionSteps,
   handoffNote,
-  acceptedVisualReviewsSteps,
   getQuestionSteps,
   isPawsAnswerKind,
   itemReviewDecisionsSteps,
-  markVisualReviewStaleSteps,
-  visualReviewStaleHandoff,
 } from "../questions";
 import {
-  askForVisualReviewSteps,
   cancelVisualReviewQuestionSteps,
-  carryVisualReviewSteps,
-  dueVisualReviewSteps,
   pendingVisualReviewSteps,
-  planVisualReviewCarry,
-  reviewable,
-  visualReviewApprovalsSteps,
   visualReviewPullRequestNote,
   visualReviewHandoffSteps,
   postNoteSteps,
@@ -712,6 +701,7 @@ import {
   uploadPullRequestEvidenceSteps,
 } from "./evidence-uploads";
 import { pullRequestScreenshots } from "./pull-screenshots";
+import { deleteUploadedCopies } from "./uploaded-copies";
 import { closeoutEvidence, publishCloseoutArtifact } from "./pull-request-artifact";
 import { readReviewChecks, withReviewWait } from "./review-checks";
 import {
@@ -1768,12 +1758,7 @@ export class Orchestrator {
           store: this.store,
           job: { uploadId, attempt },
           storage: this.evidenceStorage(),
-          hostFor: async (item, destination) => {
-            const repository = await this.repositoryForItem(item);
-            return repository && repositoryIdOf(repository) === destination
-              ? this.codeHost(repository)
-              : null;
-          },
+          hostFor: (item, destination) => this.uploadHost(item, destination),
           now: () => this.now(),
           signal,
         };
@@ -4404,7 +4389,6 @@ export class Orchestrator {
   ): Promise<void> {
     const current = await this.store.run((q) => getWorkItemSteps(q, item.id));
     if (current === null || current.state !== "running") return;
-    if (await this.visualReviewOutdated(current, worktree, base, head)) return;
     const verifying = await this.store.transaction(function* (q) {
       const ended = yield* applyWorkItemEventSteps(q, item.id, "turn_ended");
       const checkpoint = {
@@ -4482,18 +4466,7 @@ export class Orchestrator {
   ): Promise<void> {
     if (await this.askEmptyAtBase(item, base, head)) return;
     if (options.startRound) await this.startCloseoutRound(item, head);
-    if (
-      (await closeLinkAsksOnHead(
-        this.store,
-        item.id,
-        head,
-        this.now(),
-        await this.samePatchVisualReview(item, worktree, base, head),
-      )) > 0
-    )
-      await this.flush();
-    if (!options.decide && (await this.openVisualReviewCheck(item, worktree, base, head)))
-      await this.flush();
+    if ((await closeLinkAsksOnHead(this.store, item.id, head, this.now())) > 0) await this.flush();
     const draft = options.decide
       ? []
       : await this.draftChecks(item, worktree, base, head, assertCurrent);
@@ -4636,7 +4609,6 @@ export class Orchestrator {
         if (
           await this.awaitVisualReview(
             after,
-            worktree,
             base,
             verdict.result?.head || head,
             verdict.result?.decision?.items ?? [],
@@ -5571,8 +5543,7 @@ export class Orchestrator {
       candidate,
       published: () => publishedEvidence(this.store, item.id),
       acceptanceJudgement: () => this.store.run((q) => acceptanceJudgementSteps(q, item.id)),
-      approvals: () =>
-        this.store.run((q) => visualReviewApprovalsSteps(q, item.id, itemPathId(item))),
+      approvals: () => this.store.run((q) => previewApprovalsSteps(q, item.id, itemPathId(item))),
       ...(fromCi.length > 0 ? { fromCi } : {}),
       ciFailureDetails: async (ci) => {
         const host = repository && this.codeHost(repository);
@@ -11584,130 +11555,8 @@ export class Orchestrator {
       await this.post(item, "thought", body, key);
   }
 
-  private async visualReviewRequirements(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-  ): Promise<ResolvedEvidence[]> {
-    const repository = await this.repositoryForItem(item);
-    if (!repository) return [];
-    const checks = await checksForChange({
-      repo: worktree,
-      base,
-      head,
-      policyCommit: await this.rulesCommit(item.id),
-      route: await this.closeoutRoute(item.id),
-    });
-    return (checks ?? []).filter(
-      (check): check is ResolvedEvidence =>
-        check.kind === "evidence" && !("supported" in check) && check.approval === "human",
-    );
-  }
-
-  private async openVisualReviewCheck(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-  ): Promise<boolean> {
-    const evidence = this.options.evidence;
-    const sessionId = this.questionSession(item);
-    if (!evidence) return false;
-    const requirements = await this.visualReviewRequirements(item, worktree, base, head);
-    const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
-    if (pending) {
-      const reviewed = pending.review.headCommit;
-      // Invariant: A check's own question covers one commit, so a rebase asks again even with the same patch.
-      const stands = pending.review.approval
-        ? reviewed === head
-        : reviewed && (await this.sameCandidatePatch(item, worktree, reviewed, head, base));
-      if (stands) return true;
-      await this.store.transaction((q) =>
-        cancelVisualReviewQuestionSteps(q, pending.question.id, "head_moved", this.now()),
-      );
-    }
-    if (requirements.length === 0) return false;
-    const approvals = await approvalsAtHead(
-      worktree,
-      head,
-      await this.store.run((q) => visualReviewApprovalsSteps(q, item.id, itemPathId(item))),
-      requirements,
-      undefined,
-      base,
-    );
-    let carriedOver = false;
-    for (let pass = 0; pass <= requirements.length; pass++) {
-      const due = await this.store.run((q) =>
-        dueVisualReviewSteps(q, item.id, requirements, approvals),
-      );
-      if (due === null) break;
-      const plan = await planVisualReviewCarry(
-        this.store,
-        item.id,
-        due.requirement.id,
-        due.evidenceIds,
-        this.evidenceStorage(),
-      );
-      const at = this.now();
-      const outcome = await this.store.transaction(function* (q) {
-        const now = yield* dueVisualReviewSteps(q, item.id, requirements, approvals);
-        if (now === null) return "none" as const;
-        if (now.requirement.id !== due.requirement.id) return "again" as const;
-        const current = yield* getWorkItemSteps(q, item.id);
-        if (!reviewable(current)) return "none" as const;
-        const carried = plan.carried.filter((entry) => now.evidenceIds.includes(entry.evidenceId));
-        if (carried.length === now.evidenceIds.length) {
-          const review = yield* carryVisualReviewSteps(q, {
-            item: current,
-            sessionId,
-            checkId: now.requirement.id,
-            evidenceIds: now.evidenceIds,
-            carried,
-            head,
-            now: at,
-          });
-          approvals.push(
-            ...(yield* visualReviewApprovalsSteps(q, item.id, itemPathId(item))).filter(
-              (approval) =>
-                approval.checkId === review.checkId &&
-                approval.commit === head &&
-                review.evidenceIds.every((id) => approval.evidenceIds.includes(id)),
-            ),
-          );
-          return "carried" as const;
-        }
-        const runId = current.currentRunId ?? null;
-        if (
-          !(yield* askForVisualReviewSteps(q, {
-            item,
-            runId,
-            sessionId,
-            checkId: now.requirement.id,
-            evidenceIds: now.evidenceIds,
-            carried,
-            base,
-            head,
-            publicUrl: evidence.publicUrl,
-            now: at,
-          }))
-        )
-          return "none" as const;
-        return "asked" as const;
-      });
-      if (outcome === "carried") carriedOver = true;
-      else if (outcome === "asked") {
-        await this.flush();
-        return true;
-      } else if (outcome === "none") break;
-    }
-    if (carriedOver) await this.flush();
-    return false;
-  }
-
   private async awaitVisualReview(
     item: WorkItemRecord,
-    worktree: string,
     base: string,
     head: string,
     stageChecks: readonly import("../closeout-spec").DecisionItem[],
@@ -11719,10 +11568,9 @@ export class Orchestrator {
         cancelVisualReviewQuestionSteps(q, open.question.id, "cancelled", this.now()),
       );
     if (!kept) {
-      const opened = await this.openVisualReviewCheck(item, worktree, base, head);
       const sessionId = this.questionSession(item);
       const evidence = this.options.evidence;
-      if (!opened && sessionId !== null && evidence)
+      if (sessionId !== null && evidence)
         await openStageReview(this.store, {
           item,
           checks: stageChecks,
@@ -11759,21 +11607,6 @@ export class Orchestrator {
         cancelVisualReviewQuestionSteps(q, pending.question.id, "cancelled", this.now()),
       );
     return pending !== null;
-  }
-
-  private async samePatchVisualReview(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-  ): Promise<string[]> {
-    const pending = await this.store.run((q) => pendingVisualReviewSteps(q, item));
-    const reviewed = pending?.review.headCommit;
-    if (pending?.question.kind !== "link" || !reviewed || reviewed === head) return [];
-    if (pending.review.approval) return [];
-    return (await this.sameCandidatePatch(item, worktree, reviewed, head, base))
-      ? [pending.question.id]
-      : [];
   }
 
   async decideLinkAsk(
@@ -11883,62 +11716,6 @@ export class Orchestrator {
     return outcome;
   }
 
-  private async visualReviewOutdated(
-    item: WorkItemRecord,
-    worktree: string,
-    base: string,
-    head: string,
-  ): Promise<boolean> {
-    const reviews = (await this.store.run((q) => acceptedVisualReviewsSteps(q, item.id))).filter(
-      (review) => review.approval === null,
-    );
-    if (reviews.length === 0) return false;
-    const requirements = await this.visualReviewRequirements(item, worktree, base, head);
-    if (requirements.length === 0) return false;
-    const checks = new Set(requirements.map((entry) => entry.id));
-    const approvals = await this.store.run((q) =>
-      visualReviewApprovalsSteps(q, item.id, itemPathId(item)),
-    );
-    const valid = new Set(
-      await approvalsAtHead(worktree, head, approvals, requirements, undefined, base),
-    );
-    const outdated = reviews.filter(
-      (review, index) => checks.has(review.checkId) && !valid.has(approvals[index]!),
-    );
-    if (outdated.length === 0) return false;
-    const checkIds = [...new Set(outdated.map((review) => review.checkId))];
-    const now = this.now();
-    const post = (q: Q, current: WorkItemRecord, body: string, key: string) =>
-      postSteps(this.progressPostState(), q, current, "thought", body, key);
-    const resumed = await this.store.transaction(function* (q) {
-      const current = yield* getWorkItemSteps(q, item.id);
-      if (current?.state !== "running" || current.cancelRequested) return false;
-      for (const review of outdated) yield* markVisualReviewStaleSteps(q, review.questionId);
-      if (current.currentRunId) yield* releaseRunCapacitySteps(q, current.currentRunId, now);
-      yield* enqueueJobOnceSteps(q, {
-        queue: JOB_KIND.resume,
-        jobKey: `visual-review-outdated:${outdated[0]!.questionId}`,
-        payload: {
-          itemId: item.id,
-          freshSession: true,
-          handoff: checkIds.map(visualReviewStaleHandoff).join("\n\n"),
-          reason: "visual-review",
-        },
-        now,
-      });
-      yield* post(
-        q,
-        current,
-        `Files under the paths of ${checkIds.join(", ")} changed after the visual review was accepted. The agent publishes new screenshots, then Paws asks again.`,
-        `visual-review-outdated:${outdated[0]!.questionId}`,
-      );
-      return true;
-    });
-    if (resumed) emitJobReady(this.store);
-    if (resumed) await this.flush();
-    return resumed;
-  }
-
   private prepareInputFiles(item: WorkItemRecord, turnId: string) {
     const withFiles = this.withWorkFileInputs(item);
     const storage = this.evidenceStorage();
@@ -11988,6 +11765,23 @@ export class Orchestrator {
     const storage = this.closeoutEvidence();
     if (storage === null) return;
     await publishCloseoutEvidence(this.store, storage, itemPathId(item), { paths });
+  }
+
+  private async uploadHost(item: WorkItemRecord, destination: string): Promise<CodeHost | null> {
+    const repository = await this.repositoryForItem(item);
+    return repository && repositoryIdOf(repository) === destination
+      ? this.codeHost(repository)
+      : null;
+  }
+
+  async deleteUploadedCopies(signal: AbortSignal): Promise<number> {
+    return deleteUploadedCopies({
+      store: this.store,
+      storage: this.evidenceStorage(),
+      hostFor: (item, destination) => this.uploadHost(item, destination),
+      now: () => this.now(),
+      signal,
+    });
   }
 
   private evidenceStorage(): EvidenceStorage | undefined {

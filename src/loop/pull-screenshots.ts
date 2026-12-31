@@ -26,7 +26,9 @@ export async function pullRequestScreenshotRows(
   return (await store.run((q) => evidenceFilesSteps(q, itemId)))
     .filter(
       (row) =>
-        EXTENSIONS[row.mediaType] !== undefined && row.sizeBytes <= EVIDENCE_INLINE_LIMITS.image,
+        !row.copyDeletedAt &&
+        EXTENSIONS[row.mediaType] !== undefined &&
+        row.sizeBytes <= EVIDENCE_INLINE_LIMITS.image,
     )
     .slice(0, PULL_REQUEST_SCREENSHOT_LIMIT);
 }
@@ -66,6 +68,7 @@ export async function readPullRequestFile(
   storage: EvidenceStorage,
   row: StoredEvidence,
 ): Promise<Uint8Array> {
+  if (row.copyDeletedAt) throw new Error("Paws deleted its copy of this file.");
   const bytes = await readEvidenceBytes(store, storage, row.id);
   if (
     bytes.byteLength !== row.sizeBytes ||

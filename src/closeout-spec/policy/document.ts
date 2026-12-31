@@ -8,7 +8,7 @@ import { selectExecError, selectorCapabilities } from "../tests/select";
 import policySchema from "../schema/policy.schema.json" with { type: "json" };
 import type {
   PolicyCommand,
-  EvidenceApprovalMode,
+  PreviewApprovalMode,
   ReviewScope,
   EvidenceMedia,
   PolicyDocument,
@@ -587,7 +587,7 @@ function expectReviewScope(value: unknown): ReviewScope {
   throw new Error("document does not match the schema");
 }
 
-function expectApproval(value: unknown): EvidenceApprovalMode {
+function expectApproval(value: unknown): PreviewApprovalMode {
   if (value === "human") return value;
   throw new Error("document does not match the schema");
 }

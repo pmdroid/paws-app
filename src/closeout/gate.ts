@@ -72,9 +72,6 @@ export function awaitsVisualReview(result: GateResult | undefined): boolean {
   );
   return (
     open.length > 0 &&
-    open.every(
-      (item) =>
-        item.state === "missing" && (item.kind === "evidence" || item.stage?.visualReview === true),
-    )
+    open.every((item) => item.state === "missing" && item.stage?.visualReview === true)
   );
 }
