@@ -12,6 +12,7 @@ import {
   mergeCallInFlight,
   mergeExecutionSteps,
   mergeWaitsSteps,
+  recordItemCandidateSteps,
   recordPullReview,
   restart,
   type Db,
@@ -540,6 +541,21 @@ describe("a pull request that GitHub's merge queue doesn't let go of", () => {
     host.mode = "gone";
     expect(await h.pass(item.id)).toEqual({ kind: "asked" });
     expect(queue.isQueued(item.pull)).toBe(false);
+  });
+
+  test("a commit that Closeout hasn't seen isn't pushed while the old one is in there", async () => {
+    const { h, queue, item } = await open();
+    expect(await h.pass(item.id)).toMatchObject(queued);
+    const host = holding(h, queue);
+    const candidate = { itemId: item.id, sha: "d".repeat(40), branch: `paws/${item.id}` };
+    const recordedAt = h.clock.now();
+    await h.db.transaction((q) =>
+      recordItemCandidateSteps(q, { ...candidate, recordedAt }, { start: false }),
+    );
+    const pushed = h.published.length;
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "leaving_queue" });
+    expect(h.published).toHaveLength(pushed);
+    expect(host.asked).toBe(1);
   });
 
   test("a newer commit isn't pushed before the old one is out", async () => {

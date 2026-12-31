@@ -402,7 +402,8 @@ async function advance(
   });
   const passed = await passedCommit(store, item);
   if (place.entered) {
-    const changed = place.head !== null && place.head !== passed;
+    const next = (await getItemCandidate(store, item.id))?.sha ?? passed;
+    const changed = place.head !== null && !(place.head === passed && place.head === next);
     const back = reviewOnly || gates.feedback || gates.blockers !== null || changed;
     if (back || (await flowHolds(store, item.id, passed))) {
       const still = await place.leave();
