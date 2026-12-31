@@ -220,6 +220,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
     parallel: 1,
     blockedBy: new Map<string, string[]>(),
     handMerged: new Map<number, string>(),
+    closedByHand: new Set<number>(),
     handMergeSeenAfter: 0,
     mergeReadUnknown: false,
     dropMergeResponse: false,
@@ -293,6 +294,8 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
         body.data.repository.pullRequest.baseRef.target.oid = await baseTip();
         if (state.handMerged.has(variables.number))
           (body.data.repository.pullRequest as { state: string }).state = "MERGED";
+        else if (state.closedByHand.has(variables.number))
+          (body.data.repository.pullRequest as { state: string }).state = "CLOSED";
         return { status: 200, body };
       }
       if (state.upToDateRule && req.method === "GET" && req.path.includes("/rules/branches/main"))
@@ -512,7 +515,7 @@ async function harness(store: Db, options: HarnessOptions, close: () => Promise<
       title: `${id} change`,
       body: "",
       user: { login: "paws[bot]", type: "Bot" },
-      state: merged === undefined ? "open" : "closed",
+      state: merged === undefined && !state.closedByHand.has(number) ? "open" : "closed",
       merged: merged !== undefined,
       merged_at: merged === undefined ? null : "2026-01-02T00:00:00Z",
       merge_commit_sha: merged ?? null,

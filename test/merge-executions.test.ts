@@ -295,4 +295,19 @@ describe("the merge execution", () => {
     expect(sent).toEqual([newer]);
     expect(await mergeOf(h.db, item.id)).toMatchObject({ input: { head: newer } });
   });
+
+  test("a closed pull request isn't merged, and a reopened one only with the accepted commit", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    const sent = watch(h, (send) => send());
+    h.state.closedByHand.add(item.pull);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "failed", reason: "merge" });
+    h.state.closedByHand.clear();
+    h.state.pullHead = () => "d".repeat(40);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
+    expect(sent).toEqual([]);
+    h.state.pullHead = (head) => head;
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(sent).toEqual([item.accepted]);
+  });
 });
