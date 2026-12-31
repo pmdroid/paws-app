@@ -161,7 +161,6 @@ function* checkItemSteps(q: Q, driver: ItemDriver, now: number, pickup: boolean)
       wait.questionId = null;
     }
     if (wait.atDeadline === "ask") {
-      if (wait.reason === "verification_owner" && driver.jobId !== null) continue;
       if (
         wait.reason === "task_runner" &&
         driver.jobId !== null &&

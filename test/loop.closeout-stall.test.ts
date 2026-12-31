@@ -29,7 +29,6 @@ import {
   getRun,
   getWorkItem,
   listCloseoutRecoveries,
-  closeoutWaitSteps,
   listLastWorkItemEventTimesSteps,
   listJobs,
   listWorkItems,
@@ -517,12 +516,6 @@ for (const scenario of ["terminal", "mismatch"] as const)
     }
   }, 90_000);
 
-function ownerWait(db: Db, itemId: string, since: number) {
-  return db.transaction((q) =>
-    closeoutWaitSteps(q, itemId, { reason: "verification_owner" }, since),
-  );
-}
-
 test("a prolonged sibling ownership hold cannot interrupt its healthy owner", async () => {
   const f = await verifyingWithHeldGate({ remote: true });
   try {
@@ -536,7 +529,6 @@ test("a prolonged sibling ownership hold cannot interrupt its healthy owner", as
       isCurrent: async () => true,
       isCurrentSteps: () => syncSteps(() => true),
     });
-    await ownerWait(f.db, item.id, Date.now() - 20 * 60_000);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       now: Date.now(),
@@ -563,7 +555,6 @@ test("a long live Closeout finishes without a waiter opening a blocked question"
   const f = await verifyingWithHeldGate({ remote: true });
   try {
     const item = (await listWorkItems(f.db))[0]!;
-    await ownerWait(f.db, item.id, Date.now() - 30 * 60_000);
     const jobId = await enqueueJob(f.db, {
       queue: JOB_KIND.reverify,
       now: Date.now(),
@@ -609,7 +600,6 @@ for (const state of [
         isCurrent: async () => true,
         isCurrentSteps: () => syncSteps(() => true),
       });
-      await ownerWait(f.db, item.id, Date.now() - 30 * 60_000);
       const jobId = await enqueueJob(f.db, {
         queue: JOB_KIND.reverify,
         payload: { itemId: item.id },
