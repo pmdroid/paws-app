@@ -94,7 +94,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { other: true },
     ],
   },
-  "event-source:ci-main": {
+  "extension:ci-main": {
     accepted: [
       event,
       { ...event, start: "start", checks: [], max_per_day: 1 },
@@ -196,7 +196,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
       { ...hetzner, token: "x" },
     ],
   },
-  "agent-tool:mcp": {
+  "extension:mcp": {
     accepted: [
       {},
       servers(),
@@ -242,7 +242,7 @@ const INPUTS: Record<string, { accepted: object[]; refused: object[] }> = {
     accepted: [{}, { googleAiPlan: false }],
     refused: [{ googleAiPlan: "no" }, { googleAiPlan: null }, { model: "x" }],
   },
-  "event-source:sentry": {
+  "extension:sentry": {
     accepted: [
       sentry,
       { ...sentry, projects: {}, start: "start", max_per_day: 50 },

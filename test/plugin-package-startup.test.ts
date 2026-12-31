@@ -208,24 +208,6 @@ test.each([[[]], ["op://"], [["op"]], [["://"]], [[""]], [["OP://"]], [["op://te
   },
 );
 
-test("an event plugin names its part of paws.yaml in small letters", async () => {
-  const { db, start } = await fixture();
-  const code = (part: string) => `export default () => ({
-    repositoryEvent: ${part}, async codeHostEvent() { return []; },
-    definition: {
-      kind: "event-source", name: "nightly", apiVersion: 1, implementationVersion: "1.0.0", needs: [],
-    },
-  });`;
-  const about = { id: "nightly", kind: "event-source" };
-  await store(db, code('"nightly_failed"'), about);
-  expect((await start()).starts.get(NAME)![0]!.problem).toBeNull();
-  for (const wrong of ['"Nightly"', '"a.b"', '""', "null"]) {
-    const { db: other, start: startOther } = await fixture();
-    await store(other, code(wrong), about);
-    expect((await startOther()).starts.get(NAME)![0]!.problem).toContain("repositoryEvent");
-  }
-});
-
 const folderSetting = {
   schemaVersion: 1,
   scope: "workspace",
@@ -513,7 +495,7 @@ test("an extension runs only as the version installed last, and one name belongs
       name: "plugin:extension:needy",
       ok: false,
       detail:
-        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, programs, data, issues, helper, start, tools.write, each once. This one asks for shell.",
+        "Version 1.0.0: An extension can only need browser, evidence, compare, progress, agentEvidence, programs, data, issues, helper, start, signals, tools.write, each once. This one asks for shell.",
     },
     {
       name: "plugin:extension:look",

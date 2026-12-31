@@ -531,6 +531,72 @@ request: async (paws, { headers, body, receivedAtMs }) => {
 - A message may be 1 MiB, and you have 20 seconds for it. It belongs to no repository, so rows that you add have no work.
 - What the message says can come from a stranger. Show it to a person before anything starts from it.
 
+### Report a failure as work
+
+With the need `signals`, your plugin can tell Paws about a failure that somebody should fix, for example a failing check or a new error. Paws decides what becomes of it, with three settings that an admin saves on your plugin's page. Your plugin has to declare them:
+
+```ts
+const values = z.strictObject({
+  start: z.enum(["propose", "start"]).default("propose").meta({ title: "Start" }),
+  start_as: z.string().min(1).meta({ title: "Start as" }),
+  max_per_day: z.int().min(1).max(20).default(3).meta({ title: "Max per day" }),
+});
+```
+
+An event or a signed message then reports the failure:
+
+```ts
+needs: ["signals"],
+// …
+on: {
+  "branch.checked": async (paws, { repository, branch, head, checks }) => {
+    const broken = checks.find((check) => check.state === "failed" && !check.cancelled);
+    if (!broken) return;
+    await paws.signals.report({
+      repository,
+      key: `${repository}:${broken.name}`,
+      title: `Fix ${broken.name} on ${branch}`,
+      text: `${broken.name} failed at ${head}.`,
+      links: broken.url ? [{ label: broken.name, url: broken.url }] : [],
+    });
+  },
+},
+```
+
+`report` answers with one of these:
+
+| Answer     | What it means                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------------- |
+| `proposed` | The work waits until a person starts it.                                                                  |
+| `started`  | The work started. This needs the setting `start` on `start` and a failure that was never reported before. |
+| `repeat`   | The work for this `key` is still open, or the last report is less than an hour old.                       |
+| `cooldown` | The work for this `key` closed less than 24 hours ago.                                                    |
+| `cap`      | The plugin reached `max_per_day`, counted in UTC. Paws accepts at most 50 a day.                          |
+| `refused`  | The plugin is off, or the member in `start_as` can't start work in this repository.                       |
+
+- `key` names the failure. Use the same key each time you see the same failure.
+- In an event, you can report only for the repository of the event. A signed message belongs to no repository, so name the one that the admin chose in your settings.
+- Paws tells the agent that `text` is a quote from outside. Only links that start with `https://` are kept.
+- One call can report 100 failures.
+- `details: async (paws, key) => …` is optional. Paws calls it when the work starts, and the agent gets what you return as a quote too. Return `null` when there is nothing new.
+- With `repositoryEvent: "nightly_failed"` in the definition, a repository can narrow your settings under `events.nightly_failed` in its `.agents/paws.yaml`. Mark each setting that it may narrow with `repoOverride: true`. This works only with the event `branch.checked`.
+
+Before the install, admins read that the plugin can propose or start work.
+
+### Say what the plugin's check shows
+
+`health` answers **Check** on your plugin's page with up to 32 rows. It can only read:
+
+```ts
+health: async (paws) => [
+  (await paws.secret("token"))
+    ? { label: "Token", ok: true, detail: "saved" }
+    : { label: "Token", ok: false, detail: "no token, so nothing is read" },
+],
+```
+
+Set `warn: true` on a row that works but needs attention.
+
 ### Give agents tools
 
 ```ts
@@ -552,6 +618,30 @@ agent: {
 - An answer with `isError: true` is an answer too. The same call gets it again.
 - Paws removes secrets that you read with `paws.secret` from the answer.
 - If you declare them, Paws reads three settings of your plugin: `default_for_repositories`, `roles` for tools that only read, and `data_may_leave_item`.
+
+### Bring tool servers
+
+An extension can let an admin add servers that each bring their own tools, as the plugin **MCP servers** does. Declare one list in the workspace settings and a secret with `per` set to that list, so that each server has its own key:
+
+```ts
+const needs = [] as const;
+
+agent: {
+  servers: {
+    catalog: async (paws, server) => listTools(server, await paws.secret("key"), paws.signal),
+    call: async (paws, server, call) => ({ text: await callTool(server, call) }),
+  },
+},
+```
+
+- `catalog` runs when an admin selects **Test and refresh tools**. Agents get the tools that it returned until the next test. A server that fails there has no tools.
+- `paws` has the settings and the key of this one server only.
+- An agent sees a tool as `<server>__<tool>`. Each tool needs `access: "read"`. Paws leaves out every other one.
+- These fields of a server have a meaning for Paws, and you decide which ones to declare: `enabled`, `roles`, `default_for_repositories`, `data_may_leave_item` and `test_repository`.
+- A repository names each server that it wants as `<plugin>/<server>`.
+- All servers together bring up to six tools and 12 KiB of descriptions to a turn. A call may take 20 seconds.
+- When a call throws, the server stays out of later turns until the next test that works. For a problem that ends with this call, return `{ text, isError: true }`.
+- When an admin changes or turns off a server while an agent works, its next call fails.
 
 ### Bring skills
 
@@ -912,7 +1002,7 @@ export const definition = definePlugin({
 worksWith: [
   { with: "background-helpers", label: "Background helpers", for: "They read the tickets." },
   {
-    with: "agent-tool:mcp",
+    with: "extension:mcp",
     label: "Logs",
     for: "Helpers look up errors there. Save a read-only key.",
     optional: true,
@@ -938,10 +1028,9 @@ An issue provider can offer `create(request, options)`, so extensions can create
 
 The contract check creates an issue and looks for it again.
 
-### Read secrets or start work from a code host's events
+### Read secrets for other plugins
 
-- A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the secret of an agent tool. If two plugins name the same start, the second doesn't start and its page says why.
-- An event plugin with `codeHostEvent` can name its part under `events` in a repository's `.agents/paws.yaml`, such as `repositoryEvent: "ci_main_failed"`. A repository sets `start` and `checks` there, and can only narrow what the workspace allows.
+A secrets plugin names how the addresses that it reads begin, such as `references: ["vault://"]`, beside `resolve`. An admin can then save such an address as the key of a [tool server](#bring-tool-servers). If two plugins name the same start, the second doesn't start and its page says why.
 
 ### Name your code host
 

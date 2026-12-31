@@ -15,6 +15,7 @@ import type {
   ToolCall,
   WorkParts,
 } from "./extension-parts";
+import type { AgentToolCall, AgentToolDefinition, ExtensionCheck } from "./extensions";
 import type { ExtensionHelper } from "./helper";
 import type { ExtensionPage } from "./page";
 import type { Collection } from "./store";
@@ -156,6 +157,17 @@ export type ExtensionTool<N extends readonly ExtensionNeed[] = readonly Extensio
     call(paws: Paws<N>, call: ToolCall): Promise<ToolAnswer>;
   }>;
 
+/* Why: One entry of the plugin's list setting, such as one MCP server. */
+export type ToolServer = Readonly<{ id: string; [key: string]: JsonValue }>;
+
+/* Security: `paws` has the settings and the secret of this one server and of no other. */
+export type ExtensionServers<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> =
+  Readonly<{
+    /* Invariant: Called when an admin tests the server. Runs get the tools that this answered, until the next test. */
+    catalog(paws: Paws<N>, server: ToolServer): Promise<readonly AgentToolDefinition[]>;
+    call(paws: Paws<N>, server: ToolServer, call: AgentToolCall): Promise<ToolAnswer>;
+  }>;
+
 type Definition<N extends readonly ExtensionNeed[]> = Readonly<{
   kind: "extension";
   name: string;
@@ -169,6 +181,8 @@ type Definition<N extends readonly ExtensionNeed[]> = Readonly<{
   tools?: readonly StageTool[];
   /* Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page. */
   worksWith?: PluginDefinition["worksWith"];
+  /* Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows. */
+  repositoryEvent?: string;
 }>;
 
 type CheckPart<N extends readonly ExtensionNeed[]> = Readonly<{
@@ -198,6 +212,8 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   agent?: Readonly<{
     tools?: Readonly<Record<string, ExtensionTool<N>>>;
     skills?: Readonly<Record<string, SkillFiles>>;
+    /* Why: For a plugin whose tools come from the servers that an admin adds to its list setting. */
+    servers?: ExtensionServers<N>;
   }>;
   data?: readonly Collection[];
   page?: ExtensionPage<N>;
@@ -205,6 +221,10 @@ export type Extension<N extends readonly ExtensionNeed[] = readonly ExtensionNee
   helper?: ExtensionHelper<N>;
   /* Security: Takes the messages that another service sends to the plugin's own address. Anyone can send one, so it checks the signature first and answers a wrong one with `verified: false`. */
   request?: (paws: Paws<N>, message: SignedRequest) => Promise<Readonly<{ verified: boolean }>>;
+  /* Why: The rows that Check on the plugin's page shows. It can only read. */
+  health?: (paws: Paws<N>) => Promise<readonly ExtensionCheck[]>;
+  /* Why: What the plugin can say today about work that came from its own report. It can only read. */
+  details?: (paws: Paws<N>, key: string) => Promise<string | null>;
 }>;
 
 export type CheckExtension<N extends readonly ExtensionNeed[] = readonly ExtensionNeed[]> =

@@ -153,8 +153,8 @@ export function createPluginRegistry(installations: readonly PluginInstallation[
       throw new Error(`Plugin "${name}" has invalid settings.`);
     const unfit = worksWithProblem(definition.kind, definition.worksWith);
     if (unfit) throw new Error(`Plugin "${name}": ${unfit}`);
-    if (definition.kind !== "agent-tool" && definition.settings?.secrets?.some(({ per }) => per))
-      throw new Error(`Plugin "${name}" isn't an agent tool, so it can't have a secret per entry.`);
+    if (definition.kind !== "extension" && definition.settings?.secrets?.some(({ per }) => per))
+      throw new Error(`Plugin "${name}" isn't an extension, so it can't have a secret per entry.`);
     const stray = definition.settings?.links?.find(
       ({ url }) => !pluginAddress(url, definition.hosts),
     );

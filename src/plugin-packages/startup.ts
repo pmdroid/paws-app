@@ -1,4 +1,4 @@
-import type { AgentToolPlugin, EventSource, InferenceProvider, SecretsProvider } from "../plugins";
+import type { AgentToolPlugin, InferenceProvider, SecretsProvider } from "../plugins";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -117,7 +117,7 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
-type HostedPlugin = AgentToolPlugin | EventSource | SecretsProvider;
+type HostedPlugin = AgentToolPlugin | SecretsProvider;
 type StoredRow = Omit<StoredPluginPackage, "code">;
 type Running = { kind: string; pluginId: string; put: () => () => void; take: () => void };
 
@@ -126,7 +126,6 @@ const LIVE_KINDS: ReadonlySet<string> = new Set([
   "inference-provider",
   "model-catalog",
   "agent-tool",
-  "event-source",
   "secrets-provider",
   "exporter",
   "extension",
@@ -389,7 +388,7 @@ export async function startInstalledPlugins(options: {
         remove();
       };
     }
-    if (kind === "agent-tool" || kind === "event-source" || kind === "secrets-provider") {
+    if (kind === "agent-tool" || kind === "secrets-provider") {
       const extension = plugin as HostedPlugin;
       for (const address of referencesOf(extension)) {
         const reader = extensions.find((other) => referencesOf(other).includes(address));

@@ -15,11 +15,14 @@ const named = { title: "Named" };
 const form = (values: z.ZodObject, secrets?: z.ZodObject) =>
   pluginSettings({ schemaVersion: 1, scope: "workspace", values, secrets });
 const one = (field: z.ZodType) => form(z.strictObject({ sample: field }));
-const registry = (settings: PluginSettingsDeclaration) =>
+const registry = (
+  settings: PluginSettingsDeclaration,
+  kind: "extension" | "secrets-provider" = "extension",
+) =>
   createPluginRegistry([
     {
       definition: definePlugin({
-        kind: "event-source",
+        kind,
         name: "sample",
         apiVersion: PLUGIN_API_VERSION,
         implementationVersion: "1.0.0",
@@ -94,7 +97,7 @@ test("a Zod form becomes the plain declaration that Paws reads", () => {
   });
   expect(structuredClone(settings)).toEqual(settings);
   const plugins = registry(settings);
-  const accepts = (input: unknown) => plugins.validateConfig("event-source:sample", input);
+  const accepts = (input: unknown) => plugins.validateConfig("extension:sample", input);
   expect(accepts({ team: "core", updates: "all", perDay: 20, names: ["a", "b"] })).toBe(true);
   for (const wrong of [
     {},
@@ -246,7 +249,7 @@ test("a secret takes a title and a kind, and no rule that Paws would lose", () =
   expect(() => form(z.strictObject({}), z.object({}))).toThrow('"secrets": use z.strictObject()');
 });
 
-test("a secret can belong to each entry of a list, and Paws takes it only for an agent tool", () => {
+test("a secret can belong to each entry of a list, and Paws takes it only for an extension", () => {
   const entry = z.strictObject({ id: z.string().meta(named), url: z.string().meta(named) });
   const settings = (list: z.ZodType, per: unknown = "servers", more: z.ZodRawShape = {}) =>
     form(
@@ -270,7 +273,8 @@ test("a secret can belong to each entry of a list, and Paws takes it only for an
   ]);
 
   expect(validSettings(declared)).toBe(true);
-  expect(() => registry(declared)).toThrow("isn't an agent tool");
+  expect(() => registry(declared)).not.toThrow();
+  expect(() => registry(declared, "secrets-provider")).toThrow("isn't an extension");
   const other = z.string().meta({ ...named, credentialKind: "acme-key", per: "others" });
   for (const wrong of [
     settings(z.array(entry).max(2), "missing"),

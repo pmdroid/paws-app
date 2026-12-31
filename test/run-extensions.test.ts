@@ -1,5 +1,4 @@
 import { test, expect } from "bun:test";
-import { createHmac } from "node:crypto";
 import { createFakeGitReader } from "../src/closeout-spec";
 import {
   parseRepositoryConfig,
@@ -7,12 +6,7 @@ import {
   livePreviewFor,
   secretsForRun,
 } from "../src/repository-config";
-import {
-  createPluginRegistry,
-  type JsonValue,
-  type ExtensionContext,
-  type HostCheck,
-} from "../src/plugins";
+import { createPluginRegistry, type JsonValue, type ExtensionContext } from "../src/plugins";
 import type { VaultOverview } from "@1password/sdk";
 import { createProvider } from "../packages/plugin-1password/src/plugin";
 import ci from "../packages/plugin-ci-main/src/plugin";
@@ -192,97 +186,6 @@ test("a 1Password failure is unavailable, and the connection test names each vau
     { label: "ci", ok: false },
   ]);
 });
-test("Sentry checks the signature on the original body, severity and count", async () => {
-  const plugin = sentry();
-  const ctx = context({
-    organization: "acme",
-    projects: { web: { repository: "acme/web", min_events: 5 } },
-  });
-  async function send(count: number, level: string, tamper = false) {
-    const body = Buffer.from(
-      JSON.stringify({
-        action: "created",
-        data: { issue: { project: { slug: "web" }, id: "42", title: "Error", count, level } },
-      }),
-    );
-    const signature = createHmac("sha256", "example").update(body).digest("hex");
-    if (tamper) body[0] = 0;
-    const result = await plugin.webhook!(ctx, {
-      body,
-      headers: { "sentry-hook-signature": signature },
-      receivedAtMs: 1000,
-    });
-    return result.verified ? result.signals : null;
-  }
-  expect(await send(6, "error")).toMatchObject([
-    { fingerprint: "sentry:42", repository: "acme/web" },
-  ]);
-  expect(await send(6, "fatal", true)).toBeNull();
-  expect(await send(4, "fatal")).toEqual([]);
-  expect(await send(20, "warning")).toEqual([]);
-});
-test("Sentry's check names a missing secret, an unmapped project and a refused token", async () => {
-  const plugin = sentry();
-  const original = globalThis.fetch;
-  const asked: string[] = [];
-  let status = 200;
-  globalThis.fetch = (async (input: string | URL | Request) => {
-    asked.push(String(input));
-    return new Response("{}", { status });
-  }) as typeof fetch;
-  try {
-    const settings = { organization: "acme", projects: { web: { repository: "acme/web" } } };
-    expect(await plugin.check!(context(settings))).toEqual([
-      { label: "Webhook", ok: true, detail: "client secret saved; Paws checks each delivery" },
-      { label: "Projects", ok: true, detail: "1 project mapped to a repository" },
-      { label: "Read token", ok: true, detail: "reads acme" },
-    ]);
-    expect(asked).toEqual(["https://sentry.io/api/0/organizations/acme/"]);
-    status = 401;
-    const unset: ExtensionContext = {
-      ...context({ organization: "acme", projects: {} }),
-      secret: async (slot) => (slot === "token" ? "token" : null),
-    };
-    expect(
-      (await plugin.check!(unset)).map(({ label, ok, warn }) => [label, ok, warn ?? false]),
-    ).toEqual([
-      ["Webhook", false, false],
-      ["Projects", true, true],
-      ["Read token", false, false],
-    ]);
-  } finally {
-    globalThis.fetch = original;
-  }
-});
-
-test("CI ignores unrelated heads and cancelled checks and groups repeated failures", async () => {
-  const plugin = ci(),
-    ctx = context({ checks: ["test"] });
-  const event = { kind: "checks", repository: "acme/web", commit: "a" } as const;
-  const check: HostCheck = {
-    name: "test",
-    state: "failed",
-    url: null,
-    app: null,
-    thirdParty: false,
-    run: null,
-    startedAt: null,
-    completedAt: null,
-  };
-  const facts = { defaultBranch: "main", defaultBranchHead: "a", checks: [check] };
-  expect(await plugin.codeHostEvent!(ctx, { ...event, commit: "b" }, facts)).toEqual([]);
-  expect(
-    await plugin.codeHostEvent!(ctx, event, { ...facts, checks: [{ ...check, cancelled: true }] }),
-  ).toEqual([]);
-  const [first] = await plugin.codeHostEvent!(ctx, event, facts);
-  const [second] = await plugin.codeHostEvent!(
-    ctx,
-    { ...event, commit: "b" },
-    { ...facts, defaultBranchHead: "b" },
-  );
-  expect(first?.fingerprint).toBeDefined();
-  expect(second?.fingerprint).toBe(first?.fingerprint);
-});
 test("a paws.yaml lists its plugins by their plain names, and any other form is refused", () => {
   const read = (text: string) => parseRepositoryConfig("version: 1\n" + text);
   expect(read("plugins: [findings, mcp/sentry]")).toMatchObject({
@@ -298,53 +201,4 @@ test("the MCP catalog refuses write and destructive annotations even when confir
   expect(allowed({}, true)).toBe(false);
   expect(allowed(undefined, true)).toBe(true);
   expect(allowed(undefined, false)).toBe(false);
-});
-test("Streamable HTTP initializes and refreshes once, then calls without listing again", async () => {
-  const plugin = mcp();
-  const ctx = context({ id: "docs", url: "https://docs.example.test/mcp", tools: ["search"] });
-  const methods: string[] = [];
-  const original = globalThis.fetch;
-  const serve = async (_url: unknown, init?: RequestInit) => {
-    const headers = new Headers(init?.headers);
-    expect(headers.get("Authorization")).toBe("Bearer example");
-    if (init?.method !== "POST") return new Response(null, { status: 405 });
-    const { method, id } = JSON.parse(String(init.body));
-    methods.push(method);
-    if (method === "notifications/initialized") return new Response(null, { status: 202 });
-    const result =
-      method === "initialize"
-        ? {
-            protocolVersion: "2025-11-25",
-            capabilities: { tools: {} },
-            serverInfo: { name: "Test", version: "1" },
-          }
-        : method === "tools/list"
-          ? {
-              tools: [
-                {
-                  name: "search",
-                  inputSchema: { type: "object" },
-                  annotations: { readOnlyHint: true },
-                },
-              ],
-            }
-          : { content: [{ type: "text", text: "result" }] };
-    return Response.json({ jsonrpc: "2.0", id, result });
-  };
-  globalThis.fetch = Object.assign(serve, { preconnect: original.preconnect }) as typeof fetch;
-  try {
-    expect(await plugin.catalog!(ctx)).toMatchObject([{ name: "search", access: "read" }]);
-    expect(
-      await plugin.call(ctx, {
-        itemId: "item",
-        repository: "acme/web",
-        role: "implementer",
-        tool: "search",
-        args: {},
-      }),
-    ).toMatchObject({ text: "result" });
-    expect(methods.filter((m) => m === "tools/list")).toHaveLength(1);
-  } finally {
-    globalThis.fetch = original;
-  }
 });

@@ -248,7 +248,7 @@ const server = {
 const mcpEntry = pluginEntry(
   { id: "mcp", label: "MCP servers", settings: mcp().definition.settings! },
   {
-    id: "agent-tool:mcp",
+    id: "extension:mcp",
     workspace: {
       servers: [
         { ...server, id: "notes" },
@@ -262,6 +262,7 @@ const mcpEntry = pluginEntry(
       version,
     })),
     canCheck: true,
+    servers: true,
   },
 );
 const rules = ruleSuggestions().definition;
@@ -323,7 +324,7 @@ const buttons = (scope: "workspace" | "member", hidden: "connected" | "disconnec
 export const beacon = pluginEntry(
   { id: "beacon", label: "Beacon", settings: settingsPart(settings, "workspace") },
   {
-    id: "event-source:beacon",
+    id: "extension:beacon",
     workspace: { region: "eu", team: "design" },
     status: { connected: true, facts: [{ name: "Workspace", text: "Acme" }] },
     bindings: settings.secrets!.map(({ id, label, input }, index) => ({
@@ -489,7 +490,7 @@ const api = {
   },
 };
 const trackerPageOf = (name: string) => `${path}/issue-provider/${name}`;
-const beaconPage = `${path}/event-source/beacon`;
+const beaconPage = `${path}/extension/beacon`;
 const pageOf = (name: string) => `${path}/vm-provider/${name}`;
 
 const manage = async (page: Page) => {
@@ -721,14 +722,14 @@ export default [
   },
   {
     name: "workspace-plugin-mcp",
-    path: `${path}/agent-tool/mcp`,
+    path: `${path}/extension/mcp`,
     widths: [1440, 390],
     ready: "#plugin-page section[aria-label=Secrets]",
     api,
   },
   {
     name: "workspace-plugin-secret-help",
-    path: `${path}/agent-tool/mcp`,
+    path: `${path}/extension/mcp`,
     widths: [1440, 390],
     ready: '#plugin-page [data-settings-help="notes API key"]',
     async act(page) {

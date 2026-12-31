@@ -44,15 +44,18 @@ export function partsOf(manifest: PluginManifest) {
     helper: helper ? { reads: helper.reads, tools: helper.tools === true } : null,
     request: request === true,
     start: needs.includes("start"),
+    signals: needs.includes("signals"),
+    servers: agent?.servers === true,
   };
 }
 
 function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDefinition {
-  const { kind, id, apiVersion, version, needs, hosts, worksWith } = manifest;
+  const { kind, id, apiVersion, version, needs, hosts, worksWith, repositoryEvent } = manifest;
   const definition = {
     ...{ kind, name: id, apiVersion, implementationVersion: version, needs },
     ...(hosts ? { hosts } : {}),
     ...(worksWith ? { worksWith } : {}),
+    ...(repositoryEvent ? { repositoryEvent } : {}),
   };
   const settings = manifest.settings as PluginSettingsDeclaration | undefined;
   if (!settings || ownSettings) return definition;

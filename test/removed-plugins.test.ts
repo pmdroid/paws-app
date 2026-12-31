@@ -52,7 +52,7 @@ const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 async function installFromSource(home: string, names: string[]) {
   const folders = names.map((name) => join(import.meta.dir, `../packages/plugin-${name}`));
   await withHomeStore(home, async (store) => {
-    const open = async () => ({ store, close: async () => {} });
+    const open = async () => ({ store, close: async () => {}, secretsDir: join(home, "secrets") });
     expect(await runPluginCli(["install", ...folders], () => {}, console.error, open)).toBe(0);
   });
 }

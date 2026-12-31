@@ -11,7 +11,7 @@ import { pluginButtonsOf } from "../src/settings";
 import { issueWorkspaceSession, WORKSPACE_COOKIE } from "../src/workspace";
 import { startDashboardFixture } from "./dashboard-fixture";
 
-export const id = "event-source:sample";
+export const id = "extension:sample";
 export const workspaceId = "workspace";
 export type Who = "admin" | "member" | "other";
 type Named = { id: string; [part: string]: unknown };

@@ -133,11 +133,5 @@ export default function plugin(): AgentToolPlugin {
     definition,
     events: ["review.completed"],
     ruleSuggestions,
-    async tools() {
-      return [];
-    },
-    async call() {
-      return { text: "This plugin has no agent tools.", isError: true };
-    },
   };
 }

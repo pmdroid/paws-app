@@ -67,6 +67,7 @@ async function plugins(db: Db, ...args: string[]) {
   const code = await runPluginCli(args, say, say, async () => ({
     store: db,
     close: async () => {},
+    secretsDir: "/unused",
   }));
   return { code, text: said.join("\n") };
 }

@@ -59,7 +59,7 @@ async function paws(args: string[], store?: Db) {
     args,
     say,
     say,
-    store && (async () => ({ store, close: async () => {} })),
+    store && (async () => ({ store, close: async () => {}, secretsDir: "/unused" })),
   );
   return { code, text: out.join("\n") };
 }

@@ -174,7 +174,7 @@ describeSharedPglite((db) => {
         args,
         () => {},
         console.error,
-        async () => ({ store, close: async () => {} }),
+        async () => ({ store, close: async () => {}, secretsDir }),
       );
     const install = async (kind: string) => {
       const dist = join(folder, kind);

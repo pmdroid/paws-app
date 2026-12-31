@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createFakeNpmRegistry, createPluginPackages, runPluginCli } from "../src/plugin-packages";
-import { savePluginScopedValueSteps, updateSettingSteps, type Db } from "../src/db";
+import { openSecret, sealSecret } from "../src/credentials";
+import {
+  readSecretSteps,
+  replaceSecretSteps,
+  savePluginScopedValueSteps,
+  updateSettingSteps,
+  type Db,
+} from "../src/db";
+import { bindingName } from "../src/settings";
 import { storePlugin } from "./packaged-plugin";
 import { tempStore } from "./pglite";
 import { seed } from "./pglite-fixtures";
@@ -17,12 +25,18 @@ afterEach(async () => {
 
 const TRACKER = "@acme/paws-tracker";
 const OTHER = "issue-provider:acme-tracker";
-const moved = (id: string) => ({
+const moved = (id: string, kind = "stage") => ({
   ...{ id, name: `@pmdroid/paws-plugin-${id}` },
-  ...{ from: `stage:${id}`, to: `extension:${id}` },
+  ...{ from: `${kind}:${id}`, to: `extension:${id}` },
 });
 const ACCESSIBILITY = moved("accessibility");
-const MOVED = [ACCESSIBILITY, moved("screenshots"), moved("page-speed"), moved("security-scan")];
+const MCP = moved("mcp", "agent-tool");
+const MOVED = [
+  ACCESSIBILITY,
+  ...["screenshots", "page-speed", "security-scan"].map((id) => moved(id)),
+  ...["ci-main", "sentry"].map((id) => moved(id, "event-source")),
+  MCP,
+];
 const { name: NAME, from: OLD, to: NEW } = ACCESSIBILITY;
 const PARTS: Record<string, string> = {
   stage: `phase: "verify", async run() {},`,
@@ -30,7 +44,7 @@ const PARTS: Record<string, string> = {
   "issue-provider": `label: "Acme", start() {}, callback() {}, disconnect() {}, provider() {},`,
 };
 
-async function pack(id: string, version: string, name: string = NAME) {
+async function pack(id: string, version: string, name: string = NAME, settings?: object) {
   const folder = mkdtempSync(join(tmpdir(), "paws-identity-move-"));
   cleanups.push(() => rmSync(folder, { recursive: true, force: true }));
   mkdirSync(join(folder, "src"));
@@ -42,10 +56,11 @@ async function pack(id: string, version: string, name: string = NAME) {
   writeFileSync(
     join(folder, "src/index.js"),
     `export default () => ({
-      ${PARTS[kind]}
+      ${settings ? `on: { "branch.checked": async () => {} },` : PARTS[kind]}
       definition: {
         kind: "${kind}", name: "${plugin}", apiVersion: 1, implementationVersion: "${version}",
-        needs: [], ${kind === "issue-provider" ? "" : "configSchema: true,"}
+        needs: [], ${kind === "issue-provider" || settings ? "" : "configSchema: true,"}
+        ${settings ? `settings: ${JSON.stringify(settings)},` : ""}
       },
     });`,
   );
@@ -69,11 +84,11 @@ async function packed(...plugin: Parameters<typeof pack>) {
   return { path, manifest, bytes: readFileSync(path) };
 }
 
-async function install(db: Db, path: string) {
+async function install(db: Db, path: string, secretsDir = "/unused") {
   const out: string[] = [];
   const say = (text: string) => void out.push(text);
   const code = await runPluginCli(["install", path], say, say, async () => ({
-    store: db,
+    ...{ store: db, secretsDir },
     close: async () => {},
   }));
   return { code, text: out.join("\n") };
@@ -91,7 +106,7 @@ const saved = (db: Db) =>
     };
   });
 
-async function fixture({ name, from, to } = ACCESSIBILITY) {
+async function fixture({ name, from, to } = ACCESSIBILITY, settings?: object) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -102,9 +117,14 @@ async function fixture({ name, from, to } = ACCESSIBILITY) {
       ...{ createdAt: NOW, updatedAt: NOW },
     }),
   );
-  const next = await packed(to, "0.2.0", name);
+  const next = await packed(to, "0.2.0", name, settings);
   // Why: This Paws no longer packs or installs the old kind, so the row stands in for what an older one saved.
-  const old = { ...next.manifest, kind: "stage", version: "0.1.0", sha256: "0".repeat(64) };
+  const old = {
+    ...next.manifest,
+    kind: from.split(":")[0]!,
+    version: "0.1.0",
+    sha256: "0".repeat(64),
+  };
   await storePlugin(db, old, new Uint8Array([1]));
   expect(await install(db, (await packed(OTHER, "1.0.0", TRACKER)).path)).toMatchObject({
     code: 0,
@@ -125,6 +145,12 @@ async function fixture({ name, from, to } = ACCESSIBILITY) {
     await put(`plugin-settings.v1:workspace:${second}:${id}`, { ...row, revision: 9 });
     expect(await scoped(id, "member", userId)).toBe(1);
     expect(await scoped(id, "repository", "acme/shop")).toBe(1);
+  }
+  for (const id of [from, `${from}-old`]) {
+    await put(`event-source.v1:${workspace.id}:${id}:failure`, { itemId: "one" });
+    await put(`agent-tool-state.v1:${workspace.id}:${id}:docs`, { tools: [] });
+    await put(`event-cursor.v1:${workspace.id}:${id}`, { cursor: "4" });
+    await put(`event-details.v1:item-${id}`, { source: id, fingerprint: "failure" });
   }
   await put(`workspace-plugins-off:${workspace.id}`, { revision: 4, off: [OTHER, from] });
   await put(`workspace-plugins-off:${second}`, { revision: 7, off: [OTHER] });
@@ -157,10 +183,17 @@ test.each(MOVED)(
     );
     // Why: Apart from the ID, only the switches change: their revision and the time they were saved.
     const renamed = (row: string) => row.replace(new RegExp(`${from}(?!-)`), to);
+    const polled = (row: string) => new RegExp(`event-cursor.v1:.*${from}"`).test(row);
+    expect(after.settings.some(polled)).toBe(false);
+    const report = (row: string) => row.includes(`"event-details.v1:item-${from}"`);
+    expect(JSON.parse(JSON.parse(after.settings.find(report)!).value)).toEqual({
+      ...{ source: to, fingerprint: "failure" },
+    });
     const switches = (row: string) => row.includes(`workspace-plugins-off:${workspaceId}`);
-    expect(after.settings.filter((row) => !switches(row))).toEqual(
+    const kept = (row: string) => !switches(row) && !report(row);
+    expect(after.settings.filter(kept)).toEqual(
       before.settings
-        .filter((row) => !switches(row))
+        .filter((row) => kept(row) && !polled(row))
         .map(renamed)
         .sort(),
     );
@@ -182,7 +215,9 @@ test.each(MOVED)(
     // Why: The way back is the backup, so the old kind is gone, also for our own package.
     expect(await pack(from, "0.3.0", name)).toMatchObject({
       code: 1,
-      errors: [expect.stringContaining("A check is part of a general plugin.")],
+      ...(from.startsWith("stage:") && {
+        errors: [expect.stringContaining("A check is part of a general plugin.")],
+      }),
     });
   },
 );
@@ -272,4 +307,59 @@ test("only the command line moves a plugin, and only one that is on the list", a
     "Every version must provide the same plugin ID and kind.",
   );
   expect(await saved(db)).toEqual(before);
+});
+
+test("saved keys open under the new ID, and a Paws that can't read them changes nothing", async () => {
+  const text = { type: "string" };
+  const entry = { type: "object", properties: { id: text }, required: ["id"] };
+  const { db, workspaceId, second, put, next } = await fixture(MCP, {
+    ...{ schemaVersion: 1, scope: "workspace" },
+    schema: { type: "object", properties: { servers: { type: "array", items: entry } } },
+    secrets: [
+      { id: "server", label: "key", credentialKind: "server-key", per: "servers" },
+      { id: "account", label: "Account", credentialKind: "account-key" },
+    ],
+  });
+  const folder = () => {
+    const dir = mkdtempSync(join(tmpdir(), "paws-identity-keys-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    return dir;
+  };
+  const dir = folder();
+  const name = (workspace: string, id: string, slot: string) =>
+    bindingName(workspace, id, slot, slot === "account" ? "account-key" : "server-key");
+  const places = [
+    [workspaceId, "server-docs"],
+    [workspaceId, "account"],
+    [second, "server-wiki"],
+  ] as const;
+  for (const [workspace, slot] of places) {
+    const servers = slot === "account" ? "docs" : slot.slice("server-".length);
+    await put(`plugin-settings.v1:workspace:${workspace}:${MCP.from}`, {
+      ...{ revision: 1, schemaVersion: 1, values: { servers: [{ id: servers }] } },
+    });
+    const old = name(workspace, MCP.from, slot);
+    await db.run((q) => replaceSecretSteps(q, old, sealSecret(dir, old, `${slot} key`), 0));
+  }
+  const keys = (id: string) =>
+    Promise.all(
+      places.map(async ([workspace, slot]) => {
+        const at = name(workspace, id, slot);
+        const row = await db.run((q) => readSecretSteps(q, at));
+        return row?.value ? openSecret(dir, at, row.value) : null;
+      }),
+    );
+  const all = ["server-docs key", "account key", "server-wiki key"];
+
+  const before = await saved(db);
+  expect(await install(db, next.path, folder())).toMatchObject({
+    code: 1,
+    text: expect.stringContaining("Paws can't read the plugin's saved keys"),
+  });
+  expect(await saved(db)).toEqual(before);
+  expect(await keys(MCP.from)).toEqual(all);
+
+  expect(await install(db, next.path, dir)).toMatchObject({ code: 0 });
+  expect(await keys(MCP.to)).toEqual(all);
+  expect(await keys(MCP.from)).toEqual([null, null, null]);
 });

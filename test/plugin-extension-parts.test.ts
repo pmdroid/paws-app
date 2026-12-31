@@ -11,7 +11,7 @@ import {
   partsOfExtension,
 } from "../src/plugin-packages/extension-parts";
 import { parsePluginManifest } from "../src/plugin-packages/manifest";
-import type { Extension } from "../src/plugins";
+import type { Extension, PluginSettingsDeclaration } from "../src/plugins";
 import plugin from "./fixtures/plugin-notes/src/index";
 import { installNotes, notesPlugin } from "./notes-plugin";
 import { storePlugin } from "./packaged-plugin";
@@ -60,6 +60,8 @@ test("the manifest names every part, and only then does the extension start", as
     helper: null,
     request: false,
     start: false,
+    signals: false,
+    servers: false,
   });
   const installed = await start();
   const listed = await createPluginPackages({ store: db, registry: {} as never }).list();
@@ -116,7 +118,8 @@ const problem = (
   needs = ["data", "issues", "tools.write"],
   check = false,
   programs = 0,
-) => extensionPartsProblem("notes", needs, check, programs, { ...parts(), ...change });
+  settings?: PluginSettingsDeclaration,
+) => extensionPartsProblem("notes", needs, check, programs, settings, { ...parts(), ...change });
 
 test("parts that don't fit together are refused at the install", () => {
   const { page, agent, data } = parts();
@@ -145,7 +148,52 @@ test("parts that don't fit together are refused at the install", () => {
   ] as const)
     expect(problem(change, needs && [...needs])).toContain(says);
   const none = { events: undefined, agent: undefined, data: undefined, page: undefined };
-  expect(extensionPartsProblem("notes", [], false, 0, none)).toContain("at least one part");
+  expect(extensionPartsProblem("notes", [], false, 0, undefined, none)).toContain(
+    "at least one part",
+  );
+});
+
+const NEEDS = ["data", "issues", "tools.write"];
+const fields = (...ids: string[]): PluginSettingsDeclaration => ({
+  ...{ schemaVersion: 1, scope: "workspace" },
+  schema: {
+    type: "object",
+    properties: Object.fromEntries(ids.map((id) => [id, { type: "string" }])),
+  },
+});
+
+test("a plugin that reports work has the workspace's settings for it", () => {
+  const needs = [...NEEDS, "signals"];
+  const all = fields("start", "start_as", "max_per_day");
+  const event = { repositoryEvent: "nightly" };
+  expect(problem({ details: true, ...event }, needs, false, 0, all)).toBeNull();
+  for (const settings of [
+    undefined,
+    fields("start", "start_as"),
+    { ...all, scope: "installation" as const },
+  ])
+    expect(problem({}, needs, false, 0, settings)).toContain("start, start_as and max_per_day");
+  expect(problem({ details: true })).toContain("can have details");
+  expect(problem(event)).toContain("can have a repositoryEvent");
+  expect(problem({ ...event, events: ["review.completed"] }, needs, false, 0, all)).toContain(
+    "can have a repositoryEvent",
+  );
+});
+
+test("a plugin with servers has one list of them, with a secret for each", () => {
+  const servers = { agent: { ...parts().agent!, servers: true } };
+  const key = (id: string, per?: string) => ({ id, label: "Key", ...(per ? { per } : {}) });
+  const settings = (...secrets: object[]) =>
+    ({ ...fields("servers", "others"), secrets }) as PluginSettingsDeclaration;
+  expect(problem(servers, NEEDS, false, 0, settings(key("a", "servers")))).toBeNull();
+  for (const wrong of [
+    undefined,
+    settings(),
+    settings(key("a")),
+    settings(key("a", "servers"), key("b", "others")),
+    settings(key("a", "servers"), key("b")),
+  ])
+    expect(problem(servers, NEEDS, false, 0, wrong)).toContain("a secret for each entry of it");
 });
 
 test("a check lists its programs exactly when it needs programs", () => {
@@ -181,6 +229,7 @@ test("a manifest with a broken part is refused", async () => {
     skills({ ...file, path: ".GIT/config" }),
     skills({ ...file, path: "Guide" }, { ...file, path: "guide/more.md" }),
     { surprise: true },
+    ...["Nightly", "a.b", "", null].map((repositoryEvent) => ({ repositoryEvent })),
   ])
     expect(read(change)).toThrow();
 });

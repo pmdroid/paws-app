@@ -10,7 +10,6 @@ export const PLUGIN_KINDS = [
   "language",
   "exporter",
   "agent-tool",
-  "event-source",
   "secrets-provider",
   "inference-provider",
   "model-catalog",
@@ -139,6 +138,8 @@ export type PluginDefinition = Readonly<{
   hosts?: readonly string[];
   settings?: PluginSettingsDeclaration;
   // Why: The other plugins and settings that this one is useful with. Admins see them as a checklist on its page.
+  /* Security: Its part under `events` in a repository's paws.yaml. A repository only narrows there what the workspace allows. */
+  repositoryEvent?: string;
   worksWith?: readonly Readonly<{
     // Why: Another plugin is "kind:name".
     with: "background-helpers" | `${string}:${string}`;

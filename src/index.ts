@@ -1894,7 +1894,6 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     }),
     abort.signal,
   );
-  periodic.push({ queue: "event-source.poll", everyMs: 60000, run: extensions.poll });
   const forWorkspace = (id: string, stopped: readonly PluginInstallation[] = []) =>
     pluginSettings(store, async () => id, {
       installations: [...vmPlugins.installations, ...stopped],
@@ -1982,7 +1981,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     return vmPlugins.installations.filter(
       ({ definition }) =>
         runSettingsOf(definition) &&
-        !["network", "event-source", "agent-tool", "secrets-provider"].includes(definition.kind) &&
+        !["network", "agent-tool", "secrets-provider"].includes(definition.kind) &&
         (definition.kind !== "inference-provider" || allowed.has(definition.name)),
     );
   };
@@ -2246,12 +2245,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
           return value;
         };
         const ownChecks = await doctorPluginRows(workspaceId, fresh, plugins, off, checkedAt);
-        const codeHostEvents = [
-          ...(installedPlugins.extensions ?? []).filter((plugin) => "codeHostEvent" in plugin),
-          ...(installedPlugins.ownExtensions ?? [])
-            .map(({ extension }) => extension)
-            .filter(({ on }) => on?.["branch.checked"]),
-        ].map(({ definition }) => pluginIdOf(definition));
+        const codeHostEvents = (installedPlugins.ownExtensions ?? [])
+          .filter(({ extension }) => extension.on?.["branch.checked"])
+          .map(({ extension }) => pluginIdOf(extension.definition));
         const grouped = (rows: readonly DoctorCheck[]) =>
           groupPluginChecks({ rows: [...rows, ...ownChecks], plugins, off, checkedAt });
         return realProbe(envSource, store, repositoryReader, codeHostHealth).then(
@@ -2485,6 +2481,9 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             const plugin = extensions.suggestions;
             return plugin ? "agent-tool:" + plugin.definition.name : undefined;
           },
+          get servers() {
+            return extensions.withServers;
+          },
           get inspectRepository() {
             if (!installedPlugins.extensions?.length && !installedPlugins.ownExtensions?.length)
               return;
@@ -2563,8 +2562,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
                     : null,
               };
             return !networkSetup.policy &&
-              (kind === "event-source" ||
-                (kind === "extension" && extensions.takesRequests(name!))) &&
+              kind === "extension" &&
+              extensions.takesRequests(name!) &&
               webhookOrigin &&
               webhookReceivers.webhooks()
               ? {
@@ -3671,10 +3670,10 @@ if (import.meta.main || compiled()) {
     process.exit(
       await runPluginCli(argv.slice(1), console.log, console.error, async () => {
         const url = databaseUrlOf(process.env);
-        const { pgliteDir } = pawsPaths(loadEnv(process.env).home);
+        const { pgliteDir, secretsDir } = pawsPaths(loadEnv(process.env).home);
         // Why: A new empty database would take the plugin, and the real Paws would never see it.
         if (url === null && !existsSync(pgliteDir)) return null;
-        return openPawsStore({ url, pgliteDir });
+        return { ...(await openPawsStore({ url, pgliteDir })), secretsDir };
       }),
     );
   if (command === "admin-link") process.exit(await adminLinkMain(argv.slice(1), process.env));

@@ -8,7 +8,7 @@ import {
 } from "./api";
 
 export type FakeSettingsPlugin = Required<PluginActions> & {
-  readonly definition: PluginDefinition & { kind: "event-source" };
+  readonly definition: PluginDefinition & { kind: "extension" };
   pressed: { id: string; context: PluginActionContext }[];
   // Invariant: What the next press answers. A test replaces it to hang, fail or give a wrong answer.
   answer: (id: string, context: PluginActionContext) => Promise<PluginActionResult>;
@@ -21,7 +21,7 @@ export function createFakeSettingsPlugin(name = "sample"): FakeSettingsPlugin {
   const linked = new Set<string>();
   const fake: FakeSettingsPlugin = {
     definition: {
-      kind: "event-source",
+      kind: "extension",
       name,
       apiVersion: PLUGIN_API_VERSION,
       implementationVersion: "1.0.0",

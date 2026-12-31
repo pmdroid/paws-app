@@ -14,7 +14,7 @@ import {
   type PluginDefinition,
   type PluginSettingsDeclaration,
 } from "../plugins";
-import { ExtensionManifest, extensionPartsProblem } from "./extension-parts";
+import { ExtensionManifest, extensionPartNames, extensionPartsProblem } from "./extension-parts";
 
 export const PLUGIN_MANIFEST = "paws-plugin.json";
 export const MAX_PLUGIN_BYTES = 10 * 1024 * 1024;
@@ -172,17 +172,17 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
 
 /* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
 function requireExtensionParts(manifest: PluginManifest) {
-  const { kind, id, needs, check, tools, events, agent, data, page, helper, request } = manifest;
+  const { kind, id, needs, check, tools, settings } = manifest;
+  const parts = Object.fromEntries(extensionPartNames.map((name) => [name, manifest[name]]));
   if (kind !== "extension") {
-    if (check || tools || events || agent || data || page || helper || request)
+    if (check || tools || extensionPartNames.some((name) => manifest[name] !== undefined))
       throw new PluginPackageError(
         "Only an extension can declare a check, programs, events or other parts.",
       );
     return;
   }
-  const problem = extensionPartsProblem(id, needs, check !== undefined, tools?.length ?? 0, {
-    ...{ events, agent, data, page, helper, request },
-  });
+  const programs = tools?.length ?? 0;
+  const problem = extensionPartsProblem(id, needs, check !== undefined, programs, settings, parts);
   if (problem) throw new PluginPackageError(problem);
 }
 

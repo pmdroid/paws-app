@@ -17,6 +17,8 @@ import {
 import { journal } from "../journal";
 import { storedExtensionsSteps } from "../plugin-packages";
 import type {
+  CodeHost,
+  CodeHostEvent,
   ExtensionEventName,
   ExtensionEvents,
   Handled,
@@ -38,6 +40,7 @@ const LONGEST_WAIT_MS = 7 * 24 * 60 * 60_000;
 const PAUSES_MS = [30_000, 120_000, 600_000, 3_600_000];
 /* Why: One slow plugin must not take every delivery of this Paws. */
 const AT_ONCE = 4;
+const HOST_MS = 20_000;
 
 export type OwnEvent<N extends ExtensionEventName = ExtensionEventName> = {
   [K in N]: Readonly<{ name: K; id: string; at: number; data: ExtensionEvents[K] }>;
@@ -49,8 +52,11 @@ type Sent = {
   package: string;
   plugin: string;
   settingsRevision: number;
+  /* Why: What the repository's file said about the plugin's event, at the commit of the event. */
+  override?: Override;
   data: ExtensionEvents[ExtensionEventName];
 };
+type Override = NonNullable<NonNullable<RepositoryConfig["events"]>[string]>;
 type Listener = (
   paws: Paws,
   data: Sent["data"],
@@ -66,6 +72,42 @@ export const choosesPlugin = (
   !file.error &&
   !!file.mainCommit &&
   (file.plugins?.includes(name) ?? values.default_for_repositories === true);
+
+/* Invariant: Null when the event is no longer about the newest commit of the default branch, or the code host can't say. */
+export async function branchFacts(
+  { repository, commit }: CodeHostEvent & { kind: "checks" },
+  host: CodeHost,
+  read: (name: string) => Promise<RepositoryConfig>,
+) {
+  const call = { signal: AbortSignal.timeout(HOST_MS) };
+  const head = await host.files.resolve(repository, null, call);
+  if (head.state !== "ready" || head.value.commit !== commit) return null;
+  const [checks, repos, file] = await Promise.all([
+    host.checks(repository, commit, call),
+    host.repositories(call),
+    read(repository),
+  ]);
+  if (!checks.known || repos.state !== "ready") return null;
+  const repo = repos.value.find((r) => r.id === repository);
+  return repo ? { branch: repo.defaultBranch, head: commit, checks: checks.value, file } : null;
+}
+
+/* Security: A repository can narrow what the workspace allows, but it can't widen it or turn on automatic starts. Null when it asks only for checks that the workspace doesn't allow. */
+export function narrowed(
+  values: Readonly<Record<string, JsonValue>>,
+  override: Override | undefined,
+): Readonly<Record<string, JsonValue>> | null {
+  if (!override) return values;
+  const allowed = Array.isArray(values.checks) ? values.checks : [];
+  const asked = override.checks ?? [];
+  const checks = !asked.length
+    ? allowed
+    : allowed.length
+      ? asked.filter((name) => allowed.includes(name))
+      : asked;
+  if (asked.length && !checks.length) return null;
+  return { ...values, checks, ...(override.start === "propose" ? { start: "propose" } : {}) };
+}
 
 export function branchEvent(
   repository: string,
@@ -115,11 +157,19 @@ export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal
     const { name, id, at, data } = event;
     for (const to of yield* receiversSteps(q, workspaceId, name)) {
       const plugin = to.definition.name;
-      if (!choosesPlugin(file, plugin, to.values)) continue;
+      // Why: A default branch that fails is reported for every repository of the workspace, also for one that lists other plugins for its agents.
+      const reports = name === "branch.checked" && to.definition.needs.includes("signals");
+      if (!reports && !choosesPlugin(file, plugin, to.values)) continue;
+      const { repositoryEvent } = to.definition;
+      const override =
+        repositoryEvent && "branch" in data && file.mainCommit === data.head
+          ? file.events?.[repositoryEvent]
+          : undefined;
       const payload: Sent = {
         ...{ id, at, workspaceId, plugin, data },
         package: to.package,
         settingsRevision: to.revision,
+        ...(override ? { override } : {}),
       };
       yield* enqueueOutboxOnceSteps(q, {
         target: "extension",
@@ -176,6 +226,8 @@ export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal
       throw ended("Paws stopped during every try of this event.");
     const listener = (installed.extension.on as Record<string, Listener> | undefined)?.[row.op];
     if (!listener) throw ended("The plugin no longer takes this event.");
+    const values = narrowed(ready.values, sent.override);
+    if (!values) throw ended("The repository names only checks that the workspace doesn't allow.");
     const busy = working.get(sent.package) ?? 0;
     if (busy >= AT_ONCE) throw new OutboxWait("The plugin is busy.", BUSY_MS);
     working.set(sent.package, busy + 1);
@@ -191,7 +243,7 @@ export function createOwnEvents(store: Db, own: OwnExtensions, stop: AbortSignal
       };
       try {
         const answer = await bounded(limit, async () => {
-          const call = { workspaceId, place, values: ready.values, signal: limit };
+          const call = { workspaceId, place, values, signal: limit };
           return listener(own.pawsOf(installed, call, secrets), data, { id, at, attempt });
         });
         if (answer?.again === false) problem = { reason: String(answer.reason), again: false };

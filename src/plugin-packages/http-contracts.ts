@@ -68,6 +68,8 @@ const parts = z.object({
   helper: z.object({ reads: text, tools: flag }).nullable(),
   request: flag,
   start: flag,
+  signals: flag,
+  servers: flag,
 });
 const answer = z.union([
   z.object({ preview: manifest.extend({ providers, parts: parts.optional() }) }),

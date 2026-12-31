@@ -143,7 +143,7 @@ items:
     if (!(await heldFor(proof, "which isn't installed"))) return;
     await install();
     await proof.answer("Retry Closeout");
-    if (!(await heldFor(proof, "which is installed but runs only after Paws restarts"))) return;
+    if (!(await heldFor(proof, "which is installed and starts in a moment"))) return;
     proof.expect("No pull request opens while the check waits", proof.github.opened.length === 0);
     await load();
     await proof.restart();
