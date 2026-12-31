@@ -281,6 +281,50 @@ describe("Stop", () => {
     await gone(at);
   });
 
+  test.each([
+    ["failed", false],
+    ["deleting", true],
+  ] as const)(
+    "a provider that makes the %s machine while its delete is on its way: it is deleted once more",
+    async (state, retireInsteadOfSleep) => {
+      const at = await world({ boots: false });
+      Object.assign(at.driver, { retireInsteadOfSleep });
+      const id = await at.start("a");
+      await at.pass();
+      const asked = Promise.withResolvers<void>();
+      const answers = Promise.withResolvers<void>();
+      at.provider.aroundNext("create", async (run) => {
+        asked.resolve();
+        await answers.promise;
+        return run();
+      });
+      const deletes = Promise.withResolvers<void>();
+      const deleted = Promise.withResolvers<void>();
+      at.provider.aroundNext("delete", async (run) => {
+        const came = await run();
+        deletes.resolve();
+        await deleted.promise;
+        return came;
+      });
+      const old = at.controlPlane();
+      void old();
+      await asked.promise;
+      await old.stop();
+      await at.stop(id);
+      const sweeping = at.sweep(4);
+      await deletes.promise;
+      const { generation } = (await at.vmOf(id))!;
+      expect((await at.vmOf(id))!.state).toBe(state);
+      answers.resolve();
+      await waitFor(async () => (await at.vmOf(id))!.generation > generation);
+      expect(at.provider.vms.size).toBe(1);
+      deleted.resolve();
+      await sweeping;
+      await at.sweep(2);
+      await gone(at);
+    },
+  );
+
   test("while the agent works: the runner is told to stop, its late answer is refused, and the machine goes", async () => {
     const at = await world();
     const id = await at.start("a");

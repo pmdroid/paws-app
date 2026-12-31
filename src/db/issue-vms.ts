@@ -1001,27 +1001,46 @@ export function* moveFailedIssueVmToDeletingSteps(
 export function* deleteLateIssueVmSteps(q: Q, input: { id: string; now: number }) {
   const { issueVm: v } = q.t;
   const { id, now } = input;
-  const row = yield* q.one(
+  const generation = sql`${v.generation} + 1`;
+  const deleted = yield* q.one(
     q.orm
       .update(v)
       .set({
         ...{ state: "deleting", stateAt: now, deletedAt: null, operation: null, deadlineAt: null },
         releasedAt: sql`coalesce(${v.releasedAt}, ${now}::bigint)`,
-        generation: sql`${v.generation} + 1`,
+        generation,
       })
       .where(and(eq(v.id, id), inArray(v.state, ENDED_STATES), isNotNull(v.deletedAt)))
       .returning({ id: v.id }),
   );
-  return row !== undefined && row !== null;
+  if (deleted) return true;
+  /* Why: A delete that is on its way may not have seen the VM. Without its generation it can't end the row. */
+  const again = yield* q.one(
+    q.orm
+      .update(v)
+      .set({ generation, deadlineAt: null })
+      .where(and(eq(v.id, id), inArray(v.state, ["deleting", "failed"]), isNull(v.deletedAt)))
+      .returning({ id: v.id }),
+  );
+  return Boolean(again);
 }
 
-export function* markFailedIssueVmGoneSteps(q: Q, input: { id: string; now: number }) {
+export function* markFailedIssueVmGoneSteps(
+  q: Q,
+  input: { id: string; generation: number; now: number },
+) {
   const { issueVm: v } = q.t;
+  const { id, generation, now } = input;
   yield* q.exec(
     q.orm
       .update(v)
-      .set({ deletedAt: input.now })
-      .where(and(eq(v.id, input.id), eq(v.state, "failed"), isNull(v.deletedAt))),
+      .set({ deletedAt: now })
+      .where(
+        and(
+          ...[eq(v.id, id), eq(v.generation, generation)],
+          ...[eq(v.state, "failed"), isNull(v.deletedAt)],
+        ),
+      ),
   );
 }
 
