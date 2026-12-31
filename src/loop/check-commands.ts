@@ -4,6 +4,7 @@ import {
   dropWorkResultsSteps,
   emitJobReady,
   executionSteps,
+  getItemCandidateSteps,
   getWorkItemSteps,
   isOpenExecution,
   recordItemCandidateSteps,
@@ -72,6 +73,8 @@ export async function askRunner(
     position: number | string;
     limitMs?: number;
     input(before: RunnerAsk | null): Promise<RunnerAsk>;
+    /* Invariant: Whether a question that no runner has yet, or that failed, may be asked no more. */
+    outdated?(before: RunnerAsk): Promise<boolean>;
     /* Invariant: What to ask after a failure, or null when that was the last try. The answer is the same each time. */
     again?(failed: Execution, ask: RunnerAsk): Promise<RunnerAsk | null>;
   },
@@ -83,7 +86,10 @@ export async function askRunner(
   const keep = `${asks.check}:${asks.binding}:`;
   const key = `${keep}${asks.position}`;
   await options.assertCurrent();
-  const asked = await store.run((q) => workAskedSteps(q, itemId, key));
+  const last = await store.run((q) => workAskedSteps(q, itemId, key));
+  const waits = last !== null && ["waiting", "failed", "unclear"].includes(last.state);
+  const outdated = waits && ((await asks.outdated?.(last.input as RunnerAsk)) ?? false);
+  const asked = outdated ? null : last;
   const failure = asked?.state === "failed" || asked?.state === "unclear" ? asked : null;
   const next = failure ? await asks.again?.(failure, failure.input as RunnerAsk) : null;
   if (failure && !next) return { failed: failure };
@@ -92,7 +98,12 @@ export async function askRunner(
   const id = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId, true);
     if (!item || item.cancelRequested) throw new Error("Obsolete verification run");
+    // Invariant: Asking again never brings an older commit back over one that came since.
+    const candidateNow = asked && (yield* getItemCandidateSteps(q, itemId));
+    if (candidateNow && candidateNow.sha !== head)
+      throw new Error("The candidate moved while its checks ran.");
     const at = now();
+    if (outdated) yield* dropWorkResultsSteps(q, itemId, key, "This question changed.", at);
     if (!asked)
       yield* dropWorkResultsSteps(q, itemId, `${asks.check}:`, "This check changed.", at, keep);
     const candidate = { itemId, sha: head, branch, recordedAt: at };

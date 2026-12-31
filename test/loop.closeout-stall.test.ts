@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { and, eq, isNull } from "drizzle-orm";
-import { runAgent } from "../src/acp";
+import { candidateRef, git, mirrorPath, runAgent } from "../src/acp";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { FakeClock, JOB_KIND, PawsShutdown, type Clock } from "../src/core";
 import {
@@ -28,6 +28,8 @@ import {
   getLinkAsk,
   getRun,
   getWorkItem,
+  insertRunSteps,
+  setCurrentRunSteps,
   listCloseoutRecoveries,
   listLastWorkItemEventTimesSteps,
   listJobs,
@@ -44,7 +46,7 @@ import {
 } from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { type AgentLaunch } from "../src/loop";
+import { itemPathId, type AgentLaunch } from "../src/loop";
 import { checkCloseout } from "./closeout-liveness";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
@@ -258,6 +260,59 @@ test("a successful re-verify after one Closeout fault reaches the merge queue an
     await f.close();
   }
 }, 90_000);
+
+test("a commit that comes while the checks of the one before run is not accepted with them", async () => {
+  const f = await verifyingWithHeldGate({ remote: true });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    const checked = f.gate.runs[0]!.headSha;
+    const mirror = mirrorPath(f.paws, "pmdroid", "paws-demo");
+    const ref = candidateRef(itemPathId(item));
+    const who = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+    const later = ["commit-tree", `${checked}^{tree}`, "-p", checked, "-m", "Later"];
+    const sha = (await git(["-C", mirror, ...who, ...later])).trim();
+    await git(["-C", mirror, "update-ref", ref, sha]);
+    f.release();
+    await f.turn;
+    expect(await getWorkItem(f.db, item.id)).toMatchObject({
+      ...{ state: "verifying", acceptedHead: null },
+    });
+    expect(await closeoutFaultJobs(f.db)).toHaveLength(1);
+  } finally {
+    f.release();
+    await f.turn;
+    await f.close();
+  }
+}, 90_000);
+
+for (const change of ["another run has the work", "another agent wrote it"])
+  test(`the checks don't count any more once ${change}`, async () => {
+    const f = await verifyingWithHeldGate({ remote: true });
+    try {
+      const item = (await listWorkItems(f.db))[0]!;
+      await f.db.transaction(function* (q) {
+        const { runProfile: p } = q.t;
+        const at = eq(p.runId, item.currentRunId!);
+        if (change.startsWith("another agent")) {
+          const { snapshot } = (yield* q.one(q.orm.select().from(p).where(at)))!;
+          const candidate = { ...(snapshot as { candidate: object }).candidate, model: "other" };
+          const other = { ...(snapshot as object), candidate };
+          return yield* q.exec(q.orm.update(p).set({ snapshot: other }).where(at));
+        }
+        const next = yield* insertRunSteps(q, { itemId: item.id, status: "active", now: 1 });
+        return yield* setCurrentRunSteps(q, item.id, next.id, 1);
+      });
+      f.release();
+      await f.turn;
+      expect(await getWorkItem(f.db, item.id)).toMatchObject({
+        ...{ state: change.startsWith("another run") ? "verifying" : "failed", acceptedHead: null },
+      });
+    } finally {
+      f.release();
+      await f.turn;
+      await f.close();
+    }
+  }, 90_000);
 
 test("a reverify waits beside the turn's own Closeout and survives its state change", async () => {
   const f = await verifyingWithHeldGate({ remote: true });

@@ -61,6 +61,13 @@ export async function lastPullCall(
   throw new RepositoryUnavailableError("Paws waits to see what came of the last pull request call");
 }
 
+/* Why: Paws may have opened it and stopped before it saved the number. The call also names one that it left alone. */
+export async function openedByPaws(around: Around, itemId: string, branch: string, number: number) {
+  const last = await lastPullCall(around, itemId);
+  const came = last?.input.branch === branch ? last.result : null;
+  return came?.outcome === "published" && came.number === number;
+}
+
 const cameOf = (result: PublishChangeResult): PullCame => {
   if (result.outcome === "published")
     return { outcome: "published", number: result.pull.number, url: result.pull.url };

@@ -6,8 +6,10 @@ import {
   applyWorkItemEventSteps,
   getConfirmedRemoteMerge,
   getWorkItem,
+  getWorkItemSteps,
   JobLoop,
   listJobs,
+  mergeCallInFlightSteps,
   mergeExecutionSteps,
   type Db,
 } from "../src/db";
@@ -229,6 +231,37 @@ describe("the merge execution", () => {
     expect(sent).toEqual([]);
   });
 
+  test("work that a person stops right before any save of the pass is never merged", async () => {
+    const passes = async (stopAt: number) => {
+      await harness?.cleanup();
+      const h = await open();
+      const item = await h.addItem("ENG-1");
+      const sent = watch(h, (send) => send());
+      let saves = 0;
+      let stopped = false;
+      const transaction: Db["transaction"] = async (how) => {
+        if (++saves === stopAt)
+          stopped = await h.db.transaction(function* (q) {
+            yield* getWorkItemSteps(q, item.id, true);
+            if (yield* mergeCallInFlightSteps(q, item.id)) return false;
+            yield* applyWorkItemEventSteps(q, item.id, "cancel");
+            return true;
+          });
+        return h.db.transaction(how);
+      };
+      const store = new Proxy(h.db, {
+        get: (db, name) => (name === "transaction" ? transaction : Reflect.get(db, name)),
+      });
+      await h.pass(item.id, undefined, store);
+      return { stopped, sent: sent.length, saves };
+    };
+    const { saves } = await passes(0);
+    const came = [];
+    for (let at = 1; at <= saves; at++) came.push(await passes(at));
+    expect(came.filter(({ stopped }) => stopped)).not.toEqual([]);
+    expect(came.filter(({ stopped, sent }) => stopped === sent > 0)).toEqual([]);
+  });
+
   test("a head that moves between the acceptance and the merge is never merged", async () => {
     const h = await open();
     const item = await h.addItem("ENG-1");
@@ -261,5 +294,20 @@ describe("the merge execution", () => {
     expect(await h.pass(item.id)).toEqual({ kind: "merged" });
     expect(sent).toEqual([newer]);
     expect(await mergeOf(h.db, item.id)).toMatchObject({ input: { head: newer } });
+  });
+
+  test("a closed pull request isn't merged, and a reopened one only with the accepted commit", async () => {
+    const h = await open();
+    const item = await h.addItem("ENG-1");
+    const sent = watch(h, (send) => send());
+    h.state.closedByHand.add(item.pull);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "failed", reason: "merge" });
+    h.state.closedByHand.clear();
+    h.state.pullHead = () => "d".repeat(40);
+    expect(await h.pass(item.id)).toMatchObject({ kind: "wait", reason: "ci" });
+    expect(sent).toEqual([]);
+    h.state.pullHead = (head) => head;
+    expect(await h.pass(item.id)).toEqual({ kind: "merged" });
+    expect(sent).toEqual([item.accepted]);
   });
 });

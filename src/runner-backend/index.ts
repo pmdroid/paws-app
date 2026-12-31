@@ -390,7 +390,8 @@ export function createRemoteAgentRunner(options: {
       }
       try {
         const taken = await store.transaction(function* (q) {
-          yield* work.identitySteps(q, runner.id, true);
+          const { id: runnerId, workspaceId } = runner;
+          yield* work.lockForWorkSteps(q, { workspaceId, itemId, runnerId });
           const filledNow = yield* full(q);
           if (filledNow) return filledNow;
           if (
@@ -1619,7 +1620,7 @@ export function createRemoteAgentRunner(options: {
               };
               try {
                 await store.transaction(function* (q) {
-                  yield* work.identitySteps(q, selected.id, true);
+                  yield* work.lockForWorkSteps(q, assigned);
                   yield* assertOwner(q);
                   signal.throwIfAborted();
                   const { id, runId: selectedRunId } = selected;

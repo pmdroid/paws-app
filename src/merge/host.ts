@@ -396,6 +396,8 @@ export async function mergeOnHost(
   const { title, message } = commit;
   for (let retry = 0; ; retry++) {
     await calls.beforeMergeCall(head);
+    // Why: A person can stop the work up to that moment. From then on a stop waits for the outcome.
+    if (await lane.isCancelled()) return cancelled(branch);
     const sent = await sendMerge(lane, checked.ready, { title, message }, check);
     if ("stopped" in sent) return sent.stopped;
     switch (sent.outcome) {

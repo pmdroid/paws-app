@@ -856,7 +856,7 @@ import { boundRunnerError } from "./prompt-fit";
 import { withPullRequestTemplate } from "./pull-request-template";
 import { guardCodeHost, publicationGuard } from "./publication";
 import { ForeignPullError, type ChangeMember } from "./publish-change";
-import { lastPullCall, publishOnce } from "./pull-execution";
+import { openedByPaws, publishOnce } from "./pull-execution";
 import { draftLabelsLine } from "./pull-request-labels";
 import { applyPullRequestDraft } from "./pull-request-text";
 import {
@@ -4340,7 +4340,7 @@ export class Orchestrator {
         !(error instanceof RemoteRunTimedOut) &&
         !this.askedRuns.has(run.id) &&
         !controller.signal.aborted &&
-        current &&
+        current?.currentRunId === run.id &&
         current.state !== "cancelled" &&
         current.state !== "awaiting_input" &&
         !current.cancelRequested
@@ -4648,11 +4648,11 @@ export class Orchestrator {
         const acceptedHead = this.storedCandidates()
           ? acceptedRef
           : (await git(["-C", worktree, "rev-parse", acceptedRef])).trim();
-        if (
-          verdict.result?.decision?.items.some((check) => check.kind === "verify") &&
-          acceptedHead !== verdict.result.decision.head
-        )
-          throw new Error("The candidate changed after verification");
+        // Invariant: A commit that came while the checks ran gets a Closeout of its own.
+        if (acceptedHead !== (verdict.result?.head || head)) {
+          this.verifyingStops.set(item.id, "Another commit came while the checks ran");
+          return;
+        }
         const review = await this.acceptedReview(item, acceptedHead).catch((error: unknown) => {
           journalCaught(error, "orchestrator.acceptedReview", item.id);
           return undefined;
@@ -12440,9 +12440,7 @@ export class Orchestrator {
     const name = repositoryIdOf(repository);
     const found = readyValue(await host.changes.find(name, branch, { signal }));
     const open = found.find(({ state }) => state === "open");
-    // Why: Paws may have opened it and stopped before it saved the number.
-    const last = open && (await lastPullCall(this.aroundPull(), item.id));
-    if (last && last.input.branch === branch && last.result?.number === open.ref.number)
+    if (open && (await openedByPaws(this.aroundPull(), item.id, branch, open.ref.number)))
       return { ownPulls: [open.ref.number] };
     return open ? new ForeignPullError(branch, open.ref.number, open.url) : { ownPulls: [] };
   }

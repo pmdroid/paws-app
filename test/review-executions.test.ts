@@ -9,8 +9,11 @@ import {
   enqueueJob,
   EXECUTION_ENDED_QUEUE,
   EXECUTION_EVENT_QUEUE,
+  getItemCandidate,
   getJob,
   JobLoop,
+  listOpenQuestions,
+  listWaitsSteps,
   parkCloseoutSteps,
   recordItemCandidate,
   storedRunnerAnswerSteps,
@@ -18,16 +21,23 @@ import {
   type Execution,
 } from "../src/db";
 import { readRefusedTool, readRunnerCommand, registerExecutionEvents } from "../src/executions";
+import { sweepLiveness } from "../src/liveness";
 import { createAcpReviewer } from "../src/loop";
 import { reviewTurns } from "../src/loop/review-commands";
 import { RunnerResultSchema, type RunnerCommand, type RunnerEvent } from "../src/runner-protocol";
-import { bindFixtureAccounts, offerFixtureModels, seedCredential } from "./pglite-fixtures";
+import { bindFixtureAccounts, offerFixtureModels, seed, seedCredential } from "./pglite-fixtures";
 import { BASE, HEAD, NEXT_HEAD, workExecutionFixture } from "./work-execution-fixture";
 
 type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
 type Review = Extract<RunnerCommand, { type: "review" }>;
 type Look = { waits: readonly string[] } | { failed: string } | { found: string[] };
-type Asked = { head?: string; round?: number; itemId?: string; policyDigest?: string };
+type Asked = {
+  head?: string;
+  round?: number;
+  itemId?: string;
+  policyDigest?: string;
+  effort?: string;
+};
 
 const open: Fixture[] = [];
 const finding = {
@@ -69,12 +79,12 @@ function plane(f: Fixture, name: string) {
       { itemId: f.item.id, branch: "paws/item", base: BASE, head, checkoutExclusions: [] },
     );
   async function look(asked: Asked = {}): Promise<Look> {
-    const { head = HEAD, round = 1, itemId = "review", policyDigest = "p" } = asked;
+    const { head = HEAD, round = 1, itemId = "review", policyDigest = "p", effort } = asked;
     const reviewer = createAcpReviewer({
       ...{ pawsRoot: f.root, launch: () => ({}), reviewTurns: turns(asked) },
       profiles: async () => ({
         implementer: { agent: "codex", model: null },
-        reviewer: { agent: "claude", model: "model" },
+        reviewer: { agent: "claude", model: "model", ...(effort ? { effort } : {}) },
       }),
     });
     try {
@@ -305,6 +315,17 @@ test("a new commit stops the review of the old one, and its answer never counts"
   expect(await at.look({ head: NEXT_HEAD })).toMatchObject({ waits: [expect.any(String)] });
 });
 
+test("a late look at an older commit doesn't bring it back over the newer one", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  await at.answer(await at.sent());
+  const newer = { itemId: f.item.id, sha: NEXT_HEAD, branch: "paws/item" };
+  await recordItemCandidate(f.db, { ...newer, recordedAt: f.clock.now() });
+  expect(await at.look()).toEqual({ failed: "The candidate moved while its checks ran." });
+  expect(await getItemCandidate(f.db, f.item.id)).toMatchObject(newer);
+});
+
 test("a usage limit moves the review to another account and is no error of it", async () => {
   const f = await fixture();
   const at = plane(f, "one");
@@ -327,6 +348,29 @@ test("a usage limit moves the review to another account and is no error of it", 
   expect((await costs(f)).map(({ commandId }) => commandId).toSorted()).toEqual(
     [first.id, next.id].toSorted(),
   );
+});
+
+test("a review waits for the reset of the only account, and nobody is asked about a runner", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  await at.answer(await at.sent(), {
+    stopReason: "error",
+    errorMessage: "You've hit your usage limit. Try again at Nov 11th, 2030 6:35 AM.",
+  });
+  await at.look();
+  await at.pass();
+  const waits = await f.db.run((q) => listWaitsSteps(q, [f.item.id]));
+  expect(waits).toMatchObject([{ reason: "quota_cooldown", atDeadline: "retry" }]);
+  expect(waits[0]!.deadlineAt).toBeGreaterThan(f.clock.now() + 60 * 60_000);
+  f.clock.advance(60 * 60_000);
+  await sweepLiveness(f.db, f.clock.now());
+  expect(await listOpenQuestions(f.db)).toEqual([]);
+  f.clock.advance(waits[0]!.deadlineAt! - f.clock.now());
+  const seen = { lastSeenAt: f.clock.now() };
+  await seed(f.db, (q) => q.orm.update(q.t.runner).set(seen));
+  await at.sent();
+  expect(await f.db.run((q) => listWaitsSteps(q, [f.item.id]))).toEqual([]);
 });
 
 test("a review whose agent says it is signed out moves to another account", async () => {
@@ -366,6 +410,36 @@ test("a review command carries the brief and earlier findings", async () => {
   }));
   await expect(review).rejects.toBeInstanceOf(CloseoutWaiting);
   expect((await at.sent()).reviewCommand).toEqual({ base: BASE, brief: "Issue: PAS-1", earlier });
+});
+
+test("a review that no runner has yet goes to the reviewer that is named now", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  expect(await at.look({ effort: "high" })).toMatchObject({ waits: [expect.any(String)] });
+  expect((await reviews(f)).map(({ state }) => state)).toEqual(["cancelled", "waiting"]);
+  const command = await at.sent();
+  expect(command.profile).toMatchObject({ effort: "high" });
+  const { waits } = (await at.look()) as { waits: string[] };
+  expect((await f.read(waits[0]!)).state).toBe("away");
+  await at.answer(command, FINDINGS);
+  expect(await at.look()).toEqual({ found: ["It leaks."] });
+});
+
+test("the failures of a reviewer that was replaced don't count for the new one", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  for (const wait of [0, 10_000, 40_000]) {
+    f.clock.advance(wait);
+    await at.answer(await at.sent(), { stopReason: "error", errorMessage: "It crashed" });
+    if (wait < 40_000) await at.look();
+  }
+  expect(await at.look({ effort: "high" })).toMatchObject({ waits: [expect.any(String)] });
+  const command = await at.sent();
+  expect(command.profile).toMatchObject({ effort: "high" });
+  await at.answer(command);
+  expect(await at.look({ effort: "high" })).toEqual({ found: [] });
 });
 
 test("a new round of the same review asks again", async () => {

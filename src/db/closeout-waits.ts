@@ -27,7 +27,7 @@ export function* closeoutWaitSteps(
       !Object.hasOwn(CLOSEOUT_WAITS, row.reason) ||
       row.reason === wait?.reason ||
       (stage === "check" && row.reason !== "check_hold") ||
-      (stage === "task" && row.reason !== "task_runner") ||
+      (stage === "task" && row.reason !== "task_runner" && row.reason !== "quota_cooldown") ||
       ((stage === "owned" || stage === "finished") && row.reason === "check_hold") ||
       (stage === "owned" && !row.detail.reviewer && row.reason !== "github_missing")
     )

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_RUN_TIMEOUT_MS } from "../acp";
 import type { ReviewRequest } from "../closeout";
+import type { AgentProfile } from "../config";
 import {
   agentFacts,
   commandAccountSteps,
@@ -90,7 +91,7 @@ export function reviewTurns(
   }
 
   return {
-    async take(request, turn, question): Promise<ReviewTurn> {
+    async take(request, turn, question, named): Promise<ReviewTurn> {
       const { policyDigest, binding, position } = place(request);
       const answer = await askRunner(
         options,
@@ -99,6 +100,7 @@ export function reviewTurns(
           ...{ purpose: "review", check, binding, position: `${position}${turn}` },
           limitMs: options.limitMs ?? DEFAULT_RUN_TIMEOUT_MS,
           input: async (before) => before ?? askOf(await question(), await options.equipment()),
+          ...(named ? { outdated: async (before) => !asksOf(before, await named()) } : {}),
           again,
         },
       );
@@ -145,10 +147,10 @@ export function reviewTurns(
       throw new Error(
         "A review command needs a reviewer with a model and a review command of its own",
       );
-    const { agent, model, effort, provider } = profile;
+    const { provider } = profile;
     const command: RunnerAsk["command"] = {
       type: "review",
-      profile: { agent, model: model ?? null, ...(effort ? { effort } : {}) },
+      profile: sentProfile(profile),
       prompt: resume?.replayPrompt ?? prompt,
       ...equipment,
       ...(reviewCommand ? { reviewCommand: contextOf(reviewCommand) } : {}),
@@ -161,6 +163,16 @@ export function reviewTurns(
     return { command, ...(provider ? { turn: { provider } } : {}), kept };
   }
 }
+
+const sentProfile = ({ agent, model, effort }: AgentProfile): ReviewCommand["profile"] => ({
+  ...{ agent, model: model ?? null },
+  ...(effort ? { effort } : {}),
+});
+
+const asksOf = ({ command, turn }: RunnerAsk, named: AgentProfile | undefined) =>
+  named === undefined ||
+  (turn?.provider === named.provider &&
+    Bun.deepEquals((command as ReviewCommand).profile, sentProfile(named)));
 
 function contextOf(
   review: NonNullable<ReviewQuestion["reviewCommand"]>,

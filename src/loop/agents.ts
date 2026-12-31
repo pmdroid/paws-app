@@ -105,6 +105,8 @@ export type ReviewTurns = {
     request: ReviewRequest,
     turn: "first" | "again",
     question: () => Promise<ReviewQuestion>,
+    /* Why: While the question waits for a runner, the workspace can name another reviewer for it. */
+    named?: () => Promise<AgentProfile | undefined>,
   ): Promise<ReviewTurn>;
   /* Why: The turns ended well, but nobody can read what the reviewer said. */
   unusable(request: ReviewRequest): void;
@@ -168,12 +170,13 @@ function createReviewer(
   ) => Promise<Omit<ReviewQuestion, "kept">>,
 ): Reviewer {
   const turns = deps.reviewTurns ?? localTurns(deps);
+  const named = async () => (await deps.profiles?.())?.reviewer;
   return {
     async review(request): Promise<ReviewResult> {
-      const first = await turns.take(request, "first", async () => {
+      const question = async () => {
         await deps.checkReviewer?.();
         const acceptance = request.issueMatch === "off" ? undefined : deps.acceptance;
-        const profile = (await deps.profiles?.())?.reviewer;
+        const profile = await named();
         const requestedThrough = deps.requestedThrough?.(profile);
         return {
           ...(await build(request, profile, acceptance)),
@@ -183,7 +186,8 @@ function createReviewer(
             ...(requestedThrough ? { requestedThrough } : {}),
           },
         };
-      });
+      };
+      const first = await turns.take(request, "first", question, named);
       const { prompt, profile, reviewCommand, kept } = first.question;
       const { acceptance, decisions = [] } = kept;
       const through = kept.requestedThrough ? { requestedThrough: kept.requestedThrough } : {};

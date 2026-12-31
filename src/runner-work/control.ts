@@ -486,6 +486,15 @@ export function createRunnerWork(options: {
     });
     return envelope;
   }
+  /* Invariant: The item before the runner. A stop locks the item and then sends the runner a command. */
+  function* lockForWorkSteps(
+    q: Q,
+    { workspaceId, itemId, runnerId }: Pick<WorkCommand, "workspaceId" | "itemId" | "runnerId">,
+  ) {
+    yield* lockWorkRelationsSteps(q, workspaceId);
+    yield* getWorkItemSteps(q, itemId, true);
+    return yield* runnerSteps(q, runnerId, true);
+  }
   function* assignSteps(
     q: Q,
     input: WorkCommand,
@@ -497,9 +506,8 @@ export function createRunnerWork(options: {
     const command = RunnerCommandSchema.parse(input);
     if (command.type !== "run" && command.type !== "checks" && command.type !== "review")
       throw new Error("Work command is required.");
-    yield* lockWorkRelationsSteps(q, command.workspaceId);
+    const accepting = yield* lockForWorkSteps(q, command);
     const at = now();
-    const accepting = yield* runnerSteps(q, command.runnerId, true);
     if (
       accepting.status !== "active" ||
       accepting.workspaceId !== command.workspaceId ||
@@ -778,6 +786,7 @@ export function createRunnerWork(options: {
       return store.run((q) => runnerSteps(q, runnerId));
     },
     identitySteps: runnerSteps,
+    lockForWorkSteps,
     scope(runId: string, workspaceId: string, allowQueued = false) {
       return store.run((q) => taskSteps(q, runId, workspaceId, false, allowQueued));
     },
