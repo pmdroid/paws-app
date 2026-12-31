@@ -27,7 +27,13 @@ import { BASE, HEAD, NEXT_HEAD, workExecutionFixture } from "./work-execution-fi
 type Fixture = Awaited<ReturnType<typeof workExecutionFixture>>;
 type Review = Extract<RunnerCommand, { type: "review" }>;
 type Look = { waits: readonly string[] } | { failed: string } | { found: string[] };
-type Asked = { head?: string; round?: number; itemId?: string; policyDigest?: string };
+type Asked = {
+  head?: string;
+  round?: number;
+  itemId?: string;
+  policyDigest?: string;
+  effort?: string;
+};
 
 const open: Fixture[] = [];
 const finding = {
@@ -69,12 +75,12 @@ function plane(f: Fixture, name: string) {
       { itemId: f.item.id, branch: "paws/item", base: BASE, head, checkoutExclusions: [] },
     );
   async function look(asked: Asked = {}): Promise<Look> {
-    const { head = HEAD, round = 1, itemId = "review", policyDigest = "p" } = asked;
+    const { head = HEAD, round = 1, itemId = "review", policyDigest = "p", effort } = asked;
     const reviewer = createAcpReviewer({
       ...{ pawsRoot: f.root, launch: () => ({}), reviewTurns: turns(asked) },
       profiles: async () => ({
         implementer: { agent: "codex", model: null },
-        reviewer: { agent: "claude", model: "model" },
+        reviewer: { agent: "claude", model: "model", ...(effort ? { effort } : {}) },
       }),
     });
     try {
@@ -366,6 +372,36 @@ test("a review command carries the brief and earlier findings", async () => {
   }));
   await expect(review).rejects.toBeInstanceOf(CloseoutWaiting);
   expect((await at.sent()).reviewCommand).toEqual({ base: BASE, brief: "Issue: PAS-1", earlier });
+});
+
+test("a review that no runner has yet goes to the reviewer that is named now", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  expect(await at.look({ effort: "high" })).toMatchObject({ waits: [expect.any(String)] });
+  expect((await reviews(f)).map(({ state }) => state)).toEqual(["cancelled", "waiting"]);
+  const command = await at.sent();
+  expect(command.profile).toMatchObject({ effort: "high" });
+  const { waits } = (await at.look()) as { waits: string[] };
+  expect((await f.read(waits[0]!)).state).toBe("away");
+  await at.answer(command, FINDINGS);
+  expect(await at.look()).toEqual({ found: ["It leaks."] });
+});
+
+test("the failures of a reviewer that was replaced don't count for the new one", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  for (const wait of [0, 10_000, 40_000]) {
+    f.clock.advance(wait);
+    await at.answer(await at.sent(), { stopReason: "error", errorMessage: "It crashed" });
+    if (wait < 40_000) await at.look();
+  }
+  expect(await at.look({ effort: "high" })).toMatchObject({ waits: [expect.any(String)] });
+  const command = await at.sent();
+  expect(command.profile).toMatchObject({ effort: "high" });
+  await at.answer(command);
+  expect(await at.look({ effort: "high" })).toEqual({ found: [] });
 });
 
 test("a new round of the same review asks again", async () => {
