@@ -21,6 +21,9 @@ export {
   RUNNER_CONVERSATION_MS,
   RUNNER_LONG_HELPER_PROMPT_BYTES,
   runnerHelperLifetime,
+  runnerLookLifetime,
+  LOOK_MINUTES,
+  RUNNER_LOOK_MARGIN_MS,
   REVIEW_BRIEF_LIMIT,
   REVIEW_EXPLANATION_LIMIT,
   REVIEW_LOCATION_LIMIT,
@@ -123,7 +126,10 @@ export {
   RunnerResultSchema,
   RunnerHelperResultSchema,
   type RunnerResult,
+  RunnerLookResultSchema,
+  LOOK_COMMANDS,
   type RunnerHelperResult,
+  type RunnerLookResult,
 } from "./results";
 
 export { RunnerHealthResultSchema, type RunnerHealthResult } from "./health";

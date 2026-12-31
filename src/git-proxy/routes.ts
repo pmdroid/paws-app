@@ -55,7 +55,11 @@ async function readableRepository(
 ): Promise<RepositoryId | null> {
   if (target.kind === "helper") {
     const { command } = await options.helpers.current(target.commandId, runnerId);
-    const allowed = [...(command.repositories ?? []), command.probe?.repository];
+    const allowed = [
+      ...(command.repositories ?? []),
+      command.probe?.repository,
+      command.look?.repository,
+    ];
     return allowed.includes(target.repository) ? target.repository : null;
   }
   const token = runnerGrantToken(request);

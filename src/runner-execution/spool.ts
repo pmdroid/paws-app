@@ -388,7 +388,7 @@ const carriesBundle = (command: RunnerJob["command"]) =>
   command.type === "run" ||
   command.type === "review" ||
   command.type === "checks" ||
-  (command.type === "helper" && command.purpose === "probe_write");
+  (command.type === "helper" && ["probe_write", "look"].includes(command.purpose));
 
 function validateBundle(file: number, spool: RunnerSpool): void {
   const info = fstatSync(file);
