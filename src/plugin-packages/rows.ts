@@ -9,12 +9,14 @@ import {
   type Db,
   type Q,
 } from "../db";
-import type { Collection, JsonValue } from "../plugins";
+import { PluginProcessEnded, type Collection, type JsonValue } from "../plugins";
 import { canonicalJson } from "../runner-protocol";
 import { PluginPackageError, sha256 } from "./manifest";
+import { within } from "./within";
 
 const MAX_ROW_BYTES = 64 * 1024;
 const CONVERT_AT_ONCE = 500;
+const CONVERT_MS = 10_000;
 /* Why: Postgres can't keep a null character or half a character in JSON. */
 const NOT_STORABLE = /(?<!\\)(?:\\\\)*\\u(?:0000|d[89a-f][0-9a-f]{2})/;
 
@@ -44,11 +46,21 @@ export function checkRow(
 }
 
 /* Why: A collection without `convert` takes over the rows that already fit. */
-function convertedValue(of: Collection, value: unknown, from: number): object | null {
+async function convertedValue(
+  of: Collection,
+  value: unknown,
+  from: number,
+  convertMs: number,
+): Promise<object | null> {
+  const late = "The plugin took too long to convert its data.";
   try {
-    const checked = checkRow(of, of.convert ? of.convert(value as JsonValue, from) : value);
+    // Why: The plugin's own process converts the row, so its answer comes later or never.
+    const answer = Promise.resolve(of.convert ? of.convert(value as JsonValue, from) : value);
+    const checked = checkRow(of, await within(answer, convertMs, late));
     return "value" in checked ? checked.value : null;
-  } catch {
+  } catch (error) {
+    if (error instanceof PluginProcessEnded || error instanceof PluginPackageError)
+      throw new PluginPackageError(error.message);
     // Security: The plugin's own words can quote the row, so only the number of rows is reported.
     return null;
   }
@@ -56,7 +68,8 @@ function convertedValue(of: Collection, value: unknown, from: number): object | 
 
 /* Invariant: All rows get the new version's shape at once or none does. Each step holds the lock of the rows and
  * checks that this build is still the newest one. So an older version can't write in between, and two Paws
- * processes, or a second try after a crash, share the work. */
+ * processes, or a second try after a crash, share the work. The plugin converts without the lock, and only rows
+ * that are still the same afterwards are saved. */
 export async function convertRows(
   store: Db,
   {
@@ -65,30 +78,42 @@ export async function convertRows(
     sha256: build,
   }: Record<"package" | "pluginId" | "sha256", string>,
   collections: readonly Collection[],
+  convertMs = CONVERT_MS,
 ): Promise<void> {
   const locked = function* (q: Q) {
     yield* lockPluginRowsSteps(q, name);
     if ((yield* newestPluginPackageSteps(q, name))?.sha256 !== build)
       throw new PluginPackageError("The plugin was updated again or removed.");
   };
-  const step = (of: Collection, after: number) =>
-    store.transaction(function* (q) {
-      yield* locked(q);
+  const batch = (of: Collection, after: number) =>
+    function* (q: Q) {
       const { name: collection, version } = of;
-      const rows = yield* unconvertedPluginRowsSteps(q, {
+      return yield* unconvertedPluginRowsSteps(q, {
         ...{ package: name, plugin, collection, version, after, limit: CONVERT_AT_ONCE },
       });
-      if (rows.some((row) => row.version > version))
-        throw new PluginPackageError(
-          `A newer version of this plugin saved the rows in "${collection}". Install that version again.`,
-        );
-      const done = rows.flatMap(({ id, value, version: from }) => {
-        const next = convertedValue(of, value, from);
-        return next ? [{ id, value: next }] : [];
+    };
+  const step = async (of: Collection, after: number) => {
+    const rows = await store.run(batch(of, after));
+    if (rows.some((row) => row.version > of.version))
+      throw new PluginPackageError(
+        `A newer version of this plugin saved the rows in "${of.name}". Install that version again.`,
+      );
+    const converted = new Map<string, object>();
+    const key = (row: (typeof rows)[number]) => canonicalJson(row) ?? "";
+    for (const row of rows) {
+      const next = await convertedValue(of, row.value, row.version, convertMs);
+      if (next) converted.set(key(row), next);
+    }
+    await store.transaction(function* (q) {
+      yield* locked(q);
+      const done = (yield* batch(of, after)(q)).flatMap((row) => {
+        const value = converted.get(key(row));
+        return value ? [{ id: row.id, value }] : [];
       });
-      yield* saveConvertedPluginRowsSteps(q, done, version);
-      return { last: rows.at(-1)?.id, failed: rows.length - done.length };
+      yield* saveConvertedPluginRowsSteps(q, done, of.version);
     });
+    return { last: rows.at(-1)?.id, failed: rows.length - converted.size };
+  };
   const problems: string[] = [];
   for (const of of collections) {
     let failed = 0;
