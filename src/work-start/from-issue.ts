@@ -1,6 +1,7 @@
 import { projectTargetSteps } from "./project-routes";
 import { workItemSourceLabels, workItemSourceRef, type BlockerHold, type IssueRef } from "../core";
 import {
+  getWorkItemSteps,
   openSourceIssueWorkSteps,
   workStartSteps,
   issueSourceInstallSteps,
@@ -337,17 +338,18 @@ function* saveChildrenSteps(
 export async function startWorkFromIssue(
   store: Db,
   request: IssueStart,
-  options: { now?: () => number; workUrl?: (itemId: string) => string | null } = {},
+  options: { now?: () => number; workUrl?: (key: string) => string | null } = {},
 ): Promise<IssueStartResult> {
   const now = (options.now ?? Date.now)();
   try {
-    const { itemId, waits } = await retryRacedWrite(store, (q) =>
-      startIssueWorkSteps(q, request, now),
-    );
+    const { key, waits } = await retryRacedWrite(store, function* (q) {
+      const done = yield* startIssueWorkSteps(q, request, now);
+      return { key: (yield* getWorkItemSteps(q, done.itemId))!.key, waits: done.waits };
+    });
     emitJobReady(store);
     return waits === null
       ? { kind: "started" }
-      : { kind: "waits", url: options.workUrl?.(itemId) ?? null };
+      : { kind: "waits", url: options.workUrl?.(key) ?? null };
   } catch (error) {
     if (error instanceof IssueStartRefused) return { kind: "refused", reason: error.message };
     throw error;

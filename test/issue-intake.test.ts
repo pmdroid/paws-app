@@ -819,6 +819,26 @@ describe("issue intake authorisation", () => {
     expect(provider.statuses).toEqual([]);
     expect(provider.sessionLinks).toEqual([]);
   });
+
+  test("a start that waits for a yes puts its link on the issue, and counts also when that fails", async () => {
+    await seedWorkspace();
+    const url = "https://paws.example/issues/item-1";
+    const { intake, calls } = await makeIntake({ start: async () => ({ kind: "waits", url }) });
+    const hand = async (externalId: string) => {
+      provider.addIssue({ externalId, key: externalId.toUpperCase(), title: "Do it" });
+      const event = provider.record({ externalId, event: "start_requested", actorId: "actor-1" });
+      await intake.handleWebhook("fake", provider.deliver([event]).request);
+      await intake.drain();
+      return (await storedEvent(event.eventId))?.outcome;
+    };
+    expect(await hand("iss-1")).toBe("handled");
+    const link = { externalId: "iss-1", url, title: "This waits for a yes in Paws." };
+    expect(provider.sessionLinks).toEqual([link]);
+    provider.failures.set("postSessionLink", [new Error("The tracker is down.")]);
+    expect(await hand("iss-2")).toBe("handled");
+    expect(provider.sessionLinks).toEqual([link]);
+    expect(calls.start).toHaveLength(2);
+  });
 });
 
 describe("issue intake outcomes", () => {

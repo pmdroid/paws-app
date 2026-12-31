@@ -179,12 +179,14 @@ test("workflows of a configuration repository need a person, whatever its own fi
     const { ruleFilesForPerson } = resolveRepositoryMergeSettings(
       parseRepositoryConfig(choice('".paws/**": checks')),
     );
-    const needs = async (repo: string, path: string) =>
+    const needs = async (name: string, path: string) =>
       (
         await change(
           {},
           { [path]: "a\n" },
-          await db.run((q) => personFilesSteps(q, { owner: "acme", repo }, ruleFilesForPerson)),
+          await db.run((q) =>
+            personFilesSteps(q, { owner: "acme", repo: name }, ruleFilesForPerson),
+          ),
         )
       ).paths;
     const flow = ".paws/workflows/support/default.yaml";

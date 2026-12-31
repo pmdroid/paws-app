@@ -24,7 +24,7 @@ export function* itemFlowSteps(q: Q, itemId: string): Steps<ItemFlow | null> {
     why: run.why!,
     waits: waits
       ? Object.entries(run.steps)
-          .filter(([, { state }]) => ["ready", "running", "failed"].includes(state))
+          .filter(([, { state }]) => !["open", "done", "skipped"].includes(state))
           .map(([step, { reason }]) => ({ step, reason: reason ?? null }))
       : null,
   };

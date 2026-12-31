@@ -189,7 +189,7 @@ describe("an issue that waits for a yes", () => {
   test("nothing starts before the yes, whoever asks", async () => {
     const { world, answer } = await asked();
     const { id } = await world.itemOf("A-1");
-    expect(answer).toEqual({ kind: "waits", url: `https://paws.test/issues/${id}` });
+    expect(answer).toEqual({ kind: "waits", url: "https://paws.test/issues/A-1" });
     expect((await world.runOf("A-1")).state).toBe("waiting");
     for (const fromDashboardProposals of [true, false])
       expect(
@@ -260,8 +260,8 @@ describe("an issue that waits for a yes", () => {
     expect((await world.runs())[0]).toMatchObject({ closed: "replaced" });
     expect(second.input).toMatchObject({ text: "Sort it by weight." });
     const { id } = await world.itemOf("A-1");
-    const with_ = { actor: actor("bo"), now: world.clock.now() };
-    const did = await reviseWork(world.db, { ...with_, itemId: id, title: "Weigh it" });
+    const asBo = { actor: actor("bo"), now: world.clock.now() };
+    const did = await reviseWork(world.db, { ...asBo, itemId: id, title: "Weigh it" });
     expect(did.ok).toBe(true);
     await world.settle();
     expect(await world.runOf("A-1")).toMatchObject({ version: 3, input: { title: "Weigh it" } });
@@ -579,8 +579,8 @@ describe.if(!!process.env.PAWS_TEST_DATABASE_URL)("on several control planes", (
           : [dismissWork(world.db, { actor: actor("bo"), itemId: id, now: world.clock.now() })]),
       ]);
       await Promise.all(planes.map((plane) => plane.settle()));
-      const open_ = (await world.runs()).filter((one) => one.itemId === id && !one.endedAt);
-      expect(open_.length).toBeLessThanOrEqual(1);
+      const unended = (await world.runs()).filter((one) => one.itemId === id && !one.endedAt);
+      expect(unended.length).toBeLessThanOrEqual(1);
       const { state } = await world.itemOf(key);
       expect(["proposed", "queued", "cancelled"]).toContain(state);
       if (state === "queued")
@@ -588,7 +588,7 @@ describe.if(!!process.env.PAWS_TEST_DATABASE_URL)("on several control planes", (
           go: "done",
           implement: "running",
         });
-      if (state === "cancelled") expect(open_).toEqual([]);
+      if (state === "cancelled") expect(unended).toEqual([]);
     }
   }, 60_000);
 });

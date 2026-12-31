@@ -175,7 +175,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
         q,
         context,
         { workspaceId: "workspace", runId: run.id, by, seen: seen ?? run.revision },
-        (tx, one) => personRefusalSteps(tx, one, by),
+        (tx, current) => personRefusalSteps(tx, current, by),
         how(run, context),
       ),
     );
@@ -194,7 +194,7 @@ export async function issueWorld(files: Files | null, { connections = 1 } = {}) 
     hand: (key: string, more: Partial<IssueStart> = {}, by = "bo") =>
       startWorkFromIssue(db, issue(key, { owner: actor(by), ...more }), {
         now: () => clock.now(),
-        workUrl: (id) => `https://paws.test/issues/${id}`,
+        workUrl: (item) => `https://paws.test/issues/${item}`,
       }),
     decide: (key: string, choice: string, by = "bo", value?: unknown, seen?: number) =>
       press(
