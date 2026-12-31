@@ -187,6 +187,31 @@ test("Plan again asks the helper with the hint, and the old plan can't be approv
   expect(second!.prompt).toContain("A person of the team adds:\nLook at the cart, not the total.");
 });
 
+test("Plan again also repeats what another step said about the old plan", async () => {
+  let count = 0;
+  const checked = example("support/storefront").replace(
+    "takes: { show: plan, notes: [known] }",
+    "takes: { show: plan, notes: [known, check] }",
+  );
+  const w = await world(
+    {
+      "support/storefront": `${checked}  check: { use: checker/plan, takes: { proposal: plan } }\n`
+        .replace("repositories:\n  - acme/commerce\n", "")
+        .replace("steps:\n", "repositories: [acme/commerce]\nsteps:\n"),
+    },
+    { helper: { plan: () => ({ ...plan, title: `Plan ${++count}` }) } },
+  );
+  await w.start("pylon", "ticket", ticket());
+  expect(await w.drain()).toMatchObject({
+    ...{ state: "waiting", rows: { check: { gives: { text: "Checked: Plan 1" } } } },
+  });
+  expect(await w.again("decide")).toBe("saved");
+  expect(await w.drain()).toMatchObject({
+    state: "waiting",
+    rows: { plan: { gives: { title: "Plan 2" } }, check: { gives: { text: "Checked: Plan 2" } } },
+  });
+});
+
 test("without the helper a person writes the plan, and still has to decide", async () => {
   const w = await world(triage, { helperOff: true });
   await w.start("pylon", "ticket", ticket());

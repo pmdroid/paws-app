@@ -7,6 +7,7 @@ import {
   one,
   PLUGIN_API_VERSION,
   pluginSettings,
+  Proposal,
   Report,
   step,
   trigger,
@@ -67,6 +68,19 @@ const incidents = {
   },
 } satisfies WorkflowKit;
 
+const checker = {
+  steps: {
+    plan: step([], {
+      title: "Check the plan",
+      takes: { proposal: one(Proposal) },
+      gives: Evidence,
+      run: async (_, { takes: { proposal } }) => ({
+        gives: { text: `Checked: ${proposal.title}`, things: [] },
+      }),
+    }),
+  },
+} satisfies WorkflowKit;
+
 const intercom = {
   triggers: {
     assigned: trigger({
@@ -101,6 +115,7 @@ const declared = () => pluginSettings({ schemaVersion: 1, scope: "workspace", va
 export const examplePlugin = (name: string, workflows: WorkflowKit) => plugin(name, workflows);
 export const examplePlugins = () => [
   plugin("incidents", incidents, declared()),
+  plugin("checker", checker),
   plugin("intercom", intercom),
   plugin("sentry", sentry),
 ];

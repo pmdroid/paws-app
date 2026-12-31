@@ -28,7 +28,7 @@ import {
   startBlockSteps,
   stopRefusal,
 } from "./block";
-import { DECISION, FAILED, list, ways, type Definition, type Kit } from "./definition";
+import { after, DECISION, FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
 import { checkedResult } from "./results";
 
@@ -344,6 +344,18 @@ export const machine = (id: string, by: string, go: boolean): How =>
     return put(run, id, { ...row, by, state: "skipped", reason: "A person went on without it." });
   });
 
+/* Why: What a step said about the old text would stand beside the new one. A yes that a person gave stays, with its steps. */
+function saidOnTheWay(definition: Definition, from: string, to: string): string[] {
+  const between = after(definition, from).filter((one) => after(definition, one).includes(to));
+  const decisions = between.filter((one) => definition.steps[one]!.use === DECISION);
+  const rest = new Set(decisions.flatMap((one) => [one, ...after(definition, one)]));
+  return between.filter((one) => !rest.has(one));
+}
+const emptied = (run: Run, id: string): Run => {
+  const { execution } = run.steps[id]!;
+  return put(run, id, { state: "open", ...(execution ? { execution } : {}) });
+};
+
 /* Invariant: Asks the helper once more for what a decision shows. The old text can't be approved any more. */
 export const again = ({ kit }: With, id: string, by: string, hint?: string): How =>
   plainly((run) => {
@@ -363,7 +375,9 @@ export const again = ({ kit }: With, id: string, by: string, hint?: string): How
       ...(execution ? { execution } : {}),
       ...(hint ? { hint: storable(hint) } : {}),
     });
-    return put(open, id, { state: "open" });
+    return put(saidOnTheWay(run.definition, shown, id).reduce(emptied, open), id, {
+      state: "open",
+    });
   });
 
 /* Why: When the helper is off, at its limit or failed, a person writes the text. A decision still comes after it. */
