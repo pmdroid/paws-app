@@ -216,6 +216,41 @@ A lifecycle transition records the operation that happened, one event per logica
 
 Repository documentation is for people installing, configuring and using Paws. Read source and tests for implementation details; do not add architecture notes, API contracts, design specs or technical reports. Keep verification procedures in the verification skill. Update an existing user guide first. For a new user guide, add its exact path to the exclusions in `.rulecheck/rules/docs/user-facing-only.rule.ts` and link it from another user guide. Never exempt a directory to bypass the check.
 
+## Executions
+
+An execution is one piece of work that takes time or can fail, such as an agent's turn, a check, a review, a question to the helper, a pull request or a merge. New work of this kind becomes an execution instead of a job or a table of its own.
+
+- **One row.** `execution` in Postgres holds what to do (`kind`, `input`), who allowed it, its limit, its state and its result. The same `key` gives the same execution. Only a retry on purpose makes another one, with the next `number`.
+- **One lease.** The job `execution:<id>` is the only lease that a control plane has on it. `starts` goes up with each start, and only the newest start may send, finish or put it off. Save nothing for an execution without `hold` or `send`, which check that in your transaction.
+- **One result.** Only `endExecutionSteps` in `src/db/executions.ts` ends an execution. The state, the result, the closed job, the freed VM and the wake-up for whoever asked (`execution.ended`) are one transaction. That wake-up can come twice, so `ended` reads the state and never counts.
+
+| State       | Meaning                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------- |
+| `waiting`   | Waits for its first start, a slot or the next try                                           |
+| `working`   | A control plane works on it                                                                 |
+| `away`      | A runner has the command. No control plane is needed until it answers or its deadline comes |
+| `stopping`  | The runner was asked to save its work and end                                               |
+| `done`      | It has a result                                                                             |
+| `failed`    | It ended without one                                                                        |
+| `cancelled` | Somebody or something stopped it                                                            |
+| `unclear`   | It may have changed something outside, and Paws can't tell. A person decides                |
+
+`changes: true` marks an execution that changes something outside of Paws. When its control plane dies, or it fails with an error that isn't `Refused`, it ends as `unclear` instead of running again. `merge` and `pull-request` only look at the code host after that, so they start again. Every execution ends at its third error or its fifth lost control plane.
+
+| Kind                    | What it does                                                                 | Code                           |
+| ----------------------- | ---------------------------------------------------------------------------- | ------------------------------ |
+| `runner`                | A turn, a review or checks on a runner. `work_execution` names the work item | `src/executions/runner.ts`     |
+| `merge`, `pull-request` | The two changes at the code host                                             | `src/loop/delivery-kinds.ts`   |
+| `step`, `ask`, `look`   | A step of a workflow, a question to the helper, a look on a VM of its own    | `src/workflows/service.ts`     |
+| `merged`                | Reads what was merged, for the steps after the merge                         | `src/workflows/merged-step.ts` |
+
+To add a kind:
+
+1. Write an `ExecutionKind`. `run` returns a result, `later` with a reason, `unclear` or `"away"` after `send`. It throws `Refused` when another try is no use. `ended` wakes whoever asked.
+2. Add it to `kinds` in `src/index.ts`. A kind that keeps a command or a VM beyond `run`, or that only looks after a loss, also needs its hooks in `src/db/execution-kinds.ts`.
+3. Start it with `startExecutionSteps` in the transaction that decides on it, with a key that names what it is for.
+4. Test a crash before and after the change outside, two control planes at once, a late answer and Stop.
+
 ## Code comments
 
 Remove narration, commented-out code and JSDoc. Keep required tooling directives intact. In TypeScript, use `// Why: …` for a non-obvious decision, `// Security: …` for a security constraint, or `// Invariant: …` for a safety condition. For multiple lines use a single block starting with `/* Why: …`, `/* Security: …` or `/* Invariant: …`. In Python use the same labels after `#`. Explain what could go wrong if the code changes. Delete redundant comments instead of labelling them.
