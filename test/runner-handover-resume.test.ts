@@ -1448,7 +1448,11 @@ for (const [owner, change] of [
         status: "open",
       });
       let asks = 0;
-      const turn = context.turn(record, [], async () => {
+      const turn = context.turn(record, [], async (request) => {
+        const { id: itemId, runId, sessionKey: sessionId } = record;
+        await db.transaction((q) =>
+          askSteps(q, { itemId, runId, sessionId }, "agent", request.question),
+        );
         asks++;
         return { answer: "Never asked." };
       });
