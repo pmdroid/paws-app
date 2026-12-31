@@ -23,8 +23,9 @@ import {
 } from "../plugins";
 import { redactAgentText } from "../runner-protocol";
 import { bindingName } from "../settings";
-import { dataPart } from "./data";
+import { pluginRows } from "./data";
 import { startHelperRun } from "./helper-start";
+import { startPart, type TakePress } from "./start";
 
 /* Security: Whose rows and issues these are. Paws fills it in, and a plugin never does. */
 export type Owner = Readonly<{ workspaceId: string; package: string; plugin: string }>;
@@ -94,17 +95,18 @@ export function createOwnExtensions(
       signal: AbortSignal;
       /* Security: For a tool that nobody allowed to change something. */
       readOnly?: boolean;
+      /* Security: Only a press of a button brings it, so nothing else can start work. */
+      take?: TakePress;
     },
     secrets: string[],
   ): Paws {
     const { definition, data = [], helper } = installed.extension;
-    const { workspaceId, place, values, signal, readOnly = false } = call;
+    const { workspaceId, place, values, signal, readOnly = false, take } = call;
     const owner = ownerOf(workspaceId, installed);
+    const rows = pluginRows(store, owner, place, data);
     const parts: { [K in keyof WorkParts]: () => WorkParts[K] } = {
-      data: () => {
-        const part = dataPart(store, owner, place, data);
-        return readOnly ? readsOnly(part) : part;
-      },
+      data: () => (readOnly ? readsOnly(rows.part) : rows.part),
+      start: () => startPart(owner, rows, signal, take),
       issues: () => ({
         create: async (issue) =>
           readOnly

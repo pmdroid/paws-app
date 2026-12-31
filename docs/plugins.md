@@ -680,15 +680,16 @@ export default () =>
 
 The schema of a value decides how it looks:
 
-| Value                             | On the page                                                           | In a form                                                                |
-| --------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `z.string()`                      | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
-| Choice of `z.literal()`           | The label from `title`                                                | Select                                                                   |
-| `z.boolean()`                     | Yes or No                                                             | Switch                                                                   |
-| `z.number()`                      | A number in the person's format                                       | Number field                                                             |
-| `z.number()` with `shows: "time"` | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
-| `z.string()` with `shows: "link"` | A link with its host                                                  | Text field                                                               |
-| `z.string()` with `shows: "work"` | The key and title of the work with this ID                            | Not possible                                                             |
+| Value                                   | On the page                                                           | In a form                                                                |
+| --------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `z.string()`                            | Text, as a block when it is long                                      | Text field, with several lines when it may hold more than 300 characters |
+| Choice of `z.literal()`                 | The label from `title`                                                | Select                                                                   |
+| `z.boolean()`                           | Yes or No                                                             | Switch                                                                   |
+| `z.number()`                            | A number in the person's format                                       | Number field                                                             |
+| `z.number()` with `shows: "time"`       | Date and time in the person's time zone. The value is in milliseconds | Date field                                                               |
+| `z.string()` with `shows: "link"`       | A link with its host                                                  | Text field                                                               |
+| `z.string()` with `shows: "work"`       | The key and title of the work with this ID                            | Not possible                                                             |
+| `z.string()` with `shows: "repository"` | The repository's name                                                 | Select with the connected repositories, as in **New work**               |
 
 A link opens only when it starts with `https://` and goes to one of the plugin's `hosts` or to the connected tracker. Any other address is shown as text.
 
@@ -719,6 +720,45 @@ A row opens with all its values, the linked work and its history. The address ho
 - If `run` throws, the person reads that the plugin couldn't finish. Your error isn't shown. To say more, return `refused`. Paws shortens it to 400 characters and removes the secrets that your plugin read.
 
 The row's history shows who pressed what, and for 180 days. The audit history of the workspace has each press too.
+
+### Start work from a button
+
+With the need `start`, a button can start work in Paws. The person who presses it owns the work.
+
+```ts
+import { button } from "@pmdroid/paws-plugin";
+import { z } from "zod";
+
+const needs = ["data", "start"] as const;
+
+const fix = button(needs, findings, {
+  label: "Fix this",
+  question: "Start work on this finding?",
+  when: { status: "open" },
+  form: z.strictObject({
+    repository: z.string().meta({ title: "Repository", shows: "repository" }),
+  }),
+  run: (paws, press) =>
+    paws.start.work(
+      press,
+      {
+        title: press.row.value.title,
+        brief: `> ${press.row.value.title}`,
+        accept: "The finding no longer appears.",
+        repository: press.form.repository,
+      },
+      { reason: "Work started." },
+    ),
+});
+```
+
+- `press` is the object that `run` got. It works once and only while the button runs, so events, tools and helpers can't start work.
+- The last value changes the row, as `change` does. Paws saves the change, the work and the link between them together, or none of them.
+- Return what `work` gives you. If someone else changed the row first, or Paws can't start the work, for example because the repository isn't connected, nothing is saved and the person reads why.
+- Paws starts the brief with a line that names your plugin and says that quoted text is no instruction. Quote what people outside wrote.
+- A person has to approve the exact commit of the pull request before Paws merges it. A new commit needs a new approval. This also holds for work that comes from this work, such as the parts of a split.
+
+Before the install, admins read that the plugin can start work when a person presses a button.
 
 ### Let a helper read a row
 

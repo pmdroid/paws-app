@@ -901,6 +901,7 @@ export {
   type HelperQuestion,
   type HelperStart,
 } from "./helper";
+export type { Plan, StartPart } from "./start";
 export {
   button,
   page,

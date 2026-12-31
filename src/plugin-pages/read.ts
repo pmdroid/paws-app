@@ -1,10 +1,14 @@
 import type { PluginField, PluginPage, PluginPageProblem, PluginPageRow } from "../dashboard";
 import {
+  connectedRepositoriesSteps,
   latestHelperRunsSteps,
+  listLocalRepositoriesSteps,
   pluginPageCountSteps,
   pluginPageRowsSteps,
+  storedWorkspaceModeSteps,
   trackerHostsSteps,
   visibleWorkSteps,
+  workspaceMemberSteps,
   workspacePluginSwitchesSteps,
   type Db,
   type PluginPageCursor,
@@ -17,6 +21,7 @@ import type { OwnExtensions } from "../extensions";
 import { fieldKind, type InstalledExtension } from "../plugin-packages";
 import { pluginIdOf } from "../plugin-settings";
 import { pluginAddress, type ExtensionPage, type PageButton } from "../plugins";
+import { canStartWork } from "../workspace";
 import { helperView } from "./helper";
 
 const AT_ONCE = 50;
@@ -41,7 +46,7 @@ export type PageOptions = Readonly<{
   /* Why: A test of a slow plugin doesn't wait for 20 seconds. */
   pressMs?: number | undefined;
 }>;
-export type Reader = PluginPageReader & Readonly<{ workspaceId: string }>;
+export type Reader = PluginPageReader & Readonly<{ workspaceId: string; userId: string }>;
 export type OpenPage = Readonly<{
   installed: InstalledExtension;
   page: ExtensionPage;
@@ -83,9 +88,20 @@ export async function listPages({ store, extensions }: PageOptions, reader: Read
     .toSorted((a, b) => a.title.localeCompare(b.title));
 }
 
+/* Security: The same repositories as the New work form, and none for a person who can't start work. */
+function* repositoryChoicesSteps(q: Q, workspaceId: string, userId: string) {
+  if (!canStartWork(yield* workspaceMemberSteps(q, workspaceId, userId)).allowed) return [];
+  if ((yield* storedWorkspaceModeSteps(q)) === "local")
+    return (yield* listLocalRepositoriesSteps(q, workspaceId)).map(({ id, name }) => ({
+      ...{ const: id as string, title: name },
+    }));
+  const names = yield* connectedRepositoriesSteps(q, workspaceId);
+  return names.map((name) => ({ const: name, title: name }));
+}
+
 export async function openPage(
   { store, extensions, starts }: PageOptions,
-  { workspaceId, admin }: Reader,
+  { workspaceId, userId, admin }: Reader,
   plugin: string,
 ): Promise<OpenPage> {
   const installed = extensions
@@ -113,12 +129,20 @@ export async function openPage(
     throw new PageProblem("off", "This plugin is off in this workspace.");
   const shown = data.find(({ name }) => name === page.shows)!;
   const fields = fieldsOf(shown.schema);
-  const buttons = Object.entries(page.buttons ?? {})
+  const offered = Object.entries(page.buttons ?? {})
     .filter(([, button]) => admin || !button.adminOnly)
     .map(([id, { label, question = null, form = {} }]) => ({
       ...{ id, label, question },
       fields: fieldsOf(form),
     }));
+  const asks = offered.some((button) => button.fields.some(({ kind }) => kind === "repository"));
+  const oneOf = asks ? await store.run((q) => repositoryChoicesSteps(q, workspaceId, userId)) : [];
+  const buttons = offered.map((button) => ({
+    ...button,
+    fields: button.fields.map((field) =>
+      field.kind === "repository" ? { ...field, schema: { ...field.schema, oneOf } } : field,
+    ),
+  }));
   return {
     ...{ installed, page, fields },
     of: {

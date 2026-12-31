@@ -26,8 +26,9 @@ export function createPluginPageRoute(options: PageOptions) {
     const { pathname } = url;
     if (pathname !== PLUGIN_PAGES_PATH && !pathname.startsWith(`${PLUGIN_PAGES_PATH}/`))
       return null;
-    const { workspaceId, role } = access.principal;
-    const reader = { workspaceId, admin: isWorkspaceAdmin(role), keys: access.sessionIds };
+    const { workspaceId, userId, role } = access.principal;
+    const admin = isWorkspaceAdmin(role);
+    const reader = { ...{ workspaceId, userId, admin }, keys: access.sessionIds };
     const parts = pathname.slice(PLUGIN_PAGES_PATH.length).split("/").slice(1);
     const [plugin, rows, row, last] = parts;
     const answer = async (contract: RouteContract, method: string, body: () => Promise<object>) => {

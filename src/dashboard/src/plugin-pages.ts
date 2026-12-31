@@ -10,6 +10,7 @@ export const PLUGIN_FIELD_KINDS = [
   "time",
   "link",
   "work",
+  "repository",
 ] as const;
 export type PluginField = {
   name: string;

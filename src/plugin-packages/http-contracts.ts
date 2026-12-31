@@ -64,6 +64,7 @@ const parts = z.object({
   data: text.array(),
   page: text.nullable(),
   helper: z.object({ reads: text, tools: flag }).nullable(),
+  start: flag,
 });
 const answer = z.union([
   z.object({ preview: manifest.extend({ providers, parts: parts.optional() }) }),

@@ -29,6 +29,7 @@ const NEEDS: Readonly<Record<ExtensionNeed, true>> = {
   data: true,
   issues: true,
   helper: true,
+  start: true,
   "tools.write": true,
 };
 
@@ -151,14 +152,16 @@ export const ExtensionManifest = {
 const Parts = z.strictObject(ExtensionManifest);
 export type ExtensionManifestParts = z.infer<typeof Parts>;
 
-export type FieldKind = "text" | "choice" | "boolean" | "number" | "time" | "link" | "work";
+const SHOWN_AS = ["time", "link", "work", "repository"] as const;
+export type FieldKind = "text" | "choice" | "boolean" | "number" | (typeof SHOWN_AS)[number];
 type Field = Readonly<Record<string, unknown>>;
 
 /* Why: The one place that says how a value is shown and drawn in a form. Null is a value that a page can't show. */
 export function fieldKind(value: unknown): FieldKind | null {
   if (typeof value !== "object" || value === null) return null;
   const { type, shows, enum: choices, oneOf } = value as Field;
-  if (shows === "time" || shows === "link" || shows === "work") return shows;
+  const as = SHOWN_AS.find((one) => one === shows);
+  if (as) return as;
   if (Array.isArray(choices) || Array.isArray(oneOf)) return "choice";
   if (type === "string") return "text";
   if (type === "boolean") return "boolean";
@@ -222,6 +225,8 @@ export function extensionPartsProblem(
     return "An extension that keeps data needs data and lists its collections, both or neither.";
   if (needs.includes("helper") !== (helper !== undefined))
     return "An extension that asks a helper model needs helper and says what it reads, both or neither.";
+  if (needs.includes("start") && !page?.buttons?.length)
+    return "Only an extension with a button on its page can need start.";
   const changes = tools.some((tool) => tool.changes);
   if (changes !== needs.includes("tools.write"))
     return "An extension with a tool that changes something needs tools.write, and no other one does.";
