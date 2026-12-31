@@ -289,4 +289,6 @@ export * from "./closeout-executions";
 export * from "./followed-turns";
 export * from "./merge-waits";
 export * from "./workflows";
+export * from "./workflow-files";
+export * from "./workspace-work";
 export * from "./issue-flows";
