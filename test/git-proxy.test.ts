@@ -183,7 +183,7 @@ async function paws(options: {
     helpers: {
       async current(commandId) {
         if (commandId !== "helper") throw new HelperFencedError("fenced");
-        return { command: { repositories: ["fixture/library"] } } as never;
+        return { command: { look: { repository: "fixture/library" } } } as never;
       },
     },
     source: repositorySourceFor({

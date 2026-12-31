@@ -4,9 +4,6 @@ import {
   RunnerRepositorySchema,
   runnerAccountEchoed,
   runnerCommandAccount,
-  RUNNER_LONG_HELPER_PROMPT_BYTES,
-  RunnerHelperResultSchema,
-  runnerHelperLifetime,
   runnerCommandEnvelope,
   checkRunnerCommand,
   type RunnerCommand,
@@ -253,17 +250,6 @@ test.each<RunnerCommand>([
   { ...run, closeoutStopLimits: { refusals: 1, unavailable: 5 } },
   checks,
   { ...run, type: "review" },
-  {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + 900_000,
-    sessionId: "session",
-    sessionGeneration: 2,
-    purpose: "consult",
-    profile,
-    prompt: "What would you change in this plan?",
-    repositories: ["acme/project"],
-  },
   {
     ...common,
     type: "rebase",
@@ -602,74 +588,9 @@ test("a probe_distill helper runs under an account and carries no repositories o
     { ...distill, expiresAt: common.issuedAt + 900_001 },
     { ...distill, prompt: "x".repeat(393_217) },
     { ...distill, repositories: ["acme/web"] },
-    { ...distill, purpose: "probe_write" },
     { ...distill, tools: [{ name: "linear_issue", description: "Read.", inputSchema: {} }] },
   ])
     expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
-test("a signed probe_write helper names one repository and its probe path under an account", () => {
-  const write: RunnerCommand = {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + 900_000,
-    sessionGeneration: 0,
-    sessionId: "probes-write",
-    purpose: "probe_write",
-    profile,
-    prompt: "x".repeat(300_000),
-    account: { accountId: "account-ada", bindingId: "binding-ada" },
-    probe: { repository: "acme/web", path: ".agents/probes/no-raw-sql.ts" },
-  };
-  const bound = { now: 2000, accountBindings: new Set(["binding-ada"]) };
-  expect(checkRunnerCommand(sent(write), context(bound))).toEqual({ ok: true, command: write });
-  for (const refused of [
-    { ...write, account: undefined },
-    { ...write, probe: undefined },
-    { ...write, expiresAt: common.issuedAt + 900_001 },
-    { ...write, repositories: ["acme/web"] },
-    { ...write, probe: { repository: "acme/web", path: "src/no-raw-sql.ts" } },
-    { ...write, probe: { repository: "acme/web", path: ".agents/probes/../x.ts" } },
-    { ...write, probe: { repository: "acme/web", path: ".agents/probes/Rule.ts" } },
-    { ...write, purpose: "probe_distill" },
-  ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
-});
-
-test("a probe_write result carries a rules entry that matches the probe entry schema", () => {
-  const result = {
-    executionId: "01J00000000000000000000001",
-    commandId: "command-1",
-    role: "implementer" as const,
-    stopReason: "end_turn" as const,
-    timedOut: false,
-    cancelled: false,
-    authRequired: false,
-    agentExited: true,
-    text: "done",
-    probe: {
-      path: ".agents/probes/no-raw-sql.ts",
-      content: Buffer.from("export {};").toString("base64"),
-      entry: { paths: ["src/**"], failOn: "P1", onFail: "fix" },
-    },
-  };
-  expect(RunnerHelperResultSchema.safeParse(result).success).toBe(true);
-  for (const entry of [
-    { failOn: "P9" },
-    { paths: [], failOn: "P1" },
-    { failOn: "P1", onFail: "ignore" },
-    { failOn: "P1", extra: true },
-    { exec: [""], failOn: "P1" },
-  ])
-    expect(
-      RunnerHelperResultSchema.safeParse({ ...result, probe: { ...result.probe, entry } }).success,
-    ).toBe(false);
-  expect(
-    RunnerHelperResultSchema.safeParse({
-      ...result,
-      probe: { ...result.probe, content: "x".repeat(65_540) },
-    }).success,
-  ).toBe(false);
 });
 
 test("run commands parse a Closeout focus with and without since", () => {
@@ -749,44 +670,4 @@ test("work carries offered tools under the host tool rules, and refuses any othe
     });
     expect(claimCommand).not.toHaveBeenCalled();
   }
-});
-
-test("a consult helper reads up to five repositories and carries no tools, conversation or Slack thread", () => {
-  const helper = {
-    ...common,
-    type: "helper",
-    expiresAt: common.issuedAt + 900_000,
-    sessionId: "session",
-    sessionGeneration: 2,
-    purpose: "consult",
-    profile,
-    prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2),
-    repositories: ["acme/web", "acme/api"],
-  };
-  expect(runnerHelperLifetime("consult")).toBe(900_000);
-  expect(RunnerCommandSchema.safeParse(helper).success).toBe(true);
-  expect(RunnerCommandSchema.safeParse({ ...helper, repositories: undefined }).success).toBe(true);
-  for (const refused of [
-    { ...helper, tools: [{ name: "linear_issue", description: "Read.", inputSchema: {} }] },
-    {
-      ...helper,
-      conversation: { itemId: "item-acme", runId: "run-acme", resumeSessionId: "session-acme" },
-    },
-    {
-      ...helper,
-      slack: {
-        requestId: "session",
-        teamId: "T0ACME",
-        channelId: "C0GENERAL",
-        threadTs: "1795053091.151000",
-        memberUserId: "member-ada",
-        installGeneration: 2,
-      },
-    },
-    { ...helper, prompt: "é".repeat(RUNNER_LONG_HELPER_PROMPT_BYTES / 2 + 1) },
-    { ...helper, expiresAt: common.issuedAt + 900_001 },
-    { ...helper, repositories: ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"] },
-    { ...helper, repositories: ["acme/web", "acme/web"] },
-  ])
-    expect(RunnerCommandSchema.safeParse(refused).success).toBe(false);
 });

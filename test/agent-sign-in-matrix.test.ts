@@ -132,11 +132,7 @@ const LAUNCH_PATHS: Record<string, (agent: Agent) => Record<string, unknown> & {
       answer: { type: "object", properties: {} },
     },
   }),
-  "helper consult": helper("consult", { repositories: ["acme/app"] }),
   "probe collection probe_distill": helper("probe_distill"),
-  "probe collection probe_write": helper("probe_write", {
-    probe: { repository: "acme/app", path: ".agents/probes/no-raw-sql.ts" },
-  }),
   probe: (agent) => ({ type: "probe", profile: { agent, model: null } }),
   login_check: (agent) => ({ type: "login_check", agent }),
 };

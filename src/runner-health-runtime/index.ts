@@ -4,9 +4,8 @@ import { rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { errorSummary, ulid } from "../core";
 import { z } from "zod";
-import { openDatabase, readRunnerToolRequests } from "../runner-journal";
-import { publishRunnerAnswer } from "../runner-answers";
-import { git, prepareRepositorySnapshot } from "../acp";
+import { openDatabase } from "../runner-journal";
+import { git } from "../acp";
 import { runGitHubGit } from "../git";
 import { eq, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -15,16 +14,13 @@ import { healthExecution } from "./health-schema";
 import { RunnerRequestError, type RunnerDaemon } from "../runner-daemon";
 import {
   createWorkerSupervisor,
-  publishRunnerHelperRepository,
   publishRunnerJob,
-  runnerHelperRepositories,
   readRunnerResultFile,
   type RunnerBrokerClient,
   type RunnerResults,
   type RunnerSpool,
 } from "../runner-execution";
 import {
-  RUNNER_HELPER_REPOSITORIES,
   SIGN_IN_REFUSED,
   runnerCommandAccount,
   RunnerCommandSchema,
@@ -49,15 +45,8 @@ type Entry = {
   interrupted?: boolean;
   running?: boolean;
   pulsing?: Promise<void>;
-  repositories?: {
-    offset: number;
-    requested: Set<string>;
-    answered: Set<string>;
-    adding?: Promise<void>;
-    timer?: ReturnType<typeof setInterval>;
-  };
 };
-const HELPER_REPOSITORY_MS = 120_000;
+const LOOK_REPOSITORY_MS = 120_000;
 const WRITE_ERROR = /^(ENOSPC|EDQUOT)$/;
 const conversation = (command: Pick<RunnerCommand, "type"> & { purpose?: string }) =>
   command.type === "helper" && command.purpose === "conversation";
@@ -83,13 +72,11 @@ const helperWorker = z.object({
     text: true,
     replies: true,
     startWork: true,
-    probe: true,
     look: true,
   }).strip(),
   text: RunnerHelperResultSchema.shape.text,
   replies: RunnerHelperResultSchema.shape.replies,
   startWork: RunnerHelperResultSchema.shape.startWork,
-  probe: RunnerHelperResultSchema.shape.probe,
   look: RunnerHelperResultSchema.shape.look,
 });
 
@@ -302,66 +289,14 @@ export async function openRunnerHealthRuntime(options: {
     if (!options.daemon.gitRelay) throw new Error("Runner helper repositories are unavailable");
     return options.daemon.gitRelay.open({ kind: "helper", commandId: command.id, repository });
   }
-  async function snapshot(entry: Entry, repository: string) {
-    const relay = await openRelay(entry, repository);
-    const signal = AbortSignal.timeout(HELPER_REPOSITORY_MS);
-    const [owner, repo] = repository.split("/") as [string, string];
-    const workspace = join(options.root, "repositories", entry.id, owner, repo);
-    const env = {
-      PATH: "/usr/bin:/bin",
-      HOME: options.root,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_TERMINAL_PROMPT: "0",
-    };
-    try {
-      const prepared = await prepareRepositorySnapshot({
-        owner,
-        repo,
-        remoteUrl: relay.url,
-        workspace,
-        maxArchiveBytes: 536_870_912,
-        signal,
-        env,
-        async networkGit(args) {
-          await (options.networkGit ?? runGitHubGit)({
-            operation: "clone",
-            remoteUrl: relay.url,
-            token: null,
-            cwd: options.root,
-            dest: args.at(-1)!,
-            env,
-            signal,
-          });
-          return "";
-        },
-      });
-      return {
-        clean: () => removeSnapshot(workspace),
-        publish: () =>
-          publishRunnerHelperRepository(options.spool, entry.id, {
-            repository,
-            commit: prepared.commit,
-            snapshot: prepared.path,
-          }),
-        commit: prepared.commit,
-      };
-    } catch (error) {
-      await removeSnapshot(workspace);
-      throw error;
-    } finally {
-      await relay.close();
-    }
-  }
   async function mainBundle(entry: Entry) {
     const { command } = entry;
-    const wanted = command.type === "helper" ? (command.probe ?? command.look) : undefined;
-    const repository = wanted?.repository;
-    if (!repository) throw new Error("Runner helper takes no repository.");
-    const signal = AbortSignal.timeout(HELPER_REPOSITORY_MS);
+    const wanted = command.type === "helper" ? command.look : undefined;
+    if (!wanted) throw new Error("Runner helper takes no repository.");
+    const signal = AbortSignal.timeout(LOOK_REPOSITORY_MS);
     const directory = join(options.root, "repositories", entry.id);
-    const mirror = join(directory, "probe.git");
-    const bundle = join(directory, "probe.bundle");
+    const mirror = join(directory, "look.git");
+    const bundle = join(directory, "look.bundle");
     const env = {
       PATH: "/usr/bin:/bin",
       HOME: options.root,
@@ -371,7 +306,7 @@ export async function openRunnerHealthRuntime(options: {
     };
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     await git(["init", "-q", "--bare", mirror], { env, signal });
-    const relay = await openRelay(entry, repository);
+    const relay = await openRelay(entry, wanted.repository);
     try {
       await (options.networkGit ?? runGitHubGit)({
         operation: "fetch",
@@ -386,13 +321,12 @@ export async function openRunnerHealthRuntime(options: {
     } finally {
       await relay.close();
     }
-    if ("commit" in wanted)
-      await git(
-        ["--git-dir", mirror, "merge-base", "--is-ancestor", wanted.commit, "refs/heads/main"],
-        { env, signal },
-      ).catch(() => {
-        throw new Error(`The commit ${wanted.commit.slice(0, 7)} isn't on main any more.`);
-      });
+    await git(
+      ["--git-dir", mirror, "merge-base", "--is-ancestor", wanted.commit, "refs/heads/main"],
+      { env, signal },
+    ).catch(() => {
+      throw new Error(`The commit ${wanted.commit.slice(0, 7)} isn't on main any more.`);
+    });
     await git(["--git-dir", mirror, "bundle", "create", "-q", bundle, "refs/heads/main"], {
       env,
       signal,
@@ -400,81 +334,7 @@ export async function openRunnerHealthRuntime(options: {
     chmodSync(bundle, 0o600);
     return bundle;
   }
-  async function removeSnapshot(workspace: string) {
-    await Promise.all(
-      [workspace, `${workspace}.repository.json`].map((target) =>
-        rm(target, { recursive: true, force: true }),
-      ),
-    );
-  }
-  async function addRepository(entry: Entry, repository: string) {
-    const listed = runnerHelperRepositories(options.spool, entry.id).find(
-      (added) => added.repository === repository,
-    );
-    if (listed) return { path: listed.path, commit: listed.commit };
-    const repositories = entry.repositories!;
-    if (
-      !repositories.requested.has(repository) &&
-      repositories.requested.size >= RUNNER_HELPER_REPOSITORIES
-    )
-      throw new Error("Runner helper repository limit reached");
-    repositories.requested.add(repository);
-    const prepared = await snapshot(entry, repository);
-    try {
-      return { path: prepared.publish(), commit: prepared.commit };
-    } finally {
-      await prepared.clean();
-    }
-  }
-  async function answerRepositories(entry: Entry) {
-    const repositories = entry.repositories;
-    if (!repositories) return;
-    let raw: Buffer;
-    try {
-      raw = readRunnerResultFile(options.results, entry.id, "events.jsonl");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return;
-    }
-    const read = readRunnerToolRequests(raw, repositories.offset);
-    repositories.offset = read.offset;
-    for (const request of read.repositories) {
-      if (
-        repositories.answered.has(request.requestId) ||
-        closed ||
-        entry.interrupted ||
-        entry.result
-      )
-        continue;
-      repositories.answered.add(request.requestId);
-      let answer: { path: string; commit: string } | { error: string };
-      try {
-        answer = await addRepository(entry, request.repository);
-      } catch (error) {
-        journalCaught(error, "runner-health-runtime.answerRepositories.add", null);
-        answer = { error: `Paws could not add ${request.repository}.` };
-      }
-      publishRunnerAnswer(options.spool, entry.id, {
-        requestId: request.requestId,
-        answer: JSON.stringify(answer),
-      });
-    }
-  }
-  function adding(entry: Entry) {
-    const repositories = entry.repositories;
-    if (!repositories || repositories.adding) return;
-    if (closed || entry.interrupted || entry.result) {
-      clearInterval(repositories.timer);
-      return;
-    }
-    repositories.adding = answerRepositories(entry)
-      .catch(journalRejection("runner-health-runtime.adding", report, null))
-      .finally(() => {
-        repositories.adding = undefined;
-      });
-  }
   async function interrupt(entry: Entry) {
-    clearInterval(entry.repositories?.timer);
     entry.interrupted = true;
     entry.stopped ??= (async () => {
       await broker.stop(entry.id);
@@ -577,9 +437,6 @@ export async function openRunnerHealthRuntime(options: {
             text: result.text,
             ...(result.replies ? { replies: result.replies } : {}),
             ...(result.startWork ? { startWork: result.startWork } : {}),
-            ...(result.probe && entry.command.purpose === "probe_write"
-              ? { probe: result.probe }
-              : {}),
             ...(result.look && looks(entry.command) ? { look: result.look } : {}),
           });
           markPublishing(entry.id, JSON.stringify(entry.result));
@@ -687,24 +544,8 @@ export async function openRunnerHealthRuntime(options: {
         check(entry);
         if (command.type === "helper") await pulse(entry);
         check(entry);
-        const prepared: Awaited<ReturnType<typeof snapshot>>[] = [];
-        if (command.type === "helper" && command.repositories) {
-          entry.repositories = { offset: 0, requested: new Set(), answered: new Set() };
-          for (const repository of command.repositories) {
-            entry.repositories.requested.add(repository);
-            try {
-              prepared.push(await snapshot(entry, repository));
-            } catch (error) {
-              journalCaught(error, "runner-health-runtime.step.snapshot", null);
-            }
-            await pulse(entry);
-            check(entry);
-          }
-        }
         const bundle =
-          command.type === "helper" && (command.probe ?? command.look)
-            ? await mainBundle(entry)
-            : undefined;
+          command.type === "helper" && command.look ? await mainBundle(entry) : undefined;
         if (bundle) {
           await pulse(entry);
           check(entry);
@@ -722,14 +563,6 @@ export async function openRunnerHealthRuntime(options: {
         );
         if (bundle)
           await rm(join(options.root, "repositories", id), { recursive: true, force: true });
-        for (const repository of prepared) {
-          try {
-            repository.publish();
-          } catch (error) {
-            journalCaught(error, "runner-health-runtime.step.publishRepository", null);
-          }
-          await repository.clean();
-        }
         check(entry);
         const receipt = await broker.start(id);
         if (receipt.alreadyAdmitted)
@@ -740,8 +573,6 @@ export async function openRunnerHealthRuntime(options: {
         setPhase(id, "running");
         entry.running = true;
         options.onHealth?.(null);
-        if (entry.repositories && options.daemon.gitRelay)
-          entry.repositories.timer = setInterval(() => adding(entry), 250);
         await options.daemon
           .acknowledgeCommand(command.id)
           .catch(journalRejection("runner-health-runtime.step.acknowledgeCommand", report, null));
@@ -840,10 +671,7 @@ export async function openRunnerHealthRuntime(options: {
         clearInterval(heartbeat);
         const held = entries();
         await Promise.all(held.map((entry) => interrupt(entry)));
-        await Promise.allSettled([
-          ticking,
-          ...held.flatMap((entry) => [entry.pulsing, entry.repositories?.adding]),
-        ]);
+        await Promise.allSettled([ticking, ...held.map(({ pulsing }) => pulsing)]);
         db.close();
       })();
       return stopping;
