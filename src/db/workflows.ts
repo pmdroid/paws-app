@@ -603,7 +603,7 @@ export function* failedCheckCountsSteps(
         and(
           workspaceWork(q, of.workspaceId),
           inArray(fullName(q), lower(of.repositories)),
-          eq(s.state, "failed"),
+          inArray(s.state, ["failed", "exhausted"]),
           sql`${s.kind} <> 'review'`,
           gte(s.finishedAt, of.from),
           lt(s.finishedAt, of.to),
