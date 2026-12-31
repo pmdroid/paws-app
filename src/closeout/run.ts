@@ -1050,7 +1050,7 @@ export class PolicyFetchError extends Error {
 }
 
 /* Invariant: Every reviewer is asked before Closeout stops for one of them. What a reviewer said is recorded together
- * with the others, so none of it is lost when Closeout starts over.
+ * with the others, so none of it is lost when Closeout starts over, or when it ends because another review failed.
  */
 async function addReviewEvidence(
   input: EvaluateInput,
@@ -1137,10 +1137,7 @@ async function addReviewEvidence(
       failed ??= asked && !refused ? { ...blocked, reviewerFault: blocked.error } : blocked;
     }
   }
-  if (waiting.length > 0) {
-    if (failed) return failed;
-    throw new CloseoutWaiting(waiting);
-  }
+  if (waiting.length > 0 && !failed) throw new CloseoutWaiting(waiting);
   for (const { item, record } of answers) {
     let added;
     try {
