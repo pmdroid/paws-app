@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { Q, Steps } from "./db";
 import {
   cancelExecutionSteps,
@@ -85,6 +85,70 @@ export function* workAskedSteps(q: Q, itemId: string, key: string): Steps<Execut
 export function* workExecutionSteps(q: Q, executionId: string): Steps<WorkExecution | null> {
   const { workExecution: w } = q.t;
   return (yield* q.one(q.orm.select().from(w).where(eq(w.executionId, executionId)))) ?? null;
+}
+
+export type ItemCommand = {
+  itemId: string;
+  purpose: "check" | "review";
+  /* Invariant: The policy's name of the check or the review. The repository's own checks share one command, so it is null. */
+  check: string | null;
+  /* Invariant: The same for all commands of one round of a review. */
+  round: string;
+  head: string | null;
+  policyDigest: string | null;
+  runId: string;
+  generation: number;
+  commandId: string;
+  runner: string;
+  agent: string;
+  startedAt: number;
+  open: boolean;
+};
+
+/* Invariant: What runners do for the Closeout of these items: every review, and the check that runs now. Oldest first. */
+export function* itemCommandsSteps(q: Q, itemIds: readonly string[]): Steps<ItemCommand[]> {
+  if (!itemIds.length) return [];
+  const { execution: e, workExecution: w, runnerWork: r, runner, run } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({
+        key: e.key,
+        itemId: w.itemId,
+        purpose: w.purpose,
+        head: w.head,
+        policyDigest: w.policyDigest,
+        runId: r.runId,
+        generation: r.generation,
+        commandId: r.commandId,
+        endedAt: r.endedAt,
+        runner: runner.name,
+        agent: run.agent,
+        startedAt: run.createdAt,
+      })
+      .from(w)
+      .innerJoin(e, eq(e.id, w.executionId))
+      .innerJoin(r, eq(r.executionId, w.executionId))
+      .innerJoin(runner, eq(runner.id, r.runnerId))
+      .innerJoin(run, eq(run.id, r.runId))
+      .where(
+        and(
+          inArray(w.itemId, [...itemIds]),
+          ne(w.purpose, "implement"),
+          or(eq(w.purpose, "review"), isNull(r.endedAt)),
+        ),
+      )
+      .orderBy(asc(run.createdAt), asc(run.id)),
+  );
+  return rows.map(({ key, purpose, endedAt, ...row }) => {
+    const [kind, ...names] = key.replace(`:${row.itemId}:`, ":").split(":");
+    return {
+      ...row,
+      purpose: purpose === "review" ? "review" : "check",
+      check: kind === "review" ? names[1]! : kind === "check" ? names[0]! : null,
+      round: key.slice(0, key.lastIndexOf(":")),
+      open: endedAt === null,
+    };
+  });
 }
 
 /* Security: What an execution may do ends with it, with the item, and as soon as its commit is no longer the item's

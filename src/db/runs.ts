@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { type Checkpoint, type GitCommitPolicy, type RunKind, type RunStatus } from "../core";
 import type { Q, Steps, Db } from "./db";
@@ -77,7 +77,7 @@ export function* listRunsSteps(q: Q, itemId?: string): Steps<StoredRun[]> {
   return rows.map((row) => mapRun(q, row));
 }
 
-/* Why: The commands of a check are part of its Closeout, not attempts that a person started. */
+/* Why: The commands of a check or a review are part of the item's Closeout, not attempts at the work. */
 export function* listRunsForItemsSteps(q: Q, itemIds: readonly string[]): Steps<StoredRun[]> {
   if (itemIds.length === 0) return [];
   const { run: runTable, runnerWork, workExecution } = q.t;
@@ -93,7 +93,9 @@ export function* listRunsForItemsSteps(q: Q, itemIds: readonly string[]): Steps<
               .select({ id: workExecution.executionId })
               .from(runnerWork)
               .innerJoin(workExecution, eq(workExecution.executionId, runnerWork.executionId))
-              .where(and(eq(runnerWork.runId, runTable.id), eq(workExecution.purpose, "check"))),
+              .where(
+                and(eq(runnerWork.runId, runTable.id), ne(workExecution.purpose, "implement")),
+              ),
           ),
         ),
       )

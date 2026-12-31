@@ -58,7 +58,7 @@ import {
   utcClock,
 } from "./format";
 import { routeHref, type Route } from "./route";
-import { itemLabel, parseEngineUrl, plainTask } from "./format";
+import { itemLabel, plainTask } from "./format";
 import { codeHostLabel } from "./running-code-host";
 import { issueVmProperty } from "./issue-vms";
 import {
@@ -75,6 +75,7 @@ import {
   renderCloseoutChecks,
   sectionOpen,
   sectionToggle,
+  transcriptHref,
   type CloseoutView,
 } from "./closeout";
 import { renderRuleResults } from "./rules";
@@ -142,7 +143,6 @@ import {
   subIssueBackLink,
   subIssueSections,
 } from "./issue-split-progress";
-import { dashboardPath } from "../../../dashboard-links";
 
 import {
   filterChip,
@@ -549,15 +549,8 @@ function issuePage(
     run,
     generatedAt: snapshot.generatedAt,
   });
-  const engine = engineUrl === null ? null : parseEngineUrl(engineUrl);
-  const transcriptPath =
-    run === undefined ? null : dashboardPath(`/runs/${encodeURIComponent(run.id)}/transcript`);
-  const transcriptHref =
-    transcriptPath === null || snapshot.source !== "live"
-      ? null
-      : engine === null
-        ? transcriptPath
-        : new URL(transcriptPath, engine).href;
+  const transcriptUrl =
+    run === undefined || snapshot.source !== "live" ? null : transcriptHref(run.id, engineUrl);
   const now = journey(item, run, verdict);
   const ciWait =
     item.mergePhase === "ci"
@@ -984,7 +977,7 @@ function issuePage(
     ${localChangeSlot(snapshot, item)}
     ${workFilesSlot(snapshot)}
     ${renderIssueRelations(item.id, item.relations)}
-    ${historySection(snapshot, item, run, closeout, transcriptHref)}
+    ${historySection(snapshot, item, run, closeout, transcriptUrl)}
     ${filedFromLine(snapshot)}
     ${run?.usagePause ? usagePauseSection(item, run, run.usagePause) : executionControls(item)}
     </div>
@@ -1467,7 +1460,7 @@ function historySection(
   item: StatusItem,
   run: StatusRun | undefined,
   view: CloseoutView,
-  transcriptHref: string | null,
+  transcriptLink: string | null,
 ): string {
   const rounds = fixRounds(snapshot, item, run);
   const extra = runDetails(item);
@@ -1476,9 +1469,9 @@ function historySection(
   const key = `history:${item.id}`;
   const open = sectionOpen(view, key, false);
   const transcript =
-    transcriptHref === null
+    transcriptLink === null
       ? ""
-      : `<a class="history-transcript text-sm" href="${esc(transcriptHref)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
+      : `<a class="history-transcript text-sm" href="${esc(transcriptLink)}" target="_blank" rel="noopener" aria-label="Open full agent transcript">Transcript</a>`;
   const list = events.length
     ? `<div class="issue-lines history-list" role="list">${events
         .map(([at, label]) =>
@@ -1610,11 +1603,11 @@ function queueNotice(item: StatusItem): string {
   return `<section class="closeout-result queue-notice" aria-labelledby="queue-${esc(item.id)}"><span class="result-icon" aria-hidden="true">${item.queue.position}</span><div><h3 id="queue-${esc(item.id)}">${esc(queueHeading(item.queue))}</h3>${detail}</div></section>`;
 }
 
-function activityActions(transcriptHref: string | null, links: StatusLink[]): string {
+function activityActions(transcriptLink: string | null, links: StatusLink[]): string {
   const transcript =
-    transcriptHref === null
+    transcriptLink === null
       ? ""
-      : `<a class="btn" href="${esc(transcriptHref)}" target="_blank" rel="noopener">Open full agent transcript</a>`;
+      : `<a class="btn" href="${esc(transcriptLink)}" target="_blank" rel="noopener">Open full agent transcript</a>`;
   const buttons = transcript + linkButtons(links);
   return buttons ? `<div class="row wrap">${buttons}</div>` : "";
 }
