@@ -1,6 +1,6 @@
 import type { DecisionItem } from "../closeout-spec";
 import {
-  getEvidenceSteps,
+  getKeptEvidenceSteps,
   getWorkItemSteps,
   type Db,
   type Q,
@@ -16,7 +16,7 @@ const plainHash = (sha256: string) => sha256.toLowerCase().replace(/^sha256:/, "
 /* Invariant: The check itself settled which files count. Here each one must still be this work's own file with the same content. */
 function* shownFilesStandSteps(q: Q, itemId: string, refs: readonly EvidenceRef[]): Steps<boolean> {
   for (const ref of refs) {
-    const row = yield* getEvidenceSteps(q, ref.id);
+    const row = yield* getKeptEvidenceSteps(q, ref.id);
     if (row?.itemId !== itemId || plainHash(row.sha256) !== plainHash(ref.sha256)) return false;
   }
   return true;
@@ -44,9 +44,11 @@ export function reviewStillAsked(
   checks: readonly DecisionItem[],
 ): boolean {
   const now = checks.find((check) => check.id === review.checkId)?.stage;
-  if (review.approval)
-    return now?.visualReview === true && now.approval?.digest === review.approval.digest;
-  return !now?.approval;
+  return (
+    review.approval !== null &&
+    now?.visualReview === true &&
+    now.approval?.digest === review.approval.digest
+  );
 }
 
 /* Invariant: The check's saved result names the exact files; other or older ones can't stand in for them. */

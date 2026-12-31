@@ -7,6 +7,7 @@ import {
   hiddenFindingLinksSteps,
   getReviewFindingSteps,
   listReviewFindingsSteps,
+  oldFindingsClosedSteps,
   reviewFindingItemsSteps,
   setReviewFindingStatusSteps,
   removeFindingFromOpenGroups,
@@ -135,14 +136,15 @@ async function change(request: Request, options: FindingsOptions): Promise<Respo
     });
   const now = (options.now ?? Date.now)();
   const by = member.name || member.email || principal.userId;
-  const changed = await store.run((q) =>
-    setReviewFindingStatusSteps(
+  const changed = await store.transaction(function* (q) {
+    if (yield* oldFindingsClosedSteps(q)) return null;
+    return yield* setReviewFindingStatusSteps(
       q,
       action.action === "dismiss"
         ? { id: action.id, status: "dismissed", reason: action.reason, by, now }
         : { id: action.id, status: "open", by, now },
-    ),
-  );
+    );
+  });
   if (changed === null)
     return send(routes.changeFinding, 409, {
       error:

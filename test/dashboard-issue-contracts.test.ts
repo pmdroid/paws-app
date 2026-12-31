@@ -29,7 +29,7 @@ test("the issue route retains all populated fields from the dashboard reader", a
   if (!parsed.ok) throw new Error(parsed.error);
   expect(parsed.response).toMatchObject({
     sessionSearch: { hidden: true },
-    issue: { visualReviews: [{ carried: [{ match: "identical" }] }] },
+    issue: { visualReviews: [{ carried: [{ approvalId: "2026-01-01T00:00:00Z" }] }] },
     verdicts: [{ checks: [{ failedTests: { shown: [{ kind: "failed" }] } }] }],
     timeCost: { group: { vm: { rates: [{ hourlyMicros: 1 }] } } },
   });

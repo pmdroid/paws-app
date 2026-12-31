@@ -35,7 +35,6 @@ import {
   pendingAnswerHandoffsSteps,
   recordReviewRepliesSteps,
   saveCheckpointSteps,
-  saveVisualReviewMarksSteps,
   setQuestionHandoffVersionSteps,
   setRetryAnswerSteps,
   unreportedReviewRepliesSteps,
@@ -44,7 +43,6 @@ import {
   type HeldHandoff,
   type Q,
   type Steps,
-  type VisualReviewMark,
   type Db,
 } from "../db";
 import {
@@ -75,7 +73,7 @@ import {
 } from "./attribution-return";
 import { RECOVERY_BUDGET_REASON, recoveryRetryAgent } from "./recovery-budget";
 import { AGENT_HUNG_REASON, AGENT_HUNG_STOP, MISSING_MODEL_REASON } from "./runner-wait";
-import { recordVisualReviewOutcomeSteps, visualReviewHandoffSteps } from "./visual-review";
+import { recordVisualReviewContinueSteps, visualReviewHandoffSteps } from "./visual-review";
 import { replyListSection } from "./review-replies";
 import {
   deliverFeedbackSteps,
@@ -134,7 +132,6 @@ export function questionEffects(
     maxAwakeMs?: number | undefined;
     timeLimits?: (() => StageLimits) | undefined;
     redirect?: boolean;
-    marks?: readonly VisualReviewMark[];
   },
 ): AnswerEffects {
   function* restartWithAnswers(
@@ -387,11 +384,10 @@ export function questionEffects(
   }
   function* visualReview(q: Q, question: StoredQuestion): Steps<void> {
     const review = yield* getVisualReviewSteps(q, question.id);
-    if (review === null) return;
-    if (input.marks) yield* saveVisualReviewMarksSteps(q, input.marks);
-    const outcome = yield* recordVisualReviewOutcomeSteps(q, question, review, input.now);
+    if (review?.kind !== "continue") return;
+    yield* recordVisualReviewContinueSteps(q, question, input.now);
     const item = yield* getWorkItemSteps(q, question.itemId);
-    if (outcome === "asked" || !item) return;
+    if (!item) return;
     yield* restartSteps(q, item, {
       reason: "review",
       body: (yield* visualReviewHandoffSteps(q, question.id)) ?? "",

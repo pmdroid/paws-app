@@ -31,7 +31,6 @@ export const VISUAL_REVIEW_CHANGES_PATH = visualReviewChanges.path;
 
 const MAX_NOTE = 10_000;
 const MAX_MARKS = 20;
-const NO_NOTE = "See the marks on the screenshots.";
 
 export type VisualReviewBinding = {
   itemId: string;
@@ -103,8 +102,9 @@ export async function handleVisualReviewChanges(
     });
   const ask = await store.run((q) => getLinkAskSteps(q, questionId));
   if (
-    ask !== null &&
-    (ask.closedAt !== null || ask.itemId !== item.id || ask.headCommit.toLowerCase() !== headCommit)
+    ask?.closedAt !== null ||
+    ask.itemId !== item.id ||
+    ask.headCommit.toLowerCase() !== headCommit
   )
     return send(visualReviewChanges, 409, {
       error: "This review is no longer waiting. Refresh the run.",
@@ -145,12 +145,11 @@ export async function handleVisualReviewChanges(
     if (
       typeof value === "string" ||
       files.length >= MAX_MARKS ||
-      (review.approval !== null && !review.approval.draw) ||
+      !review.approval.draw ||
       !review.evidenceIds.includes(evidenceId) ||
       files.some((file) => file.evidence.id === evidenceId) ||
       evidence === null ||
       evidence.itemId !== item.id ||
-      (review.approval === null && evidence.checkId !== review.checkId) ||
       !evidence.mediaType.startsWith("image/") ||
       value.size > EVIDENCE_LIMITS.image
     )
@@ -162,21 +161,12 @@ export async function handleVisualReviewChanges(
   }
   for (const evidenceId of review.evidenceIds) {
     const evidence = await getEvidence(store, evidenceId);
-    if (
-      evidence === null ||
-      evidence.itemId !== item.id ||
-      (review.approval === null && evidence.checkId !== review.checkId)
-    )
+    if (evidence?.itemId !== item.id)
       return send(visualReviewChanges, 409, {
         error: "This review is no longer waiting. Refresh the run.",
       });
   }
-  if (review.approval !== null && note.trim() === "")
-    return send(visualReviewChanges, 400, { error: "Write what to change." });
-  if (files.length === 0 && note.trim() === "")
-    return send(visualReviewChanges, 400, {
-      error: "Draw on a screenshot or write what to change.",
-    });
+  if (note.trim() === "") return send(visualReviewChanges, 400, { error: "Write what to change." });
   const marks: VisualReviewMark[] = [];
   try {
     for (const file of files) {
@@ -194,7 +184,7 @@ export async function handleVisualReviewChanges(
     const result = await options.submit({
       questionId,
       answeredBy,
-      note: note.trim() || NO_NOTE,
+      note: note.trim(),
       marks,
       actor: { workspaceId: principal.workspaceId, userId: principal.userId, name: member.name },
       ...(member.role === "admin" ? { workspaceAdmin: true } : {}),

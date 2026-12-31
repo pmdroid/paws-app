@@ -262,7 +262,6 @@ import {
   runPluginCli,
   shownPlugins,
   startInstalledPlugins,
-  stopPluginProcesses,
   takeInstalledVms,
 } from "./plugin-packages";
 import {
@@ -339,6 +338,8 @@ import {
   POLICY_BLOCK_CHECK_MS,
   HAND_MERGE_SWEEP_JOB,
   HAND_MERGE_SWEEP_MS,
+  UPLOADED_COPIES_EVERY_MS,
+  UPLOADED_COPIES_JOB,
   listedRepository,
   repositoryGrant,
   createRepositoryGit,
@@ -3049,6 +3050,15 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         recurringEveryMs: HAND_MERGE_SWEEP_MS,
         now: Date.now(),
       });
+      created.jobs.register(UPLOADED_COPIES_JOB, async (_job, { signal }) => {
+        await attached.deleteUploadedCopies(signal);
+      });
+      await enqueueJobOnce(store, {
+        queue: UPLOADED_COPIES_JOB,
+        jobKey: UPLOADED_COPIES_JOB,
+        recurringEveryMs: UPLOADED_COPIES_EVERY_MS,
+        now: Date.now(),
+      });
       created.jobs.register(TRACES_EXPORT_JOB, async () => {
         await exportItemTraces(store, telemetry);
       });
@@ -3709,15 +3719,9 @@ if (import.meta.main || compiled()) {
       );
     },
     exit: (code) => process.exit(code),
-    startAgain() {
-      const again = () => {
-        removeRepositoryCopies();
-        startAgain();
-      };
-      void stopPluginProcesses().then(again, (error: unknown) => {
-        journalCaught(error, "restart.stopPlugins", null);
-        again();
-      });
+    startAgain: () => {
+      removeRepositoryCopies();
+      startAgain();
     },
   });
   process.on("SIGINT", () => shutdown());

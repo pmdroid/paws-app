@@ -99,7 +99,7 @@ export type ReviewScope = "candidate" | "diff";
 
 export type EvidenceMedia = "image" | "video";
 
-export type EvidenceApprovalMode = "human";
+export type PreviewApprovalMode = "human";
 
 export type PolicyEvidence = {
   id: string;
@@ -108,7 +108,6 @@ export type PolicyEvidence = {
   media?: EvidenceMedia[];
   minimum?: number;
   hint?: string;
-  approval?: EvidenceApprovalMode;
   paths?: PolicyPaths;
   except?: PolicyPaths;
   after?: string[];
@@ -120,7 +119,7 @@ export type PolicyPreview = {
   id: string;
   kind: "preview";
   gate: Gate;
-  approval: EvidenceApprovalMode;
+  approval: PreviewApprovalMode;
   hint?: string;
   paths?: PolicyPaths;
   except?: PolicyPaths;
@@ -267,7 +266,6 @@ export type ResolvedEvidence = ProfileMarks & {
   media: EvidenceMedia[];
   minimum: number;
   hint?: string;
-  approval?: EvidenceApprovalMode;
   paths?: string[];
   except?: string[];
   after?: string[];
@@ -280,7 +278,7 @@ export type ResolvedPreview = ProfileMarks & {
   id: string;
   kind: "preview";
   gate: Gate;
-  approval: EvidenceApprovalMode;
+  approval: PreviewApprovalMode;
   hint?: string;
   paths?: string[];
   except?: string[];
@@ -295,14 +293,13 @@ export type PublishedEvidence = {
   commit: string;
 };
 
-export type EvidenceApproval = {
+export type PreviewApproval = {
   task: string;
   checkId: string;
-  evidenceIds: string[];
+  commit: string;
+  url: string;
   approvedBy: string;
   approvedAt: string;
-  commit?: string;
-  url?: string;
 };
 
 export type ResolvedSetup = {

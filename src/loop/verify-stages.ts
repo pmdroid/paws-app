@@ -11,6 +11,7 @@ import {
   fixRounds,
   getEvidence,
   getWorkItem,
+  keptEvidence,
   previewIdentitySteps,
   type Db,
   type WorkItemRecord,
@@ -24,7 +25,6 @@ import {
   type CheckExtension,
   type JsonValue,
   missingStageNeeds,
-  PluginProcessEnded,
   reviewStage,
   type StageNeed,
   type StagePlugin,
@@ -134,7 +134,7 @@ async function agentEvidence(
   accepted: AcceptedEvidence,
 ): Promise<AgentEvidence> {
   if (accepted.state !== "ready") return accepted;
-  const rows = await Promise.all(accepted.ids.map((id) => getEvidence(store, id)));
+  const rows = await Promise.all(accepted.ids.map((id) => keptEvidence(store, id)));
   const files = rows.flatMap((row) => (row?.itemId === itemId ? [row] : []));
   if (files.length !== accepted.ids.length)
     return { state: "unavailable", reason: "Paws no longer has one of the files" };
@@ -157,7 +157,7 @@ async function itemsFor(
 ): Promise<ApprovalItem[]> {
   const items: ApprovalItem[] = [];
   for (const { id, sha256 } of new Map(refs.map((ref) => [ref.id, ref])).values()) {
-    const row = await getEvidence(store, id);
+    const row = await keptEvidence(store, id);
     if (!row) throw new ApprovalRefused("one of its files is gone");
     const kind = mediaKind(row.mediaType);
     const title = titleLine(row.displayName) || id;
@@ -175,7 +175,7 @@ async function checkMedia(store: Db, show: readonly ApprovalItem[]) {
   for (const entry of show) {
     const media = entry.kind === "video" ? "video/" : "image/";
     for (const { id } of approvalFiles([entry]))
-      if (!(await getEvidence(store, id))?.mediaType.startsWith(media))
+      if (!(await keptEvidence(store, id))?.mediaType.startsWith(media))
         throw new ApprovalRefused(
           `"${entry.title}" isn't ${entry.kind === "video" ? "a video" : "a picture"}`,
         );
@@ -308,11 +308,6 @@ export function closeoutStages(
             if (error instanceof ApprovalRefused) throw error;
             if (error instanceof StageToolBlocked)
               return { kind: "blocked" as const, reason: error.message };
-            if (error instanceof PluginProcessEnded)
-              return {
-                kind: "blocked" as const,
-                reason: `${candidate.itemId} didn't finish. ${error.message}`,
-              };
             journalCaught(error, "closeoutStages.run", item.id);
             const how = signal.aborted
               ? "was stopped before it finished"

@@ -1,3 +1,6 @@
+/* Invariant: Starts the command of a plugin's check, which is recorded like a review. */
+export const VERIFY_STAGE_PREFIX = "Verify stage · ";
+
 export type ReviewFindingStatus = "open" | "filed" | "dismissed" | "gone";
 
 export type FindingPlace = { path: string; lines: string; firstLine: number | null };

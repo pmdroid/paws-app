@@ -1,3 +1,4 @@
+import { pluginPageLinks } from "./plugin-page-links";
 import { settingsAreEditable } from "./settings-pages";
 import { hasProjects, localWorkspace } from "./workspace-identity";
 import type { Route } from "./route";
@@ -43,6 +44,7 @@ export const NAVIGATION = [
 ] as const;
 
 export function visiblePage(view: Route["view"]) {
+  if (view === "findings") return !pluginPageLinks().some(({ plugin }) => plugin === "findings");
   if (view === "projects") return settingsAreEditable() && hasProjects();
   return view !== "runners" || settingsAreEditable();
 }

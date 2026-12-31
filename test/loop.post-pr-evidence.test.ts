@@ -2,7 +2,12 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { listOutbox, recordSessionActivitySteps } from "../src/db";
+import {
+  listEvidenceSteps,
+  listOutbox,
+  recordCopyDeletedSteps,
+  recordSessionActivitySteps,
+} from "../src/db";
 import { createEvidenceStore } from "../src/evidence";
 import { createEvidenceArtifactPublisher, evidenceSectionUrl, evidenceThoughts } from "../src/loop";
 import { tempHome } from "./helpers";
@@ -88,6 +93,25 @@ test("16 screenshots of a check post one thought with the count and the link, on
       },
     ]);
     expect(f.link).toBe("https://paws.example/dashboard/issues/ENG-7#evidence-gallery");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("work that is opened again makes a new file in place of a deleted copy", async () => {
+  const f = await setup();
+  try {
+    const head = "a".repeat(40);
+    await f.publish(1, head);
+    await f.publish(1, head);
+    const [first, ...others] = await f.db.run((q) => listEvidenceSteps(q, f.item.id));
+    expect(others).toEqual([]);
+    await f.db.run((q) => recordCopyDeletedSteps(q, first!.id, Date.now()));
+    await f.publish(1, head);
+    await f.publish(1, head);
+    const rows = await f.db.run((q) => listEvidenceSteps(q, f.item.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((row) => !row.copyDeletedAt)).toHaveLength(1);
   } finally {
     await f.cleanup();
   }

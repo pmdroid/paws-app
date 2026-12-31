@@ -43,7 +43,7 @@ type Pull = { itemId: string; ref: ChangeRef };
 
 export function* uploadPullRequestEvidenceSteps(q: Q, { itemId, ref }: Pull, now: number) {
   const { repository: destination, number: pullRequest } = ref;
-  const files = yield* evidenceFilesSteps(q, itemId);
+  const files = (yield* evidenceFilesSteps(q, itemId)).filter((file) => !file.copyDeletedAt);
   yield* addEvidenceUploadsSteps(q, { itemId, destination, pullRequest, files, now });
 }
 

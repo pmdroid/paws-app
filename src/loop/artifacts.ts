@@ -13,7 +13,7 @@ export async function publishedEvidence(store: Db, itemId: string): Promise<Publ
 export function* publishedEvidenceSteps(q: Q, itemId: string): Steps<PublishedEvidence[]> {
   const rejected = yield* rejectedEvidenceIdsSteps(q, itemId);
   return latestEvidence(yield* listEvidenceSteps(q, itemId))
-    .filter((row) => !rejected.has(row.id))
+    .filter((row) => !rejected.has(row.id) && !row.copyDeletedAt)
     .flatMap((row) => {
       const media = mediaKind(row.mediaType);
       return media === "report"
@@ -128,6 +128,7 @@ export function createEvidenceArtifactPublisher(options: {
         const stored =
           (await store.run((q) => listEvidenceSteps(q, options.itemId))).find(
             (row) =>
+              !row.copyDeletedAt &&
               row.runId === context.runId &&
               row.checkId === evidence.checkId &&
               row.attempt === evidence.attempt &&

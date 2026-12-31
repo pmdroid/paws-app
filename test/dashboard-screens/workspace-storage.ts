@@ -53,6 +53,7 @@ const storage = {
   hasSecretAccessKey: true,
   hasSessionToken: false,
   closeoutLogRetentionDays: 30,
+  deleteUploadedEvidence: false,
 };
 
 const api = {
@@ -120,6 +121,7 @@ export default [
         accessKeyId: null,
         hasSecretAccessKey: false,
         closeoutLogRetentionDays: 14,
+        deleteUploadedEvidence: true,
       },
     },
     ready,

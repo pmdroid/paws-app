@@ -4,7 +4,7 @@ import { esc } from "./format";
 import { settingsNumber, settingsStatus } from "./settings-markup";
 import { paintSaveBar } from "./settings-save-bar";
 import { renderMarkup } from "./theme";
-import { settingsRow, settingsSection } from "./ui/design-markup";
+import { settingsChoice, settingsRow, settingsSection } from "./ui/design-markup";
 
 type Storage = {
   kind: "local" | "s3";
@@ -17,6 +17,7 @@ type Storage = {
   hasSessionToken: boolean;
   sources?: FieldSources;
   closeoutLogRetentionDays?: number;
+  deleteUploadedEvidence?: boolean;
   restartRequired?: boolean;
 };
 
@@ -160,7 +161,13 @@ export function createStorageSettings() {
                 hint: "Default 14",
                 required: true,
               }),
-            )}`
+            )}${settingsChoice({
+              kind: "toggle",
+              name: "deleteUploadedEvidence",
+              label: "Delete copies that are on the pull request",
+              hint: "Once a day, for finished issues whose pull request is merged or closed. Drawings stay in Paws.",
+              defaultChecked: draft.deleteUploadedEvidence === "true",
+            })}`
       }
     </div></fieldset></form>`;
   };
@@ -186,7 +193,10 @@ export function createStorageSettings() {
     for (const field of root.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
       "input, select",
     ))
-      draft[field.name] = field.value;
+      draft[field.name] =
+        field instanceof HTMLInputElement && field.type === "checkbox"
+          ? String(field.checked)
+          : field.value;
   };
   const body = (retention: boolean) => ({
     kind: draft.kind,
@@ -198,7 +208,10 @@ export function createStorageSettings() {
         )
       : {}),
     ...(retention && data?.closeoutLogRetentionDays !== undefined
-      ? { closeoutLogRetentionDays: Number(draft.days) }
+      ? {
+          closeoutLogRetentionDays: Number(draft.days),
+          deleteUploadedEvidence: draft.deleteUploadedEvidence === "true",
+        }
       : {}),
   });
   const clear = () => {
@@ -209,7 +222,11 @@ export function createStorageSettings() {
   const reset = () => {
     if (!data) return;
     replacing = false;
-    draft = { kind: data.kind, days: String(data.closeoutLogRetentionDays ?? 0) };
+    draft = {
+      kind: data.kind,
+      days: String(data.closeoutLogRetentionDays ?? 0),
+      deleteUploadedEvidence: String(data.deleteUploadedEvidence ?? false),
+    };
     for (const key of PLAIN) draft[key] = data[key] ?? "";
     for (const key of SECRET) draft[key] = "";
   };

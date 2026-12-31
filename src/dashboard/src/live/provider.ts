@@ -137,6 +137,7 @@ import {
   readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
+  VERIFY_STAGE_PREFIX,
   type ApprovalItem,
 } from "../../../core";
 import { mediaKind } from "../../../evidence";
@@ -1749,8 +1750,14 @@ async function evidenceFor(
     const sent = yield* listEvidenceUploadsSteps(q, [...rows.keys()]);
     return { stored: rows, runs: found, decisions: decided, uploads: sent };
   });
+  // Why: A file can go to more than one pull request. A deleted copy must show the link that still has it.
+  const deleted = new Set(
+    [...stored.values()].flat().flatMap((row) => (row.copyDeletedAt ? [row.id] : [])),
+  );
   const uploadOf = new Map(
-    uploads.map(({ evidenceId, id, state, url, error }) => [evidenceId, { id, state, url, error }]),
+    uploads
+      .filter(({ evidenceId, state }) => state === "confirmed" || !deleted.has(evidenceId))
+      .map(({ evidenceId, id, state, url, error }) => [evidenceId, { id, state, url, error }]),
   );
   const verdictOf = (itemId: string, head: string) => {
     const decision = decisions?.get(`${itemId} ${head}`);
@@ -1773,6 +1780,7 @@ async function evidenceFor(
       publisher: agentName(store, runs.get(row.runId)?.agent ?? "paws"),
       ...verdictOf(itemId, row.headCommit),
       ...(uploadOf.has(row.id) ? { upload: uploadOf.get(row.id)! } : {}),
+      ...(row.copyDeletedAt ? { copyDeletedAt: new Date(row.copyDeletedAt).toISOString() } : {}),
     })),
   );
   return evidence.sort(
@@ -3022,13 +3030,14 @@ function toLiveCheck(
   row: CloseoutProgressRecord,
 ): StatusCheck {
   const end = step.finishedAt ?? nowMs;
-  const prefix = "Verify stage · ";
-  const stage = step.kind === "review" && step.command.startsWith(prefix);
+  const stage = step.kind === "review" && step.command.startsWith(VERIFY_STAGE_PREFIX);
   return {
     id: step.id,
     kind: stage ? "verify" : isRuleStep(step, row) ? "rule" : step.kind,
     state: step.state,
-    command: stage ? step.command.slice(prefix.length).trim() || step.id : step.command,
+    command: stage
+      ? step.command.slice(VERIFY_STAGE_PREFIX.length).trim() || step.id
+      : step.command,
     detail: step.detail,
     attempt: step.attempt,
     timeoutSeconds: step.timeoutSeconds,

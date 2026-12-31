@@ -40,14 +40,9 @@ import {
   type NetworkPlugin,
   type VmProviderPlugin,
 } from "../plugins";
-import {
-  turnedOffPluginsSteps,
-  turnOffEndedPluginSteps,
-  whyTurnedOff,
-  type PluginGuard,
-} from "../plugin-guard";
+import { turnedOffPluginsSteps, whyTurnedOff, type PluginGuard } from "../plugin-guard";
 import type { MovedPluginInUse } from "./install";
-import { loadPluginPackage, type StartedPlugin } from "./load";
+import { loadPluginPackage, type LoadedPlugin } from "./load";
 import {
   isOwnPackage,
   PluginPackageError,
@@ -55,8 +50,8 @@ import {
   verifyPluginPackage,
   type PluginManifest,
 } from "./manifest";
+import { importFindings } from "./import-findings";
 import { convertRows } from "./rows";
-import { within } from "./within";
 
 const LOAD_TIMEOUT_MS = 10_000;
 
@@ -65,7 +60,7 @@ export type PluginStart = Readonly<{
   version: string;
   sha256: string;
   problem: string | null;
-  /* Why: Paws turned this build off, because it kept Paws from working or its process kept ending. */
+  /* Why: Paws turned this build off, because it kept Paws from working. */
   turnedOff?: boolean;
   kind: string;
   pluginId: string;
@@ -115,9 +110,18 @@ export type InstalledPlugins = Readonly<{
 
 const referencesOf = (plugin: HostedPlugin) => ("references" in plugin && plugin.references) || [];
 
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: Timer | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new PluginPackageError("The plugin took too long to start.")),
+      ms,
+    );
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
 type HostedPlugin = AgentToolPlugin | EventSource | SecretsProvider;
-const MAX_ENDS = 3;
-const ENDS_MS = 10 * 60_000;
 type StoredRow = Omit<StoredPluginPackage, "code">;
 type Running = { kind: string; pluginId: string; put: () => () => void; take: () => void };
 
@@ -179,7 +183,6 @@ export async function startInstalledPlugins(options: {
   const connectedApps: NonNullable<InstalledPlugins["connectedApps"]>[number][] = [];
   const running = new Map<string, Running>();
   const listeners: (() => unknown)[] = [];
-  const ends = new Map<string, number[]>();
   let started = false;
   let untold = false;
   let last: Promise<unknown> = Promise.resolve();
@@ -237,23 +240,7 @@ export async function startInstalledPlugins(options: {
     return result;
   }
 
-  /* Why: Each end interrupts what the plugin was doing. One that ends again and again stays off until an admin acts. */
-  function processEnded(build: { package: string; sha256: string }, reason: string) {
-    const now = Date.now();
-    const times = [...(ends.get(build.sha256) ?? []), now].filter((at) => at > now - ENDS_MS);
-    ends.set(build.sha256, times);
-    if (times.length < MAX_ENDS) return;
-    ends.delete(build.sha256);
-    const minutes = ENDS_MS / 60_000;
-    store
-      .transaction((q) =>
-        turnOffEndedPluginSteps(q, build, { at: now, ended: { times: MAX_ENDS, minutes, reason } }),
-      )
-      .then(() => result.sync())
-      .catch((error: unknown) => journalCaught(error, "pluginPackages.turnOff", null));
-  }
-
-  async function load(row: StoredPluginPackage): Promise<StartedPlugin> {
+  async function load(row: StoredPluginPackage): Promise<LoadedPlugin> {
     const { package: name } = row;
     // Security: The stored manifest and code are checked again, also against this Paws version's rules.
     const checked = verifyPluginPackage(
@@ -262,17 +249,15 @@ export async function startInstalledPlugins(options: {
     );
     const scratch = await mkdtemp(join(folder, "plugins-"));
     try {
-      const loaded = await within(
-        loadPluginPackage(checked, scratch, {
-          vm: options.vmHost?.(checked.manifest.id),
-          network: options.networkHost?.(checked.manifest.id),
-          loadMs: timeoutMs,
-          onEnd: (reason) => processEnded({ package: name, sha256: row.sha256 }, reason),
-        }),
+      const plugin = await within(
+        loadPluginPackage(
+          checked,
+          scratch,
+          options.vmHost?.(checked.manifest.id),
+          options.networkHost?.(checked.manifest.id),
+        ),
         timeoutMs,
-        "The plugin took too long to start.",
       );
-      const { plugin } = loaded;
       if (plugin.definition.kind === "inference-provider") {
         const { definition, signIns } = plugin as InferenceProvider;
         const agent = usualAgentOf(definition.name);
@@ -293,7 +278,7 @@ export async function startInstalledPlugins(options: {
           allowed: new Set([id]),
         });
       }
-      return loaded;
+      return plugin;
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
@@ -317,7 +302,7 @@ export async function startInstalledPlugins(options: {
     return add(stages, entry);
   }
 
-  function place({ plugin, retire }: StartedPlugin, row: StoredPluginPackage): () => void {
+  function place(plugin: LoadedPlugin, row: StoredPluginPackage): () => void {
     const { package: name, version, pluginId, manifest } = row;
     const { kind } = plugin.definition;
     if (kind === "issue-provider" && plugin.definition.name === "github-issues") {
@@ -446,7 +431,6 @@ export async function startInstalledPlugins(options: {
       return () => {
         takeCheck?.();
         take();
-        retire();
       };
     }
     if (kind === "code-host") {
@@ -461,7 +445,6 @@ export async function startInstalledPlugins(options: {
   async function start({ package: name, version, pluginId, ...listed }: StoredRow) {
     const about = { kind: listed.kind, pluginId, label: labelOf(listed.manifest, name) };
     let { sha256 } = listed;
-    let loaded: StartedPlugin | undefined;
     const alone = onlyNewestRuns(listed);
     const record = (problem: string | null, turnedOff = false) => {
       const kept = alone || (problem === null && started) ? [] : (starts.get(name) ?? []);
@@ -478,22 +461,23 @@ export async function startInstalledPlugins(options: {
       const stopped = (await store.run(turnedOffPluginsSteps)).get(name);
       if (stopped?.sha256 === sha256) return record(whyTurnedOff(stopped), true);
       const build = { package: name, sha256 };
-      // Why: A plugin in its own process can't keep Paws from working, so the guard must not suspect it.
-      const guard = row.kind === "extension" ? undefined : options.guard;
-      const began = guard?.starting(build);
+      const loaded = options.guard?.starting(build);
+      let plugin: LoadedPlugin;
       try {
-        loaded = await load(row);
+        plugin = await load(row);
       } finally {
-        began?.();
+        loaded?.();
       }
-      const plugin = guard?.watch(loaded.plugin, build) ?? loaded.plugin;
-      const next: StartedPlugin = { ...loaded, plugin };
-      if (plugin.definition.kind === "extension")
-        await convertRows(store, row, (plugin as Extension).data ?? [], timeoutMs);
+      plugin = options.guard?.watch(plugin, build) ?? plugin;
+      if (plugin.definition.kind === "extension") {
+        const data = (plugin as Extension).data ?? [];
+        await convertRows(store, row, data);
+        await importFindings(store, row, data);
+      }
       const before = running.get(name);
       before?.take();
       try {
-        const put = () => place(next, row);
+        const put = () => place(plugin, row);
         running.set(name, { kind: listed.kind, pluginId, put, take: put() });
       } catch (error) {
         // Why: The version that ran until now goes on when the new one can't take its place.
@@ -505,7 +489,6 @@ export async function startInstalledPlugins(options: {
       await store.run((q) => deleteOlderPluginPackagesSteps(q, name, row.installedAt));
     } catch (error) {
       journalCaught(error, "pluginPackages.start", null);
-      loaded?.retire();
       if (alone) {
         running.get(name)?.take();
         running.delete(name);
@@ -552,7 +535,7 @@ export async function startInstalledPlugins(options: {
       starts.set(name, kept);
       changed = true;
     }
-    // Why: Paws turned this build off, here or in another process, so it doesn't go on.
+    // Why: Another process of this Paws got stuck in this build, so it doesn't go on here either.
     for (const [name, entry] of running) {
       const build = starts.get(name)?.find(({ problem }) => problem === null)?.sha256;
       if (!startsLive(entry) || !build || turnedOff.get(name)?.sha256 !== build) continue;

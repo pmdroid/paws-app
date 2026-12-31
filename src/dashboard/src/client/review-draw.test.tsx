@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseIssueDetailResponse } from "../contract";
-import { drawStrokes, reviewDrawMarkup, reviewShots, type Stroke } from "./review-draw";
+import { drawStrokes, reviewDrawMarkup, type Stroke } from "./review-draw";
 import { themedMarkup } from "./theme";
 
 function recorder() {
@@ -50,32 +50,16 @@ describe("drawing on review screenshots", () => {
     expect(full.context.lineCap).toBe("round");
   });
 
-  test("only the review's images can be drawn on, each with its own file", () => {
+  test("a review's marks reach the page with the picture they belong to", () => {
     const snapshot = fullStatusFixture();
     const item = snapshot.items[0]!;
-    const shot = {
-      itemId: item.id,
-      runId: "r",
-      checkId: "visual-proof",
-      attempt: 1,
-      mediaType: "image/png" as const,
-      sizeBytes: 1,
-      headCommit: "a".repeat(40),
-      publishedAt: snapshot.generatedAt,
-      publisher: "Claude",
-    };
-    snapshot.evidence = [
-      { ...shot, id: "one", kind: "image", displayName: "one.png" },
-      { ...shot, id: "clip", kind: "video", mediaType: "video/mp4", displayName: "clip.mp4" },
-      { ...shot, id: "two", kind: "image", displayName: "two.png" },
-    ];
     item.visualReviews = [
       {
         questionId: "q-1",
         checkId: "visual-proof",
         round: 1,
         state: "waiting",
-        evidenceIds: ["two", "clip", "one"],
+        evidenceIds: ["two", "one"],
         commit: null,
         askedAt: snapshot.generatedAt,
         answeredBy: null,
@@ -83,11 +67,6 @@ describe("drawing on review screenshots", () => {
         feedback: null,
       },
     ];
-    expect(reviewShots(snapshot, "q-1", null)).toEqual([
-      { id: "two", name: "two.png", src: "/api/evidence/two" },
-      { id: "one", name: "one.png", src: "/api/evidence/one" },
-    ]);
-    expect(reviewShots(snapshot, "q-other", null)).toEqual([]);
     item.visualReviews[0]!.marks = [{ id: "mark-1", evidenceId: "one" }];
     const parsed = parseIssueDetailResponse(
       JSON.parse(JSON.stringify(issueResource(snapshot, item.id))),
@@ -97,16 +76,15 @@ describe("drawing on review screenshots", () => {
     ]);
   });
 
-  test("desktop and 390 px: the editor has undo, clear, a note and a canvas that takes touch", () => {
+  test("desktop and 390 px: the editor has undo, clear and a canvas that takes touch", () => {
     const shots = [
       { id: "one", name: "one.png", src: "/api/evidence/one" },
       { id: "two", name: "two.png", src: "/api/evidence/two" },
     ];
     const html = renderToStaticMarkup(<>{themedMarkup(reviewDrawMarkup(shots))}</>);
-    for (const label of ["Undo", "Clear", "Request changes", "Close"])
+    for (const label of ["Undo", "Clear", "Done", "Close"])
       expect(html).toContain(`>${label}</button>`);
     expect(html).toContain("data-draw-canvas");
-    expect(html).toContain("Note for the agent");
     expect(html).toContain('data-draw-shot="1" aria-pressed="false"');
     expect(html).toMatch(/<dialog[^>]*class="[^"]*review-draw[^"]*max-w-\[calc\(100%-2rem\)\]/);
     const single = renderToStaticMarkup(<>{themedMarkup(reviewDrawMarkup(shots.slice(0, 1)))}</>);

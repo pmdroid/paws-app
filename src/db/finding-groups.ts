@@ -11,6 +11,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import { findingsMovedSteps } from "./findings-import";
 import { ITEM_DEPENDENCY } from "./task-blocks";
 import { LINEAR_PROVIDER, TERMINAL_WORK_ITEM_STATES } from "../core";
 import { type Q, type Steps, type Db } from "./db";
@@ -365,6 +366,7 @@ export async function recoverFindingGroupRuns(store: Db, now: number): Promise<v
 }
 
 export function* findingGroupingEnabledSteps(q: Q, workspaceId: string): Steps<boolean> {
+  if (yield* findingsMovedSteps(q)) return false;
   const { workspace } = q.t;
   const row = yield* q.one(
     q.orm

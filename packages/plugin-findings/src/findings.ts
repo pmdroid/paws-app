@@ -17,6 +17,7 @@ const Finding = z.strictObject({
       choice("dismissed", "Dismissed"),
       choice("filed", "Issue filed"),
       choice("unclear", "Issue unclear"),
+      choice("gone", "No longer found"),
     ])
     .meta({ title: "Status" }),
   location: z.string().max(500).meta({ title: "Location" }),
@@ -25,6 +26,7 @@ const Finding = z.strictObject({
     .union([
       choice("pre-existing", "It was there before"),
       choice("below failOn", "Not serious enough to stop the work"),
+      choice("meets failOn", "It did stop the work"),
       choice("noticed", "The agent noticed it while building"),
     ])
     .meta({ title: "Why it didn't stop the work" }),
@@ -58,12 +60,15 @@ export async function remember(
     // Why: Events can come in another order, so an older review must not replace what a newer one said.
     const newer = !held || facts.seen > held.value.seen;
     if (held && linked && !newer) return held;
+    // Why: Only findings from before this plugin are marked as gone. One that comes up again isn't.
+    const back = newer && held?.value.status === "gone";
+    const status = held?.value.issue ? "filed" : "open";
     const saved = held
       ? await data.change(
           findings,
           key,
           held.revision,
-          newer ? facts : {},
+          newer ? { ...facts, ...(back ? { status } : {}) } : {},
           linked ? undefined : itemId,
         )
       : await data.add(findings, key, { ...facts, status: "open" }, itemId);
@@ -96,9 +101,13 @@ function issueText({ explanation, severity, location, review, reason }: Finding)
   const from =
     reason === "noticed"
       ? "An agent noticed this while it worked on something else."
-      : `The review "${review}" found this. It didn't stop the work, because ${
-          reason === "pre-existing" ? "it was there before" : "it isn't serious enough"
-        }.`;
+      : `The review "${review}" found this. ${
+          reason === "meets failOn"
+            ? "It stopped the work."
+            : `It didn't stop the work, because ${
+                reason === "pre-existing" ? "it was there before" : "it isn't serious enough"
+              }.`
+        }`;
   return { title: title || location, body: `${from}\n\nSeverity: ${severity}\n\n${block}` };
 }
 
