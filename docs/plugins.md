@@ -2,7 +2,7 @@
 
 A plugin adds GitHub, a tracker, a coding agent, an inference provider, a cloud VM provider, an export or a check to Paws. A new Paws has none, and an admin [installs them](#install-our-plugins). Paws needs at least one coding agent before it can work, and GitHub before it can change code and open pull requests.
 
-A plugin can do anything Paws can, including reading its secrets. Checks, event plugins, tools and pages of the kind `extension` [run in a process of their own](#what-runs-in-its-own-process), so one that gets stuck or crashes doesn't stop Paws. That protects against mistakes, not against a harmful plugin. All other plugins run inside Paws. For a package from npm, Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
+A plugin runs inside Paws and can do anything Paws can, including reading its secrets. For a package from npm, Paws checks that a download matches npm's checksum, but not what the code does. For a file, it can't check who made it either. Only install plugins you trust.
 
 ## Install a plugin
 
@@ -290,7 +290,7 @@ Start Paws with [`PAWS_PLUGINS=off`](configuration.md#environment-variables). No
 
 ## When a plugin keeps Paws from working
 
-Plugins of the kind `extension` run in [their own process](#what-runs-in-its-own-process), so they can't stop Paws. All other kinds run inside the Paws program, and an endless loop in one of them stops everything else. Paws notices this by itself:
+Plugins run inside the Paws program, so an endless loop in one of them stops everything else. Paws notices this by itself:
 
 - If Paws stands still for 30 seconds in one call of a plugin, or while a plugin loads, it starts again without that plugin. Running work goes on as after any restart. The plugin's page says **Turned off by Paws**, with the call and the time. An admin can install a fixed version or select **Turn on again** there. Paws turns it off again if it still loops.
 - If Paws stands still for 60 seconds and can't tell why, it starts again and turns nothing off. This happens when the loop comes after an `await`, or in a timer. If the same plugin was the only one with unfinished work in the last three such stops within a day, Paws turns it off. Until then Doctor names the plugins that had unfinished work.
@@ -316,28 +316,6 @@ Time in which the computer sleeps doesn't count. If Paws can't start itself agai
 2. Run `paws plugin build <folder>`. It writes one file of at most 10 MB, its manifest and the licenses of the libraries in it to the `dist` folder. A library without a license stops the build.
 3. Run `paws plugin check <folder>` to check the result the way Paws does, and [install it from a file](#install-a-plugin-from-a-file) to try it.
 4. Publish the `dist` folder to npm with `npm publish ./dist --access public`. Paws installs public packages only.
-
-### What runs in its own process
-
-Paws starts one process for each plugin of the kind `extension` and calls your functions there. Three rules follow from that:
-
-- Only plain data and files cross between your plugin and Paws: text, numbers, dates, lists, plain objects, `Blob`s and bytes. Paws refuses functions, and an instance of your own class arrives without its methods.
-- Keep nothing in memory that has to last. The process can end at any time, and the next call starts a new one. Use [rows](#keep-data) instead.
-- The process doesn't get Paws' environment variables. Read a secret with `paws.secret()`.
-
-Paws ends the process when it doesn't answer for 10 seconds, for example because of an endless loop, or when it uses more than 1 GB of memory. Every call that was running then fails:
-
-| What was running              | What happens                                                  |
-| ----------------------------- | ------------------------------------------------------------- |
-| A check                       | The work waits, with the reason.                              |
-| An event                      | Paws tries it again later.                                    |
-| A tool that only reads        | The agent learns that the tool failed.                        |
-| A tool or button that changes | It counts as uncertain, and Paws doesn't repeat it.           |
-| A signed message              | The sender gets 503, so most services send it again.          |
-| A helper                      | The run stops, and the row's page says so.                    |
-| `convert`                     | The new version doesn't start, and every row stays as it was. |
-
-Paws and all other plugins go on. If the process ends three times within 10 minutes, Paws turns the plugin off. Its page then says **Turned off by Paws**, with the reason of the last end. An admin can install a fixed version or select **Turn on again** there.
 
 ### Add first-party language support
 
@@ -532,7 +510,7 @@ on: {
 - Return nothing when you are done. Throw to try again later. Return `{ again: false, reason }` when trying again can't help. Admins see the reason on the plugin's page.
 - One try may take 60 seconds, and Paws tries up to 5 times. Pass `paws.signal` on, so your work stops in time. The signal also comes when Paws stops. The event then arrives again after the start, and that costs no try.
 - An event can arrive more than once, and in another order. `meta.id` is the same each time, so use it, or a finding's `key`, to do things once.
-- Work that runs for 10 seconds without an `await` [ends your plugin's process](#what-runs-in-its-own-process), and Paws tries the event again later.
+- Long work without an `await` stops all of Paws, also other plugins. After 30 seconds [Paws turns the plugin off](#when-a-plugin-keeps-paws-from-working).
 - When `truncated` is set on a review, some findings are missing. Don't treat a missing finding as solved.
 
 ### Take signed messages
