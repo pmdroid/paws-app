@@ -52,6 +52,17 @@ export function issueProblems(id: string, definition: Doors): string[] {
   return [];
 }
 
+/* Security: The repositories that a flow names bind the issue too, not only its steps. Null when the flow may work there. */
+export function elsewhere(
+  id: string,
+  { repositories }: Pick<FlowShape, "repositories">,
+  repository: string | null,
+): string | null {
+  if (!repositories.length || repositories.some((one) => same(one, repository))) return null;
+  const where = repository ? `is in ${repository}` : "has no repository";
+  return `The workflow ${id} is only for ${repositories.join(", ")}, and this issue ${where}. Change the issue or the workflow and hand it over again.`;
+}
+
 export function pickFlow(flows: readonly Flow[], issue: Issue): Picked {
   const fitting = flows.flatMap((flow) => {
     if (flow.repositories && !flow.repositories.some((one) => same(one, issue.repository)))

@@ -25,6 +25,8 @@ The files lie in the folder `workflows` of `.paws`, or in a folder below it with
 
 Only a `default.yaml` can take issues without a label. When two flows fit equally, such as two files for two labels that are both on the issue, nothing starts and the issue says why. Take one label off and hand it over again. Two teams that share a repository can each have a `default.yaml` when it says which issues are theirs: `with: { from: Checkout }` names a team or a project in your tracker.
 
+With `repositories: [acme/shop]` a file works only for issues of these repositories. When it fits an issue of another one, nothing starts and the issue says why.
+
 The page of the issue shows its flow, why it took it and what it waits for. A label that changes later doesn't change the flow of an issue that already has one.
 
 ## The default for every issue
