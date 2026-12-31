@@ -2,6 +2,7 @@ import {
   getEvidenceSteps,
   getVisualReviewMarkSteps,
   getWorkItemSteps,
+  uploadedEvidenceUrlSteps,
   type Q,
   type Db,
   itemVisibleWith,
@@ -46,6 +47,14 @@ export async function handleEvidenceRequest(
   if (evidence === null) return notFound();
   const item = await store.run((q) => getWorkItemSteps(q, evidence.itemId));
   if (item === null || !itemVisibleWith(item, options.sessionIds)) return notFound();
+  if ("copyDeletedAt" in evidence && evidence.copyDeletedAt)
+    return Response.json(
+      {
+        error: "Paws deleted its copy. The file is on the pull request.",
+        url: await store.run((q) => uploadedEvidenceUrlSteps(q, id)),
+      },
+      { status: 410, headers: PRIVATE },
+    );
   const size = evidence.sizeBytes;
   const headers: Record<string, string> = {
     ...PRIVATE,

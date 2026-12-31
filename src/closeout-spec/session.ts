@@ -44,12 +44,7 @@ import {
   runRulecheck,
   type RulecheckResult,
 } from "./run/rulecheck";
-import {
-  countEvidence,
-  evidenceRequest,
-  previewRequest,
-  VISUAL_REVIEW_HINT,
-} from "./evaluate/evaluate";
+import { countEvidence, evidenceRequest, previewRequest } from "./evaluate/evaluate";
 import { publishedAtHead } from "./published";
 import { withSince } from "./since";
 import type {
@@ -1219,13 +1214,8 @@ function statusOf(state: ItemMemory | undefined, max: number | null): string {
   return "missing";
 }
 
-/* Why: `pending` means the files are published and a visual review in Paws comes after this turn,
- * so the check does not hold the agent back. The session has no approvals; Paws Closeout judges
- * them.
- */
 function evidenceStatus(item: ResolvedEvidence, published: readonly PublishedEvidence[]): string {
-  if (countEvidence(item, published) < item.minimum) return "missing";
-  return item.approval === "human" ? "pending" : "passed";
+  return countEvidence(item, published) < item.minimum ? "missing" : "passed";
 }
 
 function runnable(state: ItemMemory | undefined, max: number | null): boolean {
@@ -1416,9 +1406,6 @@ async function runId(
   if (item.kind === "preview") return `${id} runs nothing. ${item.hint}`;
   if (item.evidence) {
     const found = countEvidence(item.evidence, prepared.published);
-    if (found >= item.evidence.minimum && item.evidence.approval === "human") {
-      return `${id} has ${found} published. ${VISUAL_REVIEW_HINT}`;
-    }
     if (found >= item.evidence.minimum) return `${id} passed. ${found} published.`;
     return `${id} runs nothing. It needs ${item.evidence.minimum - found} more of: ${item.evidence.media.join(", ")}. ${evidenceRequest(item.evidence)}`;
   }

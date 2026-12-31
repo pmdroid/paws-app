@@ -102,7 +102,6 @@ import { openSplitFeedback, selectSplitDraft } from "./issue-split";
 import { syncSplitFeedback } from "./issue-split-feedback";
 import { clickVisualReviewAsk, submitVisualReviewAsk } from "./visual-review-ask";
 import { createDeadDeliveryRetry } from "./dead-delivery-retry";
-import { createReviewDraw } from "./review-draw";
 import type { RunEvidenceSource } from "./evidence";
 import {
   initializeWorkspaceAccess,
@@ -175,7 +174,6 @@ livePoll(() => {
 const executionControls = createExecutionControls(reload);
 const mcpStartRequest = createMcpStartRequest(reload);
 const deadDeliveryRetry = createDeadDeliveryRetry(reload);
-const reviewDraw = createReviewDraw(reload);
 const issueBrowser = lazyPage(() => import("./issue-browser"));
 const pageRenderer = lazyPage(() => import("./render"));
 const runnerPage = lazyPage(async () =>
@@ -1203,8 +1201,6 @@ function paint(): void {
   if (startRequestRoot) void mcpStartRequest.mount(startRequestRoot, currentEngine(), source());
   const deadRoot = document.querySelector<HTMLElement>("#dead-deliveries");
   if (deadRoot) deadDeliveryRetry.mount(deadRoot, currentEngine(), source());
-  const drawRoot = document.querySelector<HTMLElement>("#review-draw");
-  if (drawRoot) reviewDraw.mount(drawRoot, data, currentEngine(), source());
   const runnerRoot = document.querySelector<HTMLElement>("#runner-settings");
   if (runnerRoot && model.route.view === "runners")
     runnerPage.value?.mount(runnerRoot, currentEngine(), source(), model.route.id);

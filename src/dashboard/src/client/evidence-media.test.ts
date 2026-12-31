@@ -83,6 +83,19 @@ test("a report is a link to its file, with no picture and no player", () => {
   expect(html).not.toMatch(/<(img|video)|data-evidence-open=/);
 });
 
+test("a copy that Paws deleted is never loaded, and its tile leads to the page of the file", () => {
+  const gone: StatusEvidence = {
+    ...shot("gone", "Idle runner card", PUBLISHED[0]!),
+    upload: { id: "up-1", state: "confirmed", url: "https://files.example/1", error: null },
+    copyDeletedAt: PUBLISHED[1]!,
+  };
+  const tile = galleryHtml([gone], new Map(), null);
+  expect(tile).toContain("On the pull request");
+  expect(tile).toContain(`href="${evidencePageHref("gone")}"`);
+  expect(tile).toContain("https://files.example/1");
+  expect(tile).not.toMatch(/<(img|video)|data-evidence-open=|\/api\/evidence\//);
+});
+
 test("a screen published once has no Earlier versions fold", () => {
   const html = galleryHtml(
     [shot("only", "Idle runner card · desktop", PUBLISHED[0]!)],
@@ -232,6 +245,17 @@ test("the evidence checklist keeps personal marks across files and resets on wor
       "/api/evidence/report",
     ]);
     expect(document.querySelector("#evidence-player :is(img, video)")).toBeNull();
+    const url = "https://files.example/1";
+    open({
+      ...one,
+      upload: { id: "up-1", state: "confirmed", url, error: null },
+      copyDeletedAt: PUBLISHED[1]!,
+    });
+    expect(document.querySelector("#evidence-player")?.textContent).toContain(
+      "Paws deleted its copy on",
+    );
+    expect(document.querySelector("#evidence-player a")?.getAttribute("href")).toBe(url);
+    expect(document.querySelector("#evidence-player :is(img, video), a[download]")).toBeNull();
   } finally {
     setWorkspaceReader(previous, standalone);
     for (const [key, value] of saved) globals[key] = value;

@@ -298,7 +298,6 @@ export interface StatusVisualReviewCarry {
   approvalId: string;
   approvedBy: string;
   approvedAt: string;
-  match: "identical" | "similar";
 }
 
 export interface StatusMergeQueue {
@@ -2093,6 +2092,7 @@ export interface StatusEvidence {
   publisher: string;
   verdict?: VerdictDecision;
   upload?: StatusEvidenceUpload;
+  copyDeletedAt?: string;
 }
 
 export class DashboardContractError extends Error {
@@ -2503,6 +2503,9 @@ function readEvidence(input: unknown, path: string): StatusEvidence {
       ? {}
       : { verdict: oneOf(string(body, "verdict", path), VERDICT_DECISIONS, `${path}.verdict`) }),
     ...(body.upload === undefined ? {} : { upload: readUpload(body.upload, `${path}.upload`) }),
+    ...(body.copyDeletedAt === undefined
+      ? {}
+      : { copyDeletedAt: dateString(body, "copyDeletedAt", path) }),
   };
 }
 
@@ -2776,7 +2779,6 @@ function readVisualReview(input: unknown, path: string): StatusVisualReview {
               approvalId: text(carry, "approvalId", where),
               approvedBy: text(carry, "approvedBy", where),
               approvedAt: dateString(carry, "approvedAt", where),
-              match: oneOf(string(carry, "match", where), CARRY_MATCHES, `${where}.match`),
             };
           }),
         }),
@@ -2814,8 +2816,6 @@ function readApproval(input: unknown, path: string): NonNullable<StatusVisualRev
     }),
   };
 }
-
-const CARRY_MATCHES = ["identical", "similar"] as const;
 
 function readMergeQueue(input: unknown, path: string): StatusMergeQueue {
   const body = object(input, path);

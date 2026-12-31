@@ -1750,14 +1750,6 @@ a.visual-review-frame[data-review-video] {
     display: none;
   }
 }
-.visual-review-earlier {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 .visual-review-stop {
   position: relative;
 }

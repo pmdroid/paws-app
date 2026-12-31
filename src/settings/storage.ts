@@ -1,6 +1,12 @@
 import { send, readBody, ContractBodyError } from "../http-contract";
 import { resourceContracts as routes } from "./resources";
-import { closeoutLogRetentionDays, saveCloseoutLogRetentionDays, type Db } from "../db";
+import {
+  closeoutLogRetentionDays,
+  deletesUploadedEvidence,
+  saveCloseoutLogRetentionDays,
+  saveDeletesUploadedEvidence,
+  type Db,
+} from "../db";
 import { journalCaught } from "../journal";
 import {
   checkRunnerStorageSettings,
@@ -27,6 +33,8 @@ export type StorageSettingsOptions = {
 };
 
 const MAX_RETENTION_DAYS = 3650;
+const validRetentionDays = (days: unknown) =>
+  Number.isInteger(days) && (days as number) >= 0 && (days as number) <= MAX_RETENTION_DAYS;
 
 export async function handleStorageSettingsRequest(
   request: Request,
@@ -55,7 +63,10 @@ export async function handleStorageSettingsRequest(
   }
   const retention = async () =>
     options.store
-      ? { closeoutLogRetentionDays: await closeoutLogRetentionDays(options.store) }
+      ? {
+          closeoutLogRetentionDays: await closeoutLogRetentionDays(options.store),
+          deleteUploadedEvidence: await deletesUploadedEvidence(options.store),
+        }
       : {};
   if (method === "GET") return send(op, 200, { ...before, ...(await retention()) });
   if (!sameToken(request.headers.get("x-paws-csrf"), options.csrfToken))
@@ -76,19 +87,25 @@ export async function handleStorageSettingsRequest(
     journalCaught(error, "storage.handleStorageSettingsRequest.body", null);
     return send(op, 400, { error: "Expected a JSON body of at most 128 KiB" });
   }
-  const { closeoutLogRetentionDays: days, ...storage } =
-    method === "PUT" && body !== null && typeof body === "object"
-      ? (body as Record<string, unknown>)
-      : { closeoutLogRetentionDays: undefined };
-  if (days !== undefined) {
-    if (!options.store) return send(op, 404, { error: "Closeout log retention is not available" });
-    if (!Number.isInteger(days) || (days as number) < 0 || (days as number) > MAX_RETENTION_DAYS)
+  const {
+    closeoutLogRetentionDays: days,
+    deleteUploadedEvidence: deleteUploaded,
+    ...storage
+  }: Record<string, unknown> = method === "PUT" && body !== null && typeof body === "object"
+    ? { ...body }
+    : {};
+  const kept = days !== undefined || deleteUploaded !== undefined;
+  if (kept) {
+    if (!options.store) return send(op, 404, { error: "Retention settings are not available" });
+    if (deleteUploaded !== undefined && typeof deleteUploaded !== "boolean")
+      return send(op, 400, { error: "deleteUploadedEvidence must be true or false." });
+    if (days !== undefined && !validRetentionDays(days))
       return send(op, 400, {
         error: `closeoutLogRetentionDays must be a whole number from 0 to ${MAX_RETENTION_DAYS}.`,
       });
     body = storage;
   }
-  const retentionOnly = days !== undefined && Object.keys(storage).length === 0;
+  const retentionOnly = kept && Object.keys(storage).length === 0;
   let refusal: string | null = null;
   let restartRequired = false;
   try {
@@ -111,6 +128,22 @@ export async function handleStorageSettingsRequest(
       await options.audit(
         "settings.storage",
         `Set Closeout log retention: ${days === 0 ? "keep forever" : `${days} days`}`,
+      );
+    }
+    if (
+      typeof deleteUploaded === "boolean" &&
+      deleteUploaded !== (await deletesUploadedEvidence(options.store!))
+    ) {
+      await saveDeletesUploadedEvidence(
+        options.store!,
+        deleteUploaded,
+        (options.now ?? Date.now)(),
+      );
+      await options.audit(
+        "settings.storage",
+        deleteUploaded
+          ? "Delete copies that are on the pull request: on"
+          : "Delete copies that are on the pull request: off",
       );
     }
     if (refusal !== null && (body as { kind?: unknown }).kind === "local")

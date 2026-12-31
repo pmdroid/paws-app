@@ -328,6 +328,31 @@ describePglite((connect) => {
 });
 
 describePglite((connect) => {
+  test("deleting copies that are on the pull request is off until an admin turns it on", async () => {
+    const { db: store, close } = await connect();
+    cleanup.push(close);
+    expect((await call(send("GET"), { store })).body.deleteUploadedEvidence).toBe(false);
+    const put = (value: unknown, more = {}) =>
+      call(send("PUT", { deleteUploadedEvidence: value }), { store, ...more });
+    expect((await put(true, { role: "member" })).status).toBe(403);
+    for (const value of ["true", 1, null]) expect((await put(value)).status).toBe(400);
+    expect((await call(send("GET"), { store })).body.deleteUploadedEvidence).toBe(false);
+    expect(audits).toEqual([]);
+
+    expect(await put(true)).toMatchObject({
+      status: 200,
+      body: { source: "default", deleteUploadedEvidence: true, closeoutLogRetentionDays: 14 },
+    });
+    expect((await put(true)).status).toBe(200);
+    expect((await put(false)).body.deleteUploadedEvidence).toBe(false);
+    expect(audits).toEqual([
+      "settings.storage: Delete copies that are on the pull request: on",
+      "settings.storage: Delete copies that are on the pull request: off",
+    ]);
+  });
+});
+
+describePglite((connect) => {
   test("invalid storage keeps retention; env-set storage is refused while retention saves", async () => {
     const { db: store, close } = await connect();
     cleanup.push(close);

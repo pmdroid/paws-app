@@ -1,0 +1,1 @@
+ALTER TABLE "evidence" ADD COLUMN "copy_deleted_at" bigint;

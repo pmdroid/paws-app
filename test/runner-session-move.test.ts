@@ -771,7 +771,10 @@ test("a held start shows its step with an unchanged since and leaves no row howe
     });
   const branch = `refs/heads/${(await getWorkItem(db, record.id))!.branchName}`;
   let refuse!: (error: Error) => void;
-  context.refs.set(branch, new Promise<string>((_, reject) => (refuse = reject)));
+  const held = new Promise<string>((_, reject) => (refuse = reject));
+  // Why: The start may be refused before the backend has read the held ref.
+  held.catch(() => {});
+  context.refs.set(branch, held);
   const refused = turn();
   const preparing = await waitFor(async () => {
     const found = await context.phase(record.id);

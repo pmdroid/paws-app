@@ -124,7 +124,21 @@ export function mediaSummary(kind: EvidenceKind, info: MediaInfo | undefined): s
   return measure ? `${kindLabel(kind)} ${measure}` : kindLabel(kind);
 }
 
+const uploadedHref = ({ upload }: StatusEvidence): string | null =>
+  upload?.url && /^https?:\/\//.test(upload.url) ? upload.url : null;
+
+/* Why: Paws has no copy of this file any more, so nothing may try to load it from Paws. */
+export function deletedCopyNote(evidence: StatusEvidence): string {
+  if (!evidence.copyDeletedAt) return "";
+  const href = uploadedHref(evidence);
+  const place = href
+    ? `<a href="${esc(href)}" target="_blank" rel="noreferrer">on the pull request</a>`
+    : "on the pull request";
+  return `<p class="evidence-note">Paws deleted its copy on ${esc(new Date(evidence.copyDeletedAt).toLocaleDateString())}. The file is ${place}.</p>`;
+}
+
 export function thumbnailMedia(evidence: StatusEvidence, engineUrl: string | null): string {
+  if (evidence.copyDeletedAt) return `${icon(KINDS[evidence.kind].image)}On the pull request`;
   const src = esc(evidenceFileUrl(evidence.id, engineUrl));
   const fit = "block h-full w-full object-cover";
   if (evidence.kind === "image")
@@ -163,12 +177,14 @@ const UPLOADS: Record<StatusEvidenceUpload["state"], [ItemState, string]> = {
   uncertain: ["needs_human", "Upload uncertain"],
 };
 
-export function uploadStatus({ upload }: StatusEvidence): string {
+export function uploadStatus(evidence: StatusEvidence): string {
+  const { upload } = evidence;
   if (!upload) return "";
   const [state, label] = UPLOADS[upload.state];
   const glyph = statusGlyph({ state, label });
-  if (upload.url && /^https?:\/\//.test(upload.url))
-    return `<a href="${esc(upload.url)}" target="_blank" rel="noreferrer" title="In a private repository, only people with access to it can open this link.">${glyph}</a>`;
+  const href = uploadedHref(evidence);
+  if (href)
+    return `<a href="${esc(href)}" target="_blank" rel="noreferrer" title="In a private repository, only people with access to it can open this link.">${glyph}</a>`;
   const retry =
     upload.state === "failed"
       ? ` <button type="button" class="evidence-copy" data-action="evidence-upload-retry" data-upload="${esc(upload.id)}">Try again</button>`
@@ -282,6 +298,9 @@ export function renderEvidencePage(
     return `<button type="button" data-proof-filter="${id}" aria-pressed="${id === "all"}"${count ? "" : " disabled"}>${label}<span>${count}</span></button>`;
   }).join("");
   const issue = esc(routeHref({ view: "issues", id: evidence.itemId }));
+  const download = evidence.copyDeletedAt
+    ? ""
+    : `<a class="line ml-auto" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">${icon(Download)}Download</a>`;
   const title = (file: StatusEvidence) => esc(file.displayName.replace(/\.\w+$/, ""));
   const related = files
     .map((file) => {
@@ -305,7 +324,7 @@ export function renderEvidencePage(
   ${heading("Evidence", evidence.itemId + " · " + page.project.repo, `<a ${actionStyle("outline")} data-issue-link href="${issue}">${icon(ArrowLeft)}Back to issue</a>`)}
   <div class="ov-top"><div class="line ov-tabs">${tabs}</div><small data-review-count role="status"></small></div>
   <div class="proof-body"><div>
-   <div class="line proof-head"><h2>${title(evidence)}</h2><a class="line ml-auto" href="${esc(evidenceFileUrl(evidence.id, engineUrl))}" download="${esc(evidence.displayName)}">${icon(Download)}Download</a></div>
+   <div class="line proof-head"><h2>${title(evidence)}</h2>${download}</div>
    <details id="proof-details" class="proof-details"><summary>File details</summary><div class="evidence-status">${facts.map((fact) => `<span>${fact}</span>`).join("")}</div>${uploadProblem(evidence)}<p>Published by ${esc(evidence.publisher)} from ${esc(page.project.repo)}. Anyone signed in to Paws with access to that repository can see it.</p>
    <div class="line"><button ${actionStyle("outline")} type="button" data-action="evidence-copy" data-evidence="${esc(evidence.id)}">Copy link</button><a ${actionStyle("outline")} href="${esc(closeoutOutputHref(evidence))}">Closeout output</a></div></details>
    <figure class="proof-media"><div id="evidence-player" data-evidence="${esc(evidence.id)}"></div></figure>

@@ -13,6 +13,7 @@ const storage = {
   hasSessionToken: false,
   sources: { bucket: { source: "environment", variable: "BUCKET" } },
   closeoutLogRetentionDays: 5,
+  deleteUploadedEvidence: true,
   restartRequired: true,
 };
 const home = {

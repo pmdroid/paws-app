@@ -29,6 +29,7 @@ export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { keepLeftForLaterSteps } from "./left-for-later";
 export { POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS } from "./policy-block";
 export { HAND_MERGE_SWEEP_JOB, HAND_MERGE_SWEEP_MS } from "./hand-merges";
+export { UPLOADED_COPIES_EVERY_MS, UPLOADED_COPIES_JOB } from "./uploaded-copies";
 
 export { closeClosedIssueTasks, issueClosedResponse } from "./issue-closed";
 export { createRepositoryGit } from "./repository-git";
