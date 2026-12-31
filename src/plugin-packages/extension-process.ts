@@ -60,6 +60,8 @@ export type PluginProcess = Readonly<{
   retire(): void;
 }>;
 
+const CHANNEL_CLOSED = "ERR_IPC_CHANNEL_CLOSED";
+
 /* Why: The memory of a plugin that never answers is known only from outside. */
 function memoryOf(pid: number): number | null {
   if (process.platform !== "linux") return null;
@@ -104,7 +106,6 @@ export async function startPluginProcess(options: {
     const loaded = Promise.withResolvers<Extract<FromPlugin, { kind: "loaded" }>>();
     loaded.promise.catch(() => undefined);
     let ended = false;
-    let connected = true;
     let unanswered = 0;
     const end = (reason: string | null) => {
       if (ended) return;
@@ -126,7 +127,13 @@ export async function startPluginProcess(options: {
     };
     // Why: Between its last word and its exit a process hears nothing. The exit then answers every call.
     const send = (message: ToPlugin) => {
-      if (connected && !ended) child.send(message);
+      if (ended) return;
+      try {
+        child.send(message);
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === CHANNEL_CLOSED))
+          throw error;
+      }
     };
     const asked = async (of: Extract<FromPlugin, { kind: "ask" }>) => {
       const { ask, target, args } = of;
@@ -173,9 +180,6 @@ export async function startPluginProcess(options: {
           if (message.kind === "threw") waiting?.reject(errorOf(message.error));
           else waiting?.resolve(unpack(message.value));
         }
-      },
-      onDisconnect() {
-        connected = false;
       },
       onExit(_child, exitCode, signal) {
         open.delete(child);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { startPluginProcess, type PluginProcess } from "../src/plugin-packages/extension-process";
 import { PluginProcessEnded, type Extension } from "../src/plugins";
 
@@ -191,6 +191,25 @@ describe("a plugin's own process", () => {
       "It ended on its own (exit code 1).",
       "It used more than 0.25 GB of memory.",
     ]);
+  });
+
+  test("a message to a process that just hung up is dropped", async () => {
+    const spawn = spyOn(Bun, "spawn");
+    try {
+      const { plugin } = await start(`check: { async run() { await new Promise(() => {}); } }`);
+      const child = spawn.mock.results[0]!.value as ReturnType<typeof Bun.spawn>;
+      const stop = new AbortController();
+      const stopped = failure(plugin.check.run({ signal: stop.signal }));
+      const other = failure(plugin.check.run({}));
+      await Bun.sleep(20);
+      // Why: Bun reports the closed channel only after this turn, and the abort is sent within it.
+      child.disconnect();
+      stop.abort();
+      expect((await stopped)?.message).toBe("Plugin call interrupted.");
+      expect(await other).toBeInstanceOf(PluginProcessEnded);
+    } finally {
+      spawn.mockRestore();
+    }
   });
 
   test("a forgotten promise that fails doesn't end the plugin", async () => {
