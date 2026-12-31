@@ -25,7 +25,7 @@ const MERGE_OUTCOME_MAX_POLL_MS = 5 * 60_000;
 export const MERGE_BACKSTOP_POLL_MS = 15 * 60_000;
 export const MERGE_CI_ASK_AFTER_MS = MERGE_WAITS.ci.deadlineAfter!;
 export const GITHUB_QUEUE_WAIT_MS = MERGE_WAITS.github_queue.deadlineAfter!;
-export const GITHUB_REVIEW_POLL_MS = 15 * 60_000;
+
 export const UNREADABLE_REVIEW = "Could not read the pull request's reviews.";
 export type GitHubQueueWatch = {
   queued: boolean;

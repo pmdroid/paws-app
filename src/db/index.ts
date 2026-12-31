@@ -28,8 +28,8 @@ export * from "./health";
 export * from "./loop";
 export * from "./instances";
 export * from "./loops";
-export { createRunWaker, idleBackstopMs, listenForNotify, wakeRunWatches } from "./notify";
-export { PG_MIGRATIONS_FOLDER, migrationTags } from "./migrate";
+export { createRunWaker, wakeRunWatches } from "./notify";
+export { PG_MIGRATIONS_FOLDER } from "./migrate";
 export * from "./repositories";
 export * from "./local-repositories";
 export * from "./local-acceptance";
@@ -59,7 +59,6 @@ export {
   observeDb,
   postgresDb,
   type Db,
-  type PgOrm,
   type Q,
   syncSteps,
   type Steps,
@@ -171,7 +170,6 @@ export * from "./agent-account-name";
 export * from "./run-fallback";
 export * from "./intake";
 export * from "./paws-keys";
-export * from "./item-reconciliation";
 export * from "./item-dependencies";
 export * from "./work-groups";
 export * from "./runner-work";

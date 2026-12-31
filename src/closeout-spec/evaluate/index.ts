@@ -6,7 +6,5 @@ export {
   CLOSEOUT_REFERENCE_VERSION,
   PAWS_CLOSEOUT_NAME,
   PAWS_CLOSEOUT_VERSION,
-  producerTrusted,
-  trustedProducers,
 } from "./trust";
-export type { EvaluateTrust, TrustedProducer } from "./trust";
+export type { EvaluateTrust } from "./trust";

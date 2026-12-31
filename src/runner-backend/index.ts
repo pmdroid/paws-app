@@ -3709,7 +3709,7 @@ export type StoredCheckpoint = {
 };
 
 export { fastForwardToBranchTip, fetchRunnerCandidate, restartCandidateFrom } from "./candidate";
-export { recordRunnerCheckpoint } from "./checkpoint";
+
 export {
   ensureStartOnRemote,
   ensureStoredStartOnGitHub,
@@ -3719,8 +3719,6 @@ export {
 } from "./start-commit";
 
 export { remoteCommandsGoneSteps } from "./released";
-
-export { createRemoteCheckpoint } from "./checkpoint";
 
 const HANDOVER_FAILURE_STEP = {
   commit: "commit its work in progress",
@@ -3788,7 +3786,6 @@ async function hiddenCheckpoint(
     await git(["--git-dir", mirror, "update-ref", "-d", ref]).catch(() => undefined);
   }
 }
-export { syncSteps } from "./sync-steps";
 
 const TOOL_ANSWER_SERIALIZED_LIMIT = 65_000;
 
@@ -3804,7 +3801,7 @@ function toolAnswerText(text: string): string {
   }
   return end === text.length ? text : text.slice(0, end);
 }
-export { publishBundleHandler, type PublishReceipt, type RunScope } from "./publish-bundle";
+export { publishBundleHandler, type PublishReceipt } from "./publish-bundle";
 
 function routeFields(
   route: NonNullable<RunAgentOptions["closeoutRoute"]>,

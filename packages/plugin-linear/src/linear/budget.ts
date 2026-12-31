@@ -367,18 +367,6 @@ export function rateLimitFrom(
   return new LinearRateLimitError(delayMs, budget, ran?.endpoint ?? null);
 }
 
-export function budgetHoldMs(budget: LinearRateBudget | null, now: number): number {
-  if (budget === null) return 0;
-  const requestsBlocked = budget.requestsRemaining === 0;
-  const complexityBlocked = budget.complexityRemaining === 0;
-  if (!requestsBlocked && !complexityBlocked) return 0;
-  const reset = requestsBlocked
-    ? (budget.requestsResetMs ?? budget.complexityResetMs)
-    : (budget.complexityResetMs ?? budget.requestsResetMs);
-  if (reset === null) return 15_000;
-  return Math.max(0, reset - now);
-}
-
 function bodyIsRateLimited(json: unknown): boolean {
   if (!isRecord(json) || !Array.isArray(json["errors"])) return false;
   return json["errors"].some((error) => {

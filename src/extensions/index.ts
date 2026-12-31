@@ -38,7 +38,7 @@ export { bounded } from "./bounded";
 export { createHelperRunner } from "./helper-run";
 export { PLUGIN_HELPER_JOB, startHelperRun, type HelperStop } from "./helper-start";
 export { createPluginIssues } from "./issues";
-export type { CreateIssue, OwnExtensions, Owner, Place } from "./own";
+export type { CreateIssue, OwnExtensions, Owner } from "./own";
 export type { RequestPlugin, SignedInRequests } from "./signed-in";
 export type { OwnEvent } from "./own-events";
 

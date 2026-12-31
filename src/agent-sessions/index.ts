@@ -18,14 +18,8 @@ export {
   type AgentSessionFinish,
   type AgentSessionRead,
 } from "./schema";
-export {
-  createAgentSessions,
-  AgentSessionRefusedError,
-  type AgentSessions,
-  type AgentSessionSnapshot,
-} from "./store";
+export { createAgentSessions, AgentSessionRefusedError } from "./store";
 export { createAgentSessionsHttp } from "./http";
-export { RunFileStorageError as AgentSessionStorageError } from "../run-files";
 
 export type AgentSessionObjects = RunFileObjects;
 export const AGENT_SESSION_KEY_FILE = RUN_FILE_KINDS.agent_session.keyFile;

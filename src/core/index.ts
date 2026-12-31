@@ -28,7 +28,6 @@ export { fixesLine, publishedPullRequestBody, pullRequestBody } from "./change-t
 export { isIssueKey, isClosingLine, LINEAR_PROVIDER, type IssueRef } from "./identity";
 export {
   closesIssue,
-  PAWS_KEY_MAX,
   PAWS_KEY_PREFIX,
   pawsKey,
   pawsKeyPrefixCandidates,

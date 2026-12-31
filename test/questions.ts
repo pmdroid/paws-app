@@ -13,7 +13,6 @@ import {
   type QuestionReply,
   type StoredQuestion,
 } from "../src/questions";
-import { suggestDecisionsSteps } from "../src/decisions";
 
 type AskArgs = Parameters<typeof askSteps> extends [unknown, unknown, ...infer Rest] ? Rest : never;
 
@@ -55,8 +54,4 @@ type CancelArgs =
 
 export function cancelItemQuestionsPg(db: Db, ...args: CancelArgs) {
   return db.transaction((q) => cancelItemQuestionsSteps(q, ...args));
-}
-
-export function suggestDecisionsPg(db: Db, questionId: string, text: string) {
-  return db.run((q) => suggestDecisionsSteps(q, questionId, text));
 }

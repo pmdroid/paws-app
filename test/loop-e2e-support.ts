@@ -115,14 +115,6 @@ export const checksOnPush =
     return result;
   };
 
-export type DemoSeed = {
-  parent: { title: string; description: string };
-  children: Array<{ slug: string; title: string; blockedBy: string[] }>;
-};
-
-export const REBASE_INSTRUCTION =
-  "The pull request no longer rebases cleanly onto main. Paws already fetched main into origin/main in your checkout. First squash this branch to one commit: note its commit subjects and Co-authored-by trailers, run `git reset --soft $(git merge-base HEAD origin/main)`, and commit once with the pull request title as the subject, the original subjects in the body and each distinct trailer kept once. Then rebase it onto origin/main without fetching again and without a merge commit, resolve every conflict so the change still does what the issue asks, and run the checks again.";
-
 export function afterPullRequest(summaries: readonly string[]): string[] {
   return summaries.slice(summaries.findIndex((line) => line.endsWith(": publishing")) + 1);
 }
@@ -713,70 +705,6 @@ export async function commitOnMain(bare: string, content: string, file = "ok.txt
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-export const EXPORT_P1: Finding = {
-  severity: "P1",
-  location: "src/export.ts",
-  explanation: "export drops every row",
-  evidence: "the seeded test fails until the fix lands",
-};
-
-export function demoScript(input: {
-  purpose: string;
-  itemId: string;
-  worktree: string;
-  prompt: string;
-}): FakeScript {
-  if (input.purpose === "review") {
-    const unfixed = !existsSync(path.join(input.worktree, "fixed.txt"));
-    return /^ENG-2(-|$)/.test(input.itemId) && unfixed
-      ? { steps: reviewReporting([EXPORT_P1]) }
-      : emptyReview();
-  }
-  if (input.purpose === "fix") {
-    return {
-      steps: [
-        { type: "fs_write", path: path.join(input.worktree, "fixed.txt"), content: "fixed\n" },
-        writeOk(input.worktree),
-        { type: "end", stopReason: "end_turn" },
-      ],
-    };
-  }
-  if (/^ENG-4(-|$)/.test(input.itemId)) {
-    if (input.prompt.includes("Handoff from the previous session.")) {
-      return {
-        steps: [
-          {
-            type: "fs_write",
-            path: path.join(input.worktree, "archived.txt"),
-            content: "yes\n",
-          },
-          { type: "end", stopReason: "end_turn" },
-        ],
-      };
-    }
-    return {
-      steps: [
-        {
-          type: "ask_team",
-          question: "Include archived rows?",
-          options: ["yes", "no"],
-        },
-        { type: "end", stopReason: "end_turn" },
-      ],
-    };
-  }
-  return {
-    steps: [
-      {
-        type: "fs_write",
-        path: path.join(input.worktree, `${input.itemId}.txt`),
-        content: "done\n",
-      },
-      { type: "end", stopReason: "end_turn" },
-    ],
-  };
 }
 
 export function scriptFor(input: {

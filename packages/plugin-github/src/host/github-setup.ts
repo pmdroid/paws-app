@@ -39,4 +39,3 @@ export function createGitHubSetupCalls(http: typeof fetch = fetch) {
       createGitHubInstallationCheck({ fetch: http, resolve }),
   };
 }
-export type GitHubSetupCalls = ReturnType<typeof createGitHubSetupCalls>;

@@ -69,4 +69,3 @@ export function liveAgents(
     refresh,
   };
 }
-export type LiveAgents = ReturnType<typeof liveAgents>;

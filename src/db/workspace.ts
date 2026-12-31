@@ -115,13 +115,6 @@ export async function standaloneWorkspace(store: Db): Promise<WorkspaceRecord | 
   return store.run((q) => standaloneWorkspaceSteps(q));
 }
 
-export async function workspaceForOrganization(
-  store: Db,
-  organizationId: string,
-): Promise<WorkspaceRecord | null> {
-  return store.run((q) => workspaceForOrganizationSteps(q, organizationId));
-}
-
 type WorkspaceUserInput = { id: string; linearUserId: string; name: string; email: string };
 
 export function* putWorkspaceUserSteps(q: Q, input: WorkspaceUserInput) {

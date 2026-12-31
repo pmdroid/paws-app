@@ -4,17 +4,8 @@ import type { PlacementRefusalCode, ProviderRoute, Q, Steps } from "../db";
 import type { RunnerProfile, RunnerResult, RunnerHelperResult } from "../runner-protocol";
 
 export { accountLimitClearedSteps, capacityWaitReadySteps } from "./fit";
-export { quotaSignal, type QuotaSignal } from "../core";
-export {
-  BINDING_REASON_TEXT,
-  bindingReadinessSteps,
-  classifyAgentFailure,
-  quotaOnlyRefusal,
-  type AgentFailure,
-  type AgentFailureKind,
-  type BindingReadiness,
-  type BindingUnavailableReason,
-} from "./account-health";
+
+export { bindingReadinessSteps, classifyAgentFailure, quotaOnlyRefusal } from "./account-health";
 
 export type PlacementPurpose = "prepare" | "work" | "helper";
 
@@ -170,9 +161,7 @@ export {
   MODEL_PROBE_FAILURE_STREAK,
   modelProbeFailuresSteps,
   modelProbeSaves,
-  runnerModelCatalogSteps,
   resolveRunnerAccountSteps,
-  type AccountRefusal,
 } from "./fit";
 export { createRunnerHostRefusals } from "./host-refusals";
 

@@ -1,9 +1,9 @@
 export { createFakeCloseoutGate } from "./fake";
 export type { FakeCloseoutGate } from "./fake";
 export { awaitsVisualReview, createCloseoutGate } from "./gate";
-export type { CloseoutDecision, CloseoutGate, CloseoutRunInput, CloseoutVerdict } from "./gate";
+export type { CloseoutGate, CloseoutRunInput, CloseoutVerdict } from "./gate";
 export type { CloseoutGateOptions } from "./gate";
-export type { VerdictRecorder } from "./report";
+
 export { writeVerdictReport } from "./report";
 export type { Reviewer, ReviewRequest, ReviewResult } from "./reviewer";
 export {
@@ -12,24 +12,21 @@ export {
   PolicyFetchError,
   readReviewRounds,
   reviewRecordsAt,
-  taskReviewRecords,
   runCloseoutGate,
   snapshotRetryBaseline,
   storedReviewFindings,
 } from "./run";
-export { bugClass, summarizeReviewRounds, UNCLASSIFIED } from "./rounds";
-export type { OpenFinding, ReviewRoundSummary, ReviewRounds } from "./rounds";
+export { bugClass } from "./rounds";
+export type { ReviewRounds } from "./rounds";
 export {
-  CloseoutResultMissingError,
   loggedSessionCloseout,
-  missingResultReason,
   readSessionCloseout,
   readTaskSessionCloseout,
   sessionCloseoutPath,
   sessionCloseoutResult,
   writeSessionCloseout,
 } from "./session-report";
-export type { EvaluateInput, Evaluation, GateInput } from "./run";
+export type { Evaluation } from "./run";
 export {
   formatEvidenceSummary,
   formatFixFeedback,
@@ -41,7 +38,6 @@ export {
   reviewFindingText,
 } from "./summary";
 export type {
-  GateOutcome,
   GateResult,
   RuleApproval,
   ReviewFindings,

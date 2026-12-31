@@ -28,10 +28,6 @@ export function workspaceDispatchPg(
   return dispatch(db, { ...options, admission: workspaceAdmission(db) });
 }
 
-export function joinFakeWorkspacePg(db: Db, delegationId: string): Promise<void> {
-  return db.run((q) => joinFakeWorkspaceSteps(q, delegationId, false));
-}
-
 const open = (q: Q) => notInArray(q.t.workItem.state, ["completed", "merged", "cancelled"]);
 
 const present = (q: Q) =>

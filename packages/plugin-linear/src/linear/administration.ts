@@ -169,18 +169,6 @@ export function parseLinearIssueClosed(event: AcceptedLinearEvent): LinearIssueC
   };
 }
 
-export type LinearIssueProjectChange = {
-  issueId: string;
-  organizationId: string;
-  project: { id: string; name: string | null } | null;
-};
-
-export type LinearIssueLabelsChange = {
-  issueId: string;
-  organizationId: string;
-  labels: string[];
-};
-
 function polledIssueClosed(event: AcceptedLinearEvent): LinearIssueClosed | null {
   if (event.issueId === null) return null;
   let payload: unknown;

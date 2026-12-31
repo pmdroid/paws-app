@@ -33,7 +33,7 @@ import { git } from "./git";
 import { assertSafeSegment, runDir } from "./paths";
 import { sandboxedLaunch, writeSandboxed } from "./sandbox";
 import { resolveAdapter, type AgentRole } from "./adapters";
-import { startAskTeamBridge, type AskTeamBridge, type AskTeamHook } from "./ask-team";
+import { startAskTeamBridge, type AskTeamBridge } from "./ask-team";
 import { installCloseoutStopHook, prepareAgentTurn } from "./closeout-hook";
 import { AUTH_REQUIRED_MESSAGE, isAuthRequired, KEY_REFUSED_MESSAGE, summarizeAuth } from "./auth";
 import { sessionModel, selectSessionProfile, providerFor, standardWindowNotice } from "./model";
@@ -1084,8 +1084,6 @@ function baseResult(
     ...fields,
   };
 }
-
-export type { AskTeamHook };
 
 function leftoverMessage(reason: "error" | "prompt_complete"): string {
   const why = {
