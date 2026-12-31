@@ -4566,11 +4566,11 @@ export class Orchestrator {
         const acceptedHead = this.storedCandidates()
           ? acceptedRef
           : (await git(["-C", worktree, "rev-parse", acceptedRef])).trim();
-        if (
-          verdict.result?.decision?.items.some((check) => check.kind === "verify") &&
-          acceptedHead !== verdict.result.decision.head
-        )
-          throw new Error("The candidate changed after verification");
+        // Invariant: A commit that came while the checks ran gets a Closeout of its own.
+        if (acceptedHead !== (verdict.result?.head || head)) {
+          this.verifyingStops.set(item.id, "Another commit came while the checks ran");
+          return;
+        }
         const review = await this.acceptedReview(item, acceptedHead).catch((error: unknown) => {
           journalCaught(error, "orchestrator.acceptedReview", item.id);
           return undefined;

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { and, eq, isNull } from "drizzle-orm";
-import { runAgent } from "../src/acp";
+import { candidateRef, git, mirrorPath, runAgent } from "../src/acp";
 import { RUNNER_LEASE_GRACE_MS } from "../src/runner-protocol";
 import { FakeClock, JOB_KIND, PawsShutdown, type Clock } from "../src/core";
 import {
@@ -44,7 +44,7 @@ import {
 } from "../src/closeout";
 import { type CandidateIdentity } from "../src/closeout-spec";
 import { createFakeGitHub } from "../packages/plugin-github/src/github";
-import { type AgentLaunch } from "../src/loop";
+import { itemPathId, type AgentLaunch } from "../src/loop";
 import { checkCloseout } from "./closeout-liveness";
 import { copySeededRepo, githubClient, unownedGitExec } from "./e2e-harness";
 import { seed } from "./pglite-fixtures";
@@ -255,6 +255,30 @@ test("a successful re-verify after one Closeout fault reaches the merge queue an
       ),
     ).toEqual([]);
   } finally {
+    await f.close();
+  }
+}, 90_000);
+
+test("a commit that comes while the checks of the one before run is not accepted with them", async () => {
+  const f = await verifyingWithHeldGate({ remote: true });
+  try {
+    const item = (await listWorkItems(f.db))[0]!;
+    const checked = f.gate.runs[0]!.headSha;
+    const mirror = mirrorPath(f.paws, "pmdroid", "paws-demo");
+    const ref = candidateRef(itemPathId(item));
+    const who = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+    const later = ["commit-tree", `${checked}^{tree}`, "-p", checked, "-m", "Later"];
+    const sha = (await git(["-C", mirror, ...who, ...later])).trim();
+    await git(["-C", mirror, "update-ref", ref, sha]);
+    f.release();
+    await f.turn;
+    expect(await getWorkItem(f.db, item.id)).toMatchObject({
+      ...{ state: "verifying", acceptedHead: null },
+    });
+    expect(await closeoutFaultJobs(f.db)).toHaveLength(1);
+  } finally {
+    f.release();
+    await f.turn;
     await f.close();
   }
 }, 90_000);
