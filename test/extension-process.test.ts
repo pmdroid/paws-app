@@ -196,12 +196,18 @@ describe("a plugin's own process", () => {
   test("a message to a process that just hung up is dropped", async () => {
     const spawn = spyOn(Bun, "spawn");
     try {
-      const { plugin } = await start(`check: { async run() { await new Promise(() => {}); } }`);
+      const { plugin } = await start(
+        `check: { async run(paws) { await paws.arrived(); await new Promise(() => {}); } }`,
+      );
       const child = spawn.mock.results[0]!.value as ReturnType<typeof Bun.spawn>;
       const stop = new AbortController();
-      const stopped = failure(plugin.check.run({ signal: stop.signal }));
-      const other = failure(plugin.check.run({}));
-      await Bun.sleep(20);
+      const first = Promise.withResolvers<void>();
+      const second = Promise.withResolvers<void>();
+      const stopped = failure(
+        plugin.check.run({ signal: stop.signal, arrived: () => first.resolve() }),
+      );
+      const other = failure(plugin.check.run({ arrived: () => second.resolve() }));
+      await Promise.all([first.promise, second.promise]);
       // Why: Bun reports the closed channel only after this turn, and the abort is sent within it.
       child.disconnect();
       stop.abort();
