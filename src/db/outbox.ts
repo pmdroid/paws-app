@@ -98,7 +98,7 @@ const PROGRESS_SQL = (row: string) =>
     AND ${row}.op = 'activity'
     AND COALESCE(${jsonText(`${row}.payload`, "kind")},'') IN ('thought','action'))`;
 
-export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop" | "status";
+export type OutboxDelivery = "ordered" | "progress" | "critical" | "terminal" | "stop";
 
 export type NewOutbox = {
   deduplicateThought?: boolean;
@@ -318,7 +318,7 @@ export function* claimOutboxHeadsSteps(q: Q, options: OutboxClaimOptions) {
   const heads = sql`WITH ranked AS (
        SELECT o.id, ROW_NUMBER() OVER (
          PARTITION BY o.target, COALESCE('key:' || o.ordering_key, 'row:' || o.id)
-         ORDER BY CASE WHEN o.target='linear' AND o.delivery_kind IN ('terminal','status') THEN 5 ELSE o.priority END, o.id
+         ORDER BY CASE WHEN o.target='linear' AND o.delivery_kind='terminal' THEN 5 ELSE o.priority END, o.id
        ) AS position
        FROM outbox o
        LEFT JOIN outbox_session_fence f ON f.target = o.target AND f.ordering_key = o.ordering_key
@@ -1219,8 +1219,7 @@ function* repeatedThoughtSteps(q: Q, row: NewOutbox, generation: number) {
 
 function deliveryKind(row: NewOutbox): OutboxDelivery {
   if (row.target !== "linear") return "ordered";
-  const payload = row.payload as { kind?: string; stateType?: string } | undefined;
-  if (row.op === "status") return payload?.stateType === "completed" ? "status" : "progress";
+  const payload = row.payload as { kind?: string } | undefined;
   if (row.op === "activity") {
     return payload?.kind === "response" || payload?.kind === "error" ? "terminal" : "progress";
   }
@@ -1228,15 +1227,7 @@ function deliveryKind(row: NewOutbox): OutboxDelivery {
 }
 
 function deliveryPriority(kind: OutboxDelivery): number {
-  return kind === "stop"
-    ? -1
-    : kind === "terminal"
-      ? 0
-      : kind === "critical"
-        ? 1
-        : kind === "status"
-          ? 3
-          : 5;
+  return kind === "stop" ? -1 : kind === "terminal" ? 0 : kind === "critical" ? 1 : 5;
 }
 
 function* lockFenceSteps(q: Q, target: OutboxTarget, orderingKey: string) {

@@ -324,10 +324,6 @@ describe("persisted Stop fences", () => {
       if (await context.isCurrent()) calls.push(row.idempotencyKey);
     });
     await dispatcher.tick();
-    const completed = await enqueue("completed-status", {
-      op: "status",
-      payload: { linearIssueId: "done", stateType: "completed" },
-    });
     await enqueue("critical", { delivery: "critical" });
     const generation = await stopOutboxSession(db, "linear", "A", clock.now());
     expect(await stopOutboxSession(db, "linear", "A", clock.now() + 1)).toBe(generation);
@@ -349,11 +345,6 @@ describe("persisted Stop fences", () => {
     await flush(dispatcher);
     expect(calls).toEqual(["other", `stop:A:${generation}`]);
     expect((await db.run((q) => getOutboxSteps(q, stale)))?.status).toBe("dropped");
-    expect((await db.run((q) => getOutboxSteps(q, completed)))?.payload).toEqual({
-      linearIssueId: "done",
-      stateType: "completed",
-    });
-    expect((await db.run((q) => getOutboxSteps(q, completed)))?.status).toBe("dropped");
   });
 
   test("restart retains Stop and an accepted new generation fences old callbacks", async () => {
