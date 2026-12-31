@@ -53,6 +53,8 @@ A check verifies finished work. It runs once a repository names it in its [Close
 
 Claude, Codex and OpenCode only come from our own packages, `@pmdroid/paws-plugin-claude`, `-codex` and `-opencode`. The package gives Paws the agent's models and usage, and names the program that each new issue VM installs. When Paws names agents under **Needs its own package**, one button installs the packages of all the agents you have accounts for. Another plugin can still choose a similar label, so check the package name before you install it.
 
+A plugin that needs others shows **Works with** at the top of its page, and its page opens right after you install it. Each line has the one step that is left, such as **Install**, **Turn on**, **Add** or **Test**. **Add** fills in the entry on the other plugin's page, and you check and save it there. Skip a line that you don't need. You can bring it back later. Only admins see the list.
+
 ## Find a plugin and its settings
 
 **Workspace › Plugins** lists every installed plugin with its version, state and health, grouped by the job it does: trackers and code, agents and models, checks, machines, tools and secrets, and reports. Select a name to open the plugin's page. The settings search also finds a plugin by the name of a setting or by its help text.
@@ -839,6 +841,28 @@ export const definition = definePlugin({
 - For a cost export, Paws answers the buttons `check` and `run` itself, and shows the latest runs. The plugin declares the setting `enabled`, which turns the daily export on. With the setting `days`, `run` exports that many days, up to yesterday.
 - `copy` shows an address of this Paws with a **Copy** button to admins. Its `id` is `webhook-url` or `callback-url`.
 - `hosts` has exact names, without `*`. A link needs `https`, and so does the page that a `connect` button opens.
+
+### Name the plugins that belong with yours
+
+`worksWith` in the definition lists up to 12 plugins that yours works with. An admin sees them as a checklist on your plugin's page, also right after the installation. Paws reads the list from the package, so it shows even while your plugin is off or can't start.
+
+```ts
+worksWith: [
+  { with: "background-helpers", label: "Background helpers", for: "They read the tickets." },
+  {
+    with: "agent-tool:mcp",
+    label: "Logs",
+    for: "Helpers look up errors there. Save a read-only key.",
+    optional: true,
+    entry: {
+      value: { id: "logs", url: "https://logs.example.com/mcp", tools: [], roles: ["helper"] },
+      must: { roles: ["helper"] },
+    },
+  },
+],
+```
+
+`with` is the kind and ID of the other plugin. `entry.value` is what **Add** fills into the list on that plugin's page, and its `id` finds the entry again. `entry.must` names what a saved entry still has to hold, so an admin can change everything else. Paws adds, saves and turns on nothing by itself. An entry can't hold a secret: a field such as `token` or `api_key` fails the build. Say in `for` which key to save.
 
 ### Let your tracker create issues
 

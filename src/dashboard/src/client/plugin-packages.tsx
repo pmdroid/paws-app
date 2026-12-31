@@ -2,7 +2,7 @@ import { SettingsHelp } from "./ui/settings-help";
 import { createPortal } from "react-dom";
 import { personalSignIn } from "./settings-pages";
 import { workspaceReader, localWorkspace } from "./workspace-identity";
-import { routeHref } from "./route";
+import { routeHref, routePath } from "./route";
 import { ArrowRight, ArrowLeft, PackagePlus } from "lucide-react";
 import type { ViewStatus } from "./issue-tracker";
 import { eventLabel, pluginState } from "./plugin-state";
@@ -145,11 +145,13 @@ function agentsHint(agents: readonly Offered[], canInstall: boolean): string {
 type Summary = (status: ViewStatus | null) => void;
 function PluginPackages({
   engine,
+  open,
   summary,
   aside,
   actions,
 }: {
   engine: string;
+  open: (path: string) => void;
   summary?: Summary | undefined;
   aside: Element | null;
   actions: Element | null;
@@ -198,19 +200,22 @@ function PluginPackages({
   // Why: The list keeps its place and its last content while its answer fails, and the install form still works.
   const loadList = async () => {
     try {
-      setSettings(await pluginSettingsRequest(engine, "GET"));
+      const next: PluginSettingsListing = await pluginSettingsRequest(engine, "GET");
+      setSettings(next);
       setListError("");
+      return next;
     } catch (caught) {
       journalCaught(caught, "plugin-packages.settings", null);
       setListError(caught instanceof Error ? caught.message : "Try again.");
     }
+    return;
   };
-  const load = async (): Promise<PluginListing> => {
+  const load = async () => {
     const list = loadList();
     try {
       const next: PluginListing = await request("GET");
       setData(next);
-      return next;
+      return { plugins: next.plugins, pages: (await list)?.entries };
     } finally {
       await list;
     }
@@ -274,7 +279,12 @@ function PluginPackages({
         setName("");
         setVersion("");
       }
-      const { plugins } = await load();
+      const isNew = wanted.length === 1 && !isInstalled(wanted[0]!);
+      const { plugins, pages } = await load();
+      // Why: A plugin that needs others shows what is left to set up, so its page opens at once.
+      const page = isNew && pages?.find((entry) => entry.package === wanted[0]!.package);
+      if (done.length === 1 && page && page.worksWith?.length)
+        return open(routePath({ view: "workspace", page: "plugins", plugin: page.id }));
       if (unchanged.length > 0) setNote(`${unchanged.join(", ")} is up to date.`);
       if (done.length === 0) return;
       const installed = done.join(", ");
@@ -495,7 +505,7 @@ function PluginPackages({
             variant="neutral"
             size="sm"
             type="button"
-            onClick={() => void run("Loading plugins…", loadList)}
+            onClick={() => void run("Loading plugins…", async () => void (await loadList()))}
           >
             Try again
           </Button>
@@ -815,13 +825,19 @@ function PluginPackages({
   );
 }
 
-export function mountPluginPackages(root: HTMLElement, engine: string, summary?: Summary) {
+export function mountPluginPackages(
+  root: HTMLElement,
+  engine: string,
+  open: (path: string) => void,
+  summary?: Summary,
+) {
   renderMarkup(
     root,
     <PluginPackages
       actions={root.closest(".workspace-detail")?.querySelector("#settings-head-actions") ?? null}
       aside={root.closest(".ws-layout")?.querySelector("[data-ws-summary]") ?? null}
       engine={engine}
+      open={open}
       summary={summary}
       key={workspaceReader()}
     />,

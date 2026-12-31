@@ -14,6 +14,7 @@ export type PluginSummary = {
   reason?: string;
   runningVersion?: string | null;
   defaultProvider?: DefaultProvider;
+  worksWith?: readonly object[];
 };
 export type WorkspaceSwitches = {
   revision: number;

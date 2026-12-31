@@ -42,10 +42,11 @@ export function partsOf({ kind, check, events, agent, data, page, helper, needs 
 }
 
 function definitionOf(manifest: PluginManifest, ownSettings: boolean): PluginDefinition {
-  const { kind, id, apiVersion, version, needs, hosts } = manifest;
+  const { kind, id, apiVersion, version, needs, hosts, worksWith } = manifest;
   const definition = {
     ...{ kind, name: id, apiVersion, implementationVersion: version, needs },
     ...(hosts ? { hosts } : {}),
+    ...(worksWith ? { worksWith } : {}),
   };
   const settings = manifest.settings as PluginSettingsDeclaration | undefined;
   if (!settings || ownSettings) return definition;

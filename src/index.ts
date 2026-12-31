@@ -7,6 +7,7 @@ import {
   readInstallationPlugin,
 } from "./settings";
 import { createExtensions, createPluginIssues, PLUGIN_HELPER_JOB } from "./extensions";
+import { helperReady } from "./helper-models";
 import {
   createIssueVmBootstrap,
   canCreateIssueVmSteps,
@@ -2490,6 +2491,8 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
               ...(options?.pluginChecks ?? []),
             ]);
           },
+          helpersReady: (workspaceId) => helperReady(store, workspaceId),
+          entryTools: (...input) => extensions.entryTools(...input),
           vmKeyChanged: (provider) => vmProviderChecks.runVmProviderCheck(provider),
           saved: async (id) => {
             doctorCache.forget();

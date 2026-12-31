@@ -171,6 +171,8 @@ export const bind = z.strictObject({
   secret: z.string().optional(),
 });
 export const check = z.strictObject({ id: z.string() });
+/* Why: Skips a line of a plugin's checklist, or brings it back. */
+export const skip = z.strictObject({ id: z.string(), line: z.string(), skipped: z.boolean() });
 
 const record = z.record(z.string(), z.unknown());
 
@@ -246,6 +248,22 @@ const row = z.object({
   checkAgain: flag.optional(),
 });
 const repository = form.extend({ rows: row.array() });
+const workLine = z.object({
+  key: text,
+  with: text,
+  label: text,
+  for: text,
+  optional: flag,
+  skipped: flag,
+  state: z.enum([
+    ...(["install", "restart", "turn_on", "open", "helpers"] as const),
+    ...(["add", "change", "unfit", "key", "test", "ready"] as const),
+  ]),
+  text: text.optional(),
+  /* Security: The page fills in the entry from here, never from its address. */
+  add: z.object({ list: text, value: values }).optional(),
+});
+export type WorkLine = z.infer<typeof workLine>;
 const entry = identity.extend({
   version: text,
   package: text.optional(),
@@ -287,6 +305,7 @@ const entry = identity.extend({
     .optional(),
   member: member.optional(),
   repository: repository.optional(),
+  worksWith: workLine.array().optional(),
 });
 const switches = z.object({
   revision: number,
@@ -377,9 +396,9 @@ export const pluginContracts = {
     method: "PUT",
     path: pluginPath,
     summary: "Save plugin settings or switch a plugin on or off",
-    request: z.union([PluginSwitch, PluginChanges, save]),
+    request: z.union([PluginSwitch, PluginChanges, skip, save]),
     responses: {
-      200: z.union([changed, switched]),
+      200: z.union([changed, switched, saved]),
       ...pluginErrors,
       403: statusError,
       409: statusError,

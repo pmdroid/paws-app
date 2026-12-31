@@ -252,7 +252,7 @@ const HOLDS: Readonly<Record<string, readonly string[]>> = {
   "The extension": ["definition", "check", "on", "agent", "data", "page", "helper"],
   "Its definition": [
     ...["kind", "name", "apiVersion", "implementationVersion", "needs"],
-    ...["configSchema", "settings", "hosts"],
+    ...["configSchema", "settings", "hosts", "worksWith"],
   ],
   "Its check": ["run"],
   "Its agent part": ["tools", "skills"],

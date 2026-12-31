@@ -90,6 +90,7 @@ async function freeSkills(
   });
 }
 
+type EntryTools = import("../settings").EntryTools;
 const digest = (settings: unknown) =>
   createHash("sha256").update(JSON.stringify(settings)).digest("hex");
 const failure = { text: "That tool is not available.", isError: true };
@@ -249,6 +250,20 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], own
       }
       return { state: facts.every((r) => r.text === "Ready") ? "working" : "limited", facts };
     });
+  }
+  /* Invariant: What the last "Test and refresh tools" found for this entry as it is saved now. */
+  async function entryTools(workspaceId: string, id: string, entry: string): Promise<EntryTools> {
+    const p = byId.get(id);
+    const values = p && "tools" in p ? await settings(workspaceId, p) : null;
+    const server = settingEntries(p?.definition.settings, values ?? {})?.find(
+      (one) => one.id === entry,
+    );
+    if (!server) return "untested";
+    const saved = await readSetting(store, catalogKey(workspaceId, id, server));
+    const state = JSON.parse(saved ?? "null") as { digest: string; tools: unknown[] | null } | null;
+    if (state?.digest !== digest(server)) return "untested";
+    if (state.tools === null) return "unavailable";
+    return state.tools.length ? "ready" : "none";
   }
   async function enabledTools(workspaceId: string) {
     const enabled = new Map<string, Enabled>();
@@ -564,6 +579,7 @@ function extensionsOf(store: Db, dir: string, plugins: readonly Extension[], own
   }
   return {
     checks: healthChecks,
+    entryTools,
     forRun,
     forHelper,
     inspectRepository,
@@ -594,6 +610,7 @@ export function createExtensions(
   return {
     own,
     runHelper,
+    entryTools: (...input: Parameters<Running["entryTools"]>) => current.entryTools(...input),
     get checks() {
       return current.checks;
     },
