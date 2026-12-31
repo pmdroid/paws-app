@@ -1,23 +1,39 @@
-import { isTerminalWorkItemState } from "../core";
+import { isTerminalWorkItemState, repositoryIdOf } from "../core";
 import {
+  applyWorkCommandSteps,
   applyWorkItemEventSteps,
   approveProposedWorkSteps,
+  carriedAcceptForSteps,
   claimProposedWorkSteps,
   getConfirmedRemoteMergeSteps,
   getItemCandidateSteps,
+  getItemPullRequestSteps,
+  getWorkItemRepositorySteps,
   getWorkItemSteps,
   listWorkGroupChildrenSteps,
   mergeExecutionSteps,
   openFlowSteps,
+  outsideOriginSteps,
   pullExecutionSteps,
+  wakeMergeCallSteps,
   workStartSteps,
   type Q,
   type Steps,
   type WorkflowStepRow,
   type WorkItemRecord,
 } from "../db";
-import { BLOCK, blockOf, issueWork, MOST_TEXT } from "../issue-flows";
-import type { Merged, Work } from "../plugins";
+import {
+  after,
+  begunWork,
+  BLOCK,
+  blockOf,
+  commitOf,
+  hasHold,
+  issueWork,
+  MOST_TEXT,
+  sameWorkSteps,
+} from "../issue-flows";
+import type { Merged, Passed, Work } from "../plugins";
 import { reviseWorkSteps, startWorkSteps, type StartRefusal } from "../work-start";
 import type { z } from "zod";
 import { decidersOf, personRefusalSteps } from "./access";
@@ -26,15 +42,17 @@ import { list } from "./definition";
 import type { Run } from "./runner";
 
 /* Why: The work of the issue keeps the machine, the tries, the limits and the costs of its four steps. Each step says where
- * the work is, so a commit that goes back opens the steps behind it again.
+ * the work is and for which commit, so a commit that goes back opens the steps behind it again.
  */
-export const [IMPLEMENT, , , MERGE] = BLOCK;
+export const [IMPLEMENT, CLOSEOUT, PULL, MERGE] = BLOCK;
 export const MERGED = "merged";
 const LIMIT_MS = 2 * 60_000;
 const NOT_MERGED = "Nothing was merged.";
+const PASSED_BY = "The work ended before this step did.";
 
 type Plan = z.output<typeof Work.schema>;
 type Landed = z.output<typeof Merged.schema>;
+type Commit = z.output<typeof Passed.schema>;
 export type MergedInput = Readonly<{ run: string; step: string; itemId: string }>;
 
 const withRows = (run: Run, rows: Readonly<Record<string, Partial<WorkflowStepRow>>>): Run => ({
@@ -71,60 +89,148 @@ export function* landedSteps(q: Q, item: WorkItemRecord): Steps<Landed | null> {
 type Block = NonNullable<ReturnType<typeof blockOf>>;
 const blockOfRun = (run: Run) => (run.itemId === null ? null : blockOf(run.definition));
 
-/* Invariant: The step of the block that the work is at. Null while nobody works on it. */
-const atStep = (run: Run, { implement, closeout, pull, merge }: Block) =>
-  [implement, closeout, pull, merge].find((id) => {
-    const { state, execution } = run.steps[id]!;
-    return state === "running" && !execution;
-  }) ?? null;
+const others = (run: Run, block: Block, ids: readonly string[]) => {
+  const own = Object.values(block);
+  return ids.filter((id) => !own.includes(id)).map((id) => [id, run.steps[id]!] as const);
+};
+const reopened = (run: Run, rows: readonly (readonly [string, WorkflowStepRow])[]): Run => ({
+  ...run,
+  steps: {
+    ...run.steps,
+    ...Object.fromEntries(
+      rows.map(([id, { execution }]) => [
+        id,
+        { state: "open", ...(execution ? { execution } : {}) } as const,
+      ]),
+    ),
+  },
+});
 
-const atWork = (run: Run, block: Block, now: string) => {
-  const order = [block.implement, block.closeout, block.pull, block.merge];
-  const at = order.indexOf(now);
-  const stateAt = (index: number) => (index < at ? "done" : index === at ? "running" : "open");
-  return withRows(run, Object.fromEntries(order.map((id, i) => [id, { state: stateAt(i) }])));
+/* Invariant: How far the work is: with the agent, at Closeout, or past it. Null while it is stopped or waits for a person,
+ * because then it stays at its step. */
+const placeOf = ({ state }: WorkItemRecord) => {
+  if (state === "queued" || state === "running") return 0;
+  if (state === "verifying") return 1;
+  return state === "merge_queue" ? 2 : null;
 };
 
-/* Invariant: The pull request has the commit that may merge. */
-function* pullHasCommitSteps(q: Q, itemId: string): Steps<boolean> {
-  const head = (yield* getItemCandidateSteps(q, itemId))?.sha;
-  const [pull, merge] = [
-    yield* pullExecutionSteps(q, itemId),
-    yield* mergeExecutionSteps(q, itemId),
-  ];
-  return (
-    head !== undefined &&
-    ((pull?.input.head === head && pull.result?.outcome === "published") ||
-      merge?.input.head === head)
-  );
+/* Invariant: The commit that Closeout looks at, and then the one that it let pass. */
+function* headSteps(q: Q, item: WorkItemRecord, place: number): Steps<string | null> {
+  const candidate = (yield* getItemCandidateSteps(q, item.id))?.sha ?? null;
+  const { acceptedHead } = item;
+  if (place < 2 || acceptedHead === null) return candidate ?? item.checkpoint?.wipCommit ?? null;
+  if (candidate === null || candidate === acceptedHead) return acceptedHead;
+  /* Security: Nobody's yes is carried over a rebase of work that came from outside, so its steps ask for the new commit. */
+  const carried = (yield* carriedAcceptForSteps(q, item.id, candidate)) === acceptedHead;
+  return carried && (yield* outsideOriginSteps(q, item.id)) !== null ? candidate : acceptedHead;
 }
 
-/* Why: While the work is stopped or waits for a person, it stays at its step. */
-function* stepOfWorkSteps(q: Q, item: WorkItemRecord, block: Block): Steps<string | null> {
-  switch (item.state) {
-    case "queued":
-    case "running":
-      return block.implement;
-    case "verifying":
-      return block.closeout;
-    case "merge_queue":
-      return (yield* pullHasCommitSteps(q, item.id)) ? block.merge : block.pull;
-    default:
-      return null;
-  }
+function* commitSteps(q: Q, item: WorkItemRecord, place: number): Steps<Commit | null> {
+  const commit = yield* headSteps(q, item, place);
+  const at = yield* getWorkItemRepositorySteps(q, item.id);
+  const repository =
+    (at && repositoryIdOf(at)) ?? (yield* workStartSteps(q, item.id))?.repository ?? "";
+  return commit === null ? null : { repository, base: item.checkpoint?.baseSha ?? "", commit };
 }
+
+/* Invariant: What `paws/pull-request` gives, once the pull request has the commit that may merge. */
+function* openedSteps(
+  q: Q,
+  itemId: string,
+  passed: Commit,
+): Steps<(Commit & { link: string }) | null> {
+  const pull = yield* pullExecutionSteps(q, itemId);
+  const merge = yield* mergeExecutionSteps(q, itemId);
+  const heads = [
+    ...(pull?.result?.outcome === "published" ? [pull.input.head] : []),
+    ...(merge ? [merge.input.head] : []),
+  ];
+  for (const head of heads)
+    if (yield* sameWorkSteps(q, itemId, passed.commit, head)) {
+      const link = (yield* getItemPullRequestSteps(q, itemId))?.pullUrl ?? pull?.result?.url ?? "";
+      return { ...passed, link };
+    }
+  return null;
+}
+
+/* Invariant: Called once every step before the pull request is over. */
+export function* startPullSteps(q: Q, run: Run): Steps<Run> {
+  const { closeout, pull } = blockOf(run.definition)!;
+  const passed = run.steps[closeout]!.gives as Commit | undefined;
+  const gives = passed ? yield* openedSteps(q, run.itemId!, passed) : null;
+  return withRows(run, { [pull]: gives ? { state: "done", gives } : { state: "running" } });
+}
+
+/* Security: Whatever was said about another commit doesn't count for this one, also a person's yes. */
+function* atPlaceSteps(
+  q: Q,
+  run: Run,
+  block: Block,
+  item: WorkItemRecord,
+  place: number,
+): Steps<Run> {
+  const { implement, closeout, pull, merge } = block;
+  const found = place > 0 ? yield* commitSteps(q, item, place) : null;
+  const given = (id: string) =>
+    found === null || commitOf(run, id) === found.commit ? {} : { gives: found };
+  const moved =
+    found === null
+      ? null
+      : ([implement, ...(place > 1 ? [closeout] : [])].find(
+          (id) => commitOf(run, id) !== found.commit,
+        ) ?? null);
+  const held = (id: string) =>
+    place > 1 && moved === null && ["running", "done"].includes(run.steps[id]!.state)
+      ? run.steps[id]!.state
+      : ("open" as const);
+  let next = withRows(run, {
+    [implement]: { state: place > 0 ? "done" : "running", ...given(implement) },
+    [closeout]:
+      place > 1
+        ? { state: "done", ...given(closeout) }
+        : { state: place === 1 ? "running" : "open" },
+    [pull]: { state: held(pull) },
+    [merge]: { state: held(merge) },
+  });
+  if (moved !== null)
+    next = reopened(
+      next,
+      others(next, block, after(run.definition, moved)).filter(([, { state }]) => state !== "open"),
+    );
+  if (place < 2)
+    next = reopened(
+      next,
+      others(next, block, after(run.definition, place < 1 ? implement : closeout)).filter(
+        ([, { state }]) => state !== "open" && state !== "done",
+      ),
+    );
+  return next.steps[pull]!.state === "running" ? yield* startPullSteps(q, next) : next;
+}
+
+/* Invariant: What could still have held the work up holds nothing any more. */
+const passedBy = (run: Run, block: Block): Run => {
+  const ended = (id: string, { state }: WorkflowStepRow) =>
+    ["done", "skipped"].includes(state) ||
+    (state === "failed" && run.definition.steps[id]!.optional);
+  const held = others(run, block, Object.keys(run.steps)).filter(
+    ([id, row]) => !ended(id, row) && after(run.definition, id).includes(block.merge),
+  );
+  const next = reopened(run, held);
+  const skipped = { state: "skipped", reason: PASSED_BY } as const;
+  return withRows(next, Object.fromEntries(held.map(([id]) => [id, skipped])));
+};
 
 /* Invariant: Takes in where the work of the issue is, and once how it ended. A failed work can start again, so it ends
  * nothing.
  */
-export function* followItemSteps(q: Q, run: Run, now: number): Steps<Run> {
+export function* followItemSteps(q: Q, run: Run): Steps<Run> {
   const block = blockOfRun(run);
   const item = block && (yield* getWorkItemSteps(q, run.itemId!));
   if (!block || !item) return run;
   const { implement, closeout, pull, merge } = block;
   if (!isTerminalWorkItemState(item.state)) {
-    const at = atStep(run, block) && (yield* stepOfWorkSteps(q, item, block));
-    return at ? atWork(run, block, at) : run;
+    const place = begunWork(run, block) ? placeOf(item) : null;
+    return place === null ? run : yield* atPlaceSteps(q, run, block, item, place);
   }
   const last = run.steps[merge]!;
   if (run.steps[implement]!.state === "skipped" || last.execution || last.state === "done")
@@ -134,20 +240,30 @@ export function* followItemSteps(q: Q, run: Run, now: number): Steps<Run> {
   const worked = { [implement]: { state: "done" }, [closeout]: { state: "done" } } as const;
   if (item.state === "completed") {
     const nothing = { state: "skipped", reason: NOT_MERGED } as const;
-    return withRows(run, { ...worked, [pull]: nothing, [merge]: nothing });
+    return withRows(passedBy(run, block), { ...worked, [pull]: nothing, [merge]: nothing });
   }
+  const passed = yield* commitSteps(q, item, 2);
+  const known = { state: "done", ...(passed ? { gives: passed } : {}) } as const;
   const gives = yield* landedSteps(q, item);
-  const known = gives !== null || !wantsMerge(run, merge);
-  const landed = withRows(run, {
-    ...worked,
-    [pull]: { state: "done" },
-    [merge]: known ? { state: "done", ...(gives ? { gives } : {}) } : { state: "ready" },
+  const link = gives?.link ?? (yield* getItemPullRequestSteps(q, item.id))?.pullUrl ?? "";
+  const tells = gives !== null || !wantsMerge(run, merge);
+  return withRows(passedBy(run, block), {
+    ...{ [implement]: known, [closeout]: known },
+    [pull]: { state: "done", ...(passed ? { gives: { ...passed, link } } : {}) },
+    [merge]: tells ? { state: "done", ...(gives ? { gives } : {}) } : { state: "ready" },
   });
-  return known ? landed : yield* askMergedSteps(q, landed, merge, now);
+}
+
+/* Invariant: While the work isn't over, this only says that the flow lets it merge. */
+export function* startMergeSteps(q: Q, run: Run, now: number): Steps<Run> {
+  const { merge } = blockOf(run.definition)!;
+  const item = yield* getWorkItemSteps(q, run.itemId!);
+  if (item?.state === "merged") return yield* askMergedSteps(q, run, merge, now);
+  return withRows(run, { [merge]: { state: "running" } });
 }
 
 /* Why: Paws can know that a pull request is merged without the commit. The code host is asked only when a step needs it. */
-export function* askMergedSteps(q: Q, run: Run, id: string, now: number): Steps<Run> {
+function* askMergedSteps(q: Q, run: Run, id: string, now: number): Steps<Run> {
   const input: MergedInput = { run: run.id, step: id, itemId: run.itemId! };
   const allowedBy = run.steps[id]!.by ?? null;
   const ask = { kind: MERGED, input, changes: false, allowedBy, limitMs: LIMIT_MS };
@@ -254,19 +370,57 @@ export function* startBlockSteps(q: Q, run: Run, now: number): Steps<Run> {
   return withRows(run, { [implement]: { state: "running" } });
 }
 
-/* Why: "Not now" is an answer about the issue and not only about the run, so the work and its sub-issues close with it. */
+/* Invariant: A step before the merge went a way that doesn't lead to it. */
+export function neverMerges(run: Run): boolean {
+  const block = blockOfRun(run);
+  return (
+    block !== null &&
+    run.steps[block.implement]!.state === "done" &&
+    [block.pull, block.merge].some((id) => run.steps[id]!.state === "skipped")
+  );
+}
+export const withoutMerge = (run: Run): Run => {
+  if (!neverMerges(run)) return run;
+  const { pull, merge } = blockOf(run.definition)!;
+  const skipped = [pull, merge].filter((id) => run.steps[id]!.state === "skipped");
+  return withRows(run, Object.fromEntries(skipped.map((id) => [id, { reason: NOT_MERGED }])));
+};
+
+/* Why: "Not now" is an answer about the issue and not only about the run, so the work and its sub-issues close with it. A no
+ * after the agent began ends the work as Stop does.
+ */
 export function* dropWorkSteps(q: Q, run: Run, now: number): Steps<void> {
   const block = blockOfRun(run);
-  if (!block || run.steps[block.implement]!.state !== "skipped") return;
-  if ((yield* getWorkItemSteps(q, run.itemId!))?.state !== "proposed") return;
-  for (const id of [...(yield* waitingChildrenSteps(q, run.itemId!)), run.itemId!])
+  if (!block) return;
+  const itemId = run.itemId!;
+  const state = (yield* getWorkItemSteps(q, itemId))?.state;
+  if (!state || isTerminalWorkItemState(state)) return;
+  if (neverMerges(run)) {
+    const stop = { type: "stop", itemId, source: "dashboard", requestedAt: now } as const;
+    yield* applyWorkCommandSteps(
+      q,
+      stop,
+      now,
+      `Stopped by the workflow "${run.definition.title}".`,
+    );
+    return;
+  }
+  if (run.steps[block.implement]!.state !== "skipped" || state !== "proposed") return;
+  for (const id of [...(yield* waitingChildrenSteps(q, itemId)), itemId])
     if (yield* claimProposedWorkSteps(q, id))
       yield* applyWorkItemEventSteps(q, id, "cancel", { now });
+}
+
+/* Why: The work may wait for exactly what just happened, or its page says something else now. */
+export function* tellWorkSteps(q: Q, run: Run, now: number): Steps<void> {
+  const block = blockOfRun(run);
+  if (block && hasHold(run.definition, block, "merge"))
+    yield* wakeMergeCallSteps(q, run.itemId!, now);
 }
 
 /* Invariant: Null when a person may stop this run. While Paws works on the issue, the work has its own Stop. */
 export function stopRefusal(run: Run): string | null {
   const block = blockOfRun(run);
-  if (!block || atStep(run, block) === null) return null;
-  return "The agent works on this issue. Stop it on the page of the work.";
+  if (!block || !begunWork(run, block)) return null;
+  return "Paws works on this issue. Stop it on the page of the work.";
 }

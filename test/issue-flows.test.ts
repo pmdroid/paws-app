@@ -639,7 +639,7 @@ describe("how the work ends its flow", () => {
     await world.hand("A-1");
     expect(await world.stop("A-1")).toEqual({
       ...{ kind: "refused" },
-      reason: "The agent works on this issue. Stop it on the page of the work.",
+      reason: "Paws works on this issue. Stop it on the page of the work.",
     });
   });
 
@@ -675,13 +675,14 @@ describe("how the work ends its flow", () => {
     expect((await world.runs()).map(({ itemId }) => itemId)).toHaveLength(2);
   });
 
-  test("the four steps stand in a flow all once, in order and with nothing between", async () => {
+  test("the four steps stand in a flow all once and in order", async () => {
     const world = await open(null);
     const kit = await world.workflows.kitOf("workspace");
     const missing = DEFAULT.replace(/ {2}merge:[\s\S]*$/, "");
     expect(() => readDefinition(kit, missing, "default")).toThrow(BLOCK.join(", "));
     const between = TELLS.replace("takes: { merged: merge }", "takes: { merged: pr }");
-    expect(() => readDefinition(kit, between, "default")).toThrow("it can only follow the merge");
+    expect(() => readDefinition(kit, between, "default")).toThrow("merged needs merged@1");
+    expect(() => readDefinition(kit, flowFile("ask-after"), "ask-after")).not.toThrow();
   });
 });
 

@@ -1,0 +1,18 @@
+title: Ask before the pull request and the merge
+trigger:
+  - use: paws/issue
+    with: { label: ask after }
+steps:
+  implement: { use: paws/implement, takes: { plan: trigger } }
+  closeout: { use: paws/closeout, takes: { change: implement } }
+  ok:
+    use: paws/decision
+    takes: { show: closeout }
+    with: { choices: { go: Open the pull request, no: Stop here } }
+  pr: { use: paws/pull-request, when: ok.go, takes: { passed: closeout } }
+  land:
+    use: paws/decision
+    takes: { show: pr }
+    with: { choices: { go: Merge it, no: Stop here } }
+  merge: { use: paws/merge, when: land.go, takes: { pull: pr } }
+  after: { use: test/after, takes: { merged: merge } }

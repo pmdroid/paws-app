@@ -104,6 +104,7 @@ import {
   type MergeStep,
   type SerialMergeStep,
 } from "./step";
+import { FlowHolds, flowMergeWait, flowStays, flowWait } from "./flow-wait";
 import { githubQueueWatch } from "./wait";
 
 export type MergePublication = MergePull & {
@@ -318,6 +319,7 @@ export async function advanceMerge(
   try {
     return await advance(store, input, caps);
   } catch (error) {
+    if (error instanceof FlowHolds) return heldByFlow(store, input.itemId, caps, error);
     if (!(error instanceof RiskRulesMoved)) throw error;
     return {
       kind: "wait",
@@ -329,10 +331,28 @@ export async function advanceMerge(
   }
 }
 
+async function heldByFlow(
+  store: Db,
+  itemId: string,
+  caps: MergeCapabilities,
+  { gate, message }: FlowHolds,
+): Promise<MergeStep> {
+  const item = await store.run((q) => getWorkItemSteps(q, itemId));
+  if (!item) return { kind: "obsolete" };
+  const wait = await flowWait({ store, item, caps }, gate);
+  return { kind: "wait", ...(wait ?? { reason: "flow", queued: true, flow: gate, message }) };
+}
+
 /* Security: Runs right before a merge call, in the transaction that starts its execution. */
-async function riskRulesStay(caps: MergeCapabilities, published: MergePublication) {
+async function mayStillMerge(
+  caps: MergeCapabilities,
+  published: MergePublication,
+  itemId: string,
+  head: string,
+) {
   const same = await caps.sameRiskRules?.(published);
   return function* (q: Q): Steps<void> {
+    yield* flowStays(itemId, { at: "merge", head })(q);
     if (same && !(yield* same(q))) throw new RiskRulesMoved();
   };
 }
@@ -378,10 +398,17 @@ async function advance(
   if (held) return held;
   const waiting = await dependencyWait(store, item, caps, gates.feedback ? undefined : gates);
   if (waiting) return waiting;
+  const passed = item.acceptedHead;
+  const hold = passed === null ? null : await flowWait(merge, { at: "pull", head: passed });
+  if (hold) return { kind: "wait", ...hold };
   const early = reviewOnly ? null : await reviewBeforePublish(merge, caps, payload);
   if (early) return early;
   const published = await caps.publish(item);
   if ("kind" in published) return published;
+  // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
+  const entered = githubQueueWatch(payload)?.queued === true;
+  const asks = entered ? null : await flowMergeWait(merge, published);
+  if (asks) return asks;
   const riskApproval = await caps.riskApproval(item, published);
   // Invariant: Work added through MCP, and work made from it, merges only at a head a person approved: a head the lane rebased, or any other head the pull request moved to, reads its own approval and never inherits this one.
   const exactHeadOnly = (await store.run((q) => outsideOriginSteps(q, item.id))) !== null;
@@ -389,8 +416,6 @@ async function advance(
   const { repository, pull } = published;
   const { voice } = caps;
   const mergeSettings = await caps.settings(item, published.signal);
-  // Invariant: Paws never rebases a pull request that is in GitHub's queue, also when it can't read the rules now.
-  const entered = githubQueueWatch(payload)?.queued === true;
   if (!reviewOnly && (entered || (await baseHasMergeQueue(store, published, caps.now())))) {
     const accepted = await acceptedCommit(store, item.id, published.head);
     const mayMerge = riskApproval !== "missing" && accepted;
@@ -411,7 +436,7 @@ async function advance(
       merge,
       payload,
       published,
-      await riskRulesStay(caps, published),
+      await mayStillMerge(caps, published, item.id, published.head),
       baseQueueCache(store, published, () => caps.now()),
     );
     if (handed !== "no_queue") {
@@ -543,7 +568,7 @@ async function advance(
         if (!(await mergeHeld(merge))) manualReady = { base: facts.base, head };
         return { merged: false, outcome: "blocked", branch: facts.branch, base: facts.base, head };
       }
-      const rulesStay = await riskRulesStay(caps, published);
+      const mayMerge = await mayStillMerge(caps, published, item.id, head);
       const act = actHere(store, caps, (q) =>
         askDeliverySteps(
           q,
@@ -565,7 +590,7 @@ async function advance(
             : {}),
           beforeMergeCall: (expectedHead) =>
             act.begin(function* (q) {
-              yield* rulesStay(q);
+              yield* mayMerge(q);
               yield* voice.status(
                 q,
                 item,

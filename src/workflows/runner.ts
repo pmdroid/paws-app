@@ -16,17 +16,23 @@ import {
   type WorkflowStepRow,
 } from "../db";
 import { errorSummary, storable, storableJson } from "../core";
+import { BLOCK } from "../issue-flows";
 import { Thing, type Event, type Step } from "../plugins";
 import { personRefusalSteps } from "./access";
 import { askStepSteps } from "./ask";
 import {
-  askMergedSteps,
+  CLOSEOUT,
   dropWorkSteps,
   followItemSteps,
   IMPLEMENT,
   MERGE,
+  PULL,
   startBlockSteps,
+  startMergeSteps,
+  startPullSteps,
   stopRefusal,
+  tellWorkSteps,
+  withoutMerge,
 } from "./block";
 import { after, DECISION, FAILED, list, ways, type Definition, type Kit } from "./definition";
 import { settle, stateOf, type RunState } from "./next";
@@ -151,7 +157,9 @@ function* startStep(q: Q, { kit, now }: With, run: Run, id: string): Steps<Run> 
   const row = run.steps[id]!;
   if (use === DECISION) return put(run, id, { ...row, state: "asking" });
   if (use === IMPLEMENT) return yield* startBlockSteps(q, run, now);
-  if (use === MERGE) return yield* askMergedSteps(q, run, id, now);
+  if (use === CLOSEOUT) return put(run, id, { ...row, state: "running" });
+  if (use === PULL) return yield* startPullSteps(q, run);
+  if (use === MERGE) return yield* startMergeSteps(q, run, now);
   if (!step)
     return put(run, id, {
       ...row,
@@ -173,34 +181,46 @@ function* startStep(q: Q, { kit, now }: With, run: Run, id: string): Steps<Run> 
   return put(run, id, { ...row, state: "running", execution });
 }
 
+const FREE = new Set<string>([DECISION, ...BLOCK]);
+const isAt = (run: Run, id: string, execution: string) =>
+  run.steps[id]!.state === "running" && run.steps[id]!.execution === execution;
+
 /* Invariant: Called with the lock of the run. Takes in what ended and starts what can start, as often as anybody likes. */
 function* moveSteps(q: Q, context: With, was: Run, changed: Run): Steps<Run> {
   const waiting = Object.values(changed.steps).flatMap(({ state, execution }) =>
     state === "running" && execution ? [execution] : [],
   );
   const came = new Map((yield* executionsSteps(q, waiting)).map((one) => [one.id, one]));
-  let run = yield* followItemSteps(q, changed, context.now);
+  let run = yield* followItemSteps(q, changed);
   if (run.closed) {
     yield* endWorkflowRunSteps(q, was, run.closed, "The work was cancelled.", context.now);
     return run;
   }
-  for (const [id, { state, execution }] of Object.entries(changed.steps))
-    if (state === "running" && execution)
+  for (const [id, { execution }] of Object.entries(changed.steps))
+    if (execution && isAt(changed, id, execution) && isAt(run, id, execution))
       run = put(run, id, ending(context.kit, run, id, came.get(execution)));
   for (;;) {
     const now = settle(run.definition, run.steps);
     const steps = Object.entries(run.steps).map(([id, row]) => [id, { ...row, ...now[id] }]);
     run = { ...run, steps: Object.fromEntries(steps) };
     const all = Object.entries(run.steps);
-    const full = all.filter(([, row]) => row.state === "running").length >= SIDE_BY_SIDE;
+    const full =
+      all.filter(([, row]) => row.state === "running" && row.execution).length >= SIDE_BY_SIDE;
     const [next] = all.find(
-      ([id, row]) => row.state === "ready" && !(full && run.definition.steps[id]!.use !== DECISION),
+      ([id, row]) => row.state === "ready" && !(full && !FREE.has(run.definition.steps[id]!.use)),
     ) ?? [null];
     if (next === null) break;
     run = yield* startStep(q, context, run, next);
   }
+  run = withoutMerge(run);
+  for (const [id, { execution }] of Object.entries(changed.steps)) {
+    const one = execution && came.get(execution);
+    if (one && isOpenExecution(one.state) && !isAt(run, id, one.id))
+      yield* cancelExecutionSteps(q, one.id, "The work went on without this step.", context.now);
+  }
   const state = runState(run);
-  yield* saveWorkflowRunSteps(q, was, { ...run, state }, context.now);
+  if (yield* saveWorkflowRunSteps(q, was, { ...run, state }, context.now))
+    yield* tellWorkSteps(q, run, context.now);
   yield* dropWorkSteps(q, run, context.now);
   return { ...run, state };
 }
@@ -258,6 +278,18 @@ export type Pressing = Readonly<{ workspaceId: string; runId: string; by: string
 export type Pressed = Readonly<{ kind: "saved" } | { kind: "refused"; reason: string }>;
 const refused = (reason: string): Pressed => ({ kind: "refused", reason });
 
+/* Invariant: The work moved on, and took a step with it that this person may have looked at. */
+function* wentOnSteps(q: Q, run: Run): Steps<boolean> {
+  const next = yield* followItemSteps(q, run);
+  const own = new Set<string>(BLOCK);
+  return (
+    next.closed !== run.closed ||
+    Object.entries(next.steps).some(
+      ([id, row]) => row.state !== run.steps[id]!.state && !own.has(run.definition.steps[id]!.use),
+    )
+  );
+}
+
 /* Invariant: What the press does. A string is why Paws can't do it. */
 export type How = (q: Q, run: Run) => Steps<Run | string>;
 /* Security: Every change by a person goes through here, and asks first whether this person may still change this run. */
@@ -268,6 +300,10 @@ export function* personSteps(q: Q, context: With, who: Pressing, how: How): Step
   if (no) return refused(no);
   if (run.endedAt !== null) return refused("This run is closed.");
   if (run.revision !== who.seen) return refused("The run went on. Look at it again.");
+  if (yield* wentOnSteps(q, run)) {
+    yield* moveSteps(q, context, run, run);
+    return refused("The work went on, so this no longer counts. Look at it again.");
+  }
   const next = yield* how(q, run);
   if (typeof next === "string") return refused(next);
   if (next.closed)

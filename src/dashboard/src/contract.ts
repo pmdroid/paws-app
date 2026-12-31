@@ -710,6 +710,7 @@ export const MERGE_WAIT_REASONS = [
   "branch_update",
   "closeout",
   "rate_limit",
+  "flow",
 ] as const;
 export type MergeWaitReason = (typeof MERGE_WAIT_REASONS)[number];
 export const MERGE_ORDERS = ["queue", "ci-green"] as const;
