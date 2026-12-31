@@ -21,7 +21,7 @@ function fixture(read: (side: Side, path: string) => [number, JsonValue]) {
   const calls: { side: Side; viewport: number; scheme?: string }[] = [];
   const files: { displayName: string; source: Blob }[] = [];
   const sites = { base: {} as Site, head: {} as Site };
-  const paws: CheckParts & { signal: AbortSignal } = {
+  const paws: Pick<CheckParts, "browser" | "evidence"> & { signal: AbortSignal } = {
     signal: new AbortController().signal,
     browser: {
       async open(side) {

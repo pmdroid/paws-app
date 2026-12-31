@@ -195,17 +195,17 @@ Paws never updates a plugin by itself. Open **Update or remove** under **Workspa
 
 An update of an agent changes the program on VMs that Paws makes from then on. A VM that exists keeps the program it was made with, also for the next turns of its issue.
 
-### Move Accessibility to its new kind
+### Move Accessibility and Screenshots to their new kind
 
-Accessibility 0.2.0 is an [extension](#write-a-check), a new kind of plugin. **Update** refuses it, because the move also changes the ID that the saved settings and switches use. Paws makes the move once, from the command line, while it is stopped. You need this only if an older Accessibility is installed.
+Accessibility 0.2.0 and Screenshots 0.2.0 are [extensions](#write-a-check), a new kind of plugin. **Update** refuses them, because the move also changes the ID that the saved settings and switches use. Paws makes the move once for each, from the command line, while it is stopped. You need this only for one that is installed in an older version.
 
 1. Back up the database. With the database that Paws keeps itself, stop Paws and copy `~/.paws/pglite`. With your own Postgres, use `pg_dump`.
 2. Stop Paws. With your own Postgres, stop every Paws process that uses the database.
 3. Install the new Paws version, but don't start it.
-4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. Run it as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
-5. Start Paws and open **Workspace › Plugins**. Accessibility 0.2.0 is in the list and shows no problem.
+4. Run `bun run paws plugin install packages/plugin-accessibility` in the clone of Paws, or `paws plugin install <file>` with the plugin's `.tgz` file. For Screenshots, the folder is `packages/plugin-screenshots`. Run the command as the user that Paws runs as, with the same `PAWS_HOME` or `PAWS_DATABASE_URL`.
+5. Start Paws and open **Workspace › Plugins**. The new version is in the list and shows no problem.
 
-The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using `accessibility`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
+The move keeps everything saved for the plugin, also where it is turned off. A Closeout rule keeps using `accessibility` or `screenshots`, so your `.agents/closeout.yaml` stays the same. Open work keeps its rule and runs the check again with the new version.
 
 The move happens completely or not at all. If the command says that the old version stays installed, nothing in the plugin's data was changed. The command also prepares the database for the new Paws version, even when it refuses the move, so an older Paws can't start with it afterwards. If you run it again after it worked, it changes nothing. The command refuses while a Paws process still uses the database. After a crash, wait a minute and run it again.
 
@@ -367,11 +367,36 @@ export default function titles(): CheckExtension<["browser"]> {
 
 A repository names the check with `kind: titles` in its [Closeout policy](closeout-policy.md#use-a-check-from-a-plugin) and puts the options under `config`.
 
-- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`. Anything that isn't in the list is missing from `paws`.
+- `needs` lists what the check uses, and an admin sees the list before installing it. `browser` opens the app at the commit before the work (`base`) and after it (`head`). `evidence` saves files with `paws.evidence.store()`. `compare` compares two pictures with `paws.compare.pictures()`. `progress` shows a note on the work while the check runs. `agentEvidence` reads the files that the agent recorded for an evidence check of the same work, which the policy must list under `after`. An option named `evidence` always names such a check, so don't use that name for anything else. Anything that isn't in the list is missing from `paws`.
 - One run can open the browser twice, visit 20 pages at a time and 160 in total, and use a script of up to 1 MiB. It can only visit pages that its options in the repository's policy name: every text in them that starts with `/` counts.
-- The check answers `pass`, `send_back` with at least one finding, or `blocked` with a reason. When it fails or answers something else, the work waits.
+- The check answers `pass`, `needs_approval` to [ask a person](#ask-a-person), `send_back` with at least one finding, or `blocked` with a reason. When it fails or answers something else, the work waits.
 - `paws.signal` ends when the work is cancelled.
 - The name has to be free among the installed plugins, because the policy names a check by it alone.
+
+### Ask a person
+
+A check that can't decide alone answers `needs_approval`. The pull request then waits until the person who started the work, a project lead or an admin decides in Paws:
+
+```ts
+const shelf = await paws.evidence.store("Shelf", picture);
+return {
+  kind: "needs_approval",
+  question: "Is the new shelf right?",
+  show: [
+    { kind: "text", title: "What changed", text: "Two rows instead of one." },
+    { kind: "image", title: "Shelf", file: shelf },
+    { kind: "preview", title: "Try it" },
+  ],
+  draw: true,
+};
+```
+
+- `show` lists 1 to 41 things in the order that the person sees them: `image` and `video` with a `file`, `compare` with `before`, `after` and optionally `difference`, `text`, and `preview` for the live preview of the work. Each file may appear once.
+- A file must come from `paws.evidence.store()` or `paws.agentEvidence.read()` in the same run.
+- Questions, titles and texts are shown as plain text.
+- `draw: true` lets the person draw on the pictures. The note and the drawings go to the agent when they ask for changes.
+- An approval counts for one commit and for exactly this request. Paws asks again after a new commit or rebase, a change of the policy, the check's options or its installed code, and when the check shows something else.
+- If Paws can't show the request, the check blocks and says why.
 
 ### Add buttons, presets and links
 

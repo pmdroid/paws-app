@@ -2,13 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { approvalsAtHead, type ResolvedEvidence } from "../closeout-spec";
+import { approvalsAtHead, type DecisionItem, type ResolvedEvidence } from "../closeout-spec";
 import { JOB_KIND } from "../core";
 import {
   applyWorkItemEvent,
   beginImplementRun,
   getLinkAsk,
   getWorkItem,
+  getWorkItemSteps,
   listJobs,
   listVisualReviewMarks,
   saveEvidence,
@@ -16,8 +17,9 @@ import {
 } from "../db";
 import { findOpenQuestion, getQuestion, getVisualReview, pawsAnswererId } from "../questions";
 import { closeLinkAsksOnHead, decideLinkAsk } from "./link-ask";
+import { closeOldVisualReviews } from "./old-visual-reviews";
 import { awaitQuestionSteps } from "./operations";
-import { openStageReview, stageReviewApprovedSteps } from "./stage-review";
+import { approvalGivenSteps, openStageReview } from "./stage-review";
 import {
   askForVisualReviewSteps,
   dueVisualReviewSteps,
@@ -51,6 +53,29 @@ const actor = { workspaceId: TEST_WORKSPACE, userId: TEST_STARTER, name: "Ada" }
 const starter = pawsAnswererId(TEST_STARTER);
 
 const refs = () => ["ev-1", "ev-2"].map((id) => ({ id, sha256: id.padEnd(64, "0") }));
+
+const DIGEST = "a".repeat(64);
+
+/* Why: What a check that asks a person leaves in the Closeout result. */
+const asking = (evidence = refs(), digest = DIGEST): DecisionItem => ({
+  id: "visual-proof",
+  kind: "verify",
+  state: "missing",
+  message: "These pages look different. Is that right?",
+  stage: {
+    displayName: "Screenshots",
+    stageId: "screenshots",
+    visualReview: true,
+    findings: [],
+    evidence,
+    approval: {
+      question: "These pages look different. Is that right?",
+      show: evidence.map((file) => ({ kind: "image", title: file.id, file })),
+      draw: true,
+      digest,
+    },
+  },
+});
 
 async function seedEvidence(db: Db, itemId: string, runId: string) {
   for (const [id, name] of [
@@ -87,21 +112,7 @@ async function reviewing(stage = false) {
   const asked = stage
     ? await openStageReview(db, {
         item: current,
-        checks: [
-          {
-            id: "visual-proof",
-            kind: "verify",
-            state: "missing",
-            message: "Screens differ",
-            stage: {
-              displayName: "Screenshots",
-              stageId: "screenshots",
-              visualReview: true,
-              findings: [],
-              evidence: refs(),
-            },
-          },
-        ],
+        checks: [asking()],
         sessionId: item.sessionId,
         base: "base",
         head: HEAD,
@@ -151,11 +162,7 @@ test("the visual review is a link ask with options, asked once", async () => {
     question.id,
   );
   expect(await askedQuestions(db)).toHaveLength(1);
-  expect(question.options).toEqual([
-    `Accept the screens of ${HEAD.slice(0, 7)}`,
-    "Request changes",
-    "Stop",
-  ]);
+  expect(question.options).toEqual([`Approve ${HEAD.slice(0, 7)}`, "Request changes", "Stop"]);
   expect(await listJobs(db)).toEqual([]);
 });
 
@@ -187,7 +194,7 @@ test("Approve on the page passes the check for that head and those files", async
   expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
   expect((await listJobs(db)).filter((job) => job.queue === JOB_KIND.resume)).toEqual([]);
   expect((await postedTexts(db)).map(({ body }) => body)).toContain(
-    "Ada accepted the screens of 4b317d5 in Paws.",
+    "Ada approved 4b317d5 in Paws.",
   );
 });
 
@@ -396,10 +403,10 @@ test("a later commit with a different patch asks again", async () => {
   ).toEqual(["ev-1", "ev-2"]);
 });
 
-test("a stage review uses the existing human link and requires exact current evidence", async () => {
+test("an approved request counts for its own check, commit and list only", async () => {
   const { db, itemId, question } = await reviewing(true);
-  const approved = (head = HEAD, evidence = refs()) =>
-    db.run((q) => stageReviewApprovedSteps(q, itemId, "visual-proof", head, evidence));
+  const approved = (head = HEAD, digest = DIGEST, check = "visual-proof") =>
+    db.run((q) => approvalGivenSteps(q, itemId, check, head, digest));
   expect(await approved()).toBe(false);
   expect(await getVisualReview(db, question.id)).toMatchObject({
     evidenceIds: ["ev-1", "ev-2"],
@@ -437,16 +444,11 @@ test("a stage review uses the existing human link and requires exact current evi
   ).toEqual([[`visual-review-accepted:${question.id}`, { itemId, decide: true }]]);
   expect(await approved()).toBe(true);
   expect(await approved("different")).toBe(false);
-  expect(await approved(HEAD, refs().slice(0, 1))).toBe(false);
-  expect(
-    await approved(
-      HEAD,
-      refs().map((ref) => ({ ...ref, sha256: "f".repeat(64) })),
-    ),
-  ).toBe(false);
+  expect(await approved(HEAD, "b".repeat(64))).toBe(false);
+  expect(await approved(HEAD, DIGEST, "another-check")).toBe(false);
 });
 
-test("a stage carries only exact image hashes into a new head and asks when one changes", async () => {
+test("a new commit is asked about again, even with the same pictures", async () => {
   const { db, itemId, question } = await reviewing(true);
   expect(
     await decideLinkAsk(db, {
@@ -459,68 +461,76 @@ test("a stage carries only exact image hashes into a new head and asks when one 
     }),
   ).toBe("answered");
   const item = (await getWorkItem(db, itemId))!;
-  const next = async (head: string, prefix: string, changed = false) => {
-    const evidence = [];
-    for (const [index, old] of refs().entries()) {
-      const id = prefix + index;
-      const sha256 = changed && index === 1 ? "f".repeat(64) : old.sha256;
-      await saveEvidence(db, {
-        id,
-        itemId,
-        runId: item.currentRunId!,
-        checkId: "visual-proof",
-        attempt: 2,
-        mediaType: "image/png",
-        sizeBytes: 10,
-        sha256,
-        displayName: index === 0 ? "Settings · Audit · 1440px" : "Settings · Audit · 390px",
-        headCommit: head,
-        createdAt: NOW + 200,
-      });
-      evidence.push({ id, sha256 });
-    }
-    const asked = await openStageReview(db, {
+  const ask = (head: string) =>
+    openStageReview(db, {
       item,
-      checks: [
-        {
-          id: "visual-proof",
-          kind: "verify",
-          state: "missing",
-          message: "Screens differ",
-          stage: {
-            displayName: "Screenshots",
-            stageId: "screenshots",
-            visualReview: true,
-            findings: [],
-            evidence,
-          },
-        },
-      ],
+      checks: [asking()],
       sessionId: item.sessionId,
       publicUrl: "https://paws.example/",
       base: "base",
       head,
       now: NOW + 300,
     });
-    return { asked, evidence };
-  };
-  const identical = await next("new-head", "same");
-  expect(identical.asked).toBe(false);
-  expect(
-    await db.run((q) =>
-      stageReviewApprovedSteps(q, itemId, "visual-proof", "new-head", identical.evidence),
-    ),
-  ).toBe(true);
+  expect(await ask(HEAD)).toBe(false);
   expect(await findOpenQuestion(db, item.sessionId)).toBeNull();
-  const different = await next("another-head", "changed", true);
-  expect(different.asked).toBe(true);
-  const pending = (await findOpenQuestion(db, item.sessionId))!;
-  const review = await getVisualReview(db, pending.id);
-  expect(review?.evidenceIds).toEqual(different.evidence.map(({ id }) => id));
-  expect(review?.carried.map(({ evidenceId }) => evidenceId)).toEqual(["changed0"]);
+  expect(await ask("new-head")).toBe(true);
   expect(
-    await db.run((q) =>
-      stageReviewApprovedSteps(q, itemId, "visual-proof", "another-head", different.evidence),
-    ),
+    await db.run((q) => approvalGivenSteps(q, itemId, "visual-proof", "new-head", DIGEST)),
   ).toBe(false);
+  const pending = (await findOpenQuestion(db, item.sessionId))!;
+  expect(await getVisualReview(db, pending.id)).toMatchObject({
+    evidenceIds: ["ev-1", "ev-2"],
+    headCommit: "new-head",
+    carried: [],
+  });
+});
+
+test("a request from an older Paws closes at the start and its check runs again", async () => {
+  const { db, itemId, question } = await reviewing();
+  await db.transaction(function* (q) {
+    yield* awaitQuestionSteps(q, (yield* getWorkItemSteps(q, itemId))!, question, NOW + 50);
+  });
+  const rechecks = async () =>
+    (await listJobs(db))
+      .filter((job) => job.queue === JOB_KIND.reverify)
+      .map((job) => [job.jobKey, job.payload]);
+  await closeOldVisualReviews(db, NOW + 100);
+  expect((await getQuestion(db, question.id))?.status).toBe("cancelled");
+  expect((await getWorkItem(db, itemId))?.state).toBe("verifying");
+  expect(await rechecks()).toEqual([
+    [`visual-review-updated:${question.id}`, { itemId, decide: true }],
+  ]);
+  const notes = async () =>
+    (await postedTexts(db)).filter(({ body }) => body.includes("Paws was updated"));
+  expect(await notes()).toMatchObject([
+    { itemId, body: "Paws was updated, so this check runs again." },
+  ]);
+  expect(
+    await decideLinkAsk(db, {
+      questionId: question.id,
+      decision: "approve",
+      note: null,
+      answeredBy: starter,
+      actor,
+      now: NOW + 200,
+    }),
+  ).not.toBe("answered");
+
+  await closeOldVisualReviews(db, NOW + 300);
+  expect(await rechecks()).toHaveLength(1);
+  expect(await notes()).toHaveLength(1);
+});
+
+test("the start leaves a request in today's form alone, and paused work paused", async () => {
+  const today = await reviewing(true);
+  await closeOldVisualReviews(today.db, NOW + 100);
+  expect((await getQuestion(today.db, today.question.id))?.status).toBe("open");
+
+  const paused = await reviewing();
+  await applyWorkItemEvent(paused.db, paused.itemId, "pause");
+  expect((await getWorkItem(paused.db, paused.itemId))?.state).toBe("paused");
+  await closeOldVisualReviews(paused.db, NOW + 100);
+  expect((await getQuestion(paused.db, paused.question.id))?.status).toBe("cancelled");
+  expect((await getWorkItem(paused.db, paused.itemId))?.state).toBe("paused");
+  expect((await listJobs(paused.db)).filter((job) => job.queue === JOB_KIND.reverify)).toEqual([]);
 });

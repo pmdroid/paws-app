@@ -174,7 +174,13 @@ export function parsePluginManifest(bytes: Uint8Array): PluginManifest {
   return parsed.data;
 }
 
-const CHECK_NEEDS: ReadonlySet<string> = new Set<CheckNeed>(["browser", "evidence"]);
+const CHECK_NEEDS: Record<CheckNeed, true> = {
+  browser: true,
+  evidence: true,
+  compare: true,
+  progress: true,
+  agentEvidence: true,
+};
 
 /* Security: An admin approves what this manifest says, so it can't be silent about a part that Paws doesn't know. */
 function requireExtensionParts({ kind, check, needs, settings, hosts }: PluginManifest) {
@@ -185,10 +191,10 @@ function requireExtensionParts({ kind, check, needs, settings, hosts }: PluginMa
   if (!check) throw new PluginPackageError("An extension needs a check.");
   if (settings || hosts)
     throw new PluginPackageError("An extension can't declare settings or hosts yet.");
-  const unknown = needs.filter((need) => !CHECK_NEEDS.has(need));
+  const unknown = needs.filter((need) => !Object.hasOwn(CHECK_NEEDS, need));
   if (unknown.length || new Set(needs).size !== needs.length)
     throw new PluginPackageError(
-      `An extension can only need ${[...CHECK_NEEDS].join(" and ")}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`,
+      `An extension can only need ${new Intl.ListFormat("en").format(Object.keys(CHECK_NEEDS))}, each once.${unknown.length ? ` This one asks for ${unknown.join(", ")}.` : ""}`,
     );
 }
 

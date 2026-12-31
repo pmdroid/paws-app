@@ -149,7 +149,7 @@ try {
       page.on("pageerror", (error) => errors.push(error.message));
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto(`http://127.0.0.1:${server.port}/dashboard/`);
-      await page.getByRole("link", { name: /^Review screenshots/ }).click();
+      await page.getByRole("link", { name: /^Review and decide/ }).click();
       await expect(page).toHaveURL(/\/dashboard\/issues\/ENG-103#visual-review$/);
       const card = page.locator("#visual-review");
       await expect(card.getByRole("heading", { name: "Visual review" })).toBeVisible();

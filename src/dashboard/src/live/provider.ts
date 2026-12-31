@@ -45,11 +45,15 @@ import {
   listMcpWorkOriginViewsSteps,
   listConfirmedMergeShasSteps,
   listEvidenceForItemsSteps,
+  listEvidenceUploadsSteps,
   listRunsForItemsSteps,
   listLinearTurnsForItemsSteps,
   listTaskBlockersOfSteps,
   listVisualReviewMarksForQuestionsSteps,
   listVisualReviewsForItemsSteps,
+  latestPreviewSteps,
+  sourcelessItemDeciderSteps,
+  visualReviewAsksSteps,
   listWorkItemEventRowsForItemsSteps,
   runnerWorkActiveForRunsSteps,
   runRunnerNamesSteps,
@@ -133,7 +137,9 @@ import {
   readHostAddress,
   riskCarryOverReason,
   repositoryIdOf,
+  type ApprovalItem,
 } from "../../../core";
+import { linkAnswererId } from "../../../questions";
 import { redactCloseoutText } from "../../../runner-transcripts";
 import { doingOf } from "./doing";
 import { currentPhasesFor } from "./phases";
@@ -151,6 +157,10 @@ import {
   type DoingPhase,
   type StatusCurrentPhase,
   type CheckState,
+  type ApprovalDetailResponse,
+  type ApprovalListResponse,
+  type StatusApprovalItem,
+  type StatusApprovalRow,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueDetailResponse,
@@ -277,6 +287,8 @@ export function createLiveStatusProvider(
   mergeQueue(): Promise<MergeQueueResponse>;
   questions(): Promise<QuestionListResponse>;
   question(id: string): Promise<QuestionDetailResponse | null>;
+  approvals(): Promise<ApprovalListResponse>;
+  approval(id: string): Promise<ApprovalDetailResponse | null>;
   evidence(): Promise<EvidenceListResponse>;
   evidenceMetadata(id: string): Promise<EvidenceMetadataResponse | null>;
 } {
@@ -296,6 +308,12 @@ export function createLiveStatusProvider(
       return question === undefined
         ? null
         : { source: list.source, generatedAt: list.generatedAt, question };
+    },
+    approvals() {
+      return readApprovals(store, options);
+    },
+    approval(id) {
+      return readApproval(store, id, options);
     },
     evidence() {
       return readEvidenceList(store, options);
@@ -590,6 +608,107 @@ async function readEvidenceMetadata(
     project: projectOf(records, options.project),
     evidence,
     related,
+  };
+}
+
+async function readApprovalAsks(store: Db, options: LiveStatusOptions, questionId?: string) {
+  const now = options.now?.() ?? new Date();
+  const { viewer } = options;
+  const { trail, records, asks } = await store.run(function* (q) {
+    const found = new Map<string, WorkItemRecord>();
+    const rows = yield* visualReviewAsksSteps(q, questionId);
+    for (const id of new Set(rows.map((row) => row.itemId))) {
+      const record = yield* getWorkItemSteps(q, id);
+      if (record !== null && visibleTo(options, record)) found.set(id, record);
+    }
+    const member = viewer
+      ? yield* workspaceMemberSteps(q, viewer.workspaceId, viewer.userId)
+      : null;
+    const mayAnswer = new Map<string, boolean>();
+    for (const row of rows) {
+      const record = found.get(row.itemId);
+      if (!record || !viewer || !workspaceMemberUsable(member)) continue;
+      const allowed =
+        record.issue === null
+          ? yield* sourcelessItemDeciderSteps(q, { ...viewer, itemId: record.id })
+          : member.role === "admin" || row.answerers.includes(linkAnswererId(member));
+      mayAnswer.set(row.questionId, allowed && row.open && record.state !== "paused");
+    }
+    return {
+      trail: yield* reviewTrailSteps(q, [...found.keys()], now.getTime()),
+      records: found,
+      asks: rows
+        .filter((row) => found.has(row.itemId))
+        .map((row) => ({ ...row, mayAnswer: mayAnswer.get(row.questionId) ?? false })),
+    };
+  });
+  const facts = new Map(
+    (await store.run((q) => listWorkItemFactsSteps(q, [...records.keys()]))).map((fact) => [
+      fact.itemId,
+      fact,
+    ]),
+  );
+  const requests = asks.flatMap((ask) => {
+    const record = records.get(ask.itemId)!;
+    const { visualReviews: reviews = [] } = visualReviewsOf(trail, record);
+    const review = reviews.find((entry) => entry.questionId === ask.questionId);
+    const ended = record.cancelRequested || isTerminalWorkItemState(record.state);
+    if (review === undefined || (ended && questionId === undefined)) return [];
+    const row: StatusApprovalRow = {
+      questionId: ask.questionId,
+      checkId: review.checkId,
+      question: review.approval?.question ?? ask.title,
+      items: review.approval?.items.length ?? review.evidenceIds.length,
+      round: review.round,
+      askedAt: review.askedAt,
+      itemId: publicId(record),
+      title: record.title?.trim() || publicId(record),
+      owner: ownerName(facts.get(record.id)),
+      mayAnswer: ask.mayAnswer && !ended,
+    };
+    return [{ row, record, reviews, open: ask.open && !ended }];
+  });
+  const head = {
+    source: "live" as const,
+    generatedAt: now.toISOString(),
+    project: projectOf([...records.values()], options.project),
+  };
+  return { head, requests };
+}
+
+async function readApprovals(store: Db, options: LiveStatusOptions): Promise<ApprovalListResponse> {
+  const { head, requests } = await readApprovalAsks(store, options);
+  return { ...head, approvals: requests.map((request) => request.row) };
+}
+
+async function readApproval(
+  store: Db,
+  id: string,
+  options: LiveStatusOptions,
+): Promise<ApprovalDetailResponse | null> {
+  const { head, requests } = await readApprovalAsks(store, options, id);
+  const request = requests[0];
+  if (request === undefined) return null;
+  const reviews = request.reviews.filter((review) => review.checkId === request.row.checkId);
+  const shown = new Set(reviews.flatMap((review) => review.evidenceIds));
+  const evidence = await evidenceFor(store, [request.record]);
+  return {
+    ...head,
+    approval: {
+      ...request.row,
+      open: request.open,
+      reviews,
+      evidence: evidence.filter((entry) => shown.has(entry.id)),
+    },
+  };
+}
+
+export function emptyApprovals(now = new Date()): ApprovalListResponse {
+  return {
+    source: "live",
+    generatedAt: now.toISOString(),
+    project: projectOf([], undefined),
+    approvals: [],
   };
 }
 
@@ -1618,7 +1737,7 @@ async function evidenceFor(
   withVerdicts = false,
 ): Promise<StatusEvidence[]> {
   const byId = new Map(records.map((record) => [record.id, record]));
-  const { stored, runs, decisions } = await store.run(function* (q) {
+  const { stored, runs, decisions, uploads } = await store.run(function* (q) {
     const rows = yield* listEvidenceForItemsSteps(q, [...byId.keys()]);
     const found = new Map<string, StoredRun | null>(
       (yield* listRunsForItemsSteps(q, [...rows.keys()])).map((run) => [run.id, run]),
@@ -1626,8 +1745,12 @@ async function evidenceFor(
     for (const row of [...rows.values()].flat())
       if (!found.has(row.runId)) found.set(row.runId, yield* getRunSteps(q, row.runId));
     const decided = withVerdicts ? yield* latestCloseoutDecisionsSteps(q, [...rows.keys()]) : null;
-    return { stored: rows, runs: found, decisions: decided };
+    const sent = yield* listEvidenceUploadsSteps(q, [...rows.keys()]);
+    return { stored: rows, runs: found, decisions: decided, uploads: sent };
   });
+  const uploadOf = new Map(
+    uploads.map(({ evidenceId, id, state, url, error }) => [evidenceId, { id, state, url, error }]),
+  );
   const verdictOf = (itemId: string, head: string) => {
     const decision = decisions?.get(`${itemId} ${head}`);
     const verdict = decision === undefined ? null : decisionOf(decision ?? "running");
@@ -1648,6 +1771,7 @@ async function evidenceFor(
       publishedAt: new Date(row.createdAt).toISOString(),
       publisher: agentName(store, runs.get(row.runId)?.agent ?? "paws"),
       ...verdictOf(itemId, row.headCommit),
+      ...(uploadOf.has(row.id) ? { upload: uploadOf.get(row.id)! } : {}),
     })),
   );
   return evidence.sort(
@@ -1665,6 +1789,28 @@ const NO_CONTROL_STATES: readonly WorkItemRecord["state"][] = [
   "failed",
 ];
 
+/* Why: The reviews of these items with the files, marks and running previews that they show. */
+function* reviewTrailSteps(q: Q, itemIds: readonly string[], now: number) {
+  const reviews = yield* listVisualReviewsForItemsSteps(q, itemIds);
+  const previews = new Map<string, string>();
+  for (const [itemId, rows] of reviews) {
+    if (!rows.some((row) => row.approval?.show.some((item) => item.kind === "preview"))) continue;
+    const url = (yield* latestPreviewSteps(q, itemId, now))?.live?.url;
+    if (url) previews.set(itemId, url);
+  }
+  return {
+    reviews,
+    previews,
+    evidence: yield* listEvidenceForItemsSteps(q, [...reviews.keys()]),
+    marks: yield* listVisualReviewMarksForQuestionsSteps(
+      q,
+      [...reviews.values()].flat().map((review) => review.questionId),
+    ),
+  };
+}
+type ReviewTrail =
+  ReturnType<typeof reviewTrailSteps> extends Generator<unknown, infer T> ? T : never;
+
 type AgentNames = Readonly<{ agentName(agent: string): string }>;
 type ItemReads = ReturnType<typeof itemReadsSteps> extends Generator<unknown, infer T> ? T : never;
 
@@ -1679,17 +1825,14 @@ function* itemReadsSteps(
   viewer: LiveStatusOptions["viewer"] | null = null,
 ) {
   const ids = records.map((record) => record.id);
-  const reviews = yield* listVisualReviewsForItemsSteps(q, ids);
-  const questions = [...reviews.values()].flat().map((review) => review.questionId);
+  const trail = yield* reviewTrailSteps(q, ids, now);
   const edges = yield* listTaskBlockersOfSteps(q, records.flatMap(dependencyRefs));
   const blockers = [...edges.values()].flat().flatMap((issue) => itemsByRef.get(issue)?.id ?? []);
   const running = records.flatMap((record) => record.currentRunId ?? []);
   return {
     agentName: (agent: string) => agentName(q, agent),
     trackerLabels: q.trackerLabels,
-    reviews,
-    evidence: yield* listEvidenceForItemsSteps(q, [...reviews.keys()]),
-    marks: yield* listVisualReviewMarksForQuestionsSteps(q, questions),
+    ...trail,
     fixes: yield* latestRiskFixesSteps(q, ids),
     risks: yield* latestCandidateRisksSteps(q, ids),
     blocked: new Set((yield* listBlockedConversationsSteps(q)).map((row) => row.itemId)),
@@ -2059,8 +2202,28 @@ export function heldOf(
     : {};
 }
 
+function approvalItems(
+  items: readonly ApprovalItem[],
+  preview: string | undefined,
+): StatusApprovalItem[] {
+  return items.map((item) => {
+    const { title } = item;
+    if (item.kind === "text") return { kind: item.kind, title, text: item.text };
+    if (item.kind === "preview")
+      return { kind: item.kind, title, ...(preview ? { url: preview } : {}) };
+    if (item.kind !== "compare") return { kind: item.kind, title, evidenceId: item.file.id };
+    return {
+      kind: item.kind,
+      title,
+      before: item.before.id,
+      after: item.after.id,
+      ...(item.difference ? { difference: item.difference.id } : {}),
+    };
+  });
+}
+
 function visualReviewsOf(
-  reads: ItemReads,
+  reads: ReviewTrail,
   record: WorkItemRecord,
 ): { visualReviews?: StatusVisualReview[] } {
   const reviews = reads.reviews.get(record.id) ?? [];
@@ -2097,6 +2260,18 @@ function visualReviewsOf(
               ...entry,
               approvedAt: iso(entry.approvedAt),
             })),
+          }
+        : {}),
+      ...(review.approval
+        ? {
+            approval: {
+              question: review.approval.question,
+              draw: review.approval.draw === true,
+              items: approvalItems(
+                review.approval.show,
+                review.outcome === null ? reads.previews.get(record.id) : undefined,
+              ),
+            },
           }
         : {}),
     });

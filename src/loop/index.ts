@@ -24,6 +24,7 @@ export {
 export { itemPathId, worktreeBranch } from "./sources";
 export { checkQuietCloseout, type CloseoutMonitor } from "./closeout-quiet";
 export { askCloseoutHelp } from "./closeout-help";
+export { closeOldVisualReviews } from "./old-visual-reviews";
 export { questionEffects, verifyAgainSteps } from "./question-effects";
 export { keepLeftForLaterSteps } from "./left-for-later";
 export { POLICY_BLOCK_CHECK_JOB, POLICY_BLOCK_CHECK_MS } from "./policy-block";
@@ -56,7 +57,6 @@ export {
 } from "./visual-review";
 export {
   failedReviewFindings,
-  inertMarkdown,
   openFindingsLine,
   openFindingsSection,
   pawsIssueUrl,

@@ -11,6 +11,7 @@ import {
   workspaceReachesItemSteps,
   type LinkAskDecision,
   type Db,
+  type WorkspaceMember,
 } from "../db";
 import { pawsAnswererId } from "./answer-route";
 
@@ -38,6 +39,10 @@ export type LinkAskAnswerOptions = {
   submit: LinkAskAnswer;
   now?: () => number;
 };
+
+export function linkAnswererId(member: WorkspaceMember): string {
+  return member.linearUserId ?? pawsAnswererId(member.userId);
+}
 
 export async function handleLinkAskAnswer(
   request: Request,
@@ -99,7 +104,7 @@ export async function handleLinkAskAnswer(
     return send(contract, 403, { error: LINK_ASK_ANSWERERS });
   };
   if (!workspaceMemberUsable(member)) return refuse();
-  const answeredBy = member.linearUserId ?? pawsAnswererId(principal.userId);
+  const answeredBy = linkAnswererId(member);
   const result = await options.submit({
     questionId: ask.questionId,
     decision,

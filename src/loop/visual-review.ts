@@ -6,7 +6,7 @@ import { journalCaught } from "../journal";
 import { randomUUID } from "node:crypto";
 import type { EvidenceApproval, ResolvedEvidence } from "../closeout-spec";
 import { readEvidenceBytes, type EvidenceStorage, type VisualReviewBinding } from "../evidence";
-import { JOB_KIND } from "../core";
+import { inertMarkdown, JOB_KIND, type RecordedApproval } from "../core";
 import {
   setQuestionHandoffVersionSteps,
   type LinkAsk,
@@ -37,6 +37,9 @@ import { pawsIssueUrl } from "./open-findings";
 import { compareScreenshots } from "./screenshot-diff";
 import {
   acceptedVisualReviewsSteps,
+  approvalChangesHandoff,
+  approvalGivenHandoff,
+  approvalLinkDetail,
   approvalTime,
   carriedInFull,
   humanApprovedScreensSteps,
@@ -209,6 +212,11 @@ export function reviewable(item: WorkItemRecord | null): item is WorkItemRecord 
   return item?.state === "verifying" && !item.cancelRequested;
 }
 
+/* Why: An accepted change checks again when its base moves, and its approval ends with the old base. The new request must open from the merge queue too. */
+export function approvable(item: WorkItemRecord | null): item is WorkItemRecord {
+  return item?.state === "merge_queue" ? !item.cancelRequested : reviewable(item);
+}
+
 type AskForReview = {
   item: WorkItemRecord;
   runId: string | null;
@@ -220,13 +228,14 @@ type AskForReview = {
   publicUrl: string;
   now: number;
   carried?: readonly VisualReviewCarry[];
+  approval?: RecordedApproval;
 };
 
 export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boolean> {
   const { item, sessionId } = input;
   const carried = input.carried ?? [];
   const current = yield* getWorkItemSteps(q, item.id);
-  if (!reviewable(current)) return false;
+  if (!approvable(current) || (!input.approval && !reviewable(current))) return false;
   if ((yield* findOpenQuestionSteps(q, sessionId)) !== null) return false;
   if (!linkAskAvailable(input.publicUrl) || questionSession(current) !== sessionId) {
     yield* postNoteSteps(
@@ -249,11 +258,19 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
     runId: input.runId,
     kind: "screenshots",
     head: input.head,
-    detail: visualReviewLinkDetail(
-      input.checkId,
-      input.evidenceIds.filter((id) => !skipped.has(id)).map(name),
-      carried.map((entry) => name(entry.evidenceId)),
-    ),
+    ...(input.approval
+      ? {
+          title: input.approval.question,
+          detail: approvalLinkDetail(input.checkId, input.head, input.approval),
+          plain: true,
+        }
+      : {
+          detail: visualReviewLinkDetail(
+            input.checkId,
+            input.evidenceIds.filter((id) => !skipped.has(id)).map(name),
+            carried.map((entry) => name(entry.evidenceId)),
+          ),
+        }),
     publicUrl: input.publicUrl,
     now: input.now,
     pending: true,
@@ -266,12 +283,13 @@ export function* askForVisualReviewSteps(q: Q, input: AskForReview): Steps<boole
     headCommit: input.head,
     now: input.now,
     carried,
+    ...(input.approval ? { approval: input.approval } : {}),
   });
   return true;
 }
 
 export const VISUAL_REVIEW_NEEDS_LINK =
-  "Visual review needs a dashboard link a person can open, so the screens can be approved where they are in view. Set PAWS_PUBLIC_URL to an https address; a reply cannot approve screens.";
+  "This work needs a person's approval, and Paws has no dashboard link that a person can open. Set PAWS_PUBLIC_URL to an https address. A reply here can't approve it.";
 
 export function* postNoteSteps(
   q: Q,
@@ -382,7 +400,11 @@ export function* visualReviewBindingValidSteps(
   for (const mark of input.marks ?? []) {
     if (mark.questionId !== input.questionId || !bound.includes(mark.evidenceId)) return false;
     const evidence = yield* getEvidenceSteps(q, mark.evidenceId);
-    if (evidence === null || evidence.itemId !== item.id || evidence.checkId !== review.checkId)
+    if (
+      evidence === null ||
+      evidence.itemId !== item.id ||
+      (review.approval ? !review.approval.draw : evidence.checkId !== review.checkId)
+    )
       return false;
   }
   return true;
@@ -470,6 +492,9 @@ export function* decideVisualReviewSteps(
 export function* visualReviewHandoffSteps(q: Q, questionId: string): Steps<string | null> {
   const review = yield* getVisualReviewSteps(q, questionId);
   if (review === null) return null;
+  if (review.approval && review.outcome === "accepted") return approvalGivenHandoff(review.checkId);
+  if (review.approval && review.outcome === "changes_requested")
+    return yield* approvalChangesSteps(q, review, review.feedback ?? "");
   if (review.outcome === "accepted") return visualReviewAcceptedHandoff(review.checkId);
   if (review.outcome === "changes_requested")
     return visualReviewChangesHandoff(
@@ -479,14 +504,31 @@ export function* visualReviewHandoffSteps(q: Q, questionId: string): Steps<strin
     );
   if (review.outcome === "continued") {
     const last = yield* lastVisualReviewFeedbackSteps(q, review.itemId, review.checkId);
-    const feedback = last?.feedback ?? "";
+    const feedback = [last?.feedback ?? "", review.feedback].filter(Boolean).join("\n\n");
+    const asked = last ? yield* getVisualReviewSteps(q, last.questionId) : null;
+    if (asked?.approval) return yield* approvalChangesSteps(q, asked, feedback);
     return visualReviewChangesHandoff(
       review.checkId,
-      review.feedback ? `${feedback}\n\n${review.feedback}` : feedback,
+      feedback,
       last ? yield* markedFilesSteps(q, review.itemId, last.questionId) : [],
     );
   }
   return null;
+}
+
+function* approvalChangesSteps(q: Q, review: StoredVisualReview, feedback: string) {
+  const published = new Set<string>();
+  for (const id of review.evidenceIds) {
+    const checkId = (yield* getEvidenceSteps(q, id))?.checkId;
+    if (checkId && checkId !== review.checkId) published.add(checkId);
+  }
+  return approvalChangesHandoff(
+    review.checkId,
+    review.approval!.question,
+    feedback,
+    yield* markedFilesSteps(q, review.itemId, review.questionId),
+    [...published],
+  );
 }
 
 function* markedFilesSteps(q: Q, itemId: string, questionId: string) {
@@ -513,14 +555,16 @@ export function* visualReviewApprovalsSteps(
 ): Steps<EvidenceApproval[]> {
   return [
     ...(yield* previewApprovalsSteps(q, itemId, task)),
-    ...(yield* acceptedVisualReviewsSteps(q, itemId)).map((review) => ({
-      task,
-      checkId: review.checkId,
-      evidenceIds: review.evidenceIds,
-      approvedBy: review.answeredBy ?? "",
-      approvedAt: new Date(review.answeredAt ?? review.createdAt).toISOString(),
-      ...(review.headCommit ? { commit: review.headCommit } : {}),
-    })),
+    ...(yield* acceptedVisualReviewsSteps(q, itemId))
+      .filter((review) => review.approval === null)
+      .map((review) => ({
+        task,
+        checkId: review.checkId,
+        evidenceIds: review.evidenceIds,
+        approvedBy: review.answeredBy ?? "",
+        approvedAt: new Date(review.answeredAt ?? review.createdAt).toISOString(),
+        ...(review.headCommit ? { commit: review.headCommit } : {}),
+      })),
   ];
 }
 
@@ -542,8 +586,15 @@ export async function visualReviewPullRequestNote(
   publicUrl: string | null,
   now: number = Date.now(),
 ): Promise<string> {
-  const accepted = (await store.run((q) => listVisualReviewsSteps(q, item.id))).filter(
-    (review) => review.outcome === "accepted",
+  const reviews = await store.run((q) => listVisualReviewsSteps(q, item.id));
+  // Invariant: An approval counts for one commit, so only the last answer to each check's question still says anything.
+  const accepted = reviews.filter(
+    (review, index) =>
+      review.outcome === "accepted" &&
+      (!review.approval ||
+        !reviews.some(
+          (later, at) => at > index && later.approval && later.checkId === review.checkId,
+        )),
   );
   const last = await store.run((q) => latestPreviewSteps(q, item.id, now));
   const page = last && pawsIssueUrl(publicUrl, item);
@@ -569,6 +620,7 @@ export async function visualReviewPullRequestNote(
     (preview ? preview + "\n\n" : "") +
     accepted
       .map((review) => {
+        const by = review.answeredBy ?? "a reviewer";
         const full = carriedInFull(review);
         const origins = [
           ...new Map(review.carried.map((entry) => [entry.approvalId, entry])).values(),
@@ -583,9 +635,11 @@ export async function visualReviewPullRequestNote(
           ...(full
             ? []
             : [
-                !linkAsked.has(review.questionId)
-                  ? `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in ${question}.`
-                  : `Visual review accepted by ${review.answeredBy ?? "a reviewer"} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
+                review.approval
+                  ? `${inertMarkdown(review.checkId)}: "${inertMarkdown(review.approval.question)}" Approved by ${by} in Paws for ${shortCommit(review.headCommit ?? "")}.`
+                  : !linkAsked.has(review.questionId)
+                    ? `Visual review accepted by ${by} in ${question}.`
+                    : `Visual review accepted by ${by} in Paws for ${shortCommit(review.headCommit ?? "")}.`,
               ]),
           ...carried,
           ...latestEvidence(evidence.filter((row) => review.evidenceIds.includes(row.id))).flatMap(

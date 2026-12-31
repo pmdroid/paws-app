@@ -274,6 +274,21 @@ This is the only place to list a plugin check. Leave out `paths` to run it on ev
 
 Work whose changed files match `paths` never merges without this check. If the plugin isn't installed, is turned off for the workspace, didn't start or Paws runs with `PAWS_PLUGINS=off`, the work waits and says why, such as "blackbox needs the black-box-verifier plugin, which isn't installed." Install the plugin or remove that setting, restart Paws, then choose **Retry Closeout** on the work. After you update the plugin, the check runs again the next time Closeout checks the work. Work that Closeout already accepted keeps its result.
 
+### Ask a person every time
+
+Some plugin checks ask a person when they need a decision. To have a person decide on every result, also when the check passes, add `approval: always`:
+
+```yaml
+- id: contrast
+  kind: accessibility
+  gate: beforePR
+  approval: always
+  config:
+    pages: ["/"]
+```
+
+The pull request waits until someone approves the files that the check saved. A check that fails goes back to the agent without asking. Leave `approval` out to let the check decide when to ask. It has no effect on other kinds of check.
+
 ### Page speed
 
 Page speed is an optional Paws check plugin. Build the package with `bun src/index.ts plugin build packages/plugin-page-speed` from the Paws checkout and install it through Workspace › Plugins. A runner with the browser check capability is required.

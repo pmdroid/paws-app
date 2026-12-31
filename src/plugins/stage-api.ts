@@ -1,6 +1,7 @@
 import type { CloseoutFocus, Finding } from "../closeout-spec";
 import type { IssueBrief } from "../core";
 import type { JsonValue, PluginActions, PluginDefinition } from "./api";
+import type { AgentEvidence, ApprovalItem } from "./extension-api";
 
 export type EvidenceRef = Readonly<{ id: string; sha256: string }>;
 export type EvidenceDraft = Readonly<{ displayName: string; source: Blob }>;
@@ -17,7 +18,7 @@ export type VerifierObservation = Readonly<{ findings: readonly Finding[] }>;
 
 export type VerifyVerdict =
   | { kind: "pass"; evidence: readonly EvidenceRef[] }
-  | { kind: "visual_review"; evidence: readonly EvidenceRef[] }
+  | { kind: "needs_approval"; question: string; show: readonly ApprovalItem[]; draw?: true }
   | { kind: "send_back"; findings: readonly Finding[]; evidence: readonly EvidenceRef[] }
   | { kind: "fail"; code: string }
   | { kind: "needs_input"; question: QuestionDraft }
@@ -126,6 +127,7 @@ export interface VerifyContext {
   ): Promise<Readonly<{ same: boolean; changed: number; total: number; difference?: Blob }> | null>;
   storeEvidence(artifact: EvidenceDraft): Promise<EvidenceRef>;
   reportProgress(note: string): Promise<void>;
+  readAgentEvidence(checkId: string): Promise<AgentEvidence>;
 }
 
 export type StageNeed = keyof VerifyContext;

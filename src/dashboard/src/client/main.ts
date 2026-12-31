@@ -74,7 +74,7 @@ import { createIssueStart } from "./issue-start";
 import { hasProjects, localWorkspace, standaloneWorkspace } from "./workspace-identity";
 import { createNewWork } from "./new-work";
 import { NEW_WORK_PANEL } from "./work-panel";
-import { createNeedsInput } from "./needs-input";
+import { createApprovalCount, createNeedsInput } from "./needs-input";
 import { createRunnerPresence, type RunnerPresence } from "./runner-presence";
 import { createExecutionControls, sendExecutionControl } from "./execution-controls";
 import { createMcpStartRequest } from "./mcp-start-request";
@@ -160,6 +160,7 @@ const needsInput = createNeedsInput((list) => {
   shell.setCounts({ issues: list?.count ?? 0 });
   if (currentRoute().view === "issues") paint();
 });
+const approvalCount = createApprovalCount((approvals) => shell.setCounts({ approvals }));
 let overviewRunners: RunnerPresence | null = null;
 const runnerPresence = createRunnerPresence((presence) => {
   overviewRunners = presence;
@@ -361,7 +362,11 @@ function routeChanged(): void {
                 : resource === "evidence"
                   ? page.evidence?.evidence.id === openEvidence(route) ||
                     page.missingEvidence === openEvidence(route)
-                  : true;
+                  : resource === "approvals"
+                    ? page.approvals !== null
+                    : resource === "approval"
+                      ? openApproval(route)
+                      : true;
   phase = shown ? "ready" : "loading";
   error = null;
   paint();
@@ -385,6 +390,7 @@ async function refresh(): Promise<boolean> {
     return false;
   }
   void needsInput.refresh(currentEngine());
+  void approvalCount.refresh(currentEngine());
   const loaded = await loader.load(
     showsBoard(route, router.state.location.search) ? { view: "overview" } : route,
   );
@@ -399,6 +405,14 @@ async function refresh(): Promise<boolean> {
   paint();
   schedule();
   return loaded === "applied";
+}
+
+function openApproval(route: Route): boolean {
+  return (
+    route.view === "approvals" &&
+    route.id !== null &&
+    (page.approval?.approval.questionId === route.id || page.missingApproval === route.id)
+  );
 }
 
 function openEvidence(route: Route): string | null {
@@ -432,6 +446,7 @@ function readerChanged(): void {
   logRequests.clear();
   closeout.filing = {};
   needsInput.reset();
+  approvalCount.reset();
   runnerPresence.reset();
   phase = "loading";
   error = null;
@@ -827,7 +842,8 @@ function paint(): void {
       ? settingsPage
       : route.view === "runners"
         ? runnerPage
-        : route.view === "evidence" || (route.view === "issues" && route.id !== null)
+        : route.view === "evidence" ||
+            ((route.view === "issues" || route.view === "approvals") && route.id !== null)
           ? evidencePage
           : route.view === "findings"
             ? findingsPage
@@ -873,6 +889,9 @@ function paint(): void {
     evidenceList: page.evidenceList,
     evidence: page.evidence,
     missingEvidence: page.missingEvidence,
+    approvals: page.approvals,
+    approval: page.approval,
+    missingApproval: page.missingApproval,
     error: chunkFailed ? "Could not load this page. Reload to try again" : error,
     engineUrl: currentEngine(),
     closeout: { ...closeout, linkedChecks: location.hash === "#issue-closeout" },
@@ -1065,27 +1084,29 @@ function paint(): void {
   shell.setBreadcrumb(
     shown
       ? { issueId: shown.itemId, entityId: shown.id }
-      : (model.route.view === "evidence" || model.route.view === "issues") && model.route.id
-        ? {
-            issueId: null,
-            entityId: model.route.id,
-            ...(issueId &&
-            model.phase === "ready" &&
-            !openDetail(model) &&
-            model.issues &&
-            !model.issues.issues.some((item) => item.id === issueId)
-              ? { status: { tone: "mute" as const, label: "Unavailable" } }
-              : {}),
-            ...(openDetail(model) && model.issueViewMode
-              ? {
-                  view: viewToggle(model.issueViewMode, model.issueFullTranscript),
-                  ...(model.issue && pageRenderer.value
-                    ? { status: pageRenderer.value.issueHeader(model.issue) }
-                    : {}),
-                }
-              : {}),
-          }
-        : null,
+      : route.view === "approvals" && page.approval?.approval.questionId === route.id
+        ? { issueId: null, entityId: page.approval.approval.itemId }
+        : (model.route.view === "evidence" || model.route.view === "issues") && model.route.id
+          ? {
+              issueId: null,
+              entityId: model.route.id,
+              ...(issueId &&
+              model.phase === "ready" &&
+              !openDetail(model) &&
+              model.issues &&
+              !model.issues.issues.some((item) => item.id === issueId)
+                ? { status: { tone: "mute" as const, label: "Unavailable" } }
+                : {}),
+              ...(openDetail(model) && model.issueViewMode
+                ? {
+                    view: viewToggle(model.issueViewMode, model.issueFullTranscript),
+                    ...(model.issue && pageRenderer.value
+                      ? { status: pageRenderer.value.issueHeader(model.issue) }
+                      : {}),
+                  }
+                : {}),
+            }
+          : null,
   );
   const access = document.querySelector<HTMLElement>("#workspace-access");
   if (access && access.dataset.loaded === "true")
@@ -1195,6 +1216,17 @@ function signInReturn(): string | null {
   if (stored === null) return null;
   const path = appPath(stored);
   return path === null ? null : `${path}${new URL(stored, location.href).hash}`;
+}
+
+function playReviewVideo(event: MouseEvent, target: Element): boolean {
+  const id = target.closest<HTMLElement>("[data-review-video]")?.dataset.reviewVideo;
+  const files = [...(page.approval?.approval.evidence ?? []), ...(page.issue?.evidence ?? [])];
+  const evidence = files.find((entry) => entry.id === id);
+  if (!evidence || !evidencePage.value) return false;
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+  event.preventDefault();
+  evidencePage.value.play(evidence, currentEngine());
+  return true;
 }
 
 function followLink(event: MouseEvent, target: Element): void {
@@ -1416,6 +1448,7 @@ function onClick(event: MouseEvent): void {
     if (value) void copyText(copy, value);
     return;
   }
+  if (playReviewVideo(event, target)) return;
   if (clickVisualReviewAsk(event, drawsLocally(), reload)) return;
   followLink(event, target);
   if (stopFromLinkAsk(event, reload)) return;
@@ -1572,6 +1605,14 @@ function onClick(event: MouseEvent): void {
       const { work, review, point, decision } = button.dataset;
       void saveWorkChoice(button, ACCEPTANCE_PATH, { itemId: work, review, point, decision });
     }
+    return;
+  }
+  if (action === "evidence-upload-retry") {
+    const button = target.closest<HTMLButtonElement>("button[data-upload]");
+    if (button && !button.disabled)
+      void saveWorkChoice(button, "/api/evidence-uploads/retry", {
+        uploadId: button.dataset.upload,
+      });
     return;
   }
   if (action === "work-archive") {

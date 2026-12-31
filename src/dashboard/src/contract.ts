@@ -280,7 +280,17 @@ export interface StatusVisualReview {
   feedback: string | null;
   marks?: { id: string; evidenceId: string }[];
   carried?: StatusVisualReviewCarry[];
+  approval?: { question: string; items: StatusApprovalItem[]; draw: boolean };
 }
+
+export const APPROVAL_ITEM_KINDS = ["image", "video", "compare", "text", "preview"] as const;
+
+/* Why: Pictures and videos are evidence IDs. A preview has an address only while it runs. */
+export type StatusApprovalItem =
+  | { kind: "image" | "video"; title: string; evidenceId: string }
+  | { kind: "compare"; title: string; before: string; after: string; difference?: string }
+  | { kind: "text"; title: string; text: string }
+  | { kind: "preview"; title: string; url?: string };
 
 export interface StatusVisualReviewCarry {
   evidenceId: string;
@@ -1858,6 +1868,75 @@ function readMergeQueueIssue(input: unknown, path: string): MergeQueueIssue {
   };
 }
 
+export const APPROVALS_API_PATH = "/api/approvals";
+
+export type ApprovalListResponse = z.infer<(typeof dashboardContracts.approvals.responses)[200]>;
+export type ApprovalDetailResponse = z.infer<(typeof dashboardContracts.approval.responses)[200]>;
+export type StatusApprovalRow = ApprovalListResponse["approvals"][number];
+export type StatusApproval = ApprovalDetailResponse["approval"];
+
+export function approvalPath(id: string): string {
+  return `${APPROVALS_API_PATH}/${encodeURIComponent(id)}`;
+}
+
+function readApprovalRow(input: unknown, path: string): StatusApprovalRow {
+  const body = object(input, path);
+  return {
+    questionId: text(body, "questionId", path),
+    checkId: text(body, "checkId", path),
+    question: text(body, "question", path),
+    items: count(body, "items", path),
+    round: positiveInteger(body, "round", path),
+    askedAt: dateString(body, "askedAt", path),
+    itemId: text(body, "itemId", path),
+    title: text(body, "title", path),
+    owner: nullableText(body, "owner", path),
+    mayAnswer: boolean(body, "mayAnswer", path),
+  };
+}
+
+export function parseApprovalListResponse(input: unknown) {
+  return parsed(
+    (): ApprovalListResponse => {
+      const path = "approvals";
+      const body = object(input, path);
+      return {
+        ...readResourceHead(body, path),
+        approvals: array(body, "approvals", path).map((entry, index) =>
+          readApprovalRow(entry, `${path}[${index}]`),
+        ),
+      };
+    },
+    "contract.parseApprovalListResponse",
+    "Invalid approvals",
+  );
+}
+
+export function parseApprovalDetailResponse(input: unknown) {
+  return parsed(
+    (): ApprovalDetailResponse => {
+      const path = "approval";
+      const body = object(input, path);
+      const approval = object(body.approval, path);
+      return {
+        ...readResourceHead(body, path),
+        approval: {
+          ...readApprovalRow(approval, path),
+          open: boolean(approval, "open", path),
+          reviews: array(approval, "reviews", path).map((entry, index) =>
+            readVisualReview(entry, `${path}.reviews[${index}]`),
+          ),
+          evidence: array(approval, "evidence", path).map((entry, index) =>
+            readEvidence(entry, `${path}.evidence[${index}]`),
+          ),
+        },
+      };
+    },
+    "contract.parseApprovalDetailResponse",
+    "Invalid approval",
+  );
+}
+
 export const EVIDENCE_RESOURCE_PATH = "/api/evidence";
 
 export type EvidenceListResponse = z.infer<(typeof dashboardContracts.evidence.responses)[200]>;
@@ -1983,6 +2062,22 @@ export interface StatusTrackerAlert {
 export const EVIDENCE_KINDS = ["video", "image"] as const;
 export type EvidenceKind = (typeof EVIDENCE_KINDS)[number];
 
+export const EVIDENCE_UPLOAD_STATES = [
+  "waiting",
+  "sending",
+  "confirmed",
+  "failed",
+  "unsupported",
+  "uncertain",
+] as const;
+
+export interface StatusEvidenceUpload {
+  id: string;
+  state: (typeof EVIDENCE_UPLOAD_STATES)[number];
+  url: string | null;
+  error: string | null;
+}
+
 export interface StatusEvidence {
   id: string;
   itemId: string;
@@ -1997,6 +2092,7 @@ export interface StatusEvidence {
   publishedAt: string;
   publisher: string;
   verdict?: VerdictDecision;
+  upload?: StatusEvidenceUpload;
 }
 
 export class DashboardContractError extends Error {
@@ -2406,6 +2502,17 @@ function readEvidence(input: unknown, path: string): StatusEvidence {
     ...(body.verdict === undefined
       ? {}
       : { verdict: oneOf(string(body, "verdict", path), VERDICT_DECISIONS, `${path}.verdict`) }),
+    ...(body.upload === undefined ? {} : { upload: readUpload(body.upload, `${path}.upload`) }),
+  };
+}
+
+function readUpload(input: unknown, path: string): StatusEvidenceUpload {
+  const body = object(input, path);
+  return {
+    id: text(body, "id", path),
+    state: oneOf(string(body, "state", path), EVIDENCE_UPLOAD_STATES, `${path}.state`),
+    url: optionalText(body, "url"),
+    error: optionalText(body, "error"),
   };
 }
 
@@ -2673,6 +2780,38 @@ function readVisualReview(input: unknown, path: string): StatusVisualReview {
             };
           }),
         }),
+    ...(body.approval === undefined
+      ? {}
+      : { approval: readApproval(body.approval, `${path}.approval`) }),
+  };
+}
+
+function readApproval(input: unknown, path: string): NonNullable<StatusVisualReview["approval"]> {
+  const body = object(input, path);
+  return {
+    question: text(body, "question", path),
+    draw: boolean(body, "draw", path),
+    items: array(body, "items", path).map((entry, at): StatusApprovalItem => {
+      const where = `${path}.items[${at}]`;
+      const item = object(entry, where);
+      const kind = oneOf(string(item, "kind", where), APPROVAL_ITEM_KINDS, `${where}.kind`);
+      const title = text(item, "title", where);
+      if (kind === "text") return { kind, title, text: string(item, "text", where) };
+      if (kind === "preview")
+        return {
+          kind,
+          title,
+          ...(item.url === undefined ? {} : { url: text(item, "url", where) }),
+        };
+      if (kind !== "compare") return { kind, title, evidenceId: text(item, "evidenceId", where) };
+      return {
+        kind,
+        title,
+        before: text(item, "before", where),
+        after: text(item, "after", where),
+        ...(item.difference === undefined ? {} : { difference: text(item, "difference", where) }),
+      };
+    }),
   };
 }
 

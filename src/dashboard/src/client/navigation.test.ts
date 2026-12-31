@@ -177,6 +177,8 @@ test("a question has a link of its own without a Questions page", () => {
 test("every work page reads its own resource", () => {
   expect(routeResource({ view: "evidence", id: null })).toBe("evidenceGallery");
   expect(routeResource({ view: "evidence", id: "01JA0000000000000000000001" })).toBe("evidence");
+  expect(routeResource({ view: "approvals", id: null })).toBe("approvals");
+  expect(routeResource({ view: "approvals", id: "Q-1" })).toBe("approval");
   expect(routeResource({ view: "mergeQueue" })).toBe("mergeQueue");
   expect(routeResource({ view: "issues", id: null })).toBe("issues");
   expect(routeResource({ view: "issues", id: "ENG-101" })).toBe("issue");

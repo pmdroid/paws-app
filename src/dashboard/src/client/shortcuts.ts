@@ -4,6 +4,7 @@ import { routePath, type Route } from "./route";
 export const PAGE_SHORTCUTS: { keys: string; label: string; route: Route }[] = [
   { keys: "g o", label: "Overview", route: { view: "overview" } },
   { keys: "g i", label: "Issues", route: { view: "issues", id: null } },
+  { keys: "g a", label: "Approvals", route: { view: "approvals", id: null } },
   { keys: "g m", label: "Merge queue", route: { view: "mergeQueue" } },
   { keys: "g r", label: "Runners", route: { view: "runners", id: null } },
   { keys: "g f", label: "Findings", route: { view: "findings" } },

@@ -1,10 +1,14 @@
 import {
+  APPROVALS_API_PATH,
+  approvalPath,
   EVIDENCE_RESOURCE_PATH,
   evidenceMetadataPath,
   ISSUES_API_PATH,
   MERGE_QUEUE_API_PATH,
   OVERVIEW_API_PATH,
   issuePath,
+  parseApprovalDetailResponse,
+  parseApprovalListResponse,
   parseEvidenceListResponse,
   parseEvidenceMetadataResponse,
   parseIssueDetailResponse,
@@ -13,6 +17,8 @@ import {
   parseOverviewResponse,
   parseSetupResponse,
   SETUP_API_PATH,
+  type ApprovalDetailResponse,
+  type ApprovalListResponse,
   type EvidenceListResponse,
   type EvidenceMetadataResponse,
   type IssueDetailResponse,
@@ -34,6 +40,9 @@ export interface PageResources {
   evidenceList: EvidenceListResponse | null;
   evidence: EvidenceMetadataResponse | null;
   missingEvidence: string | null;
+  approvals: ApprovalListResponse | null;
+  approval: ApprovalDetailResponse | null;
+  missingApproval: string | null;
 }
 
 export type PageLoad = "applied" | "stale" | "signed-out" | { error: string };
@@ -74,6 +83,16 @@ function parseEvidence(input: unknown) {
   return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
 }
 
+function parseApprovals(input: unknown) {
+  const parsed = parseApprovalListResponse(input);
+  return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
+}
+
+function parseApproval(input: unknown) {
+  const parsed = parseApprovalDetailResponse(input);
+  return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
+}
+
 function parseDetail(input: unknown) {
   const parsed = parseIssueDetailResponse(input);
   return parsed.ok ? { ok: true as const, body: parsed.response } : parsed;
@@ -90,6 +109,9 @@ export function createPageLoader(options: PageLoaderOptions) {
     evidenceList: null,
     evidence: null,
     missingEvidence: null,
+    approvals: null,
+    approval: null,
+    missingApproval: null,
   };
   let generation = 0;
   let started = 0;
@@ -183,6 +205,21 @@ export function createPageLoader(options: PageLoaderOptions) {
           data.missingEvidence = null;
         });
       }
+      if (resource === "approvals") {
+        const read = await resources.read(APPROVALS_API_PATH, reader, parseApprovals);
+        if (read.kind === "response") return await refused(read.response);
+        return apply(() => (data.approvals = read.body));
+      }
+      if (resource === "approval" && route.view === "approvals" && route.id !== null) {
+        const id = route.id;
+        const read = await resources.read(approvalPath(id), reader, parseApproval);
+        if (read.kind === "response" && read.response.status !== 404)
+          return await refused(read.response);
+        return apply(() => {
+          data.approval = read.kind === "loaded" ? read.body : null;
+          data.missingApproval = read.kind === "loaded" ? null : id;
+        });
+      }
       return "stale";
     } catch (caught) {
       journalCaught(caught, "pageLoader.load.fetch", null);
@@ -209,6 +246,9 @@ export function createPageLoader(options: PageLoaderOptions) {
       data.evidenceList = null;
       data.evidence = null;
       data.missingEvidence = null;
+      data.approvals = null;
+      data.approval = null;
+      data.missingApproval = null;
     },
   };
 }

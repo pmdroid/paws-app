@@ -23,10 +23,13 @@ import {
   workspacePluginSwitchesSteps,
   type Db,
 } from "../src/db";
+import { publishedEvidence } from "../src/loop/artifacts";
 import { stageBrowserPages, pathsIn } from "../src/loop/stage-browser";
 import { closeoutStages } from "../src/loop/verify-stages";
+import type { ApprovalItem, CheckExtension, FileRef } from "../src/plugins/api";
 import { missingStage, runPluginCli, startInstalledPlugins } from "../src/plugin-packages";
 import { tempStore } from "./pglite";
+import { screenshotPng } from "./png";
 import { NOW, workspaceWithRunners } from "./runner-slot-fixture";
 
 const root = resolve(import.meta.dir, "..");
@@ -73,6 +76,11 @@ async function packed(db: Db, source: string, out = join(source, "dist")) {
 /* Why: Each call is one Paws process that starts with the plugins in the shared database. */
 const start = (db: Db) => startInstalledPlugins({ store: db, folder: folder("start"), off: false });
 
+function named<Row extends { id: string }>(items: readonly Row[]) {
+  const row = (name: string) => items.find(({ id }) => id === name);
+  return { look: row("look"), proof: row("visual-proof") };
+}
+
 const POLICY = `specVersion: "0.1"
 retry:
   maxFailedAttemptsPerItem: 3
@@ -85,7 +93,7 @@ items:
 `;
 
 /* Why: A real repository, Closeout file, database and plugin. Only the machine with the browser is made up. */
-async function closeout(kind: string, config: object) {
+async function closeout(kind: string, config: object, evidence?: string) {
   const { db, close } = await tempStore();
   cleanups.push(() => close());
   const { workspace, userId } = await workspaceWithRunners(db);
@@ -109,14 +117,19 @@ async function closeout(kind: string, config: object) {
       ],
       repo,
     );
+  const policy = POLICY.replace("KIND", kind).replace("CONFIG", JSON.stringify(config));
   write(repo, {
-    ".agents/closeout.yaml": POLICY.replace("KIND", kind).replace("CONFIG", JSON.stringify(config)),
+    ".agents/closeout.yaml": evidence
+      ? policy.replace("items:\n", `items:\n${evidence}`) + "    after: [visual-proof]\n"
+      : policy,
   });
   git("add", ".");
   git("commit", "-qm", "policy");
   git("push", "-q", "origin", "HEAD:main");
   const base = git("rev-parse", "HEAD");
-  const next = () => {
+  const next = (files: Record<string, string> = {}) => {
+    write(repo, files);
+    git("add", ".");
     git("commit", "--allow-empty", "-qm", "work");
     git("push", "-q", "origin", "HEAD:main");
     return git("rev-parse", "HEAD");
@@ -128,7 +141,7 @@ async function closeout(kind: string, config: object) {
   const saved: { displayName: string; source: Blob }[] = [];
   const signal = new AbortController();
 
-  type Page = [status: number, result: unknown];
+  type Page = [status: number, result: unknown, picture?: Uint8Array];
   async function check(
     installed: Awaited<ReturnType<typeof start>>,
     read: (
@@ -147,6 +160,7 @@ async function closeout(kind: string, config: object) {
       repository: "acme/shop",
       signal: signal.signal,
       async assertCurrent() {},
+      async reportProgress() {},
       missing: async (id) => missingStage(installed, await db.run(pluginPackagesSteps), id),
       off: async () =>
         (await db.run((q) => workspacePluginSwitchesSteps(q, workspace.id))).off.includes(off)
@@ -161,7 +175,7 @@ async function closeout(kind: string, config: object) {
             ...metadata,
             id,
             sha256: createHash("sha256").update(id).digest("hex"),
-            mediaType: "image/png",
+            mediaType: source.type.startsWith("video/") ? "video/webm" : "image/png",
             sizeBytes: source.size,
             createdAt: NOW,
           });
@@ -179,8 +193,14 @@ async function closeout(kind: string, config: object) {
             const { width } = browser.viewport;
             const rows = [];
             for (const path of browser.paths) {
-              const [status, result] = await read(browser.on, path, width, browser.colorScheme);
-              rows.push({ path, status, result, screenshotBase64: PNG });
+              const [status, result, picture] = await read(
+                browser.on,
+                path,
+                width,
+                browser.colorScheme,
+              );
+              const screenshotBase64 = picture ? Buffer.from(picture).toString("base64") : PNG;
+              rows.push({ path, status, result, screenshotBase64 });
             }
             return browserReport(rows);
           },
@@ -199,9 +219,10 @@ async function closeout(kind: string, config: object) {
         },
       },
       verifyStages: stages,
+      published: () => publishedEvidence(db, item.id),
     });
     if (!result.decision?.items.length) throw new Error(JSON.stringify(result).slice(0, 1500));
-    return { outcome: result.outcome, look: result.decision?.items[0] };
+    return { outcome: result.outcome, ...named(result.decision.items) };
   }
   const receipts = () => {
     const dir = join(evidencePath("ENG-1", pawsHome), "verify");
@@ -217,9 +238,26 @@ async function closeout(kind: string, config: object) {
       await db.transaction((q) => setWorkspacePluginSwitchSteps(q, who, change, NOW)),
     ).toMatchObject({ status: 200 });
   }
+  /* Why: What the building agent recorded with publish_artifact. */
+  async function record(id: string, of: Partial<Parameters<typeof saveEvidence>[1]> = {}) {
+    await saveEvidence(db, {
+      id,
+      itemId: item.id,
+      runId: item.currentRunId!,
+      checkId: "visual-proof",
+      attempt: 1,
+      displayName: `${id}.png`,
+      headCommit: head,
+      mediaType: "image/png",
+      sizeBytes: 1,
+      sha256: createHash("sha256").update(id).digest("hex"),
+      createdAt: NOW,
+      ...of,
+    });
+  }
   return {
-    ...{ db, check, receipts, visits, saved, signal, turn },
-    next: () => (head = next()),
+    ...{ db, check, receipts, visits, saved, signal, turn, record },
+    next: (files?: Record<string, string>) => (head = next(files)),
   };
 }
 
@@ -373,6 +411,154 @@ test("an author outside this repository writes a check with the package alone, a
   });
 }, 60_000);
 
+const GALLERY = `
+import { z } from "zod";
+import { definePlugin, optionsSchema, type CheckExtension } from "@pmdroid/paws-plugin";
+
+type Gallery = CheckExtension<readonly ["evidence", "compare"]>;
+const png = (size: number) => new Blob([new Uint8Array(size)], { type: "image/png" });
+
+export const definition = definePlugin({
+  kind: "extension",
+  name: "gallery",
+  apiVersion: 1,
+  implementationVersion: "0.1.0",
+  needs: ["evidence", "compare"],
+  configSchema: optionsSchema(z.strictObject({})),
+});
+
+export default function create(): Gallery {
+  return {
+    definition,
+    check: {
+      async run(paws) {
+        const [shelf, before, after, tour] = await Promise.all([
+          paws.evidence.store("Shelf", png(1)),
+          paws.evidence.store("Before", png(2)),
+          paws.evidence.store("After", png(3)),
+          paws.evidence.store("Tour", new Blob([new Uint8Array(4)], { type: "video/webm" })),
+        ]);
+        return {
+          kind: "needs_approval",
+          question: "Is the new shelf right?",
+          show: [
+            { kind: "text", title: "What changed", text: "Two rows instead of one." },
+            { kind: "image", title: "Shelf", file: shelf },
+            { kind: "compare", title: "Row", before, after },
+            { kind: "video", title: "Tour", file: tour },
+            { kind: "preview", title: "Try it" },
+          ],
+          draw: true,
+        };
+      },
+    },
+  };
+}
+`;
+
+test("a check from outside this repository asks a person with each of the five kinds, and only about its own files", async () => {
+  const author = folder("gallery-author");
+  const modules = join(author, "node_modules");
+  mkdirSync(join(modules, "@pmdroid/paws-plugin"), { recursive: true });
+  run(
+    [process.execPath, "scripts/build-plugin-sdk.ts", join(modules, "@pmdroid/paws-plugin")],
+    root,
+  );
+  cpSync(join(root, "node_modules/zod"), join(modules, "zod"), { recursive: true });
+  const compilerOptions = {
+    ...{ strict: true, noEmit: true, target: "ESNext", lib: ["ESNext", "DOM"], types: [] },
+    ...{ module: "Preserve", moduleResolution: "bundler" },
+  };
+  write(author, {
+    "index.ts": GALLERY,
+    "package.json": JSON.stringify({
+      ...{ name: "acme-gallery", version: "0.1.0", type: "module" },
+      paws: { label: "Gallery", entry: "index.ts" },
+    }),
+    "tsconfig.json": JSON.stringify({ compilerOptions, include: ["*.ts"] }),
+  });
+  run([join(root, "node_modules/.bin/tsc"), "-p", author], author);
+
+  const work = await closeout("gallery", {});
+  expect(await plugins(work.db, "install", await packed(work.db, author))).toMatchObject({
+    code: 0,
+  });
+  const paws = await start(work.db);
+  const asked = await look(paws);
+  expect(asked).toMatchObject({
+    state: "missing",
+    message: "Is the new shelf right?",
+    stage: { displayName: "Gallery", visualReview: true, approval: { draw: true } },
+  });
+  expect(asked!.stage!.approval!.show.map(({ kind, title }) => `${kind} ${title}`)).toEqual([
+    "text What changed",
+    "image Shelf",
+    "compare Row",
+    "video Tour",
+    "preview Try it",
+  ]);
+  expect(asked!.stage!.evidence).toHaveLength(4);
+
+  await insertQueuedItem(work.db, { id: "other", branchName: "paws/other" });
+  await work.record("foreign", { itemId: "other", runId: "other-run" });
+  const sha256 = createHash("sha256").update("foreign").digest("hex");
+  const refused: [string, (store: Store) => Promise<ApprovalItem>, string][] = [
+    [
+      "a file of other work",
+      async () => ({ kind: "image", title: "Theirs", file: { id: "foreign", sha256 } }),
+      `"Theirs" shows a file that this run didn't save`,
+    ],
+    [
+      "a file that doesn't exist",
+      async () => ({ kind: "image", title: "Nothing", file: { id: "none", sha256 } }),
+      `"Nothing" shows a file that this run didn't save`,
+    ],
+    [
+      "another hash",
+      async (store) => ({ kind: "image", title: "Changed", file: { ...(await store()), sha256 } }),
+      `"Changed" shows a file that this run didn't save`,
+    ],
+    [
+      "a picture as a video",
+      async (store) => ({ kind: "video", title: "Still", file: await store() }),
+      `"Still" isn't a video`,
+    ],
+  ];
+  for (const [index, [what, item, reason]] of refused.entries()) {
+    const plugin: CheckExtension<["evidence"]> = {
+      definition: {
+        ...{ kind: "extension", name: "gallery", apiVersion: 1, configSchema: true },
+        implementationVersion: `0.2.${index}`,
+        needs: ["evidence"],
+      },
+      check: {
+        run: async ({ evidence }) => ({
+          kind: "needs_approval",
+          question: "Right?",
+          show: [await item(() => evidence.store("Own", new Blob(["x"], { type: "image/png" })))],
+        }),
+      },
+    };
+    const { state, message } = (await look({
+      ...paws,
+      stages: [{ plugin, displayName: "Gallery" }],
+    }))!;
+    expect({ what, state, message }).toEqual({
+      ...{ what, state: "invalid" },
+      message: `look can't ask a person, because ${reason}.`,
+    });
+  }
+
+  async function look(installed: Awaited<ReturnType<typeof start>>) {
+    const result = await work.check(installed, () => {
+      throw new Error("The check opened a page");
+    });
+    return result.look;
+  }
+}, 60_000);
+
+type Store = () => Promise<FileRef>;
+
 const serious = (element: string) => ({
   ...{ rule: "button-name", impact: "serious", element: `["#${element}"]` },
   help: "Buttons must have discernible text",
@@ -482,4 +668,100 @@ test("the packed Accessibility check runs in a Closeout, and says why it can't w
     state: "unsupported",
     message: "look needs the accessibility plugin, which can't run because this work was stopped.",
   });
+}, 60_000);
+
+test("the packed Screenshots check asks about new, deleted and changed pages in a Closeout, for each commit anew", async () => {
+  const paths = ["/", "/new", "/old", "/same"];
+  const work = await closeout("screenshots", { paths, approval: "human" });
+  const file = await packed(work.db, join(root, "packages/plugin-screenshots"));
+  expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+  const paws = await start(work.db);
+  expect(paws.stages.map(({ plugin }) => plugin.definition)).toMatchObject([
+    { kind: "extension", name: "screenshots" },
+  ]);
+  const [white, dark] = [0xffffff, 0x222222].map((rgb) => screenshotPng(100, 100, [], rgb));
+  const site = (on: "base" | "head", path: string): [number, unknown, Uint8Array] => [
+    path === (on === "base" ? "/new" : "/old") ? 404 : 200,
+    null,
+    on === "head" && path === "/" ? dark! : white!,
+  ];
+  const asked = await check(site);
+  expect(asked).toMatchObject({
+    state: "missing",
+    message: "These pages look different. Is that right?",
+    stage: { displayName: "Screenshot comparison", visualReview: true, approval: { draw: true } },
+  });
+  expect(asked!.stage!.approval!.show.map(({ kind, title }) => `${kind} ${title}`)).toEqual([
+    "text What changed",
+    ...["desktop", "phone"].flatMap((size) => [
+      `compare / (${size})`,
+      `image /new (${size}): new page`,
+      `image /old (${size}): deleted page`,
+    ]),
+  ]);
+  // Why: The same pictures on another commit are another question.
+  work.next();
+  const again = await check(site);
+  expect(again).toMatchObject({ state: "missing", stage: { visualReview: true } });
+  expect(again!.stage!.approval!.digest).not.toBe(asked!.stage!.approval!.digest);
+  work.next();
+  expect(await check(() => [200, null, white])).toMatchObject({ state: "passed" });
+  work.next();
+  expect(
+    await check((on) => [200, null, on === "head" ? new Uint8Array([1]) : white]),
+  ).toMatchObject({ state: "invalid" });
+
+  async function check(read: Parameters<typeof work.check>[1]) {
+    return (await work.check(paws, read)).look;
+  }
+}, 60_000);
+
+test("the packed Agent pictures check asks about the files the agent recorded for this commit, and only those", async () => {
+  const proof = `  - id: visual-proof
+    kind: evidence
+    gate: beforePR
+    paths: ["web/**"]
+`;
+  const work = await closeout("agent-pictures", { evidence: "visual-proof", preview: true }, proof);
+  const file = await packed(work.db, join(root, "packages/plugin-agent-pictures"));
+  expect(await plugins(work.db, "install", file)).toMatchObject({ code: 0 });
+  const paws = await start(work.db);
+  const look = () =>
+    work.check(paws, () => {
+      throw new Error("The check opened a page");
+    });
+
+  // Why: Nothing under web/ changed, so the evidence check is skipped and nobody is asked.
+  expect(await look()).toMatchObject({ proof: { state: "skipped" }, look: { state: "passed" } });
+
+  const old = work.next({ "web/page.html": "one" });
+  const nothing = await look();
+  expect(nothing.proof).toMatchObject({ state: "failed" });
+  expect(nothing.proof!.message).toStartWith("0 of 1 screenshot or video published.");
+  expect(nothing.look).toMatchObject({ state: "waiting", message: "waiting for visual-proof" });
+
+  await work.record("b", { createdAt: NOW + 1 });
+  await work.record("a", { createdAt: NOW + 2, displayName: "Menu", mediaType: "video/webm" });
+  await insertQueuedItem(work.db, { id: "other", branchName: "paws/other" });
+  await work.record("foreign", { itemId: "other", runId: "other-run" });
+  const asked = await look();
+  expect(asked.look).toMatchObject({
+    state: "missing",
+    message: "Does this look right?",
+    stage: { displayName: "Agent pictures", visualReview: true, approval: { draw: true } },
+  });
+  expect(titles(asked)).toEqual(["image b.png", "video Menu", "preview Live preview"]);
+
+  // Why: A picture of an older commit never stands in for one of this commit, also when nothing under web/ changed since.
+  work.next({ "README.md": "two" });
+  await work.record("late", { headCommit: old, createdAt: NOW + 3 });
+  expect(await look()).toMatchObject({ proof: { state: "failed" }, look: { state: "waiting" } });
+  await work.record("c", { createdAt: NOW + 4 });
+  const again = await look();
+  expect(titles(again)).toEqual(["image c.png", "preview Live preview"]);
+  expect(again.look!.stage!.approval!.digest).not.toBe(asked.look!.stage!.approval!.digest);
+
+  function titles(result: Awaited<ReturnType<typeof work.check>>) {
+    return result.look?.stage?.approval?.show.map(({ kind, title }) => `${kind} ${title}`);
+  }
 }, 60_000);

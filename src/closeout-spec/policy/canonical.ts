@@ -187,6 +187,7 @@ function kindJson(item: ResolvedRequirement): Record<string, unknown> {
         kind: item.stageId,
         gate: item.gate,
         config: item.config,
+        ...(item.approval !== undefined ? { approval: item.approval } : {}),
         ...(item.recheck === true ? { recheck: true } : {}),
       },
       item.paths,

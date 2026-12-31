@@ -97,6 +97,8 @@ import {
 import {
   isEvidenceFilePath,
   handleEvidenceRequest,
+  evidenceUploadRetry,
+  handleEvidenceUploadRetry,
   handleVisualReviewChanges,
   VISUAL_REVIEW_CHANGES_PATH,
   closeoutEvidenceItemOf,
@@ -1165,6 +1167,14 @@ async function route(request: Request, secrets: Secrets): Promise<Response> {
       sessionIds,
       submit: secrets.visualReviewChanges,
     }))!;
+  }
+  if (path === evidenceUploadRetry.path) {
+    if (!secrets.db) return Response.json({ error: "Not found." }, { status: 404 });
+    return handleEvidenceUploadRetry(request, {
+      store: secrets.store ?? secrets.db,
+      principal,
+      sessionIds,
+    });
   }
   if (path === FINDING_GROUPS_API_PATH) {
     if (!secrets.store) return Response.json({ error: "Not found." }, { status: 404 });

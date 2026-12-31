@@ -117,6 +117,7 @@ import { deadDeliveriesSection } from "./dead-deliveries";
 import { visualReviewSection } from "./visual-review";
 import { originLine, originMark } from "./work-origin";
 import { NEW_WORK_PANEL, ISSUE_START_PANEL, workPanelButton } from "./work-panel";
+import { renderApprovals } from "./approvals";
 import { LINK_ASK_ANCHORS, rememberLinkAskTarget, riskCarryOverCard } from "./link-ask";
 import { issueLimits, issueQuestions, uniqueQuestions } from "./issue-questions";
 import { renderIssueRelations } from "./issue-relations";
@@ -184,26 +185,33 @@ export function render(model: RenderModel): Rendered {
                   )
                 : model.route.view === "evidence"
                   ? renderEvidence(model)
-                  : model.route.view === "overview"
-                    ? model.overview
-                      ? renderToStaticMarkup(
-                          viewOverview(model.overview, model.setup, parse, model.overviewSelection),
-                        )
-                      : renderPending(model)
-                    : model.route.view === "mergeQueue"
-                      ? viewMergeQueue(model)
-                      : model.phase !== "loading" && openDetail(model)
-                        ? issuePage(
-                            model.issue!,
-                            model.closeout ?? emptyCloseoutView(),
-                            model.engineUrl,
-                            model.issueViewMode,
-                            model.issueFullTranscript,
-                            model.issueRailDefault,
+                  : model.route.view === "approvals"
+                    ? renderApprovals(model)
+                    : model.route.view === "overview"
+                      ? model.overview
+                        ? renderToStaticMarkup(
+                            viewOverview(
+                              model.overview,
+                              model.setup,
+                              parse,
+                              model.overviewSelection,
+                            ),
                           )
-                        : model.phase !== "loading" && model.issues && route.view === "issues"
-                          ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
-                          : renderPending(model),
+                        : renderPending(model)
+                      : model.route.view === "mergeQueue"
+                        ? viewMergeQueue(model)
+                        : model.phase !== "loading" && openDetail(model)
+                          ? issuePage(
+                              model.issue!,
+                              model.closeout ?? emptyCloseoutView(),
+                              model.engineUrl,
+                              model.issueViewMode,
+                              model.issueFullTranscript,
+                              model.issueRailDefault,
+                            )
+                          : model.phase !== "loading" && model.issues && route.view === "issues"
+                            ? viewIssues(model.issues, route.id, model.mergeQueue, model.backlog)
+                            : renderPending(model),
     title,
   };
 }

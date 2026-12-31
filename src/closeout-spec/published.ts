@@ -9,7 +9,7 @@ export async function publishedAtHead(
   repo: string,
   head: string,
   published: readonly PublishedEvidence[],
-  items: readonly { id: string; paths?: readonly string[] }[],
+  items: readonly { id: string; paths?: readonly string[]; thisCommit?: true }[],
   env: Record<string, string>,
   base?: string,
   compare?: GitReader["compare"],
@@ -40,6 +40,7 @@ export async function publishedAtHead(
   for (const entry of published) {
     const paths = pathsOf(items, entry.checkId);
     if (entry.commit === head) kept.push(entry);
+    else if (items.some((item) => item.id === entry.checkId && item.thisCommit)) continue;
     else if (!COMMIT.test(entry.commit)) continue;
     else if (await isAncestor(entry.commit)) kept.push(entry);
     else if (await unchangedSince(repo, entry.commit, head, paths, env)) kept.push(entry);

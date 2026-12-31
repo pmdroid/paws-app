@@ -471,7 +471,7 @@ function judgeEvidence(
   );
 }
 
-function countedEvidence(
+export function countedEvidence(
   item: ResolvedEvidence,
   published: readonly PublishedEvidence[],
 ): PublishedEvidence[] {
@@ -537,6 +537,9 @@ export function evidenceRequest(item: ResolvedEvidence): string {
   const parts = [
     item.hint,
     `Call publish_artifact with checkId "${item.id}" for each file.`,
+    item.thisCommit
+      ? "Commit your work first: only files published at the commit being checked count."
+      : undefined,
     item.approval === "human" ? VISUAL_REVIEW_HINT : undefined,
   ];
   return parts.filter((part) => part !== undefined).join(" ");

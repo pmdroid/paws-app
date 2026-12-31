@@ -237,6 +237,66 @@ describe("resource reader", () => {
   });
 });
 
+describe("approval page loading", () => {
+  const head = {
+    source: "live",
+    generatedAt: "2026-11-03T00:00:00.000Z",
+    project: { name: "Paws", team: "ENG", repo: "acme/app", workspace: null },
+  };
+  const request = (open: boolean) =>
+    Response.json({
+      ...head,
+      approval: {
+        questionId: "q-1",
+        checkId: "screens",
+        question: "Is the export page right?",
+        items: 1,
+        round: 1,
+        askedAt: head.generatedAt,
+        itemId: "ENG-101",
+        title: "Exports",
+        owner: null,
+        mayAnswer: open,
+        open,
+        reviews: [],
+        evidence: [],
+      },
+    });
+
+  test("the list and one request read their own resources, and an answer given elsewhere shows on the next read", async () => {
+    const { pages, sent } = loader();
+    const listed = pages.load({ view: "approvals", id: null });
+    await settle();
+    sent[0]!.answer(Response.json({ ...head, approvals: [] }));
+    expect(await listed).toBe("applied");
+    expect(pages.data.approvals?.approvals).toEqual([]);
+    for (const [index, open] of [true, false].entries()) {
+      const opened = pages.load({ view: "approvals", id: "q-1" });
+      await settle();
+      sent[index + 1]!.answer(request(open));
+      expect(await opened).toBe("applied");
+      expect(pages.data.approval?.approval.open).toBe(open);
+    }
+    expect(sent.map((entry) => entry.path)).toEqual([
+      "/api/approvals",
+      "/api/approvals/q-1",
+      "/api/approvals/q-1",
+    ]);
+  });
+
+  test("a hidden request is remembered as missing, and another reader starts empty", async () => {
+    const { pages, sent } = loader();
+    const opened = pages.load({ view: "approvals", id: "q-1" });
+    await settle();
+    sent[0]!.answer(missing());
+    expect(await opened).toBe("applied");
+    expect(pages.data.missingApproval).toBe("q-1");
+    expect(pages.data.approval).toBeNull();
+    pages.reset();
+    expect(pages.data.missingApproval).toBeNull();
+  });
+});
+
 describe("evidence page loading", () => {
   const project = { name: "Paws", team: "ENG", repo: "acme/app", workspace: null };
   const file = (id: string) => ({

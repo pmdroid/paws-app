@@ -1,15 +1,24 @@
 import { createHash } from "node:crypto";
-import type { VerifyStages } from "../closeout-spec";
+import {
+  approvalFiles,
+  ApprovalRefused,
+  titleLine,
+  type AcceptedEvidence,
+  type VerifyStages,
+} from "../closeout-spec";
 import {
   acceptanceSnapshotSteps,
   fixRounds,
   getEvidence,
   getWorkItem,
+  previewIdentitySteps,
   type Db,
   type WorkItemRecord,
 } from "../db";
+import type { ApprovalItem } from "../core";
 import { journalCaught } from "../journal";
 import {
+  type AgentEvidence,
   checksStage,
   type CheckExtension,
   type JsonValue,
@@ -23,7 +32,7 @@ import type { EvidenceSink } from "./artifacts";
 import { checkStage } from "./check-extension";
 import { worktreeBranch } from "./sources";
 import { installStage, type StageHost } from "./stage-context";
-import { stageReviewApprovedSteps } from "./stage-review";
+import { approvalGivenSteps } from "./stage-review";
 import { StageToolBlocked } from "./stage-tool";
 
 type Attempt = Omit<VerifyInput, "config">;
@@ -115,6 +124,60 @@ function installed(plugin: VerifyRegistration["plugin"], config: JsonValue) {
   }
 }
 
+/* Invariant: Closeout decides which files count at this commit. Here they only get their name, type and hash. */
+async function agentEvidence(
+  store: Db,
+  itemId: string,
+  head: string,
+  accepted: AcceptedEvidence,
+): Promise<AgentEvidence> {
+  if (accepted.state !== "ready") return accepted;
+  const rows = await Promise.all(accepted.ids.map((id) => getEvidence(store, id)));
+  const files = rows.flatMap((row) => (row?.itemId === itemId ? [row] : []));
+  if (files.length !== accepted.ids.length)
+    return { state: "unavailable", reason: "Paws no longer has one of the files" };
+  if (files.some((row) => row.headCommit !== head))
+    return { state: "unavailable", reason: "one of the files is from another commit" };
+  return {
+    state: "ready",
+    files: files
+      .toSorted((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1))
+      .map(({ id, sha256, displayName, mediaType }) => ({
+        ...{ id, sha256, mediaType },
+        name: displayName,
+      })),
+  };
+}
+
+async function itemsFor(
+  store: Db,
+  refs: readonly { id: string; sha256: string }[],
+): Promise<ApprovalItem[]> {
+  const items: ApprovalItem[] = [];
+  for (const { id, sha256 } of new Map(refs.map((ref) => [ref.id, ref])).values()) {
+    const row = await getEvidence(store, id);
+    if (!row) throw new ApprovalRefused("one of its files is gone");
+    items.push({
+      kind: row.mediaType.startsWith("video/") ? "video" : "image",
+      title: titleLine(row.displayName) || id,
+      file: { id, sha256 },
+    });
+  }
+  return items;
+}
+
+/* Security: The browser draws an image and plays a video, so a file must be what the check says it is. */
+async function checkMedia(store: Db, show: readonly ApprovalItem[]) {
+  for (const entry of show) {
+    const media = entry.kind === "video" ? "video/" : "image/";
+    for (const { id } of approvalFiles([entry]))
+      if (!(await getEvidence(store, id))?.mediaType.startsWith(media))
+        throw new ApprovalRefused(
+          `"${entry.title}" isn't ${entry.kind === "video" ? "a video" : "a picture"}`,
+        );
+  }
+}
+
 export function closeoutStages(
   registrations: readonly VerifyRegistration[],
   host: Verification,
@@ -188,14 +251,15 @@ export function closeoutStages(
           target: digest([item.id, repository, branch]),
           ...(entry.build ? { build: entry.build } : {}),
         },
-        async reviewed(head, evidence) {
+        ...(needs.includes("readAgentEvidence") ? { readsEvidence: true } : {}),
+        async approved(head, asked) {
           await host.assertCurrent();
           if (head !== host.head) return false;
-          return host.store.run((q) =>
-            stageReviewApprovedSteps(q, item.id, checkId, head, evidence),
-          );
+          return host.store.run((q) => approvalGivenSteps(q, item.id, checkId, head, asked));
         },
-        async run(candidate) {
+        preview: () => host.store.run((q) => previewIdentitySteps(q, item.id)),
+        describe: (refs) => itemsFor(host.store, refs),
+        async run(candidate, accepted) {
           if (candidate.base !== host.base || candidate.head !== host.head)
             throw new Error("Obsolete verifier candidate");
           // Security: Evidence belongs to the work item and active run, never to the policy check ID.
@@ -235,7 +299,9 @@ export function closeoutStages(
             checkId: candidate.itemId,
             assertCurrent: host.assertCurrent,
             reportProgress: host.reportProgress,
+            agentEvidence: (id) => agentEvidence(host.store, item.id, candidate.head, accepted(id)),
           }).catch((error: unknown) => {
+            if (error instanceof ApprovalRefused) throw error;
             if (error instanceof StageToolBlocked)
               return { kind: "blocked" as const, reason: error.message };
             journalCaught(error, "closeoutStages.run", item.id);
@@ -244,9 +310,12 @@ export function closeoutStages(
               : "failed before it finished";
             return { kind: "blocked" as const, reason: `${candidate.itemId} ${how}.` };
           });
-          return verdict.kind === "needs_input"
-            ? { kind: "blocked", reason: "Verifier needs input" }
-            : verdict;
+          if (verdict.kind === "needs_input")
+            return { kind: "blocked", reason: "Verifier needs input" };
+          if (verdict.kind !== "needs_approval") return verdict;
+          const show = [...verdict.show];
+          await checkMedia(host.store, show);
+          return { ...verdict, show };
         },
       };
     },

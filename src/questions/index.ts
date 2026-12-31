@@ -25,6 +25,7 @@ export {
 } from "./answer-route";
 export {
   handleLinkAskAnswer,
+  linkAnswererId,
   LINK_ASK_ANSWER_PATH,
   LINK_ASK_ANSWERERS,
   type LinkAskAnswerOptions,
@@ -69,6 +70,9 @@ export {
   parseVisualReviewAnswer,
   recordVisualReviewAnswerSteps,
   rejectedEvidenceIdsSteps,
+  approvalChangesHandoff,
+  approvalGivenHandoff,
+  approvalLinkDetail,
   visualReviewAcceptedHandoff,
   visualReviewChangesHandoff,
   visualReviewContinueQuestion,

@@ -78,9 +78,18 @@ The same section has **Open pull requests as me**, off by default. Turn it on an
 
 If you started the work and turned this on, Paws uses your linked account's token to open the pull request. GitHub shows you as the author and Paws skips requesting your review. If it is off, the link is missing, the token is unavailable or GitHub refuses it with 401, 403 or 404, the App opens the pull request. Pushing, title and body updates, comments, review requests, CI reruns, reviews and merging always use the App token.
 
-## Screenshots on the pull request
+## Screenshots and videos on the pull request
 
-Pull requests include the latest images counted by Closeout, up to 20 images of at most 10 MB each. Videos and larger images link back to Paws. Images stored in GitHub are visible to people with repository read access. Do not delete `refs/paws/evidence`, which older pull request images rely on.
+After Paws publishes a pull request, it uploads each picture and video of the work to GitHub, one by one: pictures up to 10 MiB and videos up to 100 MiB. Rejected and replaced files are left out. An upload never holds up the pull request or its merge. When the uploads have settled, Paws adds their links to its own section of the pull request, or to its own comment if you opened the pull request. In a private repository, only people with access to it can open these links.
+
+The dashboard's evidence list shows the state of each file under **Pull request**:
+
+- **Uploaded** links to the file on GitHub.
+- **Upload failed** gives the reason and **Try again**.
+- **Not supported** means that GitHub doesn't take the file, for example because it is too large.
+- **Upload uncertain** means that the upload broke off and GitHub can't tell whether it has the file. Paws doesn't send it again, so that the file doesn't appear twice.
+
+Until the uploads have settled, the pull request shows up to 20 of the latest images from `refs/paws/evidence`. Do not delete that ref: images without an upload rely on it.
 
 ## Webhook deliveries
 

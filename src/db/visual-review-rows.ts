@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import type { RecordedApproval } from "../core";
 import { type Q, type Steps } from "./db";
 import { jsonText } from "./json-text";
 
@@ -15,6 +16,7 @@ export type VisualReviewRow = {
   feedback: string | null;
   head_commit: string | null;
   carried: string | null;
+  approval: string | null;
 };
 
 export type NewVisualReviewRow = {
@@ -26,6 +28,7 @@ export type NewVisualReviewRow = {
   kind?: string;
   headCommit?: string | null;
   carried?: unknown;
+  approval?: RecordedApproval;
   outcome?: string;
   answeredBy?: string;
   answeredAt?: number;
@@ -46,6 +49,7 @@ function rowColumns(q: Q) {
     feedback: v.feedback,
     head_commit: v.headCommit,
     carried: jsonText(v.carried) as SQL<string | null>,
+    approval: jsonText(v.approval) as SQL<string | null>,
   };
 }
 
@@ -70,6 +74,7 @@ export function* insertVisualReviewRowSteps(q: Q, row: NewVisualReviewRow) {
       ...(row.kind === undefined ? {} : { kind: row.kind }),
       headCommit: row.headCommit ?? null,
       carried: row.carried === undefined ? null : row.carried,
+      approval: row.approval ?? null,
       ...(row.outcome === undefined
         ? {}
         : { outcome: row.outcome, answeredBy: row.answeredBy, answeredAt: row.answeredAt }),
@@ -104,6 +109,8 @@ export function* approvedVisualReviewRowsSteps(
           eq(v.kind, "review"),
           inArray(v.outcome, ["accepted", "stale"]),
           isNotNull(v.answeredBy),
+          // Invariant: An answer to a check's own question covers that one commit and is never carried over.
+          isNull(v.approval),
         ),
       )
       .orderBy(...answeredFirst(q, "ASC")),
@@ -201,4 +208,26 @@ export function* lastVisualReviewFeedbackRowSteps(q: Q, itemId: string, checkId:
       .limit(1),
   );
   return row ?? null;
+}
+
+/* Why: Reviews without a saved approval come from an older Paws, which asked in another way. */
+export function* oldVisualReviewsWaitingSteps(q: Q): Steps<string[]> {
+  const v = q.t.visualReview;
+  const { question } = q.t;
+  const rows = yield* q.all(
+    q.orm
+      .select({ questionId: v.questionId })
+      .from(v)
+      .innerJoin(question, eq(question.id, v.questionId))
+      .where(
+        and(
+          eq(v.kind, "review"),
+          isNull(v.outcome),
+          isNull(v.approval),
+          inArray(question.status, ["open", "queued"]),
+        ),
+      )
+      .orderBy(v.createdAt, v.questionId),
+  );
+  return rows.map((row) => row.questionId);
 }

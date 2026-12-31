@@ -104,6 +104,7 @@ export * from "./task-requests";
 export * from "./task-blocks";
 export * from "./scheduling";
 export * from "./evidence";
+export * from "./evidence-uploads";
 export * from "./visual-reviews";
 export * from "./question-rows";
 export * from "./linear-session-url";

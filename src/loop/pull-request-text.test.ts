@@ -11,6 +11,7 @@ import {
 } from "../db";
 import { applyPullRequestDraft } from "./pull-request-text";
 import { tempStore } from "../../test/pglite";
+import { waitFor } from "../../test/wait-for";
 import { insertSavedWork } from "../../test/saved-work-item";
 
 const closeStores: (() => Promise<void>)[] = [];
@@ -241,4 +242,20 @@ test("recovery finds the evidence from the Closeout summary when a later draft w
   expect(await f.apply(draft)).toBe("updated");
   expect(f.requests.map((request) => request.method)).toEqual(["GET", "PATCH"]);
   expect((await getPullRequestText(f.db, f.itemId))?.evidence).toBe(EVIDENCE);
+});
+
+test("links that arrive while the text is sent stay in the pull request", async () => {
+  const patch = Promise.withResolvers<void>();
+  const f = await fixture({ patch: patch.promise });
+  const applying = f.apply({ title: "New title", body: "New" });
+  await waitFor(() => f.requests.some(({ method }) => method === "PATCH"));
+  const text = (await getPullRequestText(f.db, f.itemId))!;
+  const evidence = `${EVIDENCE}\n\n![Settings](https://files.example/1)`;
+  await savePullRequestText(f.db, f.itemId, { ...text, evidence }, 2);
+  patch.resolve();
+  expect(await applying).toBe("updated");
+  const sent = f.requests.filter(({ method }) => method === "PATCH").map(({ body }) => body);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toMatchObject({ body: expect.stringContaining("https://files.example/1") });
+  expect((await getPullRequestText(f.db, f.itemId))!.evidence).toBe(evidence);
 });
