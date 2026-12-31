@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import {
   applyWorkCommand,
+  beginExecutionSteps,
+  claimNextJob,
   enqueueJob,
+  EXECUTION_QUEUE,
   FLOW_QUEUE,
   listJobs,
   recordConfirmedRemoteMergeSteps,
@@ -252,6 +255,21 @@ describe("a step between them that isn't a question", () => {
     await work.pass(FIXED);
     expect(await work.states()).toMatchObject({ ok: "done", pr: "running" });
     expect(world.looked).toEqual([FIRST, FIXED]);
+  });
+
+  test("goes on by itself when Paws was killed in it and away for longer than its limit", async () => {
+    const world = await open(CHECKED);
+    const work = await asked(world);
+    await world.workflows.follow((await world.runOf("A-1")).id);
+    const claim = { queues: [EXECUTION_QUEUE], workerId: "killed", now: world.clock.now() };
+    const job = (await claimNextJob(world.db, claim))!;
+    const { execution } = job.payload as { execution: string };
+    await world.db.transaction((q) => beginExecutionSteps(q, job, execution, claim.now));
+    world.clock.advance(10 * 60_000);
+    expect(await work.states()).toMatchObject({ ok: "running", pr: "open" });
+    world.clock.advance(10_000);
+    expect(await work.states()).toMatchObject({ ok: "done", pr: "running" });
+    expect(world.looked).toEqual([FIRST]);
   });
 
   test("what it says about a commit that changed meanwhile doesn't count", async () => {
