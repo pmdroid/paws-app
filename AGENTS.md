@@ -86,6 +86,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/install`                    | Agent adapter installation, login and usage probes                    |
 | `src/installer`                  | `paws install secrets`: env file reading and the secrets step         |
 | `src/intake`                     | Delegation intake, dependencies, ordering and repository readiness    |
+| `src/issue-flows`                | Which flow takes an issue, and starting, changing and leaving it      |
 | `src/issue-intake`               | Issue provider intake: verified events, dedup, order and authorising  |
 | `src/issue-sources`              | Source plugin installs: connect flow, settings, state, identities     |
 | `src/item-phase`                 | Current item phase: selection, timing, redaction and text             |
@@ -111,7 +112,7 @@ See the verification skill for [pilot and proof scenarios](.agents/skills/verify
 | `src/repository-config`          | Repository configuration, including VM resources and packages         |
 | `src/runner-answers`             | Runner answer storage and delivery                                    |
 | `src/runner-artifacts`           | Runner artifact storage                                               |
-| `src/runner-backend`             | Remote execution backend, helper turns and failover                   |
+| `src/runner-backend`             | Remote execution backend: agent turns and failover                    |
 | `src/runner-bundles`             | Encrypted bundles of a runner's commits, their checks and publication |
 | `src/runner-cli`                 | Runner command line entry point and daemon startup                    |
 | `src/runner-control`             | Runner HTTP routes, enrollment and runner tokens                      |
