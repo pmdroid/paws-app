@@ -437,6 +437,17 @@ test("a long title whose cut falls inside an emoji still starts", async () => {
   expect((await world.itemOf("A-1")).title).toBe(`${"a".repeat(199)}\uFFFD`);
 });
 
+test("a title that work can't have is refused before the yes counts", async () => {
+  const world = await open({ "ask-first.yaml": ASK });
+  await world.hand("A-1", ASKED);
+  await world.settle();
+  const plan = (await world.runOf("A-1")).input as object;
+  const go = (title: string) => world.decide("A-1", "go", "bo", { ...plan, title });
+  expect(await go("a".repeat(201))).toMatchObject({ kind: "refused" });
+  expect(await go("a".repeat(200))).toEqual({ kind: "saved" });
+  expect((await world.itemOf("A-1")).state).toBe("queued");
+});
+
 test.each([true, false])("the page says that a text goes on (%p)", async (long) => {
   const world = await open({ "ask-first.yaml": ASK });
   const description = long ? LONG : "Short.";

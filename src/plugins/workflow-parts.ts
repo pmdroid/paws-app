@@ -61,7 +61,8 @@ export const Proposal = contract(
 export const Work = contract(
   "work@1",
   z.strictObject({
-    title: z.string().min(1).max(500),
+    /* Invariant: As long as the title of work in Paws. */
+    title: z.string().min(1).max(200),
     text: z.string().max(17_000),
     repository: z.string().max(300),
     link: z.string().max(2000).optional(),
