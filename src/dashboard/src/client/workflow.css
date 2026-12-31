@@ -64,6 +64,9 @@
 .wf-run {
   padding-top: var(--s-4);
 }
+.wf-run > .wf-head {
+  margin-bottom: var(--s-3);
+}
 .wf-head h1 {
   font-size: var(--t-head);
   font-weight: 600;
@@ -76,6 +79,9 @@
   padding: var(--s-4);
   border: var(--line);
   border-radius: var(--radius-m);
+}
+.wf-main > .wf-ask:first-child {
+  margin-top: 0;
 }
 .wf-ask > h2 {
   margin: 0;
