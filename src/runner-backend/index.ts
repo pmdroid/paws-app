@@ -50,6 +50,12 @@ import {
   startAgentWait,
   endAgentWait,
   releasePrioritySlotSteps,
+  endTurnSteps,
+  itemWorkRunSteps,
+  lockOpenTurnSteps,
+  runnerCancelSentSteps,
+  turnAtLimitSteps,
+  TURN_TIME_LIMIT,
   clearCiWaitSteps,
   recordFallbackAttemptSteps,
   runnerCommandAcknowledgedBySteps,
@@ -123,7 +129,7 @@ import { agentName, usageLimitWait } from "./usage-limit-wait";
 import { createRemoteCancellation } from "./cancel";
 import { ZodError } from "zod";
 import { commandRejected, HELPER_LANE_BUSY } from "./helpers";
-import { createRemoteCheckpoint, recordRunnerCheckpoint } from "./checkpoint";
+import { createTurnStop } from "./stop";
 import {
   CheckpointLookupFailed,
   ensureStartOnRemote,
@@ -157,6 +163,7 @@ import {
 } from "./failover";
 import {
   AgentHungError,
+  errorSummary,
   RemoteRunTimedOut,
   HANG_ASK_AFTER,
   checkpointRef,
@@ -390,7 +397,10 @@ export function createRemoteAgentRunner(options: {
    * other open work no attempt here is reading so it can be placed again.
    */
   async function attachedWork(itemId: string, closeoutPrompt?: string, readPrompt?: string) {
-    const runId = (await store.run((q) => getWorkItemSteps(q, itemId)))?.currentRunId;
+    const runId = await store.run(function* (q) {
+      const item = yield* getWorkItemSteps(q, itemId);
+      return item && (yield* itemWorkRunSteps(q, item));
+    });
     if (!runId) return undefined;
     const row = await store.run((q) => attachableRunnerWorkCommandSteps(q, runId, now()));
     if (!row) return undefined;
@@ -453,8 +463,8 @@ export function createRemoteAgentRunner(options: {
       cursor: row.cursor,
     };
   }
-  const checkpointBeforeStop = createRemoteCheckpoint(options);
-  const cancelItem = createRemoteCancellation({ ...options, checkpoint: checkpointBeforeStop });
+  const stopTurn = createTurnStop(options);
+  const cancelItem = createRemoteCancellation({ ...options, stopTurn });
   return {
     store,
     cancelItem,
@@ -468,6 +478,8 @@ export function createRemoteAgentRunner(options: {
           runId,
           now,
         });
+      const limitedCommand = (runId: string) =>
+        store.run((q) => turnAtLimitSteps(q, itemId, runId));
       const attempt = async (
         input: RunAgentOptions,
         excluded: readonly string[],
@@ -646,6 +658,7 @@ export function createRemoteAgentRunner(options: {
         let questionError: unknown;
         let questionSession: string | null = null;
         let timedOut = false;
+        let failure: string | null = null;
         let publishedEffects = false;
         let asked = false;
         let transcriptBytes = 0;
@@ -1744,6 +1757,12 @@ export function createRemoteAgentRunner(options: {
               true,
             );
           };
+          const turnTimedOut = () => {
+            timedOut = true;
+            return assigned.type === "run" && assigned.checkpoint !== false
+              ? new RunnerTurnTimedOut(selected.id, transcript, publishedEffects)
+              : new RemoteRunTimedOut();
+          };
           let recovering = false;
           const awaitingPublication = async () =>
             (recovering = await owned(function* (q) {
@@ -1787,7 +1806,9 @@ export function createRemoteAgentRunner(options: {
             try {
               await work.currentAsync(assigned.runId, assigned.generation);
             } catch (error) {
-              if (!(error instanceof RunnerWorkFencedError) || !options.placement) throw error;
+              if (!(error instanceof RunnerWorkFencedError)) throw error;
+              if ((await limitedCommand(assigned.runId)) === assigned.id) throw turnTimedOut();
+              if (!options.placement) throw error;
               signal.throwIfAborted();
               if (await awaitingPublication()) {
                 await pause();
@@ -1970,15 +1991,6 @@ export function createRemoteAgentRunner(options: {
                 await endAgentWait(ownedStore, waitRun, mono(), now(), event.waitedMs);
               if (event.type === "checkpoint" && event.sha && event.dropped === undefined)
                 savedAt = now();
-              if (event.type === "checkpoint")
-                await recordRunnerCheckpoint(ownedStore, {
-                  itemId,
-                  runId: assigned.runId,
-                  baseSha: baseSha!,
-                  ...(assigned.repository.mainSha ? { mainSha: assigned.repository.mainSha } : {}),
-                  event,
-                  now: now(),
-                });
               if (event.type === "handover" && !event.handedOver) {
                 const runner = await runnerName(selected.id);
                 await emit(
@@ -2495,12 +2507,7 @@ export function createRemoteAgentRunner(options: {
             }
             await pause();
           }
-          if (!complete) {
-            timedOut = true;
-            if (assigned.checkpoint !== false)
-              throw new RunnerTurnTimedOut(selected.id, transcript, publishedEffects);
-            throw new RemoteRunTimedOut();
-          }
+          if (!complete) throw turnTimedOut();
           if (complete.failureReason === "preparation_failed" && complete.errorMessage)
             await emit({ type: "progress", text: complete.errorMessage + "\n", visible: true });
           if (complete.failureReason !== "worker_stalled") {
@@ -2803,6 +2810,7 @@ export function createRemoteAgentRunner(options: {
           }
           if (claimLost) throw ownershipLost;
           retrying = error instanceof RetryableRunnerError;
+          if (!signal.aborted) failure = errorSummary(error);
           if (!(error instanceof Error) || error.message !== "cancelled" || !signal.aborted) {
             throw error;
           }
@@ -2861,26 +2869,41 @@ export function createRemoteAgentRunner(options: {
                     (!(signal.reason instanceof PawsShutdown) ||
                       (asked && (await waitsOnQuestion(store, command.runId))))))
               )
-                await checkpointBeforeStop(command.runId, ownedStore);
+                await stopTurn(
+                  command.runId,
+                  timedOut ? TURN_TIME_LIMIT : (failure ?? "Paws stopped the work."),
+                  ownedStore,
+                );
             } catch (error) {
-              journalCaught(error, "runner-backend.cleanup.checkpoint", itemId);
+              journalCaught(error, "runner-backend.cleanup.stop", itemId);
             }
             if (command && !detached && !claimLost) {
               try {
                 const issuedAt = now();
-                const cancelled = command;
-                await owned((q) =>
-                  work.enqueueSteps(q, {
+                const { id, runId: lettingGo, generation } = command;
+                await owned(function* (q) {
+                  const turn = yield* lockOpenTurnSteps(q, lettingGo);
+                  if (turn?.dispatchId === id)
+                    yield* endTurnSteps(
+                      q,
+                      turn,
+                      failure === null
+                        ? { cancelled: "Paws stopped the work." }
+                        : { failed: failure },
+                      issuedAt,
+                    );
+                  if (yield* runnerCancelSentSteps(q, lettingGo, generation)) return;
+                  yield* work.enqueueSteps(q, {
                     id: randomUUID(),
                     runnerId: selected.id,
                     workspaceId: selected.workspaceId,
                     issuedAt,
                     expiresAt: issuedAt + 60_000,
                     type: "cancel",
-                    runId: cancelled.runId,
-                    generation: cancelled.generation,
-                  }),
-                );
+                    runId: lettingGo,
+                    generation,
+                  });
+                });
               } catch (caughtError4) {
                 journalCaught(caughtError4, "runner-backend.forItem.now", itemId);
               }
@@ -2917,6 +2940,15 @@ export function createRemoteAgentRunner(options: {
               throw error;
             }
           };
+          /* Why: Without a control plane the turn's own job ended it at its limit, and nobody asked yet whether the
+           * item has time left.
+           */
+          if (runId && turnNeeds(input).workspace === "branch" && (await limitedCommand(runId))) {
+            const running =
+              (await store.run((q) => getWorkItemSteps(q, itemId)))?.state === "running";
+            if (running && (await reachTimeLimit(store, itemId, mono(), now())).capped)
+              throw new RemoteRunTimedOut();
+          }
           const callId = failoverCallId(input);
           const ledger: FailoverLedger | undefined = runId
             ? {

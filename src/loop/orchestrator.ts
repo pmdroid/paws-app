@@ -9763,7 +9763,7 @@ export class Orchestrator {
         ownerInstance,
       });
       yield* saveRunProfileSteps(q, run.id, snapshot, now);
-      yield* setCurrentRunSteps(q, item.id, run.id);
+      yield* setCurrentRunSteps(q, item.id, run.id, now);
       if (cooled)
         yield* usageLimitSwitchSteps(q, item.id, sessionId, run.id, cooled, implementer, now);
       return run;

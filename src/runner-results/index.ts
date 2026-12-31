@@ -147,7 +147,8 @@ export function* recordRunnerResultSteps(
   }
   const executionId = yield* runExecutionSteps(q, input.runId);
   if (executionId === null) return { woke, drained };
-  if (command.type !== "checks" && input.settleTurnSteps)
+  // Why: The item's own job settles the turn of its agent, because the outcome decides what that job does next.
+  if (command.type === "review" && input.settleTurnSteps)
     yield* input.settleTurnSteps(q, {
       ...{ commandId: command.id, runnerId: input.runnerId, profile: command.profile },
       result: command.type === "review" ? withSignedOutAuth(result) : result,

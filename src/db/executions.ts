@@ -6,6 +6,7 @@ import {
   enqueueJobOnceSteps,
   executionJobKey,
   isJobCurrentSteps,
+  moveExecutionJobSteps,
   parkLeasedJobSteps,
   reenqueueJobSteps,
   type Job,
@@ -68,9 +69,14 @@ const RETRY_MS = [10_000, 40_000];
 /* Why: A finished wake-up job is pruned after a week, so only a recent end can miss its own. */
 const WAKE_REPAIR_MS = 24 * 60 * 60_000;
 
-export function isOpenExecution(state: ExecutionState): state is "waiting" | "working" | "away" {
-  return state === "waiting" || state === "working" || state === "away";
+type Open = "waiting" | "working" | "away" | "stopping";
+
+export function isOpenExecution(state: ExecutionState): state is Open {
+  return state === "waiting" || state === "working" || isSent(state);
 }
+
+/* Invariant: A command is out, so only an answer, its deadline or a stop ends it. */
+const isSent = (state: ExecutionState) => state === "away" || state === "stopping";
 
 function mapExecution(row: Row): Execution {
   const { result, usage, ...rest } = row;
@@ -159,12 +165,23 @@ export function* newestExecutionSteps(
   return row ? mapExecution(row) : null;
 }
 
-function* addExecutionSteps(q: Q, input: NewExecution, number: number, now: number): Steps<string> {
+type Sent = { dispatchId: string; until: number };
+
+function* addExecutionSteps(
+  q: Q,
+  input: NewExecution,
+  number: number,
+  now: number,
+  sent?: Sent,
+): Steps<string> {
   const id = ulid(now);
+  const state = sent
+    ? { state: "away" as const, starts: 1, dispatchId: sent.dispatchId, deadlineAt: sent.until }
+    : { state: "waiting" as const };
   const made = yield* q.one(
     q.orm
       .insert(q.t.execution)
-      .values({ ...input, input: input.input ?? {}, id, number, state: "waiting", createdAt: now })
+      .values({ ...input, input: input.input ?? {}, id, number, ...state, createdAt: now })
       .onConflictDoNothing()
       .returning({ id: q.t.execution.id }),
   );
@@ -177,8 +194,26 @@ function* addExecutionSteps(q: Q, input: NewExecution, number: number, now: numb
     queue: EXECUTION_QUEUE,
     jobKey: executionJobKey(id),
     payload: { execution: id },
+    ...(sent ? { runAt: sent.until } : {}),
     now,
   });
+  return id;
+}
+
+/* Invariant: For a command whose preparation somebody else did. It is saved in the transaction that saves the command,
+ * so a control plane that dies before leaves nothing behind. The caller has ended the number before it.
+ */
+export function* sendExecutionSteps(
+  q: Q,
+  input: NewExecution,
+  sent: Sent,
+  now: number,
+): Steps<string> {
+  const last = yield* newestExecutionSteps(q, input.workspaceId, input.key);
+  if (last && isOpenExecution(last.state)) throw new Error("The execution before is still open");
+  const id = yield* addExecutionSteps(q, input, (last?.number ?? 0) + 1, now, sent);
+  if ((yield* executionSteps(q, id))?.dispatchId !== sent.dispatchId)
+    throw new Error("Another control plane sent this execution");
   return id;
 }
 
@@ -217,7 +252,7 @@ export function* retryExecutionSteps(
   );
 }
 
-type Ending = Exclude<ExecutionState, "waiting" | "working" | "away">;
+type Ending = Exclude<ExecutionState, Open>;
 
 /* Invariant: The only place that ends an execution. The caller has locked it. The end, the closed job and the
  * wake-up for the one who asked are one transaction.
@@ -291,7 +326,7 @@ export function* holdExecutionSteps(q: Q, claim: ExecutionClaim, now: number): S
 export function* awayExecutionSteps(
   q: Q,
   claim: ExecutionClaim,
-  sent: { dispatchId: string; until: number },
+  sent: Sent,
   now: number,
 ): Steps<boolean> {
   if (!(yield* holdExecutionSteps(q, claim, now))) return false;
@@ -316,9 +351,14 @@ export function* answerExecutionSteps(
   const row = yield* lockExecutionSteps(q, id);
   if (!row || row.dispatchId !== dispatchId) return "refused";
   if (row.state === "done" || row.state === "failed") return "duplicate";
-  if (row.state !== "away") return "refused";
-  yield* endByAnswerSteps(q, row, came, now);
+  if (!isSent(row.state)) return "refused";
+  if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
+  else yield* endByAnswerSteps(q, row, came, now);
   return "saved";
+}
+
+function* endStoppedSteps(q: Q, row: Execution, now: number) {
+  yield* endExecutionSteps(q, row, "cancelled", now, { reason: row.reason });
 }
 
 function* endByAnswerSteps(q: Q, row: Execution, came: ExecutionAnswer, now: number) {
@@ -351,6 +391,50 @@ export function* cancelExecutionSteps(
   const state = row.changes && row.state === "working" ? "unclear" : "cancelled";
   yield* endExecutionSteps(q, row, state, now, { reason });
   return state;
+}
+
+/* Invariant: Ends an execution whose machine is done with it or gone. Null when it was over already. */
+export function* failExecutionSteps(
+  q: Q,
+  id: string,
+  reason: string,
+  now: number,
+): Steps<Ending | null> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || !isOpenExecution(row.state)) return null;
+  if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
+  else yield* endExecutionSteps(q, row, "failed", now, { reason });
+  return row.state === "stopping" ? "cancelled" : "failed";
+}
+
+/* Invariant: A command that is out can save its work first. Until then the execution is still open and keeps the first
+ * reason. Gives the time at which Paws lets go at the latest, or null when it is over.
+ */
+export function* stopExecutionSteps(
+  q: Q,
+  id: string,
+  reason: string,
+  now: number,
+): Steps<number | null> {
+  const row = yield* lockExecutionSteps(q, id);
+  if (!row || !isOpenExecution(row.state)) return null;
+  if (row.state === "stopping" && row.deadlineAt! > now) return row.deadlineAt;
+  const stop = row.state === "away" ? executionHooks[row.kind]?.stop : undefined;
+  const until = stop ? yield* stop(q, row, now) : null;
+  if (until === null) {
+    if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
+    else yield* cancelExecutionSteps(q, id, reason, now);
+    return null;
+  }
+  const { execution: e } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(e)
+      .set({ state: "stopping", deadlineAt: until, reason: storable(reason) })
+      .where(eq(e.id, id)),
+  );
+  yield* moveExecutionJobSteps(q, id, until);
+  return until;
 }
 
 /* Invariant: For what a team may not do any more. It takes the locks in one order, so two of these can't block each other. */
@@ -389,8 +473,9 @@ export function* beginExecutionSteps(
     yield* closeExecutionJobSteps(q, id, now);
     return null;
   }
-  if (row.state === "away") {
+  if (isSent(row.state)) {
     if (row.deadlineAt! > now) yield* parkSteps(q, job, row.id, row.deadlineAt!, now);
+    else if (row.state === "stopping") yield* endStoppedSteps(q, row, now);
     else yield* dueSteps(q, job, row, now);
     return null;
   }
@@ -420,6 +505,11 @@ function* dueSteps(q: Q, job: Job, row: Execution, now: number): Steps<void> {
     const state = row.changes ? "unclear" : "failed";
     return yield* endExecutionSteps(q, row, state, now, { reason: "It took too long." });
   }
+  if ("stop" in came) {
+    const until = yield* stopExecutionSteps(q, row.id, came.stop, now);
+    if (until !== null) yield* parkSteps(q, job, row.id, until, now);
+    return;
+  }
   if (!("later" in came)) return yield* endByAnswerSteps(q, row, came, now);
   const { execution: e } = q.t;
   yield* q.exec(q.orm.update(e).set({ deadlineAt: came.later }).where(eq(e.id, row.id)));
@@ -446,7 +536,7 @@ export function* saveExecutionSteps(
   const { job, id } = claim;
   const row = yield* lockClaimedSteps(q, claim);
   if (!row) return false;
-  if (row.state === "away") return yield* parkSteps(q, job, id, row.deadlineAt!, now);
+  if (isSent(row.state)) return yield* parkSteps(q, job, id, row.deadlineAt!, now);
   if (came === "away") {
     yield* endExecutionSteps(q, row, "failed", now, { reason: "It was sent to nobody." });
     return true;
@@ -512,7 +602,7 @@ export function* repairExecutionsSteps(q: Q, now: number, limit = 200): Steps<nu
         queue: EXECUTION_QUEUE,
         jobKey: executionJobKey(id),
         payload: { execution: id },
-        runAt: row.state === "away" ? row.deadlineAt! : now,
+        runAt: isSent(row.state) ? row.deadlineAt! : now,
         now,
       });
       return Number(armed);

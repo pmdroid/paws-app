@@ -823,6 +823,17 @@ export function* closeExecutionJobSteps(q: Q, executionId: string, now: number) 
   );
 }
 
+/* Invariant: The caller has locked the execution. A control plane that already has the job sees the new time itself. */
+export function* moveExecutionJobSteps(q: Q, executionId: string, runAt: number) {
+  const { job } = q.t;
+  yield* q.exec(
+    q.orm
+      .update(job)
+      .set({ runAt })
+      .where(and(eq(job.jobKey, executionJobKey(executionId)), eq(job.status, "pending"))),
+  );
+}
+
 export function executionJobKey(executionId: string): string {
   return `execution:${executionId}`;
 }

@@ -19,6 +19,7 @@ import {
 } from "./runner-work";
 import { finishRunnerExecutionUsageSteps, runnerExecutionReceiptSteps } from "./runners";
 import { markRunSteps } from "./runs";
+import { stopTurnSteps, TURN_TIME_LIMIT } from "./turn-executions";
 
 export const RUNNER_EXECUTION = "runner";
 
@@ -78,6 +79,7 @@ export function runnerAnswer(at: RunnerExecutionResult, result: RunnerResult): E
   if (result.timedOut) return { failed: "The command ran longer than allowed." };
   if (result.cancelled) return { failed: "The runner stopped the command." };
   if (result.authRequired) return { failed: "The agent has to sign in again." };
+  if (result.handedOver) return { failed: "The work moved to another runner." };
   if (result.stopReason !== "end_turn" || !result.agentExited)
     return { failed: "The runner did not finish the command." };
   return { result: { runId: at.runId, generation: at.generation, commandId: at.commandId } };
@@ -86,18 +88,37 @@ export function runnerAnswer(at: RunnerExecutionResult, result: RunnerResult): E
 const savedAnswer = (at: RunnerExecutionResult, saved: string) =>
   runnerAnswer(at, RunnerResultSchema.parse(JSON.parse(saved)));
 
+function* purposeSteps(q: Q, executionId: string) {
+  const { workExecution: w } = q.t;
+  const row = yield* q.one(
+    q.orm
+      .select({ itemId: w.itemId, purpose: w.purpose })
+      .from(w)
+      .where(eq(w.executionId, executionId)),
+  );
+  return row ?? null;
+}
+
+/* Invariant: Only a turn has work to save. A check or a review ends at once. */
+export function* runnerExecutionStopSteps(q: Q, row: Execution, now: number): Steps<number | null> {
+  if ((yield* purposeSteps(q, row.id))?.purpose !== "implement") return null;
+  const work = yield* executionRunnerWorkSteps(q, row.id);
+  return work && work.expiresAt > now ? yield* stopTurnSteps(q, work.runId, now) : null;
+}
+
 /* Invariant: An answer that Paws saved counts even when its deadline passed. Time in which no control plane was alive
- * is given back, up to the end of the command.
+ * is given back, up to the end of the command. A turn has its own limit and saves its work there.
  */
 export function* runnerExecutionDueSteps(
   q: Q,
   row: Execution,
   now: number,
-): Steps<{ later: number } | ExecutionAnswer | null> {
+): Steps<{ later: number } | { stop: string } | ExecutionAnswer | null> {
   const work = yield* executionRunnerWorkSteps(q, row.id);
   if (!work) return null;
   const saved = yield* runnerResultForCommandSteps(q, work, work.commandId);
   if (saved !== null) return savedAnswer(work, saved);
+  if ((yield* purposeSteps(q, row.id))?.purpose === "implement") return { stop: TURN_TIME_LIMIT };
   const without = yield* timeWithoutPawsSteps(q, work.sentAt, now);
   const later = Math.min(work.sentAt + row.limitMs + without, work.expiresAt);
   return later > now ? { later } : null;
@@ -108,10 +129,15 @@ export function* runnerExecutionDueSteps(
  */
 export function* runnerExecutionOverSteps(q: Q, row: Execution, now: number): Steps<void> {
   const work = yield* executionRunnerWorkSteps(q, row.id);
-  const { workExecution: item } = q.t;
+  const own = yield* purposeSteps(q, row.id);
   if (work) {
-    const { runId, generation, runnerId, commandId } = work;
-    const saved = yield* runnerResultForCommandSteps(q, work, commandId);
+    const { runId, generation, runnerId } = work;
+    const saved = yield* runnerResultForCommandSteps(q, work, work.commandId);
+    /* Invariant: The item's own job still takes the answer of a turn in, and the run goes on with the next turn. So the
+     * row on the machine, the run and its costs are that job's to close.
+     */
+    const turn = own?.purpose === "implement";
+    if (saved !== null && turn) return;
     if (saved !== null) yield* finishRunnerWorkSteps(q, runId, generation, now);
     else if (work.endedAt === null) {
       const expiresAt = Math.max(work.leaseUntil, now) + CANCEL_MS;
@@ -129,22 +155,29 @@ export function* runnerExecutionOverSteps(q: Q, row: Execution, now: number): St
       yield* endRunnerWorkSteps(q, runId, generation, now);
     }
     yield* deleteRunnerWorkGrantsSteps(q, runId);
-    yield* markRunSteps(q, runId, saved === null ? "lost" : "ended", now);
-    if ((yield* runnerExecutionReceiptSteps(q, commandId, runnerId))?.endedAt === null)
-      yield* finishRunnerExecutionUsageSteps(q, {
-        commandId,
-        endedAt: now,
-        outcome:
-          saved === null ? "cancelled" : "failed" in savedAnswer(work, saved) ? "error" : "success",
-        resolvedModel: null,
-        outputBytes: 0,
-        resetsAt: null,
-      });
+    if (!turn) yield* closeCommandRunSteps(q, work, saved, now);
   }
-  const own = yield* q.one(
-    q.orm.select({ id: item.itemId }).from(item).where(eq(item.executionId, row.id)),
-  );
-  if (own) yield* pullWaitingForwardSteps(q, own.id, now);
+  if (own) yield* pullWaitingForwardSteps(q, own.itemId, now);
+}
+
+function* closeCommandRunSteps(
+  q: Q,
+  work: RunnerExecutionResult & { runnerId: string },
+  saved: string | null,
+  now: number,
+): Steps<void> {
+  const { runId, commandId, runnerId } = work;
+  yield* markRunSteps(q, runId, saved === null ? "lost" : "ended", now);
+  if ((yield* runnerExecutionReceiptSteps(q, commandId, runnerId))?.endedAt !== null) return;
+  yield* finishRunnerExecutionUsageSteps(q, {
+    commandId,
+    endedAt: now,
+    outcome:
+      saved === null ? "cancelled" : "failed" in savedAnswer(work, saved) ? "error" : "success",
+    resolvedModel: null,
+    outputBytes: 0,
+    resetsAt: null,
+  });
 }
 
 /* Why: The next command of the item waits for the slot that this end may free. */

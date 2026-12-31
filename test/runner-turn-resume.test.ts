@@ -237,7 +237,9 @@ test("a result that lands while the deadline holds the wait keeps it due", async
   try {
     const { command, submit } = await f.admit(1);
     const deadline = command.expiresAt;
-    const claimed = await claimNextJob(f.db, { workerId: "worker", now: deadline });
+    const claimed = await claimNextJob(f.db, {
+      ...{ workerId: "worker", now: deadline, queues: [JOB_KIND.runnerTurn] },
+    });
     expect(claimed?.queue).toBe(JOB_KIND.runnerTurn);
     expect(await submit()).toEqual({ duplicate: false });
     expect(
@@ -502,10 +504,14 @@ test("a late result, a cancelled wait and a lapsed lease cannot advance the curr
     expect((await turnWait(f.db, f.run.id, 1))?.status).toBe("cancelled");
 
     f.clock.at = second.command.expiresAt;
-    const stale = await claimNextJob(f.db, { workerId: "a", leaseMs: 1_000, now: f.clock.at });
+    const stale = await claimNextJob(f.db, {
+      ...{ workerId: "a", leaseMs: 1_000, now: f.clock.at, queues: [JOB_KIND.runnerTurn] },
+    });
     expect(stale?.jobKey).toBe(runnerTurnWaitKey(f.run.id, 2));
     f.clock.at += 1_001;
-    const current = await claimNextJob(f.db, { workerId: "b", now: f.clock.at });
+    const current = await claimNextJob(f.db, {
+      ...{ workerId: "b", now: f.clock.at, queues: [JOB_KIND.runnerTurn] },
+    });
     expect(current?.id).toBe(stale!.id);
     expect(
       await f.db.run((q) =>

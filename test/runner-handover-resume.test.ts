@@ -39,6 +39,7 @@ import {
   putWorkspaceUser,
   recordAccountObservation,
   recordLinearInstallation,
+  setCurrentRun,
   type Db,
   type Q,
 } from "../src/db";
@@ -1433,8 +1434,8 @@ test("a replay attaches to a question already stored by an earlier attachment", 
 });
 
 for (const [owner, change] of [
-  ["is cancelled", { cancelRequested: 1 }],
-  ["has no current run", { currentRunId: null }],
+  ["is cancelled", (db: Db, id: string) => setWorkItem(db, id, { cancelRequested: 1 })],
+  ["has no current run", (db: Db, id: string) => setCurrentRun(db, id, null, context.now)],
 ] as const) {
   test(`a replay gets no answer when the item ${owner}, before or after attaching`, async () => {
     for (const whileAttached of [false, true]) {
@@ -1454,7 +1455,7 @@ for (const [owner, change] of [
         return { answer: "Never asked." };
       });
       const command = (await context.next(runners.a)) as RunCommand;
-      const stale = () => setWorkItem(db, record.id, change);
+      const stale = () => change(db, record.id);
       await context.events(command, runners.a, [
         { type: "question", text: "Which delimiter?", options: [] },
       ]);

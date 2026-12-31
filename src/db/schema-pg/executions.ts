@@ -35,7 +35,9 @@ export const execution = pgTable(
     deadlineAt: bigint("deadline_at", { mode: "number" }),
     dispatchId: text("dispatch_id"),
     state: text()
-      .$type<"waiting" | "working" | "away" | "done" | "failed" | "cancelled" | "unclear">()
+      .$type<
+        "waiting" | "working" | "away" | "stopping" | "done" | "failed" | "cancelled" | "unclear"
+      >()
       .notNull(),
     errors: integer().notNull().default(0),
     lost: integer().notNull().default(0),
@@ -61,15 +63,15 @@ export const execution = pgTable(
     check("execution_check_limit", sql`${table.limitMs} > 0`),
     check(
       "execution_check_state",
-      sql`${table.state} IN ('waiting', 'working', 'away', 'done', 'failed', 'cancelled', 'unclear')`,
+      sql`${table.state} IN ('waiting', 'working', 'away', 'stopping', 'done', 'failed', 'cancelled', 'unclear')`,
     ),
     check(
       "execution_check_away",
-      sql`${table.state} <> 'away' OR (${table.dispatchId} IS NOT NULL AND ${table.deadlineAt} IS NOT NULL)`,
+      sql`${table.state} NOT IN ('away', 'stopping') OR (${table.dispatchId} IS NOT NULL AND ${table.deadlineAt} IS NOT NULL)`,
     ),
     check(
       "execution_check_ended",
-      sql`(${table.endedAt} IS NULL) = (${table.state} IN ('waiting', 'working', 'away'))`,
+      sql`(${table.endedAt} IS NULL) = (${table.state} IN ('waiting', 'working', 'away', 'stopping'))`,
     ),
   ],
 );
