@@ -21,15 +21,8 @@ import { RETRY_CLOSEOUT } from "./closeout-recovery";
 import { askSteps } from "./operations";
 import { pendingVisualReviewSteps, cancelVisualReviewQuestionSteps } from "./visual-review";
 
-export type ChecksActivity = {
-  running: boolean;
-  since: number;
-  resultAt?: number;
-};
-
 export function protectedCloseout(
   facts: ItemActivityFacts,
-  checks: ChecksActivity | undefined,
   progress: CloseoutProgressRecord | undefined,
   now: number,
   ciWaitGraceMs: number,
@@ -57,12 +50,10 @@ export function overdueCloseout(input: {
   resultAt: number | undefined;
   agent: AgentCloseoutEvent[];
   facts: ItemActivityFacts;
-  checks: ChecksActivity | undefined;
 }) {
-  const { now, records, facts, checks } = input;
+  const { now, records, facts } = input;
   const since = Math.max(
     input.changedAt,
-    checks?.resultAt ?? 0,
     input.resultAt ?? 0,
     ...records.flatMap((record) =>
       record.steps.map((s) =>
@@ -97,7 +88,6 @@ export type CloseoutMonitor = {
   waiting?: (item: WorkItemRecord) => Promise<boolean>;
   cancel: (itemId: string) => Promise<void>;
   journal: (line: string) => void;
-  checksActivity?: (id: string) => ChecksActivity | undefined;
 };
 
 export async function checkQuietCloseout(
@@ -130,9 +120,8 @@ export async function checkQuietCloseout(
     const facts = yield* itemActivityFactsSteps(q, current, now);
     const records = (yield* listCloseoutProgressSteps(q, [id])).filter((p) => p.head === head);
     const last = records.findLast((p) => p.decision !== "superseded");
-    const checks = input.checksActivity?.(id);
     const grace = Math.max(CI_RECHECK_WAIT_MS, input.candidateCiMaxWaitMs ?? 0) + 5 * 60_000;
-    if (protectedCloseout(facts, checks, last, now, grace)) return null;
+    if (protectedCloseout(facts, last, now, grace)) return null;
     const agent = yield* listAgentCloseoutSteps(q, item.currentRunId ? [item.currentRunId] : []);
     const overdue = overdueCloseout({
       now,
@@ -144,7 +133,6 @@ export async function checkQuietCloseout(
       waited: current.checkpoint?.closeoutWaitMs,
       agent,
       facts,
-      checks,
     });
     if (!overdue) return null;
     yield* cancelItemExecutionsSteps(q, id, "Closeout made no progress", now);

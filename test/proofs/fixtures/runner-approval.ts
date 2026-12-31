@@ -17,6 +17,7 @@ import { agentsYaml } from "../../fixture-agents";
 import { runnerCheckout } from "../../helpers";
 import candidateCi, { checks } from "../candidate-ci-shards";
 import { ACME, type LaunchInput, type Proof } from "../harness";
+import { checksOf } from "../../closeout-runner";
 
 /* Why: A change here needs a person before the merge, whatever the repository's settings say. */
 const RULE_FILE = ".agents/notes.md";
@@ -93,7 +94,7 @@ ${visualReview ? "  - { id: visual-review, kind: evidence, gate: beforePR, media
           const run = remote.agentForItem();
           return async (options) => {
             const result = await run(options);
-            if (!options.checksCommand || !result.closeoutReport) return result;
+            if (!checksOf(options) || !result.closeoutReport) return result;
             taskId = options.itemId;
             const report = JSON.parse(result.closeoutReport);
             report.rulecheck = { outcome: "clean", findings: [], version: "proof", stderrTail: "" };

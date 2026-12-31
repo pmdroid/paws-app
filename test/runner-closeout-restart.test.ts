@@ -6,7 +6,7 @@ import { NO_HOST_READ_PROMPT } from "../src/acp";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, expect, spyOn, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { and, count, eq, isNotNull } from "drizzle-orm";
 import { git, type AcpEvent, type RunAgentOptions } from "../src/acp";
 import { PawsShutdown, RunnerCapacityWait } from "../src/core";
@@ -52,6 +52,7 @@ import {
 } from "../src/runner-transcripts";
 import { createRunnerWork } from "../src/runner-work";
 import { issueWorkspaceBootstrap, workspaceId, workspaceTokenHash } from "../src/workspace";
+import { checksSender } from "./checks-sender";
 import { seedCandidate } from "./helpers";
 import { runnerFixtureInstance } from "./runner-instance-fixture";
 import { offerFixtureModels, seed } from "./pglite-fixtures";
@@ -730,41 +731,6 @@ const ROUTE = {
   highRiskGlobs: ["infra/**"],
 };
 
-test("a checks command carries the route, and one kept with another route is cancelled and placed again", async () => {
-  const f = await fixture(false, true);
-  try {
-    const checks = (signal: AbortSignal, closeoutRoute?: typeof ROUTE): RunAgentOptions => {
-      const { profile: _, ...accountless } = f.checks(signal);
-      return {
-        ...accountless,
-        checksCommand: { rulecheckMode: "enforce" },
-        ...(closeoutRoute ? { closeoutRoute } : {}),
-      };
-    };
-    const stale = await shutDownMidCommand(f, (signal) => checks(signal, ROUTE));
-    expect(stale).toMatchObject({ type: "checks", closeoutRoute: ROUTE });
-    await restartWithRunnerHolding(f);
-
-    const widened = { ...ROUTE, maxFiles: 4 };
-    const attempt = () =>
-      f.services.backend.forItem(f.item.id)(checks(new AbortController().signal, widened));
-    const resumed = attempt().catch(async (error: unknown) => {
-      if (!(error instanceof RunnerCapacityWait)) throw error;
-      await f.until(() => f.cancelAcknowledged());
-      return attempt();
-    });
-    await f.until(() => f.placed.length === 2);
-    expect(await f.commandCount("cancel")).toBe(1);
-    const placed = f.placed[1]!;
-    expect(placed).toMatchObject({ type: "checks", closeoutRoute: widened });
-    expect(placed.generation).toBe(stale.generation + 1);
-    await f.finish(placed, { closeoutReport: REPORT });
-    expect(await resumed).toMatchObject({ closeoutReport: REPORT });
-  } finally {
-    await f.close();
-  }
-}, 60_000);
-
 test("a candidate whose runner lease expired survives repeated rechecks", async () => {
   const f = await fixture();
   try {
@@ -830,56 +796,13 @@ test("a review command carries the brief and earlier findings, and no route", as
   }
 }, 60_000);
 
-test.each(["shadow", "enforce"] as const)(
-  "a %s checks run sends an accountless command and returns its report without a transcript",
-  async (rulecheckMode) => {
-    const f = await fixture(false, true);
-    try {
-      const checks = f.checks(new AbortController().signal);
-      const { profile: _, ...accountless } = checks;
-      const running = f.services.backend.forItem(f.item.id)({
-        profile: { agent: "claude", model: null },
-        ...accountless,
-        checksCommand: { rulecheckMode },
-        fromCi: ["test"],
-        carried: ["lint"],
-      });
-      await f.until(() => f.placed.length === 1);
-      const command = f.placed[0]!;
-      expect(command).toMatchObject({
-        type: "checks",
-        closeoutRulesFirst: true,
-        rulecheckMode,
-        fromCi: ["test"],
-        carried: ["lint"],
-      });
-      expect("profile" in command).toBe(false);
-      expect("account" in command).toBe(false);
-      expect("prompt" in command).toBe(false);
-      await f.finish(command, { closeoutReport: REPORT });
-      expect(await running).toMatchObject({ stopReason: "end_turn", closeoutReport: REPORT });
-    } finally {
-      await f.close();
-    }
-  },
-  60_000,
-);
-
 test("checks take the slot their item's finished turn left, and another item waits for it", async () => {
   const f = await fixture();
-  const stop = new AbortController();
-  const running: Promise<unknown>[] = [];
   try {
-    const start = (itemId: string) => {
-      const { profile: _, ...options } = f.checks(stop.signal);
-      return f.services.backend.forItem(itemId)({
-        profile: { agent: "claude", model: null },
-        ...options,
-        itemId,
-        runId: `${options.runId}-${itemId}`,
-        checksCommand: { rulecheckMode: "enforce" },
-      });
-    };
+    const { base, head } = f;
+    const ask = await checksSender({
+      ...{ store: f.db, work: () => f.services.work, now: () => Date.now() },
+    });
     const occupancy = () => f.db.run((q) => runnerOccupancySteps(q, f.runnerId, Date.now()));
     const held = () =>
       f.db.run((q) => runnerSlotsHeldBetweenCommandsSteps(q, f.runnerId, Date.now()));
@@ -902,45 +825,29 @@ test("checks take the slot their item's finished turn left, and another item wai
     await waitFor(() => f.placed.length === 1);
     await f.services.work.finish(f.run.id, 1);
     expect(await held()).toBe(1);
-    running.push(start(f.item.id));
+    const first = await ask(f.item.id, { base, head });
+    expect(await first.try()).toMatchObject({ state: "away" });
     await waitFor(() => f.placed.length === 2, { timeoutMs: 20_000 });
-    expect(f.placed[1]!.runId).toBe(f.run.id);
     expect(await held()).toBe(0);
     const { item: newcomer } = await f.addItem("newcomer");
     expect(await f.db.run((q) => runnerHasCapacitySteps(q, f.runnerId, Date.now()))).toBe(false);
     expect(await listRunnerOverview(f.db, f.workspaceId, Date.now())).toMatchObject([
       { id: f.runnerId, slots: { used: 1, total: 1 } },
     ]);
-    const warnings = spyOn(console, "warn");
-    try {
-      await expect(start(newcomer.id)).rejects.toBeInstanceOf(RunnerCapacityWait);
-      expect(warnings).toHaveBeenCalledWith(
-        "Runner placement failed",
-        expect.objectContaining({
-          rejected: [
-            {
-              runnerId: f.runnerId,
-              detail:
-                "no free capacity (work 1, unassigned 0, between commands 0, reserved 0 of 1)",
-            },
-          ],
-        }),
-      );
-    } finally {
-      warnings.mockRestore();
-    }
+    const second = await ask(newcomer.id, { base, head });
+    expect(await second.try()).toMatchObject({
+      ...{ state: "waiting", reason: "Waiting for a free slot on runner fixture" },
+    });
     expect(await occupancy()).toEqual({ capacity: 1, occupied: 1 });
     await f.finish(f.placed[1]!, { closeoutReport: REPORT });
-    await running[0];
+    expect(await first.read()).toMatchObject({ state: "done" });
     await f.db.run((q) => markRunSteps(q, f.run.id, "ended", Date.now()));
-    running.push(start(newcomer.id));
+    expect(await second.try()).toMatchObject({ state: "away" });
     await waitFor(() => f.placed.length === 3, { timeoutMs: 20_000 });
     expect(await f.commandCount("check")).toBe(2);
     await f.finish(f.placed[2]!, { closeoutReport: REPORT });
-    await Promise.all(running);
+    expect(await second.read()).toMatchObject({ state: "done" });
   } finally {
-    stop.abort();
-    await Promise.allSettled(running);
     await f.close();
   }
 }, 60_000);

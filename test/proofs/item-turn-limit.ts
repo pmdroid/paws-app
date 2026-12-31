@@ -3,6 +3,7 @@ import * as db from "../../src/db";
 import { runnerCheckout } from "../helpers";
 import storedCandidate from "./mirrors-off-rulecheck";
 import { STARTER, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const TITLE = "This item reached its agent turn limit.";
 let turns = 0;
@@ -35,7 +36,7 @@ items:
       agentForItem:
         (...args: Parameters<typeof base.agentForItem>) =>
         async (options) => {
-          if (options.role === "implementer" && !options.prepareOnly && !options.checksCommand) {
+          if (options.role === "implementer" && !options.prepareOnly && !checksOf(options)) {
             const [item] = await db.listWorkItems(store);
             await store.transaction((q) =>
               db.recordAgentUsageSteps(q, () => undefined, {

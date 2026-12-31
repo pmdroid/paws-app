@@ -407,7 +407,7 @@ export const RunnerCommandSchema = z
       tool: RunnerToolSchema.optional(),
       browser: RunnerBrowserSchema.optional(),
       ...closeoutFields,
-      closeoutRulesFirst: z.literal(true),
+      closeoutRulesFirst: z.literal(true).optional(),
       rulecheckMode: z.enum(["shadow", "enforce"]),
       testRetries: z
         .array(

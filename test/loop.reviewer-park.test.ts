@@ -47,6 +47,7 @@ import { runnerCheckout } from "./helpers";
 import { tempStore } from "./pglite";
 import { answerQuestionPg, openQuestionPg } from "./questions";
 import { seedCredential, withoutForeignKeys } from "./pglite-fixtures";
+import { checksOf } from "./closeout-runner";
 
 const fakeAgent = new URL("../src/acp/testing/fake-agent.ts", import.meta.url).pathname;
 const issue: TestIssue = { id: "issue", identifier: "ENG-9", title: "Ok" };
@@ -122,8 +123,8 @@ async function verified(
         reviewed.push(input.profile?.model);
         verification.push("review");
       }
-      if (input.checksCommand && rulecheck) {
-        expect(input.checksCommand.rulecheckMode).toBe(mode);
+      if (checksOf(input) && rulecheck) {
+        expect(checksOf(input)!.rulecheckMode).toBe(mode);
         verification.push("rulecheck");
         const ran = await checksRun(input);
         return {

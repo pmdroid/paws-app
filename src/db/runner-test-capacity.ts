@@ -3,6 +3,8 @@ import type { Q, Steps } from "./db";
 
 export const RUNNER_TEST_RESERVE = { cpus: 2, memoryGb: 4 } as const;
 export type TestCapacity = { cpus: number; memoryGb: number };
+/* Invariant: What the largest test of a Closeout takes, with the checks that ask for it. */
+export type TestNeed = TestCapacity & { checks: string[] };
 
 export function* runnerTestCapacitySteps(q: Q, runnerId: string): Steps<TestCapacity> {
   const { runnerHostStatus: host } = q.t;

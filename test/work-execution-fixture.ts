@@ -26,6 +26,7 @@ import {
 } from "../src/db";
 import { createRunnerKind, workOnExecution, type RunnerAsk } from "../src/executions";
 import { createRunnerArtifactStore } from "../src/runner-artifacts";
+import { createCheckPlacement } from "../src/runner-backend";
 import { createRunnerControl } from "../src/runner-control";
 import type { RunnerCommand, RunnerResult } from "../src/runner-protocol";
 import { createRunnerResults } from "../src/runner-results";
@@ -53,7 +54,10 @@ export const scan = {
 } satisfies RunnerAsk["command"];
 
 /* Why: One item in Closeout on its own awake VM. `plane()` is one control plane, and nothing but the database is shared. */
-export async function workExecutionFixture(connections = 1) {
+export async function workExecutionFixture(
+  connections = 1,
+  checks: Partial<NonNullable<Parameters<typeof createRunnerKind>[0]["repositoryChecks"]>> = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "paws-work-execution-"));
   const server = process.env.PAWS_TEST_DATABASE_URL;
   const opened = server
@@ -139,7 +143,14 @@ export async function workExecutionFixture(connections = 1) {
     const work = createRunnerWork({ store: db, eventKey: Buffer.alloc(32, 7), now });
     const results = createRunnerResults({ store: db, work, now });
     const artifacts = createRunnerArtifactStore({ root: join(root, "files"), work });
-    const kinds = { runner: createRunnerKind({ store: db, work: async () => work, now }) };
+    const repositoryChecks = {
+      place: createCheckPlacement({ store: db, now }),
+      inputs: async () => ({}),
+      ...checks,
+    };
+    const kinds = {
+      runner: createRunnerKind({ store: db, work: async () => work, repositoryChecks, now }),
+    };
     return {
       ...{ work, results, artifacts },
       async pass(): Promise<string | null> {

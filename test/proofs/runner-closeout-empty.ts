@@ -3,6 +3,7 @@ import { createCloseoutSession, workspacePolicyFiles } from "../../src/closeout-
 import { cloneRunnerPg } from "../e2e-harness";
 import candidateCi from "./candidate-ci-shards";
 import { ACME, ACME_B, type Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const checks: { item: string; command: boolean; atBase: boolean; mode?: string }[] = [];
 
@@ -26,13 +27,13 @@ export default {
             return { ...result, closeoutReport: undefined };
           }
           const head = (await git(["-C", options.worktreePath, "rev-parse", "HEAD"])).trim();
-          const command = Boolean(options.checksCommand);
+          const command = Boolean(checksOf(options));
           const atBase = head === options.mainSha;
           checks.push({
             item: options.itemId,
             command,
             atBase,
-            mode: options.checksCommand?.rulecheckMode,
+            mode: checksOf(options)?.rulecheckMode,
           });
           const clean = { outcome: "clean", findings: [], version: "0.2.1", stderrTail: "" };
           let closeoutReport = JSON.stringify({ required: [], pending: [] });

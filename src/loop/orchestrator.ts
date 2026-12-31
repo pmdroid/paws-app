@@ -49,6 +49,7 @@ import {
   localRepositoryNamesSteps,
   repositoryNameSteps,
   loginsWanted,
+  type TestNeed,
 } from "../db";
 import { pluginSettings, type PluginHost } from "./plugin-inputs";
 import { hostPart, NO_CODE_HOST } from "../code-host";
@@ -106,7 +107,6 @@ import {
   listPendingLinearTurnsSteps,
   recentRepositoryNamesSteps,
   recordAgentCloseout,
-  applyRunnerCloseoutStepSteps,
   jobStatusByKey,
   restart,
   reviewerAlertedSinceSteps,
@@ -371,7 +371,6 @@ import {
   trustedProbePassIds,
   trustedRulecheckPass,
   RULECHECK_REUSED,
-  rulecheckPasses,
   type RulecheckResult,
   trustedOriginMain,
   trustedRootFilesAt,
@@ -739,16 +738,11 @@ import { ciFailureDetails } from "./item-ci";
 import { turnPasses } from "./turn-passes";
 import { runChecksStage } from "./checks-stage";
 import { runImplementStage } from "./implement-stage";
+import { brokenRuleOf, dropRepositoryChecks, runRepositoryChecks } from "./repository-checks";
 import { isIndependentOfImplementer, runReviewStage } from "./review-stage";
 import { closeoutFocus } from "./closeout-focus";
 import { closeoutRouteFor, commandRoute, reviewsEveryChange } from "./closeout-route";
-import {
-  readRulecheckResult,
-  incompleteReport,
-  listsNoChecks,
-  reusableRulecheck,
-  withRulecheck,
-} from "./incomplete-report";
+import { listsNoChecks, reusableRulecheck } from "./incomplete-report";
 import { conflictCarried, conflictChecksFor, type ConflictChecks } from "./conflict-checks";
 import { ciCarried, ciChecksFor, type CiChecks, type CiSince } from "./ci-checks";
 import {
@@ -1070,6 +1064,13 @@ export type OrchestratorOptions = {
     ): (options: RunAgentOptions) => Promise<RunAgentResult>;
     commandsGone?(q: Q, itemId: string, since: number): Steps<boolean>;
     readCommand?(at: RunnerExecutionResult): Promise<RunnerCommandResult>;
+    publishCommit?(input: {
+      itemId: string;
+      head: string;
+      mirror: { path: string; ref: string };
+      networkGit: (args: string[]) => Promise<string>;
+      signal: AbortSignal;
+    }): Promise<void>;
   };
   runnerWait?: { pollMs: number; askAfterMs: number; sleep?: (ms: number) => Promise<void> };
   admission?: ItemAdmission;
@@ -5235,8 +5236,7 @@ export class Orchestrator {
     if (runner)
       deps.agentRunner = async (options) => {
         await assertCurrent();
-        if (!options.prepareOnly && !("checksCommand" in options && options.checksCommand))
-          agentTurns += 1;
+        if (!options.prepareOnly) agentTurns += 1;
         const result = await runner({
           ...options,
           ...(options.role === "reviewer" ? await this.trustedRunInputs(item, options) : {}),
@@ -5283,11 +5283,76 @@ export class Orchestrator {
     const priorReport =
       previous?.finishedAt != null && previous.base === base ? await savedReport(head) : undefined;
     const testRetries = priorReport && previous ? sessionTestRetries(priorReport, previous) : [];
+    const readCommand = this.options.remoteExecution?.readCommand;
+    const asking = readCommand &&
+      mirror && {
+        store: this.store,
+        now: () => this.now(),
+        assertCurrent,
+        read: readCommand,
+      };
+    const ready = async (
+      commit: string,
+      stepId?: string,
+      testNeed?: () => Promise<TestNeed | null>,
+    ) => {
+      if ((await this.candidateAt(item)) !== commit)
+        throw new Error("The candidate moved before its checks were sent.");
+      await this.waitForTaskRunner(item, commit, stepId, deps.signal, assertCurrent, testNeed);
+      if (networkGit && deps.signal)
+        await this.options.remoteExecution?.publishCommit?.({
+          ...{ itemId: item.id, head: commit, mirror: mirror!, networkGit, signal: deps.signal },
+        });
+    };
     const runnerChecks = new Map<string, Promise<string | undefined>>();
     let carriedProbes: Promise<string[]> | undefined;
     let turned: readonly string[] = [];
     let carriedRulecheck: Promise<RulecheckResult | undefined> | undefined;
     let loggedRunnerFallback = false;
+    const repositoryChecks = async (
+      commit: string,
+      asked: Pick<
+        Parameters<typeof runRepositoryChecks>[2],
+        "part" | "fromCi" | "carried" | "rulecheck"
+      > & { stepId?: string },
+    ): Promise<string | undefined> => {
+      if (!asking) return "remote execution is unavailable";
+      const { stepId, ...checks } = asked;
+      const [route, draft] = [await this.closeoutRoute(item.id), await this.savedDraft(item.id)];
+      const need = (skipped: readonly string[]) =>
+        this.testNeed(item, { base, head: commit }, skipped);
+      return runRepositoryChecks(
+        {
+          ...asking,
+          ready: () => ready(commit, stepId, () => need([...checks.fromCi, ...checks.carried])),
+          ...(deps.signal ? { signal: deps.signal } : {}),
+          report: (body) => report(body),
+          need,
+          toolchain: () => this.toolchain(item),
+          sessionPath,
+          journal: this.options.journal,
+        },
+        {
+          ...{ itemId: item.id, key: item.key, base, head: commit },
+          branch: item.branchName ?? worktreeBranch(item),
+          policyDigest: "",
+        },
+        {
+          ...checks,
+          rulesFirst,
+          rulecheckScheduled: !!rulecheckScheduled && commit !== base,
+          rulecheckMode,
+          ...(heldCheck === undefined || reverifyJobId === undefined
+            ? {}
+            : { probeJobId: reverifyJobId }),
+          ...(commit === head && testRetries.length ? { testRetries } : {}),
+          ...(commit === head && since ? { since } : {}),
+          ...(route ? { route } : {}),
+          ...(draft ? { draft } : {}),
+          checkoutExclusions,
+        },
+      );
+    };
     const runnerResults = (
       commit: string,
       stepId?: string,
@@ -5316,23 +5381,9 @@ export class Orchestrator {
               ))
             : Promise.resolve(undefined);
         checks = Promise.all([probes, rulecheck]).then(([ids, reused]) =>
-          this.runRunnerCloseout(item, deps, {
-            worktree,
-            base,
-            head: commit,
-            verified: head,
+          repositoryChecks(commit, {
+            part: key,
             stepId,
-            ...(commit === head && testRetries.length ? { testRetries } : {}),
-            sessionPath,
-            policy,
-            assertCurrent,
-            report: (body) => report(body),
-            rulesFirst,
-            rulecheckScheduled: rulecheckScheduled && commit !== base,
-            rulecheckMode,
-            ...(heldCheck === undefined || reverifyJobId === undefined
-              ? {}
-              : { probeJobId: reverifyJobId }),
             fromCi:
               commit === head
                 ? fromCi.filter((entry) => !later || entry.id !== stepId).map((entry) => entry.id)
@@ -5350,7 +5401,6 @@ export class Orchestrator {
                   ]
                 : [],
             ...(reused ? { rulecheck: reused } : {}),
-            ...(commit === head && since ? { since } : {}),
           }),
         );
         runnerChecks.set(key, checks);
@@ -5453,40 +5503,26 @@ export class Orchestrator {
       browserConfig?.mainCommit === base && !browserConfig.error
         ? browserConfig.browser_check
         : undefined;
-    const readCommand = this.options.remoteExecution?.readCommand;
     /* Invariant: The tools and pages of one check count its commands together. */
     const askedBy = new Map<string, CheckCommands>();
-    const asking =
-      readCommand && mirror
+    const pluginChecks =
+      asking && mirror
         ? (check: CheckIdentity): CheckCommands => {
             const known = askedBy.get(check.binding);
             if (known) return known;
             const asked = checkCommands(
               {
-                store: this.store,
-                now: () => this.now(),
-                assertCurrent,
-                ready: async () => {
-                  const tip = this.storedCandidates()
-                    ? (await this.store.run((q) => getItemCandidateSteps(q, item.id)))?.sha
-                    : (await git(["-C", mirror.path, "rev-parse", mirror.ref])).trim();
-                  if (tip !== head)
-                    throw new Error("The check tool candidate moved before dispatch.");
-                  await this.waitForTaskRunner(item, head, undefined, deps.signal, assertCurrent);
-                },
-                read: readCommand,
+                ...asking,
+                ready: () => ready(head),
                 runtimes: async () =>
                   (await this.runtimeList(item, mirror.path, "mirror")).runtimes,
               },
               {
-                itemId: item.id,
+                ...{ itemId: item.id, base, head, checkoutExclusions },
                 branch: item.branchName ?? worktreeBranch(item),
                 checkId: check.id,
                 binding: check.binding,
-                base,
-                head,
                 policyDigest: check.policyDigest,
-                checkoutExclusions,
               },
             );
             askedBy.set(check.binding, asked);
@@ -5508,10 +5544,10 @@ export class Orchestrator {
         assertCurrent,
         signal: deps.signal,
         repository: repository ? repositoryIdOf(repository) : undefined,
-        ...(asking
+        ...(pluginChecks
           ? {
               tools: (check) => {
-                const asked = asking(check);
+                const asked = pluginChecks(check);
                 return {
                   run: async (tool, request) =>
                     await stageToolResult(
@@ -5529,10 +5565,15 @@ export class Orchestrator {
                 "which needs browser_check.command and browser_check.port in .agents/paws.yaml on the trusted base.",
             }
           : {}),
-        ...(preview && asking
+        ...(preview && pluginChecks
           ? {
               pages: (config, check) =>
-                stageBrowserPages(preview, pathsIn(config), { base, head }, asking(check).run),
+                stageBrowserPages(
+                  preview,
+                  pathsIn(config),
+                  { base, head },
+                  pluginChecks(check).run,
+                ),
             }
           : {}),
         // Why: A check that waited for a command starts over and says the same again.
@@ -5639,7 +5680,7 @@ export class Orchestrator {
       return await gate.run(evaluated);
     };
     try {
-      return await runChecksStage(request, {
+      const verdict = await runChecksStage(request, {
         ownReport: (body) => {
           const saved = readTaskSessionCloseout(this.options.pawsRoot, itemPathId(item));
           const origin = saved?.execution;
@@ -5663,6 +5704,8 @@ export class Orchestrator {
           ),
         evaluate,
       });
+      if (asking) await dropRepositoryChecks(asking, item.id, "Closeout has a verdict.");
+      return verdict;
     } finally {
       stopKeepalive?.();
       recordDuration("closeout.agent_turns", {}, agentTurns);
@@ -5672,177 +5715,54 @@ export class Orchestrator {
     }
   }
 
-  private readonly checksActivity = new Map<
-    string,
-    { since: number; commands: Set<string>; resultAt?: number }
-  >();
-
-  private async runRunnerCloseout(
+  private async toolchain(
     item: WorkItemRecord,
-    deps: AcpAgentDeps,
-    input: {
-      worktree: string;
-      base: string;
-      head: string;
-      verified?: string;
-      stepId: string | undefined;
-      sessionPath: string;
-      policy: GitCommitPolicy | undefined;
-      assertCurrent: () => Promise<void>;
-      report: (body: string) => void;
-      fromCi?: readonly string[];
-      carried?: readonly string[];
-      since?: CiSince;
-      rulesFirst: boolean;
-      probeJobId?: number;
-      testRetries?: NonNullable<RunAgentOptions["checksCommand"]>["testRetries"];
-      rulecheckScheduled?: boolean;
-      rulecheckMode: "shadow" | "enforce";
-      rulecheck?: RulecheckResult;
-    },
-  ): Promise<string | undefined> {
-    const { worktree, head, assertCurrent } = input;
-    const skipped = [...(input.fromCi ?? []), ...(input.carried ?? [])];
-    const short = head.slice(0, 7);
-    const probe = input.probeJobId === undefined ? "" : `-recheck-${input.probeJobId}`;
-    const runner = deps.agentRunner;
-    let reason = "remote execution is unavailable";
-    if (runner) {
-      await assertCurrent();
-      const testNeed = () => this.testNeed(item, input, skipped);
-      await this.waitForTaskRunner(item, head, input.stepId, deps.signal, assertCurrent, testNeed);
-      const current = await this.candidateAt(item);
-      if (current !== null && current !== head && current !== input.verified)
-        throw new Error("Verification belongs to an obsolete candidate or run");
-      input.report(`Running the Closeout checks for ${item.key} on its runner at ${short}.`);
-      const draft = await this.savedDraft(item.id);
-      const checksRunId = `checks-command-${itemPathId(item)}-${short}-1${probe}`;
-      try {
-        const options: RunAgentOptions = {
-          repository: deps.repository,
-          role: "implementer",
-          itemId: itemPathId(item),
-          runId: checksRunId,
-          prompt: "",
-          checksCommand: {
-            rulecheckMode: input.rulecheckMode,
-            ...(input.testRetries ? { testRetries: input.testRetries } : {}),
-          },
-          worktreePath: runnerWorkspace(this.runnerWaitState(), checksRunId),
-          pawsRoot: this.options.pawsRoot,
-          checkpoint: false,
-          closeoutProgress: this.runnerCloseoutHook(item, head),
-          testNeed,
-          onEvent: () => {
-            const activity = this.checksActivity.get(item.id);
-            if (activity) activity.since = this.now();
-          },
-          fromCi: input.fromCi,
-          carried: input.carried,
-          ...(input.rulesFirst ? { closeoutRulesFirst: true } : {}),
-          ...(input.since
-            ? {
-                closeoutFocus: {
-                  scope: "failed" as const,
-                  head: input.since.head,
-                  policyDigest: input.since.policyDigest,
-                  passed: [],
-                  since: input.since.ids,
-                },
-              }
-            : {}),
-          ...commandRoute(await this.closeoutRoute(item.id)),
-          ...(draft ? { pullRequestDraft: draft } : {}),
-          mainSha: input.base,
-          ...(input.policy ? { commitPolicy: input.policy } : {}),
-          ...(deps.home ? { home: deps.home } : {}),
-          ...(deps.signal ? { signal: deps.signal } : {}),
-        };
-        const trusted = await this.trustedRunInputs(item, options);
-        this.checksActivity.set(item.id, { since: this.now(), commands: new Set<string>() });
-        let result: RunAgentResult;
-        try {
-          result = await runner({ ...options, ...trusted });
-        } finally {
-          this.checksActivity.delete(item.id);
-        }
-        if (input.rulecheck && result.closeoutReport)
-          result = {
-            ...result,
-            closeoutReport: withRulecheck(result.closeoutReport, input.rulecheck),
-          };
-        await assertCurrent();
-        const { ref } = await this.itemHead(item);
-        const stored = this.storedCandidates();
-        const at = stored ? ref : (await git(["-C", worktree, "rev-parse", ref])).trim();
-        const rulecheckResult = result.closeoutReport
-          ? readRulecheckResult(result.closeoutReport)
-          : undefined;
-        const rulecheckStopped =
-          rulecheckResult !== undefined && !rulecheckPasses(rulecheckResult, input.rulecheckMode);
-        if (at !== head) {
-          if (!stored)
-            await git(
-              ref === "HEAD"
-                ? ["-C", worktree, "reset", "--hard", head]
-                : ["-C", worktree, "update-ref", ref, head, at],
-            );
-          if (ref !== "HEAD")
-            await this.store.transaction((q) =>
-              recordItemCandidateSteps(
-                q,
-                {
-                  itemId: item.id,
-                  sha: head,
-                  branch: item.branchName,
-                  recordedAt: this.now(),
-                },
-                { start: false },
-              ),
-            );
-          reason = "the checks run changed the commit";
-        } else if (result.cancelled) reason = "the run was cancelled";
-        else if (result.stopReason !== "end_turn" || result.errorMessage)
-          reason = result.errorMessage ?? `the run stopped (${result.stopReason})`;
-        else if (!result.closeoutReport) reason = "the runner returned no Closeout report";
-        else if (input.rulecheckScheduled && !rulecheckResult)
-          reason = "the runner returned no valid Rulecheck result";
-        else if (
-          !rulecheckStopped &&
-          !(input.rulesFirst && brokenRuleOf(result.closeoutReport)) &&
-          incompleteReport(result.closeoutReport, skipped)
-        ) {
-          reason = incompleteReport(result.closeoutReport, skipped)!;
-          if (input.head === input.base && listsNoChecks(result.closeoutReport)) {
-            writeSessionCloseout(input.sessionPath, head, result.closeoutReport);
-            return;
-          }
-        } else {
-          writeSessionCloseout(
-            input.sessionPath,
-            head,
-            result.closeoutReport,
-            pullRequestDraftKey(draft),
-            { itemId: item.id, attemptId: checksRunId, base: input.base },
-          );
-          return;
-        }
-      } catch (error) {
-        await assertCurrent();
-        if (deps.signal?.aborted || error instanceof RunnerCapacityWait || recoveryBudgetIn(error))
-          throw error;
-        journalCaught(
-          error,
-          "orchestrator.runRunnerCloseout.itemPathId",
-          item?.id,
-          "cancellation may interrupt work",
-          this.options.journal,
-        );
-        reason = error instanceof Error ? error.message : String(error);
-      }
-    }
-    incrementCounter("closeout.checks_without_results", {});
-    return reason;
+  ): ReturnType<Parameters<typeof runRepositoryChecks>[0]["toolchain"]> {
+    const repository = await this.repositoryForItem(item);
+    const { repo } = await this.itemHead(item);
+    const { runtimes } = await this.runtimeList(item, repo, "mirror");
+    const languages =
+      repository &&
+      (await this.options.languagePlugins?.(
+        repositoryIdOf(repository),
+        await this.rulesCommit(item.id),
+        await this.signalForItem(item.id),
+      ));
+    return {
+      ...(runtimes.length ? { runtimes: [...runtimes] } : {}),
+      ...(languages ? { languages: [...languages] } : {}),
+    };
+  }
+
+  /* Why: The secrets that a repository gives its checks, read when the command is sent. */
+  async checkSecrets(
+    itemId: string,
+    signal: AbortSignal,
+  ): Promise<NonNullable<RunAgentOptions["runSecrets"]> | null> {
+    const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
+    const repository = item && (await this.repositoryForItem(item));
+    if (!repository || !this.options.extensions) return null;
+    const file = await this.readRepositoryFile(itemId, repository);
+    const workspaceId = await this.itemWorkspace(item);
+    if (!file.mainCommit || file.error || !workspaceId) return null;
+    const { runSecrets } = await this.options.extensions.forRun({
+      ...{ workspaceId, itemId, runId: item.currentRunId ?? itemId, file, signal },
+      repository: repositoryIdOf(repository),
+      readFile: () => this.readRepositoryFile(itemId, repository),
+      skillNames: async () => new Set(),
+      role: "implementer",
+      checks: true,
+    });
+    return runSecrets ?? null;
+  }
+
+  private itemWorkspace(item: WorkItemRecord): Promise<string | null | undefined> {
+    return this.store.run(function* (q) {
+      return (
+        (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId ??
+        (yield* delegationWorkspaceIdSteps(q, item.delegationId))
+      );
+    });
   }
 
   private async candidateAt(item: WorkItemRecord): Promise<string | null> {
@@ -5855,7 +5775,7 @@ export class Orchestrator {
     item: WorkItemRecord,
     { base, head }: { base: string; head: string },
     skipped: readonly string[],
-  ): Promise<{ checks: string[]; cpus: number; memoryGb: number } | null> {
+  ): Promise<TestNeed | null> {
     const { repo } = await this.itemHead(item);
     const listed = await trustedChangedPaths(repo, base, head);
     const changed = listed.ok ? listed.paths : undefined;
@@ -5880,7 +5800,7 @@ export class Orchestrator {
     stepId: string | undefined,
     signal: AbortSignal | undefined,
     assertCurrent: () => Promise<void>,
-    testNeed?: NonNullable<RunAgentOptions["testNeed"]>,
+    testNeed?: () => Promise<TestNeed | null>,
   ): Promise<void> {
     const waits = this.runnerWaitState();
     const runId = item.currentRunId;
@@ -9281,16 +9201,6 @@ export class Orchestrator {
     return {
       candidateCiMaxWaitMs: this.options.ciRecheckWait?.maxWaitMs,
       limits: (item) => this.repositoryLimits(item.id),
-      checksActivity: (id) => {
-        const activity = this.checksActivity.get(id);
-        return (
-          activity && {
-            since: activity.since,
-            running: activity.commands.size > 0,
-            resultAt: activity.resultAt,
-          }
-        );
-      },
       waiting: (item) => this.needsMissingCodeHost(item),
       cancel: (id) => this.joinChangedItems([id]),
       journal: this.options.journal ?? journal,
@@ -10472,33 +10382,6 @@ export class Orchestrator {
     }
   }
 
-  private runnerCloseoutHook(item: WorkItemRecord, head: string): CloseoutProgressHook {
-    return {
-      record: async (progress) => {
-        if (progress.head !== head) return;
-        const activity = this.checksActivity.get(item.id);
-        if (activity && progress.type !== "output") {
-          activity.since = this.now();
-          if (progress.type === "started") activity.commands.add(progress.id);
-          if (progress.type === "finished") activity.commands.delete(progress.id);
-        }
-        if (progress.type === "report") return;
-        const now = this.now();
-        const applied = await this.store.transaction((q) =>
-          applyRunnerCloseoutStepSteps(q, item.id, head, progress, now),
-        );
-        if (
-          applied &&
-          activity &&
-          progress.type === "finished" &&
-          (progress.state === "passed" || progress.state === "failed")
-        )
-          activity.resultAt = now;
-        if (progress.type !== "output") await this.refreshCloseout(item.id);
-      },
-    };
-  }
-
   private async savedDraft(itemId: string): Promise<PullRequestDraft | undefined> {
     const draft = await getPullRequestDraft(this.store, itemId);
     if (!draft) return undefined;
@@ -10738,7 +10621,7 @@ export class Orchestrator {
         ...options,
         profile: await resolveProfile(),
         turnRecoveries: (await this.repositoryLimits(itemId))?.turn_recoveries,
-        ...(options.role === "implementer" && !options.prepareOnly && !options.checksCommand
+        ...(options.role === "implementer" && !options.prepareOnly
           ? {
               beforeRecovery: async () => {
                 const item = await this.store.run((q) => getWorkItemSteps(q, itemId));
@@ -12225,15 +12108,10 @@ export class Orchestrator {
       >
     > => {
       if (!this.options.extensions) return { hostTools: existing };
-      const workspaceId = await this.store.run(function* (q) {
-        return (
-          (yield* itemOwnerScopeRowSteps(q, item.id))?.workspaceId ??
-          (yield* delegationWorkspaceIdSteps(q, item.delegationId))
-        );
-      });
+      const workspaceId = await this.itemWorkspace(item);
       if (!workspaceId) return { hostTools: existing };
       const externalDetails =
-        input.role === "implementer" && !input.checksCommand && !input.readOnly
+        input.role === "implementer" && !input.readOnly
           ? await this.options.extensions.details(workspaceId, item.id)
           : null;
       const extra = externalDetails ? { externalDetails } : {};
@@ -12252,7 +12130,7 @@ export class Orchestrator {
           existing,
           signal: input.signal,
           role: input.role === "reviewer" ? "reviewer" : "implementer",
-          checks: !!input.checksCommand,
+          checks: false,
         })),
       };
     };
@@ -12262,8 +12140,7 @@ export class Orchestrator {
         ...(await extensionInputs(await this.readRepositoryFile(item.id, repository))),
       };
     if (input.role !== "implementer") return runtimes;
-    const working =
-      !input.readOnly && input.checksCommand === undefined && input.closeoutChecks === undefined;
+    const working = !input.readOnly && input.closeoutChecks === undefined;
     const file = input.readOnly ? undefined : await this.readRepositoryFile(item.id, repository);
     const fromCi =
       working && item.delivery !== "local_branch" && this.codeHost(repository)
@@ -12305,7 +12182,7 @@ export class Orchestrator {
       working ? await this.labelTools(item, repository) : undefined,
     );
     const { hostTools, runSecrets, extensionNotes, externalDetails, pluginSkills } =
-      await extensionInputs(working || input.checksCommand ? file : undefined, baseTools);
+      await extensionInputs(working ? file : undefined, baseTools);
     const livePreview = working && file?.mainCommit ? livePreviewFor(file) : undefined;
     if (livePreview && file?.mainCommit)
       livePreview.checks = await mainPreviewChecks(repo, file.mainCommit);
@@ -13410,29 +13287,6 @@ function sameRepository(left: RepositoryBinding, right: RepositoryBinding): bool
   return (
     left.owner === right.owner && left.repo === right.repo && left.remoteUrl === right.remoteUrl
   );
-}
-
-function brokenRuleOf(report: string | undefined): string | undefined {
-  try {
-    const parsed = JSON.parse(report ?? "null") as {
-      pending?: unknown;
-      blocked?: unknown;
-      rules?: { id?: unknown; result?: { exitCode?: unknown; timedOut?: unknown } }[];
-    } | null;
-    if (!Array.isArray(parsed?.pending) || parsed.pending.length > 0) return undefined;
-    if (typeof parsed.blocked !== "string" || !Array.isArray(parsed.rules)) return undefined;
-    const broken = parsed.rules.find(
-      (rule) =>
-        typeof rule.id === "string" &&
-        typeof rule.result?.exitCode === "number" &&
-        rule.result.exitCode !== 0 &&
-        rule.result.timedOut !== true,
-    );
-    return typeof broken?.id === "string" ? broken.id : undefined;
-  } catch (caughtError) {
-    journalCaught(caughtError, "orchestrator.brokenRuleOf.parse", null);
-    return undefined;
-  }
 }
 
 type ProfileModelCatalog = {

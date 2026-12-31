@@ -524,13 +524,16 @@ import {
   verifySharedKey,
 } from "./shared-storage";
 import {
+  createCheckPlacement,
   createRemoteAgentRunner,
   fetchRunnerCandidate,
   publishBundleHandler,
+  publishCheckedCommit,
   type PublishReceipt,
   remoteCommandsGoneSteps,
   type StoredCheckpoint,
   restoreForRun,
+  stageCheckSecrets,
 } from "./runner-backend";
 
 export type PawsProcess = {
@@ -1717,6 +1720,10 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
     store,
     sourceRepository && (gitHub?.source(sourceRepository) ?? null),
   );
+  const itemCommits = (repository: { owner: string; repo: string }) =>
+    isLocalRepository(repository.owner)
+      ? localRepositories.commits(repositoryIdOf(repository))
+      : connected().commits(repository);
   const remote = placeOnRunner
     ? runnerReady.then((coordinator) => {
         if (!coordinator?.transcripts) throw new Error("Remote transcript storage is unavailable.");
@@ -1728,10 +1735,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
             ...coordinator,
             fetchCandidate: fetchRunnerCandidate,
             checkpointBot: commitBot,
-            storedCandidates: (repository) =>
-              isLocalRepository(repository.owner)
-                ? localRepositories.commits(repositoryIdOf(repository))
-                : connected().commits(repository),
+            storedCandidates: itemCommits,
             ...(coordinator.runBundles && {
               storedCheckpoint: storedCheckpoint(coordinator.runBundles),
             }),
@@ -1754,6 +1758,7 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
         commandsGone: (q, itemId, since) => remoteCommandsGoneSteps(q, itemId, since),
         runInProgress: async (runId) => (await remote).agents.runInProgress(runId),
         readCommand: async (at) => readRunnerCommand(store, (await remote).coordinator, at),
+        publishCommit: (input) => publishCheckedCommit({ store, commits: itemCommits }, input),
         slotFree: () =>
           store.run(function* (q) {
             const now = Date.now();
@@ -3300,6 +3305,14 @@ export async function startPaws(source?: EnvSource, options?: StartOptions): Pro
       const runnerKind = createRunnerKind({
         store,
         work: async () => (await runnerReady)?.work,
+        repositoryChecks: {
+          place: createCheckPlacement({ store, placement }),
+          inputs: async (itemId, to, signal) => {
+            const secrets = await orchestrator?.checkSecrets(itemId, signal);
+            if (!secrets) return {};
+            return stageCheckSecrets((await runnerReady)?.inputs, secrets, to);
+          },
+        },
       });
       const kinds = { ...workflows.kinds, runner: runnerKind };
       await registerExecutions(store, created.jobs, systemClock, kinds, abort.signal);

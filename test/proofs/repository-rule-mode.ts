@@ -4,11 +4,12 @@ import { cloneRunnerPg } from "../e2e-harness";
 import { runnerCheckout } from "../helpers";
 import stop from "./closeout-rulecheck-stop";
 import type { Proof } from "./harness";
+import { checksOf } from "../closeout-runner";
 
 const shadow = "version: 1\nrulecheck: { mode: shadow }\n";
 
 async function runner(input: RunAgentOptions): Promise<RunAgentResult> {
-  if (!input.checksCommand) {
+  if (!checksOf(input)) {
     if (input.role === "implementer" && !input.readOnly && !input.prepareOnly) {
       const policy = await input.closeoutPolicy?.();
       if (!policy || !("rulecheckMode" in policy) || policy.rulecheckMode !== "enforce")

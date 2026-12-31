@@ -56,6 +56,7 @@ import {
   TEST_WORKSPACE,
   testIssue,
 } from "../start-work";
+import { checksOf } from "../closeout-runner";
 
 export const RUNNER_ORCHESTRATION_SCENARIOS = [
   "success",
@@ -531,7 +532,7 @@ export async function probeRunnerOrchestration(
               assert.equal((await getRun(db, item.currentRunId!))?.status, "active");
               assert.notEqual(options.closeoutChecks, "policy");
               assert.notEqual(options.closeoutChecks, "rulecheck");
-              const checks = options.checksCommand !== undefined;
+              const checks = checksOf(options) !== undefined;
               calls.push({
                 role: options.role,
                 prepare: !!options.prepareOnly,

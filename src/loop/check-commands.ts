@@ -31,96 +31,127 @@ export type CheckCommands = {
   drop(reason: string): Promise<void>;
 };
 
-type Check = {
+export type AskOptions = {
+  store: Db;
+  now: () => number;
+  assertCurrent(): Promise<void>;
+  /* Why: Only a command that wasn't sent yet needs a runner that is online. */
+  ready(): Promise<void>;
+  read(at: RunnerExecutionResult): Promise<RunnerCommandResult>;
+};
+
+export type CheckedCommit = {
   itemId: string;
   branch: string;
-  checkId: string;
-  /* Invariant: Changes with everything the check's result rests on, such as the commit, the policy and its settings. */
-  binding: string;
   base: string;
   head: string;
   policyDigest: string;
-  checkoutExclusions: readonly string[];
 };
+
+/* Why: The command schema refuses a trailing slash, so a folder goes as its path. */
+export const commandCheckout = (exclusions: readonly string[]) => ({
+  checkoutExclusions: exclusions.map((entry) => entry.replace(/\/$/, "")),
+});
 
 /* Why: The tool has ten minutes. The rest is for the checkout with its history and for downloads. */
 const LIMIT_MS = 30 * 60_000;
 
-/* Invariant: Each command of a check is an execution of its own, named by the check and its place in the check. Asking
- * never waits: without a result it throws `CloseoutWaiting`, and the check starts over when the command ended. It then
- * gets the saved results from its start, so no command runs twice.
+/* Invariant: Asking never waits: without an answer it throws `CloseoutWaiting`, and Closeout starts over when the
+ * command ended. It then gets the saved answers from its start, so no command runs twice.
  */
+export async function askRunner(
+  options: AskOptions,
+  { itemId, base, head, branch, policyDigest }: CheckedCommit,
+  asks: {
+    /* Invariant: `check` names what is checked and `binding` everything the answer rests on, such as the commit and the
+     * policy. Another binding stops what an older one still runs.
+     */
+    check: string;
+    binding: string;
+    position: number | string;
+    limitMs?: number;
+    input(before: RunnerAsk | null): Promise<RunnerAsk>;
+  },
+): Promise<{ result: RunnerCommandResult; ask: RunnerAsk } | { failed: Execution }> {
+  const { store, now } = options;
+  const { limitMs = LIMIT_MS } = asks;
+  const keep = `${asks.check}:${asks.binding}:`;
+  const key = `${keep}${asks.position}`;
+  await options.assertCurrent();
+  const asked = await store.run((q) => workAskedSteps(q, itemId, key));
+  if (asked?.state === "failed" || asked?.state === "unclear") return { failed: asked };
+  if (!asked || asked.state === "waiting") await options.ready();
+  const ask = await asks.input(asked ? (asked.input as RunnerAsk) : null);
+  const id = await store.transaction(function* (q) {
+    const item = yield* getWorkItemSteps(q, itemId, true);
+    if (!item || item.cancelRequested) throw new Error("Obsolete verification run");
+    const at = now();
+    if (!asked)
+      yield* dropWorkResultsSteps(q, itemId, `${asks.check}:`, "This check changed.", at, keep);
+    const candidate = { itemId, sha: head, branch, recordedAt: at };
+    yield* recordItemCandidateSteps(q, candidate, { start: true });
+    const work = { itemId, purpose: "check" as const, base, head, policyDigest };
+    return yield* askWorkSteps(q, { ...work, key, input: ask, allowedBy: null, limitMs }, at);
+  });
+  emitJobReady(store);
+  const execution = (await store.run((q) => executionSteps(q, id)))!;
+  if (execution.state === "done")
+    return { ask, result: await options.read(execution.result as RunnerExecutionResult) };
+  if (isOpenExecution(execution.state)) throw new CloseoutWaiting([id]);
+  return { failed: execution };
+}
+
+/* Invariant: Each command of a check is an execution of its own, named by the check and its place in the check. */
 export function checkCommands(
-  options: {
-    store: Db;
-    now: () => number;
-    assertCurrent(): Promise<void>;
-    /* Why: Only a command that wasn't sent yet needs a runner that is online. */
-    ready(): Promise<void>;
-    read(at: RunnerExecutionResult): Promise<RunnerCommandResult>;
+  options: AskOptions & {
     /* Why: The list can change while the check waits, so the first ask keeps it. */
     runtimes?(): Promise<ChecksCommand["runtimes"]>;
   },
-  check: Check,
+  check: CheckedCommit & {
+    checkId: string;
+    /* Invariant: Changes with everything the check's result rests on, such as the commit, the policy and its settings. */
+    binding: string;
+    checkoutExclusions: readonly string[];
+  },
 ): CheckCommands {
-  const { store, now, assertCurrent } = options;
-  const { itemId, base, head, policyDigest } = check;
-  const prefix = `check:${itemId}:${check.checkId}:${check.binding}:`;
+  const { store, now } = options;
+  const { itemId, base, head } = check;
+  const asks = { check: `check:${itemId}:${check.checkId}`, binding: check.binding };
   let position = 0;
-
-  async function ask(key: string, input: RunnerAsk): Promise<string> {
-    const id = await store.transaction(function* (q) {
-      const item = yield* getWorkItemSteps(q, itemId, true);
-      if (!item || item.cancelRequested) throw new Error("Obsolete verification run");
-      const at = now();
-      const candidate = { itemId, sha: head, branch: check.branch, recordedAt: at };
-      yield* recordItemCandidateSteps(q, candidate, { start: true });
-      const work = { itemId, purpose: "check" as const, base, head, policyDigest };
-      return yield* askWorkSteps(
-        q,
-        { ...work, key, input, allowedBy: null, limitMs: LIMIT_MS },
-        at,
-      );
-    });
-    emitJobReady(store);
-    return id;
-  }
 
   return {
     async run(command, runnerId) {
-      const key = `${prefix}${position++}`;
-      await assertCurrent();
-      const asked = await store.run((q) => workAskedSteps(q, itemId, key));
-      if (asked?.state === "failed") throw failed(command, asked);
-      if (!asked || asked.state === "waiting") await options.ready();
-      const before = asked && (asked.input as { command: ChecksCommand }).command;
-      const runtimes = before ? before.runtimes : await options.runtimes?.();
-      const input: RunnerAsk = {
-        command: {
-          type: "checks",
-          closeoutRulesFirst: true,
-          ...command,
-          ...(runtimes?.length ? { runtimes } : {}),
-          repository: {
-            baseSha: head,
-            checkoutExclusions: [...check.checkoutExclusions],
-            ...(base === head ? {} : { mainSha: base }),
-          },
+      const answer = await askRunner(options, check, {
+        ...asks,
+        position: position++,
+        async input(before) {
+          const kept = before && (before.command as ChecksCommand);
+          const runtimes = kept ? kept.runtimes : await options.runtimes?.();
+          return {
+            command: {
+              type: "checks",
+              closeoutRulesFirst: true,
+              ...command,
+              ...(runtimes?.length ? { runtimes } : {}),
+              repository: {
+                baseSha: head,
+                ...commandCheckout(check.checkoutExclusions),
+                ...(base === head ? {} : { mainSha: base }),
+              },
+            },
+            ...(runnerId ? { runnerId } : {}),
+          };
         },
-        ...(runnerId ? { runnerId } : {}),
-      };
-      const id = await ask(key, input).catch((error: unknown) => {
+      }).catch((error: unknown) => {
         throw error instanceof WorkAskChanged ? new StageToolBlocked(error.message) : error;
       });
-      const execution = (await store.run((q) => executionSteps(q, id)))!;
-      if (execution.state === "done")
-        return await options.read(execution.result as RunnerExecutionResult);
-      if (isOpenExecution(execution.state)) throw new CloseoutWaiting([id]);
-      throw failed(command, execution);
+      if ("failed" in answer) throw failed(command, answer.failed);
+      return answer.result;
     },
     async drop(reason) {
       if (position === 0) return;
-      await store.transaction((q) => dropWorkResultsSteps(q, itemId, prefix, reason, now()));
+      const mine = `${asks.check}:${asks.binding}:`;
+      await store.transaction((q) => dropWorkResultsSteps(q, itemId, mine, reason, now()));
       emitJobReady(store);
     },
   };

@@ -18,6 +18,7 @@ export type StoredRun = {
 };
 
 type RunInput = {
+  id?: string;
   itemId: string;
   now: number;
   kind?: RunKind;
@@ -29,7 +30,7 @@ type RunInput = {
 };
 
 export function* insertRunSteps(q: Q, input: RunInput): Steps<StoredRun> {
-  const id = randomUUID();
+  const id = input.id ?? randomUUID();
   const checkpoint = input.checkpoint ?? null;
   yield* q.exec(
     q.orm.insert(q.t.run).values({

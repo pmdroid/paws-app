@@ -98,6 +98,8 @@ import {
   getAgentAccountSteps,
   runnerSignInsOnDiskSteps,
   latestModelCatalogRowSteps,
+  applyRunnerCloseoutStepSteps,
+  lockRunExecutionSteps,
 } from "../db";
 import { agentCredentialAuth, readAgentCredentialSteps } from "../credentials";
 import { journal, journalCaught } from "../journal";
@@ -1213,6 +1215,7 @@ export function createRunnerWork(options: {
       if (!Number.isSafeInteger(input.sequence) || input.sequence < 1)
         throw new Error("Event sequence is invalid.");
       let woke = false;
+      const step = input.event.type === "closeout" ? input.event.progress : null;
       const receipt = await store.transaction(function* (q) {
         const at = now();
         const key = {
@@ -1220,6 +1223,7 @@ export function createRunnerWork(options: {
           generation: input.generation,
           sequence: input.sequence,
         };
+        const executionId = step && (yield* lockRunExecutionSteps(q, input.runId));
         const saved = yield* storedRunnerEventSteps(q, key, key.sequence);
         const work = yield* authorizedSteps(q, input, saved !== null);
         const command = yield* workCommandSteps(q, work);
@@ -1231,6 +1235,9 @@ export function createRunnerWork(options: {
         if (input.sequence !== work.lastSequence + 1) throw new Error("Event sequence has a gap.");
         const sealed = sealRunnerEvent(eventKey, input, event);
         yield* insertRunnerEventSteps(q, key, sealed, at);
+        // Why: Nobody reads along while Closeout waits for an execution, so its steps are saved as they come.
+        if (step && executionId && step.type !== "report")
+          yield* applyRunnerCloseoutStepSteps(q, command.itemId, step.head, step, at);
         const preview =
           input.event.type === "preview"
             ? input.event

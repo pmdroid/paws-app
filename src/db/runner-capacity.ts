@@ -240,6 +240,10 @@ function* betweenCommandHoldersSteps(q: Q, runnerIds: string[], now: number) {
           inArray(r.status, ["active", "provisioning"]),
           sql`NOT ${teardownUnresolved}`,
           sql`NOT ${ciWaitingSql(q, "r")}`,
+          /* Why: A check of the same work has a run of its own, and it uses the slot that this run held. */
+          sql`NOT EXISTS(SELECT 1 FROM runner_work own JOIN run mine ON mine.id=own.run_id
+            WHERE mine.item_id=r.item_id AND mine.id<>w.run_id
+              AND own.runner_id=w.runner_id AND own.ended_at IS NULL)`,
           sql`NOT EXISTS(SELECT 1 FROM runner_execution_usage u WHERE u.run_id=w.run_id
             AND u.runner_id<>w.runner_id AND u.ended_at IS NOT NULL AND NOT EXISTS(
               SELECT 1 FROM runner_execution_usage mine WHERE mine.run_id=u.run_id

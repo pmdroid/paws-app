@@ -174,6 +174,8 @@ export function* dropWorkResultsSteps(
   keyPrefix: string,
   reason: string,
   now: number,
+  /* Why: Another version of the same check makes the answers of the older ones useless. */
+  keepPrefix?: string,
 ): Steps<void> {
   yield* getWorkItemSteps(q, itemId, true);
   const { execution: e, workExecution: w } = q.t;
@@ -182,7 +184,14 @@ export function* dropWorkResultsSteps(
       .select({ id: e.id, state: e.state })
       .from(e)
       .innerJoin(w, eq(w.executionId, e.id))
-      .where(and(eq(w.itemId, itemId), sql`starts_with(${e.key}, ${keyPrefix})`))
+      .where(
+        and(
+          eq(w.itemId, itemId),
+          eq(w.dropped, false),
+          sql`starts_with(${e.key}, ${keyPrefix})`,
+          keepPrefix === undefined ? undefined : sql`NOT starts_with(${e.key}, ${keepPrefix})`,
+        ),
+      )
       .orderBy(asc(e.id)),
   );
   for (const { id, state } of asked) {

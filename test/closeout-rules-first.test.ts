@@ -41,6 +41,7 @@ import { runnerCheckout } from "./helpers";
 import { seed as seedRows } from "./pglite-fixtures";
 import { tempStore } from "./pglite";
 import { forGitHub } from "./github-repository";
+import { checksOf } from "./closeout-runner";
 
 const exec = promisify(execFile);
 const THIRTEEN = Array.from({ length: 13 }, (_, index) => `check-${index + 1}`);
@@ -221,7 +222,7 @@ test("idle checks ask once at the quiet limit and a twenty-minute command keeps 
     repository,
     async (options: RunAgentOptions): Promise<RunAgentResult> => {
       if (options.checkpoint !== false) return runAgent(options);
-      expect(options.checksCommand).toBeDefined();
+      expect(checksOf(options)).toBeDefined();
       checksCommands++;
       if (checksCommands === 1) {
         for (let activity = 0; activity < 2; activity++) {
