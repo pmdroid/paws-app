@@ -262,7 +262,6 @@ import {
   runPluginCli,
   shownPlugins,
   startInstalledPlugins,
-  stopPluginProcesses,
   takeInstalledVms,
 } from "./plugin-packages";
 import {
@@ -3709,15 +3708,9 @@ if (import.meta.main || compiled()) {
       );
     },
     exit: (code) => process.exit(code),
-    startAgain() {
-      const again = () => {
-        removeRepositoryCopies();
-        startAgain();
-      };
-      void stopPluginProcesses().then(again, (error: unknown) => {
-        journalCaught(error, "restart.stopPlugins", null);
-        again();
-      });
+    startAgain: () => {
+      removeRepositoryCopies();
+      startAgain();
     },
   });
   process.on("SIGINT", () => shutdown());

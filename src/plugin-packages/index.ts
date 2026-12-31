@@ -6,7 +6,6 @@ export { runPluginCli } from "./cli";
 export { handlePluginPackages } from "./http";
 export { automaticInstallBlockedSteps, createPluginPackages } from "./install";
 export type { PluginManifest } from "./manifest";
-export { stopPluginProcesses } from "./extension-process";
 export { createNamedPluginInstall } from "./named";
 export {
   createFakeNpmRegistry,
