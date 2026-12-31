@@ -9,6 +9,7 @@ import {
   enqueueJob,
   EXECUTION_ENDED_QUEUE,
   EXECUTION_EVENT_QUEUE,
+  getItemCandidate,
   getJob,
   JobLoop,
   listOpenQuestions,
@@ -312,6 +313,17 @@ test("a new commit stops the review of the old one, and its answer never counts"
   await at.answer(old, FINDINGS).catch((error: Error) => expect(error.name).toContain("Fenced"));
   expect((await f.read(before!.id)).state).toBe("cancelled");
   expect(await at.look({ head: NEXT_HEAD })).toMatchObject({ waits: [expect.any(String)] });
+});
+
+test("a late look at an older commit doesn't bring it back over the newer one", async () => {
+  const f = await fixture();
+  const at = plane(f, "one");
+  await at.look();
+  await at.answer(await at.sent());
+  const newer = { itemId: f.item.id, sha: NEXT_HEAD, branch: "paws/item" };
+  await recordItemCandidate(f.db, { ...newer, recordedAt: f.clock.now() });
+  expect(await at.look()).toEqual({ failed: "The candidate moved while its checks ran." });
+  expect(await getItemCandidate(f.db, f.item.id)).toMatchObject(newer);
 });
 
 test("a usage limit moves the review to another account and is no error of it", async () => {

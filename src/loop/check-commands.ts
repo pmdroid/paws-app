@@ -4,6 +4,7 @@ import {
   dropWorkResultsSteps,
   emitJobReady,
   executionSteps,
+  getItemCandidateSteps,
   getWorkItemSteps,
   isOpenExecution,
   recordItemCandidateSteps,
@@ -97,6 +98,10 @@ export async function askRunner(
   const id = await store.transaction(function* (q) {
     const item = yield* getWorkItemSteps(q, itemId, true);
     if (!item || item.cancelRequested) throw new Error("Obsolete verification run");
+    // Invariant: Asking again never brings an older commit back over one that came since.
+    const candidateNow = asked && (yield* getItemCandidateSteps(q, itemId));
+    if (candidateNow && candidateNow.sha !== head)
+      throw new Error("The candidate moved while its checks ran.");
     const at = now();
     if (outdated) yield* dropWorkResultsSteps(q, itemId, key, "This question changed.", at);
     if (!asked)
